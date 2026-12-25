@@ -6,15 +6,18 @@ use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 
 use std::path::PathBuf;
 
-use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, StockConfig};
+use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, Operation, OperationKind, StockConfig};
 use chip_math::ParamLength;
+use chip_project::compute_operation_input_hash;
 
 use super::{
-    SetupAlignPartsArgs, SetupArrangePartsArgs, SetupNestSheetArgs, SetupPatternPartsArgs,
+    SetupAddArgs, SetupAlignPartsArgs, SetupArrangePartsArgs, SetupDuplicateArgs,
+    SetupNestSheetArgs, SetupPatternPartsArgs, SetupRemoveArgs, SetupRenameArgs,
     SetupSetModelPoseArgs, SetupSetPartPoseArgs, SetupSetStockArgs,
-    inspect::build_setup_inspect_json, run_setup_align_parts, run_setup_arrange_parts,
-    run_setup_nest_sheet, run_setup_pattern_parts, run_setup_set_model_pose,
-    run_setup_set_part_pose, run_setup_set_stock,
+    inspect::build_setup_inspect_json, run_setup_add, run_setup_align_parts,
+    run_setup_arrange_parts, run_setup_duplicate, run_setup_nest_sheet, run_setup_pattern_parts,
+    run_setup_remove, run_setup_rename, run_setup_set_model_pose, run_setup_set_part_pose,
+    run_setup_set_stock,
 };
 use crate::commands::transform_model::{TransformModelArgs, run_transform_model};
 use crate::{commands::load_setup_cad_doc, io::CliExitCode};
@@ -655,6 +658,123 @@ fn p47_m4_cli_setup_nest_sheet_grain_overflow_and_validation() {
     assert_eq!(
         loaded_after.setups[0].part_placements,
         loaded.setups[0].part_placements
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn p53_m3_setup_rename_duplicate_wcs_and_remove_carryover_unit() {
+    let (dir, proj_path) = make_two_setup_temp_project("p53_m3_lifecycle");
+
+    // Populate clean-baseline ops & carryover on setup_2 referencing setup_1
+    let mut proj = ProjectDocument::load_from_path(&proj_path).unwrap();
+    proj.setups[0].operations.push(Operation::new(
+        "op_face_1",
+        "Face Op 1",
+        OperationKind::Facing,
+    ));
+    proj.setups[1].carryover_from_setup_id = Some("setup_1".to_string());
+    proj.setups[1].operations.push(Operation::new(
+        "op_face_2",
+        "Face Op 2",
+        OperationKind::Facing,
+    ));
+    proj.save_to_path(&proj_path).unwrap();
+
+    let hash_before_rename =
+        compute_operation_input_hash(&proj, 0, 0, 0).expect("op hash before rename");
+
+    // 1. Valid `setup rename` trims name and preserves op cache hash (Clean status unchanged)
+    let code = run_setup_rename(SetupRenameArgs {
+        project: proj_path.clone(),
+        setup: "setup_1".to_string(),
+        name: "  Op 1 — Vise Datum  ".to_string(),
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(code, CliExitCode::SUCCESS);
+    let after_rename = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(after_rename.setups[0].name, "Op 1 — Vise Datum");
+    let hash_after_rename =
+        compute_operation_input_hash(&after_rename, 0, 0, 0).expect("op hash after rename");
+    assert_eq!(
+        hash_before_rename, hash_after_rename,
+        "renaming a setup must not invalidate clean operation cache hashes"
+    );
+
+    // 2. Blank/whitespace `setup rename` fails cleanly without modifying the saved file
+    let blank_err = run_setup_rename(SetupRenameArgs {
+        project: proj_path.clone(),
+        setup: "setup_1".to_string(),
+        name: "   \t  ".to_string(),
+        output: None,
+        json: false,
+    })
+    .unwrap_err();
+    assert!(
+        blank_err.to_string().contains("empty"),
+        "expected empty-name error, got: {blank_err}"
+    );
+    let unchanged = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(unchanged.setups[0].name, "Op 1 — Vise Datum");
+
+    // 3. `setup duplicate` allocates the next unused WCS slot (G56, since G54 & G55 are taken)
+    let dup_code = run_setup_duplicate(SetupDuplicateArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        name: Some("Op 1 Clone".to_string()),
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(dup_code, CliExitCode::SUCCESS);
+    let after_dup = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(after_dup.setups.len(), 3);
+    assert_eq!(after_dup.setups[0].wcs_slot, WorkOffsetSlot::G54);
+    assert_eq!(after_dup.setups[1].wcs_slot, WorkOffsetSlot::G56);
+    assert_eq!(after_dup.setups[2].wcs_slot, WorkOffsetSlot::G55);
+
+    // 4. `setup add` allocates G57 without colliding with existing slots
+    let add_code = run_setup_add(SetupAddArgs {
+        project: proj_path.clone(),
+        name: Some("Op 4".to_string()),
+        id: None,
+        wcs_slot: None,
+        post: None,
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(add_code, CliExitCode::SUCCESS);
+    let after_add = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(after_add.setups.len(), 4);
+    assert_eq!(after_add.setups[3].wcs_slot, WorkOffsetSlot::G57);
+
+    // 5. Removing upstream `setup_1` clears downstream carryover on `setup_2` and changes its hash
+    let hash_s2_before_rm = compute_operation_input_hash(&after_add, 2, 0, 0)
+        .expect("setup_2 op hash before upstream removal");
+    let rm_code = run_setup_remove(SetupRemoveArgs {
+        project: proj_path.clone(),
+        setup: "setup_1".to_string(),
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(rm_code, CliExitCode::SUCCESS);
+    let after_rm = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let s2_idx = after_rm
+        .setups
+        .iter()
+        .position(|s| s.id == "setup_2")
+        .expect("setup_2 remains");
+    assert_eq!(after_rm.setups[s2_idx].carryover_from_setup_id, None);
+    let hash_s2_after_rm = compute_operation_input_hash(&after_rm, s2_idx, 0, 0)
+        .expect("setup_2 op hash after upstream removal");
+    assert_ne!(
+        hash_s2_before_rm, hash_s2_after_rm,
+        "clearing upstream carryover must invalidate downstream operation cache hashes"
     );
 
     let _ = std::fs::remove_dir_all(&dir);

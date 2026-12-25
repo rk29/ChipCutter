@@ -10,9 +10,7 @@ use chip_cam::{
 };
 use chip_math::{EvalContext, ParamLength};
 use chip_project::{
-    ProjectDocument, create_adaptive_2d_operation_in_setup, create_default_operation_in_setup,
-    delete_operation_in_setup, duplicate_operation_in_setup, invalidate_changed_rest_dependents,
-    mark_ops_dirty_with_rest, move_operation_to_slot, snapshot_rest_upstream_ids,
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, mark_ops_dirty_with_rest,
 };
 use chip_tools::{
     AUTO_MATERIAL_PRESET_ID, PresetMatchQuality, Tool, WorkpieceMaterialProfile,
@@ -884,7 +882,7 @@ pub fn run_op_inspect(args: OpInspectArgs) -> Result<CliExitCode, Box<dyn std::e
 
 #[inline(never)]
 pub fn run_op_add(args: OpAddArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let si = find_setup_index(&proj, args.setup.as_deref())?;
     let (kind, adaptive_2d) = OperationKind::parse_with_adaptive_flag(&args.strategy)?;
     let catalog = load_cli_global_tool_catalog(
@@ -893,14 +891,6 @@ pub fn run_op_add(args: OpAddArgs) -> Result<CliExitCode, Box<dyn std::error::Er
         args.project.parent(),
     );
 
-    let op_idx = if adaptive_2d {
-        create_adaptive_2d_operation_in_setup(&mut proj, &catalog.library, si)
-            .ok_or("failed to create 2D adaptive operation")?
-    } else {
-        create_default_operation_in_setup(&mut proj, &catalog.library, si, kind)
-            .ok_or("failed to create operation")?
-    };
-
     if let Some(ref explicit_id) = args.id {
         if explicit_id.trim().is_empty() {
             return Err("--id must not be empty".into());
@@ -908,15 +898,28 @@ pub fn run_op_add(args: OpAddArgs) -> Result<CliExitCode, Box<dyn std::error::Er
         if proj.setups[si]
             .operations
             .iter()
-            .enumerate()
-            .any(|(i, o)| i != op_idx && o.id == *explicit_id)
+            .any(|o| o.id == *explicit_id)
         {
             return Err(format!("operation ID '{explicit_id}' already exists in setup").into());
         }
-        proj.setups[si].operations[op_idx].id = explicit_id.clone();
     }
-    if let Some(ref name) = args.name {
-        proj.setups[si].operations[op_idx].name = name.clone();
+
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::OperationAdded { op_idx, .. } =
+        session.execute(ProjectCommand::AddOperation {
+            setup_idx: si,
+            kind,
+            adaptive_2d,
+            name: args.name,
+            tool_library: Some(catalog.library.clone()),
+        })?
+    else {
+        return Err("unexpected command outcome for AddOperation".into());
+    };
+
+    let proj = session.legacy_doc_mut();
+    if let Some(explicit_id) = args.id {
+        proj.setups[si].operations[op_idx].id = explicit_id;
     }
 
     if let Some(ref tool_filter) = args.tool {
@@ -947,6 +950,7 @@ pub fn run_op_add(args: OpAddArgs) -> Result<CliExitCode, Box<dyn std::error::Er
     apply_op_param_flags(&mut proj.setups[si].operations[op_idx], &args.params, &ctx)?;
     mark_ops_dirty_with_rest(&mut proj.setups[si], &[op_idx]);
 
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
     let setup_id = proj.setups[si].id.clone();
     let op = &proj.setups[si].operations[op_idx];
@@ -1169,14 +1173,23 @@ pub fn run_op_set_suppressed(
     args: OpSuppressArgs,
     suppressed: bool,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let (si, oi) = find_op_indices(&proj, &args.op, args.setup.as_deref())?;
-    let before_rest = snapshot_rest_upstream_ids(&proj.setups[si]);
-    proj.setups[si].operations[oi].suppressed = suppressed;
-    mark_ops_dirty_with_rest(&mut proj.setups[si], &[oi]);
-    invalidate_changed_rest_dependents(&mut proj.setups[si], &before_rest);
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::OperationSuppressedChanged {
+        op_id,
+        suppressed: final_suppressed,
+        ..
+    } = session.execute(ProjectCommand::SetOperationSuppressed {
+        setup_idx: si,
+        op_idx: oi,
+        suppressed,
+    })?
+    else {
+        return Err("unexpected command outcome for SetOperationSuppressed".into());
+    };
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
-    let op = &proj.setups[si].operations[oi];
 
     if args.json {
         #[derive(Serialize)]
@@ -1188,19 +1201,19 @@ pub fn run_op_set_suppressed(
         }
         print_json(&Resp {
             setup_id: proj.setups[si].id.clone(),
-            op_id: op.id.clone(),
-            suppressed: op.suppressed,
+            op_id,
+            suppressed: final_suppressed,
             output_path: dest.display().to_string(),
         })?;
     } else {
         crate::cli_println!(
             "{} operation '{}' in setup '{}' -> {}",
-            if suppressed {
+            if final_suppressed {
                 "Suppressed"
             } else {
                 "Unsuppressed"
             },
-            op.id,
+            op_id,
             proj.setups[si].id,
             dest.display()
         );
@@ -1210,13 +1223,19 @@ pub fn run_op_set_suppressed(
 
 #[inline(never)]
 pub fn run_op_duplicate(args: OpDuplicateArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let (si, oi) = find_op_indices(&proj, &args.op, args.setup.as_deref())?;
-    let new_oi = duplicate_operation_in_setup(&mut proj.setups[si], oi)
-        .ok_or("failed to duplicate operation")?;
-    if let Some(name) = args.name {
-        proj.setups[si].operations[new_oi].name = name;
-    }
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::OperationDuplicated { op_idx: new_oi, .. } =
+        session.execute(ProjectCommand::DuplicateOperation {
+            setup_idx: si,
+            op_idx: oi,
+            name: args.name,
+        })?
+    else {
+        return Err("unexpected command outcome for DuplicateOperation".into());
+    };
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
     let op = &proj.setups[si].operations[new_oi];
 
@@ -1252,13 +1271,22 @@ pub fn run_op_duplicate(args: OpDuplicateArgs) -> Result<CliExitCode, Box<dyn st
 
 #[inline(never)]
 pub fn run_op_remove(args: OpRemoveArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let (si, oi) = find_op_indices(&proj, &args.op, args.setup.as_deref())?;
-    let removed_id = proj.setups[si].operations[oi].id.clone();
-    let removed_name = proj.setups[si].operations[oi].name.clone();
-    if !delete_operation_in_setup(&mut proj.setups[si], oi) {
-        return Err("failed to remove operation".into());
-    }
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::OperationRemoved {
+        removed_id,
+        removed_name,
+        remaining_ops,
+        ..
+    } = session.execute(ProjectCommand::RemoveOperation {
+        setup_idx: si,
+        op_idx: oi,
+    })?
+    else {
+        return Err("unexpected command outcome for RemoveOperation".into());
+    };
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
 
     if args.json {
@@ -1274,7 +1302,7 @@ pub fn run_op_remove(args: OpRemoveArgs) -> Result<CliExitCode, Box<dyn std::err
             setup_id: proj.setups[si].id.clone(),
             removed_id,
             removed_name,
-            remaining_operations: proj.setups[si].operations.len(),
+            remaining_operations: remaining_ops,
             output_path: dest.display().to_string(),
         })?;
     } else {
@@ -1291,11 +1319,21 @@ pub fn run_op_remove(args: OpRemoveArgs) -> Result<CliExitCode, Box<dyn std::err
 
 #[inline(never)]
 pub fn run_op_reorder(args: OpReorderArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let (si, from_oi) = find_op_indices(&proj, &args.op, args.setup.as_deref())?;
     let len = proj.setups[si].operations.len();
     let slot = dest_index_to_slot(len, from_oi, args.to)?;
-    let new_oi = move_operation_to_slot(&mut proj.setups[si], from_oi, slot).unwrap_or(from_oi);
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::OperationReordered { to_idx: new_oi, .. } =
+        session.execute(ProjectCommand::ReorderOperation {
+            setup_idx: si,
+            from_idx: from_oi,
+            to_slot: slot,
+        })?
+    else {
+        return Err("unexpected command outcome for ReorderOperation".into());
+    };
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
     let order: Vec<String> = proj.setups[si]
         .operations

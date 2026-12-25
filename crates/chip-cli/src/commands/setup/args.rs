@@ -21,6 +21,8 @@ pub enum SetupCommands {
     Remove(Box<SetupRemoveArgs>),
     /// Reorder a Setup to a target 0-based index (propagating carryover dirty invalidation).
     Reorder(Box<SetupReorderArgs>),
+    /// Rename an existing Setup without dirtying clean operations.
+    Rename(Box<SetupRenameArgs>),
     /// Configure stock geometry (`relative-box`, `fixed-box`, `relative-cylinder`, `fixed-cylinder`) and carryover.
     #[command(name = "set-stock")]
     SetStock(Box<SetupSetStockArgs>),
@@ -156,6 +158,24 @@ pub struct SetupReorderArgs {
     /// Destination 0-based index (`0..setups.len()`).
     #[arg(long)]
     pub to: usize,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupRenameArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Setup to rename (0-based index, ID, or name).
+    #[arg(long)]
+    pub setup: String,
+    /// New non-empty display name for the Setup.
+    #[arg(long)]
+    pub name: String,
     /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
     #[arg(short, long)]
     pub output: Option<PathBuf>,

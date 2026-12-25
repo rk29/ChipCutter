@@ -1,14 +1,12 @@
-//! Setup listing and structural lifecycle commands (`list`, `add`, `duplicate`, `remove`, `reorder`).
+//! Setup listing and structural lifecycle commands (`list`, `add`, `duplicate`, `remove`, `reorder`, `rename`).
 
 use chip_cam::RotaryDriveMode;
-use chip_project::{
-    ProjectDocument, add_setup_in_project, duplicate_setup_in_project,
-    move_setup_to_slot_in_project,
-};
+use chip_project::{CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession};
 use serde::Serialize;
 
 use super::args::{
-    SetupAddArgs, SetupDuplicateArgs, SetupListArgs, SetupRemoveArgs, SetupReorderArgs,
+    SetupAddArgs, SetupDuplicateArgs, SetupListArgs, SetupRemoveArgs, SetupRenameArgs,
+    SetupReorderArgs,
 };
 use crate::{
     commands::{
@@ -81,31 +79,43 @@ pub fn run_setup_list(args: SetupListArgs) -> Result<CliExitCode, Box<dyn std::e
 
 #[inline(never)]
 pub fn run_setup_add(args: SetupAddArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
-    let (new_idx, _) = add_setup_in_project(&mut proj);
-    if let Some(id) = args.id {
-        if id.trim().is_empty() {
-            return Err("--id must not be empty".into());
+    let proj = ProjectDocument::load_from_path(&args.project)?;
+    let work_offset = args.wcs_slot.as_deref().map(parse_wcs_slot).transpose()?;
+    let explicit_id = match args.id {
+        Some(id) => {
+            if id.trim().is_empty() {
+                return Err("--id must not be empty".into());
+            }
+            if proj.setups.iter().any(|s| s.id == id) {
+                return Err(format!("setup ID '{id}' already exists").into());
+            }
+            Some(id)
         }
-        if proj
-            .setups
-            .iter()
-            .enumerate()
-            .any(|(i, s)| i != new_idx && s.id == id)
-        {
-            return Err(format!("setup ID '{id}' already exists").into());
+        None => None,
+    };
+
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SetupAdded {
+        setup_idx: new_idx, ..
+    } = session.execute(ProjectCommand::AddSetup {
+        name: args.name,
+        work_offset,
+    })?
+    else {
+        return Err("unexpected command outcome for AddSetup".into());
+    };
+
+    if explicit_id.is_some() || args.post.is_some() {
+        let setup = &mut session.legacy_doc_mut().setups[new_idx];
+        if let Some(id) = explicit_id {
+            setup.id = id;
         }
-        proj.setups[new_idx].id = id;
+        if let Some(post) = args.post {
+            setup.post_profile = post;
+        }
     }
-    if let Some(name) = args.name {
-        proj.setups[new_idx].name = name;
-    }
-    if let Some(slot) = args.wcs_slot {
-        proj.setups[new_idx].wcs_slot = parse_wcs_slot(&slot)?;
-    }
-    if let Some(post) = args.post {
-        proj.setups[new_idx].post_profile = post;
-    }
+
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
     let s = &proj.setups[new_idx];
 
@@ -143,13 +153,19 @@ pub fn run_setup_add(args: SetupAddArgs) -> Result<CliExitCode, Box<dyn std::err
 pub fn run_setup_duplicate(
     args: SetupDuplicateArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let src_idx = find_setup_index(&proj, args.setup.as_deref())?;
-    let new_idx =
-        duplicate_setup_in_project(&mut proj, src_idx).ok_or("failed to duplicate setup")?;
-    if let Some(name) = args.name {
-        proj.setups[new_idx].name = name;
-    }
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SetupDuplicated {
+        setup_idx: new_idx, ..
+    } = session.execute(ProjectCommand::DuplicateSetup {
+        setup_idx: src_idx,
+        name: args.name,
+    })?
+    else {
+        return Err("unexpected command outcome for DuplicateSetup".into());
+    };
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
     let s = &proj.setups[new_idx];
 
@@ -182,21 +198,19 @@ pub fn run_setup_duplicate(
 
 #[inline(never)]
 pub fn run_setup_remove(args: SetupRemoveArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
-    if proj.setups.len() <= 1 {
-        return Err("cannot remove the last remaining setup in a project".into());
-    }
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, Some(&args.setup))?;
-    let removed = proj.setups.remove(idx);
-    // Clear any downstream carryover references to the removed setup
-    for s in &mut proj.setups {
-        if s.carryover_from_setup_id.as_deref() == Some(removed.id.as_str()) {
-            s.carryover_from_setup_id = None;
-            for op in &mut s.operations {
-                op.mark_dirty();
-            }
-        }
-    }
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SetupRemoved {
+        removed_id,
+        removed_name,
+        remaining_setups,
+        ..
+    } = session.execute(ProjectCommand::RemoveSetup { setup_idx: idx })?
+    else {
+        return Err("unexpected command outcome for RemoveSetup".into());
+    };
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
 
     if args.json {
@@ -208,16 +222,16 @@ pub fn run_setup_remove(args: SetupRemoveArgs) -> Result<CliExitCode, Box<dyn st
             output_path: String,
         }
         print_json(&Resp {
-            removed_id: removed.id,
-            removed_name: removed.name,
-            remaining_setups: proj.setups.len(),
+            removed_id,
+            removed_name,
+            remaining_setups,
             output_path: dest.display().to_string(),
         })?;
     } else {
         crate::cli_println!(
             "Removed setup '{}' ({}) from {}",
-            removed.id,
-            removed.name,
+            removed_id,
+            removed_name,
             dest.display()
         );
     }
@@ -228,10 +242,20 @@ pub fn run_setup_remove(args: SetupRemoveArgs) -> Result<CliExitCode, Box<dyn st
 pub fn run_setup_reorder(
     args: SetupReorderArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let from_idx = find_setup_index(&proj, Some(&args.setup))?;
     let slot = dest_index_to_slot(proj.setups.len(), from_idx, args.to)?;
-    let new_idx = move_setup_to_slot_in_project(&mut proj, from_idx, slot).unwrap_or(from_idx);
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SetupReordered {
+        to_idx: new_idx, ..
+    } = session.execute(ProjectCommand::ReorderSetup {
+        from_idx,
+        to_slot: slot,
+    })?
+    else {
+        return Err("unexpected command outcome for ReorderSetup".into());
+    };
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
     let order: Vec<String> = proj.setups.iter().map(|s| s.id.clone()).collect();
 
@@ -255,6 +279,52 @@ pub fn run_setup_reorder(
         crate::cli_println!(
             "Reordered setup '{}' from #{from_idx} to #{new_idx} -> {}",
             proj.setups[new_idx].id,
+            dest.display()
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_setup_rename(args: SetupRenameArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let proj = ProjectDocument::load_from_path(&args.project)?;
+    let idx = find_setup_index(&proj, Some(&args.setup))?;
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SetupRenamed {
+        setup_id,
+        old_name,
+        new_name,
+        ..
+    } = session.execute(ProjectCommand::RenameSetup {
+        setup_idx: idx,
+        name: args.name,
+    })?
+    else {
+        return Err("unexpected command outcome for RenameSetup".into());
+    };
+    let proj = session.into_document();
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+
+    if args.json {
+        #[derive(Serialize)]
+        struct Resp {
+            setup_id: String,
+            old_name: String,
+            name: String,
+            output_path: String,
+        }
+        print_json(&Resp {
+            setup_id,
+            old_name,
+            name: new_name,
+            output_path: dest.display().to_string(),
+        })?;
+    } else {
+        crate::cli_println!(
+            "Renamed setup '{}' ('{}' -> '{}') -> {}",
+            setup_id,
+            old_name,
+            new_name,
             dest.display()
         );
     }

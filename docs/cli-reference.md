@@ -9,8 +9,8 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 |---|---|
 | Binary | `chipcutter` (`v0.52.0`) |
 | Top-Level Commands | 26 |
-| Total Commands & Subcommands | 136 (124 executable leaves) |
-| Documented Arguments & Flags | 1235 |
+| Total Commands & Subcommands | 137 (125 executable leaves) |
+| Documented Arguments & Flags | 1240 |
 
 ## Quick Reference
 
@@ -36,7 +36,7 @@ chipcutter --version
 
 ## Command Directory
 
-### Authoring (6 top-level · 82 total)
+### Authoring (6 top-level · 83 total)
 
 Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operation, keep-out, and 3D workholding authoring.
 
@@ -57,6 +57,7 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
   - [`chipcutter setup duplicate`](#cmd-setup-duplicate) — Duplicate an existing Setup immediately after it with a unique ID and dirty cloned operations
   - [`chipcutter setup remove`](#cmd-setup-remove) — Remove a Setup from a project (updating any carryover references)
   - [`chipcutter setup reorder`](#cmd-setup-reorder) — Reorder a Setup to a target 0-based index (propagating carryover dirty invalidation)
+  - [`chipcutter setup rename`](#cmd-setup-rename) — Rename an existing Setup without dirtying clean operations
   - [`chipcutter setup set-stock`](#cmd-setup-set-stock) — Configure stock geometry (`relative-box`, `fixed-box`, `relative-cylinder`, `fixed-cylinder`) and carryover
   - [`chipcutter setup set-wcs`](#cmd-setup-set-wcs) — Configure Setup WCS orientation, origin anchor, offsets, axis flips, and Z clocking
   - [`chipcutter setup set-model-pose`](#cmd-setup-set-model-pose) — Orient and position the 3D CAD model independently for a single Setup (rigid SE(3) pose)
@@ -459,6 +460,7 @@ chipcutter setup <COMMAND>
 | [`duplicate`](#cmd-setup-duplicate) | Duplicate an existing Setup immediately after it with a unique ID and dirty cloned operations |
 | [`remove`](#cmd-setup-remove) | Remove a Setup from a project (updating any carryover references) |
 | [`reorder`](#cmd-setup-reorder) | Reorder a Setup to a target 0-based index (propagating carryover dirty invalidation) |
+| [`rename`](#cmd-setup-rename) | Rename an existing Setup without dirtying clean operations |
 | [`set-stock`](#cmd-setup-set-stock) | Configure stock geometry (`relative-box`, `fixed-box`, `relative-cylinder`, `fixed-cylinder`) and carryover |
 | [`set-wcs`](#cmd-setup-set-wcs) | Configure Setup WCS orientation, origin anchor, offsets, axis flips, and Z clocking |
 | [`set-model-pose`](#cmd-setup-set-model-pose) | Orient and position the 3D CAD model independently for a single Setup (rigid SE(3) pose) |
@@ -630,6 +632,30 @@ chipcutter setup reorder [OPTIONS] <PROJECT>
 |---|---|---|---|
 | `--setup <SETUP>` | required, value | — | Target Setup to move (0-based index, ID, or name) |
 | `--to <TO>` | required, value | — | Destination 0-based index (`0..setups.len()`) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-setup-rename"></a>
+##### `chipcutter setup rename`
+
+Rename an existing Setup without dirtying clean operations
+
+```bash
+chipcutter setup rename [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--setup <SETUP>` | required, value | — | Target Setup to rename (0-based index, ID, or name) |
+| `--name <NAME>` | required, value | — | New non-empty display name for the Setup |
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 

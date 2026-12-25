@@ -1,12 +1,12 @@
 # Setups, Stock, WCS, Model Pose, & 4th-Axis Rotary
 
-Covers all 17 `chipcutter setup` subcommands: `list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `arrange-parts`, `align-parts`, `pattern-parts`, `set-rotary`, `set-post`, and `set-target-bodies`.
+Covers all 19 `chipcutter setup` subcommands: `list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `rename`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `arrange-parts`, `align-parts`, `pattern-parts`, `nest-sheet`, `set-rotary`, `set-post`, and `set-target-bodies`.
 
 Setups can be targeted via `--setup <sel>` using a 0-based index (`0`), Setup ID (`setup_1`), or Setup name (`"Setup 1"`). Omitting `--setup` defaults to Setup 0 where optional. Every mutating subcommand accepts `-o, --output <path>` and `--json`.
 
 ---
 
-## 1. Setup Lifecycle (`list`, `inspect`, `add`, `duplicate`, `remove`, `reorder`)
+## 1. Setup Lifecycle (`list`, `inspect`, `add`, `duplicate`, `remove`, `reorder`, `rename`)
 
 ```bash
 chipcutter setup list <project_or_chipz> [--json]
@@ -20,6 +20,7 @@ chipcutter setup add <project> \
 chipcutter setup duplicate <project> [--setup <sel>] [--name <str>] [-o <out>] [--json]
 chipcutter setup remove <project> --setup <sel> [-o <out>] [--json]
 chipcutter setup reorder <project> --setup <sel> --to <0_based_idx> [-o <out>] [--json]
+chipcutter setup rename <project> --setup <sel> --name <new_name> [-o <out>] [--json]
 ```
 
 > **`setup inspect --json`** is the primary ground-truth command for verifying resolved WCS origin/axes (`wcs_frame`), raw stock bounds (`stock_aabb_wcs`), oriented stock frame (`stock_frame_wcs`), cylindrical envelope (`stock_cylinder`), posed part bounds (`model_aabb_wcs`), `clearance_z_wcs`, `retract_z_wcs`, `rotary_envelope`, `probed_pin_datum`, and `fixture_plates`.

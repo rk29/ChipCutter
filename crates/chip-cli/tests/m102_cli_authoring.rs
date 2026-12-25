@@ -7,7 +7,7 @@ use std::{
 
 use chip_cli::run_from_args;
 use chip_fixtures::sample_sculpted_dome_stl_bytes;
-use chip_project::ProjectDocument;
+use chip_project::{ProjectDocument, compute_operation_input_hash};
 use serde_json::Value;
 
 static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -1270,4 +1270,220 @@ fn p46_m2_sketch_transform_and_import_2d_cli() {
         "--json",
     ]);
     assert_ne!(bad.exit_code, 0);
+}
+
+#[test]
+fn p53_m3_cli_setup_rename_duplicate_wcs_carryover_and_rest_invalidation() {
+    let dir = fresh_temp_dir("p53_m3_session_parity");
+    let proj_path = dir.join("parity.chip.toml");
+    let p = proj_path.to_str().unwrap();
+
+    run_json(&[
+        "project",
+        "new",
+        p,
+        "--name",
+        "P53 M3 Parity",
+        "--pure-2d",
+        "--stock-x",
+        "100",
+        "--stock-y",
+        "60",
+        "--stock-z",
+        "10",
+        "--json",
+    ]);
+
+    // Add roughing + downstream Rest Machining op on setup_1
+    run_json(&[
+        "op",
+        "add",
+        p,
+        "--setup",
+        "setup_1",
+        "--strategy",
+        "pocket-2d",
+        "--id",
+        "op_rough",
+        "--name",
+        "Rough Pocket",
+        "--json",
+    ]);
+    run_json(&[
+        "op",
+        "add",
+        p,
+        "--setup",
+        "setup_1",
+        "--strategy",
+        "pocket-2d",
+        "--id",
+        "op_rest",
+        "--name",
+        "Rest Pocket",
+        "--rest-mode",
+        "preceding",
+        "--json",
+    ]);
+
+    let doc_before_rename = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let hash_before_rename = compute_operation_input_hash(&doc_before_rename, 0, 0, 0).unwrap();
+
+    // 1. `setup rename` updates title, emits expected JSON schema, and preserves Clean op hash
+    let renamed = run_json(&[
+        "setup",
+        "rename",
+        p,
+        "--setup",
+        "setup_1",
+        "--name",
+        "  Op 1 Top Face  ",
+        "--json",
+    ]);
+    assert_eq!(renamed["setup_id"], "setup_1");
+    assert_eq!(renamed["old_name"], doc_before_rename.setups[0].name);
+    assert_eq!(renamed["name"], "Op 1 Top Face");
+    assert!(renamed["output_path"].as_str().is_some());
+
+    let doc_after_rename = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(doc_after_rename.setups[0].name, "Op 1 Top Face");
+    let hash_after_rename = compute_operation_input_hash(&doc_after_rename, 0, 0, 0).unwrap();
+    assert_eq!(hash_before_rename, hash_after_rename);
+
+    // 2. Blank setup rename exits non-zero and leaves project untouched
+    let blank = run_from_args([
+        "chipcutter",
+        "setup",
+        "rename",
+        p,
+        "--setup",
+        "setup_1",
+        "--name",
+        "   ",
+        "--json",
+    ]);
+    assert_ne!(blank.exit_code, 0, "blank setup name must fail");
+    let doc_after_blank = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(doc_after_blank.setups[0].name, "Op 1 Top Face");
+
+    // 3. `op suppress` and `op reorder` on upstream roughing op invalidate downstream Rest op hash
+    let rest_hash_baseline = compute_operation_input_hash(&doc_after_blank, 0, 1, 0).unwrap();
+
+    let sup = run_json(&["op", "suppress", p, "--op", "op_rough", "--json"]);
+    assert_eq!(sup["suppressed"], true);
+    let doc_after_sup = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let rest_hash_sup = compute_operation_input_hash(&doc_after_sup, 0, 1, 0).unwrap();
+    assert_ne!(
+        rest_hash_baseline, rest_hash_sup,
+        "suppressing upstream op must invalidate downstream Rest Machining op"
+    );
+
+    run_json(&["op", "unsuppress", p, "--op", "op_rough", "--json"]);
+    let doc_after_unsup = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let rest_hash_unsup = compute_operation_input_hash(&doc_after_unsup, 0, 1, 0).unwrap();
+    assert_eq!(rest_hash_baseline, rest_hash_unsup);
+
+    // Reorder `op_rough` after `op_rest` -> `op_rest` is now index 0 with no upstream roughing op
+    let reord = run_json(&[
+        "op", "reorder", p, "--op", "op_rough", "--to", "1", "--json",
+    ]);
+    assert_eq!(reord["to_index"], 1);
+    let doc_after_reord = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(doc_after_reord.setups[0].operations[0].id, "op_rest");
+    let rest_hash_reord = compute_operation_input_hash(&doc_after_reord, 0, 0, 0).unwrap();
+    assert_ne!(
+        rest_hash_baseline, rest_hash_reord,
+        "reordering upstream op past downstream Rest Machining op must invalidate it"
+    );
+
+    // 4. `setup duplicate` allocates unique non-colliding WCS slots (G54 -> G55 -> G56)
+    let dup1 = run_json(&[
+        "setup",
+        "duplicate",
+        p,
+        "--setup",
+        "setup_1",
+        "--name",
+        "Op 2 Flip",
+        "--json",
+    ]);
+    let dup1_id = dup1["id"].as_str().unwrap().to_string();
+    let dup2 = run_json(&[
+        "setup",
+        "duplicate",
+        p,
+        "--setup",
+        "setup_1",
+        "--name",
+        "Op 3 Side",
+        "--json",
+    ]);
+    let dup2_id = dup2["id"].as_str().unwrap().to_string();
+
+    let listed = run_json(&["setup", "list", p, "--json"]);
+    let slots: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["wcs_slot"].as_str().unwrap())
+        .collect();
+    assert_eq!(slots, vec!["G54", "G56", "G55"]);
+
+    // 5. Carryover cleanup when upstream `setup_1` is removed
+    run_json(&[
+        "setup",
+        "set-stock",
+        p,
+        "--setup",
+        &dup1_id,
+        "--carryover-from",
+        "setup_1",
+        "--json",
+    ]);
+    let before_rm = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let dup1_idx_before = before_rm
+        .setups
+        .iter()
+        .position(|s| s.id == dup1_id)
+        .unwrap();
+    assert_eq!(
+        before_rm.setups[dup1_idx_before]
+            .carryover_from_setup_id
+            .as_deref(),
+        Some("setup_1")
+    );
+    let dup1_hash_before = compute_operation_input_hash(&before_rm, dup1_idx_before, 0, 0).unwrap();
+
+    let rm = run_json(&["setup", "remove", p, "--setup", "setup_1", "--json"]);
+    assert_eq!(rm["removed_id"], "setup_1");
+    assert_eq!(rm["remaining_setups"], 2);
+
+    let after_rm = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let dup1_idx_after = after_rm
+        .setups
+        .iter()
+        .position(|s| s.id == dup1_id)
+        .unwrap();
+    assert_eq!(
+        after_rm.setups[dup1_idx_after].carryover_from_setup_id,
+        None
+    );
+    let dup1_hash_after = compute_operation_input_hash(&after_rm, dup1_idx_after, 0, 0).unwrap();
+    assert_ne!(dup1_hash_before, dup1_hash_after);
+
+    // Removing down to 1 setup succeeds, then removing the final remaining setup exits non-zero
+    run_json(&["setup", "remove", p, "--setup", &dup2_id, "--json"]);
+    let rm_last = run_from_args([
+        "chipcutter",
+        "setup",
+        "remove",
+        p,
+        "--setup",
+        &dup1_id,
+        "--json",
+    ]);
+    assert_ne!(
+        rm_last.exit_code, 0,
+        "removing the last remaining setup must fail"
+    );
 }

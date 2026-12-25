@@ -1,5 +1,5 @@
 //! `chipcutter setup` — Setup creation, inspection, stock, WCS, model pose, rotary, post, and target body authoring
-//! (`list`, `inspect`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`,
+//! (`list`, `inspect`, `add`, `duplicate`, `remove`, `reorder`, `rename`, `set-stock`, `set-wcs`, `set-model-pose`,
 //! `set-rotary`, `set-post`, `set-target-bodies`).
 
 mod args;
@@ -14,12 +14,13 @@ mod tests;
 pub use args::{
     SetupAddArgs, SetupAlignPartsArgs, SetupArrangePartsArgs, SetupCommands, SetupDuplicateArgs,
     SetupInspectArgs, SetupListArgs, SetupListPartsArgs, SetupNestSheetArgs, SetupPatternPartsArgs,
-    SetupRemoveArgs, SetupReorderArgs, SetupSetModelPoseArgs, SetupSetPartPoseArgs,
-    SetupSetPostArgs, SetupSetRotaryArgs, SetupSetStockArgs, SetupSetTargetBodiesArgs,
-    SetupSetWcsArgs,
+    SetupRemoveArgs, SetupRenameArgs, SetupReorderArgs, SetupSetModelPoseArgs,
+    SetupSetPartPoseArgs, SetupSetPostArgs, SetupSetRotaryArgs, SetupSetStockArgs,
+    SetupSetTargetBodiesArgs, SetupSetWcsArgs,
 };
 pub use crud::{
-    run_setup_add, run_setup_duplicate, run_setup_list, run_setup_remove, run_setup_reorder,
+    run_setup_add, run_setup_duplicate, run_setup_list, run_setup_remove, run_setup_rename,
+    run_setup_reorder,
 };
 pub use inspect::{run_setup_inspect, run_setup_list_parts};
 pub use nesting_patterns::{run_setup_nest_sheet, run_setup_pattern_parts};
@@ -82,6 +83,7 @@ pub fn dispatch_setup(cmd: SetupCommands) -> Result<CliExitCode, Box<dyn std::er
         SetupCommands::Duplicate(args) => run_setup_duplicate(*args),
         SetupCommands::Remove(args) => run_setup_remove(*args),
         SetupCommands::Reorder(args) => run_setup_reorder(*args),
+        SetupCommands::Rename(args) => run_setup_rename(*args),
         SetupCommands::SetStock(args) => run_setup_set_stock(*args),
         SetupCommands::SetWcs(args) => run_setup_set_wcs(*args),
         SetupCommands::SetModelPose(args) => run_setup_set_model_pose(*args),

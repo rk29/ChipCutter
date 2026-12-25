@@ -682,7 +682,7 @@ layout: null
 
   <section class="cli-hero">
     <div class="cli-shell">
-      <span class="hero-badge">chipcutter v0.52.0 · Auto-Generated from clap · 136 Commands · 1235 Arguments &amp; Flags</span>
+      <span class="hero-badge">chipcutter v0.52.0 · Auto-Generated from clap · 137 Commands · 1240 Arguments &amp; Flags</span>
       <h1>ChipCutter Headless CLI Reference</h1>
       <p class="cli-lead">ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, &amp; profile libraries)</p>
       <div class="cli-hero-links">
@@ -702,14 +702,14 @@ layout: null
         </div>
         <div class="cli-filter-row">
           <div class="cli-pills" role="group" aria-label="Filter by category">
-            <button type="button" class="cli-pill active" data-filter="all" aria-pressed="true">All <span class="pill-count">136</span></button>
-            <button type="button" class="cli-pill" data-filter="authoring" aria-pressed="false">Authoring <span class="pill-count">82</span></button>
+            <button type="button" class="cli-pill active" data-filter="all" aria-pressed="true">All <span class="pill-count">137</span></button>
+            <button type="button" class="cli-pill" data-filter="authoring" aria-pressed="false">Authoring <span class="pill-count">83</span></button>
             <button type="button" class="cli-pill" data-filter="analysis-import" aria-pressed="false">Analysis &amp; Import <span class="pill-count">9</span></button>
             <button type="button" class="cli-pill" data-filter="pipeline" aria-pressed="false">Pipeline <span class="pill-count">5</span></button>
             <button type="button" class="cli-pill" data-filter="libraries-profiles" aria-pressed="false">Libraries &amp; Profiles <span class="pill-count">34</span></button>
             <button type="button" class="cli-pill" data-filter="automation" aria-pressed="false">Automation <span class="pill-count">6</span></button>
           </div>
-          <div id="cli-match-count" class="cli-match-count" aria-live="polite">Showing 136 of 136 commands</div>
+          <div id="cli-match-count" class="cli-match-count" aria-live="polite">Showing 137 of 137 commands</div>
         </div>
       </div>
     </div>
@@ -747,6 +747,7 @@ layout: null
           <li class="toc-d1" data-toc-cmd="cmd-setup-duplicate" data-toc-cat="authoring"><a href="#cmd-setup-duplicate"><code>duplicate</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-remove" data-toc-cat="authoring"><a href="#cmd-setup-remove"><code>remove</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-reorder" data-toc-cat="authoring"><a href="#cmd-setup-reorder"><code>reorder</code></a></li>
+          <li class="toc-d1" data-toc-cmd="cmd-setup-rename" data-toc-cat="authoring"><a href="#cmd-setup-rename"><code>rename</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-set-stock" data-toc-cat="authoring"><a href="#cmd-setup-set-stock"><code>set-stock</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-set-wcs" data-toc-cat="authoring"><a href="#cmd-setup-set-wcs"><code>set-wcs</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-set-model-pose" data-toc-cat="authoring"><a href="#cmd-setup-set-model-pose"><code>set-model-pose</code></a></li>
@@ -919,7 +920,7 @@ chipcutter --version</code></pre>
 
       <section class="cli-cat-section" id="cat-authoring" data-category-section="authoring">
         <div class="cli-cat-head">
-          <h2>Authoring <span class="cat-count">82 commands</span></h2>
+          <h2>Authoring <span class="cat-count">83 commands</span></h2>
           <p>Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operation, keep-out, and 3D workholding authoring.</p>
         </div>
         <article class="cmd-card cmd-depth-0" id="cmd-project" data-cmd-slug="cmd-project" data-category="authoring" data-search="chipcutter project cmd-project authoring project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `remove-model`, `save`) new info set-properties swap-machine add-model list-models remove-model save">
@@ -1534,12 +1535,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-0" id="cmd-setup" data-cmd-slug="cmd-setup" data-category="authoring" data-search="chipcutter setup cmd-setup authoring clamping setup authoring (`list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `set-rotary`, `set-post`, `set-target-bodies`) list inspect list-parts add duplicate remove reorder set-stock set-wcs set-model-pose set-part-pose arrange-parts align-parts pattern-parts nest-sheet set-rotary set-post set-target-bodies">
+        <article class="cmd-card cmd-depth-0" id="cmd-setup" data-cmd-slug="cmd-setup" data-category="authoring" data-search="chipcutter setup cmd-setup authoring clamping setup authoring (`list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `set-rotary`, `set-post`, `set-target-bodies`) list inspect list-parts add duplicate remove reorder rename set-stock set-wcs set-model-pose set-part-pose arrange-parts align-parts pattern-parts nest-sheet set-rotary set-post set-target-bodies">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter setup</code>
-                <span class="badge badge-group">18 subcommands</span>
+                <span class="badge badge-group">19 subcommands</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -1562,6 +1563,7 @@ chipcutter --version</code></pre>
                   <a class="cmd-subchip" href="#cmd-setup-duplicate"><code>duplicate</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-remove"><code>remove</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-reorder"><code>reorder</code></a>
+                  <a class="cmd-subchip" href="#cmd-setup-rename"><code>rename</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-set-stock"><code>set-stock</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-set-wcs"><code>set-wcs</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-set-model-pose"><code>set-model-pose</code></a>
@@ -1992,6 +1994,73 @@ chipcutter --version</code></pre>
                       <td class="col-type"><span class="badge badge-req">required</span> <span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Destination 0-based index (<code>0..setups.len()</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>-o</code>, <code>--output &lt;OUTPUT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional output <code>.chip.toml</code> path (overwrites <code>project</code> in place if omitted)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--json</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Emit structured JSON output to stdout</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        </article>
+        <article class="cmd-card cmd-depth-1" id="cmd-setup-rename" data-cmd-slug="cmd-setup-rename" data-category="authoring" data-search="chipcutter setup rename cmd-setup-rename authoring rename an existing setup without dirtying clean operations path to `.chip.toml` project file --setup target setup to rename (0-based index, id, or name) --name new non-empty display name for the setup --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
+          <details class="cmd-details" open>
+            <summary class="cmd-summary">
+              <div class="cmd-title-row">
+                <code class="cmd-invocation">chipcutter setup rename</code>
+                <span class="badge badge-muted">5 args</span>
+                <span class="badge badge-cat">Authoring</span>
+              </div>
+              <div class="cmd-summary-actions">
+                <a class="cli-anchor" href="#cmd-setup-rename" aria-label="Permalink to chipcutter setup rename">#</a>
+              </div>
+            </summary>
+            <div class="cmd-body">
+              <p class="cmd-about">Rename an existing Setup without dirtying clean operations</p>
+              <div class="cli-code-wrap">
+                <pre><code>chipcutter setup rename [OPTIONS] &lt;PROJECT&gt;</code></pre>
+                <button type="button" class="cli-copy-btn" data-copy="chipcutter setup rename">Copy</button>
+              </div>
+              <div class="cmd-subheading">Positional Arguments</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Argument</th><th>Status</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>&lt;PROJECT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> </td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Path to <code>.chip.toml</code> project file</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="cmd-subheading">Options &amp; Flags</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>--setup &lt;SETUP&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> <span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Target Setup to rename (0-based index, ID, or name)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--name &lt;NAME&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> <span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">New non-empty display name for the Setup</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>-o</code>, <code>--output &lt;OUTPUT&gt;</code></td>
