@@ -27,6 +27,17 @@ def normalize_ws(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+# Match standalone `@tag` tokens (e.g. Gherkin `@ignore`, `@disabled`) that are
+# not part of an email address and not already wrapped in Markdown backticks so
+# GitHub Releases does not treat them as `@username` mentions/contributors.
+_UNQUOTED_AT_TAG_RE = re.compile(r"(?<![A-Za-z0-9._%+\-`])(@[A-Za-z0-9][A-Za-z0-9_-]*)(?!`)")
+
+
+def escape_github_mentions(text: str) -> str:
+    """Wrap standalone `@tag` tokens in Markdown inline code backticks."""
+    return _UNQUOTED_AT_TAG_RE.sub(r"`\1`", text)
+
+
 def extract_notes(metainfo_path: Path, version: str) -> str | None:
     target = version.lstrip("v").strip()
     tree = ET.parse(metainfo_path)
@@ -54,7 +65,7 @@ def extract_notes(metainfo_path: Path, version: str) -> str | None:
 
     for child in desc:
         if child.tag == "p":
-            para = normalize_ws("".join(child.itertext()))
+            para = escape_github_mentions(normalize_ws("".join(child.itertext())))
             if para:
                 lines.append(para)
                 lines.append("")
@@ -62,7 +73,7 @@ def extract_notes(metainfo_path: Path, version: str) -> str | None:
         elif child.tag == "ul":
             bullets: list[str] = []
             for li in child.findall("li"):
-                item = normalize_ws("".join(li.itertext()))
+                item = escape_github_mentions(normalize_ws("".join(li.itertext())))
                 if item:
                     bullets.append(f"- {item}")
             if bullets:
