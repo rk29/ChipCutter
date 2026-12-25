@@ -3,7 +3,7 @@
 Welcome to the **ChipCutter Tutorials** library. Each tutorial is a self-contained, illustrated Markdown walkthrough that takes you from a starter 3D **STEP** solid, **DXF/SVG** drawing, or built-in **2D Sketch** all the way through setup, unified **`Geometry`** cutting-area controls with live 3D boundary previews, toolpath generation (`Ctrl+G`), 3D **Heightmap** and **Tri-Dexel** volumetric simulation, and safety-verified **GRBL / FluidNC** and **LinuxCNC** G-code.
 
 > [!TIP]
-> Want to browse finished visual previews of all 34 documented built-in projects first? Visit the [**Illustrated Sample Projects Gallery**](../samples/README.md) with thumbnails and operation-by-operation simulation screenshots.
+> Want to browse finished visual previews of all 40 documented built-in projects first? Visit the [**Illustrated Sample Projects Gallery**](../samples/README.md) with thumbnails and operation-by-operation simulation screenshots.
 
 > [!WARNING]
 > **CNC Machine Safety First:** ChipCutter verifies toolpaths against modeled stock, target B-Rep/mesh geometry, and any enabled 3D workholding fixtures (`Setup → Fixtures`, Rule 6 `FixtureCollision`), but it cannot detect unmodeled hardware on your physical table. Always verify `0 Crashes` in ChipCutter's 3D Simulation, confirm your physical fixtures and `G54`/`G55` zeros match your project, and run an air-cut or single-block dry run on any new program.
@@ -63,6 +63,8 @@ Work through the guides in order if you are new to ChipCutter, or jump directly 
 | 31 | [**Overhang-Safe Milling, Face-Anchored Sketches, Multi-Body Filtering, Boss Clearing, & Imported 3D Fixtures**](31-overhang-safe-milling-and-advanced-cad.md) | **`Avoid Model Overhangs`** (`avoid_model_overhangs`) + cross-angle `Indexed 3+1` (`0°/120°/240°`) Tri-Dexel carryover on overhanging lofted blades, boss clearing (**`Outside Selected Bosses (To Stock)`**), associative **`SketchAnchor::PlanarFace`** sketches on 3D STEP faces, multi-body **`Setup.target_bodies`** isolation, & **`ModelRole::Fixture` + `FixtureKind::ImportedModel`** 3D stop blocks | `Triple-Helix Overhang Loft` (`--sample triple-helix-overhang`) & `Reach / Measure Block, Boss Clearing & Imported Stop Fixture` (`--sample reach-measure-bosses`) | **Available** |
 | 32 | [**Parametric 2D Sketching, Unit-Aware `.3mf` Meshes, & Cubic-Bézier `.svg` Import**](32-parametric-sketching-3mf-svg.md) | Expression-driven parametric 2D sketches (`Rectangle`, `Circle`, `Slot`, `PointPattern` bolt circles, TrueType outline text with counter-islands, 1-pass Hershey single-line engraving), unit-aware `.3mf` OPC mesh surfacing (`Adaptive3D` + `Scallop3D`), & `96 DPI` `.svg` cubic-Bézier biarc import emitting true `G2`/`G3` arcs | `Engraved Nameplate` (`--sample nameplate`), [`assets/08-bracket.3mf`](assets/08-bracket.3mf) (`--sample mesh-3mf-bracket`), & [`assets/13-badge-logo.svg`](assets/13-badge-logo.svg) (`--sample svg-badge`) | **Available** |
 | 33 | [**Scriptable Headless CLI Project Authoring & CI/Batch Automation**](33-scriptable-cli-project-authoring.md) | End-to-end headless `chipcutter` CAM authoring & CI automation (`project`, `setup`, `sketch`, `op`, `keepout`, `tools`, `posts`, `workholding`, `generate --emit-cl`, `measure`, `reach`, `advisor`, `validate --strict-physics`, `simulate --engine tri-dexel`, `bundle pack`, & `build`) with `CHIPCUTTER_CONFIG_DIR` isolation & `--json` contracts | Self-contained runnable Bash script (zero external CAD required) | **Available** |
+| 34 | [**Open 2D Pocketing from a Single Vertical Face**](34-open-pocket-vertical-face.md) | Single vertical face selection (`VerticalWall`: planar, convex/concave cylindrical, & extruded walls), automatic XY stock half-space partitioning, free-air entry, convex tangent overrun (zero corner cusps), part Z-slab anti-gouge subtraction, live teal `[Geometry]` clearing preview, `2D Adaptive` vs. `2D Pocket (Contour Parallel)`, & `chipcutter op select --faces` | [`assets/34-vertical-wall-bar.step`](assets/34-vertical-wall-bar.step) (`--sample vertical-wall-bar-rounding`) | **Available** |
+| 35 | [**Direct 2.5D Machining on STL & Triangle Meshes**](35-stl-mesh-25d-machining.md) | Pure-Rust STL/mesh 2.5D feature extraction (flat Z-planes, internal cylindrical holes, external cylindrical bosses/rounded ends, exact arc-preserving outer silhouettes), **Model Inspector** / **Entity Inspector** / `chipcutter inspect --json` feature readouts, fast `Facing` / `2D Adaptive` / `DrillBore` / `HelicalBore` / `Contour2D + Tabs` directly on binary `.stl` emitting `G2`/`G3` arcs, & STL vertical-face open-pocket synergy | [`assets/35-stl-prismatic-25d.stl`](assets/35-stl-prismatic-25d.stl) (`--sample stl-prismatic-25d`) | **Available** |
 
 ---
 
@@ -95,6 +97,8 @@ Each tutorial starts from an **empty project** (or a clean seeded revision) and 
 | [`21-sloped-boss-deburr.step`](assets/21-sloped-boss-deburr.step) | `80 × 50 × 23 mm` stepped shelf (`Z = 14 mm`) & curved 3D circular-arc arch (`Z = 15..23 mm`) for `Deburr3D` wall-trimming | `chipcutter generate-sample-step <out.step> --tutorial 21-deburr-boss` |
 | [`21-overhang-flange.step`](assets/21-overhang-flange.step) | `80 × 50 × 18 mm` T-shaped stepped overhang flange (`12 mm` underside lips at `Z = 12 mm`) for Lollipop back-chamfering | `chipcutter generate-sample-step <out.step> --tutorial 21-deburr-flange` |
 | [`22-undercut-deburr-block.step`](assets/22-undercut-deburr-block.step) | `100 × 80 × 28 mm` manifold block with DIN 650 M8 T-slot, `60°` dovetail guideway, & `+Y` concave overhang groove | `chipcutter generate-sample-step <out.step> --tutorial 22-undercut-block` |
+| [`34-vertical-wall-bar.step`](assets/34-vertical-wall-bar.step) | `80 × 30 × 14 mm` stepped rounded-end aluminum bar (`R15 mm` convex cylindrical `+X` end + `X = 18 mm` vertical planar shoulder) | `chipcutter generate-sample-step <out.step> --tutorial vertical-wall-bar-rounding` |
+| [`35-stl-prismatic-25d.stl`](assets/35-stl-prismatic-25d.stl) | Watertight `96 × 60 × 14 mm` binary `.stl` rounded-end mounting bracket (`Z = 8 mm` pocket, `2× Ø6 mm` holes, `Ø12 mm` bore, `R30 mm` nose) | `chipcutter generate-sample-step <out.stl> --tutorial stl-prismatic-25d` |
 
 You can launch any starter STEP, mesh, or DXF model directly into an empty ChipCutter workspace:
 
@@ -106,7 +110,7 @@ chip-gui docs/tutorials/assets/01-facing-billet.step
 
 ## Tutorial Authoring & Screenshot Conventions
 
-All ChipCutter guides (`00`–`33`) follow a uniform 7-part structure so machinists and contributors can scan any strategy quickly:
+All ChipCutter guides (`00`–`35`) follow a uniform 7-part structure so machinists and contributors can scan any strategy quickly:
 
 1. **Goal & What You'll Learn** — Target machining outcome and key takeaways.
 2. **Prerequisites & Starter Project** — How to open the exact starter model or sample job.
@@ -124,8 +128,8 @@ Screenshots are stored under `docs/images/tutorials/<nn>-<slug>/<step>-<name>.pn
 # Capture screenshots for all tutorials across all milestones:
 ./scripts/capture_tutorial_screenshots.sh --milestone all
 
-# Capture only a single milestone (13, 14, 15, 22, 23, 24, 47, 63, 69, 70, 96, or 135):
-./scripts/capture_tutorial_screenshots.sh --milestone 135
+# Capture only a single milestone (13, 14, 15, 22, 23, 24, 47, 63, 69, 70, 96, 135, or 152):
+./scripts/capture_tutorial_screenshots.sh --milestone 152
 
 # Or capture a single tutorial in Daylight Light theme:
 ./scripts/capture_tutorial_screenshots.sh --tutorial 13-pure2d-dxf-svg-workflow --theme light

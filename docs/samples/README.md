@@ -29,6 +29,7 @@ Browse every built-in sample project included in **ChipCutter**. Click any thumb
 | [![Left/Right Mirrored Bracket Pair](../images/samples/mirrored-pair-brackets/thumb.png)](mirrored-pair-brackets.md) | [**Left/Right Mirrored Bracket Pair**](mirrored-pair-brackets.md)<br>Handed `64 × 48 × 12 mm` 6061-T6 aluminum mounting bracket mirrored across the `YZ` plane (`x = -3.5 mm`) into an opposite-handed L/R pair with Facing, mirrored B-Rep pocketing, 4× drilling, and a shared holding bridge across the `7 mm` spine channel. | 1 Setup · 4 Ops | `--sample mirrored-pair-brackets` |
 | [![Multi-Up Batch Plate (3x2 Rectangular Array)](../images/samples/batch-rectangular-array/thumb.png)](batch-rectangular-array.md) | [**Multi-Up Batch Plate (`3×2` Rectangular Array)**](batch-rectangular-array.md)<br>Six-up `3 × 2` batch array of `44 × 32 × 10 mm` R4-filleted 6061-T6 clamp plates on `51 × 39 mm` pitch (`7 mm` cutter channels) with Facing, 6× center pockets, 12× mounting holes, and `7` shared holding bridges linking rows and columns. | 1 Setup · 4 Ops | `--sample batch-rectangular-array` |
 | [![Radial Clamp Lugs (6x Polar Array)](../images/samples/polar-radial-array/thumb.png)](polar-radial-array.md) | [**Radial Clamp Lugs (`6×` Polar Array)**](polar-radial-array.md)<br>Six tapered 6061-T6 radial clamp lugs arrayed at `60°` increments (`rotate_instances = true`) around `(0, 0)` with Facing, `Ø88 mm` bolt-circle drilling, and tabbed outer silhouette profiling. | 1 Setup · 3 Ops | `--sample polar-radial-array` |
+| [![Vertical-Face Bar Rounding & Open Step](../images/samples/vertical-wall-bar-rounding/thumb.png)](vertical-wall-bar-rounding.md) | [**Vertical-Face Bar Rounding & Open Step**](vertical-wall-bar-rounding.md)<br>`80 × 30 × 14 mm` 6061-T6 stepped rounded-end bar machined from rectangular bar stock by picking ONLY single vertical faces: `2D Adaptive` rounds the `R15 mm` convex cylindrical nose with zero corner cusps and `2D Pocket` clears the `-X` planar step shoulder from free air. | 1 Setup · 2 Ops | `--sample vertical-wall-bar-rounding` |
 
 ---
 
@@ -62,6 +63,7 @@ Browse every built-in sample project included in **ChipCutter**. Click any thumb
 | [![Relief Wave OBJ](../images/samples/mesh-wave/thumb.png)](mesh-wave.md) | [**Relief Wave (OBJ Mesh Finishing)**](mesh-wave.md)<br>`80 × 60 × 15 mm` sculpted sinusoidal relief showcasing 3D Adaptive Roughing, 45° 3D Parallel Raster Finishing, and 3D Constant-Scallop Finishing. | 1 Setup · 3 Ops | `--sample mesh-wave` |
 | [![Sculpted Mount Bracket 3MF](../images/samples/mesh-3mf-bracket/thumb.png)](mesh-3mf-bracket.md) | [**Sculpted Mount Bracket (Unit-Aware 3MF Mesh)**](mesh-3mf-bracket.md)<br>`80 × 56 × 20 mm` watertight millimeter `.3mf` sculpted mounting bracket machined with 3D Adaptive Roughing and 3D Constant-Scallop Finishing. | 1 Setup · 2 Ops | `--sample mesh-3mf-bracket` |
 | [![Y-Up STL Orientation & 1.5x Scale Rescue](../images/samples/yup-stl-rescue/thumb.png)](yup-stl-rescue.md) | [**Y-Up STL Orientation & `1.5×` Scale Rescue**](yup-stl-rescue.md)<br>One-click Y-Up STL rescue separating project-level uniform `1.5×` scale (`ModelEntry.transform`) from per-setup rigid `Y-Up -> Z-Up` placement (`Setup.model_transform`) with 3D Adaptive + Parallel finishing. | 1 Setup · 2 Ops | `--sample yup-stl-rescue` |
+| [![Prismatic STL Bracket (2.5D Feature Extraction)](../images/samples/stl-prismatic-25d/thumb.png)](stl-prismatic-25d.md) | [**Prismatic STL Bracket (2.5D Feature Extraction)**](stl-prismatic-25d.md)<br>Watertight `96 × 60 × 14 mm` binary `.stl` rounded-end mounting bracket (zero STEP bodies) automatically segmented into flat Z-planes, `2× Ø6 mm` & `Ø12 mm` internal holes, and an exact `R30 mm` arc-preserving outer silhouette for Facing, 2D Adaptive, Drilling, Helical Boring, and tabbed Contouring. | 1 Setup · 5 Ops | `--sample stl-prismatic-25d` |
 
 ---
 
@@ -106,4 +108,4 @@ Every full-resolution screenshot, `480 px` thumbnail, and per-operation completi
 ./scripts/capture_sample_gallery.sh
 ```
 
-See also the step-by-step [**ChipCutter Tutorials (`00`–`33`)**](../tutorials/README.md) if you want to build each strategy from scratch.
+See also the step-by-step [**ChipCutter Tutorials (`00`–`35`)**](../tutorials/README.md) if you want to build each strategy from scratch.

@@ -4,6 +4,7 @@ mod periodic_helical;
 mod prismatic;
 mod specialty;
 mod tutorials;
+mod vertical_wall;
 
 use thiserror::Error;
 
@@ -43,3 +44,4 @@ pub use tutorials::{
     tutorial_contour_plate_step, tutorial_drill_bore_plate_step, tutorial_facing_billet_step,
     tutorial_indexed_4side_block_step, tutorial_pocket_block_step,
 };
+pub use vertical_wall::{sample_vertical_wall_bar_step, sample_vertical_wall_bar_step_bytes};

@@ -25,11 +25,15 @@ pub use chip_demos::{GALLERY_CATALOG as SAMPLE_CATALOG, SampleCategory, SampleId
 /// Returns the GUI [`IconKind`] representing a built-in [`SampleId`] in the Welcome Gallery.
 const fn sample_icon(id: SampleId) -> IconKind {
     match id {
-        SampleId::AdaptiveRestDemo | SampleId::FeedOptPocket => IconKind::Adaptive2D,
+        SampleId::AdaptiveRestDemo
+        | SampleId::FeedOptPocket
+        | SampleId::VerticalWallBarRounding => IconKind::Adaptive2D,
         SampleId::VCarveSignAndInlay | SampleId::RotaryWrappedEngraving => IconKind::VCarve,
         SampleId::EngravedNameplate => IconKind::Sketch2D,
         SampleId::Pure2dRouterPanel | SampleId::SvgBadgeSign => IconKind::VectorImport,
-        SampleId::MultiFeatureBracket | SampleId::ReachMeasureBosses => IconKind::Pocket2D,
+        SampleId::MultiFeatureBracket
+        | SampleId::ReachMeasureBosses
+        | SampleId::StlPrismatic25d => IconKind::Pocket2D,
         SampleId::MultiFeatureBracketTilted
         | SampleId::RotaryIndexedShaft
         | SampleId::RotaryHelicalFlute
@@ -765,7 +769,7 @@ mod tests {
             SampleId::from_cli_slug("14-reload-v2"),
             Ok(SampleId::TutorialReloadV2)
         );
-        assert_eq!(SAMPLE_CATALOG.len(), 37);
+        assert_eq!(SAMPLE_CATALOG.len(), 39);
         assert!(SampleId::from_cli_slug("nonexistent").is_err());
     }
 

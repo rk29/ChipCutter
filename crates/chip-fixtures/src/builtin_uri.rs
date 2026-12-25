@@ -17,8 +17,9 @@ use crate::{
     sample_revised_part_pair_step, sample_rotary_shaft_stl_bytes, sample_router_panel_dxf,
     sample_sculpted_dome_stl_bytes, sample_sculpted_mount_3mf_bytes,
     sample_sloped_boss_stepped_pocket_step, sample_step_stop_fixture_stl_bytes,
-    sample_svg_badge_bytes, sample_threaded_manifold_step, sample_triple_helix_loft_stl_bytes,
-    sample_two_sided_vise_part_stl_bytes, sample_undercut_deburr_block_step_bytes,
+    sample_stl_prismatic_25d_stl_bytes, sample_svg_badge_bytes, sample_threaded_manifold_step,
+    sample_triple_helix_loft_stl_bytes, sample_two_sided_vise_part_stl_bytes,
+    sample_undercut_deburr_block_step_bytes, sample_vertical_wall_bar_step_bytes,
     tutorial_adaptive_pocket_step, tutorial_chamfer_engrave_block_step,
     tutorial_contour_plate_step, tutorial_drill_bore_plate_step, tutorial_facing_billet_step,
     tutorial_indexed_4side_block_step, tutorial_pocket_block_step, tutorial_yup_bracket_stl_bytes,
@@ -124,6 +125,8 @@ enum BuiltinAssetGenerator {
     HandedMountingBracketStep,
     BatchClampPlateStep,
     RadialClampLugStep,
+    VerticalWallBarStep,
+    StlPrismatic25dStl,
 }
 
 impl BuiltinAssetGenerator {
@@ -179,6 +182,8 @@ impl BuiltinAssetGenerator {
             Self::HandedMountingBracketStep => sample_handed_mounting_bracket_step_bytes(),
             Self::BatchClampPlateStep => sample_batch_clamp_plate_step_bytes(),
             Self::RadialClampLugStep => sample_radial_clamp_lug_step_bytes(),
+            Self::VerticalWallBarStep => sample_vertical_wall_bar_step_bytes(),
+            Self::StlPrismatic25dStl => Ok(sample_stl_prismatic_25d_stl_bytes()),
         }
     }
 }
@@ -364,6 +369,17 @@ const ALLOWLIST: &[(&str, &str, BuiltinAssetGenerator)] = &[
         "polar-radial-array",
         "radial_clamp_lug.step",
         BuiltinAssetGenerator::RadialClampLugStep,
+    ),
+    // Open-Pocket Single Vertical Face & STL 2.5D Feature Extraction Showcases
+    (
+        "vertical-wall-bar-rounding",
+        "vertical_wall_bar_rounding.step",
+        BuiltinAssetGenerator::VerticalWallBarStep,
+    ),
+    (
+        "stl-prismatic-25d",
+        "stl_prismatic_25d.stl",
+        BuiltinAssetGenerator::StlPrismatic25dStl,
     ),
     // CLI Tutorial Starters
     (

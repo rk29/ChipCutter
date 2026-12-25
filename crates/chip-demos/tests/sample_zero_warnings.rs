@@ -24,8 +24,8 @@ use chip_tools::default_starter_tool_library;
 #[test]
 fn all_50_builtin_samples_pass_zero_warning_audit() {
     assert!(
-        SAMPLE_CATALOG.len() >= 55,
-        "expected at least 55 built-in samples in SAMPLE_CATALOG, got {}",
+        SAMPLE_CATALOG.len() >= 57,
+        "expected at least 57 built-in samples in SAMPLE_CATALOG, got {}",
         SAMPLE_CATALOG.len()
     );
 

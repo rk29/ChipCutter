@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Repeatable headless tutorial screenshot capture pipeline for ChipCutter Tutorials 00–33.
+# Repeatable headless tutorial screenshot capture pipeline for ChipCutter Tutorials 00–35.
 #
 # Usage:
-#   ./scripts/capture_tutorial_screenshots.sh [--milestone 13|14|15|22|23|24|47|63|69|70|96|135|all] [--tutorial <slug>] [--theme dark|light] [--debug]
+#   ./scripts/capture_tutorial_screenshots.sh [--milestone 13|14|15|22|23|24|47|63|69|70|96|135|152|all] [--tutorial <slug>] [--theme dark|light] [--debug]
 #
 # Renders offscreen inside Xvfb using Vulkan Lavapipe (never opens windows on a host Wayland session).
 
@@ -2689,6 +2689,125 @@ capture_33_cli_authoring() {
     --capture-sim-progress 1.0
 }
 
+capture_34_open_pocket_vertical_face() {
+  local dir="docs/images/tutorials/34-open-pocket-vertical-face"
+  local step="$REPO_ROOT/docs/tutorials/assets/34-vertical-wall-bar.step"
+  local proj="$TMP_PROJ_DIR/34-vertical-wall-bar.chip.toml"
+
+  "$CLI_BIN" generate-sample-step "$step" --tutorial vertical-wall-bar-rounding --project-out "$proj"
+
+  # 1. Single convex vertical cylindrical face selected in [Geometry] with live teal clearing overlay
+  capture_shot "$dir/01-vertical-cyl-geometry-preview.png" \
+    "$proj" \
+    --capture-generate \
+    --capture-isolate-op \
+    --capture-view iso \
+    --capture-focus op:0:0:geometry \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 2. 2D Adaptive Passes tab & free-air trochoidal rounding toolpath (zero corner cusps)
+  capture_shot "$dir/02-adaptive-bar-rounding-passes.png" \
+    "$proj" \
+    --capture-generate \
+    --capture-isolate-op \
+    --capture-view iso \
+    --capture-focus op:0:0:passes \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 3. Op 2 single vertical planar shoulder face selected in [Geometry] + Contour Parallel passes
+  capture_shot "$dir/03-planar-shoulder-geometry.png" \
+    "$proj" \
+    --capture-generate \
+    --capture-isolate-op \
+    --capture-view iso \
+    --capture-focus op:0:1:geometry \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 4. Full 3D simulation showing cleanly rounded +X bar end and -X planar step shoulder
+  capture_shot "$dir/04-bar-rounding-simulation.png" \
+    "$proj" \
+    --capture-generate \
+    --capture-view iso \
+    --capture-focus op:0:1:passes \
+    --capture-pane sim \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+
+  # 5. Verified LinuxCNC G-Code Preview showing smooth G2/G3 arcs on the R15 rounded nose
+  capture_shot "$dir/05-gcode-preview.png" \
+    "$proj" \
+    --capture-generate \
+    --capture-view iso \
+    --capture-focus op:0:0:passes \
+    --capture-pane gcode \
+    --capture-post linuxcnc \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+}
+
+capture_35_stl_mesh_25d_machining() {
+  local dir="docs/images/tutorials/35-stl-mesh-25d-machining"
+  local stl="$REPO_ROOT/docs/tutorials/assets/35-stl-prismatic-25d.stl"
+  local proj="$TMP_PROJ_DIR/35-stl-prismatic-25d.chip.toml"
+
+  "$CLI_BIN" generate-sample-step "$stl" --tutorial stl-prismatic-25d --project-out "$proj"
+
+  # 1. Model Inspector on imported watertight binary STL showing extracted 2.5D faces, holes, & bosses
+  capture_shot "$dir/01-stl-model-inspector-features.png" \
+    "$proj" \
+    --capture-view iso \
+    --capture-focus model:0 \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 2. Op 2 Recessed cavity 2D Adaptive selecting the auto-detected flat Z-plane STL floor
+  capture_shot "$dir/02-stl-pocket-floor-geometry.png" \
+    "$proj" \
+    --capture-generate \
+    --capture-isolate-op \
+    --capture-view iso \
+    --capture-focus op:0:1:geometry \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 3. Op 4 Helical Bore on auto-detected Ø12mm internal STL cylindrical hole
+  capture_shot "$dir/03-stl-holes-drill-bore.png" \
+    "$proj" \
+    --capture-generate \
+    --capture-isolate-op \
+    --capture-view iso \
+    --capture-focus op:0:3:passes \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 4. Op 5 Exact arc-preserving STL outer silhouette Contour + Triangular Holding Tabs
+  capture_shot "$dir/04-stl-outer-contour-tabs.png" \
+    "$proj" \
+    --capture-generate \
+    --capture-isolate-op \
+    --capture-view iso \
+    --capture-focus op:0:4:passes \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 5. Full 3D simulation + GRBL G-Code Preview showing G2/G3 arcs on the R30 rounded STL nose
+  capture_shot "$dir/05-stl-25d-simulation-gcode.png" \
+    "$proj" \
+    --capture-generate \
+    --capture-view iso \
+    --capture-focus op:0:4:passes \
+    --capture-pane gcode \
+    --capture-post grbl \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+}
+
 if [[ -n "$TUTORIAL" ]]; then
   case "$TUTORIAL" in
     00-getting-started)
@@ -2793,6 +2912,12 @@ if [[ -n "$TUTORIAL" ]]; then
     33-scriptable-cli-project-authoring)
       capture_33_cli_authoring
       ;;
+    34-open-pocket-vertical-face)
+      capture_34_open_pocket_vertical_face
+      ;;
+    35-stl-mesh-25d-machining)
+      capture_35_stl_mesh_25d_machining
+      ;;
     *)
       echo "Unknown tutorial slug: $TUTORIAL" >&2
       exit 2
@@ -2861,6 +2986,10 @@ else
       capture_32_parametric_sketch_3mf_svg
       capture_33_cli_authoring
       ;;
+    152)
+      capture_34_open_pocket_vertical_face
+      capture_35_stl_mesh_25d_machining
+      ;;
     all)
       capture_00_getting_started
       capture_01_facing
@@ -2896,9 +3025,11 @@ else
       capture_31_overhang_advanced_cad
       capture_32_parametric_sketch_3mf_svg
       capture_33_cli_authoring
+      capture_34_open_pocket_vertical_face
+      capture_35_stl_mesh_25d_machining
       ;;
     *)
-      echo "Unsupported milestone: $MILESTONE (available: 13, 14, 15, 22, 23, 24, 47, 63, 69, 70, 96, 135, all)" >&2
+      echo "Unsupported milestone: $MILESTONE (available: 13, 14, 15, 22, 23, 24, 47, 63, 69, 70, 96, 135, 152, all)" >&2
       exit 2
       ;;
   esac

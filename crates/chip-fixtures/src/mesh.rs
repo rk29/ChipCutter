@@ -1105,6 +1105,293 @@ pub fn sample_step_stop_fixture_stl_bytes() -> Vec<u8> {
     encode_binary_stl("ChipCutter L-Corner Workholding Stop Block (mm)", &tris)
 }
 
+/// Generates a deterministic, 100% watertight binary STL of a **Prismatic Rounded-End Mounting
+/// Bracket** (`96 × 60 × 14 mm`, `X ∈ [0, 96]`, `Y ∈ [0, 60]`, `Z ∈ [0, 14]`) designed to showcase
+/// pure-Rust STL/mesh 2.5D feature extraction with zero STEP B-Rep bodies:
+/// - **Flat top deck** at `Z = 14.0 mm` and flat base at `Z = 0.0 mm`,
+/// - **Recessed rectangular blind pocket** (`[10..40] × [12..48]`, floor at `Z = 8.0 mm`, `6.0 mm`
+///   deep),
+/// - **2× `Ø6.0 mm` (`R = 3.0 mm`) mounting through-holes** at `(56.0, 15.0)` and `(56.0, 45.0)`,
+/// - **1× `Ø12.0 mm` (`R = 6.0 mm`) pivot through-bore** at `(76.0, 30.0)`,
+/// - **Tangent `180°` external cylindrical rounded end** (`R = 30.0 mm`, `Ø60.0 mm`) centered at
+///   `(66.0, 30.0)`, yielding an exact arc-preserving outer silhouette (`3` lines + `1` `R30` arc).
+pub fn sample_stl_prismatic_25d_stl_bytes() -> Vec<u8> {
+    use std::f64::consts::TAU;
+
+    let mut tris: Vec<[DVec3; 3]> = Vec::with_capacity(1024);
+
+    let push_quad = |tris: &mut Vec<[DVec3; 3]>, a: DVec3, b: DVec3, c: DVec3, d: DVec3| {
+        tris.push([a, b, c]);
+        tris.push([a, c, d]);
+    };
+
+    #[allow(clippy::too_many_arguments)]
+    let push_rect_with_circle_ring = |tris: &mut Vec<[DVec3; 3]>,
+                                      x0: f64,
+                                      x1: f64,
+                                      y0: f64,
+                                      y1: f64,
+                                      z: f64,
+                                      cx: f64,
+                                      cy: f64,
+                                      r: f64,
+                                      n_seg: usize,
+                                      up: bool| {
+        let q = n_seg / 4;
+        let ring: Vec<DVec3> = (0..n_seg)
+            .map(|i| {
+                let theta = (i as f64) * TAU / (n_seg as f64);
+                DVec3::new(cx + r * theta.cos(), cy + r * theta.sin(), z)
+            })
+            .collect();
+        let corners = [
+            DVec3::new(x1, y1, z),
+            DVec3::new(x0, y1, z),
+            DVec3::new(x0, y0, z),
+            DVec3::new(x1, y0, z),
+        ];
+        let mut emit = |a: DVec3, b: DVec3, c: DVec3| {
+            if up {
+                tris.push([a, b, c]);
+            } else {
+                tris.push([a, c, b]);
+            }
+        };
+        for qi in 0..4 {
+            let corner = corners[qi];
+            let next_corner = corners[(qi + 1) % 4];
+            let start_i = qi * q;
+            for step in 0..q {
+                emit(
+                    corner,
+                    ring[(start_i + step + 1) % n_seg],
+                    ring[start_i + step],
+                );
+            }
+            emit(corner, next_corner, ring[(start_i + q) % n_seg]);
+        }
+    };
+
+    #[allow(clippy::too_many_arguments)]
+    let push_cylinder_wall = |tris: &mut Vec<[DVec3; 3]>,
+                              cx: f64,
+                              cy: f64,
+                              r: f64,
+                              z_bot: f64,
+                              z_top: f64,
+                              n_seg: usize,
+                              theta_offset: f64,
+                              is_internal: bool| {
+        for i in 0..n_seg {
+            let t0 = theta_offset + (i as f64) * TAU / (n_seg as f64);
+            let t1 = theta_offset + ((i + 1) % n_seg) as f64 * TAU / (n_seg as f64);
+            let b0 = DVec3::new(cx + r * t0.cos(), cy + r * t0.sin(), z_bot);
+            let b1 = DVec3::new(cx + r * t1.cos(), cy + r * t1.sin(), z_bot);
+            let u0 = DVec3::new(cx + r * t0.cos(), cy + r * t0.sin(), z_top);
+            let u1 = DVec3::new(cx + r * t1.cos(), cy + r * t1.sin(), z_top);
+            if is_internal {
+                push_quad(tris, b0, u0, u1, b1);
+            } else {
+                push_quad(tris, b0, b1, u1, u0);
+            }
+        }
+    };
+
+    let z_bot = 0.0_f64;
+    let z_floor = 8.0_f64;
+    let z_top = 14.0_f64;
+    let n_small = 48usize;
+
+    // -------------------------------------------------------------------------
+    // Zone 1: X in [0..46], Y in [0..60] — rectangular pocket [10..40] x [12..48] at Z=8
+    // Eastern seam X=46 split at Y=30 to conform with Zone 2.
+    // -------------------------------------------------------------------------
+    let b0 = DVec3::new(0.0, 0.0, z_bot);
+    let b1 = DVec3::new(46.0, 0.0, z_bot);
+    let bmid = DVec3::new(46.0, 30.0, z_bot);
+    let b2 = DVec3::new(46.0, 60.0, z_bot);
+    let b3 = DVec3::new(0.0, 60.0, z_bot);
+    tris.push([b0, b3, bmid]);
+    tris.push([b0, bmid, b1]);
+    tris.push([b3, b2, bmid]);
+
+    let po0 = DVec3::new(0.0, 0.0, z_top);
+    let po1 = DVec3::new(46.0, 0.0, z_top);
+    let pem_o = DVec3::new(46.0, 30.0, z_top);
+    let po2 = DVec3::new(46.0, 60.0, z_top);
+    let po3 = DVec3::new(0.0, 60.0, z_top);
+    let pi0 = DVec3::new(10.0, 12.0, z_top);
+    let pi1 = DVec3::new(40.0, 12.0, z_top);
+    let pem_i = DVec3::new(40.0, 30.0, z_top);
+    let pi2 = DVec3::new(40.0, 48.0, z_top);
+    let pi3 = DVec3::new(10.0, 48.0, z_top);
+    push_quad(&mut tris, po0, po1, pi1, pi0);
+    push_quad(&mut tris, po1, pem_o, pem_i, pi1);
+    push_quad(&mut tris, pem_o, po2, pi2, pem_i);
+    push_quad(&mut tris, po2, po3, pi3, pi2);
+    push_quad(&mut tris, po3, po0, pi0, pi3);
+
+    // Pocket floor at Z = 8
+    let fi0 = DVec3::new(10.0, 12.0, z_floor);
+    let fi1 = DVec3::new(40.0, 12.0, z_floor);
+    let fem = DVec3::new(40.0, 30.0, z_floor);
+    let fi2 = DVec3::new(40.0, 48.0, z_floor);
+    let fi3 = DVec3::new(10.0, 48.0, z_floor);
+    tris.push([fi0, fi1, fem]);
+    tris.push([fi0, fem, fi3]);
+    tris.push([fi3, fem, fi2]);
+
+    // Pocket inward vertical walls
+    push_quad(&mut tris, fi0, pi0, pi1, fi1);
+    push_quad(&mut tris, fi1, pi1, pem_i, fem);
+    push_quad(&mut tris, fem, pem_i, pi2, fi2);
+    push_quad(&mut tris, fi2, pi2, pi3, fi3);
+    push_quad(&mut tris, fi3, pi3, pi0, fi0);
+
+    // -------------------------------------------------------------------------
+    // Zone 2: X in [46..66], Y in [0..60] — two Ø6.0 mm mounting through-holes
+    // -------------------------------------------------------------------------
+    push_rect_with_circle_ring(
+        &mut tris, 46.0, 66.0, 0.0, 30.0, z_top, 56.0, 15.0, 3.0, n_small, true,
+    );
+    push_rect_with_circle_ring(
+        &mut tris, 46.0, 66.0, 0.0, 30.0, z_bot, 56.0, 15.0, 3.0, n_small, false,
+    );
+    push_cylinder_wall(&mut tris, 56.0, 15.0, 3.0, z_bot, z_top, n_small, 0.0, true);
+
+    push_rect_with_circle_ring(
+        &mut tris, 46.0, 66.0, 30.0, 60.0, z_top, 56.0, 45.0, 3.0, n_small, true,
+    );
+    push_rect_with_circle_ring(
+        &mut tris, 46.0, 66.0, 30.0, 60.0, z_bot, 56.0, 45.0, 3.0, n_small, false,
+    );
+    push_cylinder_wall(&mut tris, 56.0, 45.0, 3.0, z_bot, z_top, n_small, 0.0, true);
+
+    // -------------------------------------------------------------------------
+    // Zone 3: Rounded +X semicircular end centered at (66, 30), R = 30.0 mm,
+    // with internal Ø12.0 mm (R = 6.0 mm) pivot through-bore at (76.0, 30.0).
+    // -------------------------------------------------------------------------
+    let n_outer = 32usize;
+    let n_hole = 64usize;
+    let cx_arc = 66.0_f64;
+    let cy_arc = 30.0_f64;
+    let r_outer = 30.0_f64;
+    let cx_hole = 76.0_f64;
+    let cy_hole = 30.0_f64;
+    let r_hole = 6.0_f64;
+    let theta_off = -0.5 * PI;
+
+    let outer_pts = |z: f64| -> Vec<DVec3> {
+        (0..=n_outer)
+            .map(|i| {
+                if i == 0 {
+                    DVec3::new(cx_arc, 0.0, z)
+                } else if i == n_outer {
+                    DVec3::new(cx_arc, 60.0, z)
+                } else {
+                    let theta = theta_off + (i as f64) * PI / (n_outer as f64);
+                    DVec3::new(
+                        cx_arc + r_outer * theta.cos(),
+                        cy_arc + r_outer * theta.sin(),
+                        z,
+                    )
+                }
+            })
+            .collect()
+    };
+    let hole_pts = |z: f64| -> Vec<DVec3> {
+        (0..n_hole)
+            .map(|j| {
+                let phi = theta_off + (j as f64) * TAU / (n_hole as f64);
+                DVec3::new(
+                    cx_hole + r_hole * phi.cos(),
+                    cy_hole + r_hole * phi.sin(),
+                    z,
+                )
+            })
+            .collect()
+    };
+
+    let outer_bot = outer_pts(z_bot);
+    let outer_top = outer_pts(z_top);
+    let hole_bot = hole_pts(z_bot);
+    let hole_top = hole_pts(z_top);
+
+    let emit_lobe_cap = |tris: &mut Vec<[DVec3; 3]>, o: &[DVec3], h: &[DVec3], z: f64, up: bool| {
+        let mut emit_tri = |a: DVec3, b: DVec3, c: DVec3| {
+            if up {
+                tris.push([a, b, c]);
+            } else {
+                tris.push([a, c, b]);
+            }
+        };
+        // Right half: 32 quads pairing outer semicircle O[0..=32] with hole right half H[0..=32]
+        for i in 0..n_outer {
+            emit_tri(o[i], o[i + 1], h[i + 1]);
+            emit_tri(o[i], h[i + 1], h[i]);
+        }
+        // Left gap between seam X=66 (O[32]=(66,60) -> M=(66,30) -> O[0]=(66,0)) and hole left half H[32..64]
+        let seam_mid = DVec3::new(cx_arc, cy_arc, z);
+        let h_left_mid = n_hole * 3 / 4; // index 48 -> (70, 30)
+        for j in n_outer..h_left_mid {
+            emit_tri(o[n_outer], h[j + 1], h[j]);
+        }
+        emit_tri(o[n_outer], seam_mid, h[h_left_mid]);
+        emit_tri(seam_mid, o[0], h[h_left_mid]);
+        for j in h_left_mid..n_hole {
+            emit_tri(o[0], h[(j + 1) % n_hole], h[j]);
+        }
+    };
+
+    emit_lobe_cap(&mut tris, &outer_top, &hole_top, z_top, true);
+    emit_lobe_cap(&mut tris, &outer_bot, &hole_bot, z_bot, false);
+
+    // Outer convex vertical cylindrical wall (R = 30.0 mm)
+    for i in 0..n_outer {
+        push_quad(
+            &mut tris,
+            outer_bot[i],
+            outer_bot[i + 1],
+            outer_top[i + 1],
+            outer_top[i],
+        );
+    }
+
+    // Inner Ø12.0 mm pivot bore cylindrical wall
+    push_cylinder_wall(
+        &mut tris, cx_hole, cy_hole, r_hole, z_bot, z_top, n_hole, theta_off, true,
+    );
+
+    // Straight outer perimeter walls (South Y=0, North Y=60, West X=0)
+    for (xa, xb) in [(0.0, 46.0), (46.0, 66.0)] {
+        push_quad(
+            &mut tris,
+            DVec3::new(xa, 0.0, z_bot),
+            DVec3::new(xb, 0.0, z_bot),
+            DVec3::new(xb, 0.0, z_top),
+            DVec3::new(xa, 0.0, z_top),
+        );
+    }
+    for (xa, xb) in [(66.0, 46.0), (46.0, 0.0)] {
+        push_quad(
+            &mut tris,
+            DVec3::new(xa, 60.0, z_bot),
+            DVec3::new(xb, 60.0, z_bot),
+            DVec3::new(xb, 60.0, z_top),
+            DVec3::new(xa, 60.0, z_top),
+        );
+    }
+    push_quad(
+        &mut tris,
+        DVec3::new(0.0, 60.0, z_bot),
+        DVec3::new(0.0, 0.0, z_bot),
+        DVec3::new(0.0, 0.0, z_top),
+        DVec3::new(0.0, 60.0, z_top),
+    );
+
+    encode_binary_stl("ChipCutter Prismatic 2.5D STL Mounting Bracket (mm)", &tris)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -1175,6 +1462,10 @@ mod tests {
         assert_binary_stl_watertight_and_outward(
             "sample_step_stop_fixture_stl_bytes",
             &sample_step_stop_fixture_stl_bytes(),
+        );
+        assert_binary_stl_watertight_and_outward(
+            "sample_stl_prismatic_25d_stl_bytes",
+            &sample_stl_prismatic_25d_stl_bytes(),
         );
     }
 

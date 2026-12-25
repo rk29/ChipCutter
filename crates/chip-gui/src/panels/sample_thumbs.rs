@@ -135,6 +135,12 @@ pub const fn embedded_sample_thumb_jpeg(id: SampleId) -> Option<&'static [u8]> {
         SampleId::PolarRadialArray => Some(include_bytes!(
             "../../assets/sample_thumbs/polar-radial-array.jpg"
         )),
+        SampleId::VerticalWallBarRounding => Some(include_bytes!(
+            "../../assets/sample_thumbs/vertical-wall-bar-rounding.jpg"
+        )),
+        SampleId::StlPrismatic25d => Some(include_bytes!(
+            "../../assets/sample_thumbs/stl-prismatic-25d.jpg"
+        )),
         _ => None,
     }
 }

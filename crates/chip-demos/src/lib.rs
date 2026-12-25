@@ -12,6 +12,7 @@ mod tutorials_2d;
 mod tutorials_3d;
 mod two_sided_vise;
 mod undercut_deburr;
+mod vertical_wall_stl_samples;
 
 pub use catalog::{
     GALLERY_CATALOG, SAMPLE_CATALOG, SampleAssetKind, SampleBuildContext, SampleCatalog,
@@ -28,6 +29,7 @@ pub use tutorials_2d::*;
 pub use tutorials_3d::*;
 pub use two_sided_vise::*;
 pub use undercut_deburr::*;
+pub use vertical_wall_stl_samples::*;
 
 /// Selects the best cutting preset ID on `tool` for workpiece material `mat`,
 /// preferring an authored [`chip_tools::PresetMatchQuality::Exact`] or

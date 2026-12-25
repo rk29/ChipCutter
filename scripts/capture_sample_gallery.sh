@@ -917,11 +917,36 @@ capture_op_done "batch-rectangular-array" 0 3 "op_04_contour_shared_tabs.png"
 fi
 
 if should_capture "polar-radial-array"; then
-echo "==> 38/38: polar-radial-array (3 operations, 6x Polar Radial Clamp Lugs + Bolt Circle)"
+echo "==> 38/40: polar-radial-array (3 operations, 6x Polar Radial Clamp Lugs + Bolt Circle)"
 capture_hero_sim "polar-radial-array" "iso"
 capture_op_done "polar-radial-array" 0 0 "op_01_face.png"
 capture_op_done "polar-radial-array" 0 1 "op_02_bolt_circle.png"
 capture_op_done "polar-radial-array" 0 2 "op_03_radial_contours.png"
+fi
+
+if should_capture "vertical-wall-bar-rounding"; then
+echo "==> 39/40: vertical-wall-bar-rounding (2 operations, Single Vertical Face Open Pockets — Convex Cylinder + Planar Shoulder)"
+capture_hero_sim "vertical-wall-bar-rounding" "iso"
+run_capture "vertical-wall-bar-rounding" "geometry_vertical_cyl_preview.png" \
+    --capture-generate \
+    --capture-isolate-op \
+    --capture-sim-stock false \
+    --capture-sim-cutter false \
+    --capture-pane sim \
+    --capture-view iso \
+    --capture-focus "op:0:0:geometry"
+capture_op_done "vertical-wall-bar-rounding" 0 0 "op_01_round_bar_end.png"
+capture_op_done "vertical-wall-bar-rounding" 0 1 "op_02_step_shoulder.png"
+fi
+
+if should_capture "stl-prismatic-25d"; then
+echo "==> 40/40: stl-prismatic-25d (5 operations, Pure-Rust STL 2.5D Feature Extraction + Arc-Preserving Outer Silhouette)"
+capture_hero_sim "stl-prismatic-25d" "iso"
+capture_op_done "stl-prismatic-25d" 0 0 "op_01_face_stl_top.png"
+capture_op_done "stl-prismatic-25d" 0 1 "op_02_pocket_stl_cavity.png"
+capture_op_done "stl-prismatic-25d" 0 2 "op_03_drill_stl_mount_holes.png"
+capture_op_done "stl-prismatic-25d" 0 3 "op_04_bore_stl_pivot.png"
+capture_op_done "stl-prismatic-25d" 0 4 "op_05_contour_stl_outer.png"
 fi
 
 echo "==> Done! Captured $(find "$OUT_ROOT" -name '*.png' | wc -l) PNG images under $OUT_ROOT"
