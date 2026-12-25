@@ -45,9 +45,9 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.history
-            .record_before_edit("Add Fixture Plate", None, &tab.project);
-        let f_idx = add_fixture_plate_in_setup(&mut tab.project, setup_idx, preset)
+        let (project, history) = tab.legacy_doc_and_history_mut();
+        history.record_before_edit("Add Fixture Plate", None, project);
+        let f_idx = add_fixture_plate_in_setup(project, setup_idx, preset)
             .ok_or_else(|| format!("failed to add fixture plate to setup {setup_idx}"))?;
         tab.selection.selected_fixture_idx = Some(f_idx);
         tab.highlight.show_fixtures = true;
@@ -69,16 +69,11 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.history
-            .record_before_edit("Add Plate Dowel Pin", None, &tab.project);
-        let pin_idx = add_plate_dowel_pin(
-            &mut tab.project,
-            setup_idx,
-            fixture_idx,
-            pin,
-            snap_to_nearest_valid,
-        )
-        .ok_or_else(|| "failed to add dowel pin to fixture plate".to_string())?;
+        let (project, history) = tab.legacy_doc_and_history_mut();
+        history.record_before_edit("Add Plate Dowel Pin", None, project);
+        let pin_idx =
+            add_plate_dowel_pin(project, setup_idx, fixture_idx, pin, snap_to_nearest_valid)
+                .ok_or_else(|| "failed to add dowel pin to fixture plate".to_string())?;
         self.invalidate_headless_preview_caches();
         Ok(pin_idx)
     }
@@ -97,10 +92,10 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.history
-            .record_before_edit("Add Plate Bolt-Down Clamp", None, &tab.project);
+        let (project, history) = tab.legacy_doc_and_history_mut();
+        history.record_before_edit("Add Plate Bolt-Down Clamp", None, project);
         let clamp_idx = add_plate_clamp(
-            &mut tab.project,
+            project,
             setup_idx,
             fixture_idx,
             clamp,
@@ -163,14 +158,15 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.history
-            .record_before_edit("Toggle Emit Probe Datum Macro", None, &tab.project);
-        let setup_mut = tab
-            .project
-            .setups
-            .get_mut(setup_idx)
-            .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
-        setup_mut.emit_probe_datum_macro = emit_probe_datum_macro;
+        {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Toggle Emit Probe Datum Macro", None, project);
+            let setup_mut = project
+                .setups
+                .get_mut(setup_idx)
+                .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
+            setup_mut.emit_probe_datum_macro = emit_probe_datum_macro;
+        }
         tab.gcode_panel.invalidate_preview();
         Ok(())
     }

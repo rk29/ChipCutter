@@ -151,10 +151,10 @@ impl ChipCutterApp {
         ) = if let Some(tab) = self.tab_manager.active_tab() {
             (
                 tab.assets.model.is_some(),
-                tab.history.can_undo(),
-                tab.history.can_redo(),
+                tab.doc_session.can_undo(),
+                tab.doc_session.can_redo(),
                 tab.selection.active_setup_idx,
-                tab.project
+                tab.project()
                     .setups
                     .get(tab.selection.active_setup_idx)
                     .map_or("Active Setup", |s| s.name.as_str())

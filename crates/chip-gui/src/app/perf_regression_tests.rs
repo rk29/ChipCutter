@@ -129,7 +129,7 @@ fn assert_steady_state_zero_rebuilds(
             &tab.camera,
             doc_pair,
             &tab.highlight,
-            tab.project.display_units,
+            tab.project().display_units,
         );
         if last_warmup_delay >= Duration::from_secs(1) && ctx.repaint_causes().is_empty() {
             consecutive_idle += 1;
@@ -218,7 +218,7 @@ fn assert_steady_state_zero_rebuilds(
             &tab.camera,
             doc_pair,
             &tab.highlight,
-            tab.project.display_units,
+            tab.project().display_units,
         );
     }
 
@@ -263,12 +263,9 @@ fn assert_steady_state_zero_rebuilds(
         .recompute_count;
     {
         let tab = app.active_tab_mut().expect("active tab");
-        tab.history
-            .record_before_edit("Edit Stepdown", None, &tab.project);
-        let last_op = tab.project.setups[0]
-            .operations
-            .last_mut()
-            .expect("operation");
+        let (project, history) = tab.legacy_doc_and_history_mut();
+        history.record_before_edit("Edit Stepdown", None, project);
+        let last_op = project.setups[0].operations.last_mut().expect("operation");
         last_op.passes.max_stepdown = chip_math::ParamLength::from_mm(1.25);
     }
     t += 0.016;

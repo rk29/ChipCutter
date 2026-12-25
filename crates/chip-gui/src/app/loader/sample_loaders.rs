@@ -85,7 +85,7 @@ impl ChipCutterApp {
         if let Some(tab) = self.tab_manager.active_tab_mut() {
             tab.session.project_file_path = None;
             tab.session.canonical_source_path = None;
-            tab.project.machine_id = None;
+            tab.legacy_doc_mut().machine_id = None;
         }
         self.sync_active_machine_tools();
         let seed_tools = self.active_machine_preferred_tools();
@@ -104,7 +104,7 @@ impl ChipCutterApp {
             empty_project: false,
         }) && let Some(tab) = self.tab_manager.active_tab_mut()
         {
-            tab.project = proj;
+            tab.doc_session.replace_document(proj);
         }
         self.sync_active_machine_tools();
         if let Some(tab) = self.tab_manager.active_tab_mut() {
@@ -194,7 +194,7 @@ impl ChipCutterApp {
             && self
                 .tab_manager
                 .active_tab()
-                .is_some_and(|t| t.project.setups.iter().all(|s| s.operations.is_empty()));
+                .is_some_and(|t| t.project().setups.iter().all(|s| s.operations.is_empty()));
         let seed_v1_tools = needs_seed_v1.then(|| self.active_machine_preferred_tools());
         let tab = self.ensure_active_tab_mut();
         let generation = tab.begin_model_load_generation();

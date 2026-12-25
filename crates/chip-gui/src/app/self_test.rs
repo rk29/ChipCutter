@@ -57,7 +57,7 @@ impl ChipCutterApp {
             let sim_heatmap = st.capture.sim_heatmap;
             if let Some(tab) = self.tab_manager.active_tab_mut() {
                 if let Some(si) = setup_override
-                    && si < tab.project.setups.len()
+                    && si < tab.project().setups.len()
                 {
                     tab.selection.active_setup_idx = si;
                     tab.selection.inspector_focus = InspectorFocus::Setup { setup_idx: si };
@@ -181,7 +181,7 @@ impl ChipCutterApp {
 
         if let Some(tab) = self.tab_manager.active_tab_mut() {
             if let Some(si) = capture.setup_idx
-                && si < tab.project.setups.len()
+                && si < tab.project().setups.len()
             {
                 tab.selection.active_setup_idx = si;
                 if capture.focus.is_none() {
@@ -197,7 +197,7 @@ impl ChipCutterApp {
                         tab.workers.cached_frame_geo = None;
                     }
                     CaptureFocus::Setup { setup_idx, tab: st } => {
-                        if setup_idx < tab.project.setups.len() {
+                        if setup_idx < tab.project().setups.len() {
                             tab.selection.active_setup_idx = setup_idx;
                             tab.selection.inspector_focus = InspectorFocus::Setup { setup_idx };
                             tab.selection.setup_tab = st;
@@ -209,7 +209,7 @@ impl ChipCutterApp {
                         op_idx,
                         tab: ot,
                     } => {
-                        if let Some(setup) = tab.project.setups.get(setup_idx)
+                        if let Some(setup) = tab.project().setups.get(setup_idx)
                             && op_idx < setup.operations.len()
                         {
                             tab.selection.active_setup_idx = setup_idx;
@@ -220,13 +220,13 @@ impl ChipCutterApp {
                         }
                     }
                     CaptureFocus::Sketch { sketch_idx } => {
-                        if sketch_idx < tab.project.sketches.len() {
+                        if sketch_idx < tab.project().sketches.len() {
                             tab.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx };
                             tab.workers.cached_frame_geo = None;
                         }
                     }
                     CaptureFocus::Model { model_idx } => {
-                        if model_idx < tab.project.models.len() {
+                        if model_idx < tab.project().models.len() {
                             tab.selection.inspector_focus = InspectorFocus::Model { model_idx };
                             tab.workers.cached_frame_geo = None;
                         }
@@ -282,7 +282,7 @@ impl ChipCutterApp {
                 for _ in 0..4 {
                     let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
                     let fix_opt = evaluate_operation_machinability(
-                        &tab.project,
+                        tab.project(),
                         setup_idx,
                         op_idx,
                         &self.global_tools,
@@ -297,13 +297,14 @@ impl ChipCutterApp {
                     let Some(fix) = fix_opt else {
                         break;
                     };
+                    let project = tab.legacy_doc_mut();
                     if !apply_machinability_fix(
-                        &mut tab.project.setups[setup_idx].operations[op_idx],
+                        &mut project.setups[setup_idx].operations[op_idx],
                         &fix,
                     ) {
                         break;
                     }
-                    mark_ops_dirty_with_rest(&mut tab.project.setups[setup_idx], &[op_idx]);
+                    mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
                 }
                 tab.workers.cached_frame_geo = None;
             }
@@ -362,7 +363,7 @@ impl ChipCutterApp {
                     }
                 }
                 let op_id_for_index = capture.sim_after_op.and_then(|oi| {
-                    tab.project
+                    tab.project()
                         .setups
                         .get(tab.selection.active_setup_idx)
                         .and_then(|s| s.operations.get(oi))
@@ -372,13 +373,15 @@ impl ChipCutterApp {
                     capture.resolve_sim_timestamp(&res.timeline, op_id_for_index);
                 tab.sim_panel.is_playing = false;
             }
-            if let Some(post_id) = &capture.post_profile
-                && let Some(setup) = tab.project.setups.get_mut(tab.selection.active_setup_idx)
-                && !setup.post_profile.eq_ignore_ascii_case(post_id)
-            {
-                setup.post_profile = post_id.clone();
-                tab.gcode_panel.invalidate_preview();
-                needs_resim = tab.sim_panel.active_result.is_some();
+            if let Some(post_id) = &capture.post_profile {
+                let active_s = tab.selection.active_setup_idx;
+                if let Some(setup) = tab.legacy_doc_mut().setups.get_mut(active_s)
+                    && !setup.post_profile.eq_ignore_ascii_case(post_id)
+                {
+                    setup.post_profile = post_id.clone();
+                    tab.gcode_panel.invalidate_preview();
+                    needs_resim = tab.sim_panel.active_result.is_some();
+                }
             }
         }
 
@@ -400,7 +403,7 @@ impl ChipCutterApp {
                 && let InspectorFocus::Operation { setup_idx, op_idx } =
                     tab.selection.inspector_focus
                 && let Some(op_tool_id) = tab
-                    .project
+                    .project()
                     .setups
                     .get(setup_idx)
                     .and_then(|s| s.operations.get(op_idx))
@@ -408,7 +411,7 @@ impl ChipCutterApp {
                     .cloned()
             {
                 if !self.global_tools.tools.iter().any(|t| t.id == op_tool_id) {
-                    for pt in &tab.project.tools {
+                    for pt in &tab.project().tools {
                         if !self.global_tools.tools.iter().any(|t| t.id == pt.id) {
                             self.global_tools.tools.push(pt.clone());
                         }

@@ -824,10 +824,10 @@ impl ChipCutterApp {
             tab.assets.clear_parts();
             tab.assets.insert_part(primary_id, state.clone());
             tab.assets.model = Some(state);
-            tab.project = project;
+            tab.doc_session.replace_document(project);
             tab.toolpath_cache = cache;
             tab.selection.active_setup_idx =
-                active_setup_idx.min(tab.project.setups.len().saturating_sub(1));
+                active_setup_idx.min(tab.project().setups.len().saturating_sub(1));
             tab.selection.inspector_focus = InspectorFocus::Setup {
                 setup_idx: tab.selection.active_setup_idx,
             };
@@ -876,16 +876,18 @@ impl ChipCutterApp {
                 tab.assets.insert_part(model_id.clone(), state);
             }
             tab.assets.model = first_state;
-            tab.project = project;
+            tab.doc_session.replace_document(project);
             tab.toolpath_cache = cache;
             tab.selection.active_setup_idx =
-                active_setup_idx.min(tab.project.setups.len().saturating_sub(1));
+                active_setup_idx.min(tab.project().setups.len().saturating_sub(1));
             tab.selection.inspector_focus = InspectorFocus::Setup {
                 setup_idx: tab.selection.active_setup_idx,
             };
-            tab.assets
-                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
-            let docs_map = tab.assets.part_cad_docs(&tab.project);
+            tab.assets.sync_active_setup_composed_model(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
+            let docs_map = tab.assets.part_cad_docs(tab.doc_session.doc());
             tab.sim_panel
                 .set_part_cads((!docs_map.is_empty()).then_some(docs_map.clone()));
             tab.workers
@@ -911,7 +913,7 @@ impl ChipCutterApp {
         tab.sim_panel.install_headless_result(setup_idx, sim_result);
         let _ = tab
             .sim_panel
-            .resolve_viewport_visuals_sync(&tab.project, setup_idx);
+            .resolve_viewport_visuals_sync(tab.doc_session.doc(), setup_idx);
     }
 
     /// Read-only access to the active tab's 3D viewport camera for programmatic navigation tests.
@@ -950,21 +952,21 @@ impl ChipCutterApp {
         self.tab_manager
             .active_tab()
             .map_or(self.session.prefs.default_units, |t| {
-                t.project.display_units
+                t.project().display_units
             })
     }
 
     /// Read-only access to the active [`ProjectDocument`] for headless verification.
     pub fn project(&self) -> &ProjectDocument {
         match self.tab_manager.active_tab() {
-            Some(t) => &t.project,
+            Some(t) => t.project(),
             None => fallback_empty_project(),
         }
     }
 
     /// Mutable access to the active [`ProjectDocument`] for headless verification.
     pub fn project_mut(&mut self) -> &mut ProjectDocument {
-        &mut self.ensure_active_tab_mut().project
+        self.ensure_active_tab_mut().legacy_doc_mut()
     }
 
     /// Returns whether the active tab has unsaved edits relative to its last save/open point.
@@ -985,9 +987,9 @@ impl ChipCutterApp {
     /// Records a project rename edit into Undo history on the active tab for headless testing.
     pub fn record_project_rename_edit(&mut self, description: &str, new_name: String) {
         let tab = self.ensure_active_tab_mut();
-        tab.history
-            .record_before_edit(description, None, &tab.project);
-        tab.project.project_name = new_name;
+        let (project, history) = tab.legacy_doc_and_history_mut();
+        history.record_before_edit(description, None, project);
+        project.project_name = new_name;
     }
 
     /// Requests closing the desktop application, activating the unsaved-changes prompt if any tab is dirty.
@@ -1323,7 +1325,7 @@ impl ChipCutterApp {
         let Some(tab) = self.tab_manager.active_tab_mut() else {
             return;
         };
-        let Some(sk) = tab.project.sketches.get(sketch_idx) else {
+        let Some(sk) = tab.project().sketches.get(sketch_idx) else {
             return;
         };
         let wf = if let Some(m) = &tab.assets.model {
@@ -1348,21 +1350,21 @@ impl ChipCutterApp {
         let Some(tab) = self.tab_manager.active_tab_mut() else {
             return;
         };
-        tab.history
-            .record_before_edit("New 2D Sketch", None, &tab.project);
-        let setup_id = tab
-            .project
+        let active_setup_idx = tab.selection.active_setup_idx;
+        let (project, history) = tab.legacy_doc_and_history_mut();
+        history.record_before_edit("New 2D Sketch", None, project);
+        let setup_id = project
             .setups
-            .get(tab.selection.active_setup_idx)
+            .get(active_setup_idx)
             .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
-        let n = tab.project.sketches.len() + 1;
+        let n = project.sketches.len() + 1;
         let sk = chip_sketch::SketchLayer::new(
             format!("sketch_{n}"),
             format!("Sketch {n} (Setup XY)"),
             setup_id,
         );
-        tab.project.sketches.push(sk);
-        let sk_idx = tab.project.sketches.len() - 1;
+        project.sketches.push(sk);
+        let sk_idx = project.sketches.len() - 1;
         tab.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx: sk_idx };
         tab.selection.selected_sketch_entity_idx = None;
         tab.selection.pick_mode = ViewportPickMode::InspectEntity;
@@ -1377,14 +1379,16 @@ impl ChipCutterApp {
         let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) else {
             return;
         };
-        tab.assets
-            .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+        tab.assets.sync_active_setup_composed_model(
+            tab.doc_session.doc(),
+            tab.selection.active_setup_idx,
+        );
         let Some((cad_doc, cad_rev)) = tab.effective_cad_arc() else {
             tab.logs
                 .push("Cannot simulate: load a STEP model or 2D Sketch first.".to_string());
             return;
         };
-        let part_cads = tab.assets.part_cad_docs(&tab.project);
+        let part_cads = tab.assets.part_cad_docs(tab.doc_session.doc());
         tab.sim_panel
             .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
         let proj_dir = tab
@@ -1394,7 +1398,7 @@ impl ChipCutterApp {
             .and_then(Path::parent)
             .or(tab.session.bundle_extract_dir.as_deref());
         tab.sim_panel.trigger_simulation(SimTriggerArgs {
-            project: &tab.project,
+            project: tab.doc_session.doc(),
             setup_idx: tab.selection.active_setup_idx,
             cad_doc,
             cad_revision: cad_rev,
@@ -1441,8 +1445,10 @@ impl ChipCutterApp {
         let Some(tab) = self.tab_manager.active_tab_mut() else {
             return;
         };
-        tab.assets
-            .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+        tab.assets.sync_active_setup_composed_model(
+            tab.doc_session.doc(),
+            tab.selection.active_setup_idx,
+        );
         let Some((cad_doc, cad_rev)) = tab.effective_cad_arc() else {
             tab.logs.push(
                 "Cannot generate toolpaths: load a STEP model or 2D Sketch first.".to_string(),
@@ -1458,12 +1464,12 @@ impl ChipCutterApp {
         tab.workers
             .dispatcher
             .set_workholding_context(fix_docs, machine_z);
-        let part_cads = tab.assets.part_cad_docs(&tab.project);
+        let part_cads = tab.assets.part_cad_docs(tab.doc_session.doc());
         tab.workers
             .dispatcher
             .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
         let spawned = tab.workers.dispatcher.dispatch_operations(
-            &mut tab.project,
+            tab.doc_session.legacy_doc_mut(),
             cad_doc,
             cad_rev,
             &tab.toolpath_cache,
@@ -1485,7 +1491,7 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab()
             .map_or(self.session.prefs.default_machine_id.as_str(), |t| {
-                t.project.effective_machine_id()
+                t.project().effective_machine_id()
             });
         self.machines
             .iter()
@@ -1496,7 +1502,7 @@ impl ChipCutterApp {
     pub(crate) fn sync_active_machine_tools(&mut self) {
         let active_mid = self.tab_manager.active_tab().map_or_else(
             || self.session.prefs.default_machine_id.clone(),
-            |t| t.project.effective_machine_id().to_string(),
+            |t| t.project().effective_machine_id().to_string(),
         );
         self.global_tool_catalog = chip_machines::build_global_tool_catalog(
             Some(&self.user_global_tools),
@@ -1557,29 +1563,31 @@ impl ChipCutterApp {
         let Some(tab) = self.tab_manager.active_tab_mut() else {
             return;
         };
-        if model_idx >= tab.project.models.len() {
+        if model_idx >= tab.project().models.len() {
             return;
         }
-        let is_primary = tab.project.primary_part_model_index() == Some(model_idx);
-        let removed_entry = tab.project.models[model_idx].clone();
-        tab.history
-            .record_before_edit("Remove Model", None, &tab.project);
-        tab.project.models.remove(model_idx);
-        for setup in &mut tab.project.setups {
-            setup
-                .part_placements
-                .retain(|p| p.model_id != removed_entry.id);
-            if removed_entry.role.is_fixture() {
-                setup.fixtures.retain(|f| {
-                    !matches!(
-                        &f.kind,
-                        chip_cam::FixtureKind::ImportedModel { model_id, .. }
-                            if model_id == &removed_entry.id
-                    )
-                });
-            }
-            for op in &mut setup.operations {
-                op.mark_dirty();
+        let is_primary = tab.project().primary_part_model_index() == Some(model_idx);
+        let removed_entry = tab.project().models[model_idx].clone();
+        {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Remove Model", None, project);
+            project.models.remove(model_idx);
+            for setup in &mut project.setups {
+                setup
+                    .part_placements
+                    .retain(|p| p.model_id != removed_entry.id);
+                if removed_entry.role.is_fixture() {
+                    setup.fixtures.retain(|f| {
+                        !matches!(
+                            &f.kind,
+                            chip_cam::FixtureKind::ImportedModel { model_id, .. }
+                                if model_id == &removed_entry.id
+                        )
+                    });
+                }
+                for op in &mut setup.operations {
+                    op.mark_dirty();
+                }
             }
         }
         if removed_entry.role.is_part() {
@@ -1587,8 +1595,10 @@ impl ChipCutterApp {
             if tab.assets.part_cads.is_empty() {
                 tab.assets.model = None;
             } else {
-                tab.assets
-                    .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+                tab.assets.sync_active_setup_composed_model(
+                    tab.doc_session.doc(),
+                    tab.selection.active_setup_idx,
+                );
             }
             if is_primary || tab.assets.model.is_none() {
                 tab.highlight.hovered = None;
@@ -1611,7 +1621,7 @@ impl ChipCutterApp {
                 setup_idx: tab
                     .selection
                     .active_setup_idx
-                    .min(tab.project.setups.len().saturating_sub(1)),
+                    .min(tab.project().setups.len().saturating_sub(1)),
             };
         }
         tab.logs
@@ -1622,7 +1632,7 @@ impl ChipCutterApp {
         let Some(tab) = self.tab_manager.active_tab_mut() else {
             return;
         };
-        if setup_idx >= tab.project.setups.len() {
+        if setup_idx >= tab.project().setups.len() {
             return;
         }
         let Some(path) = rfd::FileDialog::new()
@@ -1672,18 +1682,18 @@ impl ChipCutterApp {
             .unwrap_or("Fixture")
             .to_string();
 
-        let mut m_num = tab.project.models.len() + 1;
+        let mut m_num = tab.project().models.len() + 1;
         let model_id = loop {
             let cand = format!("fixture_model_{m_num}");
-            if tab.project.model_by_id(&cand).is_none() {
+            if tab.project().model_by_id(&cand).is_none() {
                 break cand;
             }
             m_num += 1;
         };
-        let mut f_num = tab.project.setups[setup_idx].fixtures.len() + 1;
+        let mut f_num = tab.project().setups[setup_idx].fixtures.len() + 1;
         let fix_id = loop {
             let cand = format!("imported_{f_num}");
-            if !tab.project.setups[setup_idx]
+            if !tab.project().setups[setup_idx]
                 .fixtures
                 .iter()
                 .any(|f| f.id == cand)
@@ -1693,22 +1703,25 @@ impl ChipCutterApp {
             f_num += 1;
         };
 
-        tab.history
-            .record_before_edit("Import 3D Fixture Model", None, &tab.project);
-        tab.project
-            .models
-            .push(ModelEntry::new_fixture(model_id.clone(), rel_path, sha));
-        tab.project.setups[setup_idx]
-            .fixtures
-            .push(FixtureBody::default_imported_model(
-                fix_id,
-                stem.clone(),
-                model_id.clone(),
-            ));
-        for op in &mut tab.project.setups[setup_idx].operations {
-            op.mark_dirty();
+        {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Import 3D Fixture Model", None, project);
+            project
+                .models
+                .push(ModelEntry::new_fixture(model_id.clone(), rel_path, sha));
+            project.setups[setup_idx]
+                .fixtures
+                .push(FixtureBody::default_imported_model(
+                    fix_id,
+                    stem.clone(),
+                    model_id.clone(),
+                ));
+            for op in &mut project.setups[setup_idx].operations {
+                op.mark_dirty();
+            }
         }
-        tab.selection.selected_fixture_idx = Some(tab.project.setups[setup_idx].fixtures.len() - 1);
+        tab.selection.selected_fixture_idx =
+            Some(tab.project().setups[setup_idx].fixtures.len() - 1);
         tab.highlight.show_fixtures = true;
         tab.assets
             .fixture_models
@@ -1732,7 +1745,7 @@ impl ChipCutterApp {
             let Some(tab) = self.tab_manager.active_tab() else {
                 return false;
             };
-            let Some(entry) = tab.project.primary_part_model() else {
+            let Some(entry) = tab.project().primary_part_model() else {
                 return false;
             };
             let desired_unit = entry.unit_override;
@@ -1776,7 +1789,7 @@ impl ChipCutterApp {
             if tab.workers.loading_in_flight {
                 return false;
             }
-            let Some(desired_unit) = tab.project.primary_part_model().map(|m| m.unit_override)
+            let Some(desired_unit) = tab.project().primary_part_model().map(|m| m.unit_override)
             else {
                 return false;
             };
@@ -1815,7 +1828,7 @@ impl ChipCutterApp {
 
     pub(crate) fn perform_undo(&mut self) {
         let undone_label = if let Some(tab) = self.tab_manager.active_tab_mut() {
-            tab.history.undo(&mut tab.project)
+            tab.doc_session.undo()
         } else {
             None
         };
@@ -1824,15 +1837,17 @@ impl ChipCutterApp {
             self.sync_loaded_model_transform();
             if let Some(tab) = self.tab_manager.active_tab_mut() {
                 tab.assets.invalidate_composed_cache();
-                tab.assets
-                    .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+                tab.assets.sync_active_setup_composed_model(
+                    tab.doc_session.doc(),
+                    tab.selection.active_setup_idx,
+                );
                 if let Some((_, cad_rev)) = tab.effective_cad_arc() {
                     tab.workers
                         .dispatcher
-                        .cancel_stale_jobs(&tab.project, cad_rev);
+                        .cancel_stale_jobs(tab.doc_session.doc(), cad_rev);
                     let inflight = tab.workers.dispatcher.in_flight_ids();
                     tab.toolpath_cache.reconcile_project_statuses(
-                        &mut tab.project,
+                        tab.doc_session.legacy_doc_mut(),
                         cad_rev,
                         &inflight,
                     );
@@ -1845,7 +1860,7 @@ impl ChipCutterApp {
 
     pub(crate) fn perform_redo(&mut self) {
         let redone_label = if let Some(tab) = self.tab_manager.active_tab_mut() {
-            tab.history.redo(&mut tab.project)
+            tab.doc_session.redo()
         } else {
             None
         };
@@ -1854,15 +1869,17 @@ impl ChipCutterApp {
             self.sync_loaded_model_transform();
             if let Some(tab) = self.tab_manager.active_tab_mut() {
                 tab.assets.invalidate_composed_cache();
-                tab.assets
-                    .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+                tab.assets.sync_active_setup_composed_model(
+                    tab.doc_session.doc(),
+                    tab.selection.active_setup_idx,
+                );
                 if let Some((_, cad_rev)) = tab.effective_cad_arc() {
                     tab.workers
                         .dispatcher
-                        .cancel_stale_jobs(&tab.project, cad_rev);
+                        .cancel_stale_jobs(tab.doc_session.doc(), cad_rev);
                     let inflight = tab.workers.dispatcher.in_flight_ids();
                     tab.toolpath_cache.reconcile_project_statuses(
-                        &mut tab.project,
+                        tab.doc_session.legacy_doc_mut(),
                         cad_rev,
                         &inflight,
                     );
@@ -1922,10 +1939,10 @@ impl eframe::App for ChipCutterApp {
             self.sync_loaded_model_unit_override(&ctx);
             self.sync_loaded_model_transform();
             if let Some(tab) = self.tab_manager.active_tab_mut() {
-                if tab
-                    .assets
-                    .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx)
-                {
+                if tab.assets.sync_active_setup_composed_model(
+                    tab.doc_session.doc(),
+                    tab.selection.active_setup_idx,
+                ) {
                     tab.workers.cached_frame_geo = None;
                 }
                 match tab.workspace_mode {
@@ -1956,7 +1973,8 @@ impl eframe::App for ChipCutterApp {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod phase21_ui_tests {
-    use chip_cam::{OperationKind, Setup, WorkOffsetSlot};
+    use chip_cam::{OperationKind, WorkOffsetSlot};
+    use chip_project::ProjectCommand;
 
     use super::ChipCutterApp;
     use crate::panels::{InspectorFocus, command_palette::CommandId};
@@ -1967,11 +1985,11 @@ mod phase21_ui_tests {
         let mut app = ChipCutterApp::new_headless_for_test(&ctx);
         {
             let tab = app.active_tab_mut().unwrap();
-            tab.project.setups.push(Setup::new(
-                "setup_2",
-                "Setup 2 — Flip Op",
-                WorkOffsetSlot::G55,
-            ));
+            tab.execute_command(ProjectCommand::AddSetup {
+                name: Some("Setup 2 — Flip Op".to_string()),
+                work_offset: Some(WorkOffsetSlot::G55),
+            })
+            .unwrap();
             tab.selection.active_setup_idx = 1;
         }
 

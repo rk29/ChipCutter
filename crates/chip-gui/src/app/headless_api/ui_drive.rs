@@ -60,10 +60,10 @@ impl ChipCutterApp {
             self.sync_loaded_model_unit_override(&ctx);
             self.sync_loaded_model_transform();
             if let Some(tab) = self.tab_manager.active_tab_mut() {
-                if tab
-                    .assets
-                    .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx)
-                {
+                if tab.assets.sync_active_setup_composed_model(
+                    tab.doc_session.doc(),
+                    tab.selection.active_setup_idx,
+                ) {
                     tab.workers.cached_frame_geo = None;
                 }
                 match tab.workspace_mode {
@@ -161,9 +161,10 @@ impl ChipCutterApp {
         if !self.tab_manager.is_welcome_view() {
             self.sync_loaded_model_transform();
             if let Some(tab) = self.tab_manager.active_tab_mut()
-                && tab
-                    .assets
-                    .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx)
+                && tab.assets.sync_active_setup_composed_model(
+                    tab.doc_session.doc(),
+                    tab.selection.active_setup_idx,
+                )
             {
                 tab.workers.cached_frame_geo = None;
             }
@@ -346,7 +347,7 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        let Some(sk) = tab.project.sketches.get_mut(sketch_idx) else {
+        let Some(sk) = tab.legacy_doc_mut().sketches.get_mut(sketch_idx) else {
             return Err(format!("invalid sketch index {sketch_idx}"));
         };
         sk.visible = visible;
@@ -416,14 +417,14 @@ impl ChipCutterApp {
                 .selected_setup_part
                 .clone()
                 .or_else(|| {
-                    tab.project
+                    tab.project()
                         .models
                         .first()
                         .map(|m| PartKey::whole_model(m.id.clone()))
                 })
                 .ok_or_else(|| "no part model in project".to_string())?;
             let start_pose = tab
-                .project
+                .project()
                 .setups
                 .get(setup_idx)
                 .and_then(|s| {
@@ -524,7 +525,7 @@ impl ChipCutterApp {
         let setup_idx = tab.selection.active_setup_idx;
         if let (Some(part_key), Some(start_ray)) = (
             tab.selection.selected_setup_part.clone().or_else(|| {
-                tab.project
+                tab.project()
                     .models
                     .first()
                     .map(|m| PartKey::whole_model(m.id.clone()))
@@ -570,7 +571,7 @@ impl ChipCutterApp {
         let setup_idx = tab.selection.active_setup_idx;
         let vis = tab
             .sim_panel
-            .resolve_viewport_visuals_sync(&tab.project, setup_idx);
+            .resolve_viewport_visuals_sync(tab.doc_session.doc(), setup_idx);
         tab.highlight.sim_active = vis.sim_active;
         tab.highlight.sim_stock_source = vis.stock;
         tab.highlight.sim_tool_mesh = vis.cutter;
@@ -635,7 +636,7 @@ impl ChipCutterApp {
         let target = select_id.map(str::to_string).unwrap_or_else(|| {
             self.tab_manager.active_tab().map_or_else(
                 || self.session.prefs.default_machine_id.clone(),
-                |t| t.project.effective_machine_id().to_string(),
+                |t| t.project().effective_machine_id().to_string(),
             )
         });
         self.modals
@@ -670,7 +671,7 @@ impl ChipCutterApp {
 
     pub fn open_project_properties_modal(&mut self) {
         if let Some(tab) = self.tab_manager.active_tab() {
-            let name = tab.project.project_name.clone();
+            let name = tab.project().project_name.clone();
             self.modals.project_properties.open_for_project(&name);
         }
     }
@@ -826,15 +827,11 @@ impl ChipCutterApp {
     }
 
     pub fn undo_len(&self) -> usize {
-        self.tab_manager
-            .active_tab()
-            .map_or(0, |t| t.history.undo_len())
+        self.tab_manager.active_tab().map_or(0, |t| t.undo_len())
     }
 
     pub fn redo_len(&self) -> usize {
-        self.tab_manager
-            .active_tab()
-            .map_or(0, |t| t.history.redo_len())
+        self.tab_manager.active_tab().map_or(0, |t| t.redo_len())
     }
 
     pub fn redo_headless(&mut self) -> bool {
@@ -845,7 +842,8 @@ impl ChipCutterApp {
 
     pub fn record_undo_snapshot(&mut self, label: &str) {
         if let Some(tab) = self.tab_manager.active_tab_mut() {
-            tab.history.record_before_edit(label, None, &tab.project);
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit(label, None, project);
         }
     }
 
@@ -955,7 +953,7 @@ impl ChipCutterApp {
     #[must_use]
     pub fn setup_nesting_ui_state(&self, setup_idx: usize) -> Option<&SetupNestingFormState> {
         let tab = self.tab_manager.active_tab()?;
-        let setup = tab.project.setups.get(setup_idx)?;
+        let setup = tab.project().setups.get(setup_idx)?;
         tab.selection.nesting_ui.for_setup(&setup.id)
     }
 
@@ -980,7 +978,7 @@ impl ChipCutterApp {
     pub fn setup_part_placements_snapshot(&self, setup_idx: usize) -> Vec<SetupPartPlacement> {
         self.tab_manager
             .active_tab()
-            .and_then(|tab| tab.project.setups.get(setup_idx))
+            .and_then(|tab| tab.project().setups.get(setup_idx))
             .map(|setup| setup.part_placements.clone())
             .unwrap_or_default()
     }
@@ -996,7 +994,7 @@ impl ChipCutterApp {
         let op = self
             .tab_manager
             .active_tab()?
-            .project
+            .project()
             .setups
             .get(setup_idx)?
             .operations
@@ -1019,7 +1017,7 @@ impl ChipCutterApp {
             return (0, 0);
         };
         let Some(op) = tab
-            .project
+            .project()
             .setups
             .get(setup_idx)
             .and_then(|s| s.operations.get(op_idx))
@@ -1029,7 +1027,7 @@ impl ChipCutterApp {
         let cad_rev = tab.effective_cad_arc().map_or(0, |(_, rev)| rev);
         if let Some((_, tp)) =
             tab.toolpath_cache
-                .get_for_operation(&tab.project, setup_idx, op_idx, cad_rev)
+                .get_for_operation(tab.project(), setup_idx, op_idx, cad_rev)
         {
             let total = tp.tab_markers_wcs.len();
             let shared = tp

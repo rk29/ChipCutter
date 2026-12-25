@@ -68,7 +68,7 @@ impl ChipCutterApp {
         };
         let assets = self.snapshot_mcp_cad_assets();
         let mcp_ctx = self.build_mcp_session_context();
-        McpSessionExecutor::read_resource(&tab.project, &assets, &mcp_ctx, uri)
+        McpSessionExecutor::read_resource(tab.project(), &assets, &mcp_ctx, uri)
     }
 
     fn handle_mcp_tool_on_ui_thread(
@@ -176,7 +176,7 @@ impl ChipCutterApp {
 
         let might_mutate = is_project_replacement || tool_requires_write(name, &args);
         let before_snapshot = if might_mutate {
-            self.tab_manager.active_tab().map(|t| t.project.clone())
+            self.tab_manager.active_tab().map(|t| t.project().clone())
         } else {
             None
         };
@@ -191,7 +191,7 @@ impl ChipCutterApp {
                 return Ok(CallToolResult::error(NO_TAB_OPEN_MCP_ERROR));
             };
             McpSessionExecutor::execute_tool(
-                &mut tab.project,
+                tab.doc_session.legacy_doc_mut(),
                 &mut assets,
                 &mut tab.toolpath_cache,
                 &mut mcp_ctx,
@@ -204,7 +204,7 @@ impl ChipCutterApp {
         if result.is_error {
             if let (Some(before), Some(tab)) = (before_snapshot, self.tab_manager.active_tab_mut())
             {
-                tab.project = before;
+                *tab.legacy_doc_mut() = before;
             }
             return Ok(result);
         }
@@ -212,7 +212,7 @@ impl ChipCutterApp {
         let project_changed = before_snapshot
             .as_ref()
             .zip(self.tab_manager.active_tab())
-            .is_some_and(|(before, tab)| *before != tab.project);
+            .is_some_and(|(before, tab)| before != tab.project());
 
         if is_project_replacement {
             self.clear_bundle_extract_dir();
@@ -222,10 +222,10 @@ impl ChipCutterApp {
                     .as_deref()
                     .map(TabManager::canonicalize_path);
                 tab.session.project_file_path = mcp_ctx.project_path;
-                tab.history.clear();
+                tab.doc_session.clear_history();
                 tab.session.clean_undo_len = Some(0);
                 tab.selection.active_setup_idx = 0;
-                tab.selection.inspector_focus = if tab.project.setups.is_empty() {
+                tab.selection.inspector_focus = if tab.project().setups.is_empty() {
                     InspectorFocus::Project
                 } else {
                     InspectorFocus::Setup { setup_idx: 0 }
@@ -249,7 +249,7 @@ impl ChipCutterApp {
                     tab.session.canonical_source_path = Some(TabManager::canonicalize_path(&p));
                     tab.session.project_file_path = Some(p);
                 }
-                tab.session.clean_undo_len = Some(tab.history.undo_len());
+                tab.session.clean_undo_len = Some(tab.undo_len());
             }
             return Ok(result);
         }
@@ -257,8 +257,11 @@ impl ChipCutterApp {
         if project_changed {
             if let (Some(before), Some(tab)) = (before_snapshot, self.tab_manager.active_tab_mut())
             {
-                tab.history
-                    .record_before_edit(format!("MCP: {name}"), None, &before);
+                tab.doc_session.legacy_history_mut().record_before_edit(
+                    format!("MCP: {name}"),
+                    None,
+                    &before,
+                );
             }
             self.propagate_dirty_after_mcp_mutation(name);
             let cad_changed = assets.cad_revision != before_cad_rev
@@ -290,10 +293,13 @@ impl ChipCutterApp {
         if let Some((_, cad_rev)) = tab.effective_cad_arc() {
             tab.workers
                 .dispatcher
-                .cancel_stale_jobs(&tab.project, cad_rev);
+                .cancel_stale_jobs(tab.doc_session.doc(), cad_rev);
             let inflight = tab.workers.dispatcher.in_flight_ids();
-            tab.toolpath_cache
-                .reconcile_project_statuses(&mut tab.project, cad_rev, &inflight);
+            tab.toolpath_cache.reconcile_project_statuses(
+                tab.doc_session.legacy_doc_mut(),
+                cad_rev,
+                &inflight,
+            );
         }
         if matches!(
             tool_name,
@@ -310,7 +316,7 @@ impl ChipCutterApp {
                 | "project_swap_machine"
                 | "tools_manage"
         ) {
-            for setup in &mut tab.project.setups {
+            for setup in &mut tab.legacy_doc_mut().setups {
                 let indices: Vec<usize> = (0..setup.operations.len()).collect();
                 mark_ops_dirty_with_rest(setup, &indices);
             }
@@ -321,23 +327,23 @@ impl ChipCutterApp {
         let Some(tab) = self.tab_manager.active_tab_mut() else {
             return;
         };
-        if tab.project.setups.is_empty() {
+        if tab.project().setups.is_empty() {
             tab.selection.active_setup_idx = 0;
             tab.selection.inspector_focus = InspectorFocus::Project;
             return;
         }
-        if tab.selection.active_setup_idx >= tab.project.setups.len() {
-            tab.selection.active_setup_idx = tab.project.setups.len() - 1;
+        if tab.selection.active_setup_idx >= tab.project().setups.len() {
+            tab.selection.active_setup_idx = tab.project().setups.len() - 1;
         }
         match tab.selection.inspector_focus {
-            InspectorFocus::Setup { setup_idx } if setup_idx >= tab.project.setups.len() => {
+            InspectorFocus::Setup { setup_idx } if setup_idx >= tab.project().setups.len() => {
                 tab.selection.inspector_focus = InspectorFocus::Setup {
                     setup_idx: tab.selection.active_setup_idx,
                 };
             }
             InspectorFocus::Operation { setup_idx, op_idx } => {
                 let valid = tab
-                    .project
+                    .project()
                     .setups
                     .get(setup_idx)
                     .is_some_and(|s| op_idx < s.operations.len());
@@ -347,24 +353,24 @@ impl ChipCutterApp {
                     };
                 }
             }
-            InspectorFocus::Sketch { sketch_idx } if sketch_idx >= tab.project.sketches.len() => {
+            InspectorFocus::Sketch { sketch_idx } if sketch_idx >= tab.project().sketches.len() => {
                 tab.selection.inspector_focus = InspectorFocus::Setup {
                     setup_idx: tab.selection.active_setup_idx,
                 };
             }
-            InspectorFocus::Model { model_idx } if model_idx >= tab.project.models.len() => {
+            InspectorFocus::Model { model_idx } if model_idx >= tab.project().models.len() => {
                 tab.selection.inspector_focus = InspectorFocus::Setup {
                     setup_idx: tab.selection.active_setup_idx,
                 };
             }
             InspectorFocus::KeepOutRegion { region_idx }
-                if region_idx >= tab.project.avoid_regions.len() =>
+                if region_idx >= tab.project().avoid_regions.len() =>
             {
                 tab.selection.inspector_focus = InspectorFocus::Setup {
                     setup_idx: tab.selection.active_setup_idx,
                 };
             }
-            InspectorFocus::ProjectTool { tool_idx } if tool_idx >= tab.project.tools.len() => {
+            InspectorFocus::ProjectTool { tool_idx } if tool_idx >= tab.project().tools.len() => {
                 tab.selection.inspector_focus = InspectorFocus::Setup {
                     setup_idx: tab.selection.active_setup_idx,
                 };
@@ -382,7 +388,7 @@ impl ChipCutterApp {
             for (id, loaded) in &tab.assets.part_cads {
                 out.part_cads.insert(id.clone(), (*loaded.doc).clone());
             }
-            out.primary_model_id = tab.project.primary_part_model().map(|m| m.id.clone());
+            out.primary_model_id = tab.project().primary_part_model().map(|m| m.id.clone());
             out.cad_revision = tab
                 .assets
                 .model
@@ -390,7 +396,7 @@ impl ChipCutterApp {
                 .map_or_else(|| tab.assets.alloc_revision(), |m| m.revision);
         } else if let Some(m) = &tab.assets.model {
             let pid = tab
-                .project
+                .project()
                 .primary_part_model()
                 .map_or_else(|| "model_1".to_string(), |e| e.id.clone());
             out.primary_model_id = Some(pid.clone());
@@ -422,7 +428,7 @@ impl ChipCutterApp {
                 let picker = Arc::new(CadPicker::build(&doc_arc));
                 let topo = Arc::new(TopologyGraph::build(&doc_arc));
                 let rev = tab.assets.alloc_revision();
-                let model_meta = tab.project.model_by_id(&id);
+                let model_meta = tab.project().model_by_id(&id);
                 let applied_transform = model_meta
                     .map(|m| m.transform)
                     .unwrap_or(chip_cad::ModelTransform::IDENTITY);
@@ -442,8 +448,10 @@ impl ChipCutterApp {
                     },
                 );
             }
-            tab.assets
-                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            tab.assets.sync_active_setup_composed_model(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
         } else if clear_if_empty {
             tab.assets.clear_parts();
         }

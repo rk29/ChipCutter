@@ -26,13 +26,14 @@ pub(super) fn show_sketches_section(
     state: &mut TreeRenderState,
 ) {
     let CamBrowserCtx {
-        project,
+        doc_session,
         cad_doc,
         focus,
         pick_mode,
         selected_sketch_entity_idx,
         ..
     } = ctx;
+    let project = doc_session.doc();
     let cad_doc = *cad_doc;
     let focus: &mut InspectorFocus = focus;
     let pick_mode: &mut ViewportPickMode = pick_mode;

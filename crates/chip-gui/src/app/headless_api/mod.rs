@@ -54,7 +54,7 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab()
             .ok_or_else(|| "no active project tab".to_string())?;
-        if setup_idx >= tab.project.setups.len() {
+        if setup_idx >= tab.project().setups.len() {
             return Err(format!("invalid setup index {setup_idx}"));
         }
         Ok(())
@@ -65,7 +65,7 @@ impl ChipCutterApp {
         self.tab_manager
             .active_tab()
             .ok_or_else(|| "no active project tab".to_string())?
-            .project
+            .project()
             .setups
             .get(setup_idx)
             .ok_or_else(|| format!("invalid setup index {setup_idx}"))
@@ -101,9 +101,9 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.history.record_before_edit(label, None, &tab.project);
-        let setup = tab
-            .project
+        let (project, history) = tab.legacy_doc_and_history_mut();
+        history.record_before_edit(label, None, project);
+        let setup = project
             .setups
             .get_mut(setup_idx)
             .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
@@ -138,13 +138,14 @@ impl ChipCutterApp {
         let setup_idx = tab
             .selection
             .active_setup_idx
-            .min(tab.project.setups.len().saturating_sub(1));
+            .min(tab.project().setups.len().saturating_sub(1));
+        let (project, history) = tab.legacy_doc_and_history_mut();
         let result = run(
             &mut self.modals,
-            &mut tab.project,
+            project,
             cad_doc.as_ref(),
             setup_idx,
-            &mut tab.history,
+            history,
         )?;
         self.invalidate_headless_scene_caches();
         Ok(result)

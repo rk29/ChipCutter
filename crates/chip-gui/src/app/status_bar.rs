@@ -120,14 +120,14 @@ impl ChipCutterApp {
         let (dirty, setup_name, wcs_label, units_label, sim_summary, active_job, active_job_label) =
             if let Some(tab) = self.tab_manager.active_tab() {
                 let dirty = tab.is_dirty();
-                let active_setup = tab.project.setups.get(tab.selection.active_setup_idx);
+                let active_setup = tab.project().setups.get(tab.selection.active_setup_idx);
                 let setup_name =
                     active_setup.map_or_else(|| "No Setup".to_string(), |s| s.name.clone());
                 let wcs_label = active_setup.map_or_else(
                     || "G54".to_string(),
                     |s| s.wcs_slot.short_code().to_string(),
                 );
-                let units_label = match tab.project.display_units {
+                let units_label = match tab.project().display_units {
                     DisplayUnit::Millimeter => "mm",
                     DisplayUnit::Inch => "in",
                 };
@@ -354,22 +354,22 @@ impl ChipCutterApp {
                 Some(p) if snap.dirty => {
                     format!(
                         "Project '{}' has unsaved changes ({})",
-                        tab.project.project_name,
+                        tab.project().project_name,
                         p.display()
                     )
                 }
                 Some(p) => format!(
                     "Project '{}' saved at {}",
-                    tab.project.project_name,
+                    tab.project().project_name,
                     p.display()
                 ),
                 None if snap.dirty => {
                     format!(
                         "Project '{}' has unsaved changes (not saved to disk yet)",
-                        tab.project.project_name
+                        tab.project().project_name
                     )
                 }
-                None => format!("Project '{}' (clean)", tab.project.project_name),
+                None => format!("Project '{}' (clean)", tab.project().project_name),
             }
         } else {
             "No project tab open (Welcome View)".to_string()

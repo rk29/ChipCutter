@@ -481,7 +481,7 @@ impl ChipCutterApp {
         let tool = self
             .tab_manager
             .active_tab()
-            .and_then(|t| t.project.tool(tool_id))
+            .and_then(|t| t.project().tool(tool_id))
             .or_else(|| self.global_tools.tool(tool_id))
             .cloned()
             .ok_or_else(|| {
@@ -496,7 +496,7 @@ impl ChipCutterApp {
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
         if tab
-            .project
+            .project()
             .setups
             .get(setup_idx)
             .and_then(|s| s.operations.get(op_idx))
@@ -505,16 +505,15 @@ impl ChipCutterApp {
             return Err(format!("operation ({setup_idx}, {op_idx}) out of bounds"));
         }
 
-        tab.history
-            .record_before_edit("Assign Operation Tool", None, &tab.project);
-        tab.project.ensure_tool_embedded(&tool);
-        let proj_mat = tab.project.effective_workpiece_material();
+        let (project, history) = tab.legacy_doc_and_history_mut();
+        history.record_before_edit("Assign Operation Tool", None, project);
+        project.ensure_tool_embedded(&tool);
+        let proj_mat = project.effective_workpiece_material();
         let next_preset_id = match match_best_preset_with_quality(&tool, &proj_mat) {
             Some(m) if m.quality != PresetMatchQuality::Mismatch => m.preset.id.clone(),
             _ => AUTO_MATERIAL_PRESET_ID.to_string(),
         };
-        if let Some(op) = tab
-            .project
+        if let Some(op) = project
             .setups
             .get_mut(setup_idx)
             .and_then(|s| s.operations.get_mut(op_idx))
@@ -522,7 +521,7 @@ impl ChipCutterApp {
             op.tool_id = Some(tool.id.clone());
             op.preset_id = Some(next_preset_id);
         }
-        if let Some(setup) = tab.project.setups.get_mut(setup_idx) {
+        if let Some(setup) = project.setups.get_mut(setup_idx) {
             mark_ops_dirty_with_rest(setup, &[op_idx]);
         }
         Ok(())
@@ -538,29 +537,27 @@ impl ChipCutterApp {
     ) -> Option<String> {
         let max_rpm = self.active_machine().map(|m| m.spindle.max_rpm);
         let tab = self.tab_manager.active_tab_mut()?;
-        tab.project
+        tab.project()
             .setups
             .get(setup_idx)
             .and_then(|s| s.operations.get(op_idx))?;
 
-        tab.history
-            .record_before_edit("Save Derived Material Preset", None, &tab.project);
-        let maybe_embed = tab.project.setups[setup_idx].operations[op_idx]
+        let (project, history) = tab.legacy_doc_and_history_mut();
+        history.record_before_edit("Save Derived Material Preset", None, project);
+        let maybe_embed = project.setups[setup_idx].operations[op_idx]
             .tool_id
             .as_ref()
-            .filter(|tid| tab.project.tool(tid).is_none())
+            .filter(|tid| project.tool(tid).is_none())
             .and_then(|tid| self.global_tools.tool(tid))
             .cloned();
         if let Some(gt) = maybe_embed {
-            tab.project.ensure_tool_embedded(&gt);
+            project.ensure_tool_embedded(&gt);
         }
-        let new_id = tab
-            .project
-            .materialize_derived_preset_for_op(setup_idx, op_idx, max_rpm)?;
-        tab.project.setups[setup_idx].operations[op_idx]
+        let new_id = project.materialize_derived_preset_for_op(setup_idx, op_idx, max_rpm)?;
+        project.setups[setup_idx].operations[op_idx]
             .feed_overrides
             .clear_all();
-        mark_ops_dirty_with_rest(&mut tab.project.setups[setup_idx], &[op_idx]);
+        mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
         Some(new_id)
     }
 
@@ -574,14 +571,16 @@ impl ChipCutterApp {
         let Some(tab) = self.tab_manager.active_tab_mut() else {
             return false;
         };
-        tab.history
-            .record_before_edit("Switch Machine (Keep Tools)", None, &tab.project);
-        let _ = tab.project.apply_machine_tool_swap(
-            &commit.target_machine,
-            commit.sync_setups,
-            &commit.choices,
-            commit.prune_replaced_unused,
-        );
+        {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Switch Machine (Keep Tools)", None, project);
+            let _ = project.apply_machine_tool_swap(
+                &commit.target_machine,
+                commit.sync_setups,
+                &commit.choices,
+                commit.prune_replaced_unused,
+            );
+        }
         tab.workers.cached_frame_geo = None;
         self.sync_active_machine_tools();
         true

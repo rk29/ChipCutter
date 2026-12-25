@@ -1,19 +1,15 @@
 use std::path::Path;
 
-use chip_cam::{Operation, OperationKind, Setup, WorkOffsetSlot};
+use chip_cam::OperationKind;
 use chip_math::DisplayUnit;
+use chip_project::{CommandOutcome, ProjectCommand};
 
 use crate::{
     app::ChipCutterApp,
     layout::{WorkspacePane, create_default_workspace_tree, focus_workspace_pane},
     panels::{
-        InspectorFocus, OperationTab, ViewportPickMode,
-        browser::{
-            create_default_operation_in_setup, default_pick_mode_for_op, delete_operation_in_setup,
-            duplicate_operation_in_setup, move_operation_to_slot,
-        },
-        command_palette::CommandId,
-        simulation::SimStockDisplayMode,
+        InspectorFocus, OperationTab, ViewportPickMode, browser::default_pick_mode_for_op,
+        command_palette::CommandId, simulation::SimStockDisplayMode,
     },
 };
 
@@ -23,19 +19,18 @@ impl ChipCutterApp {
             return;
         };
         if let InspectorFocus::Operation { setup_idx, op_idx } = tab.selection.inspector_focus
-            && setup_idx < tab.project.setups.len()
-            && op_idx < tab.project.setups[setup_idx].operations.len()
+            && let Ok(CommandOutcome::OperationDuplicated {
+                op_idx: new_idx, ..
+            }) = tab.execute_command(ProjectCommand::DuplicateOperation {
+                setup_idx,
+                op_idx,
+                name: None,
+            })
         {
-            tab.history
-                .record_before_edit("Duplicate Operation", None, &tab.project);
-            if let Some(new_idx) =
-                duplicate_operation_in_setup(&mut tab.project.setups[setup_idx], op_idx)
-            {
-                tab.selection.inspector_focus = InspectorFocus::Operation {
-                    setup_idx,
-                    op_idx: new_idx,
-                };
-            }
+            tab.selection.inspector_focus = InspectorFocus::Operation {
+                setup_idx,
+                op_idx: new_idx,
+            };
         }
     }
 
@@ -44,9 +39,9 @@ impl ChipCutterApp {
             return;
         };
         if let InspectorFocus::Operation { setup_idx, op_idx } = tab.selection.inspector_focus
-            && setup_idx < tab.project.setups.len()
+            && let Some(setup) = tab.project().setups.get(setup_idx)
         {
-            let len = tab.project.setups[setup_idx].operations.len();
+            let len = setup.operations.len();
             let slot_opt = if delta < 0 && op_idx > 0 {
                 Some(op_idx - 1)
             } else if delta > 0 && op_idx + 1 < len {
@@ -54,17 +49,21 @@ impl ChipCutterApp {
             } else {
                 None
             };
-            if let Some(slot) = slot_opt {
-                tab.history
-                    .record_before_edit("Reorder Operation", None, &tab.project);
-                if let Some(dst_idx) =
-                    move_operation_to_slot(&mut tab.project.setups[setup_idx], op_idx, slot)
-                {
-                    tab.selection.inspector_focus = InspectorFocus::Operation {
-                        setup_idx,
-                        op_idx: dst_idx,
-                    };
-                }
+            if let Some(slot) = slot_opt
+                && let Ok(CommandOutcome::OperationReordered {
+                    to_idx: dst_idx,
+                    changed: true,
+                    ..
+                }) = tab.execute_command(ProjectCommand::ReorderOperation {
+                    setup_idx,
+                    from_idx: op_idx,
+                    to_slot: slot,
+                })
+            {
+                tab.selection.inspector_focus = InspectorFocus::Operation {
+                    setup_idx,
+                    op_idx: dst_idx,
+                };
             }
         }
     }
@@ -74,18 +73,14 @@ impl ChipCutterApp {
             return;
         };
         match tab.selection.inspector_focus {
-            InspectorFocus::Operation { setup_idx, op_idx }
-                if setup_idx < tab.project.setups.len()
-                    && op_idx < tab.project.setups[setup_idx].operations.len() =>
-            {
-                tab.history
-                    .record_before_edit("Delete Operation", None, &tab.project);
-                if delete_operation_in_setup(&mut tab.project.setups[setup_idx], op_idx) {
-                    let rem = tab.project.setups[setup_idx].operations.len();
-                    tab.selection.inspector_focus = if rem > 0 {
+            InspectorFocus::Operation { setup_idx, op_idx } => {
+                if let Ok(CommandOutcome::OperationRemoved { remaining_ops, .. }) =
+                    tab.execute_command(ProjectCommand::RemoveOperation { setup_idx, op_idx })
+                {
+                    tab.selection.inspector_focus = if remaining_ops > 0 {
                         InspectorFocus::Operation {
                             setup_idx,
-                            op_idx: op_idx.min(rem - 1),
+                            op_idx: op_idx.min(remaining_ops - 1),
                         }
                     } else {
                         InspectorFocus::Setup { setup_idx }
@@ -93,17 +88,17 @@ impl ChipCutterApp {
                     tab.selection.pick_mode = ViewportPickMode::InspectEntity;
                 }
             }
-            InspectorFocus::Sketch { sketch_idx } if sketch_idx < tab.project.sketches.len() => {
+            InspectorFocus::Sketch { sketch_idx } if sketch_idx < tab.project().sketches.len() => {
                 if let Some(e_idx) = tab.selection.selected_sketch_entity_idx
-                    && e_idx < tab.project.sketches[sketch_idx].entities.len()
+                    && e_idx < tab.project().sketches[sketch_idx].entities.len()
                 {
-                    tab.history
-                        .record_before_edit("Delete Sketch Entity", None, &tab.project);
                     let eval_ctx = tab.eval_context();
                     let project_dir = tab.active_project_dir().map(Path::to_path_buf);
-                    let font_map = tab.project.load_custom_fonts(project_dir.as_deref());
+                    let font_map = tab.project().load_custom_fonts(project_dir.as_deref());
                     let fonts_opt = (!font_map.is_empty()).then_some(&font_map);
-                    let sk = &mut tab.project.sketches[sketch_idx];
+                    let (project, history) = tab.legacy_doc_and_history_mut();
+                    history.record_before_edit("Delete Sketch Entity", None, project);
+                    let sk = &mut project.sketches[sketch_idx];
                     sk.entities.remove(e_idx);
                     sk.reevaluate(&eval_ctx);
                     sk.rebuild_regions(fonts_opt);
@@ -121,60 +116,32 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn create_new_adaptive_operation(&mut self) {
-        let preferred_tools: Vec<chip_tools::Tool> = self
-            .global_tool_catalog
-            .preferred_tools()
-            .into_iter()
-            .chain(self.global_tool_catalog.other_tools())
-            .cloned()
-            .collect();
+        let ordered_tools = self.global_tools_preferred_first();
         let Some(tab) = self.tab_manager.active_tab_mut() else {
             return;
         };
-        if tab.selection.active_setup_idx >= tab.project.setups.len() {
-            return;
-        }
-        tab.history
-            .record_before_edit("Add 2D Adaptive Clearing", None, &tab.project);
         let s_idx = tab.selection.active_setup_idx;
-        let n = tab.project.setups[s_idx].operations.len() + 1;
-        let mut op = Operation::new_adaptive_2d(
-            format!("op_{s_idx}_{n}_adaptive"),
-            format!("2D Adaptive {n}"),
-        );
-        if let Some(t) = tab
-            .project
-            .tools
-            .iter()
-            .chain(preferred_tools.iter())
-            .find(|t| OperationKind::Pocket2D.is_compatible_with_tool(t))
-            .cloned()
+        if let Ok(CommandOutcome::OperationAdded { op_idx: o_idx, .. }) =
+            tab.execute_command(ProjectCommand::AddOperation {
+                setup_idx: s_idx,
+                kind: OperationKind::Pocket2D,
+                adaptive_2d: true,
+                name: None,
+                tool_library: Some(ordered_tools),
+            })
         {
-            let material = tab.project.effective_workpiece_material();
-            tab.project.ensure_tool_embedded(&t);
-            op.preset_id = match chip_tools::match_best_preset_with_quality(&t, &material) {
-                Some(res)
-                    if matches!(
-                        res.quality,
-                        chip_tools::PresetMatchQuality::Exact
-                            | chip_tools::PresetMatchQuality::FamilyFallback
-                    ) =>
-                {
-                    Some(res.preset.id.clone())
-                }
-                _ => Some(chip_tools::AUTO_MATERIAL_PRESET_ID.to_string()),
+            tab.selection.inspector_focus = InspectorFocus::Operation {
+                setup_idx: s_idx,
+                op_idx: o_idx,
             };
-            op.tool_id = Some(t.id);
+            tab.selection.op_tab = OperationTab::Geometry;
+            tab.selection.pick_mode = default_pick_mode_for_op(
+                s_idx,
+                o_idx,
+                OperationKind::Pocket2D,
+                tab.selection.op_tab,
+            );
         }
-        tab.project.setups[s_idx].operations.push(op);
-        let o_idx = tab.project.setups[s_idx].operations.len() - 1;
-        tab.selection.inspector_focus = InspectorFocus::Operation {
-            setup_idx: s_idx,
-            op_idx: o_idx,
-        };
-        tab.selection.op_tab = OperationTab::Geometry;
-        tab.selection.pick_mode =
-            default_pick_mode_for_op(s_idx, o_idx, OperationKind::Pocket2D, tab.selection.op_tab);
     }
 
     pub(crate) fn add_standard_operation(&mut self, kind: OperationKind) {
@@ -182,14 +149,15 @@ impl ChipCutterApp {
         let Some(tab) = self.tab_manager.active_tab_mut() else {
             return;
         };
-        if tab.selection.active_setup_idx >= tab.project.setups.len() {
-            return;
-        }
-        tab.history
-            .record_before_edit(format!("Add {}", kind.label()), None, &tab.project);
         let s_idx = tab.selection.active_setup_idx;
-        if let Some(o_idx) =
-            create_default_operation_in_setup(&mut tab.project, &ordered_tools, s_idx, kind)
+        if let Ok(CommandOutcome::OperationAdded { op_idx: o_idx, .. }) =
+            tab.execute_command(ProjectCommand::AddOperation {
+                setup_idx: s_idx,
+                kind,
+                adaptive_2d: false,
+                name: None,
+                tool_library: Some(ordered_tools),
+            })
         {
             tab.selection.inspector_focus = InspectorFocus::Operation {
                 setup_idx: s_idx,
@@ -232,7 +200,7 @@ impl ChipCutterApp {
                 if let Some(tab) = self.tab_manager.active_tab() {
                     self.modals
                         .project_properties
-                        .open_for_project(&tab.project.project_name);
+                        .open_for_project(&tab.project().project_name);
                 }
             }
             CommandId::ExportChipzBundle => {
@@ -255,19 +223,15 @@ impl ChipCutterApp {
             CommandId::ImportVector2D => self.modals.vector_import.open_with_file_picker(),
             CommandId::OpenSampleGallery => self.modals.sample_gallery.open = true,
             CommandId::NewSetup => {
-                if let Some(tab) = self.tab_manager.active_tab_mut() {
-                    tab.history
-                        .record_before_edit("Add Setup", None, &tab.project);
-                    let n = tab.project.setups.len() + 1;
-                    tab.project.setups.push(Setup::new(
-                        format!("setup_{n}"),
-                        format!("Setup {n} - Op {n}"),
-                        WorkOffsetSlot::G55,
-                    ));
-                    tab.selection.active_setup_idx = tab.project.setups.len() - 1;
-                    tab.selection.inspector_focus = InspectorFocus::Setup {
-                        setup_idx: tab.selection.active_setup_idx,
-                    };
+                if let Some(tab) = self.tab_manager.active_tab_mut()
+                    && let Ok(CommandOutcome::SetupAdded { setup_idx, .. }) =
+                        tab.execute_command(ProjectCommand::AddSetup {
+                            name: None,
+                            work_offset: None,
+                        })
+                {
+                    tab.selection.active_setup_idx = setup_idx;
+                    tab.selection.inspector_focus = InspectorFocus::Setup { setup_idx };
                 }
             }
             CommandId::OpenFlipJigWizard => {
@@ -436,22 +400,22 @@ impl ChipCutterApp {
             CommandId::SwitchUnitsMillimeter => {
                 self.session.prefs.default_units = DisplayUnit::Millimeter;
                 if let Some(tab) = self.tab_manager.active_tab_mut()
-                    && tab.project.display_units != DisplayUnit::Millimeter
+                    && tab.project().display_units != DisplayUnit::Millimeter
                 {
-                    tab.history
-                        .record_before_edit("Set Units to mm", None, &tab.project);
-                    tab.project.display_units = DisplayUnit::Millimeter;
+                    let (project, history) = tab.legacy_doc_and_history_mut();
+                    history.record_before_edit("Set Units to mm", None, project);
+                    project.display_units = DisplayUnit::Millimeter;
                     tab.refresh_dependent_expressions();
                 }
             }
             CommandId::SwitchUnitsInch => {
                 self.session.prefs.default_units = DisplayUnit::Inch;
                 if let Some(tab) = self.tab_manager.active_tab_mut()
-                    && tab.project.display_units != DisplayUnit::Inch
+                    && tab.project().display_units != DisplayUnit::Inch
                 {
-                    tab.history
-                        .record_before_edit("Set Units to in", None, &tab.project);
-                    tab.project.display_units = DisplayUnit::Inch;
+                    let (project, history) = tab.legacy_doc_and_history_mut();
+                    history.record_before_edit("Set Units to in", None, project);
+                    project.display_units = DisplayUnit::Inch;
                     tab.refresh_dependent_expressions();
                 }
             }
@@ -479,61 +443,7 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn create_new_vcarve_operation(&mut self) {
-        let preferred_tools: Vec<chip_tools::Tool> = self
-            .global_tool_catalog
-            .preferred_tools()
-            .into_iter()
-            .chain(self.global_tool_catalog.other_tools())
-            .cloned()
-            .collect();
-        let Some(tab) = self.tab_manager.active_tab_mut() else {
-            return;
-        };
-        if tab.selection.active_setup_idx >= tab.project.setups.len() {
-            return;
-        }
-        tab.history
-            .record_before_edit("Add V-Carve", None, &tab.project);
-        let s_idx = tab.selection.active_setup_idx;
-        let n = tab.project.setups[s_idx].operations.len() + 1;
-        let mut op = Operation::new(
-            format!("op_{s_idx}_{n}_vcarve"),
-            format!("V-Carve {n}"),
-            OperationKind::VCarve,
-        );
-        if let Some(t) = tab
-            .project
-            .tools
-            .iter()
-            .chain(preferred_tools.iter())
-            .find(|t| OperationKind::VCarve.is_compatible_with_tool(t))
-            .cloned()
-        {
-            let material = tab.project.effective_workpiece_material();
-            tab.project.ensure_tool_embedded(&t);
-            op.preset_id = match chip_tools::match_best_preset_with_quality(&t, &material) {
-                Some(res)
-                    if matches!(
-                        res.quality,
-                        chip_tools::PresetMatchQuality::Exact
-                            | chip_tools::PresetMatchQuality::FamilyFallback
-                    ) =>
-                {
-                    Some(res.preset.id.clone())
-                }
-                _ => Some(chip_tools::AUTO_MATERIAL_PRESET_ID.to_string()),
-            };
-            op.tool_id = Some(t.id);
-        }
-        tab.project.setups[s_idx].operations.push(op);
-        let o_idx = tab.project.setups[s_idx].operations.len() - 1;
-        tab.selection.inspector_focus = InspectorFocus::Operation {
-            setup_idx: s_idx,
-            op_idx: o_idx,
-        };
-        tab.selection.op_tab = OperationTab::Geometry;
-        tab.selection.pick_mode =
-            default_pick_mode_for_op(s_idx, o_idx, OperationKind::VCarve, tab.selection.op_tab);
+        self.add_standard_operation(OperationKind::VCarve);
     }
 
     pub(crate) fn trigger_gcode_export_from_menu(&mut self) {
@@ -551,7 +461,7 @@ impl ChipCutterApp {
         let proj_dir = virtual_proj_path.as_deref().and_then(Path::parent);
         tab.gcode_panel.ensure_profiles_loaded(proj_dir);
         tab.gcode_panel.rebuild_preview_if_needed(
-            &tab.project,
+            tab.doc_session.doc(),
             tab.selection.active_setup_idx,
             cad_doc,
             cad_rev,
@@ -559,7 +469,7 @@ impl ChipCutterApp {
             virtual_proj_path.as_deref(),
         );
         tab.gcode_panel.trigger_export_action(
-            &tab.project,
+            tab.doc_session.doc(),
             tab.selection.active_setup_idx,
             &tab.toolpath_cache,
             cad_rev,
@@ -586,7 +496,7 @@ impl ChipCutterApp {
         let proj_dir = virtual_proj_path.as_deref().and_then(Path::parent);
         tab.gcode_panel.ensure_profiles_loaded(proj_dir);
         tab.gcode_panel.export_all_setups_with_dialog(
-            &tab.project,
+            tab.doc_session.doc(),
             cad_doc.as_ref(),
             cad_rev,
             &tab.toolpath_cache,
@@ -602,7 +512,7 @@ impl ChipCutterApp {
         let proj_dir = tab.active_project_dir().map(std::path::Path::to_path_buf);
         tab.gcode_panel.refresh_profiles(proj_dir.as_deref());
         let target_id = post_id.map(str::to_string).unwrap_or_else(|| {
-            tab.project
+            tab.project()
                 .setups
                 .get(tab.selection.active_setup_idx)
                 .map_or_else(|| "grbl".to_string(), |s| s.post_profile.clone())

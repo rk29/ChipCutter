@@ -6,7 +6,7 @@ use crate::{
 impl ChipCutterApp {
     pub(crate) fn sync_window_title(&mut self, ctx: &egui::Context) {
         let desired_title = if let Some(tab) = self.tab_manager.active_tab() {
-            crate::panels::about::format_window_title(&tab.project.project_name, tab.is_dirty())
+            crate::panels::about::format_window_title(&tab.project().project_name, tab.is_dirty())
         } else {
             format!("ChipCutter v{APP_VERSION}")
         };

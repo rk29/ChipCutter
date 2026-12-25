@@ -28,7 +28,7 @@ impl ChipCutterApp {
         let Some((cad_doc, _)) = tab.effective_cad_arc() else {
             return;
         };
-        let Some(setup) = tab.project.setups.get(setup_idx) else {
+        let Some(setup) = tab.project().setups.get(setup_idx) else {
             return;
         };
         let Some(op) = setup.operations.get(op_idx) else {
@@ -36,7 +36,7 @@ impl ChipCutterApp {
         };
         let Ok(sum) = extract_selection_features_with_sketches(
             &cad_doc,
-            &tab.project.sketches,
+            &tab.project().sketches,
             &rs,
             &op.selections,
         ) else {
@@ -123,9 +123,9 @@ impl ChipCutterApp {
             let world_pt = rs
                 .frame
                 .local_to_world_point(DVec3::new(pt_xy.x, pt_xy.y, z_wcs));
-            tab.history
-                .record_before_edit("Add Manual Holding Tab", None, &tab.project);
-            let op_mut = &mut tab.project.setups[setup_idx].operations[op_idx];
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Add Manual Holding Tab", None, project);
+            let op_mut = &mut project.setups[setup_idx].operations[op_idx];
             if let StrategyParams::Contour2D(p) = op_mut.strategy_mut() {
                 p.tabs.enabled = true;
                 p.tabs.placement = TabPlacementMode::Manual;
@@ -137,10 +137,10 @@ impl ChipCutterApp {
             }
             op_mut.mark_dirty();
         } else if right_click {
-            let pre_op = tab.project.setups[setup_idx].operations[op_idx].clone();
+            let pre_op = tab.project().setups[setup_idx].operations[op_idx].clone();
             let mut removed = false;
             {
-                let op_mut = &mut tab.project.setups[setup_idx].operations[op_idx];
+                let op_mut = &mut tab.legacy_doc_mut().setups[setup_idx].operations[op_idx];
                 if let StrategyParams::Contour2D(p) = op_mut.strategy_mut()
                     && let Some(pos) = p.tabs.manual_anchors.iter().position(|a| {
                         a.contour_index == contour_index && (a.s_norm - s_norm).abs() <= 0.06
@@ -151,11 +151,11 @@ impl ChipCutterApp {
                 }
             }
             if removed {
-                let mut pre_doc = tab.project.clone();
+                let mut pre_doc = tab.project().clone();
                 pre_doc.setups[setup_idx].operations[op_idx] = pre_op;
-                tab.history
-                    .record_before_edit("Remove Manual Holding Tab", None, &pre_doc);
-                tab.project.setups[setup_idx].operations[op_idx].mark_dirty();
+                let (project, history) = tab.legacy_doc_and_history_mut();
+                history.record_before_edit("Remove Manual Holding Tab", None, &pre_doc);
+                project.setups[setup_idx].operations[op_idx].mark_dirty();
             }
         }
     }
@@ -182,7 +182,7 @@ impl ChipCutterApp {
         if self
             .tab_manager
             .active_tab()
-            .is_none_or(|t| setup_idx >= t.project.setups.len())
+            .is_none_or(|t| setup_idx >= t.project().setups.len())
         {
             if let Some(tab) = self.tab_manager.active_tab_mut() {
                 tab.selection.pick_mode = ViewportPickMode::InspectEntity;
@@ -251,62 +251,71 @@ impl ChipCutterApp {
             0.0
         };
 
-        tab.history.record_before_edit(
-            format!("Place {} in Viewport", kind.label()),
-            None,
-            &tab.project,
-        );
-        let setup = &mut tab.project.setups[setup_idx];
-        let mut num = setup.fixtures.len() + 1;
-        let prefix = match kind {
-            FixturePlaceKind::ToeClamp => "clamp",
-            FixturePlaceKind::CylinderKeepOut => "pin",
-        };
-        let fix_id = loop {
-            let cand = format!("{prefix}_{num}");
-            if !setup.fixtures.iter().any(|f| f.id == cand) {
-                break cand;
-            }
-            num += 1;
-        };
+        let selected_idx = {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit(
+                format!("Place {} in Viewport", kind.label()),
+                None,
+                project,
+            );
+            let setup = &mut project.setups[setup_idx];
+            let mut num = setup.fixtures.len() + 1;
+            let prefix = match kind {
+                FixturePlaceKind::ToeClamp => "clamp",
+                FixturePlaceKind::CylinderKeepOut => "pin",
+            };
+            let fix_id = loop {
+                let cand = format!("{prefix}_{num}");
+                if !setup.fixtures.iter().any(|f| f.id == cand) {
+                    break cand;
+                }
+                num += 1;
+            };
 
-        let fixture = match kind {
-            FixturePlaceKind::ToeClamp => {
-                let n = setup
-                    .fixtures
-                    .iter()
-                    .filter(|f| matches!(f.kind, FixtureKind::ToeClamp { .. }))
-                    .count()
-                    + 1;
-                FixtureBody::default_toe_clamp(fix_id, format!("Toe Clamp {n}"), click_xy, yaw_deg)
-            }
-            FixturePlaceKind::CylinderKeepOut => {
-                let n = setup
-                    .fixtures
-                    .iter()
-                    .filter(|f| matches!(f.kind, FixtureKind::CylinderKeepOut { .. }))
-                    .count()
-                    + 1;
-                let z_bot = if stock_aabb.is_valid() {
-                    stock_aabb.min.z
-                } else {
-                    -15.0
-                };
-                FixtureBody::default_cylinder_keepout(
-                    fix_id,
-                    format!("Keep-Out Pin {n}"),
-                    click_xy,
-                    z_bot,
-                    z_plane + 12.0,
-                )
-            }
-        };
+            let fixture = match kind {
+                FixturePlaceKind::ToeClamp => {
+                    let n = setup
+                        .fixtures
+                        .iter()
+                        .filter(|f| matches!(f.kind, FixtureKind::ToeClamp { .. }))
+                        .count()
+                        + 1;
+                    FixtureBody::default_toe_clamp(
+                        fix_id,
+                        format!("Toe Clamp {n}"),
+                        click_xy,
+                        yaw_deg,
+                    )
+                }
+                FixturePlaceKind::CylinderKeepOut => {
+                    let n = setup
+                        .fixtures
+                        .iter()
+                        .filter(|f| matches!(f.kind, FixtureKind::CylinderKeepOut { .. }))
+                        .count()
+                        + 1;
+                    let z_bot = if stock_aabb.is_valid() {
+                        stock_aabb.min.z
+                    } else {
+                        -15.0
+                    };
+                    FixtureBody::default_cylinder_keepout(
+                        fix_id,
+                        format!("Keep-Out Pin {n}"),
+                        click_xy,
+                        z_bot,
+                        z_plane + 12.0,
+                    )
+                }
+            };
 
-        setup.fixtures.push(fixture);
-        for op in &mut setup.operations {
-            op.mark_dirty();
-        }
-        tab.selection.selected_fixture_idx = Some(setup.fixtures.len() - 1);
+            setup.fixtures.push(fixture);
+            for op in &mut setup.operations {
+                op.mark_dirty();
+            }
+            setup.fixtures.len() - 1
+        };
+        tab.selection.selected_fixture_idx = Some(selected_idx);
         tab.highlight.show_fixtures = true;
         tab.workers.cached_frame_geo = None;
     }

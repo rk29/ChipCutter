@@ -3,14 +3,12 @@ use std::path::Path;
 use chip_cad::CadDocument;
 use chip_cam::{Operation, OperationKind};
 use chip_project::{
-    ModelEntry, ProjectDocument, UndoHistory, add_setup_in_project,
+    CommandOutcome, ModelEntry, ProjectCommand, ProjectDocument, ProjectSession,
     add_sketch_entity_preset_in_project,
 };
 pub use chip_project::{
-    QuickFixturePreset, add_fixture_preset_in_setup, create_adaptive_2d_operation_in_setup,
-    create_default_operation_in_setup, delete_operation_in_setup, duplicate_fixture_in_setup,
-    duplicate_operation_in_setup, duplicate_setup_in_project, duplicate_sketch_entity_in_sketch,
-    duplicate_sketch_in_project, invalidate_changed_rest_dependents, snapshot_rest_upstream_ids,
+    QuickFixturePreset, add_fixture_preset_in_setup, duplicate_fixture_in_setup,
+    duplicate_sketch_entity_in_sketch, duplicate_sketch_in_project,
 };
 use chip_tools::ToolId;
 
@@ -201,22 +199,37 @@ pub(super) fn model_display_name(
         .to_string()
 }
 
-/// Creates and activates a new clamping Setup in `project`, recording an atomic Undo snapshot.
+/// Creates and activates a new clamping Setup in `doc_session`, recording an atomic Undo snapshot.
 pub(super) fn add_new_setup(
-    project: &mut ProjectDocument,
-    history: &mut UndoHistory,
+    doc_session: &mut ProjectSession,
     active_setup_idx: &mut usize,
     focus: &mut InspectorFocus,
     setup_tab: &mut SetupTab,
     pick_mode: &mut ViewportPickMode,
 ) -> BrowserAction {
-    history.record_before_edit("Add Setup", None, project);
-    let (idx, next_n) = add_setup_in_project(project);
-    *active_setup_idx = idx;
-    *focus = InspectorFocus::Setup { setup_idx: idx };
-    *setup_tab = SetupTab::Wcs;
-    *pick_mode = ViewportPickMode::InspectEntity;
-    BrowserAction::Log(format!("Created Setup {next_n}."))
+    match doc_session.execute(ProjectCommand::AddSetup {
+        name: None,
+        work_offset: None,
+    }) {
+        Ok(CommandOutcome::SetupAdded {
+            setup_idx,
+            wcs_slot,
+            ..
+        }) => {
+            let name = doc_session
+                .doc()
+                .setups
+                .get(setup_idx)
+                .map_or_else(|| format!("Setup {}", setup_idx + 1), |s| s.name.clone());
+            *active_setup_idx = setup_idx;
+            *focus = InspectorFocus::Setup { setup_idx };
+            *setup_tab = SetupTab::Wcs;
+            *pick_mode = ViewportPickMode::InspectEntity;
+            BrowserAction::Log(format!("Created {name} ({}).", wcs_slot.label()))
+        }
+        Ok(_) => BrowserAction::InvalidateFrameCache,
+        Err(err) => BrowserAction::Log(format!("Add Setup failed: {err}")),
+    }
 }
 
 /// Inserts a preset entity into `project.sketches[sketch_idx]`, rebuilds regions, and dirties ops.

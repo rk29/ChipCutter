@@ -87,7 +87,7 @@ impl ChipCutterApp {
             tab.overlay_prefs.auto_sim_after_gen = false;
             tab.clear_bundle_extract_dir();
             tab.session.bundle_extract_dir = new_bundle_extract_dir;
-            tab.history.clear();
+            tab.doc_session.clear_history();
             tab.session.clean_undo_len = Some(0);
             tab.session.external_step_modified = false;
             tab.session.last_reload_banner = None;
@@ -191,7 +191,7 @@ impl ChipCutterApp {
             let Some(tab) = self.tab_manager.active_tab() else {
                 return;
             };
-            let Some(entry) = tab.project.model_by_id(&model_id) else {
+            let Some(entry) = tab.project().model_by_id(&model_id) else {
                 return;
             };
             (
@@ -280,7 +280,7 @@ impl ChipCutterApp {
                     .primary_part_model()
                     .map(|m| (m.path.clone(), m.unit_override));
                 if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
-                    tab.project = doc;
+                    tab.doc_session.replace_document(doc);
                     tab.session.project_file_path = Some(path.to_path_buf());
                     tab.session.canonical_source_path = Some(canonical);
                     tab.session.clean_undo_len = Some(0);
@@ -359,7 +359,7 @@ impl ChipCutterApp {
                     Some(extract_dir.clone()),
                 );
                 if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
-                    tab.project = unpacked.project;
+                    tab.doc_session.replace_document(unpacked.project);
                     tab.session.project_file_path = None;
                     tab.session.canonical_source_path = Some(canonical);
                     tab.session.clean_undo_len = Some(0);
@@ -413,7 +413,8 @@ impl ChipCutterApp {
         let Some(tab) = self.tab_manager.active_tab_mut() else {
             return;
         };
-        for entry in &mut tab.project.models {
+        let project = tab.legacy_doc_mut();
+        for entry in &mut project.models {
             if is_builtin_asset_uri(&entry.path) {
                 continue;
             }
@@ -422,7 +423,7 @@ impl ChipCutterApp {
                 entry.path = portable_model_path(Some(path), &cur);
             }
         }
-        for sk in &mut tab.project.sketches {
+        for sk in &mut project.sketches {
             if let Some(asset) = &mut sk.source_asset {
                 if is_builtin_asset_uri(&asset.path) {
                     continue;
@@ -438,7 +439,7 @@ impl ChipCutterApp {
     pub(crate) fn save_project_to_disk(&mut self, path: &Path) {
         self.normalize_project_paths_for_save(path);
         let save_res = match self.tab_manager.active_tab() {
-            Some(tab) => tab.project.save_to_path(path),
+            Some(tab) => tab.project().save_to_path(path),
             None => return,
         };
         match save_res {
@@ -447,7 +448,7 @@ impl ChipCutterApp {
                 if let Some(tab) = self.tab_manager.active_tab_mut() {
                     tab.session.project_file_path = Some(path.to_path_buf());
                     tab.session.canonical_source_path = Some(canonical);
-                    tab.session.clean_undo_len = Some(tab.history.undo_len());
+                    tab.session.clean_undo_len = Some(tab.undo_len());
                     tab.logs
                         .push(format!("Saved project to '{}'.", path.display()));
                 }
@@ -480,7 +481,13 @@ impl ChipCutterApp {
         };
 
         let mut fallback: Vec<(&str, &[u8])> = Vec::new();
-        for m_entry in tab.project.models.iter().filter(|m| m.role.is_part()) {
+        for m_entry in tab
+            .doc_session
+            .doc()
+            .models
+            .iter()
+            .filter(|m| m.role.is_part())
+        {
             if let Some(loaded) = tab.assets.part_cads.get(&m_entry.id)
                 && !loaded.raw_step_bytes.is_empty()
             {
@@ -489,7 +496,10 @@ impl ChipCutterApp {
             }
         }
         if fallback.is_empty()
-            && let (Some(m), Some(first)) = (&tab.assets.model, tab.project.primary_part_model())
+            && let (Some(m), Some(first)) = (
+                &tab.assets.model,
+                tab.doc_session.doc().primary_part_model(),
+            )
             && !m.raw_step_bytes.is_empty()
         {
             fallback.push((first.id.as_str(), m.raw_step_bytes.as_slice()));
@@ -501,7 +511,8 @@ impl ChipCutterApp {
             .as_deref()
             .and_then(Path::parent)
             .or(tab.session.bundle_extract_dir.as_deref());
-        let external_assets = external_or_suspicious_assets_referenced(&tab.project, proj_dir);
+        let external_assets =
+            external_or_suspicious_assets_referenced(tab.doc_session.doc(), proj_dir);
         if !external_assets.is_empty() {
             let names: Vec<String> = external_assets
                 .iter()
@@ -513,7 +524,7 @@ impl ChipCutterApp {
             ));
         }
         match export_chipz_bundle(
-            &tab.project,
+            tab.doc_session.doc(),
             proj_dir,
             &fallback,
             tab.gcode_panel.custom_profiles(),
@@ -546,7 +557,7 @@ impl ChipCutterApp {
                 .as_ref()
                 .and_then(|m| m.source_path.clone())
                 .or_else(|| {
-                    let first = tab.project.primary_part_model()?;
+                    let first = tab.project().primary_part_model()?;
                     let resolved = resolve_model_path(tab.active_project_dir(), &first.path);
                     resolved.is_file().then_some(resolved)
                 })
@@ -807,7 +818,7 @@ impl ChipCutterApp {
                 {
                     tab.session.last_disk_check = Instant::now();
                     if let (Some(m), Some(first)) =
-                        (&tab.assets.model, tab.project.primary_part_model())
+                        (&tab.assets.model, tab.project().primary_part_model())
                         && let Some(disk_path) = &m.source_path
                         && let Ok(meta) = std::fs::metadata(disk_path)
                         && meta.is_file()
@@ -823,9 +834,9 @@ impl ChipCutterApp {
                 if let Some((_, cad_rev)) = tab.effective_cad_arc() {
                     tab.workers
                         .dispatcher
-                        .cancel_stale_jobs(&tab.project, cad_rev);
+                        .cancel_stale_jobs(tab.doc_session.doc(), cad_rev);
                     let gen_logs = tab.workers.dispatcher.poll_events(
-                        &mut tab.project,
+                        tab.doc_session.legacy_doc_mut(),
                         &mut tab.toolpath_cache,
                         cad_rev,
                     );
@@ -1031,8 +1042,10 @@ mod tests {
 
         let tool = app.global_tools.tools[0].clone();
         let tab = app.active_tab_mut().unwrap();
-        tab.history
-            .record_before_edit("STL Edit", None, &tab.project);
+        {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("STL Edit", None, project);
+        }
         tab.highlight.selected = Some(PickTarget::Face(FaceId(0)));
         tab.highlight.hovered = Some(PickTarget::Face(FaceId(0)));
         tab.gcode_panel.cached_files.push(PostOutputFile {
@@ -1047,11 +1060,10 @@ mod tests {
         });
         tab.overlay_prefs.auto_sim_after_gen = true;
 
-        tab.project.ensure_tool_embedded(&tool);
+        tab.legacy_doc_mut().ensure_tool_embedded(&tool);
         let doc = Arc::clone(&tab.assets.model.as_ref().unwrap().doc);
-        let resolved = tab.project.setups[0]
-            .resolve(&doc, tab.project.display_units)
-            .unwrap();
+        let units = tab.project().display_units;
+        let resolved = tab.legacy_doc_mut().setups[0].resolve(&doc, units).unwrap();
         let mut b = ToolpathBuilder::new("stl_op");
         b.rapid_to(DVec3::new(0.0, 0.0, 45.0));
         b.linear_to(DVec3::new(0.0, 0.0, 30.0), 400.0, MotionRole::Plunge);
@@ -1124,15 +1136,15 @@ mod tests {
             tab.assets.model.is_none(),
             "previous STL model must be cleared when loading a Pure-2D .chip.toml"
         );
-        assert_eq!(tab.project.project_name, pure2d.project_name);
-        assert!(tab.project.models.is_empty());
+        assert_eq!(tab.project().project_name, pure2d.project_name);
+        assert!(tab.project().models.is_empty());
         assert!(tab.sim_panel.active_result.is_none());
         assert!(tab.highlight.sim_stock_source.is_none());
         assert!(tab.highlight.sim_tool_mesh.is_none());
         assert!(tab.highlight.selected.is_none());
         assert!(tab.highlight.hovered.is_none());
         assert!(tab.gcode_panel.cached_files.is_empty());
-        assert!(!tab.history.can_undo());
+        assert!(!tab.doc_session.can_undo());
         assert!(!tab.overlay_prefs.auto_sim_after_gen);
 
         let _ = std::fs::remove_dir_all(&tmp);
@@ -1257,7 +1269,7 @@ mod tests {
 
         let tab = app.active_tab().unwrap();
         assert!(tab.assets.model.is_none());
-        assert!(tab.project.models.is_empty());
+        assert!(tab.project().models.is_empty());
         assert!(tab.sim_panel.active_result.is_none());
         assert!(tab.highlight.sim_stock_source.is_none());
 
@@ -1284,9 +1296,9 @@ mod tests {
                 .source_name,
             "sample_machined_plate.step"
         );
-        assert_eq!(tab.project.models.len(), 1);
+        assert_eq!(tab.project().models.len(), 1);
         assert_eq!(
-            tab.project.models[0].path,
+            tab.project().models[0].path,
             "builtin://sample/machined-plate/sample_machined_plate.step"
         );
         assert!(tab.sim_panel.active_result.is_none());

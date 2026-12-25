@@ -69,7 +69,7 @@ impl ChipCutterApp {
             });
         };
 
-        let active_setup = tab.project.setups.get(tab.selection.active_setup_idx);
+        let active_setup = tab.project().setups.get(tab.selection.active_setup_idx);
         let (eye, _, _, _) = tab.camera.basis();
         let total_sim_sec = tab
             .sim_panel
@@ -112,7 +112,7 @@ impl ChipCutterApp {
         };
 
         let part_model_ids: Vec<&str> = tab
-            .project
+            .project()
             .models
             .iter()
             .filter(|m| m.role.is_part())
@@ -134,13 +134,13 @@ impl ChipCutterApp {
             "active_gcode_line": active_gcode_line,
             "backplot_passed": backplot_passed,
             "project_path": tab.session.project_file_path.as_ref().map(|p| p.display().to_string()),
-            "project_name": tab.project.project_name,
+            "project_name": tab.project().project_name,
             "part_model_ids": part_model_ids,
             "selected_setup_part": selected_setup_part,
             "is_dirty": tab.is_dirty(),
             "active_setup_idx": tab.selection.active_setup_idx,
             "active_setup_id": active_setup.map(|s| s.id.as_str()),
-            "inspector_focus": format_inspector_focus(&tab.project, tab.selection.inspector_focus),
+            "inspector_focus": format_inspector_focus(tab.project(), tab.selection.inspector_focus),
             "setup_tab": format_setup_tab(tab.selection.setup_tab),
             "op_tab": format_op_tab(tab.selection.op_tab),
             "camera": {
@@ -178,8 +178,8 @@ impl ChipCutterApp {
                 "diagnostics_count": diag_count,
             },
             "history": {
-                "undo_len": tab.history.undo_len(),
-                "redo_len": tab.history.redo_len(),
+                "undo_len": tab.undo_len(),
+                "redo_len": tab.redo_len(),
             },
         })
     }
@@ -445,16 +445,16 @@ impl ChipCutterApp {
             }
             "setup" => {
                 let si = if let Some(idx) = explicit_idx {
-                    if idx >= tab.project.setups.len() {
+                    if idx >= tab.project().setups.len() {
                         return Ok(CallToolResult::error(format!(
                             "setup index {idx} out of range (count = {})",
-                            tab.project.setups.len()
+                            tab.project().setups.len()
                         )));
                     }
                     idx
                 } else {
                     let sel = item_selector.as_deref().or(setup_selector.as_deref());
-                    match resolve_setup_idx(&tab.project, sel) {
+                    match resolve_setup_idx(tab.project(), sel) {
                         Ok(si) => si,
                         Err(e) => return Ok(CallToolResult::error(e)),
                     }
@@ -470,16 +470,16 @@ impl ChipCutterApp {
             }
             "operation" | "op" => {
                 let si = if let Some(sf) = setup_selector.as_deref() {
-                    match resolve_setup_idx(&tab.project, Some(sf)) {
+                    match resolve_setup_idx(tab.project(), Some(sf)) {
                         Ok(si) => si,
                         Err(e) => return Ok(CallToolResult::error(e)),
                     }
                 } else {
                     tab.selection
                         .active_setup_idx
-                        .min(tab.project.setups.len().saturating_sub(1))
+                        .min(tab.project().setups.len().saturating_sub(1))
                 };
-                let Some(setup) = tab.project.setups.get(si) else {
+                let Some(setup) = tab.project().setups.get(si) else {
                     return Ok(CallToolResult::error("project contains no setups"));
                 };
                 let oi = if let Some(idx) = explicit_idx {
@@ -517,19 +517,19 @@ impl ChipCutterApp {
             }
             "sketch" => {
                 let idx = if let Some(i) = explicit_idx {
-                    if i >= tab.project.sketches.len() {
+                    if i >= tab.project().sketches.len() {
                         return Ok(CallToolResult::error(format!(
                             "sketch index {i} out of range (count = {})",
-                            tab.project.sketches.len()
+                            tab.project().sketches.len()
                         )));
                     }
                     i
                 } else if let Some(sel) = item_selector.as_deref() {
-                    match resolve_sketch_idx(&tab.project, sel) {
+                    match resolve_sketch_idx(tab.project(), sel) {
                         Ok(i) => i,
                         Err(e) => return Ok(CallToolResult::error(e)),
                     }
-                } else if !tab.project.sketches.is_empty() {
+                } else if !tab.project().sketches.is_empty() {
                     0
                 } else {
                     return Ok(CallToolResult::error("project contains no sketches"));
@@ -539,20 +539,20 @@ impl ChipCutterApp {
             }
             "model" => {
                 let idx = if let Some(i) = explicit_idx {
-                    if i >= tab.project.models.len() {
+                    if i >= tab.project().models.len() {
                         return Ok(CallToolResult::error(format!(
                             "model index {i} out of range (count = {})",
-                            tab.project.models.len()
+                            tab.project().models.len()
                         )));
                     }
                     i
                 } else if let Some(sel) = item_selector.as_deref() {
-                    match tab.project.models.iter().position(|m| {
+                    match tab.project().models.iter().position(|m| {
                         m.id.eq_ignore_ascii_case(sel) || m.path.eq_ignore_ascii_case(sel)
                     }) {
                         Some(i) => i,
                         None => match sel.parse::<usize>() {
-                            Ok(i) if i < tab.project.models.len() => i,
+                            Ok(i) if i < tab.project().models.len() => i,
                             _ => {
                                 return Ok(CallToolResult::error(format!(
                                     "model '{sel}' not found"
@@ -560,7 +560,7 @@ impl ChipCutterApp {
                             }
                         },
                     }
-                } else if !tab.project.models.is_empty() {
+                } else if !tab.project().models.is_empty() {
                     0
                 } else {
                     return Ok(CallToolResult::error("project contains no models"));
@@ -569,16 +569,16 @@ impl ChipCutterApp {
             }
             "fixture" => {
                 let si = if let Some(sf) = setup_selector.as_deref() {
-                    match resolve_setup_idx(&tab.project, Some(sf)) {
+                    match resolve_setup_idx(tab.project(), Some(sf)) {
                         Ok(si) => si,
                         Err(e) => return Ok(CallToolResult::error(e)),
                     }
                 } else {
                     tab.selection
                         .active_setup_idx
-                        .min(tab.project.setups.len().saturating_sub(1))
+                        .min(tab.project().setups.len().saturating_sub(1))
                 };
-                let Some(setup) = tab.project.setups.get(si) else {
+                let Some(setup) = tab.project().setups.get(si) else {
                     return Ok(CallToolResult::error("project contains no setups"));
                 };
                 let fi = if let Some(i) = explicit_idx {
@@ -619,20 +619,20 @@ impl ChipCutterApp {
             }
             "keepout" => {
                 let idx = if let Some(i) = explicit_idx {
-                    if i >= tab.project.avoid_regions.len() {
+                    if i >= tab.project().avoid_regions.len() {
                         return Ok(CallToolResult::error(format!(
                             "keep-out region index {i} out of range (count = {})",
-                            tab.project.avoid_regions.len()
+                            tab.project().avoid_regions.len()
                         )));
                     }
                     i
                 } else if let Some(sel) = item_selector.as_deref() {
-                    match tab.project.avoid_regions.iter().position(|r| {
+                    match tab.project().avoid_regions.iter().position(|r| {
                         r.id.eq_ignore_ascii_case(sel) || r.name.eq_ignore_ascii_case(sel)
                     }) {
                         Some(i) => i,
                         None => match sel.parse::<usize>() {
-                            Ok(i) if i < tab.project.avoid_regions.len() => i,
+                            Ok(i) if i < tab.project().avoid_regions.len() => i,
                             _ => {
                                 return Ok(CallToolResult::error(format!(
                                     "keep-out region '{sel}' not found"
@@ -640,7 +640,7 @@ impl ChipCutterApp {
                             }
                         },
                     }
-                } else if !tab.project.avoid_regions.is_empty() {
+                } else if !tab.project().avoid_regions.is_empty() {
                     0
                 } else {
                     return Ok(CallToolResult::error(
@@ -651,10 +651,10 @@ impl ChipCutterApp {
             }
             "tool" => {
                 let idx = if let Some(i) = explicit_idx {
-                    if i >= tab.project.tools.len() {
+                    if i >= tab.project().tools.len() {
                         return Ok(CallToolResult::error(format!(
                             "tool index {i} out of range (count = {})",
-                            tab.project.tools.len()
+                            tab.project().tools.len()
                         )));
                     }
                     i
@@ -663,14 +663,14 @@ impl ChipCutterApp {
                         .strip_prefix('T')
                         .or_else(|| sel.strip_prefix('t'))
                         .unwrap_or(sel);
-                    match tab.project.tools.iter().position(|t| {
+                    match tab.project().tools.iter().position(|t| {
                         t.id.0.eq_ignore_ascii_case(sel)
                             || t.name.eq_ignore_ascii_case(sel)
                             || num_str.parse::<u32>().is_ok_and(|n| t.tool_number == n)
                     }) {
                         Some(i) => i,
                         None => match sel.parse::<usize>() {
-                            Ok(i) if i < tab.project.tools.len() => i,
+                            Ok(i) if i < tab.project().tools.len() => i,
                             _ => {
                                 return Ok(CallToolResult::error(format!(
                                     "project tool '{sel}' not found"
@@ -678,7 +678,7 @@ impl ChipCutterApp {
                             }
                         },
                     }
-                } else if !tab.project.tools.is_empty() {
+                } else if !tab.project().tools.is_empty() {
                     0
                 } else {
                     return Ok(CallToolResult::error("project contains no embedded tools"));
@@ -703,7 +703,7 @@ impl ChipCutterApp {
         };
         CallToolResult::json(&json!({
             "active_setup_idx": tab.selection.active_setup_idx,
-            "inspector_focus": format_inspector_focus(&tab.project, tab.selection.inspector_focus),
+            "inspector_focus": format_inspector_focus(tab.project(), tab.selection.inspector_focus),
             "setup_tab": format_setup_tab(tab.selection.setup_tab),
             "op_tab": format_op_tab(tab.selection.op_tab),
             "selected_fixture_idx": tab.selection.selected_fixture_idx,
@@ -728,9 +728,10 @@ impl ChipCutterApp {
             && tab.sim_panel.show_simulation
             && tab.sim_panel.active_result.is_some()
         {
-            let vis = tab
-                .sim_panel
-                .resolve_viewport_visuals_sync(&tab.project, tab.selection.active_setup_idx);
+            let vis = tab.sim_panel.resolve_viewport_visuals_sync(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
             tab.highlight.sim_active = vis.sim_active;
             tab.highlight.sim_stock_source = vis.stock;
             tab.highlight.sim_tool_mesh = vis.cutter;
@@ -840,21 +841,21 @@ impl ChipCutterApp {
                 "gui_undo_redo requires 'action' ('undo' or 'redo')",
             ));
         };
-        let before_undo = tab.history.undo_len();
-        let before_redo = tab.history.redo_len();
+        let before_undo = tab.undo_len();
+        let before_redo = tab.redo_len();
         let norm = action.to_ascii_lowercase();
         let applied = match norm.as_str() {
             "undo" => {
                 self.perform_undo();
                 self.tab_manager
                     .active_tab()
-                    .is_some_and(|t| t.history.undo_len() != before_undo)
+                    .is_some_and(|t| t.undo_len() != before_undo)
             }
             "redo" => {
                 self.perform_redo();
                 self.tab_manager
                     .active_tab()
-                    .is_some_and(|t| t.history.redo_len() != before_redo)
+                    .is_some_and(|t| t.redo_len() != before_redo)
             }
             other => {
                 return Ok(CallToolResult::error(format!(
@@ -870,7 +871,7 @@ impl ChipCutterApp {
         let (undo_len, redo_len) = self
             .tab_manager
             .active_tab()
-            .map_or((0, 0), |t| (t.history.undo_len(), t.history.redo_len()));
+            .map_or((0, 0), |t| (t.undo_len(), t.redo_len()));
         CallToolResult::json(&json!({
             "action": norm,
             "applied": applied,
@@ -1039,7 +1040,7 @@ impl ChipCutterApp {
             ));
         };
         let Some(model_idx) = tab
-            .project
+            .project()
             .models
             .iter()
             .position(|m| m.id.eq_ignore_ascii_case(mid))
@@ -1056,18 +1057,18 @@ impl ChipCutterApp {
         tab.selection.inspector_focus = InspectorFocus::Model { model_idx };
         if let Some(bi) = body_index {
             tab.selection.selected_setup_part = Some(chip_cad::PartKey::model_body(
-                tab.project.models[model_idx].id.clone(),
+                tab.project().models[model_idx].id.clone(),
                 bi,
             ));
-        } else if tab.project.models[model_idx].role.is_part() {
+        } else if tab.project().models[model_idx].role.is_part() {
             tab.selection.selected_setup_part = Some(chip_cad::PartKey::whole_model(
-                tab.project.models[model_idx].id.clone(),
+                tab.project().models[model_idx].id.clone(),
             ));
         }
         ctx.request_repaint();
         CallToolResult::json(&json!({
             "model_idx": model_idx,
-            "model_id": tab.project.models[model_idx].id,
+            "model_id": tab.project().models[model_idx].id,
             "body_index": body_index,
         }))
     }
@@ -1081,14 +1082,14 @@ impl ChipCutterApp {
             return Ok(CallToolResult::error(NO_TAB_OPEN_ERR));
         };
         let setup_idx = if let Some(s_sel) = json_str_or_usize(args, "setup") {
-            match resolve_setup_idx(&tab.project, Some(&s_sel)) {
+            match resolve_setup_idx(tab.project(), Some(&s_sel)) {
                 Ok(idx) => idx,
                 Err(e) => return Ok(CallToolResult::error(e)),
             }
         } else {
             tab.selection.active_setup_idx
         };
-        if setup_idx >= tab.project.setups.len() {
+        if setup_idx >= tab.project().setups.len() {
             return Ok(CallToolResult::error(format!(
                 "invalid setup index {setup_idx}"
             )));
@@ -1118,12 +1119,12 @@ impl ChipCutterApp {
             tab.selection.part_gizmo.enabled = enable_gizmo;
         }
         tab.assets
-            .sync_active_setup_composed_model(&tab.project, setup_idx);
+            .sync_active_setup_composed_model(tab.doc_session.doc(), setup_idx);
         tab.workers.cached_frame_geo = None;
         ctx.request_repaint();
         CallToolResult::json(&json!({
             "setup_idx": setup_idx,
-            "setup_id": tab.project.setups[setup_idx].id,
+            "setup_id": tab.project().setups[setup_idx].id,
             "model_id": mid,
             "body_index": body_index,
             "gizmo_enabled": tab.selection.part_gizmo.enabled,

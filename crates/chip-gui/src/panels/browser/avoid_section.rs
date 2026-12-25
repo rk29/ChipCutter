@@ -22,12 +22,13 @@ pub(super) fn show_avoid_section(
     state: &mut TreeRenderState,
 ) {
     let CamBrowserCtx {
-        project,
+        doc_session,
         focus,
         pick_mode,
         editing_shared_avoid_id,
         ..
     } = ctx;
+    let project = doc_session.doc();
     let focus: &mut InspectorFocus = focus;
     let pick_mode: &mut ViewportPickMode = pick_mode;
     let editing_shared_avoid_id: &mut Option<String> = editing_shared_avoid_id;

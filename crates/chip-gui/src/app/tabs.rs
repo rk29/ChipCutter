@@ -30,7 +30,10 @@ use chip_cam::{
     resolve_fixture_body_for_stock,
 };
 use chip_math::EvalContext;
-use chip_project::{JobDispatcher, ProjectDocument, ToolpathCache, UndoHistory};
+use chip_project::{
+    CommandError, CommandOutcome, JobDispatcher, ProjectCommand, ProjectDocument, ProjectSession,
+    ToolpathCache, UndoHistory,
+};
 
 use crate::{
     app::{
@@ -95,8 +98,7 @@ impl Drop for TabSessionState {
 /// Completely isolated per-project workspace tab.
 pub struct ProjectTab {
     pub id: TabId,
-    pub(crate) project: ProjectDocument,
-    pub(crate) history: UndoHistory,
+    pub(crate) doc_session: ProjectSession,
     pub(crate) toolpath_cache: ToolpathCache,
     pub(crate) assets: CadAssetsState,
     pub(crate) workers: BackgroundWorkers,
@@ -134,13 +136,46 @@ impl ProjectTab {
     /// Read-only access to this tab's [`ProjectDocument`].
     #[must_use]
     pub fn project(&self) -> &ProjectDocument {
-        &self.project
+        self.doc_session.doc()
+    }
+
+    /// Executes a typed lifecycle [`ProjectCommand`] transactionally against this tab's session.
+    pub(crate) fn execute_command(
+        &mut self,
+        cmd: ProjectCommand,
+    ) -> Result<CommandOutcome, CommandError> {
+        self.doc_session.execute(cmd)
+    }
+
+    /// Returns the number of Undo snapshots currently recorded on this tab.
+    #[must_use]
+    pub(crate) fn undo_len(&self) -> usize {
+        self.doc_session.undo_len()
+    }
+
+    /// Returns the number of Redo snapshots currently recorded on this tab.
+    #[must_use]
+    pub(crate) fn redo_len(&self) -> usize {
+        self.doc_session.redo_len()
+    }
+
+    /// Audited transitional mutable access to [`ProjectDocument`] for unmigrated GUI domains.
+    pub(crate) fn legacy_doc_mut(&mut self) -> &mut ProjectDocument {
+        self.doc_session.legacy_doc_mut()
+    }
+
+    /// Audited transitional simultaneous mutable access to [`ProjectDocument`] and [`UndoHistory`]
+    /// for unmigrated GUI domains.
+    pub(crate) fn legacy_doc_and_history_mut(
+        &mut self,
+    ) -> (&mut ProjectDocument, &mut UndoHistory) {
+        self.doc_session.legacy_doc_and_history_mut()
     }
 
     /// Returns `true` when this tab has unsaved document edits relative to its clean save/open point.
     #[must_use]
     pub fn is_dirty(&self) -> bool {
-        self.session.clean_undo_len != Some(self.history.undo_len())
+        self.session.clean_undo_len != Some(self.doc_session.undo_len())
     }
 
     /// Human-readable short title rendered in the top tab strip (plain ASCII safe).
@@ -159,7 +194,7 @@ impl ProjectTab {
                 return trimmed.to_string();
             }
         }
-        let name = self.project.project_name.trim();
+        let name = self.project().project_name.trim();
         if !name.is_empty() {
             name.to_string()
         } else {
@@ -232,7 +267,7 @@ impl ProjectTab {
             _ => (90.0, 70.0, 20.0, 20.0, 0.0),
         };
         let tool_d = self.workbench.wb_tool_dia.value_mm();
-        EvalContext::new(self.project.display_units)
+        EvalContext::new(self.project().display_units)
             .with_var("tool_d", tool_d)
             .with_var("tool_r", 0.5 * tool_d)
             .with_var("stock_x", stock_x)
@@ -249,14 +284,14 @@ impl ProjectTab {
     }
 
     pub(crate) fn has_geometry(&self) -> bool {
-        self.assets.model.is_some() || !self.project.sketches.is_empty()
+        self.assets.model.is_some() || !self.project().sketches.is_empty()
     }
 
     /// Returns `(Arc<CadDocument>, cad_revision)` for either the loaded 3D model or Pure-2D (`empty_cad`).
     pub(crate) fn effective_cad_arc(&self) -> Option<(Arc<CadDocument>, u64)> {
         if let Some(m) = &self.assets.model {
             Some((Arc::clone(&m.doc), m.revision))
-        } else if !self.project.sketches.is_empty() {
+        } else if !self.project().sketches.is_empty() {
             Some((Arc::clone(&self.assets.empty_cad), 0))
         } else {
             None
@@ -279,7 +314,10 @@ impl ProjectTab {
     pub(crate) fn reload_fixture_models_from_disk(&mut self) {
         self.assets.fixture_models.clear();
         let proj_dir = self.active_project_dir().map(Path::to_path_buf);
-        for (id, doc) in self.project.load_fixture_cad_documents(proj_dir.as_deref()) {
+        for (id, doc) in self
+            .project()
+            .load_fixture_cad_documents(proj_dir.as_deref())
+        {
             self.assets.fixture_models.insert(id, Arc::new(doc));
         }
         self.assets.fixture_models_revision = self.assets.alloc_revision();
@@ -292,7 +330,7 @@ impl ProjectTab {
 
         if !self.assets.part_cads.is_empty() {
             let desired_list: Vec<(String, chip_cad::ModelTransform)> = self
-                .project
+                .project()
                 .models
                 .iter()
                 .filter(|m| m.role.is_part())
@@ -326,11 +364,11 @@ impl ProjectTab {
             if any_rebuilt {
                 self.assets.invalidate_composed_cache();
                 self.assets.sync_active_setup_composed_model(
-                    &self.project,
+                    self.doc_session.doc(),
                     self.selection.active_setup_idx,
                 );
             }
-        } else if let Some(desired_xf) = self.project.primary_part_model().map(|m| m.transform)
+        } else if let Some(desired_xf) = self.project().primary_part_model().map(|m| m.transform)
             && self
                 .assets
                 .model
@@ -360,7 +398,7 @@ impl ProjectTab {
 
         self.workers
             .dispatcher
-            .cancel_stale_jobs(&self.project, latest_rev);
+            .cancel_stale_jobs(self.doc_session.doc(), latest_rev);
         self.sim_panel.cancel_in_flight();
         self.sim_panel.active_result = None;
         self.gcode_panel.invalidate_preview();
@@ -381,7 +419,7 @@ impl ProjectTab {
             .hash(&mut h);
         self.assets.fixture_models_revision.hash(&mut h);
         self.selection.active_setup_idx.hash(&mut h);
-        match self.project.display_units {
+        match self.project().display_units {
             chip_math::DisplayUnit::Millimeter => 0_u8,
             chip_math::DisplayUnit::Inch => 1_u8,
         }
@@ -415,8 +453,8 @@ impl ProjectTab {
                 tool_idx.hash(&mut h);
             }
         }
-        hash_serde(&self.project.sketches, &mut h);
-        if let Some(setup) = self.project.setups.get(self.selection.active_setup_idx) {
+        hash_serde(&self.project().sketches, &mut h);
+        if let Some(setup) = self.project().setups.get(self.selection.active_setup_idx) {
             for b in &setup.target_bodies {
                 b.0.hash(&mut h);
             }
@@ -433,7 +471,7 @@ impl ProjectTab {
         let sim_active = self.highlight.is_sim_active();
         sim_active.hash(&mut h);
         if let InspectorFocus::Operation { setup_idx, op_idx } = self.selection.inspector_focus
-            && let Some(setup) = self.project.setups.get(setup_idx)
+            && let Some(setup) = self.project().setups.get(setup_idx)
             && let Some(op) = setup.operations.get(op_idx)
         {
             hash_serde(&op.selections, &mut h);
@@ -441,7 +479,7 @@ impl ProjectTab {
             matches!(op.runtime_status, OperationStatus::NeedsRepick { .. }).hash(&mut h);
         }
         if let InspectorFocus::KeepOutRegion { region_idx } = self.selection.inspector_focus
-            && let Some(sr) = self.project.avoid_regions.get(region_idx)
+            && let Some(sr) = self.project().avoid_regions.get(region_idx)
         {
             hash_serde(sr, &mut h);
         }
@@ -455,7 +493,7 @@ impl ProjectTab {
         let sig = self.compute_frame_geo_signature(auto_rotate_indexed_op);
         if self.workers.cached_frame_geo.as_ref().map(|c| c.sig) != Some(sig) {
             let eff_cad = self.effective_cad_arc();
-            let resolved_setup = match self.project.setups.get(self.selection.active_setup_idx) {
+            let resolved_setup = match self.project().setups.get(self.selection.active_setup_idx) {
                 Some(setup) => {
                     let has_explicit_stock = matches!(
                         setup.stock,
@@ -473,8 +511,8 @@ impl ProjectTab {
                         setup
                             .resolve_with_sketches(
                                 doc,
-                                &self.project.sketches,
-                                self.project.display_units,
+                                &self.project().sketches,
+                                self.project().display_units,
                             )
                             .map_err(|e| e.to_string())
                     })
@@ -487,10 +525,10 @@ impl ProjectTab {
             let mut fixture_plate_overlays = Vec::new();
             if let (Some(Ok(rs)), Some(setup)) = (
                 &resolved_setup,
-                self.project.setups.get(self.selection.active_setup_idx),
+                self.project().setups.get(self.selection.active_setup_idx),
             ) && !setup.fixtures.is_empty()
             {
-                let eval_ctx = rs.eval_context(self.project.display_units);
+                let eval_ctx = rs.eval_context(self.project().display_units);
                 for fix in &setup.fixtures {
                     if !fix.enabled {
                         continue;
@@ -512,7 +550,7 @@ impl ProjectTab {
             }
 
             let sketch_arcs: Vec<Arc<chip_sketch::SketchLayer>> = self
-                .project
+                .project()
                 .sketches
                 .iter()
                 .map(|sk| Arc::new(sk.clone()))
@@ -525,7 +563,7 @@ impl ProjectTab {
                 self.selection.inspector_focus,
             ) {
                 (Some((doc, _)), Some(Ok(rs)), InspectorFocus::Operation { setup_idx, op_idx }) => {
-                    if let Some(setup) = self.project.setups.get(setup_idx)
+                    if let Some(setup) = self.project().setups.get(setup_idx)
                         && let Some(op) = setup.operations.get(op_idx)
                         && !matches!(op.runtime_status, OperationStatus::NeedsRepick { .. })
                     {
@@ -542,7 +580,7 @@ impl ProjectTab {
                         Some(
                             extract_selection_features_with_sketches(
                                 doc,
-                                &self.project.sketches,
+                                &self.project().sketches,
                                 eff_rs.as_ref(),
                                 &op.selections,
                             )
@@ -599,7 +637,7 @@ impl ProjectTab {
         active_machine: Option<&chip_machines::MachineDefinition>,
     ) -> Option<u64> {
         use chip_project::hash_serde;
-        let setup = self.project.setups.get(setup_idx)?;
+        let setup = self.project().setups.get(setup_idx)?;
         let mut h = std::collections::hash_map::DefaultHasher::new();
         setup_idx.hash(&mut h);
         (setup_idx == self.selection.active_setup_idx).hash(&mut h);
@@ -608,13 +646,13 @@ impl ProjectTab {
             .as_ref()
             .map_or(0_u64, |m| m.revision)
             .hash(&mut h);
-        match self.project.display_units {
+        match self.project().display_units {
             chip_math::DisplayUnit::Millimeter => 0_u8,
             chip_math::DisplayUnit::Inch => 1_u8,
         }
         .hash(&mut h);
-        hash_serde(&self.project.workpiece_material, &mut h);
-        hash_serde(&self.project.sketches, &mut h);
+        hash_serde(&self.project().workpiece_material, &mut h);
+        hash_serde(&self.project().sketches, &mut h);
         match active_machine {
             Some(m) => {
                 1_u8.hash(&mut h);
@@ -638,7 +676,7 @@ impl ProjectTab {
         for op in &setup.operations {
             hash_serde(op, &mut h);
             if let Some(tid) = &op.tool_id
-                && let Some(tool) = self.project.tool(tid).or_else(|| global_tools.tool(tid))
+                && let Some(tool) = self.project().tool(tid).or_else(|| global_tools.tool(tid))
             {
                 1_u8.hash(&mut h);
                 hash_serde(tool, &mut h);
@@ -675,12 +713,12 @@ impl ProjectTab {
         let is_active_setup = setup_idx == self.selection.active_setup_idx;
         let same_uncomposed_cad = !is_active_setup
             && self
-                .project
+                .project()
                 .setups
                 .get(setup_idx)
                 .is_some_and(|s| s.part_placements.is_empty())
             && self
-                .project
+                .project()
                 .setups
                 .get(self.selection.active_setup_idx)
                 .is_none_or(|s| s.part_placements.is_empty());
@@ -689,15 +727,15 @@ impl ProjectTab {
             .flatten();
 
         let report = chip_project::evaluate_setup_machinability(
-            &self.project,
+            self.project(),
             setup_idx,
             global_tools,
             active_machine,
             cad_ref,
         )?;
-        let machine_warnings = match (active_machine, self.project.setups.get(setup_idx)) {
+        let machine_warnings = match (active_machine, self.project().setups.get(setup_idx)) {
             (Some(m), Some(setup)) => {
-                chip_project::validate_setup_machine_limits(&self.project, setup, m, cad_ref)
+                chip_project::validate_setup_machine_limits(self.project(), setup, m, cad_ref)
             }
             _ => Vec::new(),
         };
@@ -713,10 +751,11 @@ impl ProjectTab {
                 machine_warnings: Arc::clone(&warnings_arc),
             },
         );
+        let setup_count = self.project().setups.len();
         self.workers
             .machinability_cache
             .by_setup_idx
-            .retain(|&idx, _| idx < self.project.setups.len());
+            .retain(|&idx, _| idx < setup_count);
         Some((report_arc, warnings_arc))
     }
 
@@ -764,7 +803,7 @@ impl ProjectTab {
         }
         let cad_ref = self.assets.model.as_ref().map(|m| m.doc.as_ref());
         let rep = chip_project::evaluate_operation_machinability(
-            &self.project,
+            self.project(),
             setup_idx,
             op_idx,
             global_tools,
@@ -1144,8 +1183,7 @@ impl ChipCutterApp {
 
         ProjectTab {
             id,
-            project,
-            history: UndoHistory::new(100),
+            doc_session: ProjectSession::with_history_depth(project, 100),
             toolpath_cache: ToolpathCache::new(128),
             assets: CadAssetsState::with_revision_counter(rev_counter),
             workers: BackgroundWorkers {

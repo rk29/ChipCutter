@@ -175,7 +175,7 @@ impl ProjectTab {
         mm_per_px: f64,
         auto_rotate_indexed_op: bool,
     ) -> Option<SketchPickHit> {
-        if self.project.sketches.is_empty() {
+        if self.project().sketches.is_empty() {
             return None;
         }
         let Some(Ok(rs)) = self.active_resolved_setup(auto_rotate_indexed_op) else {
@@ -203,7 +203,7 @@ impl ProjectTab {
         } else {
             DMat4::IDENTITY
         };
-        for sk in &self.project.sketches {
+        for sk in &self.project().sketches {
             if !sk.visible {
                 continue;
             }
@@ -257,14 +257,11 @@ impl ProjectTab {
         F: Fn(&GeometrySelectionItem) -> bool,
     {
         if let Some(eid) = self.selection.editing_shared_avoid_id.clone()
-            && self.project.avoid_region(&eid).is_some()
+            && self.project().avoid_region(&eid).is_some()
         {
-            self.history.record_before_edit(
-                format!("{undo_label} (Shared Avoid)"),
-                None,
-                &self.project,
-            );
-            if let Some(sr) = self.project.avoid_region_mut(&eid) {
+            let (project, history) = self.legacy_doc_and_history_mut();
+            history.record_before_edit(format!("{undo_label} (Shared Avoid)"), None, project);
+            if let Some(sr) = project.avoid_region_mut(&eid) {
                 if let Some(pred) = toggle_match
                     && let Some(pos) = sr.selections.iter().position(pred)
                 {
@@ -273,20 +270,20 @@ impl ProjectTab {
                     sr.selections.push(new_item);
                 }
             }
-            mark_shared_avoid_dependents_dirty(&mut self.project, &eid);
+            mark_shared_avoid_dependents_dirty(project, &eid);
             return;
         }
 
-        if setup_idx >= self.project.setups.len()
-            || op_idx >= self.project.setups[setup_idx].operations.len()
+        if setup_idx >= self.project().setups.len()
+            || op_idx >= self.project().setups[setup_idx].operations.len()
         {
             return;
         }
 
         if self.selection.geometry_pick_target == GeometryPickTarget::AvoidKeepOut {
-            self.history
-                .record_before_edit(format!("{undo_label} (Avoid)"), None, &self.project);
-            let sels = &mut self.project.setups[setup_idx].operations[op_idx]
+            let (project, history) = self.legacy_doc_and_history_mut();
+            history.record_before_edit(format!("{undo_label} (Avoid)"), None, project);
+            let sels = &mut project.setups[setup_idx].operations[op_idx]
                 .avoid
                 .selections;
             if let Some(pred) = toggle_match
@@ -296,13 +293,13 @@ impl ProjectTab {
             } else {
                 sels.push(new_item);
             }
-            mark_ops_dirty_with_rest(&mut self.project.setups[setup_idx], &[op_idx]);
+            mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
             return;
         }
 
-        self.history
-            .record_before_edit(undo_label, None, &self.project);
-        let op_mut = &mut self.project.setups[setup_idx].operations[op_idx];
+        let (project, history) = self.legacy_doc_and_history_mut();
+        history.record_before_edit(undo_label, None, project);
+        let op_mut = &mut project.setups[setup_idx].operations[op_idx];
         if matches!(op_mut.runtime_status, OperationStatus::NeedsRepick { .. }) {
             op_mut.selections.clear();
         }
@@ -314,7 +311,7 @@ impl ProjectTab {
         } else {
             sels.push(new_item);
         }
-        mark_ops_dirty_with_rest(&mut self.project.setups[setup_idx], &[op_idx]);
+        mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
     }
 
     /// Toggles `new_item` directly inside `project.avoid_regions[region_idx]` with atomic Undo
@@ -329,26 +326,25 @@ impl ProjectTab {
         F: Fn(&GeometrySelectionItem) -> bool,
     {
         let Some(rid) = self
-            .project
+            .project()
             .avoid_regions
             .get(region_idx)
             .map(|r| r.id.clone())
         else {
             return;
         };
-        self.history.record_before_edit(
-            format!("{undo_label} (Shared Avoid)"),
-            None,
-            &self.project,
-        );
-        if let Some(sr) = self.project.avoid_regions.get_mut(region_idx) {
-            if let Some(pos) = sr.selections.iter().position(toggle_match) {
-                sr.selections.remove(pos);
-            } else {
-                sr.selections.push(new_item);
+        {
+            let (project, history) = self.legacy_doc_and_history_mut();
+            history.record_before_edit(format!("{undo_label} (Shared Avoid)"), None, project);
+            if let Some(sr) = project.avoid_regions.get_mut(region_idx) {
+                if let Some(pos) = sr.selections.iter().position(toggle_match) {
+                    sr.selections.remove(pos);
+                } else {
+                    sr.selections.push(new_item);
+                }
             }
+            mark_shared_avoid_dependents_dirty(project, &rid);
         }
-        mark_shared_avoid_dependents_dirty(&mut self.project, &rid);
         self.workers.cached_frame_geo = None;
     }
 
@@ -359,7 +355,7 @@ impl ProjectTab {
                     SketchPickHit::Entity { sketch_id, .. }
                     | SketchPickHit::Region { sketch_id, .. } => sketch_id.clone(),
                 };
-                if let Some(idx) = self.project.sketches.iter().position(|s| s.id == sk_id) {
+                if let Some(idx) = self.project().sketches.iter().position(|s| s.id == sk_id) {
                     self.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx: idx };
                 }
                 self.highlight.selected_sketch = Some(hit);
@@ -503,7 +499,7 @@ impl ProjectTab {
             }
             return None;
         }
-        let primary_id = self.project.primary_part_model()?.id.clone();
+        let primary_id = self.project().primary_part_model()?.id.clone();
         if doc.bodies.len() > 1 {
             let bid = match *target {
                 PickTarget::Face(fid) => doc.face(fid).map(|f| f.body_id),
@@ -580,7 +576,7 @@ impl ProjectTab {
                 self.selection.inspector_focus = InspectorFocus::CadEntity;
             }
             ViewportPickMode::SetupWcsZ { setup_idx } => {
-                if setup_idx < self.project.setups.len() {
+                if setup_idx < self.project().setups.len() {
                     let axis_opt = match target {
                         PickTarget::Face(fid) => {
                             self.bind_picked_face(fid).map(WcsAxisRef::FaceAxis)
@@ -590,13 +586,10 @@ impl ProjectTab {
                         }
                     };
                     if let Some(z_axis_ref) = axis_opt {
-                        self.history.record_before_edit(
-                            "Pick Setup WCS Z Axis",
-                            None,
-                            &self.project,
-                        );
+                        let (project, history) = self.legacy_doc_and_history_mut();
+                        history.record_before_edit("Pick Setup WCS Z Axis", None, project);
                         if let WcsOrientationMode::SelectZAndX { z_ref, .. } =
-                            &mut self.project.setups[setup_idx].wcs.orientation
+                            &mut project.setups[setup_idx].wcs.orientation
                         {
                             *z_ref = z_axis_ref;
                         }
@@ -605,7 +598,7 @@ impl ProjectTab {
                 }
             }
             ViewportPickMode::SetupWcsX { setup_idx } => {
-                if setup_idx < self.project.setups.len() {
+                if setup_idx < self.project().setups.len() {
                     let axis_opt = match target {
                         PickTarget::Edge(eid) | PickTarget::Loop { seed_edge: eid, .. } => {
                             self.bind_picked_edge(eid).map(WcsAxisRef::EdgeDirection)
@@ -615,13 +608,10 @@ impl ProjectTab {
                         }
                     };
                     if let Some(x_axis_ref) = axis_opt {
-                        self.history.record_before_edit(
-                            "Pick Setup WCS X Axis",
-                            None,
-                            &self.project,
-                        );
+                        let (project, history) = self.legacy_doc_and_history_mut();
+                        history.record_before_edit("Pick Setup WCS X Axis", None, project);
                         if let WcsOrientationMode::SelectZAndX { x_ref, .. } =
-                            &mut self.project.setups[setup_idx].wcs.orientation
+                            &mut project.setups[setup_idx].wcs.orientation
                         {
                             *x_ref = Some(x_axis_ref);
                         }
@@ -631,13 +621,13 @@ impl ProjectTab {
             }
             ViewportPickMode::SetupWcsXyPlane { setup_idx } => {
                 if let PickTarget::Face(fid) = target
-                    && setup_idx < self.project.setups.len()
+                    && setup_idx < self.project().setups.len()
                     && let Some(bind) = self.bind_picked_face(fid)
                 {
-                    self.history
-                        .record_before_edit("Pick Setup WCS XY Plane", None, &self.project);
+                    let (project, history) = self.legacy_doc_and_history_mut();
+                    history.record_before_edit("Pick Setup WCS XY Plane", None, project);
                     if let WcsOrientationMode::SelectXYPlane { face_ref, .. } =
-                        &mut self.project.setups[setup_idx].wcs.orientation
+                        &mut project.setups[setup_idx].wcs.orientation
                     {
                         *face_ref = bind;
                     }
@@ -645,7 +635,7 @@ impl ProjectTab {
                 }
             }
             ViewportPickMode::SetupWcsXyPlaneXEdge { setup_idx } => {
-                if setup_idx < self.project.setups.len() {
+                if setup_idx < self.project().setups.len() {
                     let edge_opt = match target {
                         PickTarget::Edge(eid) | PickTarget::Loop { seed_edge: eid, .. } => {
                             self.bind_picked_edge(eid)
@@ -653,17 +643,18 @@ impl ProjectTab {
                         PickTarget::Face(_) => None,
                     };
                     if let Some(bind) = edge_opt {
-                        self.history.record_before_edit(
+                        let (project, history) = self.legacy_doc_and_history_mut();
+                        history.record_before_edit(
                             "Pick Setup WCS XY Plane +X Edge",
                             None,
-                            &self.project,
+                            project,
                         );
                         if let WcsOrientationMode::SelectXYPlane { x_edge_ref, .. } =
-                            &mut self.project.setups[setup_idx].wcs.orientation
+                            &mut project.setups[setup_idx].wcs.orientation
                         {
                             *x_edge_ref = Some(bind);
                         }
-                        for op in &mut self.project.setups[setup_idx].operations {
+                        for op in &mut project.setups[setup_idx].operations {
                             op.mark_dirty();
                         }
                         self.selection.pick_mode = ViewportPickMode::InspectEntity;
@@ -671,7 +662,7 @@ impl ProjectTab {
                 }
             }
             ViewportPickMode::SetupWcsOriginFeature { setup_idx } => {
-                if setup_idx < self.project.setups.len() {
+                if setup_idx < self.project().setups.len() {
                     let feat_opt = match target {
                         PickTarget::Face(fid) => {
                             if let Some(f) = doc.face(fid)
@@ -705,12 +696,9 @@ impl ProjectTab {
                         }
                     };
                     if let Some(feature) = feat_opt {
-                        self.history.record_before_edit(
-                            "Pick WCS Origin Feature",
-                            None,
-                            &self.project,
-                        );
-                        self.project.setups[setup_idx].wcs.origin =
+                        let (project, history) = self.legacy_doc_and_history_mut();
+                        history.record_before_edit("Pick WCS Origin Feature", None, project);
+                        project.setups[setup_idx].wcs.origin =
                             WcsOriginMode::SelectedCadFeature { feature };
                         self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     }
@@ -840,39 +828,38 @@ impl ProjectTab {
                     && matches!(face.surface, SurfaceKind::Plane { .. })
                     && let Some(bind) = self.bind_picked_face(fid)
                 {
-                    self.history.record_before_edit(
-                        "Create Sketch on 3D Face",
-                        None,
-                        &self.project,
-                    );
-                    let setup_id = self
-                        .project
-                        .setups
-                        .get(setup_idx)
-                        .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
-                    let n = self.project.sketches.len() + 1;
-                    let mut sk = SketchLayer::new(
-                        format!("sketch_face_{n}"),
-                        format!("Sketch {n} (Face #{})", fid.0),
-                        setup_id.clone(),
-                    );
-                    sk.anchor = SketchAnchor::PlanarFace {
-                        setup_id,
-                        face_binding: cad_binding_to_sketch_face(&bind),
-                        origin_mode: FaceSketchOriginMode::FaceCentroid,
-                        x_axis_clock_deg: 0.0,
-                        z_offset: ParamLength::from_mm(0.0),
+                    let (sk_idx, sk_name) = {
+                        let (project, history) = self.legacy_doc_and_history_mut();
+                        history.record_before_edit("Create Sketch on 3D Face", None, project);
+                        let setup_id = project
+                            .setups
+                            .get(setup_idx)
+                            .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
+                        let n = project.sketches.len() + 1;
+                        let mut sk = SketchLayer::new(
+                            format!("sketch_face_{n}"),
+                            format!("Sketch {n} (Face #{})", fid.0),
+                            setup_id.clone(),
+                        );
+                        sk.anchor = SketchAnchor::PlanarFace {
+                            setup_id,
+                            face_binding: cad_binding_to_sketch_face(&bind),
+                            origin_mode: FaceSketchOriginMode::FaceCentroid,
+                            x_axis_clock_deg: 0.0,
+                            z_offset: ParamLength::from_mm(0.0),
+                        };
+                        let name = sk.name.clone();
+                        project.sketches.push(sk);
+                        (project.sketches.len() - 1, name)
                     };
-                    self.project.sketches.push(sk);
-                    let sk_idx = self.project.sketches.len() - 1;
                     self.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx: sk_idx };
                     self.selection.selected_sketch_entity_idx = None;
                     self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     self.workers.cached_frame_geo = None;
                     post.align_sketch = Some(sk_idx);
                     self.logs.push(format!(
-                        "Attached associative 2D Sketch '{}' to planar B-Rep Face #{}.",
-                        self.project.sketches[sk_idx].name, fid.0
+                        "Attached associative 2D Sketch '{sk_name}' to planar B-Rep Face #{}.",
+                        fid.0
                     ));
                 } else {
                     self.logs.push(
@@ -882,27 +869,23 @@ impl ProjectTab {
             }
             ViewportPickMode::RebindSketchHostFace { sketch_idx } => {
                 if let PickTarget::Face(fid) = target
-                    && sketch_idx < self.project.sketches.len()
+                    && sketch_idx < self.project().sketches.len()
                     && let Some(face) = doc.face(fid)
                     && matches!(face.surface, SurfaceKind::Plane { .. })
                     && let Some(bind) = self.bind_picked_face(fid)
                 {
-                    self.history.record_before_edit(
-                        "Attach Sketch to 3D Face",
-                        None,
-                        &self.project,
-                    );
-                    let setup_id = self.project.sketches[sketch_idx]
-                        .anchor
-                        .setup_id()
-                        .to_string();
-                    self.project.sketches[sketch_idx].anchor = SketchAnchor::PlanarFace {
-                        setup_id,
-                        face_binding: cad_binding_to_sketch_face(&bind),
-                        origin_mode: FaceSketchOriginMode::FaceCentroid,
-                        x_axis_clock_deg: 0.0,
-                        z_offset: ParamLength::from_mm(0.0),
-                    };
+                    {
+                        let (project, history) = self.legacy_doc_and_history_mut();
+                        history.record_before_edit("Attach Sketch to 3D Face", None, project);
+                        let setup_id = project.sketches[sketch_idx].anchor.setup_id().to_string();
+                        project.sketches[sketch_idx].anchor = SketchAnchor::PlanarFace {
+                            setup_id,
+                            face_binding: cad_binding_to_sketch_face(&bind),
+                            origin_mode: FaceSketchOriginMode::FaceCentroid,
+                            x_axis_clock_deg: 0.0,
+                            z_offset: ParamLength::from_mm(0.0),
+                        };
+                    }
                     self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     self.workers.cached_frame_geo = None;
                     post.align_sketch = Some(sketch_idx);
@@ -1052,7 +1035,7 @@ impl ProjectTab {
         normal_cad: DVec3,
     ) -> PickPostAction {
         let mut post = PickPostAction::default();
-        if setup_idx >= self.project.setups.len() {
+        if setup_idx >= self.project().setups.len() {
             return post;
         }
         let Some(m) = &self.assets.model else {
@@ -1061,7 +1044,7 @@ impl ProjectTab {
         let is_composed = m.doc.composed_provenance.is_some();
         if let Some(sel_key) = self.selection.selected_setup_part.clone()
             && (is_composed
-                || !self.project.setups[setup_idx].part_placements.is_empty()
+                || !self.project().setups[setup_idx].part_placements.is_empty()
                 || self.assets.part_cads.len() > 1
                 || self
                     .assets
@@ -1079,7 +1062,7 @@ impl ProjectTab {
                 .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
                 .collect();
             let effective = self
-                .project
+                .project()
                 .effective_setup_part_placements(setup_idx, &part_docs);
             let cur_pl = effective
                 .iter()
@@ -1128,39 +1111,43 @@ impl ProjectTab {
             if final_pose.validate().is_err() {
                 return post;
             }
-            self.history
-                .record_before_edit("Lay Setup Part Flat on Face", None, &self.project);
-            self.project.seed_setup_part_placements(
-                setup_idx,
-                &part_docs,
-                sel_key.body_index.map(|_| sel_key.model_id.as_str()),
-            );
-            if let Some(pl) = self.project.setups[setup_idx]
-                .part_placements
-                .iter_mut()
-                .find(|p| p.part_key() == sel_key)
             {
-                pl.transform = final_pose;
-            } else if let Some(mut pl) = effective.into_iter().find(|p| p.part_key() == sel_key) {
-                pl.transform = final_pose;
-                self.project.setups[setup_idx].part_placements.push(pl);
-            }
-            for op in &mut self.project.setups[setup_idx].operations {
-                op.mark_dirty();
+                let (project, history) = self.legacy_doc_and_history_mut();
+                history.record_before_edit("Lay Setup Part Flat on Face", None, project);
+                project.seed_setup_part_placements(
+                    setup_idx,
+                    &part_docs,
+                    sel_key.body_index.map(|_| sel_key.model_id.as_str()),
+                );
+                if let Some(pl) = project.setups[setup_idx]
+                    .part_placements
+                    .iter_mut()
+                    .find(|p| p.part_key() == sel_key)
+                {
+                    pl.transform = final_pose;
+                } else if let Some(mut pl) = effective.into_iter().find(|p| p.part_key() == sel_key)
+                {
+                    pl.transform = final_pose;
+                    project.setups[setup_idx].part_placements.push(pl);
+                }
+                for op in &mut project.setups[setup_idx].operations {
+                    op.mark_dirty();
+                }
             }
             self.assets.invalidate_composed_cache();
             self.assets
-                .sync_active_setup_composed_model(&self.project, setup_idx);
+                .sync_active_setup_composed_model(self.doc_session.doc(), setup_idx);
             self.selection.pick_mode = ViewportPickMode::InspectEntity;
             self.workers.cached_frame_geo = None;
             post.sync_viewport = true;
             self.logs.push(format!(
                 "Laid part '{}' flat on clicked face in Setup '{}' and dropped bottom to Z = 0.",
-                sel_key.model_id, self.project.setups[setup_idx].name
+                sel_key.model_id,
+                self.project().setups[setup_idx].name
             ));
             return post;
         }
-        let setup = &self.project.setups[setup_idx];
+        let setup = &self.project().setups[setup_idx];
         let old_pose = setup.model_transform;
         let normal_posed = old_pose.transform_dir(normal_cad).normalize_or_zero();
         if normal_posed.length_squared() <= 1e-12 {
@@ -1182,17 +1169,18 @@ impl ProjectTab {
         if final_pose.validate().is_err() {
             return post;
         }
-        self.history
-            .record_before_edit("Lay Setup Model Flat on Face", None, &self.project);
-        self.project
-            .apply_setup_model_transform(setup_idx, final_pose);
+        {
+            let (project, history) = self.legacy_doc_and_history_mut();
+            history.record_before_edit("Lay Setup Model Flat on Face", None, project);
+            project.apply_setup_model_transform(setup_idx, final_pose);
+        }
         self.selection.pick_mode = ViewportPickMode::InspectEntity;
         self.workers.cached_frame_geo = None;
         post.sync_viewport = true;
         post.fit_scene = true;
         self.logs.push(format!(
             "Laid Setup '{}' model flat on clicked face (normal {:+.3}, {:+.3}, {:+.3}) and dropped bottom to Z = 0.",
-            self.project.setups[setup_idx].name, normal_posed.x, normal_posed.y, normal_posed.z
+            self.project().setups[setup_idx].name, normal_posed.x, normal_posed.y, normal_posed.z
         ));
         post
     }
@@ -1204,7 +1192,7 @@ impl ProjectTab {
         target_axis: AlignEdgeTarget,
     ) -> PickPostAction {
         let mut post = PickPostAction::default();
-        if setup_idx >= self.project.setups.len() {
+        if setup_idx >= self.project().setups.len() {
             return post;
         }
         let Some(m) = &self.assets.model else {
@@ -1213,7 +1201,7 @@ impl ProjectTab {
         let is_composed = m.doc.composed_provenance.is_some();
         if let Some(sel_key) = self.selection.selected_setup_part.clone()
             && (is_composed
-                || !self.project.setups[setup_idx].part_placements.is_empty()
+                || !self.project().setups[setup_idx].part_placements.is_empty()
                 || self.assets.part_cads.len() > 1
                 || self
                     .assets
@@ -1231,7 +1219,7 @@ impl ProjectTab {
                 .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
                 .collect();
             let effective = self
-                .project
+                .project()
                 .effective_setup_part_placements(setup_idx, &part_docs);
             let cur_pl = effective
                 .iter()
@@ -1265,31 +1253,33 @@ impl ProjectTab {
             };
             match old_pose.aligned_edge_to_axis(edge_dir_posed, target_axis.unit_vec(), pivot) {
                 Ok(next_pose) => {
-                    self.history
-                        .record_before_edit("Align Setup Part Edge", None, &self.project);
-                    self.project.seed_setup_part_placements(
-                        setup_idx,
-                        &part_docs,
-                        sel_key.body_index.map(|_| sel_key.model_id.as_str()),
-                    );
-                    if let Some(pl) = self.project.setups[setup_idx]
-                        .part_placements
-                        .iter_mut()
-                        .find(|p| p.part_key() == sel_key)
                     {
-                        pl.transform = next_pose;
-                    } else if let Some(mut pl) =
-                        effective.into_iter().find(|p| p.part_key() == sel_key)
-                    {
-                        pl.transform = next_pose;
-                        self.project.setups[setup_idx].part_placements.push(pl);
-                    }
-                    for op in &mut self.project.setups[setup_idx].operations {
-                        op.mark_dirty();
+                        let (project, history) = self.legacy_doc_and_history_mut();
+                        history.record_before_edit("Align Setup Part Edge", None, project);
+                        project.seed_setup_part_placements(
+                            setup_idx,
+                            &part_docs,
+                            sel_key.body_index.map(|_| sel_key.model_id.as_str()),
+                        );
+                        if let Some(pl) = project.setups[setup_idx]
+                            .part_placements
+                            .iter_mut()
+                            .find(|p| p.part_key() == sel_key)
+                        {
+                            pl.transform = next_pose;
+                        } else if let Some(mut pl) =
+                            effective.into_iter().find(|p| p.part_key() == sel_key)
+                        {
+                            pl.transform = next_pose;
+                            project.setups[setup_idx].part_placements.push(pl);
+                        }
+                        for op in &mut project.setups[setup_idx].operations {
+                            op.mark_dirty();
+                        }
                     }
                     self.assets.invalidate_composed_cache();
                     self.assets
-                        .sync_active_setup_composed_model(&self.project, setup_idx);
+                        .sync_active_setup_composed_model(self.doc_session.doc(), setup_idx);
                     self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     self.workers.cached_frame_geo = None;
                     post.sync_viewport = true;
@@ -1297,7 +1287,7 @@ impl ProjectTab {
                         "Aligned part '{}' edge along {} in Setup '{}'.",
                         sel_key.model_id,
                         target_axis.label(),
-                        self.project.setups[setup_idx].name
+                        self.project().setups[setup_idx].name
                     ));
                 }
                 Err(err) => {
@@ -1307,7 +1297,7 @@ impl ProjectTab {
             }
             return post;
         }
-        let setup = &self.project.setups[setup_idx];
+        let setup = &self.project().setups[setup_idx];
         let old_pose = setup.model_transform;
         let edge_dir_posed = old_pose.transform_dir(edge_dir_cad).normalize_or_zero();
         let posed_aabb = old_pose.posed_aabb_for_doc(&m.doc, &setup.target_bodies);
@@ -1318,16 +1308,17 @@ impl ProjectTab {
         };
         match old_pose.aligned_edge_to_axis(edge_dir_posed, target_axis.unit_vec(), pivot) {
             Ok(next_pose) => {
-                self.history
-                    .record_before_edit("Align Setup Model Edge", None, &self.project);
-                self.project
-                    .apply_setup_model_transform(setup_idx, next_pose);
+                {
+                    let (project, history) = self.legacy_doc_and_history_mut();
+                    history.record_before_edit("Align Setup Model Edge", None, project);
+                    project.apply_setup_model_transform(setup_idx, next_pose);
+                }
                 self.selection.pick_mode = ViewportPickMode::InspectEntity;
                 self.workers.cached_frame_geo = None;
                 post.sync_viewport = true;
                 self.logs.push(format!(
                     "Aligned Setup '{}' model edge along {}.",
-                    self.project.setups[setup_idx].name,
+                    self.project().setups[setup_idx].name,
                     target_axis.label()
                 ));
             }
@@ -1345,16 +1336,18 @@ impl ProjectTab {
         normal_cad: DVec3,
     ) -> PickPostAction {
         let mut post = PickPostAction::default();
-        if setup_idx >= self.project.setups.len() {
+        if setup_idx >= self.project().setups.len() {
             return post;
         }
         let Some(m) = &self.assets.model else {
             return post;
         };
-        let setup = &self.project.setups[setup_idx];
-        let Ok(rs) =
-            setup.resolve_with_sketches(&m.doc, &self.project.sketches, self.project.display_units)
-        else {
+        let setup = &self.project().setups[setup_idx];
+        let Ok(rs) = setup.resolve_with_sketches(
+            &m.doc,
+            &self.project().sketches,
+            self.project().display_units,
+        ) else {
             return post;
         };
         let target_z_wcs = rs.frame.world_to_local_dir(normal_cad).normalize_or_zero();
@@ -1385,15 +1378,20 @@ impl ProjectTab {
         if next_xf.validate().is_err() {
             return post;
         }
-        self.history
-            .record_before_edit("Align Stock +Z to Face", None, &self.project);
-        self.project.apply_setup_stock_transform(setup_idx, next_xf);
+        {
+            let (project, history) = self.legacy_doc_and_history_mut();
+            history.record_before_edit("Align Stock +Z to Face", None, project);
+            project.apply_setup_stock_transform(setup_idx, next_xf);
+        }
         self.selection.pick_mode = ViewportPickMode::InspectEntity;
         self.workers.cached_frame_geo = None;
         post.sync_viewport = true;
         self.logs.push(format!(
             "Aligned Setup '{}' stock +Z to clicked face normal ({:+.3}, {:+.3}, {:+.3}).",
-            self.project.setups[setup_idx].name, target_z_wcs.x, target_z_wcs.y, target_z_wcs.z
+            self.project().setups[setup_idx].name,
+            target_z_wcs.x,
+            target_z_wcs.y,
+            target_z_wcs.z
         ));
         post
     }
@@ -1405,16 +1403,18 @@ impl ProjectTab {
         target_axis: AlignEdgeTarget,
     ) -> PickPostAction {
         let mut post = PickPostAction::default();
-        if setup_idx >= self.project.setups.len() {
+        if setup_idx >= self.project().setups.len() {
             return post;
         }
         let Some(m) = &self.assets.model else {
             return post;
         };
-        let setup = &self.project.setups[setup_idx];
-        let Ok(rs) =
-            setup.resolve_with_sketches(&m.doc, &self.project.sketches, self.project.display_units)
-        else {
+        let setup = &self.project().setups[setup_idx];
+        let Ok(rs) = setup.resolve_with_sketches(
+            &m.doc,
+            &self.project().sketches,
+            self.project().display_units,
+        ) else {
             return post;
         };
         let edge_dir_wcs = rs
@@ -1440,15 +1440,17 @@ impl ProjectTab {
         let cos_a = stock_axis_wcs.dot(proj_u);
         let angle_deg = sin_a.atan2(cos_a).to_degrees();
         if let Ok(next_xf) = old_xf.rotated_axis_angle_deg(stock_z_wcs, angle_deg) {
-            self.history
-                .record_before_edit("Align Stock Edge", None, &self.project);
-            self.project.apply_setup_stock_transform(setup_idx, next_xf);
+            {
+                let (project, history) = self.legacy_doc_and_history_mut();
+                history.record_before_edit("Align Stock Edge", None, project);
+                project.apply_setup_stock_transform(setup_idx, next_xf);
+            }
             self.selection.pick_mode = ViewportPickMode::InspectEntity;
             self.workers.cached_frame_geo = None;
             post.sync_viewport = true;
             self.logs.push(format!(
                 "Aligned Setup '{}' stock {} axis to clicked edge ({:+.2} deg).",
-                self.project.setups[setup_idx].name,
+                self.project().setups[setup_idx].name,
                 target_axis.label(),
                 angle_deg
             ));

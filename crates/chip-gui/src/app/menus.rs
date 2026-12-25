@@ -1,7 +1,6 @@
 use std::path::Path;
 
-use chip_cam::{Setup, WorkOffsetSlot};
-use chip_project::validate_project;
+use chip_project::{CommandOutcome, ProjectCommand, validate_project};
 
 use crate::{
     app::ChipCutterApp,
@@ -59,10 +58,10 @@ impl ChipCutterApp {
                                         m.doc.edges.len()
                                     ));
                                 }
-                            } else if !tab.project.sketches.is_empty() {
+                            } else if !tab.project().sketches.is_empty() {
                                 ui.weak(format!(
                                     "Pure-2D Job | {} sketch layer(s)",
-                                    tab.project.sketches.len()
+                                    tab.project().sketches.len()
                                 ));
                             }
                         } else {
@@ -79,10 +78,9 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab()
             .is_some_and(|t| t.assets.model.is_some());
-        let has_primary_model = self
-            .tab_manager
-            .active_tab()
-            .is_some_and(|t| t.assets.model.is_some() || t.project.primary_part_model().is_some());
+        let has_primary_model = self.tab_manager.active_tab().is_some_and(|t| {
+            t.assets.model.is_some() || t.project().primary_part_model().is_some()
+        });
 
         ui.menu_button("File", |ui| {
             if ui
@@ -306,18 +304,18 @@ impl ChipCutterApp {
         let has_tab = !self.tab_manager.is_welcome_view();
         let (undo_lbl, can_undo, redo_lbl, can_redo, focused_op, can_delete, can_move_down) =
             if let Some(tab) = self.tab_manager.active_tab() {
-                let undo_lbl = match tab.history.peek_undo_label() {
+                let undo_lbl = match tab.doc_session.peek_undo_label() {
                     Some(l) => format!("Undo {l} (Ctrl+Z)"),
                     None => "Undo (Ctrl+Z)".to_string(),
                 };
-                let redo_lbl = match tab.history.peek_redo_label() {
+                let redo_lbl = match tab.doc_session.peek_redo_label() {
                     Some(l) => format!("Redo {l} (Ctrl+Y)"),
                     None => "Redo (Ctrl+Y)".to_string(),
                 };
                 let focused_op = match tab.selection.inspector_focus {
                     InspectorFocus::Operation { setup_idx, op_idx }
-                        if setup_idx < tab.project.setups.len()
-                            && op_idx < tab.project.setups[setup_idx].operations.len() =>
+                        if setup_idx < tab.project().setups.len()
+                            && op_idx < tab.project().setups[setup_idx].operations.len() =>
                     {
                         Some((setup_idx, op_idx))
                     }
@@ -330,16 +328,16 @@ impl ChipCutterApp {
                             tab.selection.selected_sketch_entity_idx
                         ),
                         (InspectorFocus::Sketch { sketch_idx }, Some(e_idx))
-                            if sketch_idx < tab.project.sketches.len()
-                                && e_idx < tab.project.sketches[sketch_idx].entities.len()
+                            if sketch_idx < tab.project().sketches.len()
+                                && e_idx < tab.project().sketches[sketch_idx].entities.len()
                     );
-                let can_move_down =
-                    focused_op.is_some_and(|(s, o)| o + 1 < tab.project.setups[s].operations.len());
+                let can_move_down = focused_op
+                    .is_some_and(|(s, o)| o + 1 < tab.project().setups[s].operations.len());
                 (
                     undo_lbl,
-                    tab.history.can_undo(),
+                    tab.doc_session.can_undo(),
                     redo_lbl,
-                    tab.history.can_redo(),
+                    tab.doc_session.can_redo(),
                     focused_op,
                     can_delete,
                     can_move_down,
@@ -434,7 +432,7 @@ impl ChipCutterApp {
                 if let Some(tab) = self.tab_manager.active_tab() {
                     self.modals
                         .project_properties
-                        .open_for_project(&tab.project.project_name);
+                        .open_for_project(&tab.project().project_name);
                 }
                 ui.close();
             }
@@ -474,19 +472,15 @@ impl ChipCutterApp {
                 .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
-                if let Some(tab) = self.tab_manager.active_tab_mut() {
-                    tab.history
-                        .record_before_edit("Add Setup", None, &tab.project);
-                    let n = tab.project.setups.len() + 1;
-                    tab.project.setups.push(Setup::new(
-                        format!("setup_{n}"),
-                        format!("Setup {n} - Op {n}"),
-                        WorkOffsetSlot::G55,
-                    ));
-                    tab.selection.active_setup_idx = tab.project.setups.len() - 1;
-                    tab.selection.inspector_focus = InspectorFocus::Setup {
-                        setup_idx: tab.selection.active_setup_idx,
-                    };
+                if let Some(tab) = self.tab_manager.active_tab_mut()
+                    && let Ok(CommandOutcome::SetupAdded { setup_idx, .. }) =
+                        tab.execute_command(ProjectCommand::AddSetup {
+                            name: None,
+                            work_offset: None,
+                        })
+                {
+                    tab.selection.active_setup_idx = setup_idx;
+                    tab.selection.inspector_focus = InspectorFocus::Setup { setup_idx };
                 }
                 ui.close();
             }
@@ -588,7 +582,7 @@ impl ChipCutterApp {
                 if let Some(tab) = self.tab_manager.active_tab_mut() {
                     let proj_dir = tab.active_project_dir().map(Path::to_path_buf);
                     let rep = validate_project(
-                        &tab.project,
+                        tab.project(),
                         proj_dir.as_deref(),
                         tab.assets.model.as_ref().map(|m| m.doc.as_ref()),
                     );
@@ -872,9 +866,9 @@ impl ChipCutterApp {
                 ui.separator();
                 let proj_dir = tab.active_project_dir().map(Path::to_path_buf);
                 tab.gcode_panel.ensure_profiles_loaded(proj_dir.as_deref());
-                if tab.selection.active_setup_idx < tab.project.setups.len() {
+                if tab.selection.active_setup_idx < tab.project().setups.len() {
                     ui.label("Active Setup Post Profile:");
-                    let cur_id = tab.project.setups[tab.selection.active_setup_idx]
+                    let cur_id = tab.project().setups[tab.selection.active_setup_idx]
                         .post_profile
                         .clone();
                     let profiles: Vec<(String, String)> = tab
@@ -893,9 +887,10 @@ impl ChipCutterApp {
                             .clicked()
                             && !is_sel
                         {
-                            tab.history
-                                .record_before_edit("Change Post Profile", None, &tab.project);
-                            tab.project.setups[tab.selection.active_setup_idx].post_profile = pid;
+                            let s_idx = tab.selection.active_setup_idx;
+                            let (project, history) = tab.legacy_doc_and_history_mut();
+                            history.record_before_edit("Change Post Profile", None, project);
+                            project.setups[s_idx].post_profile = pid;
                             tab.gcode_panel.invalidate_preview();
                             ui.close();
                         }

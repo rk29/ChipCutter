@@ -33,7 +33,7 @@ use chip_cam::{
 use chip_machines::MachineDefinition;
 use chip_math::{DVec3, EvalContext};
 use chip_post::{PostProfileSource, load_available_post_profiles};
-use chip_project::{ModelEntry, ProjectDocument, UndoHistory};
+use chip_project::{CommandOutcome, ModelEntry, ProjectCommand, ProjectSession};
 
 use crate::{
     panels::{SetupTab, ViewportPickMode},
@@ -81,9 +81,8 @@ pub struct FixtureSafetySummary {
 
 /// Context passed to [`show_setup_inspector`].
 pub struct SetupInspectorCtx<'a> {
-    pub project: &'a mut ProjectDocument,
+    pub doc_session: &'a mut ProjectSession,
     pub setup_idx: usize,
-    pub history: &'a mut UndoHistory,
     pub project_dir: Option<&'a Path>,
     pub cad_doc: Option<&'a CadDocument>,
     pub resolved: Option<Result<&'a ResolvedSetup, &'a str>>,
@@ -176,9 +175,8 @@ impl SetupParamsSnapshot {
 /// Renders the tabbed **Setup Inspector** (`[WCS & Post]`, `[Stock]`, `[Fixtures]`, `[4th Axis]`, `[Heights]`).
 pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> SetupInspectorResult {
     let SetupInspectorCtx {
-        project,
+        doc_session,
         setup_idx,
-        history,
         project_dir,
         cad_doc,
         resolved,
@@ -203,114 +201,146 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
     } = ctx;
 
     let mut result = SetupInspectorResult::default();
-    if setup_idx >= project.setups.len() {
+    if setup_idx >= doc_session.doc().setups.len() {
         empty_inspector_notice(ui, "No Setup selected.");
         return result;
     }
 
-    let display_unit = project.display_units;
-    let pre_setup = SetupParamsSnapshot::capture(&project.setups[setup_idx]);
-    let mut mutated_label: Option<&'static str> = None;
-    let legacy_pose_model: Option<(usize, ModelTransform)> =
-        project.primary_part_model_index().and_then(|m_idx| {
-            let xf = project.models.get(m_idx)?.transform;
-            let has_legacy_rigid_pose = xf.rotate_deg.iter().any(|v| v.abs() > 1e-9)
-                || xf.translate_mm.iter().any(|v| v.abs() > 1e-9);
-            has_legacy_rigid_pose.then_some((m_idx, xf))
-        });
-    let mut legacy_pose_action: Option<LegacyPoseAction> = None;
-    let mut batch_action: Option<part_placements_card::PartPlacementBatchAction> = None;
-
-    static_card(ui, None, |ui| {
-        let setup = &mut project.setups[setup_idx];
-        inspector_grid(ui, ("setup_hdr_grid", setup_idx), |ui| {
-            grid_row(
-                ui,
-                "Setup Name",
-                Some("Clamping setup title emitted in G-code headers"),
-                |ui| {
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut setup.name).desired_width(INPUT_COL_WIDTH),
-                    );
-                    if resp.lost_focus() && setup.name != pre_setup.name {
-                        mutated_label = Some("Rename Setup");
-                    }
-                    let tip = "Align viewport camera to this Setup's +Z axis";
-                    if ui.small_button("Align Top").on_hover_text(tip).clicked() {
-                        result.align_camera_requested = true;
-                    }
-                },
-            );
-            render_work_offset_row(
-                ui,
-                ("wcs_slot_hdr_cb", setup_idx),
-                &mut setup.wcs_slot,
-                &mut mutated_label,
-            );
-        });
-
-        ui.add_space(4.0);
-        ui.separator();
-        ui.add_space(2.0);
-        let fix_count = setup.fixtures.len();
-        let fix_lbl = if fix_count > 0 {
-            format!("Fixtures ({fix_count})")
-        } else {
-            "Fixtures".to_string()
-        };
-        inspector_tab_bar(
-            ui,
-            tab,
-            &[
-                (SetupTab::Wcs, "WCS & Post"),
-                (SetupTab::Stock, "Stock"),
-                (SetupTab::Fixtures, fix_lbl.as_str()),
-                (SetupTab::Rotary, "4th Axis"),
-                (SetupTab::Heights, "Heights"),
-            ],
-        );
-    });
-
-    let eval_ctx = match resolved {
-        Some(Ok(rs)) => rs.eval_context(display_unit),
-        _ => EvalContext::new(display_unit),
+    let setup_id = doc_session.doc().setups[setup_idx].id.clone();
+    let current_name = doc_session.doc().setups[setup_idx].name.clone();
+    let edit_id = ui.make_persistent_id(("setup_name_edit", setup_idx, &setup_id));
+    let draft_id = ui.make_persistent_id(("setup_name_draft", setup_idx, &setup_id));
+    let err_id = ui.make_persistent_id(("setup_name_err", setup_idx, &setup_id));
+    let had_focus = ui.ctx().memory(|m| m.has_focus(edit_id));
+    let mut name_draft = if had_focus {
+        ui.ctx()
+            .data_mut(|d| d.get_temp::<String>(draft_id))
+            .unwrap_or_else(|| current_name.clone())
+    } else {
+        current_name.clone()
     };
+    let mut name_err = ui.ctx().data_mut(|d| d.get_temp::<String>(err_id));
+    let mut pending_rename: Option<String> = None;
 
-    inspector_scroll_area(
-        ui,
-        ("setup_inspector_scroll", setup_idx, *tab as u8),
-        |ui| {
-            if let Some(Err(err_msg)) = &resolved {
-                inline_banner(ui, BannerKind::Error, *err_msg);
-                ui.add_space(5.0);
-            }
-            active_pick_banner(ui, pick_mode, |m| is_setup_wcs_pick_mode(*m, setup_idx));
+    {
+        let (project, history) = doc_session.legacy_doc_and_history_mut();
+        let display_unit = project.display_units;
+        let pre_setup = SetupParamsSnapshot::capture(&project.setups[setup_idx]);
+        let mut mutated_label: Option<&'static str> = None;
+        let legacy_pose_model: Option<(usize, ModelTransform)> =
+            project.primary_part_model_index().and_then(|m_idx| {
+                let xf = project.models.get(m_idx)?.transform;
+                let has_legacy_rigid_pose = xf.rotate_deg.iter().any(|v| v.abs() > 1e-9)
+                    || xf.translate_mm.iter().any(|v| v.abs() > 1e-9);
+                has_legacy_rigid_pose.then_some((m_idx, xf))
+            });
+        let mut legacy_pose_action: Option<LegacyPoseAction> = None;
+        let mut batch_action: Option<part_placements_card::PartPlacementBatchAction> = None;
 
-            if *tab == SetupTab::Wcs && !machines.is_empty() {
-                let current_mid = project.effective_machine_id().to_string();
-                let current_machine = machines
-                    .iter()
-                    .find(|m| m.id.eq_ignore_ascii_case(&current_mid))
-                    .or_else(|| machines.first());
-                let mut picked_machine: Option<String> = None;
-                let mut apply_defaults_clicked = false;
-                section_card(
+        static_card(ui, None, |ui| {
+            let setup = &mut project.setups[setup_idx];
+            inspector_grid(ui, ("setup_hdr_grid", setup_idx), |ui| {
+                grid_row(
                     ui,
-                    ("setup_machine_card", setup_idx),
-                    "Target CNC Machine",
-                    true,
+                    "Setup Name",
+                    Some("Clamping setup title emitted in G-code headers"),
                     |ui| {
-                        inspector_grid(ui, ("setup_machine_grid", setup_idx), |ui| {
-                            grid_row(
-                                ui,
-                                "Machine",
-                                Some(
-                                    "Target CNC machine envelope, spindle limits, kinematics, & tool set",
-                                ),
-                                |ui| {
-                                    let label = current_machine
-                                        .map_or(current_mid.as_str(), |m| m.name.as_str());
-                                    egui::ComboBox::from_id_salt(("setup_machine_cb", setup_idx))
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut name_draft)
+                                .id(edit_id)
+                                .desired_width(INPUT_COL_WIDTH),
+                        );
+                        if resp.changed() {
+                            name_err = None;
+                        }
+                        let esc_pressed = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                        let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if resp.lost_focus() && esc_pressed {
+                            name_draft = current_name.clone();
+                            name_err = None;
+                        } else if resp.lost_focus() || (resp.has_focus() && enter_pressed) {
+                            pending_rename = Some(name_draft.clone());
+                        }
+                        let tip = "Align viewport camera to this Setup's +Z axis";
+                        if ui.small_button("Align Top").on_hover_text(tip).clicked() {
+                            result.align_camera_requested = true;
+                        }
+                    },
+                );
+                render_work_offset_row(
+                    ui,
+                    ("wcs_slot_hdr_cb", setup_idx),
+                    &mut setup.wcs_slot,
+                    &mut mutated_label,
+                );
+            });
+            if let Some(err_msg) = &name_err {
+                ui.add_space(4.0);
+                inline_banner(ui, BannerKind::Error, err_msg);
+            }
+
+            ui.add_space(4.0);
+            ui.separator();
+            ui.add_space(2.0);
+            let fix_count = setup.fixtures.len();
+            let fix_lbl = if fix_count > 0 {
+                format!("Fixtures ({fix_count})")
+            } else {
+                "Fixtures".to_string()
+            };
+            inspector_tab_bar(
+                ui,
+                tab,
+                &[
+                    (SetupTab::Wcs, "WCS & Post"),
+                    (SetupTab::Stock, "Stock"),
+                    (SetupTab::Fixtures, fix_lbl.as_str()),
+                    (SetupTab::Rotary, "4th Axis"),
+                    (SetupTab::Heights, "Heights"),
+                ],
+            );
+        });
+
+        let eval_ctx = match resolved {
+            Some(Ok(rs)) => rs.eval_context(display_unit),
+            _ => EvalContext::new(display_unit),
+        };
+
+        inspector_scroll_area(
+            ui,
+            ("setup_inspector_scroll", setup_idx, *tab as u8),
+            |ui| {
+                if let Some(Err(err_msg)) = &resolved {
+                    inline_banner(ui, BannerKind::Error, *err_msg);
+                    ui.add_space(5.0);
+                }
+                active_pick_banner(ui, pick_mode, |m| is_setup_wcs_pick_mode(*m, setup_idx));
+
+                if *tab == SetupTab::Wcs && !machines.is_empty() {
+                    let current_mid = project.effective_machine_id().to_string();
+                    let current_machine = machines
+                        .iter()
+                        .find(|m| m.id.eq_ignore_ascii_case(&current_mid))
+                        .or_else(|| machines.first());
+                    let mut picked_machine: Option<String> = None;
+                    let mut apply_defaults_clicked = false;
+                    section_card(
+                        ui,
+                        ("setup_machine_card", setup_idx),
+                        "Target CNC Machine",
+                        true,
+                        |ui| {
+                            inspector_grid(ui, ("setup_machine_grid", setup_idx), |ui| {
+                                grid_row(
+                                    ui,
+                                    "Machine",
+                                    Some(
+                                        "Target CNC machine envelope, spindle limits, kinematics, & tool set",
+                                    ),
+                                    |ui| {
+                                        let label = current_machine
+                                            .map_or(current_mid.as_str(), |m| m.name.as_str());
+                                        egui::ComboBox::from_id_salt(("setup_machine_cb", setup_idx))
                                     .width(COMBO_COL_WIDTH)
                                     .truncate()
                                     .selected_text(label)
@@ -336,11 +366,11 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                                     .on_hover_text(
                                         "Select target CNC machine profile (travel limits, RPM range, kinematics, and machine tool set)",
                                     );
-                                },
-                            );
-                        });
-                        if let Some(m) = current_machine {
-                            ui.small(format!(
+                                    },
+                                );
+                            });
+                            if let Some(m) = current_machine {
+                                ui.small(format!(
                                 "Travel {:.0}×{:.0}×{:.0} mm | {:.0}–{:.0} RPM | {} tools | Post: {}",
                                 m.travel_mm.x_mm,
                                 m.travel_mm.y_mm,
@@ -350,9 +380,9 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                                 m.tools.len(),
                                 m.default_post_profile
                             ));
-                        }
-                        ui.add_space(2.0);
-                        ui.horizontal_wrapped(|ui| {
+                            }
+                            ui.add_space(2.0);
+                            ui.horizontal_wrapped(|ui| {
                             if ui
                                 .small_button("Apply Defaults")
                                 .on_hover_text(
@@ -372,37 +402,38 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                                 *open_machine_manager = true;
                             }
                         });
-                    },
-                );
+                        },
+                    );
 
-                if let Some(new_mid) = picked_machine {
-                    if !new_mid.eq_ignore_ascii_case(&current_mid) {
-                        *switch_machine_id = Some(new_mid);
+                    if let Some(new_mid) = picked_machine {
+                        if !new_mid.eq_ignore_ascii_case(&current_mid) {
+                            *switch_machine_id = Some(new_mid);
+                        }
+                    } else if apply_defaults_clicked && let Some(m) = current_machine {
+                        history.record_before_edit("Apply Machine Defaults", None, project);
+                        project.apply_machine_defaults(m, true);
+                        *machine_changed = true;
                     }
-                } else if apply_defaults_clicked && let Some(m) = current_machine {
-                    history.record_before_edit("Apply Machine Defaults", None, project);
-                    project.apply_machine_defaults(m, true);
-                    *machine_changed = true;
                 }
-            }
 
-            let part_models: Vec<ModelEntry> = if *tab == SetupTab::Wcs {
-                project
-                    .models
-                    .iter()
-                    .filter(|m| m.role == chip_project::ModelRole::Part)
-                    .cloned()
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            let fixture_models: Vec<ModelEntry> = if *tab == SetupTab::Fixtures {
-                project.fixture_models().cloned().collect()
-            } else {
-                Vec::new()
-            };
-            let preceding_setups: Vec<(String, String, bool)> =
-                if *tab == SetupTab::Stock && setup_idx > 0 {
+                let part_models: Vec<ModelEntry> = if *tab == SetupTab::Wcs {
+                    project
+                        .models
+                        .iter()
+                        .filter(|m| m.role == chip_project::ModelRole::Part)
+                        .cloned()
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let fixture_models: Vec<ModelEntry> = if *tab == SetupTab::Fixtures {
+                    project.fixture_models().cloned().collect()
+                } else {
+                    Vec::new()
+                };
+                let preceding_setups: Vec<(String, String, bool)> = if *tab == SetupTab::Stock
+                    && setup_idx > 0
+                {
                     project.setups[..setup_idx]
                         .iter()
                         .map(|s| {
@@ -415,320 +446,353 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                 } else {
                     Vec::new()
                 };
-            let active_machine_id = project.effective_machine_id().to_string();
-            let setup = &mut project.setups[setup_idx];
-            match *tab {
-                SetupTab::Wcs => show_wcs_tab(
-                    ui,
-                    WcsTabCtx {
+                let active_machine_id = project.effective_machine_id().to_string();
+                let setup = &mut project.setups[setup_idx];
+                match *tab {
+                    SetupTab::Wcs => show_wcs_tab(
+                        ui,
+                        WcsTabCtx {
+                            setup,
+                            setup_idx,
+                            project_dir,
+                            cad_doc,
+                            part_models: &part_models,
+                            multi_part: multi_part.as_mut(),
+                            eval_ctx: &eval_ctx,
+                            display_unit,
+                            resolved,
+                            pick_mode,
+                            show_27pt_dots,
+                            open_post_inspector,
+                            legacy_pose: legacy_pose_model.map(|(_, xf)| xf),
+                            legacy_pose_action: &mut legacy_pose_action,
+                            mutated_label: &mut mutated_label,
+                            batch_action: &mut batch_action,
+                        },
+                    ),
+                    SetupTab::Stock => show_stock_tab(
+                        ui,
                         setup,
-                        setup_idx,
-                        project_dir,
-                        cad_doc,
-                        part_models: &part_models,
-                        multi_part: multi_part.as_mut(),
-                        eval_ctx: &eval_ctx,
-                        display_unit,
-                        resolved,
+                        StockTabView {
+                            setup_idx,
+                            is_pure_2d: cad_doc.is_none(),
+                            eval_ctx: &eval_ctx,
+                            display_unit,
+                            resolved,
+                            preceding_setups: &preceding_setups,
+                        },
                         pick_mode,
-                        show_27pt_dots,
-                        open_post_inspector,
-                        legacy_pose: legacy_pose_model.map(|(_, xf)| xf),
-                        legacy_pose_action: &mut legacy_pose_action,
-                        mutated_label: &mut mutated_label,
-                        batch_action: &mut batch_action,
-                    },
-                ),
-                SetupTab::Stock => show_stock_tab(
-                    ui,
-                    setup,
-                    StockTabView {
-                        setup_idx,
-                        is_pure_2d: cad_doc.is_none(),
-                        eval_ctx: &eval_ctx,
-                        display_unit,
-                        resolved,
-                        preceding_setups: &preceding_setups,
-                    },
-                    pick_mode,
-                    &mut mutated_label,
-                ),
-                SetupTab::Fixtures => show_fixtures_tab(
-                    ui,
-                    FixturesTabCtx {
+                        &mut mutated_label,
+                    ),
+                    SetupTab::Fixtures => show_fixtures_tab(
+                        ui,
+                        FixturesTabCtx {
+                            setup,
+                            setup_idx,
+                            fixture_models: &fixture_models,
+                            eval_ctx: &eval_ctx,
+                            display_unit,
+                            resolved,
+                            resolved_fixtures,
+                            fixture_safety,
+                            selected_fixture_idx,
+                            show_fixtures,
+                            pick_mode,
+                            import_fixture_requested,
+                            open_flip_jig_wizard,
+                            open_fixture_plate_wizard,
+                            open_soft_jaw_wizard,
+                            mutated_label: &mut mutated_label,
+                        },
+                    ),
+                    SetupTab::Rotary => show_rotary_tab(
+                        ui,
                         setup,
                         setup_idx,
-                        fixture_models: &fixture_models,
-                        eval_ctx: &eval_ctx,
+                        &active_machine_id,
+                        &eval_ctx,
                         display_unit,
                         resolved,
-                        resolved_fixtures,
-                        fixture_safety,
                         selected_fixture_idx,
                         show_fixtures,
-                        pick_mode,
-                        import_fixture_requested,
-                        open_flip_jig_wizard,
-                        open_fixture_plate_wizard,
-                        open_soft_jaw_wizard,
-                        mutated_label: &mut mutated_label,
-                    },
-                ),
-                SetupTab::Rotary => show_rotary_tab(
-                    ui,
-                    setup,
-                    setup_idx,
-                    &active_machine_id,
-                    &eval_ctx,
-                    display_unit,
-                    resolved,
-                    selected_fixture_idx,
-                    show_fixtures,
-                    &mut mutated_label,
-                ),
-                SetupTab::Heights => show_heights_tab(
-                    ui,
-                    HeightsTabCtx {
-                        setup,
-                        setup_idx,
-                        eval_ctx: &eval_ctx,
-                        display_unit,
-                        resolved,
-                        show_z_planes,
-                        mutated_label: &mut mutated_label,
-                    },
-                ),
-            }
-        },
-    );
+                        &mut mutated_label,
+                    ),
+                    SetupTab::Heights => show_heights_tab(
+                        ui,
+                        HeightsTabCtx {
+                            setup,
+                            setup_idx,
+                            eval_ctx: &eval_ctx,
+                            display_unit,
+                            resolved,
+                            show_z_planes,
+                            mutated_label: &mut mutated_label,
+                        },
+                    ),
+                }
+            },
+        );
 
-    if let Some(action) = batch_action
-        && let Some(mp) = multi_part.as_mut()
-    {
-        let part_cads_owned: std::collections::BTreeMap<String, CadDocument> = mp
-            .part_cads
-            .iter()
-            .map(|(k, v)| (k.clone(), (**v).clone()))
-            .collect();
-        let setup_id_str = project.setups[setup_idx].id.clone();
-        let mut pre_doc = project.clone();
-        pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
-        match action {
-            part_placements_card::PartPlacementBatchAction::Arrange {
-                options,
-                undo_label,
-            } => {
-                if chip_project::arrange_setup_parts(project, setup_idx, &part_cads_owned, &options)
+        if let Some(action) = batch_action
+            && let Some(mp) = multi_part.as_mut()
+        {
+            let part_cads_owned: std::collections::BTreeMap<String, CadDocument> = mp
+                .part_cads
+                .iter()
+                .map(|(k, v)| (k.clone(), (**v).clone()))
+                .collect();
+            let setup_id_str = project.setups[setup_idx].id.clone();
+            let mut pre_doc = project.clone();
+            pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
+            match action {
+                part_placements_card::PartPlacementBatchAction::Arrange {
+                    options,
+                    undo_label,
+                } => {
+                    if chip_project::arrange_setup_parts(
+                        project,
+                        setup_idx,
+                        &part_cads_owned,
+                        &options,
+                    )
                     .is_ok()
-                {
-                    history.record_before_edit(undo_label, None, &pre_doc);
-                    result.part_placements_changed = true;
+                    {
+                        history.record_before_edit(undo_label, None, &pre_doc);
+                        result.part_placements_changed = true;
+                    }
                 }
-            }
-            part_placements_card::PartPlacementBatchAction::Align {
-                mode,
-                part_selectors,
-                reference_part,
-                undo_label,
-            } => {
-                if chip_project::align_setup_parts(
-                    project,
-                    setup_idx,
-                    &part_cads_owned,
+                part_placements_card::PartPlacementBatchAction::Align {
                     mode,
-                    &part_selectors,
-                    reference_part.as_deref(),
-                )
-                .is_ok()
-                {
-                    history.record_before_edit(undo_label, None, &pre_doc);
-                    result.part_placements_changed = true;
+                    part_selectors,
+                    reference_part,
+                    undo_label,
+                } => {
+                    if chip_project::align_setup_parts(
+                        project,
+                        setup_idx,
+                        &part_cads_owned,
+                        mode,
+                        &part_selectors,
+                        reference_part.as_deref(),
+                    )
+                    .is_ok()
+                    {
+                        history.record_before_edit(undo_label, None, &pre_doc);
+                        result.part_placements_changed = true;
+                    }
                 }
-            }
-            part_placements_card::PartPlacementBatchAction::ApplyPattern {
-                request,
-                undo_label,
-            } => {
-                let apply_res = match request {
-                    nesting_patterns_card::GuiPatternApplyRequest::Single(spec) => {
-                        chip_project::apply_part_pattern(project, setup_idx, &part_cads_owned, spec)
+                part_placements_card::PartPlacementBatchAction::ApplyPattern {
+                    request,
+                    undo_label,
+                } => {
+                    let apply_res = match request {
+                        nesting_patterns_card::GuiPatternApplyRequest::Single(spec) => {
+                            chip_project::apply_part_pattern(
+                                project,
+                                setup_idx,
+                                &part_cads_owned,
+                                spec,
+                            )
                             .map(|_| ())
                             .map_err(|e| e.to_string())
-                    }
-                    nesting_patterns_card::GuiPatternApplyRequest::MirrorXY {
-                        source,
-                        offset_mm,
-                        keep_original,
-                    } => {
-                        let pid_x =
-                            chip_project::next_pattern_id(&project.setups[setup_idx], "mirror_x");
-                        let spec_x = PartPatternSpec::Mirror {
-                            pattern_id: pid_x.clone(),
-                            source: source.clone(),
-                            plane: MirrorPlane::Yz,
+                        }
+                        nesting_patterns_card::GuiPatternApplyRequest::MirrorXY {
+                            source,
                             offset_mm,
                             keep_original,
-                        };
-                        let step1 = chip_project::apply_part_pattern(
-                            project,
-                            setup_idx,
-                            &part_cads_owned,
-                            spec_x,
-                        );
-                        match step1 {
-                            Err(e) => Err(e.to_string()),
-                            Ok(_) => {
-                                let pid_y = chip_project::next_pattern_id(
-                                    &project.setups[setup_idx],
-                                    "mirror_y",
-                                );
-                                let spec_y = PartPatternSpec::Mirror {
-                                    pattern_id: pid_y,
-                                    source: source.clone(),
-                                    plane: MirrorPlane::Xz,
-                                    offset_mm,
-                                    keep_original,
-                                };
-                                match chip_project::apply_part_pattern(
-                                    project,
-                                    setup_idx,
-                                    &part_cads_owned,
-                                    spec_y,
-                                ) {
-                                    Err(e) => {
-                                        *project = pre_doc.clone();
-                                        Err(e.to_string())
-                                    }
-                                    Ok(_) => {
-                                        let pid_xy = chip_project::next_pattern_id(
-                                            &project.setups[setup_idx],
-                                            "mirror_xy",
-                                        );
-                                        let mirrored_x_src =
-                                            source.with_instance(format!("{pid_x}_mirror_x"));
-                                        let spec_xy = PartPatternSpec::Mirror {
-                                            pattern_id: pid_xy,
-                                            source: mirrored_x_src,
-                                            plane: MirrorPlane::Xz,
-                                            offset_mm,
-                                            keep_original: true,
-                                        };
-                                        match chip_project::apply_part_pattern(
-                                            project,
-                                            setup_idx,
-                                            &part_cads_owned,
-                                            spec_xy,
-                                        ) {
-                                            Ok(_) => Ok(()),
-                                            Err(e) => {
-                                                *project = pre_doc.clone();
-                                                Err(e.to_string())
+                        } => {
+                            let pid_x = chip_project::next_pattern_id(
+                                &project.setups[setup_idx],
+                                "mirror_x",
+                            );
+                            let spec_x = PartPatternSpec::Mirror {
+                                pattern_id: pid_x.clone(),
+                                source: source.clone(),
+                                plane: MirrorPlane::Yz,
+                                offset_mm,
+                                keep_original,
+                            };
+                            let step1 = chip_project::apply_part_pattern(
+                                project,
+                                setup_idx,
+                                &part_cads_owned,
+                                spec_x,
+                            );
+                            match step1 {
+                                Err(e) => Err(e.to_string()),
+                                Ok(_) => {
+                                    let pid_y = chip_project::next_pattern_id(
+                                        &project.setups[setup_idx],
+                                        "mirror_y",
+                                    );
+                                    let spec_y = PartPatternSpec::Mirror {
+                                        pattern_id: pid_y,
+                                        source: source.clone(),
+                                        plane: MirrorPlane::Xz,
+                                        offset_mm,
+                                        keep_original,
+                                    };
+                                    match chip_project::apply_part_pattern(
+                                        project,
+                                        setup_idx,
+                                        &part_cads_owned,
+                                        spec_y,
+                                    ) {
+                                        Err(e) => {
+                                            *project = pre_doc.clone();
+                                            Err(e.to_string())
+                                        }
+                                        Ok(_) => {
+                                            let pid_xy = chip_project::next_pattern_id(
+                                                &project.setups[setup_idx],
+                                                "mirror_xy",
+                                            );
+                                            let mirrored_x_src =
+                                                source.with_instance(format!("{pid_x}_mirror_x"));
+                                            let spec_xy = PartPatternSpec::Mirror {
+                                                pattern_id: pid_xy,
+                                                source: mirrored_x_src,
+                                                plane: MirrorPlane::Xz,
+                                                offset_mm,
+                                                keep_original: true,
+                                            };
+                                            match chip_project::apply_part_pattern(
+                                                project,
+                                                setup_idx,
+                                                &part_cads_owned,
+                                                spec_xy,
+                                            ) {
+                                                Ok(_) => Ok(()),
+                                                Err(e) => {
+                                                    *project = pre_doc.clone();
+                                                    Err(e.to_string())
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                };
-                match apply_res {
-                    Ok(()) => {
-                        history.record_before_edit(undo_label, None, &pre_doc);
-                        result.part_placements_changed = true;
-                        if let Some(nui) = mp.nesting_ui.as_deref_mut() {
-                            nui.for_setup_mut(&setup_id_str).last_pattern_error = None;
+                    };
+                    match apply_res {
+                        Ok(()) => {
+                            history.record_before_edit(undo_label, None, &pre_doc);
+                            result.part_placements_changed = true;
+                            if let Some(nui) = mp.nesting_ui.as_deref_mut() {
+                                nui.for_setup_mut(&setup_id_str).last_pattern_error = None;
+                            }
                         }
-                    }
-                    Err(err_msg) => {
-                        if let Some(nui) = mp.nesting_ui.as_deref_mut() {
-                            nui.for_setup_mut(&setup_id_str).last_pattern_error = Some(err_msg);
-                        }
-                    }
-                }
-            }
-            part_placements_card::PartPlacementBatchAction::ClearPatterns { undo_label } => {
-                match chip_project::remove_part_pattern(project, setup_idx, None) {
-                    Ok(_) => {
-                        project.setups[setup_idx].sheet_nest = None;
-                        history.record_before_edit(undo_label, None, &pre_doc);
-                        result.part_placements_changed = true;
-                        if let Some(nui) = mp.nesting_ui.as_deref_mut() {
-                            let form = nui.for_setup_mut(&setup_id_str);
-                            form.last_pattern_error = None;
-                            form.last_nest_report = None;
-                            form.last_nest_error = None;
-                        }
-                    }
-                    Err(e) => {
-                        if let Some(nui) = mp.nesting_ui.as_deref_mut() {
-                            nui.for_setup_mut(&setup_id_str).last_pattern_error =
-                                Some(e.to_string());
+                        Err(err_msg) => {
+                            if let Some(nui) = mp.nesting_ui.as_deref_mut() {
+                                nui.for_setup_mut(&setup_id_str).last_pattern_error = Some(err_msg);
+                            }
                         }
                     }
                 }
-            }
-            part_placements_card::PartPlacementBatchAction::NestSheet { spec, undo_label } => {
-                match chip_project::nest_setup_sheet(project, setup_idx, &part_cads_owned, &spec) {
-                    Ok(report) => {
-                        history.record_before_edit(undo_label, None, &pre_doc);
-                        result.part_placements_changed = true;
-                        if let Some(nui) = mp.nesting_ui.as_deref_mut() {
-                            let form = nui.for_setup_mut(&setup_id_str);
-                            form.last_nest_report = Some(report);
-                            form.last_nest_error = None;
+                part_placements_card::PartPlacementBatchAction::ClearPatterns { undo_label } => {
+                    match chip_project::remove_part_pattern(project, setup_idx, None) {
+                        Ok(_) => {
+                            project.setups[setup_idx].sheet_nest = None;
+                            history.record_before_edit(undo_label, None, &pre_doc);
+                            result.part_placements_changed = true;
+                            if let Some(nui) = mp.nesting_ui.as_deref_mut() {
+                                let form = nui.for_setup_mut(&setup_id_str);
+                                form.last_pattern_error = None;
+                                form.last_nest_report = None;
+                                form.last_nest_error = None;
+                            }
                         }
-                    }
-                    Err(e) => {
-                        if let Some(nui) = mp.nesting_ui.as_deref_mut() {
-                            nui.for_setup_mut(&setup_id_str).last_nest_error = Some(e.to_string());
+                        Err(e) => {
+                            if let Some(nui) = mp.nesting_ui.as_deref_mut() {
+                                nui.for_setup_mut(&setup_id_str).last_pattern_error =
+                                    Some(e.to_string());
+                            }
                         }
                     }
                 }
-            }
-            part_placements_card::PartPlacementBatchAction::ClearNest { undo_label } => {
-                let _ = chip_project::remove_part_pattern(
-                    project,
-                    setup_idx,
-                    Some(chip_project::SHEET_NEST_PATTERN_ID),
-                );
-                project.setups[setup_idx].sheet_nest = None;
-                project.mark_setup_and_carryover_dependents_dirty(setup_idx);
-                history.record_before_edit(undo_label, None, &pre_doc);
-                result.part_placements_changed = true;
-                if let Some(nui) = mp.nesting_ui.as_deref_mut() {
-                    let form = nui.for_setup_mut(&setup_id_str);
-                    form.last_nest_report = None;
-                    form.last_nest_error = None;
+                part_placements_card::PartPlacementBatchAction::NestSheet { spec, undo_label } => {
+                    match chip_project::nest_setup_sheet(
+                        project,
+                        setup_idx,
+                        &part_cads_owned,
+                        &spec,
+                    ) {
+                        Ok(report) => {
+                            history.record_before_edit(undo_label, None, &pre_doc);
+                            result.part_placements_changed = true;
+                            if let Some(nui) = mp.nesting_ui.as_deref_mut() {
+                                let form = nui.for_setup_mut(&setup_id_str);
+                                form.last_nest_report = Some(report);
+                                form.last_nest_error = None;
+                            }
+                        }
+                        Err(e) => {
+                            if let Some(nui) = mp.nesting_ui.as_deref_mut() {
+                                nui.for_setup_mut(&setup_id_str).last_nest_error =
+                                    Some(e.to_string());
+                            }
+                        }
+                    }
+                }
+                part_placements_card::PartPlacementBatchAction::ClearNest { undo_label } => {
+                    let _ = chip_project::remove_part_pattern(
+                        project,
+                        setup_idx,
+                        Some(chip_project::SHEET_NEST_PATTERN_ID),
+                    );
+                    project.setups[setup_idx].sheet_nest = None;
+                    project.mark_setup_and_carryover_dependents_dirty(setup_idx);
+                    history.record_before_edit(undo_label, None, &pre_doc);
+                    result.part_placements_changed = true;
+                    if let Some(nui) = mp.nesting_ui.as_deref_mut() {
+                        let form = nui.for_setup_mut(&setup_id_str);
+                        form.last_nest_report = None;
+                        form.last_nest_error = None;
+                    }
                 }
             }
-        }
-    } else if let Some(action) = legacy_pose_action
-        && let Some((model_idx, pre_transform)) = legacy_pose_model
-    {
-        match action {
-            LegacyPoseAction::MigrateToSetup => {
-                let pre_setup_pose = pre_setup.model_transform;
-                let legacy_r = euler_xyz_deg_to_rotation_matrix(pre_transform.rotate_deg);
-                let legacy_t = DVec3::from_array(pre_transform.translate_mm);
-                let cur_r = pre_setup_pose.rotation_matrix();
-                let cur_t = DVec3::from_array(pre_setup_pose.translate_mm);
-                let composed_r = cur_r * legacy_r;
-                let composed_t = cur_r * legacy_t + cur_t;
-                let migrated_pose = SetupModelTransform::with_euler_deg(
-                    rotation_matrix_to_xyz_euler_deg(composed_r),
-                    [composed_t.x, composed_t.y, composed_t.z],
-                );
-                if migrated_pose.validate().is_ok() {
+        } else if let Some(action) = legacy_pose_action
+            && let Some((model_idx, pre_transform)) = legacy_pose_model
+        {
+            match action {
+                LegacyPoseAction::MigrateToSetup => {
+                    let pre_setup_pose = pre_setup.model_transform;
+                    let legacy_r = euler_xyz_deg_to_rotation_matrix(pre_transform.rotate_deg);
+                    let legacy_t = DVec3::from_array(pre_transform.translate_mm);
+                    let cur_r = pre_setup_pose.rotation_matrix();
+                    let cur_t = DVec3::from_array(pre_setup_pose.translate_mm);
+                    let composed_r = cur_r * legacy_r;
+                    let composed_t = cur_r * legacy_t + cur_t;
+                    let migrated_pose = SetupModelTransform::with_euler_deg(
+                        rotation_matrix_to_xyz_euler_deg(composed_r),
+                        [composed_t.x, composed_t.y, composed_t.z],
+                    );
+                    if migrated_pose.validate().is_ok() {
+                        let mut pre_doc = project.clone();
+                        pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
+                        history.record_before_edit(
+                            "Migrate Legacy Model Pose to Active Setup",
+                            None,
+                            &pre_doc,
+                        );
+                        project.models[model_idx].transform.rotate_deg = [0.0; 3];
+                        project.models[model_idx].transform.translate_mm = [0.0; 3];
+                        project.apply_setup_model_transform(setup_idx, migrated_pose);
+                        for setup in &mut project.setups {
+                            for op in &mut setup.operations {
+                                op.mark_dirty();
+                            }
+                        }
+                        result.model_transform_changed = true;
+                        result.fit_camera_requested = true;
+                    }
+                }
+                LegacyPoseAction::ClearLegacy => {
                     let mut pre_doc = project.clone();
                     pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
-                    history.record_before_edit(
-                        "Migrate Legacy Model Pose to Active Setup",
-                        None,
-                        &pre_doc,
-                    );
+                    history.record_before_edit("Clear Legacy Model Pose", None, &pre_doc);
                     project.models[model_idx].transform.rotate_deg = [0.0; 3];
                     project.models[model_idx].transform.translate_mm = [0.0; 3];
-                    project.apply_setup_model_transform(setup_idx, migrated_pose);
                     for setup in &mut project.setups {
                         for op in &mut setup.operations {
                             op.mark_dirty();
@@ -738,46 +802,64 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                     result.fit_camera_requested = true;
                 }
             }
-            LegacyPoseAction::ClearLegacy => {
-                let mut pre_doc = project.clone();
-                pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
-                history.record_before_edit("Clear Legacy Model Pose", None, &pre_doc);
-                project.models[model_idx].transform.rotate_deg = [0.0; 3];
-                project.models[model_idx].transform.translate_mm = [0.0; 3];
-                for setup in &mut project.setups {
-                    for op in &mut setup.operations {
-                        op.mark_dirty();
-                    }
+        } else if let Some(action) = mutated_label {
+            let post_only = action == "Change Post Profile";
+            let pose_or_stock_changed = project.setups[setup_idx].model_transform
+                != pre_setup.model_transform
+                || project.setups[setup_idx].stock_transform != pre_setup.stock_transform;
+            let placements_changed =
+                project.setups[setup_idx].part_placements != pre_setup.part_placements;
+            if placements_changed {
+                result.part_placements_changed = true;
+            }
+            let mut pre_doc = project.clone();
+            pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
+            history.record_before_edit(action, None, &pre_doc);
+            if !post_only {
+                for op in &mut project.setups[setup_idx].operations {
+                    op.mark_dirty();
                 }
-                result.model_transform_changed = true;
-                result.fit_camera_requested = true;
-            }
-        }
-    } else if let Some(action) = mutated_label {
-        let post_only = action == "Change Post Profile" || action == "Rename Setup";
-        let pose_or_stock_changed = project.setups[setup_idx].model_transform
-            != pre_setup.model_transform
-            || project.setups[setup_idx].stock_transform != pre_setup.stock_transform;
-        let placements_changed =
-            project.setups[setup_idx].part_placements != pre_setup.part_placements;
-        if placements_changed {
-            result.part_placements_changed = true;
-        }
-        let mut pre_doc = project.clone();
-        pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
-        history.record_before_edit(action, None, &pre_doc);
-        if !post_only {
-            for op in &mut project.setups[setup_idx].operations {
-                op.mark_dirty();
-            }
-            if pose_or_stock_changed {
-                let mt = project.setups[setup_idx].model_transform;
-                let st = project.setups[setup_idx].stock_transform;
-                project.apply_setup_model_transform(setup_idx, mt);
-                project.apply_setup_stock_transform(setup_idx, st);
+                if pose_or_stock_changed {
+                    let mt = project.setups[setup_idx].model_transform;
+                    let st = project.setups[setup_idx].stock_transform;
+                    project.apply_setup_model_transform(setup_idx, mt);
+                    project.apply_setup_stock_transform(setup_idx, st);
+                }
             }
         }
     }
+
+    if let Some(submitted) = pending_rename {
+        match doc_session.execute(ProjectCommand::RenameSetup {
+            setup_idx,
+            name: submitted,
+        }) {
+            Ok(CommandOutcome::SetupRenamed { new_name, .. }) => {
+                name_draft = new_name;
+                name_err = None;
+            }
+            Ok(_) => {
+                name_err = None;
+            }
+            Err(_) => {
+                name_draft = doc_session
+                    .doc()
+                    .setups
+                    .get(setup_idx)
+                    .map_or_else(String::new, |s| s.name.clone());
+                name_err = Some("Setup name must not be empty.".to_string());
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(draft_id, name_draft);
+        if let Some(err) = name_err {
+            d.insert_temp(err_id, err);
+        } else {
+            d.remove::<String>(err_id);
+        }
+    });
 
     result
 }

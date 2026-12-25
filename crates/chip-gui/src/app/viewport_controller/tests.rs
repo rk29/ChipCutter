@@ -708,7 +708,8 @@ fn mirrored_patterned_part_gizmo_pivot_and_picker_bounds_match_canonical_posed_a
     app.project_mut().setups[0].part_placements = vec![base_pl, mirrored_pl.clone()];
     if let Some(tab) = app.tab_manager.active_tab_mut() {
         tab.assets.invalidate_composed_cache();
-        tab.assets.sync_active_setup_composed_model(&tab.project, 0);
+        tab.assets
+            .sync_active_setup_composed_model(tab.doc_session.doc(), 0);
         tab.selection.selected_setup_part = Some(mirrored_key.clone());
     }
     app.part_gizmo_state_mut().enabled = true;

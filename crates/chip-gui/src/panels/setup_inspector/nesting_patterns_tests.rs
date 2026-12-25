@@ -123,10 +123,9 @@ fn assert_no_banned_glyphs(entries: &[(String, egui::Rect)], context: &str) {
 }
 
 struct SetupHarness {
-    project: ProjectDocument,
+    doc_session: chip_project::ProjectSession,
     part_cads: BTreeMap<String, Arc<CadDocument>>,
     primary_doc: Arc<CadDocument>,
-    history: UndoHistory,
     tab: SetupTab,
     pick_mode: ViewportPickMode,
     selected_part: Option<PartKey>,
@@ -166,10 +165,9 @@ impl SetupHarness {
         let ctx = egui::Context::default();
         apply_theme(&ctx, theme);
         Self {
-            project,
+            doc_session: chip_project::ProjectSession::new(project),
             part_cads,
             primary_doc: doc_a,
-            history: UndoHistory::default(),
             tab: SetupTab::Wcs,
             pick_mode: ViewportPickMode::InspectEntity,
             selected_part: Some(PartKey::whole_model("part_a")),
@@ -197,10 +195,9 @@ impl SetupHarness {
         let ctx = egui::Context::default();
         apply_theme(&ctx, theme);
         Self {
-            project,
+            doc_session: chip_project::ProjectSession::new(project),
             part_cads,
             primary_doc: doc,
-            history: UndoHistory::default(),
             tab: SetupTab::Wcs,
             pick_mode: ViewportPickMode::InspectEntity,
             selected_part: None,
@@ -243,9 +240,8 @@ impl SetupHarness {
                     res = show_setup_inspector(
                         ui,
                         SetupInspectorCtx {
-                            project: &mut self.project,
+                            doc_session: &mut self.doc_session,
                             setup_idx: 0,
-                            history: &mut self.history,
                             project_dir: None,
                             cad_doc: Some(&self.primary_doc),
                             resolved: None,
@@ -319,7 +315,7 @@ fn p47_m5_setup_nesting_and_patterns_10_frame_layout_stability_dark_and_light() 
                 NestingCardSection::SheetNesting,
             ] {
                 let mut h = SetupHarness::new_two_part(theme, width);
-                let setup_id = h.project.setups[0].id.clone();
+                let setup_id = h.doc_session.doc().setups[0].id.clone();
                 let form = h.nesting_ui.for_setup_mut(&setup_id);
                 form.active_section = section;
                 form.pattern_mode = GuiPatternMode::Rectangular2D;
@@ -372,9 +368,9 @@ fn p47_m5_rectangular_polar_mirror_patterns_and_atomic_undo_redo() {
     // 1. Apply Rectangular 2D (default 2x2 = 4 total instances)
     let res_rect = h.click_label("Apply Pattern");
     assert!(res_rect.part_placements_changed);
-    assert_eq!(h.project.setups[0].part_placements.len(), 4);
-    assert_eq!(h.project.setups[0].part_patterns.len(), 1);
-    assert!(h.history.can_undo());
+    assert_eq!(h.doc_session.doc().setups[0].part_placements.len(), 4);
+    assert_eq!(h.doc_session.doc().setups[0].part_patterns.len(), 1);
+    assert!(h.doc_session.can_undo());
 
     // Render one frame and confirm ASCII instance badge renders cleanly
     let (entries, _) = h.run_frame(Vec::new());
@@ -384,37 +380,34 @@ fn p47_m5_rectangular_polar_mirror_patterns_and_atomic_undo_redo() {
     );
 
     // Single-step Undo restores pre-pattern empty placements
-    let undone = h.history.undo(&mut h.project);
+    let undone = h.doc_session.undo();
     assert_eq!(undone.as_deref(), Some("Apply Part Pattern"));
-    assert!(h.project.setups[0].part_placements.is_empty());
-    assert!(h.project.setups[0].part_patterns.is_empty());
+    assert!(h.doc_session.doc().setups[0].part_placements.is_empty());
+    assert!(h.doc_session.doc().setups[0].part_patterns.is_empty());
 
     // Redo reapplies all 4 instances
-    let redone = h.history.redo(&mut h.project);
+    let redone = h.doc_session.redo();
     assert_eq!(redone.as_deref(), Some("Apply Part Pattern"));
-    assert_eq!(h.project.setups[0].part_placements.len(), 4);
+    assert_eq!(h.doc_session.doc().setups[0].part_placements.len(), 4);
 
     // Clear Pattern removes derived instances with atomic Undo
     let res_clear = h.click_label("Clear Pattern");
     assert!(res_clear.part_placements_changed);
-    assert_eq!(h.project.setups[0].part_placements.len(), 1);
-    assert!(h.project.setups[0].part_patterns.is_empty());
+    assert_eq!(h.doc_session.doc().setups[0].part_placements.len(), 1);
+    assert!(h.doc_session.doc().setups[0].part_patterns.is_empty());
 
     // 2. Switch to Polar mode via real egui click and apply (default count = 4)
     let _ = h.click_label("Polar");
-    let setup_id = h.project.setups[0].id.clone();
+    let setup_id = h.doc_session.doc().setups[0].id.clone();
     assert_eq!(
         h.nesting_ui.for_setup(&setup_id).unwrap().pattern_mode,
         GuiPatternMode::Polar2D
     );
     let res_polar = h.click_label("Apply Pattern");
     assert!(res_polar.part_placements_changed);
-    assert_eq!(h.project.setups[0].part_placements.len(), 4);
-    assert_eq!(
-        h.history.undo(&mut h.project).as_deref(),
-        Some("Apply Part Pattern")
-    );
-    assert_eq!(h.project.setups[0].part_placements.len(), 1);
+    assert_eq!(h.doc_session.doc().setups[0].part_placements.len(), 4);
+    assert_eq!(h.doc_session.undo().as_deref(), Some("Apply Part Pattern"));
+    assert_eq!(h.doc_session.doc().setups[0].part_placements.len(), 1);
 
     // 3. Switch to Mirror mode -> Axis XY -> Apply Pattern (4 quadrant copies in 1 atomic undo)
     let _ = h.click_label("Mirror");
@@ -425,32 +418,29 @@ fn p47_m5_rectangular_polar_mirror_patterns_and_atomic_undo_redo() {
     );
     let res_mirror = h.click_label("Apply Pattern");
     assert!(res_mirror.part_placements_changed);
-    assert_eq!(h.project.setups[0].part_placements.len(), 4);
+    assert_eq!(h.doc_session.doc().setups[0].part_placements.len(), 4);
     assert!(
-        h.project.setups[0]
+        h.doc_session.doc().setups[0]
             .part_placements
             .iter()
             .any(|p| p.mirror_x && !p.mirror_y)
     );
     assert!(
-        h.project.setups[0]
+        h.doc_session.doc().setups[0]
             .part_placements
             .iter()
             .any(|p| !p.mirror_x && p.mirror_y)
     );
     assert!(
-        h.project.setups[0]
+        h.doc_session.doc().setups[0]
             .part_placements
             .iter()
             .any(|p| p.mirror_x && p.mirror_y)
     );
     // Single-step undo reverts all 3 mirror specs atomically
-    assert_eq!(
-        h.history.undo(&mut h.project).as_deref(),
-        Some("Apply Part Pattern")
-    );
-    assert_eq!(h.project.setups[0].part_placements.len(), 1);
-    assert!(h.project.setups[0].part_patterns.is_empty());
+    assert_eq!(h.doc_session.undo().as_deref(), Some("Apply Part Pattern"));
+    assert_eq!(h.doc_session.doc().setups[0].part_placements.len(), 1);
+    assert!(h.doc_session.doc().setups[0].part_patterns.is_empty());
 }
 
 #[test]
@@ -460,7 +450,7 @@ fn p47_m5_per_placement_mirror_x_and_mirror_y_toggles_with_atomic_undo() {
     // Toggle Mirror X via explicit checkbox in selected part detail section
     let res_mx = h.click_label("Mirror X");
     assert!(res_mx.part_placements_changed);
-    let pa = h.project.setups[0]
+    let pa = h.doc_session.doc().setups[0]
         .part_placements
         .iter()
         .find(|p| p.model_id == "part_a")
@@ -471,7 +461,7 @@ fn p47_m5_per_placement_mirror_x_and_mirror_y_toggles_with_atomic_undo() {
     // Toggle Mirror Y via explicit checkbox
     let res_my = h.click_label("Mirror Y");
     assert!(res_my.part_placements_changed);
-    let pa = h.project.setups[0]
+    let pa = h.doc_session.doc().setups[0]
         .part_placements
         .iter()
         .find(|p| p.model_id == "part_a")
@@ -481,10 +471,10 @@ fn p47_m5_per_placement_mirror_x_and_mirror_y_toggles_with_atomic_undo() {
 
     // Undo reverts Mirror Y, then Undo reverts Mirror X
     assert_eq!(
-        h.history.undo(&mut h.project).as_deref(),
+        h.doc_session.undo().as_deref(),
         Some("Toggle Part Mirror Y")
     );
-    let pa = h.project.setups[0]
+    let pa = h.doc_session.doc().setups[0]
         .part_placements
         .iter()
         .find(|p| p.model_id == "part_a")
@@ -493,16 +483,16 @@ fn p47_m5_per_placement_mirror_x_and_mirror_y_toggles_with_atomic_undo() {
     assert!(!pa.mirror_y);
 
     assert_eq!(
-        h.history.undo(&mut h.project).as_deref(),
+        h.doc_session.undo().as_deref(),
         Some("Toggle Part Mirror X")
     );
-    assert!(h.project.setups[0].part_placements.is_empty());
+    assert!(h.doc_session.doc().setups[0].part_placements.is_empty());
 }
 
 #[test]
 fn p47_m5_sheet_nesting_utilization_overflow_badge_stock_sync_and_undo() {
     let mut h = SetupHarness::new_two_part(AppTheme::Light, 460.0);
-    let setup_id = h.project.setups[0].id.clone();
+    let setup_id = h.doc_session.doc().setups[0].id.clone();
 
     // Switch to 2D Sheet Nesting sub-tab via real click
     let _ = h.click_label("2D Sheet Nesting");
@@ -524,7 +514,7 @@ fn p47_m5_sheet_nesting_utilization_overflow_badge_stock_sync_and_undo() {
         form.quantities.insert("part_b".to_string(), 3);
     }
 
-    let stock_before = h.project.setups[0].stock.clone();
+    let stock_before = h.doc_session.doc().setups[0].stock.clone();
     let res = h.click_label("Nest Sheet");
     assert!(res.part_placements_changed);
 
@@ -540,7 +530,7 @@ fn p47_m5_sheet_nesting_utilization_overflow_badge_stock_sync_and_undo() {
     assert!(!report.unplaced_overflow.is_empty());
     assert!(report.utilization_pct > 0.0);
     assert!(report.stock_synced);
-    assert_ne!(h.project.setups[0].stock, stock_before);
+    assert_ne!(h.doc_session.doc().setups[0].stock, stock_before);
 
     // Render a frame and verify utilization % + overflow pill + overflow warning banner
     let (entries, _) = h.run_frame(Vec::new());
@@ -563,13 +553,10 @@ fn p47_m5_sheet_nesting_utilization_overflow_badge_stock_sync_and_undo() {
     );
 
     // Atomic single-step Undo restores both placements AND pre-sync stock
-    assert_eq!(
-        h.history.undo(&mut h.project).as_deref(),
-        Some("Nest Sheet Parts")
-    );
-    assert!(h.project.setups[0].part_placements.is_empty());
-    assert!(h.project.setups[0].sheet_nest.is_none());
-    assert_eq!(h.project.setups[0].stock, stock_before);
+    assert_eq!(h.doc_session.undo().as_deref(), Some("Nest Sheet Parts"));
+    assert!(h.doc_session.doc().setups[0].part_placements.is_empty());
+    assert!(h.doc_session.doc().setups[0].sheet_nest.is_none());
+    assert_eq!(h.doc_session.doc().setups[0].stock, stock_before);
 }
 
 #[test]

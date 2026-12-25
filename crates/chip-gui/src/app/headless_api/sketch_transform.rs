@@ -20,10 +20,10 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab()
             .and_then(|tab| {
-                tab.project
+                tab.project()
                     .setups
                     .get(tab.selection.active_setup_idx)
-                    .or_else(|| tab.project.setups.first())
+                    .or_else(|| tab.project().setups.first())
                     .map(|s| s.id.clone())
             })
             .unwrap_or_else(|| "setup_1".to_string());
@@ -62,7 +62,7 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab()
             .ok_or_else(|| "no active project tab".to_string())?
-            .project
+            .project()
             .sketches
             .get(sketch_idx)
             .ok_or_else(|| format!("invalid sketch index {sketch_idx}"))?;
@@ -83,22 +83,24 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        if sketch_idx >= tab.project.sketches.len() {
+        if sketch_idx >= tab.project().sketches.len() {
             return Err(format!("invalid sketch index {sketch_idx}"));
         }
-        let fonts = tab.project.load_custom_fonts(dir);
+        let fonts = tab.project().load_custom_fonts(dir);
         let fonts_opt = (!fonts.is_empty()).then_some(&fonts);
 
-        let mut candidate = tab.project.sketches[sketch_idx].clone();
+        let mut candidate = tab.project().sketches[sketch_idx].clone();
         let post_bbox = candidate
             .transform_entities(&transform, fonts_opt)
             .map_err(|e| e.to_string())?;
 
-        tab.history
-            .record_before_edit("Transform Sketch Layer", None, &tab.project);
-        let sk_id = tab.project.sketches[sketch_idx].id.clone();
-        tab.project.sketches[sketch_idx] = candidate;
-        mark_sketch_dependent_ops_dirty(&mut tab.project, &sk_id);
+        {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Transform Sketch Layer", None, project);
+            let sk_id = project.sketches[sketch_idx].id.clone();
+            project.sketches[sketch_idx] = candidate;
+            mark_sketch_dependent_ops_dirty(project, &sk_id);
+        }
         self.invalidate_headless_preview_caches();
 
         let sz = post_bbox.size();
@@ -132,7 +134,7 @@ impl ChipCutterApp {
     /// Focuses the first sketch in the Inspector for headless UI stability checks.
     pub fn focus_first_sketch_inspector_headless(&mut self) {
         if let Some(tab) = self.tab_manager.active_tab_mut()
-            && !tab.project.sketches.is_empty()
+            && !tab.project().sketches.is_empty()
         {
             tab.selection.inspector_focus = crate::app::InspectorFocus::Sketch { sketch_idx: 0 };
         }

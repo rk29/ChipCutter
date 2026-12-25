@@ -248,7 +248,7 @@ impl ChipCutterApp {
                 return;
             };
             let only_setup_idx = match setup_filter.as_deref() {
-                Some(sf) => match resolve_setup_idx(&tab.project, Some(sf)) {
+                Some(sf) => match resolve_setup_idx(tab.project(), Some(sf)) {
                     Ok(si) => Some(si),
                     Err(e) => {
                         let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
@@ -258,7 +258,7 @@ impl ChipCutterApp {
                 None => None,
             };
             let resolved_op_id = if let Some(of) = op_filter.as_deref() {
-                match resolve_op_id_in_project(&tab.project, of, only_setup_idx) {
+                match resolve_op_id_in_project(tab.project(), of, only_setup_idx) {
                     Ok((si, op_id)) => Some((si, op_id)),
                     Err(e) => {
                         let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
@@ -325,7 +325,7 @@ impl ChipCutterApp {
         let mut generated_count = 0usize;
         let mut total_est_sec = 0.0_f64;
 
-        for (si, setup) in tab.project.setups.iter().enumerate() {
+        for (si, setup) in tab.project().setups.iter().enumerate() {
             if let Some(sf) = setup_filter
                 && !setup_matches(setup, si, sf)
             {
@@ -346,7 +346,7 @@ impl ChipCutterApp {
                 }
                 if let Some((_, tp)) =
                     tab.toolpath_cache
-                        .get_for_operation(&tab.project, si, oi, cad_rev)
+                        .get_for_operation(tab.project(), si, oi, cad_rev)
                 {
                     generated_count += 1;
                     total_est_sec += tp.stats.total_est_time_sec;
@@ -385,7 +385,7 @@ impl ChipCutterApp {
             }
             let bundle = json!({
                 "schema_version": 1,
-                "project_name": tab.project.project_name,
+                "project_name": tab.project().project_name,
                 "operations": cl_ops,
             });
             let text = serde_json::to_string_pretty(&bundle)
@@ -402,7 +402,7 @@ impl ChipCutterApp {
         };
 
         CallToolResult::json(&json!({
-            "project_name": tab.project.project_name,
+            "project_name": tab.project().project_name,
             "passed": errors.is_empty(),
             "generated_count": generated_count,
             "error_count": errors.len(),
@@ -443,7 +443,7 @@ impl ChipCutterApp {
                 ))));
                 return;
             };
-            let mut project_clone = tab.project.clone();
+            let mut project_clone = tab.project().clone();
             let mut assets_clone = self.snapshot_mcp_cad_assets();
             let mut cache_clone = tab.toolpath_cache.clone();
             let mut mcp_ctx = self.build_mcp_session_context();
@@ -479,7 +479,7 @@ impl ChipCutterApp {
                 ))));
                 return;
             };
-            let setup_idx = match resolve_setup_idx(&tab.project, json_str(args, "setup")) {
+            let setup_idx = match resolve_setup_idx(tab.project(), json_str(args, "setup")) {
                 Ok(si) => si,
                 Err(e) => {
                     let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
@@ -513,7 +513,7 @@ impl ChipCutterApp {
                 tab.sim_panel.verify_config.gouge_tol_mm = gt.max(1e-4);
             }
 
-            let needs_gen = tab.project.setups[setup_idx]
+            let needs_gen = tab.project().setups[setup_idx]
                 .operations
                 .iter()
                 .any(|o| !o.suppressed && !matches!(o.runtime_status, OperationStatus::Clean));
@@ -585,7 +585,7 @@ impl ChipCutterApp {
         let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
             return Vec::new();
         };
-        let Some(setup) = tab.project.setups.get(setup_idx) else {
+        let Some(setup) = tab.project().setups.get(setup_idx) else {
             return Vec::new();
         };
         setup
@@ -619,7 +619,7 @@ impl ChipCutterApp {
             ));
         };
         let setup = tab
-            .project
+            .project()
             .setups
             .get(setup_idx)
             .ok_or_else(|| McpError::Internal(format!("invalid setup index {setup_idx}")))?;
@@ -672,7 +672,7 @@ impl ChipCutterApp {
         };
 
         let report = json!({
-            "project_name": tab.project.project_name,
+            "project_name": tab.project().project_name,
             "passed": counts.passed(),
             "setups": [{
                 "setup_id": setup.id,

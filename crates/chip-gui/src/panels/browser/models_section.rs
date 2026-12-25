@@ -17,7 +17,7 @@ pub(super) fn show_models_section(
     state: &mut TreeRenderState,
 ) {
     let CamBrowserCtx {
-        project,
+        doc_session,
         cad_doc,
         part_cads,
         active_setup_idx,
@@ -27,6 +27,7 @@ pub(super) fn show_models_section(
         selected_setup_part,
         ..
     } = ctx;
+    let project = doc_session.doc();
     let cad_doc = *cad_doc;
     let part_cads = *part_cads;
     let active_setup_idx: &mut usize = active_setup_idx;

@@ -649,7 +649,7 @@ mod tests {
         Block123Orientation, FixtureBody, FixtureKind, InceptionJawMode, ParallelsPreset,
         VisePreset,
     };
-    use chip_project::{ProjectDocument, UndoHistory};
+    use chip_project::ProjectDocument;
 
     use crate::{
         panels::{
@@ -700,7 +700,7 @@ mod tests {
             for sel_idx in 0..4usize {
                 let ctx = egui::Context::default();
                 apply_theme(&ctx, theme);
-                let mut hist = UndoHistory::default();
+                let mut doc_session = chip_project::ProjectSession::new(proj.clone());
                 let mut cur_tab = SetupTab::Fixtures;
                 let mut pick = ViewportPickMode::InspectEntity;
                 let mut selected = Some(sel_idx);
@@ -737,9 +737,8 @@ mod tests {
                                     let _ = show_setup_inspector(
                                         ui,
                                         SetupInspectorCtx {
-                                            project: &mut proj,
+                                            doc_session: &mut doc_session,
                                             setup_idx: 0,
-                                            history: &mut hist,
                                             project_dir: None,
                                             cad_doc: Some(&empty_doc),
                                             resolved: Some(Ok(&rs)),

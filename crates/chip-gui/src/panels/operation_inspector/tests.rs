@@ -1192,6 +1192,7 @@ fn m86_avoid_keepout_ui_shared_regions_fixtures_pick_target_and_undo() {
     let mut hidden_ops = std::collections::HashSet::new();
     let mut selected_sketch_entity_idx = None;
     let mut selected_fixture_idx = None;
+    let mut browser_session = chip_project::ProjectSession::from_parts(proj, history);
     let mut browser_out = browser_ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -1207,11 +1208,10 @@ fn m86_avoid_keepout_ui_shared_regions_fixtures_pick_target_and_undo() {
                 let _ = show_cam_browser(
                     ui,
                     CamBrowserCtx {
-                        project: &mut proj,
+                        doc_session: &mut browser_session,
                         global_tools: &tools,
                         active_machine: None,
                         resolved_active_setup: None,
-                        history: &mut history,
                         toolpath_cache: &tp_cache,
                         cad_doc: None,
                         part_cads: &empty_parts,
@@ -1241,6 +1241,7 @@ fn m86_avoid_keepout_ui_shared_regions_fixtures_pick_target_and_undo() {
     );
 
     // Verify safe delete via ProjectDocument::remove_avoid_region cleans Op 1's shared link
+    let mut proj = browser_session.into_document();
     let _unused = SharedAvoidRegion::new("tmp", "Tmp");
     assert!(proj.remove_avoid_region(&promoted_id));
     assert!(proj.avoid_regions.is_empty());

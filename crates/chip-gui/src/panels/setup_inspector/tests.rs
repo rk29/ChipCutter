@@ -17,6 +17,22 @@ use crate::panels::{
     setup_inspector::{FixtureSafetySummary, SetupInspectorCtx, show_setup_inspector},
 };
 
+fn with_temp_session<R>(
+    project: &mut ProjectDocument,
+    history: &mut UndoHistory,
+    f: impl FnOnce(&mut chip_project::ProjectSession) -> R,
+) -> R {
+    let mut doc_session = chip_project::ProjectSession::from_parts(
+        std::mem::replace(project, ProjectDocument::new("")),
+        std::mem::take(history),
+    );
+    let out = f(&mut doc_session);
+    let (s_doc, s_hist) = doc_session.legacy_doc_and_history_mut();
+    std::mem::swap(project, s_doc);
+    std::mem::swap(history, s_hist);
+    out
+}
+
 fn collect_texts(shapes: &[egui::epaint::ClippedShape], out: &mut Vec<String>) {
     fn visit(shape: &egui::Shape, out: &mut Vec<String>) {
         match shape {
@@ -131,49 +147,50 @@ fn run_setup_frame(
     let mut imp_fix = false;
     let mut open_fj = false;
     let mut open_sj = false;
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(480.0, 1400.0),
-            )),
-            events,
-            ..Default::default()
-        },
-        |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = show_setup_inspector(
-                    ui,
-                    SetupInspectorCtx {
-                        project,
-                        setup_idx: 0,
-                        history,
-                        project_dir,
-                        cad_doc,
-                        resolved: None,
-                        resolved_fixtures: &[],
-                        fixture_safety: FixtureSafetySummary::default(),
-                        tab,
-                        pick_mode,
-                        selected_fixture_idx: &mut sel_fix,
-                        show_fixtures: &mut show_fix,
-                        show_27pt_dots: &mut show_27,
-                        show_z_planes: &mut show_z,
-                        machines: &[],
-                        open_machine_manager: &mut open_mm,
-                        open_post_inspector: &mut open_post,
-                        machine_changed: &mut m_changed,
-                        switch_machine_id: &mut sw_mid,
-                        import_fixture_requested: &mut imp_fix,
-                        open_flip_jig_wizard: &mut open_fj,
-                        open_fixture_plate_wizard: &mut false,
-                        open_soft_jaw_wizard: &mut open_sj,
-                        multi_part: None,
-                    },
-                );
-            });
-        },
-    );
+    let mut out = with_temp_session(project, history, |doc_session| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480.0, 1400.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = show_setup_inspector(
+                        ui,
+                        SetupInspectorCtx {
+                            doc_session,
+                            setup_idx: 0,
+                            project_dir,
+                            cad_doc,
+                            resolved: None,
+                            resolved_fixtures: &[],
+                            fixture_safety: FixtureSafetySummary::default(),
+                            tab,
+                            pick_mode,
+                            selected_fixture_idx: &mut sel_fix,
+                            show_fixtures: &mut show_fix,
+                            show_27pt_dots: &mut show_27,
+                            show_z_planes: &mut show_z,
+                            machines: &[],
+                            open_machine_manager: &mut open_mm,
+                            open_post_inspector: &mut open_post,
+                            machine_changed: &mut m_changed,
+                            switch_machine_id: &mut sw_mid,
+                            import_fixture_requested: &mut imp_fix,
+                            open_flip_jig_wizard: &mut open_fj,
+                            open_fixture_plate_wizard: &mut false,
+                            open_soft_jaw_wizard: &mut open_sj,
+                            multi_part: None,
+                        },
+                    );
+                });
+            },
+        )
+    });
     out.textures_delta.clear();
     out.shapes
 }
@@ -861,48 +878,49 @@ fn m109_setup_inspector_fixture_plate_editor_and_probed_pin_wcs_callout() {
         let mut open_fj = false;
         let mut open_fp = false;
         let mut open_sj = false;
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(460.0, 1400.0),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let _ = show_setup_inspector(
-                        ui,
-                        SetupInspectorCtx {
-                            project: &mut proj,
-                            setup_idx: 0,
-                            history: &mut hist,
-                            project_dir: None,
-                            cad_doc: Some(&doc),
-                            resolved: Some(Ok(&resolved)),
-                            resolved_fixtures: &[],
-                            fixture_safety: FixtureSafetySummary::default(),
-                            tab: &mut wcs_tab,
-                            pick_mode: &mut pick_mode,
-                            selected_fixture_idx: &mut sel_fix,
-                            show_fixtures: &mut show_fix,
-                            show_27pt_dots: &mut show_27,
-                            show_z_planes: &mut show_z,
-                            machines: &[],
-                            open_machine_manager: &mut open_mm,
-                            open_post_inspector: &mut open_post,
-                            machine_changed: &mut m_ch,
-                            switch_machine_id: &mut sw_mid,
-                            import_fixture_requested: &mut imp_fix,
-                            open_flip_jig_wizard: &mut open_fj,
-                            open_fixture_plate_wizard: &mut open_fp,
-                            open_soft_jaw_wizard: &mut open_sj,
-                            multi_part: None,
-                        },
-                    );
-                });
-            },
-        );
+        let mut out = with_temp_session(&mut proj, &mut hist, |doc_session| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(460.0, 1400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = show_setup_inspector(
+                            ui,
+                            SetupInspectorCtx {
+                                doc_session,
+                                setup_idx: 0,
+                                project_dir: None,
+                                cad_doc: Some(&doc),
+                                resolved: Some(Ok(&resolved)),
+                                resolved_fixtures: &[],
+                                fixture_safety: FixtureSafetySummary::default(),
+                                tab: &mut wcs_tab,
+                                pick_mode: &mut pick_mode,
+                                selected_fixture_idx: &mut sel_fix,
+                                show_fixtures: &mut show_fix,
+                                show_27pt_dots: &mut show_27,
+                                show_z_planes: &mut show_z,
+                                machines: &[],
+                                open_machine_manager: &mut open_mm,
+                                open_post_inspector: &mut open_post,
+                                machine_changed: &mut m_ch,
+                                switch_machine_id: &mut sw_mid,
+                                import_fixture_requested: &mut imp_fix,
+                                open_flip_jig_wizard: &mut open_fj,
+                                open_fixture_plate_wizard: &mut open_fp,
+                                open_soft_jaw_wizard: &mut open_sj,
+                                multi_part: None,
+                            },
+                        );
+                    });
+                },
+            )
+        });
         out.textures_delta.clear();
         let mut wcs_texts = Vec::new();
         collect_texts(&out.shapes, &mut wcs_texts);
@@ -993,55 +1011,56 @@ fn fixtures_tab_scroll_position_persists_after_releasing_scroll() {
 
     let mut run_frame = |events: Vec<egui::Event>, time: f64| -> f32 {
         let mut scroll_id = egui::Id::NULL;
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(460.0, 420.0),
-                )),
-                time: Some(time),
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    scroll_id = ui.make_persistent_id(egui::IdSalt::new((
-                        "setup_inspector_scroll",
-                        0usize,
-                        tab as u8,
-                    )));
-                    let _ = show_setup_inspector(
-                        ui,
-                        SetupInspectorCtx {
-                            project: &mut proj,
-                            setup_idx: 0,
-                            history: &mut hist,
-                            project_dir: None,
-                            cad_doc: Some(&doc),
-                            resolved: Some(Ok(&resolved)),
-                            resolved_fixtures: &[],
-                            fixture_safety: FixtureSafetySummary::default(),
-                            tab: &mut tab,
-                            pick_mode: &mut pick_mode,
-                            selected_fixture_idx: &mut sel_fix,
-                            show_fixtures: &mut show_fix,
-                            show_27pt_dots: &mut show_27,
-                            show_z_planes: &mut show_z,
-                            machines: &[],
-                            open_machine_manager: &mut open_mm,
-                            open_post_inspector: &mut open_post,
-                            machine_changed: &mut m_ch,
-                            switch_machine_id: &mut sw_mid,
-                            import_fixture_requested: &mut imp_fix,
-                            open_flip_jig_wizard: &mut open_fj,
-                            open_fixture_plate_wizard: &mut open_fp,
-                            open_soft_jaw_wizard: &mut open_sj,
-                            multi_part: None,
-                        },
-                    );
-                });
-            },
-        );
+        let mut out = with_temp_session(&mut proj, &mut hist, |doc_session| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(460.0, 420.0),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        scroll_id = ui.make_persistent_id(egui::IdSalt::new((
+                            "setup_inspector_scroll",
+                            0usize,
+                            tab as u8,
+                        )));
+                        let _ = show_setup_inspector(
+                            ui,
+                            SetupInspectorCtx {
+                                doc_session,
+                                setup_idx: 0,
+                                project_dir: None,
+                                cad_doc: Some(&doc),
+                                resolved: Some(Ok(&resolved)),
+                                resolved_fixtures: &[],
+                                fixture_safety: FixtureSafetySummary::default(),
+                                tab: &mut tab,
+                                pick_mode: &mut pick_mode,
+                                selected_fixture_idx: &mut sel_fix,
+                                show_fixtures: &mut show_fix,
+                                show_27pt_dots: &mut show_27,
+                                show_z_planes: &mut show_z,
+                                machines: &[],
+                                open_machine_manager: &mut open_mm,
+                                open_post_inspector: &mut open_post,
+                                machine_changed: &mut m_ch,
+                                switch_machine_id: &mut sw_mid,
+                                import_fixture_requested: &mut imp_fix,
+                                open_flip_jig_wizard: &mut open_fj,
+                                open_fixture_plate_wizard: &mut open_fp,
+                                open_soft_jaw_wizard: &mut open_sj,
+                                multi_part: None,
+                            },
+                        );
+                    });
+                },
+            )
+        });
         out.textures_delta.clear();
         egui::scroll_area::State::load(&ctx, scroll_id)
             .map(|s| s.clamped_offset().y)
@@ -1380,57 +1399,58 @@ fn m131_setup_inspector_10_frame_layout_stability_and_zero_exotic_unicode() {
             let mut settled_size: Option<egui::Vec2> = None;
             for frame in 0..10 {
                 let mut panel_rect = egui::Rect::NOTHING;
-                let mut out = ctx.run_ui(
-                    egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            egui::vec2(420.0, 960.0),
-                        )),
-                        time: Some(frame as f64 * 0.016),
-                        ..Default::default()
-                    },
-                    |ui| {
-                        let resp =
-                            egui::Window::new(format!("setup_stability_{}", target_tab as u8))
-                                .default_width(390.0)
-                                .max_width(400.0)
-                                .max_height(880.0)
-                                .show(ui.ctx(), |ui| {
-                                    let _ = show_setup_inspector(
-                                        ui,
-                                        SetupInspectorCtx {
-                                            project: &mut proj,
-                                            setup_idx: 0,
-                                            history: &mut hist,
-                                            project_dir: None,
-                                            cad_doc: Some(&doc),
-                                            resolved: Some(Ok(&resolved)),
-                                            resolved_fixtures: &[],
-                                            fixture_safety: FixtureSafetySummary::default(),
-                                            tab: &mut tab,
-                                            pick_mode: &mut pick_mode,
-                                            selected_fixture_idx: &mut sel_fix,
-                                            show_fixtures: &mut show_fix,
-                                            show_27pt_dots: &mut show_27,
-                                            show_z_planes: &mut show_z,
-                                            machines: &[],
-                                            open_machine_manager: &mut open_mm,
-                                            open_post_inspector: &mut open_post,
-                                            machine_changed: &mut m_ch,
-                                            switch_machine_id: &mut sw_mid,
-                                            import_fixture_requested: &mut imp_fix,
-                                            open_flip_jig_wizard: &mut open_fj,
-                                            open_fixture_plate_wizard: &mut open_fp,
-                                            open_soft_jaw_wizard: &mut open_sj,
-                                            multi_part: None,
-                                        },
-                                    );
-                                });
-                        if let Some(ir) = resp {
-                            panel_rect = ir.response.rect;
-                        }
-                    },
-                );
+                let mut out = with_temp_session(&mut proj, &mut hist, |doc_session| {
+                    ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(420.0, 960.0),
+                            )),
+                            time: Some(frame as f64 * 0.016),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let resp =
+                                egui::Window::new(format!("setup_stability_{}", target_tab as u8))
+                                    .default_width(390.0)
+                                    .max_width(400.0)
+                                    .max_height(880.0)
+                                    .show(ui.ctx(), |ui| {
+                                        let _ = show_setup_inspector(
+                                            ui,
+                                            SetupInspectorCtx {
+                                                doc_session,
+                                                setup_idx: 0,
+                                                project_dir: None,
+                                                cad_doc: Some(&doc),
+                                                resolved: Some(Ok(&resolved)),
+                                                resolved_fixtures: &[],
+                                                fixture_safety: FixtureSafetySummary::default(),
+                                                tab: &mut tab,
+                                                pick_mode: &mut pick_mode,
+                                                selected_fixture_idx: &mut sel_fix,
+                                                show_fixtures: &mut show_fix,
+                                                show_27pt_dots: &mut show_27,
+                                                show_z_planes: &mut show_z,
+                                                machines: &[],
+                                                open_machine_manager: &mut open_mm,
+                                                open_post_inspector: &mut open_post,
+                                                machine_changed: &mut m_ch,
+                                                switch_machine_id: &mut sw_mid,
+                                                import_fixture_requested: &mut imp_fix,
+                                                open_flip_jig_wizard: &mut open_fj,
+                                                open_fixture_plate_wizard: &mut open_fp,
+                                                open_soft_jaw_wizard: &mut open_sj,
+                                                multi_part: None,
+                                            },
+                                        );
+                                    });
+                            if let Some(ir) = resp {
+                                panel_rect = ir.response.rect;
+                            }
+                        },
+                    )
+                });
                 out.textures_delta.clear();
 
                 if frame == 9 {
@@ -1508,49 +1528,50 @@ fn phase34_wcs_27pt_matrix_zero_overlap_and_unambiguous_labels() {
         let mut open_fj = false;
         let mut open_fp = false;
         let mut open_sj = false;
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(420.0, 1600.0),
-                )),
-                time: Some(frame as f64 * 0.016),
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let _ = show_setup_inspector(
-                        ui,
-                        SetupInspectorCtx {
-                            project: &mut proj,
-                            setup_idx: 0,
-                            history: &mut hist,
-                            project_dir: None,
-                            cad_doc: Some(&doc),
-                            resolved: None,
-                            resolved_fixtures: &[],
-                            fixture_safety: FixtureSafetySummary::default(),
-                            tab: &mut tab,
-                            pick_mode: &mut pick_mode,
-                            selected_fixture_idx: &mut sel_fix,
-                            show_fixtures: &mut show_fix,
-                            show_27pt_dots: &mut show_27,
-                            show_z_planes: &mut show_z,
-                            machines: &[],
-                            open_machine_manager: &mut open_mm,
-                            open_post_inspector: &mut open_post,
-                            machine_changed: &mut m_ch,
-                            switch_machine_id: &mut sw_mid,
-                            import_fixture_requested: &mut imp_fix,
-                            open_flip_jig_wizard: &mut open_fj,
-                            open_fixture_plate_wizard: &mut open_fp,
-                            open_soft_jaw_wizard: &mut open_sj,
-                            multi_part: None,
-                        },
-                    );
-                });
-            },
-        );
+        let mut out = with_temp_session(&mut proj, &mut hist, |doc_session| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(420.0, 1600.0),
+                    )),
+                    time: Some(frame as f64 * 0.016),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = show_setup_inspector(
+                            ui,
+                            SetupInspectorCtx {
+                                doc_session,
+                                setup_idx: 0,
+                                project_dir: None,
+                                cad_doc: Some(&doc),
+                                resolved: None,
+                                resolved_fixtures: &[],
+                                fixture_safety: FixtureSafetySummary::default(),
+                                tab: &mut tab,
+                                pick_mode: &mut pick_mode,
+                                selected_fixture_idx: &mut sel_fix,
+                                show_fixtures: &mut show_fix,
+                                show_27pt_dots: &mut show_27,
+                                show_z_planes: &mut show_z,
+                                machines: &[],
+                                open_machine_manager: &mut open_mm,
+                                open_post_inspector: &mut open_post,
+                                machine_changed: &mut m_ch,
+                                switch_machine_id: &mut sw_mid,
+                                import_fixture_requested: &mut imp_fix,
+                                open_flip_jig_wizard: &mut open_fj,
+                                open_fixture_plate_wizard: &mut open_fp,
+                                open_soft_jaw_wizard: &mut open_sj,
+                                multi_part: None,
+                            },
+                        );
+                    });
+                },
+            )
+        });
         out.textures_delta.clear();
 
         // Check strict vertical separation: max_y of every 3x3 matrix cell/label <= min_y of "3D Origin Dots"
@@ -1609,49 +1630,50 @@ fn phase34_wcs_27pt_matrix_zero_overlap_and_unambiguous_labels() {
     let mut open_fj = false;
     let mut open_fp = false;
     let mut open_sj = false;
-    let _ = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(420.0, 1600.0),
-            )),
-            events: click_at(br_pt),
-            ..Default::default()
-        },
-        |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = show_setup_inspector(
-                    ui,
-                    SetupInspectorCtx {
-                        project: &mut proj,
-                        setup_idx: 0,
-                        history: &mut hist,
-                        project_dir: None,
-                        cad_doc: Some(&doc),
-                        resolved: None,
-                        resolved_fixtures: &[],
-                        fixture_safety: FixtureSafetySummary::default(),
-                        tab: &mut tab,
-                        pick_mode: &mut pick_mode,
-                        selected_fixture_idx: &mut sel_fix,
-                        show_fixtures: &mut show_fix,
-                        show_27pt_dots: &mut show_27,
-                        show_z_planes: &mut show_z,
-                        machines: &[],
-                        open_machine_manager: &mut open_mm,
-                        open_post_inspector: &mut open_post,
-                        machine_changed: &mut m_ch,
-                        switch_machine_id: &mut sw_mid,
-                        import_fixture_requested: &mut imp_fix,
-                        open_flip_jig_wizard: &mut open_fj,
-                        open_fixture_plate_wizard: &mut open_fp,
-                        open_soft_jaw_wizard: &mut open_sj,
-                        multi_part: None,
-                    },
-                );
-            });
-        },
-    );
+    let _ = with_temp_session(&mut proj, &mut hist, |doc_session| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(420.0, 1600.0),
+                )),
+                events: click_at(br_pt),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = show_setup_inspector(
+                        ui,
+                        SetupInspectorCtx {
+                            doc_session,
+                            setup_idx: 0,
+                            project_dir: None,
+                            cad_doc: Some(&doc),
+                            resolved: None,
+                            resolved_fixtures: &[],
+                            fixture_safety: FixtureSafetySummary::default(),
+                            tab: &mut tab,
+                            pick_mode: &mut pick_mode,
+                            selected_fixture_idx: &mut sel_fix,
+                            show_fixtures: &mut show_fix,
+                            show_27pt_dots: &mut show_27,
+                            show_z_planes: &mut show_z,
+                            machines: &[],
+                            open_machine_manager: &mut open_mm,
+                            open_post_inspector: &mut open_post,
+                            machine_changed: &mut m_ch,
+                            switch_machine_id: &mut sw_mid,
+                            import_fixture_requested: &mut imp_fix,
+                            open_flip_jig_wizard: &mut open_fj,
+                            open_fixture_plate_wizard: &mut open_fp,
+                            open_soft_jaw_wizard: &mut open_sj,
+                            multi_part: None,
+                        },
+                    );
+                });
+            },
+        )
+    });
     assert_eq!(
         proj.setups[0].wcs.origin,
         WcsOriginMode::StockBoxPoint {
@@ -1727,49 +1749,50 @@ fn phase34_rotary_sync_center_wcs_actionable_readouts_and_10frame_stability() {
                        hist: &mut UndoHistory,
                        rs: &chip_cam::ResolvedSetup,
                        events: Vec<egui::Event>| {
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(440.0, 1600.0),
-                )),
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let _ = show_setup_inspector(
-                        ui,
-                        SetupInspectorCtx {
-                            project: proj,
-                            setup_idx: 0,
-                            history: hist,
-                            project_dir: None,
-                            cad_doc: Some(&doc),
-                            resolved: Some(Ok(rs)),
-                            resolved_fixtures: &[],
-                            fixture_safety: FixtureSafetySummary::default(),
-                            tab: &mut tab,
-                            pick_mode: &mut pick_mode,
-                            selected_fixture_idx: &mut sel_fix_rot,
-                            show_fixtures: &mut show_fix_rot,
-                            show_27pt_dots: &mut show_27_rot,
-                            show_z_planes: &mut show_z_rot,
-                            machines: &[],
-                            open_machine_manager: &mut open_mm_rot,
-                            open_post_inspector: &mut open_post_rot,
-                            machine_changed: &mut m_ch_rot,
-                            switch_machine_id: &mut sw_mid_rot,
-                            import_fixture_requested: &mut imp_fix_rot,
-                            open_flip_jig_wizard: &mut open_fj_rot,
-                            open_fixture_plate_wizard: &mut open_fp_rot,
-                            open_soft_jaw_wizard: &mut open_sj_rot,
-                            multi_part: None,
-                        },
-                    );
-                });
-            },
-        );
+        let mut out = with_temp_session(proj, hist, |doc_session| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(440.0, 1600.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = show_setup_inspector(
+                            ui,
+                            SetupInspectorCtx {
+                                doc_session,
+                                setup_idx: 0,
+                                project_dir: None,
+                                cad_doc: Some(&doc),
+                                resolved: Some(Ok(rs)),
+                                resolved_fixtures: &[],
+                                fixture_safety: FixtureSafetySummary::default(),
+                                tab: &mut tab,
+                                pick_mode: &mut pick_mode,
+                                selected_fixture_idx: &mut sel_fix_rot,
+                                show_fixtures: &mut show_fix_rot,
+                                show_27pt_dots: &mut show_27_rot,
+                                show_z_planes: &mut show_z_rot,
+                                machines: &[],
+                                open_machine_manager: &mut open_mm_rot,
+                                open_post_inspector: &mut open_post_rot,
+                                machine_changed: &mut m_ch_rot,
+                                switch_machine_id: &mut sw_mid_rot,
+                                import_fixture_requested: &mut imp_fix_rot,
+                                open_flip_jig_wizard: &mut open_fj_rot,
+                                open_fixture_plate_wizard: &mut open_fp_rot,
+                                open_soft_jaw_wizard: &mut open_sj_rot,
+                                multi_part: None,
+                            },
+                        );
+                    });
+                },
+            )
+        });
         out.textures_delta.clear();
         out.shapes
     };
@@ -1864,49 +1887,50 @@ fn phase34_rotary_sync_center_wcs_actionable_readouts_and_10frame_stability() {
                        hist: &mut UndoHistory,
                        rs: &chip_cam::ResolvedSetup,
                        events: Vec<egui::Event>| {
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(440.0, 2200.0),
-                )),
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let _ = show_setup_inspector(
-                        ui,
-                        SetupInspectorCtx {
-                            project: proj,
-                            setup_idx: 0,
-                            history: hist,
-                            project_dir: None,
-                            cad_doc: Some(&doc),
-                            resolved: Some(Ok(rs)),
-                            resolved_fixtures: &[],
-                            fixture_safety: FixtureSafetySummary::default(),
-                            tab: &mut tab,
-                            pick_mode: &mut pick_mode,
-                            selected_fixture_idx: &mut sel_fix,
-                            show_fixtures: &mut show_fix,
-                            show_27pt_dots: &mut show_27,
-                            show_z_planes: &mut show_z,
-                            machines: &[],
-                            open_machine_manager: &mut open_mm,
-                            open_post_inspector: &mut open_post,
-                            machine_changed: &mut m_ch,
-                            switch_machine_id: &mut sw_mid,
-                            import_fixture_requested: &mut imp_fix,
-                            open_flip_jig_wizard: &mut open_fj,
-                            open_fixture_plate_wizard: &mut open_fp,
-                            open_soft_jaw_wizard: &mut open_sj,
-                            multi_part: None,
-                        },
-                    );
-                });
-            },
-        );
+        let mut out = with_temp_session(proj, hist, |doc_session| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(440.0, 2200.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = show_setup_inspector(
+                            ui,
+                            SetupInspectorCtx {
+                                doc_session,
+                                setup_idx: 0,
+                                project_dir: None,
+                                cad_doc: Some(&doc),
+                                resolved: Some(Ok(rs)),
+                                resolved_fixtures: &[],
+                                fixture_safety: FixtureSafetySummary::default(),
+                                tab: &mut tab,
+                                pick_mode: &mut pick_mode,
+                                selected_fixture_idx: &mut sel_fix,
+                                show_fixtures: &mut show_fix,
+                                show_27pt_dots: &mut show_27,
+                                show_z_planes: &mut show_z,
+                                machines: &[],
+                                open_machine_manager: &mut open_mm,
+                                open_post_inspector: &mut open_post,
+                                machine_changed: &mut m_ch,
+                                switch_machine_id: &mut sw_mid,
+                                import_fixture_requested: &mut imp_fix,
+                                open_flip_jig_wizard: &mut open_fj,
+                                open_fixture_plate_wizard: &mut open_fp,
+                                open_soft_jaw_wizard: &mut open_sj,
+                                multi_part: None,
+                            },
+                        );
+                    });
+                },
+            )
+        });
         out.textures_delta.clear();
         out.shapes
     };
@@ -1999,57 +2023,60 @@ fn phase34_rotary_sync_center_wcs_actionable_readouts_and_10frame_stability() {
 
             for frame in 0..10 {
                 let mut panel_rect = egui::Rect::NOTHING;
-                let mut out = s_ctx.run_ui(
-                    egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            egui::vec2(420.0, 960.0),
-                        )),
-                        time: Some(frame as f64 * 0.016),
-                        ..Default::default()
-                    },
-                    |ui| {
-                        let resp =
-                            egui::Window::new(format!("phase34_stability_{}", target_tab as u8))
-                                .default_width(390.0)
-                                .max_width(400.0)
-                                .max_height(880.0)
-                                .show(ui.ctx(), |ui| {
-                                    let _ = show_setup_inspector(
-                                        ui,
-                                        SetupInspectorCtx {
-                                            project: &mut proj,
-                                            setup_idx: 0,
-                                            history: &mut t_hist,
-                                            project_dir: None,
-                                            cad_doc: Some(&doc),
-                                            resolved: Some(Ok(&rs_final)),
-                                            resolved_fixtures: &[],
-                                            fixture_safety: FixtureSafetySummary::default(),
-                                            tab: &mut cur_tab,
-                                            pick_mode: &mut t_pick,
-                                            selected_fixture_idx: &mut t_sel,
-                                            show_fixtures: &mut t_sfix,
-                                            show_27pt_dots: &mut t_27,
-                                            show_z_planes: &mut t_z,
-                                            machines: &[],
-                                            open_machine_manager: &mut t_mm,
-                                            open_post_inspector: &mut t_post,
-                                            machine_changed: &mut t_mch,
-                                            switch_machine_id: &mut t_sw,
-                                            import_fixture_requested: &mut t_imp,
-                                            open_flip_jig_wizard: &mut t_fj,
-                                            open_fixture_plate_wizard: &mut t_fp,
-                                            open_soft_jaw_wizard: &mut t_sj,
-                                            multi_part: None,
-                                        },
-                                    );
-                                });
-                        if let Some(ir) = resp {
-                            panel_rect = ir.response.rect;
-                        }
-                    },
-                );
+                let mut out = with_temp_session(&mut proj, &mut t_hist, |doc_session| {
+                    s_ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(420.0, 960.0),
+                            )),
+                            time: Some(frame as f64 * 0.016),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let resp = egui::Window::new(format!(
+                                "phase34_stability_{}",
+                                target_tab as u8
+                            ))
+                            .default_width(390.0)
+                            .max_width(400.0)
+                            .max_height(880.0)
+                            .show(ui.ctx(), |ui| {
+                                let _ = show_setup_inspector(
+                                    ui,
+                                    SetupInspectorCtx {
+                                        doc_session,
+                                        setup_idx: 0,
+                                        project_dir: None,
+                                        cad_doc: Some(&doc),
+                                        resolved: Some(Ok(&rs_final)),
+                                        resolved_fixtures: &[],
+                                        fixture_safety: FixtureSafetySummary::default(),
+                                        tab: &mut cur_tab,
+                                        pick_mode: &mut t_pick,
+                                        selected_fixture_idx: &mut t_sel,
+                                        show_fixtures: &mut t_sfix,
+                                        show_27pt_dots: &mut t_27,
+                                        show_z_planes: &mut t_z,
+                                        machines: &[],
+                                        open_machine_manager: &mut t_mm,
+                                        open_post_inspector: &mut t_post,
+                                        machine_changed: &mut t_mch,
+                                        switch_machine_id: &mut t_sw,
+                                        import_fixture_requested: &mut t_imp,
+                                        open_flip_jig_wizard: &mut t_fj,
+                                        open_fixture_plate_wizard: &mut t_fp,
+                                        open_soft_jaw_wizard: &mut t_sj,
+                                        multi_part: None,
+                                    },
+                                );
+                            });
+                            if let Some(ir) = resp {
+                                panel_rect = ir.response.rect;
+                            }
+                        },
+                    )
+                });
                 out.textures_delta.clear();
 
                 if frame == 9 {
@@ -2142,58 +2169,59 @@ fn p42_m1_setup_inspector_legacy_pose_migration_clear_undo_and_10_frame_stabilit
         let mut open_sj = false;
         let mut res = Default::default();
         let mut win_rect = egui::Rect::NOTHING;
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(520.0, 1200.0),
-                )),
-                events,
-                time: Some(time),
-                ..Default::default()
-            },
-            |ui| {
-                let resp = egui::Window::new("p42_m1_setup_legacy_win")
-                    .default_width(420.0)
-                    .default_height(1000.0)
-                    .max_width(440.0)
-                    .max_height(1080.0)
-                    .show(ui.ctx(), |ui| {
-                        res = show_setup_inspector(
-                            ui,
-                            SetupInspectorCtx {
-                                project: proj,
-                                setup_idx: 0,
-                                history: hist,
-                                project_dir: None,
-                                cad_doc: Some(&doc),
-                                resolved: None,
-                                resolved_fixtures: &[],
-                                fixture_safety: FixtureSafetySummary::default(),
-                                tab,
-                                pick_mode,
-                                selected_fixture_idx: &mut sel_fix,
-                                show_fixtures: &mut show_fix,
-                                show_27pt_dots: &mut show_27,
-                                show_z_planes: &mut show_z,
-                                machines: &[],
-                                open_machine_manager: &mut open_mm,
-                                open_post_inspector: &mut open_post,
-                                machine_changed: &mut m_changed,
-                                switch_machine_id: &mut sw_mid,
-                                import_fixture_requested: &mut imp_fix,
-                                open_flip_jig_wizard: &mut open_fj,
-                                open_fixture_plate_wizard: &mut open_fp,
-                                open_soft_jaw_wizard: &mut open_sj,
-                                multi_part: None,
-                            },
-                        );
-                    });
-                if let Some(ir) = resp {
-                    win_rect = ir.response.rect;
-                }
-            },
-        );
+        let mut out = with_temp_session(proj, hist, |doc_session| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(520.0, 1200.0),
+                    )),
+                    events,
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| {
+                    let resp = egui::Window::new("p42_m1_setup_legacy_win")
+                        .default_width(420.0)
+                        .default_height(1000.0)
+                        .max_width(440.0)
+                        .max_height(1080.0)
+                        .show(ui.ctx(), |ui| {
+                            res = show_setup_inspector(
+                                ui,
+                                SetupInspectorCtx {
+                                    doc_session,
+                                    setup_idx: 0,
+                                    project_dir: None,
+                                    cad_doc: Some(&doc),
+                                    resolved: None,
+                                    resolved_fixtures: &[],
+                                    fixture_safety: FixtureSafetySummary::default(),
+                                    tab,
+                                    pick_mode,
+                                    selected_fixture_idx: &mut sel_fix,
+                                    show_fixtures: &mut show_fix,
+                                    show_27pt_dots: &mut show_27,
+                                    show_z_planes: &mut show_z,
+                                    machines: &[],
+                                    open_machine_manager: &mut open_mm,
+                                    open_post_inspector: &mut open_post,
+                                    machine_changed: &mut m_changed,
+                                    switch_machine_id: &mut sw_mid,
+                                    import_fixture_requested: &mut imp_fix,
+                                    open_flip_jig_wizard: &mut open_fj,
+                                    open_fixture_plate_wizard: &mut open_fp,
+                                    open_soft_jaw_wizard: &mut open_sj,
+                                    multi_part: None,
+                                },
+                            );
+                        });
+                    if let Some(ir) = resp {
+                        win_rect = ir.response.rect;
+                    }
+                },
+            )
+        });
         out.textures_delta.clear();
         (out.shapes, res, win_rect)
     };
@@ -2404,4 +2432,67 @@ fn wcs_tab_hides_stale_model_pose_card_when_part_placements_active() {
             .any(|t| t.contains("Model Orientation & Placement (This Setup)")),
         "stale Model Orientation & Placement card must not render when part_placements is non-empty"
     );
+}
+
+#[test]
+fn setup_name_edit_commits_via_rename_command_and_rejects_blank() {
+    let mut proj = ProjectDocument::new("rename_guard");
+    let orig_name = proj.setups[0].name.clone();
+    let ctx = egui::Context::default();
+    let mut hist = UndoHistory::default();
+    let mut pick_mode = ViewportPickMode::InspectEntity;
+    let mut tab = SetupTab::Wcs;
+    let key = |k, modifiers| egui::Event::Key {
+        key: k,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    let replace_enter = |txt: &str| {
+        vec![
+            key(egui::Key::A, egui::Modifiers::COMMAND),
+            egui::Event::Text(txt.to_string()),
+            key(egui::Key::Enter, egui::Modifiers::NONE),
+        ]
+    };
+
+    let mut step = |proj: &mut ProjectDocument, hist: &mut UndoHistory, events| {
+        run_setup_frame(
+            &ctx,
+            proj,
+            hist,
+            &mut tab,
+            &mut pick_mode,
+            None,
+            None,
+            events,
+        )
+    };
+    let shapes = step(&mut proj, &mut hist, vec![]);
+    let name_pt = shapes
+        .iter()
+        .find_map(|cs| find_text_center(&cs.shape, &orig_name))
+        .expect("setup name TextEdit must render");
+
+    let _ = step(&mut proj, &mut hist, click_at(name_pt));
+    let _ = step(&mut proj, &mut hist, replace_enter("   "));
+    let blank_shapes = step(&mut proj, &mut hist, vec![]);
+    assert_eq!(proj.setups[0].name, orig_name);
+    assert_eq!(hist.undo_len(), 0);
+    let mut err_texts = Vec::new();
+    collect_texts(&blank_shapes, &mut err_texts);
+    assert!(
+        err_texts
+            .iter()
+            .any(|t| t.contains("Setup name must not be empty")),
+        "expected inline error banner on blank setup name; got {err_texts:?}"
+    );
+
+    let _ = step(&mut proj, &mut hist, click_at(name_pt));
+    let _ = step(&mut proj, &mut hist, replace_enter("  Op 10 — Top  "));
+    assert_eq!(proj.setups[0].name, "Op 10 — Top");
+    assert_eq!(hist.undo_len(), 1);
+    assert_eq!(hist.undo(&mut proj).as_deref(), Some("Rename Setup"));
+    assert_eq!(proj.setups[0].name, orig_name);
 }

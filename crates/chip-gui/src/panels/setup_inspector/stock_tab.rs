@@ -1170,6 +1170,10 @@ mod tests {
         let mut open_fj = false;
         let mut open_sj = false;
         let mut open_post: Option<String> = None;
+        let mut doc_session = chip_project::ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(history),
+        );
         let mut out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -1184,9 +1188,8 @@ mod tests {
                     let _ = show_setup_inspector(
                         ui,
                         SetupInspectorCtx {
-                            project,
+                            doc_session: &mut doc_session,
                             setup_idx: 0,
-                            history,
                             project_dir: None,
                             cad_doc,
                             resolved: resolved.map(Ok),
@@ -1213,6 +1216,9 @@ mod tests {
                 });
             },
         );
+        let (s_doc, s_hist) = doc_session.legacy_doc_and_history_mut();
+        std::mem::swap(project, s_doc);
+        std::mem::swap(history, s_hist);
         out.textures_delta.clear();
         out.shapes
     }

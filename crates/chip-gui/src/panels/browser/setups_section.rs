@@ -36,7 +36,7 @@ pub(super) fn show_setups_section(
     cached_setup_machinability: &[Option<std::sync::Arc<chip_cam::SetupMachinabilityReport>>],
 ) {
     let CamBrowserCtx {
-        project,
+        doc_session,
         global_tools,
         active_machine,
         resolved_active_setup,
@@ -54,6 +54,7 @@ pub(super) fn show_setups_section(
         selected_setup_part,
         ..
     } = ctx;
+    let project = doc_session.doc();
     let global_tools = *global_tools;
     let active_machine = *active_machine;
     let resolved_active_setup = *resolved_active_setup;

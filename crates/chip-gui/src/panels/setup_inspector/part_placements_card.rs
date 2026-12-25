@@ -843,7 +843,7 @@ mod tests {
         },
     };
     use chip_math::Aabb3;
-    use chip_project::{ModelEntry, ModelRole, ProjectDocument, UndoHistory};
+    use chip_project::{ModelEntry, ModelRole, ProjectDocument};
 
     fn make_box_doc(w: f64, d: f64, h: f64) -> CadDocument {
         use chip_cad::{MeshDiagnostics, MeshFormat, MeshTriangle, MeshUnitKind, TriangleMeshBody};
@@ -950,7 +950,7 @@ mod tests {
         part_cads.insert("part_a".to_string(), Arc::clone(&doc_a));
         part_cads.insert("part_b".to_string(), Arc::clone(&doc_b));
 
-        let mut history = UndoHistory::default();
+        let mut doc_session = chip_project::ProjectSession::new(project);
         let mut tab = SetupTab::Wcs;
         let mut pick_mode = ViewportPickMode::InspectEntity;
         let mut selected_part = Some(PartKey::whole_model("part_a"));
@@ -990,9 +990,8 @@ mod tests {
                         let _ = show_setup_inspector(
                             ui,
                             SetupInspectorCtx {
-                                project: &mut project,
+                                doc_session: &mut doc_session,
                                 setup_idx: 0,
-                                history: &mut history,
                                 project_dir: None,
                                 cad_doc: Some(&doc_a),
                                 resolved: None,
@@ -1104,9 +1103,8 @@ mod tests {
                         let _ = show_setup_inspector(
                             ui,
                             SetupInspectorCtx {
-                                project: &mut project,
+                                doc_session: &mut doc_session,
                                 setup_idx: 0,
-                                history: &mut history,
                                 project_dir: None,
                                 cad_doc: Some(&doc_a),
                                 resolved: None,
@@ -1141,9 +1139,9 @@ mod tests {
             out.textures_delta.clear();
         }
 
-        assert_eq!(project.setups[0].part_placements.len(), 2);
-        let pa = &project.setups[0].part_placements[0];
-        let pb = &project.setups[0].part_placements[1];
+        assert_eq!(doc_session.doc().setups[0].part_placements.len(), 2);
+        let pa = &doc_session.doc().setups[0].part_placements[0];
+        let pb = &doc_session.doc().setups[0].part_placements[1];
         assert!(
             (pb.transform.translate_mm[0] - 50.0).abs() < 1e-6,
             "Part B should be arranged at X = 40 + 10 = 50 mm, got {:?}",
@@ -1155,7 +1153,7 @@ mod tests {
             pa.transform.translate_mm
         );
         assert!(
-            history.can_undo(),
+            doc_session.can_undo(),
             "Quick Arrange should record an atomic Undo snapshot"
         );
     }
@@ -1175,7 +1173,7 @@ mod tests {
         let doc = Arc::new(make_box_doc(40.0, 30.0, 15.0));
         part_cads.insert("part_single".to_string(), Arc::clone(&doc));
 
-        let mut history = UndoHistory::default();
+        let mut doc_session = chip_project::ProjectSession::new(project);
         let mut tab = SetupTab::Wcs;
         let mut pick_mode = ViewportPickMode::InspectEntity;
         let mut selected_part: Option<PartKey> = None;
@@ -1212,9 +1210,8 @@ mod tests {
                         let _ = show_setup_inspector(
                             ui,
                             SetupInspectorCtx {
-                                project: &mut project,
+                                doc_session: &mut doc_session,
                                 setup_idx: 0,
-                                history: &mut history,
                                 project_dir: None,
                                 cad_doc: Some(&doc),
                                 resolved: None,
@@ -1318,9 +1315,8 @@ mod tests {
                         let _ = show_setup_inspector(
                             ui,
                             SetupInspectorCtx {
-                                project: &mut project,
+                                doc_session: &mut doc_session,
                                 setup_idx: 0,
-                                history: &mut history,
                                 project_dir: None,
                                 cad_doc: Some(&doc),
                                 resolved: None,
@@ -1400,7 +1396,7 @@ mod tests {
         part_cads.insert("part_b".to_string(), Arc::clone(&doc_b));
         part_cads.insert("part_c".to_string(), Arc::clone(&doc_c));
 
-        let mut history = UndoHistory::default();
+        let mut doc_session = chip_project::ProjectSession::new(project);
         let mut tab = SetupTab::Wcs;
         let mut pick_mode = ViewportPickMode::InspectEntity;
         let mut selected_part = Some(PartKey::whole_model("part_a"));
@@ -1408,8 +1404,7 @@ mod tests {
         let ctx = egui::Context::default();
 
         let mut click_label = |label: &str,
-                               project: &mut ProjectDocument,
-                               history: &mut UndoHistory,
+                               doc_session: &mut chip_project::ProjectSession,
                                selected_part: &mut Option<PartKey>,
                                gizmo: &mut PartTransformGizmoState| {
             let mut target_pos = None;
@@ -1440,9 +1435,8 @@ mod tests {
                             let _ = show_setup_inspector(
                                 ui,
                                 SetupInspectorCtx {
-                                    project,
+                                    doc_session,
                                     setup_idx: 0,
-                                    history,
                                     project_dir: None,
                                     cad_doc: Some(&doc_a),
                                     resolved: None,
@@ -1496,38 +1490,25 @@ mod tests {
         };
 
         // Switch to 2D Grid (default max_row_width = 150 mm -> 40 + 10 + 40 = 90 fits 2 per row; 3rd wraps to +Y)
-        click_label(
-            "2D Grid",
-            &mut project,
-            &mut history,
-            &mut selected_part,
-            &mut gizmo,
-        );
+        click_label("2D Grid", &mut doc_session, &mut selected_part, &mut gizmo);
         click_label(
             "Arrange Parts in XY",
-            &mut project,
-            &mut history,
+            &mut doc_session,
             &mut selected_part,
             &mut gizmo,
         );
-        assert_eq!(project.setups[0].part_placements.len(), 3);
-        let pc = &project.setups[0].part_placements[2];
+        assert_eq!(doc_session.doc().setups[0].part_placements.len(), 3);
+        let pc = &doc_session.doc().setups[0].part_placements[2];
         assert!(
             pc.transform.translate_mm[1] > 35.0,
             "3rd part should wrap to +Y row in 2D Grid, got {:?}",
             pc.transform.translate_mm
         );
-        assert!(history.can_undo());
+        assert!(doc_session.can_undo());
 
         // Align Tops to part_a (height = 15.0)
-        click_label(
-            "Tops",
-            &mut project,
-            &mut history,
-            &mut selected_part,
-            &mut gizmo,
-        );
-        let pb_after = &project.setups[0].part_placements[1];
+        click_label("Tops", &mut doc_session, &mut selected_part, &mut gizmo);
+        let pb_after = &doc_session.doc().setups[0].part_placements[1];
         assert!(
             (pb_after.transform.translate_mm[2] - (-10.0)).abs() < 1e-6,
             "part_b (h=25) aligned to part_a (top=15) should shift Z by -10, got {:?}",
@@ -1535,23 +1516,16 @@ mod tests {
         );
 
         // Switch to +Y Col and arrange
-        click_label(
-            "+Y Col",
-            &mut project,
-            &mut history,
-            &mut selected_part,
-            &mut gizmo,
-        );
+        click_label("+Y Col", &mut doc_session, &mut selected_part, &mut gizmo);
         click_label(
             "Arrange Parts in XY",
-            &mut project,
-            &mut history,
+            &mut doc_session,
             &mut selected_part,
             &mut gizmo,
         );
-        let pa_y = &project.setups[0].part_placements[0];
-        let pb_y = &project.setups[0].part_placements[1];
-        let pc_y = &project.setups[0].part_placements[2];
+        let pa_y = &doc_session.doc().setups[0].part_placements[0];
+        let pb_y = &doc_session.doc().setups[0].part_placements[1];
+        let pc_y = &doc_session.doc().setups[0].part_placements[2];
         assert!(
             pb_y.transform.translate_mm[1] > pa_y.transform.translate_mm[1] + 25.0
                 && pc_y.transform.translate_mm[1] > pb_y.transform.translate_mm[1] + 25.0,

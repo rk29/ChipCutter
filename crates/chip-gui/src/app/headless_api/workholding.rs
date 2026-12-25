@@ -32,18 +32,19 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.history
-            .record_before_edit("Add Workholding Fixture", None, &tab.project);
-        let setup = tab
-            .project
-            .setups
-            .get_mut(setup_idx)
-            .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
-        setup.fixtures.push(fixture);
-        for op in &mut setup.operations {
-            op.mark_dirty();
-        }
-        let selected_idx = setup.fixtures.len().checked_sub(1);
+        let selected_idx = {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Add Workholding Fixture", None, project);
+            let setup = project
+                .setups
+                .get_mut(setup_idx)
+                .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
+            setup.fixtures.push(fixture);
+            for op in &mut setup.operations {
+                op.mark_dirty();
+            }
+            setup.fixtures.len().checked_sub(1)
+        };
         tab.selection.selected_fixture_idx = selected_idx;
         tab.highlight.show_fixtures = true;
         tab.workers.cached_frame_geo = None;
@@ -64,15 +65,18 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.history
-            .record_before_edit("Add 4th-Axis Rotary Fixture", None, &tab.project);
-        let f_idx = add_rotary_module_fixture_in_setup(&mut tab.project, setup_idx, preset)
-            .ok_or_else(|| format!("setup index {setup_idx} out of range"))?;
-        if let Some(fix) = tab.project.setups[setup_idx].fixtures.get_mut(f_idx)
-            && let FixtureKind::RotaryModule(rot) = &mut fix.kind
-        {
-            rot.include_tailstock = include_tailstock;
-        }
+        let f_idx = {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Add 4th-Axis Rotary Fixture", None, project);
+            let f_idx = add_rotary_module_fixture_in_setup(project, setup_idx, preset)
+                .ok_or_else(|| format!("setup index {setup_idx} out of range"))?;
+            if let Some(fix) = project.setups[setup_idx].fixtures.get_mut(f_idx)
+                && let FixtureKind::RotaryModule(rot) = &mut fix.kind
+            {
+                rot.include_tailstock = include_tailstock;
+            }
+            f_idx
+        };
         tab.selection.selected_fixture_idx = Some(f_idx);
         tab.highlight.show_fixtures = true;
         tab.workers.cached_frame_geo = None;
@@ -92,10 +96,12 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.history
-            .record_before_edit("Add Vise Fixture", None, &tab.project);
-        let f_idx = add_vise_preset_in_setup(&mut tab.project, setup_idx, preset, jaw_mode)
-            .ok_or_else(|| format!("setup index {setup_idx} out of range"))?;
+        let f_idx = {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Add Vise Fixture", None, project);
+            add_vise_preset_in_setup(project, setup_idx, preset, jaw_mode)
+                .ok_or_else(|| format!("setup index {setup_idx} out of range"))?
+        };
         tab.selection.selected_fixture_idx = Some(f_idx);
         tab.highlight.show_fixtures = true;
         tab.workers.cached_frame_geo = None;
@@ -114,10 +120,12 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.history
-            .record_before_edit("Add V-Block Fixture", None, &tab.project);
-        let f_idx = add_vblock_fixture_in_setup(&mut tab.project, setup_idx, spec)
-            .ok_or_else(|| format!("setup index {setup_idx} out of range"))?;
+        let f_idx = {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Add V-Block Fixture", None, project);
+            add_vblock_fixture_in_setup(project, setup_idx, spec)
+                .ok_or_else(|| format!("setup index {setup_idx} out of range"))?
+        };
         tab.selection.selected_fixture_idx = Some(f_idx);
         tab.highlight.show_fixtures = true;
         tab.workers.cached_frame_geo = None;
@@ -136,10 +144,12 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.history
-            .record_before_edit("Add Parallels Fixture", None, &tab.project);
-        let f_idx = add_parallels_fixture_in_setup(&mut tab.project, setup_idx, spec)
-            .ok_or_else(|| format!("setup index {setup_idx} out of range"))?;
+        let f_idx = {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Add Parallels Fixture", None, project);
+            add_parallels_fixture_in_setup(project, setup_idx, spec)
+                .ok_or_else(|| format!("setup index {setup_idx} out of range"))?
+        };
         tab.selection.selected_fixture_idx = Some(f_idx);
         tab.highlight.show_fixtures = true;
         tab.workers.cached_frame_geo = None;
@@ -158,10 +168,12 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.history
-            .record_before_edit("Add 1-2-3 Setup Block", None, &tab.project);
-        let f_idx = add_block123_fixture_in_setup(&mut tab.project, setup_idx, spec)
-            .ok_or_else(|| format!("setup index {setup_idx} out of range"))?;
+        let f_idx = {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Add 1-2-3 Setup Block", None, project);
+            add_block123_fixture_in_setup(project, setup_idx, spec)
+                .ok_or_else(|| format!("setup index {setup_idx} out of range"))?
+        };
         tab.selection.selected_fixture_idx = Some(f_idx);
         tab.highlight.show_fixtures = true;
         tab.workers.cached_frame_geo = None;
@@ -179,16 +191,17 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.history
-            .record_before_edit("Add Fixture Model Entry", None, &tab.project);
         let model_id = model.id.clone();
         let unit_override = model.unit_override;
         let xf = model.transform;
-
-        if let Some(existing) = tab.project.models.iter_mut().find(|m| m.id == model_id) {
-            *existing = model;
-        } else {
-            tab.project.models.push(model);
+        {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Add Fixture Model Entry", None, project);
+            if let Some(existing) = project.models.iter_mut().find(|m| m.id == model_id) {
+                *existing = model;
+            } else {
+                project.models.push(model);
+            }
         }
 
         if resolved_path.is_file()
@@ -206,17 +219,14 @@ impl ChipCutterApp {
     #[cfg(test)]
     pub fn add_shared_keepout_headless(&mut self, region: SharedAvoidRegion) {
         let tab = self.ensure_active_tab_mut();
-        tab.history
-            .record_before_edit("Add Shared Keep-Out Region", None, &tab.project);
-        if let Some(existing) = tab
-            .project
-            .avoid_regions
-            .iter_mut()
-            .find(|r| r.id == region.id)
         {
-            *existing = region;
-        } else {
-            tab.project.avoid_regions.push(region);
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Add Shared Keep-Out Region", None, project);
+            if let Some(existing) = project.avoid_regions.iter_mut().find(|r| r.id == region.id) {
+                *existing = region;
+            } else {
+                project.avoid_regions.push(region);
+            }
         }
         self.invalidate_headless_scene_caches();
     }
@@ -234,7 +244,12 @@ impl ChipCutterApp {
                 .tab_manager
                 .active_tab()
                 .ok_or_else(|| "no active project tab".to_string())?;
-            if !tab.project.avoid_regions.iter().any(|r| r.id == region_id) {
+            if !tab
+                .project()
+                .avoid_regions
+                .iter()
+                .any(|r| r.id == region_id)
+            {
                 return Err(format!("unknown shared keep-out region '{region_id}'"));
             }
         }
@@ -246,18 +261,19 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.history
-            .record_before_edit("Link Shared Keep-Out Region", None, &tab.project);
-        let setup = tab
-            .project
-            .setups
-            .get_mut(setup_idx)
-            .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
-        setup.operations[op_idx]
-            .avoid
-            .shared_region_ids
-            .push(region_id.to_string());
-        mark_ops_dirty_with_rest(setup, &[op_idx]);
+        {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Link Shared Keep-Out Region", None, project);
+            let setup = project
+                .setups
+                .get_mut(setup_idx)
+                .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
+            setup.operations[op_idx]
+                .avoid
+                .shared_region_ids
+                .push(region_id.to_string());
+            mark_ops_dirty_with_rest(setup, &[op_idx]);
+        }
         self.invalidate_headless_scene_caches();
         Ok(())
     }

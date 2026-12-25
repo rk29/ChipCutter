@@ -3,7 +3,7 @@
 use super::*;
 use chip_cam::{FixtureBody, Operation, OperationKind, RestMachiningMode, Setup, WorkOffsetSlot};
 use chip_math::{EvalContext, ParamLength};
-use chip_project::ModelEntry;
+use chip_project::{CommandOutcome, ModelEntry, ProjectCommand, ProjectSession};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use egui::{Pos2, Rect};
 
@@ -110,10 +110,9 @@ fn build_rich_test_project() -> ProjectDocument {
 struct BrowserTestHarness {
     ctx: egui::Context,
     inspector_ctx: egui::Context,
-    project: ProjectDocument,
+    doc_session: ProjectSession,
     global_tools: ToolLibrary,
     machines: Vec<chip_machines::MachineDefinition>,
-    history: UndoHistory,
     cache: ToolpathCache,
     active_setup_idx: usize,
     focus: InspectorFocus,
@@ -133,10 +132,9 @@ impl BrowserTestHarness {
         Self {
             ctx: egui::Context::default(),
             inspector_ctx: egui::Context::default(),
-            project,
+            doc_session: ProjectSession::new(project),
             global_tools: chip_tools::default_starter_tool_library(),
             machines: chip_machines::builtin_machine_definitions(),
-            history: UndoHistory::default(),
             cache: ToolpathCache::new(4),
             active_setup_idx: 0,
             focus: InspectorFocus::Setup { setup_idx: 0 },
@@ -172,11 +170,10 @@ impl BrowserTestHarness {
                     action = show_cam_browser(
                         ui,
                         CamBrowserCtx {
-                            project: &mut self.project,
+                            doc_session: &mut self.doc_session,
                             global_tools: &self.global_tools,
                             active_machine: None,
                             resolved_active_setup: None,
-                            history: &mut self.history,
                             toolpath_cache: &self.cache,
                             cad_doc: None,
                             part_cads: &empty_parts,
@@ -202,7 +199,7 @@ impl BrowserTestHarness {
 
     fn render_active_inspector(&mut self) -> Vec<String> {
         self.time += 0.1;
-        let eval_ctx = EvalContext::new(self.project.display_units);
+        let eval_ctx = EvalContext::new(self.doc_session.doc().display_units);
         let mut out = self.inspector_ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(420.0, 900.0))),
@@ -215,7 +212,7 @@ impl BrowserTestHarness {
                         let _ = show_project_inspector(
                             ui,
                             ProjectPropertiesCtx {
-                                project: &self.project,
+                                project: self.doc_session.doc(),
                                 project_file_path: None,
                                 machines: &self.machines,
                             },
@@ -223,12 +220,13 @@ impl BrowserTestHarness {
                     }
                     InspectorFocus::Model { model_idx } => {
                         let mut lock = true;
+                        let (project, history) = self.doc_session.legacy_doc_and_history_mut();
                         let _ = show_model_inspector(
                             ui,
                             ModelInspectorCtx {
-                                project: &mut self.project,
+                                project,
                                 model_idx,
-                                history: &mut self.history,
+                                history,
                                 cad_doc: None,
                                 lock_uniform_scale: &mut lock,
                                 pick_mode: &mut self.pick_mode,
@@ -239,16 +237,17 @@ impl BrowserTestHarness {
                     InspectorFocus::Sketch { sketch_idx } => {
                         let mut snap = None;
                         let mut start_xy = None;
+                        let (project, history) = self.doc_session.legacy_doc_and_history_mut();
                         let _ = show_sketch_inspector(
                             ui,
                             SketchInspectorCtx {
-                                project: &mut self.project,
+                                project,
                                 sketch_idx,
                                 active_setup_idx: self.active_setup_idx,
                                 selected_entity_idx: &mut self.sel_ent,
                                 snap_grid_mm: &mut snap,
                                 author_start_xy: &mut start_xy,
-                                history: &mut self.history,
+                                history,
                                 pick_mode: &mut self.pick_mode,
                                 eval_ctx: &eval_ctx,
                                 has_cad_model: false,
@@ -257,13 +256,14 @@ impl BrowserTestHarness {
                         );
                     }
                     InspectorFocus::KeepOutRegion { region_idx } => {
+                        let (project, history) = self.doc_session.legacy_doc_and_history_mut();
                         let _ = show_keepout_inspector(
                             ui,
                             KeepOutInspectorCtx {
-                                project: &mut self.project,
+                                project,
                                 region_idx,
                                 active_setup_idx: self.active_setup_idx,
-                                history: &mut self.history,
+                                history,
                                 eval_ctx: &eval_ctx,
                                 pick_mode: &mut self.pick_mode,
                                 editing_shared_avoid_id: &mut self.editing_avoid,
@@ -275,7 +275,7 @@ impl BrowserTestHarness {
                         let _ = show_project_tool_inspector(
                             ui,
                             ProjectToolInspectorCtx {
-                                project: &self.project,
+                                project: self.doc_session.doc(),
                                 global_tools: &self.global_tools,
                                 tool_idx,
                             },
@@ -295,9 +295,8 @@ impl BrowserTestHarness {
                         let _ = show_setup_inspector(
                             ui,
                             SetupInspectorCtx {
-                                project: &mut self.project,
+                                doc_session: &mut self.doc_session,
                                 setup_idx,
-                                history: &mut self.history,
                                 project_dir: None,
                                 cad_doc: None,
                                 resolved: None,
@@ -328,15 +327,16 @@ impl BrowserTestHarness {
                         let mut show_reach = false;
                         let mut auto_rot = true;
                         let mut open_tm = false;
+                        let (project, history) = self.doc_session.legacy_doc_and_history_mut();
                         let _ = show_operation_inspector(
                             ui,
                             OperationInspectorCtx {
-                                project: &mut self.project,
+                                project,
                                 setup_idx,
                                 op_idx,
                                 global_tools: &self.global_tools,
                                 active_machine: None,
-                                history: &mut self.history,
+                                history,
                                 cad_doc: None,
                                 resolved_setup: None,
                                 surface_mesh: None,
@@ -372,6 +372,7 @@ impl BrowserTestHarness {
 
 #[test]
 fn duplicate_delete_and_noop_move_propagate_rest_machining_dirty_state() {
+    let mut project = ProjectDocument::new("rest_dirty_test");
     let mut setup = Setup::new("s1", "Setup 1", WorkOffsetSlot::G54);
     let mut op1 = Operation::new("op_1", "Rough 1", OperationKind::Pocket2D);
     op1.runtime_status = OperationStatus::Clean;
@@ -384,24 +385,105 @@ fn duplicate_delete_and_noop_move_propagate_rest_machining_dirty_state() {
     op3.runtime_status = OperationStatus::Clean;
 
     setup.operations = vec![op1, op2, op3];
+    project.setups = vec![setup];
+    let mut session = ProjectSession::new(project);
 
-    // Boundary no-op slots leave order and clean status untouched
-    assert_eq!(move_operation_to_slot(&mut setup, 1, 1), None);
-    assert_eq!(move_operation_to_slot(&mut setup, 1, 2), None);
-    assert_eq!(setup.operations[2].runtime_status, OperationStatus::Clean);
+    // Boundary no-op slots leave order, clean status, and Undo history untouched
+    assert_eq!(
+        session
+            .execute(ProjectCommand::ReorderOperation {
+                setup_idx: 0,
+                from_idx: 1,
+                to_slot: 1,
+            })
+            .unwrap(),
+        CommandOutcome::OperationReordered {
+            setup_idx: 0,
+            from_idx: 1,
+            to_idx: 1,
+            changed: false,
+            invalidated_op_ids: Vec::new(),
+        }
+    );
+    assert_eq!(
+        session
+            .execute(ProjectCommand::ReorderOperation {
+                setup_idx: 0,
+                from_idx: 1,
+                to_slot: 2,
+            })
+            .unwrap(),
+        CommandOutcome::OperationReordered {
+            setup_idx: 0,
+            from_idx: 1,
+            to_idx: 1,
+            changed: false,
+            invalidated_op_ids: Vec::new(),
+        }
+    );
+    assert_eq!(session.undo_len(), 0);
+    assert_eq!(
+        session.doc().setups[0].operations[2].runtime_status,
+        OperationStatus::Clean
+    );
 
     // Duplicating an upstream operation marks downstream rest-machining operation Dirty
-    let dup_idx = duplicate_operation_in_setup(&mut setup, 0);
-    assert_eq!(dup_idx, Some(1));
-    assert_eq!(setup.operations.len(), 4);
-    assert_eq!(setup.operations[3].id, "op_3");
-    assert_eq!(setup.operations[3].runtime_status, OperationStatus::Dirty);
+    let dup_outcome = session
+        .execute(ProjectCommand::DuplicateOperation {
+            setup_idx: 0,
+            op_idx: 0,
+            name: None,
+        })
+        .unwrap();
+    assert!(matches!(
+        dup_outcome,
+        CommandOutcome::OperationDuplicated { op_idx: 1, .. }
+    ));
+    assert_eq!(session.doc().setups[0].operations.len(), 4);
+    assert_eq!(session.doc().setups[0].operations[3].id, "op_3");
+    assert_eq!(
+        session.doc().setups[0].operations[3].runtime_status,
+        OperationStatus::Dirty
+    );
 
     // Deleting an upstream operation marks downstream rest-machining operation Dirty
-    setup.operations[3].runtime_status = OperationStatus::Clean;
-    assert!(delete_operation_in_setup(&mut setup, 1));
-    assert_eq!(setup.operations[2].id, "op_3");
-    assert_eq!(setup.operations[2].runtime_status, OperationStatus::Dirty);
+    session.legacy_doc_mut().setups[0].operations[3].runtime_status = OperationStatus::Clean;
+    assert!(
+        session
+            .execute(ProjectCommand::RemoveOperation {
+                setup_idx: 0,
+                op_idx: 1,
+            })
+            .is_ok()
+    );
+    assert_eq!(session.doc().setups[0].operations[2].id, "op_3");
+    assert_eq!(
+        session.doc().setups[0].operations[2].runtime_status,
+        OperationStatus::Dirty
+    );
+
+    // Suppressing an upstream operation also marks downstream rest-machining operation Dirty
+    session.legacy_doc_mut().setups[0].operations[2].runtime_status = OperationStatus::Clean;
+    let sup_outcome = session
+        .execute(ProjectCommand::SetOperationSuppressed {
+            setup_idx: 0,
+            op_idx: 0,
+            suppressed: true,
+        })
+        .unwrap();
+    assert!(matches!(
+        sup_outcome,
+        CommandOutcome::OperationSuppressedChanged {
+            suppressed: true,
+            changed: true,
+            ..
+        }
+    ));
+    assert!(session.doc().setups[0].operations[0].suppressed);
+    assert_eq!(
+        session.doc().setups[0].operations[2].runtime_status,
+        OperationStatus::Dirty
+    );
 }
 
 #[test]
@@ -486,7 +568,7 @@ fn creating_default_thread_mill_op_auto_selects_compatible_thread_mill_cutter() 
     use chip_math::DisplayUnit;
     use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
 
-    let mut project = ProjectDocument::new("thread_mill_test");
+    let project = ProjectDocument::new("thread_mill_test");
     let mut global_lib = chip_tools::default_starter_tool_library();
     let expected_tm_id = if let Some(existing) = global_lib
         .tools
@@ -525,14 +607,29 @@ fn creating_default_thread_mill_op_auto_selects_compatible_thread_mill_cutter() 
         tid
     };
 
-    let o_idx =
-        create_default_operation_in_setup(&mut project, &global_lib, 0, OperationKind::ThreadMill);
-    assert_eq!(o_idx, Some(0));
+    let mut session = ProjectSession::new(project);
+    let outcome = session
+        .execute(ProjectCommand::AddOperation {
+            setup_idx: 0,
+            kind: OperationKind::ThreadMill,
+            adaptive_2d: false,
+            name: None,
+            tool_library: Some(global_lib),
+        })
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        CommandOutcome::OperationAdded {
+            setup_idx: 0,
+            op_idx: 0,
+            ..
+        }
+    ));
 
-    let op = &project.setups[0].operations[0];
+    let op = &session.doc().setups[0].operations[0];
     assert_eq!(op.kind, OperationKind::ThreadMill);
     assert_eq!(op.tool_id.as_ref(), Some(&expected_tm_id));
-    let embedded = project.tool(&expected_tm_id);
+    let embedded = session.doc().tool(&expected_tm_id);
     assert!(
         embedded.is_some_and(|t| matches!(t.geometry, CutterGeometry::ThreadMill { .. })),
         "expected compatible ThreadMill cutter to be embedded in project"
@@ -827,4 +924,74 @@ fn headless_egui_keyboard_navigation_expands_and_selects_in_tree() {
         !texts.iter().any(|t| t == "Outer Pocket"),
         "Left arrow on open Sketch must collapse its children"
     );
+}
+
+#[test]
+fn inline_setup_rename_rejects_blank_name_without_undo_and_trims_valid_rename() {
+    let mut session = ProjectSession::new(build_rich_test_project());
+    let orig_name = session.doc().setups[0].name.clone();
+    // Blank/whitespace setup name is rejected via ProjectCommand::RenameSetup
+    let out_action =
+        apply_inline_rename_commit(&mut session, &TreeNodeKey::Setup(0), "   ".to_string());
+    assert_eq!(session.doc().setups[0].name, orig_name);
+    assert_eq!(session.undo_len(), 0);
+    assert!(
+        matches!(out_action, Some(BrowserAction::Log(ref msg)) if msg.contains("Rename Setup rejected")),
+        "expected non-blocking rejection log, got {out_action:?}"
+    );
+
+    // Valid rename trims whitespace, records 1 Undo snapshot, and restores cleanly on Undo
+    let out_ok = apply_inline_rename_commit(
+        &mut session,
+        &TreeNodeKey::Setup(0),
+        "  Op 20 — Back Side  ".to_string(),
+    );
+    assert!(out_ok.is_none());
+    assert_eq!(session.doc().setups[0].name, "Op 20 — Back Side");
+    assert_eq!(session.undo_len(), 1);
+    assert_eq!(session.undo().as_deref(), Some("Rename Setup"));
+    assert_eq!(session.doc().setups[0].name, orig_name);
+}
+
+#[test]
+fn duplicate_setup_allocates_unused_wcs_slot_and_undo_restores() {
+    let mut session = ProjectSession::new(build_rich_test_project());
+    assert_eq!(session.doc().setups[0].wcs_slot, WorkOffsetSlot::G54);
+
+    let out1 = session
+        .execute(ProjectCommand::DuplicateSetup {
+            setup_idx: 0,
+            name: None,
+        })
+        .unwrap();
+    assert!(matches!(
+        out1,
+        CommandOutcome::SetupDuplicated {
+            setup_idx: 1,
+            wcs_slot: WorkOffsetSlot::G55,
+            ..
+        }
+    ));
+    assert_eq!(session.doc().setups[1].wcs_slot, WorkOffsetSlot::G55);
+
+    let out2 = session
+        .execute(ProjectCommand::DuplicateSetup {
+            setup_idx: 0,
+            name: None,
+        })
+        .unwrap();
+    assert!(matches!(
+        out2,
+        CommandOutcome::SetupDuplicated {
+            setup_idx: 1,
+            wcs_slot: WorkOffsetSlot::G56,
+            ..
+        }
+    ));
+    assert_eq!(session.doc().setups[1].wcs_slot, WorkOffsetSlot::G56);
+    assert_eq!(session.doc().setups[2].wcs_slot, WorkOffsetSlot::G55);
+    assert_eq!(session.undo_len(), 2);
+
+    assert_eq!(session.undo().as_deref(), Some("Duplicate Setup"));
+    assert_eq!(session.doc().setups.len(), 2);
 }

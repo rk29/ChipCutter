@@ -184,7 +184,11 @@ pub(super) fn render_inline_rename_row(
         cancel = true;
     } else if enter_pressed || (resp.lost_focus() && !just_requested) {
         let trimmed = st.buffer.trim();
-        if !trimmed.is_empty() && trimmed != st.original {
+        if matches!(st.key, TreeNodeKey::Setup(_)) {
+            if trimmed != st.original {
+                commit = Some((st.key.clone(), st.buffer.clone()));
+            }
+        } else if !trimmed.is_empty() && trimmed != st.original {
             commit = Some((st.key.clone(), trimmed.to_string()));
         }
         cancel = true;

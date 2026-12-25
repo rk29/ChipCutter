@@ -39,7 +39,7 @@ impl ChipCutterApp {
         if self
             .tab_manager
             .active_tab()
-            .is_none_or(|t| sketch_idx >= t.project.sketches.len())
+            .is_none_or(|t| sketch_idx >= t.project().sketches.len())
         {
             if let Some(tab) = self.tab_manager.active_tab_mut() {
                 tab.selection.pick_mode = ViewportPickMode::InspectEntity;
@@ -53,9 +53,9 @@ impl ChipCutterApp {
             return;
         };
         let wf = if let Some(m) = &tab.assets.model {
-            resolve_sketch_world_frame_with_doc(&m.doc, &tab.project.sketches[sketch_idx], &rs)
+            resolve_sketch_world_frame_with_doc(&m.doc, &tab.project().sketches[sketch_idx], &rs)
         } else {
-            resolve_sketch_world_frame(false, &tab.project.sketches[sketch_idx], &rs)
+            resolve_sketch_world_frame(false, &tab.project().sketches[sketch_idx], &rs)
         };
 
         let denom = ray.dir.dot(wf.z_axis);
@@ -122,7 +122,7 @@ impl ChipCutterApp {
         let snap_res = snap_sketch_point_2d(
             raw_xy,
             &SketchSnapContext {
-                sketch: &tab.project.sketches[sketch_idx],
+                sketch: &tab.project().sketches[sketch_idx],
                 stock_xy_bounds: stock_xy,
                 projected_cad_points: &cad_pts_2d,
                 snap_radius_mm: (12.0 * mm_per_px).clamp(0.5, 10.0),
@@ -149,24 +149,27 @@ impl ChipCutterApp {
         }
 
         if tool == SketchAuthorTool::PlaceText {
-            tab.history
-                .record_before_edit("Place CAM Text", None, &tab.project);
-            let sk = &mut tab.project.sketches[sketch_idx];
-            let n = sk.entities.len() + 1;
-            let spec = SketchTextSpec {
-                x: ParamLength::from_mm(pt_xy.x),
-                y: ParamLength::from_mm(pt_xy.y),
-                ..SketchTextSpec::default()
+            let new_idx = {
+                let (project, history) = tab.legacy_doc_and_history_mut();
+                history.record_before_edit("Place CAM Text", None, project);
+                let sk = &mut project.sketches[sketch_idx];
+                let n = sk.entities.len() + 1;
+                let spec = SketchTextSpec {
+                    x: ParamLength::from_mm(pt_xy.x),
+                    y: ParamLength::from_mm(pt_xy.y),
+                    ..SketchTextSpec::default()
+                };
+                sk.entities.push(SketchEntityEntry {
+                    id: format!("text_{n}"),
+                    name: format!("Text {n}"),
+                    sub_layer: None,
+                    is_construction: false,
+                    entity: SketchEntity::Text(spec),
+                });
+                sk.rebuild_regions(None);
+                sk.entities.len() - 1
             };
-            sk.entities.push(SketchEntityEntry {
-                id: format!("text_{n}"),
-                name: format!("Text {n}"),
-                sub_layer: None,
-                is_construction: false,
-                entity: SketchEntity::Text(spec),
-            });
-            sk.rebuild_regions(None);
-            tab.selection.selected_sketch_entity_idx = Some(sk.entities.len() - 1);
+            tab.selection.selected_sketch_entity_idx = Some(new_idx);
             tab.workers.cached_frame_geo = None;
             return;
         }
@@ -182,102 +185,106 @@ impl ChipCutterApp {
             return;
         }
         tab.selection.sketch_author_start_xy = None;
-        tab.history.record_before_edit(
-            format!("Draw Sketch {}", tool.short_label()),
-            None,
-            &tab.project,
-        );
-        let sk = &mut tab.project.sketches[sketch_idx];
-        let n = sk.entities.len() + 1;
-        let new_entry = match tool {
-            SketchAuthorTool::Rectangle => {
-                let c = 0.5 * (p0 + pt_xy);
-                let w = delta.x.abs().max(1.0);
-                let h = delta.y.abs().max(1.0);
-                SketchEntityEntry {
-                    id: format!("rect_{n}"),
-                    name: format!("Rectangle {n}"),
+        let new_idx = {
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit(
+                format!("Draw Sketch {}", tool.short_label()),
+                None,
+                project,
+            );
+            let sk = &mut project.sketches[sketch_idx];
+            let n = sk.entities.len() + 1;
+            let new_entry = match tool {
+                SketchAuthorTool::Rectangle => {
+                    let c = 0.5 * (p0 + pt_xy);
+                    let w = delta.x.abs().max(1.0);
+                    let h = delta.y.abs().max(1.0);
+                    SketchEntityEntry {
+                        id: format!("rect_{n}"),
+                        name: format!("Rectangle {n}"),
+                        sub_layer: None,
+                        is_construction: false,
+                        entity: SketchEntity::Rectangle {
+                            anchor: RectAnchorMode::Center,
+                            x: ParamLength::from_mm(c.x),
+                            y: ParamLength::from_mm(c.y),
+                            width: ParamLength::from_mm(w),
+                            height: ParamLength::from_mm(h),
+                            corner_radius: ParamLength::from_mm(0.0),
+                            rotation_deg: 0.0,
+                        },
+                    }
+                }
+                SketchAuthorTool::Circle => SketchEntityEntry {
+                    id: format!("circle_{n}"),
+                    name: format!("Circle {n}"),
                     sub_layer: None,
                     is_construction: false,
-                    entity: SketchEntity::Rectangle {
-                        anchor: RectAnchorMode::Center,
-                        x: ParamLength::from_mm(c.x),
-                        y: ParamLength::from_mm(c.y),
-                        width: ParamLength::from_mm(w),
-                        height: ParamLength::from_mm(h),
-                        corner_radius: ParamLength::from_mm(0.0),
-                        rotation_deg: 0.0,
-                    },
+                    entity: SketchEntity::new_circle(
+                        ParamLength::from_mm(p0.x),
+                        ParamLength::from_mm(p0.y),
+                        ParamLength::from_mm(2.0 * dist),
+                    ),
+                },
+                SketchAuthorTool::Slot => {
+                    let c = 0.5 * (p0 + pt_xy);
+                    let ang = delta.y.atan2(delta.x).to_degrees();
+                    SketchEntityEntry {
+                        id: format!("slot_{n}"),
+                        name: format!("Slot {n}"),
+                        sub_layer: None,
+                        is_construction: false,
+                        entity: SketchEntity::Slot {
+                            mode: SlotLengthMode::CenterToCenter,
+                            x: ParamLength::from_mm(c.x),
+                            y: ParamLength::from_mm(c.y),
+                            length: ParamLength::from_mm(dist),
+                            width: ParamLength::from_mm(8.0),
+                            angle_deg: ang,
+                        },
+                    }
                 }
-            }
-            SketchAuthorTool::Circle => SketchEntityEntry {
-                id: format!("circle_{n}"),
-                name: format!("Circle {n}"),
-                sub_layer: None,
-                is_construction: false,
-                entity: SketchEntity::new_circle(
-                    ParamLength::from_mm(p0.x),
-                    ParamLength::from_mm(p0.y),
-                    ParamLength::from_mm(2.0 * dist),
-                ),
-            },
-            SketchAuthorTool::Slot => {
-                let c = 0.5 * (p0 + pt_xy);
-                let ang = delta.y.atan2(delta.x).to_degrees();
-                SketchEntityEntry {
-                    id: format!("slot_{n}"),
-                    name: format!("Slot {n}"),
-                    sub_layer: None,
-                    is_construction: false,
-                    entity: SketchEntity::Slot {
-                        mode: SlotLengthMode::CenterToCenter,
-                        x: ParamLength::from_mm(c.x),
-                        y: ParamLength::from_mm(c.y),
-                        length: ParamLength::from_mm(dist),
-                        width: ParamLength::from_mm(8.0),
-                        angle_deg: ang,
-                    },
+                SketchAuthorTool::Polygon => {
+                    let ang = delta.y.atan2(delta.x).to_degrees();
+                    SketchEntityEntry {
+                        id: format!("poly_{n}"),
+                        name: format!("Hexagon {n}"),
+                        sub_layer: None,
+                        is_construction: false,
+                        entity: SketchEntity::RegularPolygon {
+                            center_x: ParamLength::from_mm(p0.x),
+                            center_y: ParamLength::from_mm(p0.y),
+                            sides: 6,
+                            sizing: PolygonSizingMode::CircumscribedDiameter,
+                            diameter: ParamLength::from_mm(2.0 * dist),
+                            corner_radius: ParamLength::from_mm(0.0),
+                            rotation_deg: ang,
+                        },
+                    }
                 }
-            }
-            SketchAuthorTool::Polygon => {
-                let ang = delta.y.atan2(delta.x).to_degrees();
-                SketchEntityEntry {
-                    id: format!("poly_{n}"),
-                    name: format!("Hexagon {n}"),
-                    sub_layer: None,
-                    is_construction: false,
-                    entity: SketchEntity::RegularPolygon {
-                        center_x: ParamLength::from_mm(p0.x),
-                        center_y: ParamLength::from_mm(p0.y),
-                        sides: 6,
-                        sizing: PolygonSizingMode::CircumscribedDiameter,
-                        diameter: ParamLength::from_mm(2.0 * dist),
-                        corner_radius: ParamLength::from_mm(0.0),
-                        rotation_deg: ang,
-                    },
+                SketchAuthorTool::BoltCircle | SketchAuthorTool::PlaceText => {
+                    let ang = delta.y.atan2(delta.x).to_degrees();
+                    SketchEntityEntry {
+                        id: format!("bolts_{n}"),
+                        name: format!("Bolt Circle {n}"),
+                        sub_layer: Some("HOLES".to_string()),
+                        is_construction: false,
+                        entity: SketchEntity::PointPattern(PointPatternSpec::BoltCircle {
+                            center_x: ParamLength::from_mm(p0.x),
+                            center_y: ParamLength::from_mm(p0.y),
+                            bolt_circle_diameter: ParamLength::from_mm(2.0 * dist),
+                            hole_diameter: ParamLength::from_mm(6.0),
+                            count: 6,
+                            start_angle_deg: ang,
+                        }),
+                    }
                 }
-            }
-            SketchAuthorTool::BoltCircle | SketchAuthorTool::PlaceText => {
-                let ang = delta.y.atan2(delta.x).to_degrees();
-                SketchEntityEntry {
-                    id: format!("bolts_{n}"),
-                    name: format!("Bolt Circle {n}"),
-                    sub_layer: Some("HOLES".to_string()),
-                    is_construction: false,
-                    entity: SketchEntity::PointPattern(PointPatternSpec::BoltCircle {
-                        center_x: ParamLength::from_mm(p0.x),
-                        center_y: ParamLength::from_mm(p0.y),
-                        bolt_circle_diameter: ParamLength::from_mm(2.0 * dist),
-                        hole_diameter: ParamLength::from_mm(6.0),
-                        count: 6,
-                        start_angle_deg: ang,
-                    }),
-                }
-            }
+            };
+            sk.entities.push(new_entry);
+            sk.rebuild_regions(None);
+            sk.entities.len() - 1
         };
-        sk.entities.push(new_entry);
-        sk.rebuild_regions(None);
-        tab.selection.selected_sketch_entity_idx = Some(sk.entities.len() - 1);
+        tab.selection.selected_sketch_entity_idx = Some(new_idx);
         tab.workers.cached_frame_geo = None;
     }
 }

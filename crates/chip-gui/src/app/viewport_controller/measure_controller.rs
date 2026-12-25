@@ -38,28 +38,28 @@ impl ChipCutterApp {
         let tab = self.tab_manager.active_tab()?;
         if let InspectorFocus::Operation { setup_idx, op_idx } = tab.selection.inspector_focus
             && let Some(op) = tab
-                .project
+                .project()
                 .setups
                 .get(setup_idx)
                 .and_then(|s| s.operations.get(op_idx))
             && let Some(tid) = &op.tool_id
             && let Some(t) = tab
-                .project
+                .project()
                 .tool(tid)
                 .or_else(|| self.global_tools.tool(tid))
         {
             return Some(t.clone());
         }
         if let InspectorFocus::ProjectTool { tool_idx } = tab.selection.inspector_focus
-            && let Some(t) = tab.project.tools.get(tool_idx)
+            && let Some(t) = tab.project().tools.get(tool_idx)
         {
             return Some(t.clone());
         }
-        if let Some(setup) = tab.project.setups.get(tab.selection.active_setup_idx) {
+        if let Some(setup) = tab.project().setups.get(tab.selection.active_setup_idx) {
             for op in &setup.operations {
                 if let Some(tid) = &op.tool_id
                     && let Some(t) = tab
-                        .project
+                        .project()
                         .tool(tid)
                         .or_else(|| self.global_tools.tool(tid))
                 {
@@ -67,7 +67,7 @@ impl ChipCutterApp {
                 }
             }
         }
-        tab.project
+        tab.project()
             .tools
             .first()
             .or_else(|| self.global_tools.tools.first())
@@ -106,7 +106,7 @@ impl ChipCutterApp {
             return;
         };
         let Some(setup) = tab
-            .project
+            .project()
             .setups
             .get(tab.selection.active_setup_idx)
             .cloned()
@@ -114,14 +114,14 @@ impl ChipCutterApp {
             return;
         };
 
-        let key = compute_reach_cache_key(cad_rev, &setup, &rs, &tool, &tab.project.sketches);
+        let key = compute_reach_cache_key(cad_rev, &setup, &rs, &tool, &tab.project().sketches);
         if tab.workers.reach_cache_key == Some(key) || tab.workers.reach_in_flight_key == Some(key)
         {
             return;
         }
 
         tab.workers.reach_in_flight_key = Some(key);
-        let sketches = tab.project.sketches.clone();
+        let sketches = tab.project().sketches.clone();
         let tx = tab.workers.reach_job_tx.clone();
         let repaint_ctx = egui_ctx.clone();
         rayon::spawn(move || {
@@ -200,7 +200,7 @@ impl ChipCutterApp {
                 DMat4::IDENTITY
             };
             let posed_wcs_frame = rs.wcs_frame_posed();
-            for sk in &tab.project.sketches {
+            for sk in &tab.project().sketches {
                 if !sk.visible {
                     continue;
                 }
@@ -272,26 +272,23 @@ impl ChipCutterApp {
             return;
         };
         if let InspectorFocus::Operation { setup_idx, op_idx } = tab.selection.inspector_focus
-            && setup_idx < tab.project.setups.len()
-            && op_idx < tab.project.setups[setup_idx].operations.len()
+            && setup_idx < tab.project().setups.len()
+            && op_idx < tab.project().setups[setup_idx].operations.len()
         {
-            let op_name = tab.project.setups[setup_idx].operations[op_idx]
+            let op_name = tab.project().setups[setup_idx].operations[op_idx]
                 .name
                 .clone();
-            tab.history.record_before_edit(
-                "Set Operation Bottom Z from Measure",
-                None,
-                &tab.project,
-            );
-            tab.project.setups[setup_idx].operations[op_idx]
-                .heights
-                .bottom = HeightSpec::new(HeightReference::WcsOrigin, z_wcs);
-            mark_ops_dirty_with_rest(&mut tab.project.setups[setup_idx], &[op_idx]);
+            let fmt_z = {
+                let (project, history) = tab.legacy_doc_and_history_mut();
+                history.record_before_edit("Set Operation Bottom Z from Measure", None, project);
+                project.setups[setup_idx].operations[op_idx].heights.bottom =
+                    HeightSpec::new(HeightReference::WcsOrigin, z_wcs);
+                mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
+                project.display_units.format_length(z_wcs)
+            };
             tab.workers.cached_frame_geo = None;
             tab.logs.push(format!(
-                "Set Bottom Height of '{}' to WCS Z = {}.",
-                op_name,
-                tab.project.display_units.format_length(z_wcs)
+                "Set Bottom Height of '{op_name}' to WCS Z = {fmt_z}."
             ));
         }
     }

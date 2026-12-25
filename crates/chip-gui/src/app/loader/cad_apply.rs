@@ -159,7 +159,7 @@ impl ChipCutterApp {
                 if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
                     tab.session.project_file_path = None;
                     tab.session.canonical_source_path = None;
-                    tab.project = proj;
+                    tab.doc_session.replace_document(proj);
                 }
                 if self.tab_manager.active_tab_id() == Some(tab_id) {
                     self.sync_active_machine_tools();
@@ -172,7 +172,7 @@ impl ChipCutterApp {
                 if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
                     tab.session.project_file_path = None;
                     tab.session.canonical_source_path = None;
-                    tab.project.machine_id = None;
+                    tab.legacy_doc_mut().machine_id = None;
                 }
                 if self.tab_manager.active_tab_id() == Some(tab_id) {
                     self.sync_active_machine_tools();
@@ -189,7 +189,7 @@ impl ChipCutterApp {
                 let fixture_assets = sample_id.generate_fixture_assets().ok();
                 if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
                     match built {
-                        Ok(proj) => tab.project = proj,
+                        Ok(proj) => tab.doc_session.replace_document(proj),
                         Err(err) => {
                             tab.logs.push(format!(
                                 "Failed to seed sample '{}': {err}",
@@ -225,7 +225,11 @@ impl ChipCutterApp {
                     if spec.hide_27pt_dots {
                         tab.overlay_prefs.show_27pt_dots = false;
                     }
-                    let op_count = tab.project.setups.first().map_or(0, |s| s.operations.len());
+                    let op_count = tab
+                        .project()
+                        .setups
+                        .first()
+                        .map_or(0, |s| s.operations.len());
                     match spec.focus_hint {
                         SampleFocusHint::Operation {
                             op_idx,
@@ -305,15 +309,16 @@ impl ChipCutterApp {
                             unit_override,
                             transform: init_xf,
                         };
-                        tab.project.models.retain(|m| m.role.is_fixture());
-                        tab.project.models.insert(0, new_part);
-                        for setup in &mut tab.project.setups {
+                        let project = tab.legacy_doc_mut();
+                        project.models.retain(|m| m.role.is_fixture());
+                        project.models.insert(0, new_part);
+                        for setup in &mut project.setups {
                             for op in &mut setup.operations {
                                 op.mark_dirty();
                             }
                         }
-                    } else if tab.project.primary_part_model().is_none() {
-                        tab.project.models.insert(
+                    } else if tab.project().primary_part_model().is_none() {
+                        tab.legacy_doc_mut().models.insert(
                             0,
                             ModelEntry {
                                 id: "model_1".to_string(),
@@ -329,23 +334,23 @@ impl ChipCutterApp {
             }
             LoadPurpose::AddPartModel => {
                 if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
-                    tab.history
-                        .record_before_edit("Add Part Model to Project", None, &tab.project);
-                    let mut n = tab.project.models.len() + 1;
-                    let new_id = loop {
-                        let cand = format!("model_{n}");
-                        if tab.project.model_by_id(&cand).is_none() {
-                            break cand;
-                        }
-                        n += 1;
-                    };
                     let stored_path = if let Some(model_path) = &source_path {
                         portable_model_path(tab.session.project_file_path.as_deref(), model_path)
                     } else {
                         doc.source_name.clone()
                     };
                     let init_xf = initial_transform.unwrap_or(chip_cad::ModelTransform::IDENTITY);
-                    tab.project.models.push(ModelEntry {
+                    let (project, history) = tab.legacy_doc_and_history_mut();
+                    history.record_before_edit("Add Part Model to Project", None, project);
+                    let mut n = project.models.len() + 1;
+                    let new_id = loop {
+                        let cand = format!("model_{n}");
+                        if project.model_by_id(&cand).is_none() {
+                            break cand;
+                        }
+                        n += 1;
+                    };
+                    project.models.push(ModelEntry {
                         id: new_id.clone(),
                         path: stored_path,
                         sha256: sha256_hex.clone(),
@@ -353,7 +358,7 @@ impl ChipCutterApp {
                         unit_override,
                         transform: init_xf,
                     });
-                    for setup in &mut tab.project.setups {
+                    for setup in &mut project.setups {
                         // Setups with explicit `part_placements` intentionally leave newly
                         // imported models excluded (matching `ProjectDocument::effective_setup_part_placements`
                         // and CLI/MCP `add-model` parity).
@@ -385,7 +390,7 @@ impl ChipCutterApp {
                     if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
                         tab.session.project_file_path = None;
                         tab.session.canonical_source_path = None;
-                        tab.project = seeded;
+                        tab.doc_session.replace_document(seeded);
                     }
                     if self.tab_manager.active_tab_id() == Some(tab_id) {
                         self.sync_active_machine_tools();
@@ -396,13 +401,13 @@ impl ChipCutterApp {
                 if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
                     let target_idx = model_id
                         .as_deref()
-                        .and_then(|id| tab.project.models.iter().position(|m| m.id == id))
-                        .or_else(|| tab.project.primary_part_model_index())
+                        .and_then(|id| tab.project().models.iter().position(|m| m.id == id))
+                        .or_else(|| tab.project().primary_part_model_index())
                         .unwrap_or(0);
                     target_model_id = model_id
-                        .or_else(|| tab.project.models.get(target_idx).map(|m| m.id.clone()));
+                        .or_else(|| tab.project().models.get(target_idx).map(|m| m.id.clone()));
                     let preserved_xf = tab
-                        .project
+                        .project()
                         .models
                         .get(target_idx)
                         .map_or(chip_cad::ModelTransform::IDENTITY, |m| m.transform);
@@ -437,13 +442,13 @@ impl ChipCutterApp {
         let auto_rot = self.session.prefs.auto_rotate_indexed_op;
         if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
             let resolved_model_id = target_model_id.unwrap_or_else(|| {
-                tab.project
+                tab.project()
                     .primary_part_model()
                     .map_or_else(|| "model_1".to_string(), |m| m.id.clone())
             });
             let raw_doc = Arc::new(doc);
             let applied_transform = tab
-                .project
+                .project()
                 .model_by_id(&resolved_model_id)
                 .map_or(chip_cad::ModelTransform::IDENTITY, |m| m.transform);
             let (final_doc, final_picker, final_topo) = if applied_transform.is_identity() {
@@ -479,7 +484,7 @@ impl ChipCutterApp {
             // Load any sibling `ModelRole::Part` entries from disk/builtin URIs if opening a multi-model project.
             let proj_dir = tab.active_project_dir().map(Path::to_path_buf);
             let sibling_entries: Vec<ModelEntry> = tab
-                .project
+                .project()
                 .models
                 .iter()
                 .filter(|m| m.role.is_part() && !tab.assets.part_cads.contains_key(&m.id))
@@ -528,8 +533,10 @@ impl ChipCutterApp {
                 }
             }
 
-            tab.assets
-                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            tab.assets.sync_active_setup_composed_model(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
             tab.workers.cached_frame_geo = None;
             tab.refresh_dependent_expressions();
 
@@ -549,8 +556,10 @@ impl ChipCutterApp {
             let machine_z = self.active_machine().map(|m| m.travel_mm.z_mm);
             if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
                 tab.overlay_prefs.auto_sim_after_gen = true;
-                tab.assets
-                    .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+                tab.assets.sync_active_setup_composed_model(
+                    tab.doc_session.doc(),
+                    tab.selection.active_setup_idx,
+                );
                 if let Some((cad_doc, cad_rev)) = tab.effective_cad_arc() {
                     let fix_docs: std::collections::BTreeMap<String, Arc<CadDocument>> = tab
                         .assets
@@ -561,12 +570,12 @@ impl ChipCutterApp {
                     tab.workers
                         .dispatcher
                         .set_workholding_context(fix_docs, machine_z);
-                    let part_cads = tab.assets.part_cad_docs(&tab.project);
+                    let part_cads = tab.assets.part_cad_docs(tab.doc_session.doc());
                     tab.workers
                         .dispatcher
                         .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
                     let _ = tab.workers.dispatcher.dispatch_operations(
-                        &mut tab.project,
+                        tab.doc_session.legacy_doc_mut(),
                         cad_doc,
                         cad_rev,
                         &tab.toolpath_cache,
@@ -588,15 +597,16 @@ fn apply_associative_reload_rebind_on_tab(
     source_path: Option<&Path>,
     update_path: bool,
 ) {
-    tab.history
-        .record_before_edit("Reload STEP Model", None, &tab.project);
     let new_rel = if update_path {
         source_path.map(|sp| portable_model_path(tab.session.project_file_path.as_deref(), sp))
     } else {
         None
     };
-    let report =
-        rebind_project_to_reloaded_cad(&mut tab.project, part_idx, doc, topo, sha256_hex, new_rel);
+    let report = {
+        let (project, history) = tab.legacy_doc_and_history_mut();
+        history.record_before_edit("Reload STEP Model", None, project);
+        rebind_project_to_reloaded_cad(project, part_idx, doc, topo, sha256_hex, new_rel)
+    };
     let summary = report.summary_line();
     let has_warn = report.needs_repick_count > 0 || !report.setup_wcs_warnings.is_empty();
     tab.logs.push(summary.clone());
@@ -625,7 +635,7 @@ fn apply_associative_reload_rebind_on_tab(
                 tab.logs
                     .push(format!("  [REPICK! ] {setup_name} -> {op_name}: {reason}"));
                 if first_repick.is_none() {
-                    for (si, s) in tab.project.setups.iter().enumerate() {
+                    for (si, s) in tab.project().setups.iter().enumerate() {
                         if let Some(oi) = s.operations.iter().position(|op| &op.id == op_id) {
                             first_repick = Some((si, oi));
                             break;

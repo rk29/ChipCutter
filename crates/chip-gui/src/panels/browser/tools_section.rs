@@ -16,13 +16,14 @@ pub(super) fn show_tools_section(
     state: &mut TreeRenderState,
 ) {
     let CamBrowserCtx {
-        project,
+        doc_session,
         global_tools,
         active_machine,
         focus,
         pick_mode,
         ..
     } = ctx;
+    let project = doc_session.doc();
     let global_tools = *global_tools;
     let active_machine = *active_machine;
     let preferred_ids = active_machine

@@ -43,7 +43,7 @@ fn should_display_setup_stock_for_tab(tab: &ProjectTab) -> bool {
     if tab.has_geometry() {
         return true;
     }
-    tab.project
+    tab.project()
         .setups
         .get(tab.selection.active_setup_idx)
         .is_some_and(|s| {
@@ -66,7 +66,7 @@ pub(crate) fn compute_tab_workspace_bounds_world(
         && m.doc.aabb_mm.is_valid()
     {
         let pose = tab
-            .project
+            .project()
             .setups
             .get(tab.selection.active_setup_idx)
             .map(|s| s.model_transform)
@@ -97,7 +97,7 @@ pub(crate) fn compute_tab_workspace_bounds_world(
             } else {
                 None
             };
-            for sk in &tab.project.sketches {
+            for sk in &tab.project().sketches {
                 if !sk.visible {
                     continue;
                 }
@@ -204,17 +204,21 @@ impl ChipCutterApp {
             let mut sim_vis_rotary_deg = 0.0_f64;
             if tab.effective_cad_arc().is_some()
                 && tab
-                    .project
+                    .project()
                     .setups
                     .get(tab.selection.active_setup_idx)
                     .is_some()
             {
                 let vis = if is_self_test {
-                    tab.sim_panel
-                        .resolve_viewport_visuals_sync(&tab.project, tab.selection.active_setup_idx)
+                    tab.sim_panel.resolve_viewport_visuals_sync(
+                        tab.doc_session.doc(),
+                        tab.selection.active_setup_idx,
+                    )
                 } else {
-                    tab.sim_panel
-                        .resolve_viewport_visuals(&tab.project, tab.selection.active_setup_idx)
+                    tab.sim_panel.resolve_viewport_visuals(
+                        tab.doc_session.doc(),
+                        tab.selection.active_setup_idx,
+                    )
                 };
                 tab.highlight.sim_active = vis.sim_active;
                 tab.highlight.sim_stock_source = vis.stock;
@@ -239,7 +243,8 @@ impl ChipCutterApp {
                 InspectorFocus::Operation { setup_idx, op_idx }
                     if setup_idx == tab.selection.active_setup_idx =>
                 {
-                    tab.project
+                    tab.doc_session
+                        .doc()
                         .setups
                         .get(setup_idx)
                         .and_then(|s| s.operations.get(op_idx))
@@ -255,7 +260,7 @@ impl ChipCutterApp {
                 tab.highlight.stock = show_stock_for_setup.then_some(rs.stock);
                 tab.highlight.rotary = rs.rotary;
                 tab.highlight.has_rotary_module_fixture = tab
-                    .project
+                    .project()
                     .setups
                     .get(tab.selection.active_setup_idx)
                     .is_some_and(|s| {
@@ -281,7 +286,8 @@ impl ChipCutterApp {
                     tab.selection
                         .selected_fixture_idx
                         .and_then(|fi| {
-                            tab.project
+                            tab.doc_session
+                                .doc()
                                 .setups
                                 .get(tab.selection.active_setup_idx)
                                 .and_then(|s| s.fixtures.get(fi))
@@ -299,7 +305,8 @@ impl ChipCutterApp {
                     .unwrap_or_default();
                 let keepout_fixture_ids: &[String] = match tab.selection.inspector_focus {
                     InspectorFocus::KeepOutRegion { region_idx } => tab
-                        .project
+                        .doc_session
+                        .doc()
                         .avoid_regions
                         .get(region_idx)
                         .map_or(&[], |sr| sr.fixture_ids.as_slice()),
@@ -327,7 +334,11 @@ impl ChipCutterApp {
                         plate_grid_overlay,
                     });
                 }
-                if let Some(setup) = tab.project.setups.get(tab.selection.active_setup_idx)
+                if let Some(setup) = tab
+                    .doc_session
+                    .doc()
+                    .setups
+                    .get(tab.selection.active_setup_idx)
                     && !setup.part_placements.is_empty()
                 {
                     let mut excluded_idx = 0_u64;
@@ -371,7 +382,7 @@ impl ChipCutterApp {
                         .and_then(|f| f.plate_grid_overlay.as_ref().map(|ov| ov.z_top_wcs))
                         .unwrap_or_else(|| rs.stock.aabb_wcs().min.z);
                     let pin_protrusion_mm = tab
-                        .project
+                        .project()
                         .setups
                         .get(tab.selection.active_setup_idx)
                         .and_then(|s| s.fixtures.iter().find(|f| f.id == datum.fixture_id))
@@ -414,7 +425,7 @@ impl ChipCutterApp {
                         Cow::Borrowed(_) => None,
                     }
                 });
-                for (si, sk) in tab.project.sketches.iter().enumerate() {
+                for (si, sk) in tab.doc_session.doc().sketches.iter().enumerate() {
                     if sk.visible {
                         let rs_for_sk = match (&sk.anchor, &upright_rs_for_xy) {
                             (SketchAnchor::SetupXy { .. }, Some(u_rs)) => u_rs,
@@ -481,7 +492,7 @@ impl ChipCutterApp {
                 }
                 InspectorFocus::Operation { setup_idx, op_idx } => {
                     if let Some(rs) = resolved_opt
-                        && let Some(setup) = tab.project.setups.get(setup_idx)
+                        && let Some(setup) = tab.doc_session.doc().setups.get(setup_idx)
                         && let Some(op) = setup.operations.get(op_idx)
                     {
                         let extracted_opt = cached_geo
@@ -523,7 +534,8 @@ impl ChipCutterApp {
                             && setup_idx == tab.selection.active_setup_idx
                         {
                             let active_tool = op.tool_id.as_ref().and_then(|tid| {
-                                tab.project
+                                tab.doc_session
+                                    .doc()
                                     .tool(tid)
                                     .or_else(|| self.global_tools.tool(tid))
                             });
@@ -540,13 +552,13 @@ impl ChipCutterApp {
                                     op_idx,
                                     cad_rev,
                                     frame_geo_sig: cached_geo.sig,
-                                    display_unit: tab.project.display_units,
+                                    display_unit: tab.doc_session.doc().display_units,
                                     doc: doc_opt,
-                                    sketches: &tab.project.sketches,
+                                    sketches: &tab.doc_session.doc().sketches,
                                     resolved_setup: eff_rs.as_ref(),
                                     fixtures_frame: &rs.frame,
                                     resolved_fixtures: &cached_geo.resolved_fixtures,
-                                    shared_avoid_regions: &tab.project.avoid_regions,
+                                    shared_avoid_regions: &tab.doc_session.doc().avoid_regions,
                                     op,
                                     active_tool,
                                     extracted: extracted_opt,
@@ -557,9 +569,9 @@ impl ChipCutterApp {
                             && tab.selection.op_tab == OperationTab::Heights
                             && let Some(sum) = extracted_opt
                         {
-                            let mut ctx = eff_rs.eval_context(tab.project.display_units);
+                            let mut ctx = eff_rs.eval_context(tab.doc_session.doc().display_units);
                             if let Some(tid) = &op.tool_id
-                                && let Some(t) = tab.project.tool(tid)
+                                && let Some(t) = tab.doc_session.doc().tool(tid)
                             {
                                 t.populate_eval_context(&mut ctx);
                             }
@@ -609,7 +621,7 @@ impl ChipCutterApp {
                 }
                 InspectorFocus::KeepOutRegion { region_idx } => {
                     if let Some(rs) = resolved_opt
-                        && let Some(sr) = tab.project.avoid_regions.get(region_idx)
+                        && let Some(sr) = tab.doc_session.doc().avoid_regions.get(region_idx)
                     {
                         let (doc_opt, cad_rev) = match &tab.assets.model {
                             Some(m) => (Some(m.doc.as_ref()), m.revision),
@@ -618,7 +630,7 @@ impl ChipCutterApp {
                         if let Some(doc) = doc_opt
                             && let Ok(sum) = extract_selection_features_with_sketches(
                                 doc,
-                                &tab.project.sketches,
+                                &tab.doc_session.doc().sketches,
                                 rs,
                                 &sr.selections,
                             )
@@ -670,9 +682,9 @@ impl ChipCutterApp {
                                 region_idx,
                                 cad_rev,
                                 frame_geo_sig: cached_geo.sig,
-                                display_unit: tab.project.display_units,
+                                display_unit: tab.doc_session.doc().display_units,
                                 doc: doc_opt,
-                                sketches: &tab.project.sketches,
+                                sketches: &tab.doc_session.doc().sketches,
                                 resolved_setup: rs,
                                 resolved_fixtures: &cached_geo.resolved_fixtures,
                                 shared_region: sr,
@@ -696,9 +708,15 @@ impl ChipCutterApp {
 
             tab.highlight.toolpaths.clear();
             if let Some((_, cad_rev)) = tab.effective_cad_arc()
-                && let Some(setup) = tab.project.setups.get(tab.selection.active_setup_idx)
+                && let Some(setup) = tab
+                    .doc_session
+                    .doc()
+                    .setups
+                    .get(tab.selection.active_setup_idx)
             {
-                let hash_snap = tab.toolpath_cache.snapshot_hashes(&tab.project, cad_rev);
+                let hash_snap = tab
+                    .toolpath_cache
+                    .snapshot_hashes(tab.doc_session.doc(), cad_rev);
                 let focused_op_idx = match tab.selection.inspector_focus {
                     InspectorFocus::Operation { setup_idx, op_idx }
                         if setup_idx == tab.selection.active_setup_idx =>
@@ -718,7 +736,7 @@ impl ChipCutterApp {
                     }
                     if let Some((hash, tp)) = tab.toolpath_cache.get_for_operation_with_snapshot(
                         &hash_snap,
-                        &tab.project,
+                        tab.doc_session.doc(),
                         tab.selection.active_setup_idx,
                         o_idx,
                     ) {
@@ -883,7 +901,7 @@ impl ChipCutterApp {
             return true;
         }
         let setup_idx = tab.selection.active_setup_idx;
-        if setup_idx >= tab.project.setups.len() {
+        if setup_idx >= tab.project().setups.len() {
             return false;
         }
         let part_docs: std::collections::BTreeMap<String, std::sync::Arc<chip_cad::CadDocument>> =
@@ -893,7 +911,7 @@ impl ChipCutterApp {
                 .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
                 .collect();
         let effective = tab
-            .project
+            .project()
             .effective_setup_part_placements(setup_idx, &part_docs);
         let chosen = if effective.len() == 1 {
             effective.first()
@@ -917,7 +935,7 @@ impl ChipCutterApp {
     pub(crate) fn active_gizmo_part_context(&self) -> Option<ActiveGizmoPartCtx> {
         let tab = self.tab_manager.active_tab()?;
         let setup_idx = tab.selection.active_setup_idx;
-        if setup_idx >= tab.project.setups.len() {
+        if setup_idx >= tab.project().setups.len() {
             return None;
         }
         let sel_key = tab.selection.selected_setup_part.clone()?;
@@ -928,7 +946,7 @@ impl ChipCutterApp {
                 .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
                 .collect();
         let effective = tab
-            .project
+            .project()
             .effective_setup_part_placements(setup_idx, &part_docs);
         let placement = effective.into_iter().find(|p| p.part_key() == sel_key)?;
         let doc = part_docs
@@ -1016,7 +1034,7 @@ impl ChipCutterApp {
             let final_pose = drag.current_pose;
             if final_pose != drag.start_pose
                 && final_pose.validate().is_ok()
-                && drag.setup_idx < tab.project.setups.len()
+                && drag.setup_idx < tab.project().setups.len()
             {
                 let part_docs: std::collections::BTreeMap<
                     String,
@@ -1027,35 +1045,37 @@ impl ChipCutterApp {
                     .iter()
                     .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
                     .collect();
-                tab.history
-                    .record_before_edit("Transform Setup Part (Gizmo)", None, &tab.project);
-                tab.project.seed_setup_part_placements(
-                    drag.setup_idx,
-                    &part_docs,
-                    drag.part_key
-                        .body_index
-                        .map(|_| drag.part_key.model_id.as_str()),
-                );
-                if let Some(pl) = tab.project.setups[drag.setup_idx]
-                    .part_placements
-                    .iter_mut()
-                    .find(|p| p.part_key() == drag.part_key)
                 {
-                    pl.transform = final_pose;
-                } else {
-                    let eff = tab
-                        .project
-                        .effective_setup_part_placements(drag.setup_idx, &part_docs);
-                    if let Some(mut pl) = eff.into_iter().find(|p| p.part_key() == drag.part_key) {
+                    let (project, history) = tab.legacy_doc_and_history_mut();
+                    history.record_before_edit("Transform Setup Part (Gizmo)", None, project);
+                    project.seed_setup_part_placements(
+                        drag.setup_idx,
+                        &part_docs,
+                        drag.part_key
+                            .body_index
+                            .map(|_| drag.part_key.model_id.as_str()),
+                    );
+                    if let Some(pl) = project.setups[drag.setup_idx]
+                        .part_placements
+                        .iter_mut()
+                        .find(|p| p.part_key() == drag.part_key)
+                    {
                         pl.transform = final_pose;
-                        tab.project.setups[drag.setup_idx].part_placements.push(pl);
+                    } else {
+                        let eff =
+                            project.effective_setup_part_placements(drag.setup_idx, &part_docs);
+                        if let Some(mut pl) =
+                            eff.into_iter().find(|p| p.part_key() == drag.part_key)
+                        {
+                            pl.transform = final_pose;
+                            project.setups[drag.setup_idx].part_placements.push(pl);
+                        }
                     }
+                    project.mark_setup_and_carryover_dependents_dirty(drag.setup_idx);
                 }
-                tab.project
-                    .mark_setup_and_carryover_dependents_dirty(drag.setup_idx);
                 tab.assets.invalidate_composed_cache();
                 tab.assets
-                    .sync_active_setup_composed_model(&tab.project, drag.setup_idx);
+                    .sync_active_setup_composed_model(tab.doc_session.doc(), drag.setup_idx);
                 tab.workers.cached_frame_geo = None;
             }
             self.sync_viewport_scene_state();

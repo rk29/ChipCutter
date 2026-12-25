@@ -2,12 +2,12 @@
 //! sections (`Setups`, `Operations`, `Sketches`, `Sketch Entities`, `Keep-Out Regions`, `Fixtures`),
 //! enforcing strict parent-container boundaries and preserving selection/focus & Rest/Carryover dirty state.
 
+pub use chip_project::remap_index_after_slot_move;
 use chip_project::{
-    ProjectDocument, move_avoid_region_to_slot_in_project, move_fixture_to_slot_in_project,
-    move_setup_to_slot_in_project, move_sketch_entity_to_slot_in_project,
-    move_sketch_to_slot_in_project,
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession,
+    move_avoid_region_to_slot_in_project, move_fixture_to_slot_in_project,
+    move_sketch_entity_to_slot_in_project, move_sketch_to_slot_in_project,
 };
-pub use chip_project::{move_operation_to_slot, remap_index_after_slot_move};
 use egui::{CursorIcon, Id, Pos2, Rect, Stroke};
 
 use crate::{
@@ -105,17 +105,24 @@ pub(super) fn handle_section_drag_overlay(
     None
 }
 
-/// Moves `project.setups[from_idx]` to insertion slot `to_slot` (`0..=setups.len()`),
-/// updating `active_setup_idx` and `focus`, and marking any Setup using `carryover_from_setup_id`
-/// `Dirty` if its upstream setup ordering changed.
+/// Moves `doc_session.doc().setups[from_idx]` to insertion slot `to_slot` (`0..=setups.len()`),
+/// updating `active_setup_idx` and `focus`, recording an atomic Undo snapshot, and marking any
+/// Setup using `carryover_from_setup_id` `Dirty` if its upstream setup ordering changed.
 pub fn move_setup_to_slot(
-    project: &mut ProjectDocument,
+    doc_session: &mut ProjectSession,
     from_idx: usize,
     to_slot: usize,
     active_setup_idx: &mut usize,
     focus: &mut InspectorFocus,
 ) -> Option<usize> {
-    let dst_idx = move_setup_to_slot_in_project(project, from_idx, to_slot)?;
+    let Ok(CommandOutcome::SetupReordered {
+        to_idx: dst_idx,
+        changed: true,
+        ..
+    }) = doc_session.execute(ProjectCommand::ReorderSetup { from_idx, to_slot })
+    else {
+        return None;
+    };
     *active_setup_idx = remap_index_after_slot_move(*active_setup_idx, from_idx, dst_idx);
     match focus {
         InspectorFocus::Setup { setup_idx } => {

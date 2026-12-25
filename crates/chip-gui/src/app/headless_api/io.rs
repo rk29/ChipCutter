@@ -70,7 +70,7 @@ impl ChipCutterApp {
         let first_model_info = self
             .tab_manager
             .active_tab()
-            .and_then(|t| t.project.primary_part_model())
+            .and_then(|t| t.project().primary_part_model())
             .map(|m| (m.path.clone(), m.unit_override));
         if let Some((stored_path, unit_override)) = first_model_info {
             if is_builtin_asset_uri(&stored_path) {
@@ -249,18 +249,20 @@ impl ChipCutterApp {
                 .tab_manager
                 .active_tab_mut()
                 .ok_or(CadError::NoGeometry)?;
-            if model_idx >= tab.project.models.len() {
+            if model_idx >= tab.project().models.len() {
                 return Err(CadError::NoGeometry);
             }
-            let is_primary = tab.project.primary_part_model_index() == Some(model_idx);
-            let is_part = tab.project.models[model_idx].role.is_part();
-            let target_model_id = tab.project.models[model_idx].id.clone();
-            tab.history
-                .record_before_edit("Transform 3D Model", None, &tab.project);
-            tab.project.models[model_idx].transform = xf;
-            for setup in &mut tab.project.setups {
-                for op in &mut setup.operations {
-                    op.mark_dirty();
+            let is_primary = tab.project().primary_part_model_index() == Some(model_idx);
+            let is_part = tab.project().models[model_idx].role.is_part();
+            let target_model_id = tab.project().models[model_idx].id.clone();
+            {
+                let (project, history) = tab.legacy_doc_and_history_mut();
+                history.record_before_edit("Transform 3D Model", None, project);
+                project.models[model_idx].transform = xf;
+                for setup in &mut project.setups {
+                    for op in &mut setup.operations {
+                        op.mark_dirty();
+                    }
                 }
             }
             (is_primary, is_part, target_model_id)
@@ -279,7 +281,7 @@ impl ChipCutterApp {
             if is_primary && let Some(loaded) = &tab.assets.model {
                 return Ok(loaded.doc.as_ref().clone());
             }
-            let entry = tab.project.models[model_idx].clone();
+            let entry = tab.project().models[model_idx].clone();
             let raw_doc = Arc::new(
                 load_raw_model_entry_cad_doc_from_project(proj_dir.as_deref(), &entry)
                     .map_err(CadError::StepParse)?,
@@ -310,8 +312,10 @@ impl ChipCutterApp {
                     revision: rev,
                 },
             );
-            tab.assets
-                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            tab.assets.sync_active_setup_composed_model(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
             tab.workers.cached_frame_geo = None;
             tab.refresh_dependent_expressions();
             return Ok(doc);
@@ -322,7 +326,7 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or(CadError::NoGeometry)?;
-        let entry = tab.project.models[model_idx].clone();
+        let entry = tab.project().models[model_idx].clone();
         let doc = load_model_entry_cad_doc_from_project(proj_dir.as_deref(), &entry)
             .map_err(CadError::StepParse)?;
         tab.assets
@@ -345,11 +349,12 @@ impl ChipCutterApp {
             return Err("no active project tab".to_string());
         };
         let tab = &mut self.tab_manager.tabs[tab_idx];
+        let (project, history) = tab.doc_session.legacy_doc_and_history_mut();
         let rep = self.modals.vector_import.import_dxf_headless(
             bytes,
             opts,
-            &mut tab.project,
-            &mut tab.history,
+            project,
+            history,
             &mut tab.logs,
         )?;
         tab.workers.cached_frame_geo = None;
@@ -368,11 +373,12 @@ impl ChipCutterApp {
             return Err("no active project tab".to_string());
         };
         let tab = &mut self.tab_manager.tabs[tab_idx];
+        let (project, history) = tab.doc_session.legacy_doc_and_history_mut();
         let rep = self.modals.vector_import.import_svg_headless(
             bytes,
             opts,
-            &mut tab.project,
-            &mut tab.history,
+            project,
+            history,
             &mut tab.logs,
         )?;
         tab.workers.cached_frame_geo = None;
@@ -389,7 +395,7 @@ impl ChipCutterApp {
         let _ = self.ensure_active_tab();
         self.prepare_for_project_replacement(path.parent(), None);
         if let Some(tab) = self.tab_manager.active_tab_mut() {
-            tab.project = doc;
+            tab.doc_session.replace_document(doc);
             tab.session.project_file_path = Some(path.to_path_buf());
             tab.session.canonical_source_path = Some(TabManager::canonicalize_path(path));
         }
@@ -402,7 +408,7 @@ impl ChipCutterApp {
         Ok(self
             .tab_manager
             .active_tab()
-            .map_or_else(|| ProjectDocument::new("Untitled"), |t| t.project.clone()))
+            .map_or_else(|| ProjectDocument::new("Untitled"), |t| t.project().clone()))
     }
 
     /// Saves the active project to `path` with portable relative asset paths (preserving
@@ -411,10 +417,10 @@ impl ChipCutterApp {
     pub fn save_project_headless(&mut self, path: &Path) -> Result<(), ProjectIoError> {
         self.normalize_project_paths_for_save(path);
         let tab = self.ensure_active_tab_mut();
-        tab.project.save_to_path(path)?;
+        tab.project().save_to_path(path)?;
         tab.session.project_file_path = Some(path.to_path_buf());
         tab.session.canonical_source_path = Some(TabManager::canonicalize_path(path));
-        tab.session.clean_undo_len = Some(tab.history.undo_len());
+        tab.session.clean_undo_len = Some(tab.undo_len());
         tab.logs
             .push(format!("Saved project to '{}'.", path.display()));
         self.record_recent_file(path);
@@ -445,7 +451,7 @@ impl ChipCutterApp {
         let proj_dir = self.active_project_dir().map(Path::to_path_buf);
         let tab = self.ensure_active_tab_mut();
         let external_assets =
-            external_or_suspicious_assets_referenced(&tab.project, proj_dir.as_deref());
+            external_or_suspicious_assets_referenced(tab.project(), proj_dir.as_deref());
         if !allow_external_assets && let Some(first_ext) = external_assets.first() {
             return Err(BundleError::ExternalAssetBlocked {
                 path: first_ext.display().to_string(),
@@ -453,7 +459,7 @@ impl ChipCutterApp {
         }
 
         let mut fallback: Vec<(&str, &[u8])> = Vec::new();
-        for m_entry in tab.project.models.iter().filter(|m| m.role.is_part()) {
+        for m_entry in tab.project().models.iter().filter(|m| m.role.is_part()) {
             if let Some(loaded) = tab.assets.part_cads.get(&m_entry.id)
                 && !loaded.raw_step_bytes.is_empty()
             {
@@ -462,7 +468,7 @@ impl ChipCutterApp {
             }
         }
         if fallback.is_empty()
-            && let (Some(m), Some(first)) = (&tab.assets.model, tab.project.primary_part_model())
+            && let (Some(m), Some(first)) = (&tab.assets.model, tab.project().primary_part_model())
             && !m.raw_step_bytes.is_empty()
         {
             fallback.push((first.id.as_str(), m.raw_step_bytes.as_slice()));
@@ -470,7 +476,7 @@ impl ChipCutterApp {
         }
 
         let sum = export_chipz_bundle(
-            &tab.project,
+            tab.project(),
             proj_dir.as_deref(),
             &fallback,
             tab.gcode_panel.custom_profiles(),
@@ -503,7 +509,7 @@ impl ChipCutterApp {
         // deleting the caller's directory.
         self.prepare_for_project_replacement(Some(extract_dir), None);
         if let Some(tab) = self.tab_manager.active_tab_mut() {
-            tab.project = unpacked.project;
+            tab.doc_session.replace_document(unpacked.project);
             tab.session.project_file_path = Some(unpacked.project_toml_path);
             tab.session.canonical_source_path = Some(TabManager::canonicalize_path(archive_path));
         }
@@ -520,7 +526,7 @@ impl ChipCutterApp {
         Ok(self
             .tab_manager
             .active_tab()
-            .map_or_else(|| ProjectDocument::new("Untitled"), |t| t.project.clone()))
+            .map_or_else(|| ProjectDocument::new("Untitled"), |t| t.project().clone()))
     }
 
     /// Installs a project without a loaded primary CAD model (e.g., pure-2D or validation-only
@@ -538,10 +544,10 @@ impl ChipCutterApp {
             tab.sim_panel.active_result = None;
             tab.sim_panel.multi_setup_summary = None;
             tab.assets.clear_parts();
-            tab.project = project;
+            tab.doc_session.replace_document(project);
             tab.session.project_file_path = project_dir.map(|d| d.join("project.chip.toml"));
             tab.selection.active_setup_idx =
-                active_setup_idx.min(tab.project.setups.len().saturating_sub(1));
+                active_setup_idx.min(tab.project().setups.len().saturating_sub(1));
             tab.selection.inspector_focus = InspectorFocus::Setup {
                 setup_idx: tab.selection.active_setup_idx,
             };
@@ -597,22 +603,25 @@ impl ChipCutterApp {
         );
         let tab = self.ensure_active_tab_mut();
         let mut assigned_id = tab
-            .project
+            .project()
             .models
             .last()
             .map_or_else(|| "model_1".to_string(), |m| m.id.clone());
         if let Some(wanted) = explicit_id
             && !wanted.trim().is_empty()
             && assigned_id != wanted
-            && tab.project.model_by_id(wanted).is_none()
+            && tab.project().model_by_id(wanted).is_none()
         {
-            if let Some(last) = tab.project.models.last_mut() {
-                last.id = wanted.to_string();
-            }
-            for setup in &mut tab.project.setups {
-                for pl in &mut setup.part_placements {
-                    if pl.model_id == assigned_id {
-                        pl.model_id = wanted.to_string();
+            {
+                let project = tab.legacy_doc_mut();
+                if let Some(last) = project.models.last_mut() {
+                    last.id = wanted.to_string();
+                }
+                for setup in &mut project.setups {
+                    for pl in &mut setup.part_placements {
+                        if pl.model_id == assigned_id {
+                            pl.model_id = wanted.to_string();
+                        }
                     }
                 }
             }
@@ -620,8 +629,10 @@ impl ChipCutterApp {
                 tab.assets.insert_part(wanted.to_string(), state);
             }
             assigned_id = wanted.to_string();
-            tab.assets
-                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            tab.assets.sync_active_setup_composed_model(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
         }
         Ok((assigned_id, doc))
     }
@@ -643,7 +654,7 @@ impl ChipCutterApp {
         let unit_override = self
             .tab_manager
             .active_tab()
-            .and_then(|t| t.project.model_by_id(model_id))
+            .and_then(|t| t.project().model_by_id(model_id))
             .and_then(|m| m.unit_override);
         let doc = chip_cad::load_model_bytes_cad_doc(&source_name, &raw_bytes, unit_override)?;
         let sha256_hex = compute_sha256_hex(&raw_bytes);
@@ -698,55 +709,59 @@ impl ChipCutterApp {
                 .tab_manager
                 .active_tab_mut()
                 .ok_or_else(|| "no active project tab".to_string())?;
-            if setup_idx >= tab.project.setups.len() {
+            if setup_idx >= tab.project().setups.len() {
                 return Err(format!("invalid setup index {setup_idx}"));
             }
             if !tab
-                .project
+                .project()
                 .models
                 .iter()
                 .any(|m| m.role.is_part() && m.id == model_id)
             {
                 return Err(format!("part model '{model_id}' not found in project"));
             }
-            let part_cads = tab.assets.part_cad_docs(&tab.project);
-            tab.history
-                .record_before_edit("Update Setup Part Placement", None, &tab.project);
-            tab.project.seed_setup_part_placements(
-                setup_idx,
-                &part_cads,
-                body_index.map(|_| model_id),
-            );
-            let existing = tab.project.setups[setup_idx]
-                .part_placements
-                .iter()
-                .find(|p| p.matches_key(model_id, body_index))
-                .cloned()
-                .unwrap_or_else(|| match body_index {
-                    Some(bi) => chip_cam::SetupPartPlacement::for_body(
-                        model_id.to_string(),
-                        bi,
-                        part_cads
-                            .get(model_id)
-                            .and_then(|d| d.body_display_name(chip_cad::BodyId(bi)))
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_string),
-                    ),
-                    None => chip_cam::SetupPartPlacement::new(model_id.to_string()),
-                });
-            let updated = chip_cam::SetupPartPlacement {
-                model_id: model_id.to_string(),
-                body_index,
-                included: included.unwrap_or(existing.included),
-                transform: transform.unwrap_or(existing.transform),
-                ..existing
+            let part_cads = tab.assets.part_cad_docs(tab.doc_session.doc());
+            let updated = {
+                let (project, history) = tab.legacy_doc_and_history_mut();
+                history.record_before_edit("Update Setup Part Placement", None, project);
+                project.seed_setup_part_placements(
+                    setup_idx,
+                    &part_cads,
+                    body_index.map(|_| model_id),
+                );
+                let existing = project.setups[setup_idx]
+                    .part_placements
+                    .iter()
+                    .find(|p| p.matches_key(model_id, body_index))
+                    .cloned()
+                    .unwrap_or_else(|| match body_index {
+                        Some(bi) => chip_cam::SetupPartPlacement::for_body(
+                            model_id.to_string(),
+                            bi,
+                            part_cads
+                                .get(model_id)
+                                .and_then(|d| d.body_display_name(chip_cad::BodyId(bi)))
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string),
+                        ),
+                        None => chip_cam::SetupPartPlacement::new(model_id.to_string()),
+                    });
+                let updated = chip_cam::SetupPartPlacement {
+                    model_id: model_id.to_string(),
+                    body_index,
+                    included: included.unwrap_or(existing.included),
+                    transform: transform.unwrap_or(existing.transform),
+                    ..existing
+                };
+                updated.validate().map_err(|e| e.to_string())?;
+                project.apply_setup_part_placement(setup_idx, updated.clone());
+                updated
             };
-            updated.validate().map_err(|e| e.to_string())?;
-            tab.project
-                .apply_setup_part_placement(setup_idx, updated.clone());
             tab.assets.invalidate_composed_cache();
-            tab.assets
-                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            tab.assets.sync_active_setup_composed_model(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
             updated
         };
         self.invalidate_headless_preview_caches();
@@ -771,7 +786,7 @@ impl ChipCutterApp {
             return std::collections::BTreeMap::new();
         };
         tab.assets
-            .part_cad_docs(&tab.project)
+            .part_cad_docs(tab.project())
             .into_iter()
             .map(|(k, v)| (k, v.clone()))
             .collect()
@@ -790,14 +805,17 @@ impl ChipCutterApp {
                 .tab_manager
                 .active_tab_mut()
                 .ok_or_else(|| "no active project tab".to_string())?;
-            tab.history
-                .record_before_edit("Arrange Setup Parts", None, &tab.project);
-            let report =
-                chip_project::arrange_setup_parts(&mut tab.project, setup_idx, &part_cads, options)
-                    .map_err(|e| e.to_string())?;
+            let report = {
+                let (project, history) = tab.legacy_doc_and_history_mut();
+                history.record_before_edit("Arrange Setup Parts", None, project);
+                chip_project::arrange_setup_parts(project, setup_idx, &part_cads, options)
+                    .map_err(|e| e.to_string())?
+            };
             tab.assets.invalidate_composed_cache();
-            tab.assets
-                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            tab.assets.sync_active_setup_composed_model(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
             report
         };
         self.invalidate_headless_preview_caches();
@@ -820,20 +838,24 @@ impl ChipCutterApp {
                 .tab_manager
                 .active_tab_mut()
                 .ok_or_else(|| "no active project tab".to_string())?;
-            tab.history
-                .record_before_edit("Align Setup Parts", None, &tab.project);
-            let report = chip_project::align_setup_parts(
-                &mut tab.project,
-                setup_idx,
-                &part_cads,
-                mode,
-                part_selectors,
-                reference_part,
-            )
-            .map_err(|e| e.to_string())?;
+            let report = {
+                let (project, history) = tab.legacy_doc_and_history_mut();
+                history.record_before_edit("Align Setup Parts", None, project);
+                chip_project::align_setup_parts(
+                    project,
+                    setup_idx,
+                    &part_cads,
+                    mode,
+                    part_selectors,
+                    reference_part,
+                )
+                .map_err(|e| e.to_string())?
+            };
             tab.assets.invalidate_composed_cache();
-            tab.assets
-                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            tab.assets.sync_active_setup_composed_model(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
             report
         };
         self.invalidate_headless_preview_caches();
@@ -847,8 +869,9 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab()
             .ok_or_else(|| "no active project tab".to_string())?;
-        let part_cads = tab.assets.part_cad_docs(&tab.project);
-        chip_project::compose_setup_cad_document(&tab.project, setup_idx, &part_cads).map(|c| c.doc)
+        let part_cads = tab.assets.part_cad_docs(tab.project());
+        chip_project::compose_setup_cad_document(tab.project(), setup_idx, &part_cads)
+            .map(|c| c.doc)
     }
 
     /// Updates `model_transform` on the active tab's `project.setups[setup_idx]` with atomic Undo, invalidates
@@ -864,13 +887,12 @@ impl ChipCutterApp {
                 .tab_manager
                 .active_tab_mut()
                 .ok_or_else(|| "no active project tab".to_string())?;
-            if setup_idx >= tab.project.setups.len() {
+            if setup_idx >= tab.project().setups.len() {
                 return Err(format!("invalid setup index {setup_idx}"));
             }
-            tab.history
-                .record_before_edit("Set Setup Model Pose", None, &tab.project);
-            tab.project
-                .apply_setup_model_transform(setup_idx, transform);
+            let (project, history) = tab.legacy_doc_and_history_mut();
+            history.record_before_edit("Set Setup Model Pose", None, project);
+            project.apply_setup_model_transform(setup_idx, transform);
         }
         self.invalidate_headless_preview_caches();
         self.sync_viewport_scene_state();
@@ -890,15 +912,19 @@ impl ChipCutterApp {
                 .tab_manager
                 .active_tab_mut()
                 .ok_or_else(|| "no active project tab".to_string())?;
-            let before = tab.project.clone();
-            let report =
-                chip_project::apply_part_pattern(&mut tab.project, setup_idx, &part_cads, spec)
+            let before = tab.project().clone();
+            let report = {
+                let (project, history) = tab.legacy_doc_and_history_mut();
+                let report = chip_project::apply_part_pattern(project, setup_idx, &part_cads, spec)
                     .map_err(|e| e.to_string())?;
-            tab.history
-                .record_before_edit("Apply Part Pattern", None, &before);
+                history.record_before_edit("Apply Part Pattern", None, &before);
+                report
+            };
             tab.assets.invalidate_composed_cache();
-            tab.assets
-                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            tab.assets.sync_active_setup_composed_model(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
             report
         };
         self.invalidate_headless_preview_caches();
@@ -918,14 +944,19 @@ impl ChipCutterApp {
                 .tab_manager
                 .active_tab_mut()
                 .ok_or_else(|| "no active project tab".to_string())?;
-            let before = tab.project.clone();
-            let report = chip_project::remove_part_pattern(&mut tab.project, setup_idx, pattern_id)
-                .map_err(|e| e.to_string())?;
-            tab.history
-                .record_before_edit("Clear Part Pattern", None, &before);
+            let before = tab.project().clone();
+            let report = {
+                let (project, history) = tab.legacy_doc_and_history_mut();
+                let report = chip_project::remove_part_pattern(project, setup_idx, pattern_id)
+                    .map_err(|e| e.to_string())?;
+                history.record_before_edit("Clear Part Pattern", None, &before);
+                report
+            };
             tab.assets.invalidate_composed_cache();
-            tab.assets
-                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            tab.assets.sync_active_setup_composed_model(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
             report
         };
         self.invalidate_headless_preview_caches();
@@ -946,15 +977,19 @@ impl ChipCutterApp {
                 .tab_manager
                 .active_tab_mut()
                 .ok_or_else(|| "no active project tab".to_string())?;
-            let before = tab.project.clone();
-            let report =
-                chip_project::nest_setup_sheet(&mut tab.project, setup_idx, &part_cads, spec)
+            let before = tab.project().clone();
+            let report = {
+                let (project, history) = tab.legacy_doc_and_history_mut();
+                let report = chip_project::nest_setup_sheet(project, setup_idx, &part_cads, spec)
                     .map_err(|e| e.to_string())?;
-            tab.history
-                .record_before_edit("Nest Sheet Parts", None, &before);
+                history.record_before_edit("Nest Sheet Parts", None, &before);
+                report
+            };
             tab.assets.invalidate_composed_cache();
-            tab.assets
-                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            tab.assets.sync_active_setup_composed_model(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
             report
         };
         self.invalidate_headless_preview_caches();
