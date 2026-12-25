@@ -12,6 +12,7 @@ pub(crate) mod nesting;
 pub(crate) mod patterns;
 pub(crate) mod pipeline;
 pub(crate) mod placement;
+pub mod query;
 pub(crate) mod reload;
 pub(crate) mod session;
 pub(crate) mod toml_io;
@@ -91,6 +92,13 @@ pub use placement::{
     AlignPartsReport, ArrangePartsOptions, ArrangePartsReport, ArrangedPartSummary, PartAlignMode,
     PlacementError, SetupArrangeMode, ZGroundMode, align_setup_parts, arrange_setup_parts,
     parse_part_key_selector, parse_part_selector,
+};
+pub use query::{
+    Block123ClearanceReadout, ClampClearanceReadout, FlipJigDowelReadout,
+    ParallelsClearanceReadout, PartInstancePoseSummary, PartPairGap, ProjectQuery, QueryContext,
+    QueryError, QueryOutcome, SetupClearanceReport, SetupFixtureSummary, SetupInspectionReport,
+    SetupRotaryInspection, SetupToolpathSummaryReport, StockBorderMargins, VBlockClearanceReadout,
+    ViseClearanceReadout,
 };
 pub use reload::{CadReloadReport, OperationReloadOutcome, rebind_project_to_reloaded_cad};
 pub use session::{CommandError, CommandOutcome, ProjectCommand, ProjectSession};

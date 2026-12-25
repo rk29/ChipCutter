@@ -6,7 +6,7 @@
 //! carryover reference cleanup, Rest Machining dependency invalidation, and atomic Undo/Redo
 //! snapshots across desktop GUI, CLI, and MCP.
 
-use chip_cam::{OperationKind, WorkOffsetSlot};
+use chip_cam::{HeightReference, HeightSpec, OperationKind, WorkOffsetSlot};
 use chip_tools::{ToolId, ToolLibrary};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -22,6 +22,7 @@ use crate::{
         move_setup_to_slot_in_project, remove_setup_in_project,
         set_operation_suppressed_with_report, snapshot_rest_upstream_ids,
     },
+    query::{ProjectQuery, QueryContext, QueryError, QueryOutcome, execute_project_query},
 };
 
 /// Typed Setup & Operation Lifecycle commands executed transactionally by [`ProjectSession::execute`].
@@ -81,10 +82,18 @@ pub enum ProjectCommand {
         op_idx: usize,
         suppressed: bool,
     },
+    /// Sets `doc.setups[setup_idx].operations[op_idx].heights.bottom` to an explicit WCS Z
+    /// elevation (`HeightReference::WcsOrigin`, `z_wcs`), with atomic Undo and Rest Machining
+    /// dependency invalidation.
+    SetOperationBottomHeightWcs {
+        setup_idx: usize,
+        op_idx: usize,
+        z_wcs: f64,
+    },
 }
 
 /// Structured post-mutation result returned by [`ProjectSession::execute`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CommandOutcome {
     SetupAdded {
         setup_idx: usize,
@@ -152,6 +161,15 @@ pub enum CommandOutcome {
         changed: bool,
         invalidated_op_ids: Vec<String>,
     },
+    OperationBottomHeightUpdated {
+        setup_idx: usize,
+        op_idx: usize,
+        op_id: String,
+        old_bottom_height: HeightSpec,
+        new_bottom_height: HeightSpec,
+        changed: bool,
+        invalidated_op_ids: Vec<String>,
+    },
 }
 
 /// Validation errors returned by [`ProjectSession::execute`] before any document or history edit.
@@ -176,6 +194,8 @@ pub enum CommandError {
     LastSetupCannotBeRemoved,
     #[error("{entity} name must not be empty")]
     EmptyName { entity: &'static str },
+    #[error("coordinate '{field}' must be finite")]
+    NonFiniteCoordinate { field: &'static str },
 }
 
 /// Single authoritative session owner pairing a private [`ProjectDocument`] with [`UndoHistory`].
@@ -227,6 +247,16 @@ impl ProjectSession {
     #[inline]
     pub fn doc(&self) -> &ProjectDocument {
         &self.doc
+    }
+
+    /// Executes a typed read-only measurement or inspection [`ProjectQuery`] against the owned
+    /// document and caller-supplied transient runtime [`QueryContext`].
+    pub fn query(
+        &self,
+        query: ProjectQuery,
+        ctx: &QueryContext<'_>,
+    ) -> Result<QueryOutcome, QueryError> {
+        execute_project_query(&self.doc, query, ctx)
     }
 
     /// Returns `true` if at least one Undo snapshot is available.
@@ -619,6 +649,53 @@ impl ProjectSession {
                     invalidated_op_ids,
                 })
             }
+            ProjectCommand::SetOperationBottomHeightWcs {
+                setup_idx,
+                op_idx,
+                z_wcs,
+            } => {
+                self.validate_op_idx(setup_idx, op_idx)?;
+                if !z_wcs.is_finite() {
+                    return Err(CommandError::NonFiniteCoordinate { field: "z_wcs" });
+                }
+                let op_id = self.doc.setups[setup_idx].operations[op_idx].id.clone();
+                let old_bottom_height = self.doc.setups[setup_idx].operations[op_idx]
+                    .heights
+                    .bottom
+                    .clone();
+                let new_bottom_height = HeightSpec::new(HeightReference::WcsOrigin, z_wcs);
+                if old_bottom_height == new_bottom_height {
+                    return Ok(CommandOutcome::OperationBottomHeightUpdated {
+                        setup_idx,
+                        op_idx,
+                        op_id,
+                        old_bottom_height,
+                        new_bottom_height,
+                        changed: false,
+                        invalidated_op_ids: Vec::new(),
+                    });
+                }
+                self.history.record_before_edit(
+                    "Set Operation Bottom Z from Measure",
+                    None,
+                    &self.doc,
+                );
+                self.doc.setups[setup_idx].operations[op_idx].heights.bottom =
+                    new_bottom_height.clone();
+                let invalidated_op_ids = mark_ops_dirty_with_rest_returning_ids(
+                    &mut self.doc.setups[setup_idx],
+                    &[op_idx],
+                );
+                Ok(CommandOutcome::OperationBottomHeightUpdated {
+                    setup_idx,
+                    op_idx,
+                    op_id,
+                    old_bottom_height,
+                    new_bottom_height,
+                    changed: true,
+                    invalidated_op_ids,
+                })
+            }
         }
     }
 }
@@ -743,7 +820,7 @@ mod tests {
         struct CW {
             cmd: Cmd,
         }
-        #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
         struct OW {
             out: Out,
         }
@@ -1493,5 +1570,99 @@ mod tests {
         s.replace_document(ProjectDocument::new("Fresh Project"));
         assert!(s.undo_len() == 0 && s.redo_len() == 0);
         assert_eq!(s.into_document().project_name, "Fresh Project");
+    }
+
+    #[test]
+    fn set_operation_bottom_height_wcs_roundtrips_undo_invalidates_rest_and_rejects_non_finite() {
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct CW {
+            cmd: Cmd,
+        }
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct OW {
+            out: Out,
+        }
+
+        let mut s = rest_session();
+        let old_h = s.doc().setups[0].operations[0].heights.bottom.clone();
+
+        // Reject NaN / Inf / out-of-range before recording history or mutating doc
+        let before = s.doc().clone();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                s.execute(Cmd::SetOperationBottomHeightWcs {
+                    setup_idx: 0,
+                    op_idx: 0,
+                    z_wcs: bad,
+                }),
+                Err(ErrKind::NonFiniteCoordinate { field: "z_wcs" })
+            );
+        }
+        assert_eq!(
+            s.execute(Cmd::SetOperationBottomHeightWcs {
+                setup_idx: 0,
+                op_idx: 9,
+                z_wcs: -5.0,
+            }),
+            Err(ErrKind::OperationOutOfRange {
+                setup_idx: 0,
+                op_idx: 9,
+                op_count: 3,
+            })
+        );
+        assert_eq!(s.undo_len(), 0);
+        assert_eq!(s.doc().setups, before.setups);
+
+        let cmd = Cmd::SetOperationBottomHeightWcs {
+            setup_idx: 0,
+            op_idx: 0,
+            z_wcs: -8.25,
+        };
+        let txt = toml::to_string(&CW { cmd: cmd.clone() }).unwrap();
+        assert_eq!(toml::from_str::<CW>(&txt).unwrap().cmd, cmd);
+
+        let out = s.execute(cmd.clone()).unwrap();
+        let otxt = toml::to_string(&OW { out: out.clone() }).unwrap();
+        assert_eq!(toml::from_str::<OW>(&otxt).unwrap().out, out);
+
+        assert_eq!(
+            out,
+            Out::OperationBottomHeightUpdated {
+                setup_idx: 0,
+                op_idx: 0,
+                op_id: "op_rough".into(),
+                old_bottom_height: old_h.clone(),
+                new_bottom_height: HeightSpec::new(HeightReference::WcsOrigin, -8.25),
+                changed: true,
+                invalidated_op_ids: vec!["op_rough".into(), "op_rest".into(), "op_rest_2".into(),],
+            }
+        );
+        assert!(
+            s.doc().setups[0]
+                .operations
+                .iter()
+                .all(|o| o.runtime_status == OperationStatus::Dirty)
+        );
+        assert_eq!(s.undo_len(), 1);
+
+        // No-op repeat does not push Undo
+        let noop = s.execute(cmd).unwrap();
+        assert!(matches!(
+            noop,
+            Out::OperationBottomHeightUpdated { changed: false, .. }
+        ));
+        assert_eq!(s.undo_len(), 1);
+
+        // Undo restores exact previous height
+        assert_eq!(
+            s.undo().as_deref(),
+            Some("Set Operation Bottom Z from Measure")
+        );
+        assert_eq!(s.doc().setups[0].operations[0].heights.bottom, old_h);
+        assert!(s.redo().is_some());
+        assert_eq!(
+            s.doc().setups[0].operations[0].heights.bottom,
+            HeightSpec::new(HeightReference::WcsOrigin, -8.25)
+        );
     }
 }

@@ -22,6 +22,7 @@ pub(crate) mod stock;
 pub(crate) mod strategies;
 pub mod surface3d;
 pub use chip_cl::toolpath;
+pub mod toolpath_inspect;
 pub(crate) mod validation;
 pub(crate) mod wcs;
 pub(crate) mod workholding;
@@ -120,6 +121,10 @@ pub use toolpath::{
     ClearingSubToolpath, DEFAULT_RAPID_RATE_MM_MIN, DrillCycleSpec, GeneratedToolpath,
     SegmentMotion3D, TabMarker3D, ToolpathBuilder, ToolpathSegment3D, ToolpathStats,
     VerticalArcMove, XyArcMove, expand_drill_cycle_segments,
+};
+pub use toolpath_inspect::{
+    DetectedEntryMode, ToolpathInspectContext, ToolpathInspectionReport, ToolpathSummaryReport,
+    inspect_toolpath, summarize_toolpath,
 };
 pub use validation::{
     CamValidationIssue, CamValidationSeverity, validate_operation_extracted_geometry,

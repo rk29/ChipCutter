@@ -7,6 +7,7 @@
 //! spatial ray-picking.
 
 pub(crate) mod compose;
+pub mod inspect_report;
 pub(crate) mod kernel;
 pub(crate) mod loader;
 pub(crate) mod measurement;
@@ -21,14 +22,19 @@ pub mod topology;
 pub(crate) mod transform;
 
 pub use compose::{ComposedCadDocument, ComposedCadProvenance, ComposedPartInput, PartKey};
+pub use inspect_report::{
+    BodyInspectionSummary, CadModelInspectionReport, CoaxialHoleSummary, FaceTopologyDetail,
+    MeshInspectionSummary, TopologyExpansionPreview, inspect_cad_document,
+};
 pub use kernel::{CadError, CadKernel};
 pub use loader::{
     is_mesh_path, load_model_bytes_cad_doc, load_model_entry_cad_doc,
     load_model_entry_cad_doc_transformed,
 };
 pub use measurement::{
-    MeasureSnapTarget, MeasurementResult, measure_pair, measure_single,
-    snap_brep_edge_to_measure_target, snap_brep_face_to_measure_target,
+    CadMeasureResolveError, CadMeasureTargetSpec, CadMeasurementReport, MeasureSnapTarget,
+    MeasurementResult, build_cad_measurement_report, measure_pair, measure_single,
+    resolve_cad_measure_target, snap_brep_edge_to_measure_target, snap_brep_face_to_measure_target,
     snap_brep_pick_to_measure_target, snap_mesh_hit_to_measure_target,
 };
 pub use mesh::{

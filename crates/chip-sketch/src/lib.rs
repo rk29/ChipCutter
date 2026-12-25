@@ -4,6 +4,7 @@
 pub(crate) mod curve_fit;
 pub(crate) mod dxf_import;
 pub(crate) mod heal_chain;
+pub mod inspect;
 pub(crate) mod model;
 pub(crate) mod picker;
 pub(crate) mod primitives;
@@ -14,6 +15,10 @@ pub(crate) mod typography;
 
 pub use curve_fit::circumcircle_through_three_points;
 pub use dxf_import::{DxfImportOptions, DxfImportReport, import_dxf_bytes, import_dxf_path};
+pub use inspect::{
+    SketchEntityInspection, SketchEntityPairDistance, SketchInspectError, SketchInspectionReport,
+    SketchRegionInspection, SketchResolvedPlane, inspect_sketch_layer,
+};
 pub use model::{
     FaceSketchOriginMode, PlanarVectorRegion, SketchAnchor, SketchDiagnosticKind, SketchEntity,
     SketchEntityEntry, SketchFaceBinding, SketchLayer, SketchPlaneRef, VectorAssetFormat,

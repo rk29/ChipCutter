@@ -12,6 +12,7 @@
 #![deny(unsafe_code)]
 
 pub(crate) mod backend;
+pub mod caliper;
 pub(crate) mod cylindrical;
 #[cfg(feature = "gpu-compute")]
 pub mod gpu;
@@ -23,6 +24,12 @@ pub(crate) mod visual;
 
 pub use backend::{
     CpuExactBackend, SimStockBackend, SimulatedStock, StockCheckpointSnapshot, StockModelKind,
+};
+pub use caliper::{
+    RotaryUZoneSpec, RotaryUZoneSummary, RotaryUZonesReport, StockAirCavity, StockCaliperError,
+    StockGrooveSectionReport, StockPointProbeReport, StockRayProbeReport, StockRaySpan,
+    probe_rotary_u_zones, probe_stock_groove_section, probe_stock_point, probe_stock_ray,
+    stock_kind_slug,
 };
 pub use cylindrical::{
     CylindricalStock, target_mesh_has_rotary_centerline_void, tessellate_cylindrical_stock_mesh,

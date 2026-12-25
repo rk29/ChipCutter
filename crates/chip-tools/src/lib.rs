@@ -2,6 +2,7 @@
 //! `.tools.toml` persistence, and Fusion 360 JSON / `.tools` importer (`chip-tools`).
 
 pub mod builtin;
+pub mod caliper;
 pub(crate) mod envelope;
 pub(crate) mod feeds_speeds;
 #[cfg(feature = "fusion-import")]
@@ -16,6 +17,10 @@ pub(crate) mod thread_tables;
 pub use builtin::{
     default_starter_tool_library, starter_dovetail_60deg_12mm, starter_lollipop_6mm,
     starter_tslot_12mm, starter_undercut_tools,
+};
+pub use caliper::{
+    AxialProfileProbe, CutterProfileZone, HolderStepEntry, ToolCaliperError, ToolProfileReport,
+    inspect_tool_profile,
 };
 pub use envelope::{
     AnalyticCutterEnvelope, CutterEnvelopeShape, HolderProfile, ProfileExtent, ProfileStation,

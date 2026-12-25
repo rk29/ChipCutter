@@ -6,6 +6,7 @@
 
 use chip_math::{COINCIDENCE_TOL_MM, DVec3, DisplayUnit, RigidFrame3};
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::{
     CadDocument, CurveKind, EdgeId, FaceId, PickTarget, SurfaceKind, TopologyGraph,
@@ -880,6 +881,337 @@ fn cylinder_group_axial_extents(
     (min_ax, max_ax, min_z, max_z)
 }
 
+/// Typed target specification for single-entity or two-entity CAD measurement queries
+/// (`ProjectQuery::MeasureCad`, CLI `measure`, MCP `measure`, and GUI Measure mode).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CadMeasureTargetSpec {
+    /// Any B-Rep face by `FaceId` (planar, cylindrical, conical, toroidal, or NURBS).
+    Face { face_id: u32 },
+    /// Explicitly require a planar B-Rep face by `FaceId`.
+    PlanarFace { face_id: u32 },
+    /// Explicitly require a cylindrical B-Rep face (hole/boss) by `FaceId`.
+    CylindricalFace { face_id: u32 },
+    /// Any B-Rep linear, circular, or freeform edge by `EdgeId`.
+    Edge { edge_id: u32 },
+    /// Welded B-Rep vertex by index inside [`TopologyGraph::vertices_mm`].
+    Vertex { vertex_idx: usize },
+    /// Sketch entity by sketch ID and 0-based entity index (resolved in `chip-project`).
+    SketchEntity {
+        sketch_id: String,
+        entity_idx: usize,
+    },
+    /// Explicit 2D/3D sketch point already expressed in Setup WCS.
+    SketchPoint {
+        sketch_id: String,
+        point_wcs: [f64; 3],
+    },
+    /// Explicit sketch circle already expressed in Setup WCS.
+    SketchCircle {
+        sketch_id: String,
+        center_wcs: [f64; 3],
+        diameter_mm: f64,
+    },
+    /// Triangle-mesh surface point in CAD world space (transformed into Setup WCS).
+    MeshPoint {
+        point_world: [f64; 3],
+        normal_world: [f64; 3],
+    },
+    /// Direct 3D point already in Setup WCS coordinates.
+    PointWcs { point_wcs: [f64; 3] },
+}
+
+/// Errors produced while resolving a [`CadMeasureTargetSpec`] against a [`CadDocument`].
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum CadMeasureResolveError {
+    #[error("CAD face #{face_id} not found")]
+    FaceNotFound { face_id: u32 },
+    #[error("CAD face #{face_id} is not planar")]
+    FaceNotPlanar { face_id: u32 },
+    #[error("CAD face #{face_id} is not cylindrical")]
+    FaceNotCylindrical { face_id: u32 },
+    #[error("CAD edge #{edge_id} not found")]
+    EdgeNotFound { edge_id: u32 },
+    #[error("CAD vertex #{vertex_idx} out of range (model has {vertex_count} welded vertices)")]
+    VertexNotFound {
+        vertex_idx: usize,
+        vertex_count: usize,
+    },
+    #[error("sketch entity target must be resolved through ProjectSession::query")]
+    UnresolvedSketchTarget { sketch_id: String },
+    #[error("measurement target coordinates must be finite")]
+    NonFiniteCoordinates,
+}
+
+/// Unified serializable CAD single-entity or pair measurement report (Part A1 + Tool B6).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CadMeasurementReport {
+    pub target_a: MeasureSnapTarget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_b: Option<MeasureSnapTarget>,
+    pub result: MeasurementResult,
+    pub anchor_a_wcs: [f64; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_b_wcs: Option<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_value_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance_3d_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance_xy_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_wcs: Option<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perpendicular_gap_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acute_angle_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supplementary_angle_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_wall_thickness_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_bottom_z_wcs: Option<f64>,
+    pub summary_mm: String,
+}
+
+/// Resolves a [`CadMeasureTargetSpec`] against `doc`, `topo`, and `setup_frame` into an exact
+/// `f64` [`MeasureSnapTarget`] in Setup WCS.
+pub fn resolve_cad_measure_target(
+    doc: &CadDocument,
+    topo: &TopologyGraph,
+    setup_frame: &RigidFrame3,
+    spec: &CadMeasureTargetSpec,
+) -> Result<MeasureSnapTarget, CadMeasureResolveError> {
+    match spec {
+        CadMeasureTargetSpec::Face { face_id } => {
+            let fid = FaceId(*face_id);
+            let face = doc
+                .face(fid)
+                .ok_or(CadMeasureResolveError::FaceNotFound { face_id: *face_id })?;
+            let hit_world = match face.surface {
+                SurfaceKind::Plane { origin_mm, .. } => origin_mm,
+                _ => face.signature.centroid_mm,
+            };
+            snap_brep_face_to_measure_target(doc, topo, setup_frame, fid, hit_world, 0.0)
+                .ok_or(CadMeasureResolveError::FaceNotFound { face_id: *face_id })
+        }
+        CadMeasureTargetSpec::PlanarFace { face_id } => {
+            let fid = FaceId(*face_id);
+            let face = doc
+                .face(fid)
+                .ok_or(CadMeasureResolveError::FaceNotFound { face_id: *face_id })?;
+            let SurfaceKind::Plane { origin_mm, .. } = face.surface else {
+                return Err(CadMeasureResolveError::FaceNotPlanar { face_id: *face_id });
+            };
+            snap_brep_face_to_measure_target(doc, topo, setup_frame, fid, origin_mm, 0.0)
+                .ok_or(CadMeasureResolveError::FaceNotFound { face_id: *face_id })
+        }
+        CadMeasureTargetSpec::CylindricalFace { face_id } => {
+            let fid = FaceId(*face_id);
+            let face = doc
+                .face(fid)
+                .ok_or(CadMeasureResolveError::FaceNotFound { face_id: *face_id })?;
+            if !matches!(face.surface, SurfaceKind::Cylinder { .. }) {
+                return Err(CadMeasureResolveError::FaceNotCylindrical { face_id: *face_id });
+            }
+            snap_brep_face_to_measure_target(
+                doc,
+                topo,
+                setup_frame,
+                fid,
+                face.signature.centroid_mm,
+                0.0,
+            )
+            .ok_or(CadMeasureResolveError::FaceNotFound { face_id: *face_id })
+        }
+        CadMeasureTargetSpec::Edge { edge_id } => {
+            let eid = EdgeId(*edge_id);
+            let edge = doc
+                .edge(eid)
+                .ok_or(CadMeasureResolveError::EdgeNotFound { edge_id: *edge_id })?;
+            snap_brep_edge_to_measure_target(doc, setup_frame, eid, edge.signature.centroid_mm, 0.0)
+                .ok_or(CadMeasureResolveError::EdgeNotFound { edge_id: *edge_id })
+        }
+        CadMeasureTargetSpec::Vertex { vertex_idx } => {
+            let Some(&v_world) = topo.vertices_mm.get(*vertex_idx) else {
+                return Err(CadMeasureResolveError::VertexNotFound {
+                    vertex_idx: *vertex_idx,
+                    vertex_count: topo.vertices_mm.len(),
+                });
+            };
+            Ok(MeasureSnapTarget::BRepVertex {
+                pos_wcs: setup_frame.world_to_local_point(v_world),
+            })
+        }
+        CadMeasureTargetSpec::SketchEntity { sketch_id, .. } => {
+            Err(CadMeasureResolveError::UnresolvedSketchTarget {
+                sketch_id: sketch_id.clone(),
+            })
+        }
+        CadMeasureTargetSpec::SketchPoint {
+            sketch_id,
+            point_wcs,
+        } => {
+            let p = DVec3::from_array(*point_wcs);
+            if !p.is_finite() {
+                return Err(CadMeasureResolveError::NonFiniteCoordinates);
+            }
+            Ok(MeasureSnapTarget::SketchPoint {
+                sketch_id: sketch_id.clone(),
+                pos_wcs: p,
+            })
+        }
+        CadMeasureTargetSpec::SketchCircle {
+            sketch_id,
+            center_wcs,
+            diameter_mm,
+        } => {
+            let c = DVec3::from_array(*center_wcs);
+            if !c.is_finite() || !diameter_mm.is_finite() || *diameter_mm <= 0.0 {
+                return Err(CadMeasureResolveError::NonFiniteCoordinates);
+            }
+            Ok(MeasureSnapTarget::SketchCircle {
+                sketch_id: sketch_id.clone(),
+                center_wcs: c,
+                diameter_mm: *diameter_mm,
+            })
+        }
+        CadMeasureTargetSpec::MeshPoint {
+            point_world,
+            normal_world,
+        } => {
+            let p = DVec3::from_array(*point_world);
+            let n = DVec3::from_array(*normal_world);
+            if !p.is_finite() || !n.is_finite() {
+                return Err(CadMeasureResolveError::NonFiniteCoordinates);
+            }
+            Ok(snap_mesh_hit_to_measure_target(p, n, setup_frame))
+        }
+        CadMeasureTargetSpec::PointWcs { point_wcs } => {
+            let p = DVec3::from_array(*point_wcs);
+            if !p.is_finite() {
+                return Err(CadMeasureResolveError::NonFiniteCoordinates);
+            }
+            Ok(MeasureSnapTarget::BRepVertex { pos_wcs: p })
+        }
+    }
+}
+
+/// Builds a unified [`CadMeasurementReport`] from one or two resolved [`MeasureSnapTarget`]s.
+pub fn build_cad_measurement_report(
+    target_a: MeasureSnapTarget,
+    target_b: Option<MeasureSnapTarget>,
+) -> CadMeasurementReport {
+    let result = match &target_b {
+        Some(tb) => measure_pair(&target_a, tb),
+        None => measure_single(&target_a),
+    };
+    let anchor_a = target_a.anchor_wcs();
+    let anchor_b = target_b.as_ref().map(MeasureSnapTarget::anchor_wcs);
+    let suggested_bottom_z_wcs = target_b
+        .as_ref()
+        .and_then(MeasureSnapTarget::suggested_bottom_z_wcs)
+        .or_else(|| target_a.suggested_bottom_z_wcs());
+    let summary_mm = result.format_copy_text(DisplayUnit::Millimeter);
+
+    let mut primary_value_mm = None;
+    let mut distance_3d_mm = None;
+    let mut distance_xy_mm = None;
+    let mut delta_wcs = None;
+    let mut perpendicular_gap_mm = None;
+    let mut acute_angle_deg = None;
+    let mut supplementary_angle_deg = None;
+    let mut min_wall_thickness_mm = None;
+
+    match &result {
+        MeasurementResult::SingleEntity {
+            primary_value_mm: pv,
+            ..
+        } => {
+            primary_value_mm = *pv;
+        }
+        MeasurementResult::PointToPoint {
+            distance_3d_mm: d3,
+            delta_wcs: d,
+            distance_xy_mm: dxy,
+            ..
+        } => {
+            distance_3d_mm = Some(*d3);
+            distance_xy_mm = Some(*dxy);
+            delta_wcs = Some([d.x, d.y, d.z]);
+            primary_value_mm = Some(*d3);
+        }
+        MeasurementResult::ParallelPlanes {
+            p1_wcs,
+            p2_wcs,
+            perpendicular_gap_mm: gap,
+            distance_3d_mm: d3,
+            ..
+        } => {
+            let d = *p2_wcs - *p1_wcs;
+            distance_3d_mm = Some(*d3);
+            distance_xy_mm = Some(d.x.hypot(d.y));
+            delta_wcs = Some([d.x, d.y, d.z]);
+            perpendicular_gap_mm = Some(*gap);
+            primary_value_mm = Some(*gap);
+        }
+        MeasurementResult::AngledPlanes {
+            acute_angle_deg: ac,
+            supplementary_angle_deg: sup,
+            ..
+        } => {
+            acute_angle_deg = Some(*ac);
+            supplementary_angle_deg = Some(*sup);
+        }
+        MeasurementResult::CylinderToCylinder {
+            center_distance_3d_mm,
+            center_distance_xy_mm,
+            perpendicular_pitch_mm,
+            delta_wcs: d,
+            min_wall_thickness_mm: wall,
+            ..
+        } => {
+            distance_3d_mm = Some(*center_distance_3d_mm);
+            distance_xy_mm = Some(*center_distance_xy_mm);
+            delta_wcs = Some([d.x, d.y, d.z]);
+            perpendicular_gap_mm = *perpendicular_pitch_mm;
+            min_wall_thickness_mm = *wall;
+            primary_value_mm = Some(*center_distance_xy_mm);
+        }
+        MeasurementResult::PointToPlane {
+            point_wcs,
+            plane_point_wcs,
+            abs_distance_mm,
+            ..
+        } => {
+            let d = *point_wcs - *plane_point_wcs;
+            distance_3d_mm = Some(d.length());
+            distance_xy_mm = Some(d.x.hypot(d.y));
+            delta_wcs = Some([d.x, d.y, d.z]);
+            perpendicular_gap_mm = Some(*abs_distance_mm);
+            primary_value_mm = Some(*abs_distance_mm);
+        }
+    }
+
+    CadMeasurementReport {
+        target_a,
+        target_b,
+        result,
+        anchor_a_wcs: [anchor_a.x, anchor_a.y, anchor_a.z],
+        anchor_b_wcs: anchor_b.map(|b| [b.x, b.y, b.z]),
+        primary_value_mm,
+        distance_3d_mm,
+        distance_xy_mm,
+        delta_wcs,
+        perpendicular_gap_mm,
+        acute_angle_deg,
+        supplementary_angle_deg,
+        min_wall_thickness_mm,
+        suggested_bottom_z_wcs,
+        summary_mm,
+    }
+}
+
 #[inline]
 fn safe_unit(v: DVec3, fallback: DVec3) -> DVec3 {
     let n = v.normalize_or_zero();
@@ -1001,5 +1333,126 @@ mod tests {
             }
             other => panic!("expected PointToPlane, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn resolves_single_and_pair_specs_for_face_edge_vertex_and_rejects_unknown_ids() {
+        let step = sample_multi_feature_bracket_step(false).unwrap();
+        let doc = MonstertruckKernel
+            .load_step_bytes("bracket.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+            .unwrap();
+        let topo = TopologyGraph::build(&doc);
+        let frame = RigidFrame3::IDENTITY;
+
+        let planar_fid = doc
+            .faces
+            .iter()
+            .find(|f| matches!(f.surface, SurfaceKind::Plane { .. }))
+            .unwrap()
+            .id
+            .0;
+        let line_eid = doc
+            .edges
+            .iter()
+            .find(|e| matches!(e.curve, CurveKind::Line { .. }))
+            .unwrap()
+            .id
+            .0;
+        let arc_eid = doc
+            .edges
+            .iter()
+            .find(|e| matches!(e.curve, CurveKind::CircleArc { .. }))
+            .unwrap()
+            .id
+            .0;
+
+        let f_snap = resolve_cad_measure_target(
+            &doc,
+            &topo,
+            &frame,
+            &CadMeasureTargetSpec::PlanarFace {
+                face_id: planar_fid,
+            },
+        )
+        .unwrap();
+        assert!(matches!(f_snap, MeasureSnapTarget::BRepPlanarFace { .. }));
+
+        let l_snap = resolve_cad_measure_target(
+            &doc,
+            &topo,
+            &frame,
+            &CadMeasureTargetSpec::Edge { edge_id: line_eid },
+        )
+        .unwrap();
+        assert!(matches!(
+            l_snap,
+            MeasureSnapTarget::BRepEdge {
+                arc_radius_mm: None,
+                ..
+            }
+        ));
+
+        let a_snap = resolve_cad_measure_target(
+            &doc,
+            &topo,
+            &frame,
+            &CadMeasureTargetSpec::Edge { edge_id: arc_eid },
+        )
+        .unwrap();
+        assert!(matches!(
+            a_snap,
+            MeasureSnapTarget::BRepEdge {
+                arc_radius_mm: Some(_),
+                ..
+            }
+        ));
+
+        let v0 = resolve_cad_measure_target(
+            &doc,
+            &topo,
+            &frame,
+            &CadMeasureTargetSpec::Vertex { vertex_idx: 0 },
+        )
+        .unwrap();
+        let v1 = resolve_cad_measure_target(
+            &doc,
+            &topo,
+            &frame,
+            &CadMeasureTargetSpec::Vertex { vertex_idx: 1 },
+        )
+        .unwrap();
+        let pair = build_cad_measurement_report(v0, Some(v1));
+        assert!(pair.distance_3d_mm.unwrap() >= 0.0);
+        assert!(pair.delta_wcs.is_some());
+
+        assert!(matches!(
+            resolve_cad_measure_target(
+                &doc,
+                &topo,
+                &frame,
+                &CadMeasureTargetSpec::Face { face_id: 999_999 }
+            ),
+            Err(CadMeasureResolveError::FaceNotFound { face_id: 999_999 })
+        ));
+        assert!(matches!(
+            resolve_cad_measure_target(
+                &doc,
+                &topo,
+                &frame,
+                &CadMeasureTargetSpec::Edge { edge_id: 999_999 }
+            ),
+            Err(CadMeasureResolveError::EdgeNotFound { edge_id: 999_999 })
+        ));
+        assert!(matches!(
+            resolve_cad_measure_target(
+                &doc,
+                &topo,
+                &frame,
+                &CadMeasureTargetSpec::Vertex {
+                    vertex_idx: 999_999
+                }
+            ),
+            Err(CadMeasureResolveError::VertexNotFound { .. })
+        ));
     }
 }
