@@ -27,7 +27,7 @@ use chip_machines::{
 };
 use chip_math::{DisplayUnit, EvalContext, ParamLength};
 use chip_project::{
-    ProjectDocument, TempExtractGuard, ToolpathCache, compose_setup_cad_document,
+    ProjectDocument, ProjectSession, TempExtractGuard, ToolpathCache, compose_setup_cad_document,
     load_project_or_chipz, load_project_part_cads,
 };
 use chip_tools::{
@@ -181,7 +181,7 @@ impl McpSessionContext {
 
 /// Complete mutable session state owned by [`crate::HeadlessMcpBackend`].
 pub struct McpSessionState {
-    pub project: ProjectDocument,
+    pub session: ProjectSession,
     pub assets: LoadedCadAssets,
     pub toolpath_cache: ToolpathCache,
     pub context: McpSessionContext,
@@ -197,7 +197,7 @@ impl McpSessionState {
             proj.ensure_tool_embedded(&t);
         }
         Self {
-            project: proj,
+            session: ProjectSession::new(proj),
             assets: LoadedCadAssets::default(),
             toolpath_cache: ToolpathCache::new(256),
             context: McpSessionContext {
@@ -208,6 +208,12 @@ impl McpSessionState {
             },
             _chipz_temp_guard: None,
         }
+    }
+
+    /// Returns a read-only reference to the active [`ProjectDocument`].
+    #[must_use]
+    pub fn project(&self) -> &ProjectDocument {
+        self.session.doc()
     }
 
     /// Opens an existing `.chip.toml` or `.chipz` bundle into this session.
@@ -228,7 +234,7 @@ impl McpSessionState {
         {
             self.assets = LoadedCadAssets::default();
         }
-        self.project = loaded.proj;
+        self.session.replace_document(loaded.proj);
         self.toolpath_cache = ToolpathCache::new(256);
         self.context.project_path = Some(path.to_path_buf());
         self.context.project_dir = dir;
@@ -238,13 +244,17 @@ impl McpSessionState {
 }
 
 /// Stateless dispatcher executing all 53 core CAM tools and 9 resource endpoints against
-/// `(&mut ProjectDocument, &mut LoadedCadAssets, &mut ToolpathCache, &mut McpSessionContext)`.
+/// `(&mut ProjectSession, &mut LoadedCadAssets, &mut ToolpathCache, &mut McpSessionContext)`.
 pub struct McpSessionExecutor;
 
 impl McpSessionExecutor {
-    /// Executes a core CAM tool with write-gate enforcement.
-    pub fn execute_tool(
-        project: &mut ProjectDocument,
+    /// Executes a core CAM tool against a [`ProjectSession`] with write-gate enforcement.
+    ///
+    /// Migrated Setup & Operation Lifecycle tools (`setup_manage`, `op_add`, `op_manage`)
+    /// execute directly via [`ProjectSession::execute`]; unmigrated domains temporarily borrow
+    /// [`ProjectSession::legacy_doc_mut`].
+    pub fn execute_tool_in_session(
+        session: &mut ProjectSession,
         assets: &mut LoadedCadAssets,
         cache: &mut ToolpathCache,
         ctx: &mut McpSessionContext,
@@ -259,108 +269,158 @@ impl McpSessionExecutor {
         }
 
         let res = match name {
-            // Project & Models
-            "project_new" => project_cad::tool_project_new(project, assets, cache, ctx, &args),
-            "project_open" => {
-                project_cad::tool_project_open(project, assets, cache, ctx, temp_guard, &args)
-            }
-            "project_save" => project_cad::tool_project_save(project, ctx, &args),
-            "project_info" => project_cad::tool_project_info(project, ctx),
-            "project_set_properties" => {
-                project_cad::tool_project_set_properties(project, ctx, &args)
-            }
-            "project_swap_machine" => project_cad::tool_project_swap_machine(project, ctx, &args),
-            "project_models" => {
-                project_cad::tool_project_models(project, assets, cache, ctx, &args)
-            }
+            // Migrated Setup & Operation Lifecycle tools
+            "setup_manage" => setups_workholding::tool_setup_manage(session, &args),
+            "op_add" => ops_pipeline::tool_op_add(session, ctx, &args),
+            "op_manage" => ops_pipeline::tool_op_manage(session, &args),
 
-            // CAD, Mesh, Sketch, & Analysis
-            "cad_inspect" => project_cad::tool_cad_inspect(project, assets, ctx, &args),
-            "cad_import_mesh" => {
-                project_cad::tool_cad_import_mesh(project, assets, cache, ctx, &args)
-            }
-            "cad_import_2d" => project_cad::tool_cad_import_2d(project, assets, cache, ctx, &args),
-            "measure" => project_cad::tool_measure(project, assets, ctx, &args),
-            "reach_analyze" => project_cad::tool_reach_analyze(project, assets, &args),
-            "sketch_list" => project_cad::tool_sketch_list(project),
-            "sketch_manage" => project_cad::tool_sketch_manage(project, assets, ctx, &args),
-
-            // Setups, WCS, Stock, & Rotary
-            "setup_list" => setups_workholding::tool_setup_list(project),
-            "setup_inspect" => setups_workholding::tool_setup_inspect(project, assets, &args),
-            "setup_manage" => setups_workholding::tool_setup_manage(project, &args),
-            "setup_set_stock" => setups_workholding::tool_setup_set_stock(project, &args),
-            "setup_set_wcs" => setups_workholding::tool_setup_set_wcs(project, assets, &args),
-            "setup_set_model_pose" => {
-                setups_workholding::tool_setup_set_model_pose(project, assets, &args)
-            }
-            "setup_set_part_pose" => {
-                setups_workholding::tool_setup_set_part_pose(project, assets, &args)
-            }
-            "setup_arrange_parts" => {
-                setups_workholding::tool_setup_arrange_parts(project, assets, &args)
-            }
-            "setup_align_parts" => {
-                setups_workholding::tool_setup_align_parts(project, assets, &args)
-            }
-            "setup_pattern_parts" => {
-                nesting_patterns::tool_setup_pattern_parts(project, assets, &args)
-            }
-            "setup_nest_sheet" => nesting_patterns::tool_setup_nest_sheet(project, assets, &args),
-            "setup_set_rotary" => setups_workholding::tool_setup_set_rotary(project, &args),
-
-            // Workholding & Keep-Outs
+            // Read-only tools (never need mutable document access)
+            "project_info" => project_cad::tool_project_info(session.doc(), ctx),
+            "cad_inspect" => project_cad::tool_cad_inspect(session.doc(), assets, ctx, &args),
+            "measure" => project_cad::tool_measure(session.doc(), assets, ctx, &args),
+            "reach_analyze" => project_cad::tool_reach_analyze(session.doc(), assets, &args),
+            "sketch_list" => project_cad::tool_sketch_list(session.doc()),
+            "setup_list" => setups_workholding::tool_setup_list(session.doc()),
+            "setup_inspect" => setups_workholding::tool_setup_inspect(session.doc(), assets, &args),
             "workholding_list" => {
-                setups_workholding::tool_workholding_list(project, assets, ctx, &args)
+                setups_workholding::tool_workholding_list(session.doc(), assets, ctx, &args)
             }
-            "workholding_add" => setups_workholding::tool_workholding_add(project, assets, &args),
-            "workholding_remove" => setups_workholding::tool_workholding_remove(project, &args),
-            "workholding_wizard" => {
-                setups_workholding::tool_workholding_wizard(project, assets, ctx, &args)
-            }
-            "keepout_manage" => setups_workholding::tool_keepout_manage(project, &args),
-
-            // Tools, Materials, Machines, & Posts
-            "tools_list" => tools_profiles::tool_tools_list(project, ctx, &args),
-            "tools_manage" => tools_profiles::tool_tools_manage(project, ctx, &args),
+            "tools_list" => tools_profiles::tool_tools_list(session.doc(), ctx, &args),
             "tools_calc" => tools_profiles::tool_tools_calc(&args),
-            "tools_match_preset" => tools_profiles::tool_tools_match_preset(project, ctx, &args),
+            "tools_match_preset" => {
+                tools_profiles::tool_tools_match_preset(session.doc(), ctx, &args)
+            }
             "materials_list" => tools_profiles::tool_materials_list(),
             "machines_manage" => tools_profiles::tool_machines_manage(ctx, &args),
             "posts_manage" => tools_profiles::tool_posts_manage(ctx, &args),
+            "op_list" => ops_pipeline::tool_op_list(session.doc(), &args),
+            "op_inspect" => ops_pipeline::tool_op_inspect(session.doc(), &args),
+            "advisor_check" => ops_pipeline::tool_advisor_check(session.doc(), assets, ctx, &args),
+            "verify_gcode" => backplot::tool_verify_gcode(session.doc(), ctx, &args),
 
-            // Operations
-            "op_list" => ops_pipeline::tool_op_list(project, &args),
-            "op_inspect" => ops_pipeline::tool_op_inspect(project, &args),
-            "op_add" => ops_pipeline::tool_op_add(project, ctx, &args),
-            "op_edit" => ops_pipeline::tool_op_edit(project, ctx, &args),
-            "op_select" => ops_pipeline::tool_op_select(project, assets, &args),
-            "op_manage" => ops_pipeline::tool_op_manage(project, &args),
+            // Unmigrated mutating tools (routed via legacy_doc_mut until their phase lands)
+            _ => {
+                let project = session.legacy_doc_mut();
+                match name {
+                    // Project & Models
+                    "project_new" => {
+                        project_cad::tool_project_new(project, assets, cache, ctx, &args)
+                    }
+                    "project_open" => project_cad::tool_project_open(
+                        project, assets, cache, ctx, temp_guard, &args,
+                    ),
+                    "project_save" => project_cad::tool_project_save(project, ctx, &args),
+                    "project_set_properties" => {
+                        project_cad::tool_project_set_properties(project, ctx, &args)
+                    }
+                    "project_swap_machine" => {
+                        project_cad::tool_project_swap_machine(project, ctx, &args)
+                    }
+                    "project_models" => {
+                        project_cad::tool_project_models(project, assets, cache, ctx, &args)
+                    }
 
-            // Advisor, Pipeline, Bundles, & Samples
-            "advisor_check" => ops_pipeline::tool_advisor_check(project, assets, ctx, &args),
-            "advisor_fix" => ops_pipeline::tool_advisor_fix(project, assets, ctx, &args),
-            "validate" => ops_pipeline::tool_validate(project, assets, cache, ctx, &args),
-            "generate" => ops_pipeline::tool_generate(project, assets, cache, ctx, &args),
-            "simulate" => ops_pipeline::tool_simulate(project, assets, cache, ctx, &args),
-            "verify_gcode" => backplot::tool_verify_gcode(project, ctx, &args),
-            "build_gcode" => ops_pipeline::tool_build_gcode(project, assets, cache, ctx, &args),
-            "bundle_manage" => ops_pipeline::tool_bundle_manage(project, ctx, &args),
-            "samples_manage" => {
-                project_cad::tool_samples_manage(project, assets, cache, ctx, &args)
-            }
+                    // CAD, Mesh, & Sketch mutations
+                    "cad_import_mesh" => {
+                        project_cad::tool_cad_import_mesh(project, assets, cache, ctx, &args)
+                    }
+                    "cad_import_2d" => {
+                        project_cad::tool_cad_import_2d(project, assets, cache, ctx, &args)
+                    }
+                    "sketch_manage" => project_cad::tool_sketch_manage(project, assets, ctx, &args),
 
-            other => {
-                return Err(McpError::ToolNotFound(format!(
-                    "unknown MCP tool '{other}'"
-                )));
+                    // Setup properties, WCS, Stock, Placement, & Rotary
+                    "setup_set_stock" => setups_workholding::tool_setup_set_stock(project, &args),
+                    "setup_set_wcs" => {
+                        setups_workholding::tool_setup_set_wcs(project, assets, &args)
+                    }
+                    "setup_set_model_pose" => {
+                        setups_workholding::tool_setup_set_model_pose(project, assets, &args)
+                    }
+                    "setup_set_part_pose" => {
+                        setups_workholding::tool_setup_set_part_pose(project, assets, &args)
+                    }
+                    "setup_arrange_parts" => {
+                        setups_workholding::tool_setup_arrange_parts(project, assets, &args)
+                    }
+                    "setup_align_parts" => {
+                        setups_workholding::tool_setup_align_parts(project, assets, &args)
+                    }
+                    "setup_pattern_parts" => {
+                        nesting_patterns::tool_setup_pattern_parts(project, assets, &args)
+                    }
+                    "setup_nest_sheet" => {
+                        nesting_patterns::tool_setup_nest_sheet(project, assets, &args)
+                    }
+                    "setup_set_rotary" => setups_workholding::tool_setup_set_rotary(project, &args),
+
+                    // Workholding & Keep-Outs
+                    "workholding_add" => {
+                        setups_workholding::tool_workholding_add(project, assets, &args)
+                    }
+                    "workholding_remove" => {
+                        setups_workholding::tool_workholding_remove(project, &args)
+                    }
+                    "workholding_wizard" => {
+                        setups_workholding::tool_workholding_wizard(project, assets, ctx, &args)
+                    }
+                    "keepout_manage" => setups_workholding::tool_keepout_manage(project, &args),
+
+                    // Tools
+                    "tools_manage" => tools_profiles::tool_tools_manage(project, ctx, &args),
+
+                    // Operations (non-lifecycle)
+                    "op_edit" => ops_pipeline::tool_op_edit(project, ctx, &args),
+                    "op_select" => ops_pipeline::tool_op_select(project, assets, &args),
+
+                    // Advisor, Pipeline, Bundles, & Samples
+                    "advisor_fix" => ops_pipeline::tool_advisor_fix(project, assets, ctx, &args),
+                    "validate" => ops_pipeline::tool_validate(project, assets, cache, ctx, &args),
+                    "generate" => ops_pipeline::tool_generate(project, assets, cache, ctx, &args),
+                    "simulate" => ops_pipeline::tool_simulate(project, assets, cache, ctx, &args),
+                    "build_gcode" => {
+                        ops_pipeline::tool_build_gcode(project, assets, cache, ctx, &args)
+                    }
+                    "bundle_manage" => ops_pipeline::tool_bundle_manage(project, ctx, &args),
+                    "samples_manage" => {
+                        project_cad::tool_samples_manage(project, assets, cache, ctx, &args)
+                    }
+
+                    other => {
+                        return Err(McpError::ToolNotFound(format!(
+                            "unknown MCP tool '{other}'"
+                        )));
+                    }
+                }
             }
         };
+
+        if matches!(name, "project_new" | "project_open") && res.is_ok() {
+            session.clear_history();
+        }
 
         match res {
             Ok(val) => CallToolResult::json(&val),
             Err(domain_err) => Ok(CallToolResult::error(domain_err)),
         }
+    }
+
+    /// Transitional Wave 2 compatibility shim executing a core CAM tool against a raw
+    /// `&mut ProjectDocument` so `chip-gui`'s MCP bridge compiles cleanly until `p53-m5`.
+    pub fn execute_tool(
+        project: &mut ProjectDocument,
+        assets: &mut LoadedCadAssets,
+        cache: &mut ToolpathCache,
+        ctx: &mut McpSessionContext,
+        temp_guard: &mut Option<TempExtractGuard>,
+        name: &str,
+        args: Value,
+    ) -> Result<CallToolResult, McpError> {
+        let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        let res =
+            Self::execute_tool_in_session(&mut session, assets, cache, ctx, temp_guard, name, args);
+        *project = session.into_document();
+        res
     }
 
     /// Reads any of the 7 core static resources or 2 parameterized resource templates.

@@ -12,16 +12,15 @@ use chip_cam::{
 };
 use chip_math::{DVec3, ParamLength};
 use chip_project::{
-    ArrangePartsOptions, FixturePlateWorkflowConfig, FlipAxis, FlipJigConfig, FlipJigPinCount,
-    PartAlignMode, ProjectDocument, QuickFixturePreset, SetupArrangeMode, SoftJawConfig,
-    UndoHistory, ZGroundMode, add_block123_fixture_in_setup, add_fixture_plate_in_setup,
-    add_fixture_preset_in_setup, add_parallels_fixture_in_setup, add_plate_clamp,
-    add_plate_dowel_pin, add_rotary_module_fixture_in_setup, add_setup_in_project,
-    add_vblock_fixture_in_setup, add_vise_preset_in_setup, align_setup_parts,
-    apply_fixture_plate_workflow_plan, apply_flip_jig_plan, apply_soft_jaw_plan,
+    ArrangePartsOptions, CommandOutcome, FixturePlateWorkflowConfig, FlipAxis, FlipJigConfig,
+    FlipJigPinCount, PartAlignMode, ProjectCommand, ProjectDocument, ProjectSession,
+    QuickFixturePreset, SetupArrangeMode, SoftJawConfig, UndoHistory, ZGroundMode,
+    add_block123_fixture_in_setup, add_fixture_plate_in_setup, add_fixture_preset_in_setup,
+    add_parallels_fixture_in_setup, add_plate_clamp, add_plate_dowel_pin,
+    add_rotary_module_fixture_in_setup, add_vblock_fixture_in_setup, add_vise_preset_in_setup,
+    align_setup_parts, apply_fixture_plate_workflow_plan, apply_flip_jig_plan, apply_soft_jaw_plan,
     arrange_setup_parts, build_fixture_plate_workflow, build_soft_jaw_plan,
-    build_two_sided_flip_jig, duplicate_setup_in_project, mark_shared_avoid_dependents_dirty,
-    move_setup_to_slot_in_project, next_shared_avoid_id_and_name,
+    build_two_sided_flip_jig, mark_shared_avoid_dependents_dirty, next_shared_avoid_id_and_name,
     set_shared_avoid_for_all_setup_ops, toggle_shared_avoid_link,
 };
 use serde_json::{Value, json};
@@ -209,95 +208,101 @@ pub(crate) fn tool_setup_inspect(
 }
 
 pub(crate) fn tool_setup_manage(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     args: &Value,
 ) -> Result<Value, String> {
+    use CommandOutcome as Out;
+    use ProjectCommand as Cmd;
+
     let action = req_str(args, "action")?;
-    match action {
-        "add" => {
-            let (new_idx, _) = add_setup_in_project(project);
-            if let Some(name) = arg_str(args, "name") {
-                project.setups[new_idx].name = name.to_string();
+    let name = args.get("name").and_then(Value::as_str).map(str::to_string);
+    let cmd = if action == "add" {
+        let work_offset = arg_str(args, "wcs_slot")
+            .map(WorkOffsetSlot::parse)
+            .transpose()?;
+        Cmd::AddSetup { name, work_offset }
+    } else {
+        let setup_idx = find_setup_index(session.doc(), arg_str(args, "setup"))?;
+        match action {
+            "duplicate" => Cmd::DuplicateSetup { setup_idx, name },
+            "remove" => Cmd::RemoveSetup { setup_idx },
+            "reorder" => {
+                let to =
+                    arg_usize(args, "to_index").ok_or("reorder requires integer 'to_index'")?;
+                let n = session.doc().setups.len();
+                if to >= n {
+                    return Err(format!(
+                        "to_index {to} out of range (project has {n} setup(s))"
+                    ));
+                }
+                let to_slot = if to > setup_idx { to + 1 } else { to };
+                Cmd::ReorderSetup {
+                    from_idx: setup_idx,
+                    to_slot,
+                }
             }
-            if let Some(slot_raw) = arg_str(args, "wcs_slot") {
-                project.setups[new_idx].wcs_slot = WorkOffsetSlot::parse(slot_raw)?;
+            "rename" => Cmd::RenameSetup {
+                setup_idx,
+                name: name.ok_or("missing required string argument 'name'")?,
+            },
+            "set_post" | "set_target_bodies" | "set_carryover" => {
+                let setup = &mut session.legacy_doc_mut().setups[setup_idx];
+                return match action {
+                    "set_post" => {
+                        setup.post_profile = req_str(args, "post")?.to_string();
+                        Ok(json!({ "setup_id": setup.id, "post_profile": setup.post_profile }))
+                    }
+                    "set_target_bodies" => {
+                        let arr = args
+                            .get("target_bodies")
+                            .and_then(Value::as_array)
+                            .ok_or("set_target_bodies requires integer array 'target_bodies'")?;
+                        let ids: Vec<u32> = arr
+                            .iter()
+                            .filter_map(|v| v.as_u64().and_then(|n| u32::try_from(n).ok()))
+                            .collect();
+                        setup.target_bodies = ids.iter().copied().map(BodyId).collect();
+                        setup.operations.iter_mut().for_each(|op| op.mark_dirty());
+                        Ok(json!({ "setup_id": setup.id, "target_bodies": ids }))
+                    }
+                    _ => {
+                        let upstream =
+                            arg_str(args, "carryover_from_setup_id").map(ToOwned::to_owned);
+                        setup.carryover_from_setup_id = upstream.clone();
+                        setup.operations.iter_mut().for_each(|op| op.mark_dirty());
+                        Ok(json!({ "setup_id": setup.id, "carryover_from_setup_id": upstream }))
+                    }
+                };
             }
-            let s = &project.setups[new_idx];
-            Ok(json!({
-                "index": new_idx,
-                "id": s.id,
-                "name": s.name,
-                "wcs_slot": s.wcs_slot.label(),
-            }))
+            other => return Err(format!("unsupported setup_manage action '{other}'")),
         }
-        "duplicate" => {
-            let src = find_setup_index(project, arg_str(args, "setup"))?;
-            let dst = duplicate_setup_in_project(project, src)
-                .ok_or_else(|| format!("failed to duplicate setup #{src}"))?;
-            let s = &project.setups[dst];
-            Ok(json!({ "index": dst, "id": s.id, "name": s.name }))
+    };
+    match session.execute(cmd).map_err(|e| e.to_string())? {
+        Out::SetupAdded {
+            setup_idx: i,
+            setup_id: id,
+            wcs_slot: w,
         }
-        "remove" => {
-            if project.setups.len() <= 1 {
-                return Err("cannot remove the last remaining setup in a project".to_string());
-            }
-            let idx = find_setup_index(project, arg_str(args, "setup"))?;
-            let removed = project.setups.remove(idx);
-            Ok(json!({ "removed_setup_id": removed.id, "remaining_setups": project.setups.len() }))
-        }
-        "reorder" => {
-            let from = find_setup_index(project, arg_str(args, "setup"))?;
-            let to_idx = arg_usize(args, "to_index")
-                .ok_or_else(|| "reorder requires integer 'to_index'".to_string())?;
-            let to_slot = if to_idx > from { to_idx + 1 } else { to_idx };
-            let moved_to = move_setup_to_slot_in_project(project, from, to_slot).unwrap_or(from);
-            Ok(json!({ "from_index": from, "to_index": moved_to }))
-        }
-        "set_post" => {
-            let idx = find_setup_index(project, arg_str(args, "setup"))?;
-            let post = req_str(args, "post")?.to_string();
-            project.setups[idx].post_profile = post.clone();
-            Ok(json!({ "setup_id": project.setups[idx].id, "post_profile": post }))
-        }
-        "set_target_bodies" => {
-            let idx = find_setup_index(project, arg_str(args, "setup"))?;
-            let bodies: Vec<BodyId> = args
-                .get("target_bodies")
-                .and_then(Value::as_array)
-                .ok_or_else(|| {
-                    "set_target_bodies requires integer array 'target_bodies'".to_string()
-                })?
-                .iter()
-                .filter_map(|v| v.as_u64().and_then(|n| u32::try_from(n).ok()).map(BodyId))
-                .collect();
-            project.setups[idx].target_bodies = bodies.clone();
-            for op in &mut project.setups[idx].operations {
-                op.mark_dirty();
-            }
-            Ok(json!({
-                "setup_id": project.setups[idx].id,
-                "target_bodies": bodies.iter().map(|b| b.0).collect::<Vec<_>>(),
-            }))
-        }
-        "set_carryover" => {
-            let idx = find_setup_index(project, arg_str(args, "setup"))?;
-            let upstream = arg_str(args, "carryover_from_setup_id").map(ToOwned::to_owned);
-            project.setups[idx].carryover_from_setup_id = upstream.clone();
-            for op in &mut project.setups[idx].operations {
-                op.mark_dirty();
-            }
-            Ok(json!({
-                "setup_id": project.setups[idx].id,
-                "carryover_from_setup_id": upstream,
-            }))
-        }
-        "rename" => {
-            let idx = find_setup_index(project, arg_str(args, "setup"))?;
-            let name = req_str(args, "name")?.to_string();
-            project.setups[idx].name = name.clone();
-            Ok(json!({ "setup_id": project.setups[idx].id, "name": name }))
-        }
-        other => Err(format!("unsupported setup_manage action '{other}'")),
+        | Out::SetupDuplicated {
+            setup_idx: i,
+            setup_id: id,
+            wcs_slot: w,
+            ..
+        } => Ok(json!({
+            "index": i, "id": id, "name": session.doc().setups[i].name, "wcs_slot": w.label(),
+        })),
+        Out::SetupRemoved {
+            removed_id: id,
+            remaining_setups: n,
+            ..
+        } => Ok(json!({ "removed_setup_id": id, "remaining_setups": n })),
+        Out::SetupReordered {
+            from_idx, to_idx, ..
+        } => Ok(json!({ "from_index": from_idx, "to_index": to_idx })),
+        Out::SetupRenamed {
+            setup_id, new_name, ..
+        } => Ok(json!({ "setup_id": setup_id, "name": new_name })),
+        _ => unreachable!("setup command always yields a setup outcome"),
     }
 }
 

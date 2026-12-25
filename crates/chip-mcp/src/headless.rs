@@ -73,8 +73,8 @@ impl McpBackend for HeadlessMcpBackend {
     }
 
     fn call_tool(&mut self, name: &str, args: Value) -> Result<CallToolResult, McpError> {
-        McpSessionExecutor::execute_tool(
-            &mut self.state.project,
+        McpSessionExecutor::execute_tool_in_session(
+            &mut self.state.session,
             &mut self.state.assets,
             &mut self.state.toolpath_cache,
             &mut self.state.context,
@@ -94,7 +94,7 @@ impl McpBackend for HeadlessMcpBackend {
 
     fn read_resource(&mut self, uri: &str) -> Result<ResourceContent, McpError> {
         McpSessionExecutor::read_resource(
-            &self.state.project,
+            self.state.project(),
             &self.state.assets,
             &self.state.context,
             uri,

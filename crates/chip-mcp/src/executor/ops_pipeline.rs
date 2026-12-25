@@ -18,13 +18,11 @@ use chip_post::{
     validate_safe_output_filename,
 };
 use chip_project::{
-    AllSetupsSimRequest, ProjectDocument, SetupPostRequest, SetupSimRequest, ToolpathCache,
-    analyze_project_machinability, create_adaptive_2d_operation_in_setup,
-    create_default_operation_in_setup, delete_operation_in_setup, duplicate_operation_in_setup,
-    export_chipz_bundle, generate_project_blocking_with_parts, invalidate_changed_rest_dependents,
-    mark_ops_dirty_with_rest, move_operation_to_slot, post_process_project_setup,
-    resolve_setup_kinematics, setup_requires_volumetric_sim, simulate_all_setups_with_parts,
-    simulate_project_setup_with_parts, snapshot_rest_upstream_ids, unpack_chipz_bundle,
+    AllSetupsSimRequest, CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession,
+    SetupPostRequest, SetupSimRequest, ToolpathCache, analyze_project_machinability,
+    export_chipz_bundle, generate_project_blocking_with_parts, mark_ops_dirty_with_rest,
+    post_process_project_setup, resolve_setup_kinematics, setup_requires_volumetric_sim,
+    simulate_all_setups_with_parts, simulate_project_setup_with_parts, unpack_chipz_bundle,
     validate_project_with_machine_and_parts,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
@@ -308,31 +306,51 @@ pub(crate) fn tool_op_inspect(project: &ProjectDocument, args: &Value) -> Result
 }
 
 pub(crate) fn tool_op_add(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
-    let setup_idx = find_setup_index(project, arg_str(args, "setup"))?;
+    let setup_idx = find_setup_index(session.doc(), arg_str(args, "setup"))?;
     let (kind, adaptive_2d) = OperationKind::parse_with_adaptive_flag(req_str(args, "strategy")?)?;
+    let name = args
+        .get("name")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let catalog = load_global_catalog_for_session(ctx, session.doc().machine_id.as_deref());
 
-    let catalog = load_global_catalog_for_session(ctx, project.machine_id.as_deref());
-    let oi = if adaptive_2d {
-        create_adaptive_2d_operation_in_setup(project, &catalog.library, setup_idx)
-    } else {
-        create_default_operation_in_setup(project, &catalog.library, setup_idx, kind)
+    let out = session
+        .execute(ProjectCommand::AddOperation {
+            setup_idx,
+            kind,
+            adaptive_2d,
+            name,
+            tool_library: Some(catalog.library),
+        })
+        .map_err(|e| e.to_string())?;
+    let CommandOutcome::OperationAdded { op_idx: oi, .. } = out else {
+        unreachable!("AddOperation always yields OperationAdded");
+    };
+
+    let edit_res = {
+        let project = session.legacy_doc_mut();
+        if let Some(explicit_id) = arg_str(args, "id") {
+            project.setups[setup_idx].operations[oi].id = explicit_id.to_string();
+        }
+        let r = apply_op_edits(project, ctx, setup_idx, oi, args);
+        if r.is_ok() {
+            mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[oi]);
+        }
+        r
+    };
+    if let Err(err) = edit_res {
+        session.undo();
+        return Err(err);
     }
-    .ok_or_else(|| format!("failed to create operation in setup #{setup_idx}"))?;
 
-    if let Some(explicit_id) = arg_str(args, "id") {
-        project.setups[setup_idx].operations[oi].id = explicit_id.to_string();
-    }
-
-    apply_op_edits(project, ctx, setup_idx, oi, args)?;
-    mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[oi]);
-
-    let op = &project.setups[setup_idx].operations[oi];
+    let doc = session.doc();
+    let op = &doc.setups[setup_idx].operations[oi];
     Ok(json!({
-        "setup_id": project.setups[setup_idx].id,
+        "setup_id": doc.setups[setup_idx].id,
         "op_id": op.id,
         "name": op.name,
         "kind": op.kind,
@@ -485,42 +503,81 @@ pub(crate) fn tool_op_select(
     Ok(json!({ "op_id": op_id, "selection_count": count }))
 }
 
-pub(crate) fn tool_op_manage(project: &mut ProjectDocument, args: &Value) -> Result<Value, String> {
+pub(crate) fn tool_op_manage(session: &mut ProjectSession, args: &Value) -> Result<Value, String> {
     let action = req_str(args, "action")?;
-    let (si, oi) = find_op_indices(project, req_str(args, "op")?, arg_str(args, "setup"))?;
+    let (si, oi) = find_op_indices(session.doc(), req_str(args, "op")?, arg_str(args, "setup"))?;
     match action {
         "suppress" | "unsuppress" => {
-            let sup = action == "suppress";
-            let before = snapshot_rest_upstream_ids(&project.setups[si]);
-            project.setups[si].operations[oi].suppressed = sup;
-            invalidate_changed_rest_dependents(&mut project.setups[si], &before);
-            mark_ops_dirty_with_rest(&mut project.setups[si], &[oi]);
-            Ok(json!({
-                "op_id": project.setups[si].operations[oi].id,
-                "suppressed": sup,
-            }))
+            let suppressed = action == "suppress";
+            let out = session
+                .execute(ProjectCommand::SetOperationSuppressed {
+                    setup_idx: si,
+                    op_idx: oi,
+                    suppressed,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::OperationSuppressedChanged {
+                op_id, suppressed, ..
+            } = out
+            else {
+                unreachable!("SetOperationSuppressed always yields OperationSuppressedChanged");
+            };
+            Ok(json!({ "op_id": op_id, "suppressed": suppressed }))
         }
         "duplicate" => {
-            let new_oi = duplicate_operation_in_setup(&mut project.setups[si], oi)
-                .ok_or_else(|| "failed to duplicate operation".to_string())?;
-            Ok(json!({
-                "duplicated_op_id": project.setups[si].operations[new_oi].id,
-                "index": new_oi,
-            }))
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            let out = session
+                .execute(ProjectCommand::DuplicateOperation {
+                    setup_idx: si,
+                    op_idx: oi,
+                    name,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::OperationDuplicated { op_idx, op_id, .. } = out else {
+                unreachable!("DuplicateOperation always yields OperationDuplicated");
+            };
+            Ok(json!({ "duplicated_op_id": op_id, "index": op_idx }))
         }
         "remove" => {
-            let removed_id = project.setups[si].operations[oi].id.clone();
-            delete_operation_in_setup(&mut project.setups[si], oi);
-            Ok(json!({
-                "removed_op_id": removed_id,
-                "remaining_ops": project.setups[si].operations.len(),
-            }))
+            let out = session
+                .execute(ProjectCommand::RemoveOperation {
+                    setup_idx: si,
+                    op_idx: oi,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::OperationRemoved {
+                removed_id,
+                remaining_ops,
+                ..
+            } = out
+            else {
+                unreachable!("RemoveOperation always yields OperationRemoved");
+            };
+            Ok(json!({ "removed_op_id": removed_id, "remaining_ops": remaining_ops }))
         }
         "reorder" => {
             let to_idx = arg_usize(args, "to_index")
                 .ok_or_else(|| "reorder requires integer 'to_index'".to_string())?;
+            let op_count = session.doc().setups[si].operations.len();
+            if to_idx >= op_count {
+                return Err(format!(
+                    "to_index {to_idx} out of range (setup has {op_count} operation(s))"
+                ));
+            }
             let to_slot = if to_idx > oi { to_idx + 1 } else { to_idx };
-            let moved = move_operation_to_slot(&mut project.setups[si], oi, to_slot).unwrap_or(oi);
+            let out = session
+                .execute(ProjectCommand::ReorderOperation {
+                    setup_idx: si,
+                    from_idx: oi,
+                    to_slot,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::OperationReordered { to_idx: moved, .. } = out else {
+                unreachable!("ReorderOperation always yields OperationReordered");
+            };
             Ok(json!({ "from_index": oi, "to_index": moved }))
         }
         other => Err(format!("unsupported op_manage action '{other}'")),
@@ -1333,7 +1390,11 @@ pub(crate) fn read_core_resource(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::executor::{McpSessionState, setups_workholding::tool_setup_set_wcs};
+    use crate::executor::{
+        McpSessionExecutor, McpSessionState,
+        setups_workholding::{tool_setup_manage, tool_setup_set_wcs},
+    };
+    use chip_cam::{OperationStatus, WorkOffsetSlot};
 
     #[test]
     fn mcp_op_edit_stepover_heights_anchor_and_non_positive_rpm_feed_parity() {
@@ -1354,7 +1415,7 @@ mod tests {
         {
             let op_id = format!("op_so_{idx}");
             tool_op_add(
-                &mut state.project,
+                &mut state.session,
                 &state.context,
                 &json!({
                     "strategy": strat,
@@ -1365,7 +1426,7 @@ mod tests {
 
             let requested = 0.65 + (idx as f64) * 0.1;
             tool_op_edit(
-                &mut state.project,
+                state.session.legacy_doc_mut(),
                 &state.context,
                 &json!({
                     "op": op_id,
@@ -1374,7 +1435,7 @@ mod tests {
             )
             .unwrap_or_else(|e| panic!("op_edit stepover on {strat} failed: {e}"));
 
-            let op = state.project.setups[0]
+            let op = state.project().setups[0]
                 .operations
                 .iter()
                 .find(|o| o.id == op_id)
@@ -1388,14 +1449,14 @@ mod tests {
 
         // 2. Drill rejects stepover explicitly
         tool_op_add(
-            &mut state.project,
+            &mut state.session,
             &state.context,
             &json!({ "strategy": "drill-bore", "id": "op_drill" }),
         )
         .unwrap();
         assert!(
             tool_op_edit(
-                &mut state.project,
+                state.session.legacy_doc_mut(),
                 &state.context,
                 &json!({ "op": "op_drill", "stepover": "1.0" }),
             )
@@ -1406,7 +1467,7 @@ mod tests {
         for bad in [0.0, -250.0] {
             assert!(
                 tool_op_edit(
-                    &mut state.project,
+                    state.session.legacy_doc_mut(),
                     &state.context,
                     &json!({ "op": "op_so_0", "rpm": bad }),
                 )
@@ -1414,7 +1475,7 @@ mod tests {
             );
             assert!(
                 tool_op_edit(
-                    &mut state.project,
+                    state.session.legacy_doc_mut(),
                     &state.context,
                     &json!({ "op": "op_so_0", "feed": bad }),
                 )
@@ -1422,7 +1483,7 @@ mod tests {
             );
             assert!(
                 tool_op_edit(
-                    &mut state.project,
+                    state.session.legacy_doc_mut(),
                     &state.context,
                     &json!({ "op": "op_so_0", "plunge_feed": bad }),
                 )
@@ -1432,7 +1493,7 @@ mod tests {
 
         // 4. Unified HeightSpec syntax (<ref>:<expr> and bare numeric) & invalid rejection
         tool_op_edit(
-            &mut state.project,
+            state.session.legacy_doc_mut(),
             &state.context,
             &json!({
                 "op": "op_so_0",
@@ -1441,14 +1502,14 @@ mod tests {
             }),
         )
         .unwrap();
-        let op0 = &state.project.setups[0].operations[0];
+        let op0 = &state.project().setups[0].operations[0];
         assert_eq!(op0.heights.top.reference, HeightReference::StockTop);
         assert!((op0.heights.top.offset.value_mm - (-0.5)).abs() < 1e-12);
         assert_eq!(op0.heights.bottom.reference, HeightReference::WcsOrigin);
         assert!((op0.heights.bottom.offset.value_mm - (-6.0)).abs() < 1e-12);
         assert!(
             tool_op_edit(
-                &mut state.project,
+                state.session.legacy_doc_mut(),
                 &state.context,
                 &json!({ "op": "op_so_0", "bottom": "not_a_height_expr" }),
             )
@@ -1458,23 +1519,264 @@ mod tests {
         // 5. setup_set_wcs rejects invalid box anchors & applies canonical Z=Max default
         assert!(
             tool_setup_set_wcs(
-                &mut state.project,
+                state.session.legacy_doc_mut(),
                 &state.assets,
                 &json!({ "anchor": "totally_invalid_anchor" }),
             )
             .is_err()
         );
         tool_setup_set_wcs(
-            &mut state.project,
+            state.session.legacy_doc_mut(),
             &state.assets,
             &json!({ "anchor": "front-left" }),
         )
         .unwrap();
         assert_eq!(
-            state.project.setups[0].wcs.origin,
+            state.project().setups[0].wcs.origin,
             chip_cam::WcsOriginMode::StockBoxPoint {
                 anchor: chip_cam::BoxAnchor27::TOP_FRONT_LEFT,
             }
         );
+    }
+
+    #[test]
+    fn mcp_setup_manage_remove_clears_carryover_and_dirties_downstream_ops() {
+        let mut state = McpSessionState::new(true, None);
+        let setup0_id = state.project().setups[0].id.clone();
+
+        let added = tool_setup_manage(
+            &mut state.session,
+            &json!({ "action": "add", "name": "Op 2 Flip" }),
+        )
+        .unwrap();
+        let setup1_id = added["id"].as_str().unwrap().to_string();
+
+        tool_op_add(
+            &mut state.session,
+            &state.context,
+            &json!({ "setup": setup1_id, "strategy": "facing", "id": "op_flip_face" }),
+        )
+        .unwrap();
+        tool_setup_manage(
+            &mut state.session,
+            &json!({
+                "action": "set_carryover",
+                "setup": setup1_id,
+                "carryover_from_setup_id": setup0_id,
+            }),
+        )
+        .unwrap();
+        state.session.legacy_doc_mut().setups[1].operations[0].runtime_status =
+            OperationStatus::Clean;
+
+        let removed = tool_setup_manage(
+            &mut state.session,
+            &json!({ "action": "remove", "setup": setup0_id }),
+        )
+        .unwrap();
+        assert_eq!(removed["removed_setup_id"], json!(setup0_id));
+        assert_eq!(removed["remaining_setups"], json!(1));
+
+        let remaining = &state.project().setups[0];
+        assert_eq!(remaining.id, setup1_id);
+        assert_eq!(remaining.carryover_from_setup_id, None);
+        assert_eq!(
+            remaining.operations[0].runtime_status,
+            OperationStatus::Dirty
+        );
+
+        // Removing the last remaining setup must be rejected.
+        assert!(
+            tool_setup_manage(
+                &mut state.session,
+                &json!({ "action": "remove", "setup": setup1_id }),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn mcp_setup_manage_rename_rejects_blank_names_and_preserves_state() {
+        let mut state = McpSessionState::new(true, None);
+        tool_op_add(
+            &mut state.session,
+            &state.context,
+            &json!({ "strategy": "facing", "id": "op_face" }),
+        )
+        .unwrap();
+        state.session.legacy_doc_mut().setups[0].operations[0].runtime_status =
+            OperationStatus::Clean;
+        let original_name = state.project().setups[0].name.clone();
+
+        for blank in ["", "   ", "\t\n"] {
+            let err = tool_setup_manage(
+                &mut state.session,
+                &json!({ "action": "rename", "setup": "0", "name": blank }),
+            )
+            .unwrap_err();
+            assert!(
+                err.to_ascii_lowercase().contains("empty"),
+                "expected empty-name error for {blank:?}, got: {err}"
+            );
+            assert_eq!(state.project().setups[0].name, original_name);
+            assert_eq!(
+                state.project().setups[0].operations[0].runtime_status,
+                OperationStatus::Clean
+            );
+        }
+
+        let ok = tool_setup_manage(
+            &mut state.session,
+            &json!({ "action": "rename", "setup": "0", "name": "  Op 1 Vise  " }),
+        )
+        .unwrap();
+        assert_eq!(ok["name"], json!("Op 1 Vise"));
+        assert_eq!(state.project().setups[0].name, "Op 1 Vise");
+        assert_eq!(
+            state.project().setups[0].operations[0].runtime_status,
+            OperationStatus::Clean
+        );
+    }
+
+    #[test]
+    fn mcp_setup_manage_duplicate_allocates_distinct_unused_wcs_slot() {
+        let mut state = McpSessionState::new(true, None);
+        assert_eq!(state.project().setups[0].wcs_slot, WorkOffsetSlot::G54);
+
+        let dup1 = tool_setup_manage(
+            &mut state.session,
+            &json!({ "action": "duplicate", "setup": "0" }),
+        )
+        .unwrap();
+        assert_eq!(dup1["index"], json!(1));
+        assert_eq!(dup1["wcs_slot"], json!(WorkOffsetSlot::G55.label()));
+        assert_eq!(state.project().setups[1].wcs_slot, WorkOffsetSlot::G55);
+
+        let dup2 = tool_setup_manage(
+            &mut state.session,
+            &json!({ "action": "duplicate", "setup": "0", "name": "  Op 3 Side  " }),
+        )
+        .unwrap();
+        assert_eq!(dup2["index"], json!(1));
+        assert_eq!(dup2["name"], json!("Op 3 Side"));
+        assert_eq!(dup2["wcs_slot"], json!(WorkOffsetSlot::G56.label()));
+        assert_eq!(state.project().setups[1].wcs_slot, WorkOffsetSlot::G56);
+
+        // Out-of-range reorder target is rejected cleanly.
+        assert!(
+            tool_setup_manage(
+                &mut state.session,
+                &json!({ "action": "reorder", "setup": "0", "to_index": 3 }),
+            )
+            .is_err()
+        );
+        let reordered = tool_setup_manage(
+            &mut state.session,
+            &json!({ "action": "reorder", "setup": "2", "to_index": 0 }),
+        )
+        .unwrap();
+        assert_eq!(reordered["from_index"], json!(2));
+        assert_eq!(reordered["to_index"], json!(0));
+    }
+
+    #[test]
+    fn mcp_op_manage_actions_dirty_downstream_from_preceding_rest_ops() {
+        let mut state = McpSessionState::new(true, None);
+        for (id, rest_mode) in [
+            ("op_rough", "disabled"),
+            ("op_mid", "disabled"),
+            ("op_rest", "preceding"),
+        ] {
+            tool_op_add(
+                &mut state.session,
+                &state.context,
+                &json!({ "strategy": "pocket_2d", "id": id, "rest_mode": rest_mode }),
+            )
+            .unwrap();
+        }
+        let mark_all_clean = |st: &mut McpSessionState| {
+            for op in &mut st.session.legacy_doc_mut().setups[0].operations {
+                op.runtime_status = OperationStatus::Clean;
+            }
+        };
+        let rest_status = |st: &McpSessionState| {
+            st.project().setups[0]
+                .operations
+                .iter()
+                .find(|o| o.id == "op_rest")
+                .unwrap()
+                .runtime_status
+                .clone()
+        };
+
+        // 1. Suppress / unsuppress dirties downstream rest op
+        mark_all_clean(&mut state);
+        let sup = tool_op_manage(
+            &mut state.session,
+            &json!({ "action": "suppress", "op": "op_rough" }),
+        )
+        .unwrap();
+        assert_eq!(sup["suppressed"], json!(true));
+        assert_eq!(rest_status(&state), OperationStatus::Dirty);
+
+        mark_all_clean(&mut state);
+        let unsup = tool_op_manage(
+            &mut state.session,
+            &json!({ "action": "unsuppress", "op": "op_rough" }),
+        )
+        .unwrap();
+        assert_eq!(unsup["suppressed"], json!(false));
+        assert_eq!(rest_status(&state), OperationStatus::Dirty);
+
+        // 2. Duplicate dirties downstream rest op
+        mark_all_clean(&mut state);
+        let dup = tool_op_manage(
+            &mut state.session,
+            &json!({ "action": "duplicate", "op": "op_rough" }),
+        )
+        .unwrap();
+        let dup_id = dup["duplicated_op_id"].as_str().unwrap().to_string();
+        assert_eq!(rest_status(&state), OperationStatus::Dirty);
+
+        // 3. Reorder dirties downstream rest op (and validates to_index bounds)
+        mark_all_clean(&mut state);
+        assert!(
+            tool_op_manage(
+                &mut state.session,
+                &json!({ "action": "reorder", "op": "op_mid", "to_index": 99 }),
+            )
+            .is_err()
+        );
+        let moved = tool_op_manage(
+            &mut state.session,
+            &json!({ "action": "reorder", "op": "op_mid", "to_index": 0 }),
+        )
+        .unwrap();
+        assert_eq!(moved["to_index"], json!(0));
+        assert_eq!(rest_status(&state), OperationStatus::Dirty);
+
+        // 4. Remove dirties downstream rest op
+        mark_all_clean(&mut state);
+        let rem = tool_op_manage(
+            &mut state.session,
+            &json!({ "action": "remove", "op": dup_id }),
+        )
+        .unwrap();
+        assert_eq!(rem["removed_op_id"], json!(dup_id));
+        assert_eq!(rest_status(&state), OperationStatus::Dirty);
+
+        // 5. Wave 2 execute_tool compatibility shim routes through execute_tool_in_session
+        let mut raw_doc = state.session.clone().into_document();
+        let shim_res = McpSessionExecutor::execute_tool(
+            &mut raw_doc,
+            &mut state.assets,
+            &mut state.toolpath_cache,
+            &mut state.context,
+            &mut state._chipz_temp_guard,
+            "setup_manage",
+            json!({ "action": "rename", "setup": "0", "name": "   " }),
+        )
+        .unwrap();
+        assert!(shim_res.is_error);
     }
 }
