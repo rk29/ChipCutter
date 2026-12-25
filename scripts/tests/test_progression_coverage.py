@@ -1219,11 +1219,13 @@ class TestDynamicRecommendationsAndBacklog(unittest.TestCase):
 
         lr = snap["latest_release"]
         expected_tag = cov_ledger["latest"]["git_tag"] or data["meta"]["latest_tag"]
+        expected_phase = int(expected_tag.lstrip("v").split(".")[1])
+        minor_releases = [r for r in data["releases"] if not r.get("is_patch")]
+        expected_prev_tag = minor_releases[-2]["tag"]
         self.assertEqual(lr["tag"], expected_tag)
-        self.assertEqual(lr["tag"], "v0.52.0")
-        self.assertEqual(lr["phase"], 52)
-        self.assertEqual(lr["next_phase"], 53)
-        self.assertEqual(lr["previous_tag"], "v0.51.0")
+        self.assertEqual(lr["phase"], expected_phase)
+        self.assertEqual(lr["next_phase"], expected_phase + 1)
+        self.assertEqual(lr["previous_tag"], expected_prev_tag)
         self.assertEqual(len(snap["highlights"]), 4)
         self.assertGreaterEqual(len(snap["scorecard"]), 5)
         self.assertEqual([r["kind"] for r in snap["recommendations"]], ["backlog", "coverage", "modularity", "bdd_quality"])
@@ -1322,9 +1324,11 @@ class TestDynamicRecommendationsAndBacklog(unittest.TestCase):
             text=True,
             check=False,
         )
+        expected_tag = cov_ledger["latest"]["git_tag"]
+        expected_next_phase = int(expected_tag.lstrip("v").split(".")[1]) + 1
         self.assertEqual(proc_ok.returncode, 0, msg=proc_ok.stderr)
         self.assertIn("PASS: Progression recommendations verified", proc_ok.stdout)
-        self.assertIn("v0.52.0 -> Phase 53+", proc_ok.stdout)
+        self.assertIn(f"{expected_tag} -> Phase {expected_next_phase}+", proc_ok.stdout)
 
         # Drift detection against modified temp BACKLOG.md and tampered embedded DATA
         with tempfile.TemporaryDirectory() as tmpdir:

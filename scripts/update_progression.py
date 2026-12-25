@@ -379,6 +379,16 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+18,037 Rust SLOC (+52 #[test] + +24 BDD -> 2,872 distinct tests: 1,480 #[test] + 1,392 Active BDD), "
         "90/90 Python tests (+1), 0 new Rust deps, template-aware reuse 606/2,246 (26.98%, 3.09x across 6,942 inv, 441 templates), avg_fn_cx 4.27 (+0.03), max prod file 2,385 (-35), 0 files >2.5k"
     ),
+    "v0.53.0": (
+        "Phase 53 (p53-m1\u2013p53-m5): Command-Based Core Architecture Foundation (ProjectSession & Setup/Operation Lifecycle) \u2014 "
+        "introduced ProjectSession and 10 serde-serializable ProjectCommand lifecycle commands in chip-project privately owning ProjectDocument and UndoHistory with read-only doc(), built-in undo()/redo(), unused G54..=G59 work-offset allocation on AddSetup/DuplicateSetup, downstream carryover cleanup on RemoveSetup, non-blank name validation on RenameSetup, and unified Rest Machining upstream DAG invalidation (p53-m1), "
+        "adopted ProjectSession in parallel across GUI (ProjectTab::doc_session, Browser, Command Palette, Setup Inspector inline validation, headless API, & unified MCP bridge), CLI (setup/op lifecycle + new chipcutter setup rename with cli_docs_parity & cli_skill_parity), and MCP (McpSessionState + execute_tool_in_session), closing all five audited v0.52.0 cross-surface divergences (p53-m2\u2013p53-m4), "
+        "locked all 8 migrated mutations.rs helpers to pub(crate) with an automated zero-slack workspace encapsulation ratchet guard (command_encapsulation_guard.rs), fixed GUI ToolpathCache setup-ID/Rest-upstream reconciliation and headless scene re-sync Undo preservation, made progression Highlights/Scorecard/Recommendations data-driven, escaped @tag tokens in extracted release notes, and resolved Rust 1.101 Clippy lints, "
+        "and promoted all 13 incoming Phase 53 scenarios (setup_and_operation_lifecycle_parity.feature; 0 edits to 142 existing) to 1,405 Active BDD scenarios across 143 features (3,932/3,932 per seed = 11,796/11,796 over 3 seeds on tagged v0.53.0: 1,103 IP, 888 CLI, 1,136 GUI, 805 MCP; 0 NYS, 0 @ignore, 0 @disabled; 17/17 honesty_guards at 0 allowlists; 8/8 p53_negative_tests) (p53-m5); "
+        "verified live 4-backend LLVM 23.1.8 (rustc 1.101.0) coverage at v0.53.0 (Core 18: 80.61% L [+0.05pp, 162,864/202,030] / 60.30% B [+0.06pp, 26,333/43,668]; All 20: 80.66% L [+0.05pp, 172,015/213,259] / 60.17% B [+0.06pp, 27,047/44,954]; 14/20 >= 80.0%, 5/5 proofs, 0 double-counting, 19 history); "
+        "+5,550 Rust SLOC (+29 #[test] + +13 BDD -> 2,914 distinct tests: 1,509 #[test] + 1,405 Active BDD), "
+        "96/96 Python tests (+6), 0 new Rust deps, template-aware reuse 614/2,269 (27.06%, 3.10x across 7,040 inv, 447 templates), avg_fn_cx 4.25 (-0.02), max prod file 2,385 (+/-0), p95 1,820 (-16), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -498,6 +508,7 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "dfd849e": [230],  # p53-m2
     "c9da153": [231],  # p53-m3
     "d6fcfca": [232],  # p53-m4
+    "0b70e73": [233],  # p53-m5
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -643,6 +654,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798164533,
         "label": "Phase 52 \u00b7 v0.52.0 V-Carve, Vertical Pockets & STL 2.5D",
         "detail": "p52-m1\u2013p52-m5 + samples & tutorials 34\u201335: 4-layer V-Carve arc hygiene & quantization-exact GRBL/Carvera/LinuxCNC crop-circle/Error 33 guards + strict 0.005 mm backplot audit, open 2D Pocket/Adaptive from a single vertical planar/cylindrical/NURBS face (pocket2d.rs split <1,200 LOC), zero-dep STL/OBJ/3MF 2.5D feature extraction across GUI/CLI/MCP & vertical-face STL synergy, 2 zero-warning samples (57 catalog / 40 gallery) & Tutorials 34\u201335 (36 total, catalog.rs modularized), +24 BDD across +3 .feature files -> 1,392 Active across 142 features (3,884/3,884 per seed = 11,652/11,652 over 3 seeds; 0 NYS, 0 @ignore, 17/17 honesty_guards); live 4-backend LLVM 23.1.5 at v0.52.0: Core 18 80.56% L / 60.24% B (+0.08pp), All 20 80.61% L / 60.11% B (chip-cad +2.55pp, chip-gcode +2.05pp, 14/20 >= 80%, 5/5 proofs, 0 double-counting, 17 history); +18,037 SLOC, 2,872 tests (+76) + 90 Py (+1), reuse 606/2,246 (26.98%, 3.09x, 441 templates), Cx 4.27, max 2,385 (-35), 0 >2.5k, 0 new deps",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798194874,
+        "label": "Phase 53 \u00b7 v0.53.0 Command-Core Foundation",
+        "detail": "p53-m1\u2013p53-m5: ProjectSession & 10 serde ProjectCommand setup/op lifecycle commands in chip-project privately owning ProjectDocument + UndoHistory, parallel GUI/CLI/MCP adoption (+ chipcutter setup rename), closing all 5 audited v0.52.0 cross-surface divergences, pub(crate) lock on all 8 migrated lifecycle helpers + zero-slack command_encapsulation_guard ratchet, GUI ToolpathCache & headless Undo parity fixes, data-driven progression recommendations, @tag release-note escaping, & Rust 1.101 Clippy clean; +13 BDD (+1 .feature -> 1,405 Active across 143 features; 3,932/3,932 per seed = 11,796/11,796 over 3 seeds on v0.53.0; 0 NYS, 0 @ignore, 17/17 honesty_guards, 8/8 p53_negative_tests); live 4-backend LLVM 23.1.8 (rustc 1.101.0) at v0.53.0: Core 18 80.61% L (+0.05pp) / 60.30% B (+0.06pp), All 20 80.66% L (+0.05pp) / 60.17% B (+0.06pp) (14/20 >= 80%, 5/5 proofs, 0 double-counting, 19 history); +5,550 SLOC, 2,914 tests (+42) + 96 Py (+6), reuse 614/2,269 (27.06%, 3.10x, 447 templates), Cx 4.25 (-0.02), max 2,385, p95 1,820 (-16), 0 >2.5k, 0 new deps",
         "kind": "milestone",
     },
 ]
