@@ -14,7 +14,7 @@ use chip_math::{
 };
 #[cfg(feature = "gpu-compute")]
 use chip_sim::SimStockColorMode;
-use chip_sim::SimStockMesh;
+use chip_sim::{SimStockMesh, StockCaliperReport};
 use chip_sketch::{SketchLayer, SketchPickHit};
 
 #[cfg(feature = "gpu-compute")]
@@ -131,6 +131,115 @@ pub struct ProbedPinDatumVisual {
     pub pin_top_z_wcs: f64,
 }
 
+/// Measurement geometry source active inside [`crate::panels::ViewportPickMode::Measure`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MeasureSourceMode {
+    #[default]
+    Cad,
+    SimulatedStock,
+    Both,
+}
+
+impl MeasureSourceMode {
+    pub const ALL: [Self; 3] = [Self::Cad, Self::SimulatedStock, Self::Both];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Cad => "CAD",
+            Self::SimulatedStock => "Simulated Stock",
+            Self::Both => "Both",
+        }
+    }
+}
+
+/// Interactive Simulated Stock Caliper probe mode (`ProjectQuery::ProbeSimulatedStock`, Tool B1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StockCaliperMode {
+    #[default]
+    Point,
+    Ray,
+    VerifyTabs,
+    GrooveSection,
+    RotaryUZones,
+}
+
+impl StockCaliperMode {
+    pub const ALL: [Self; 5] = [
+        Self::Point,
+        Self::Ray,
+        Self::VerifyTabs,
+        Self::GrooveSection,
+        Self::RotaryUZones,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Point => "Point",
+            Self::Ray => "Ray",
+            Self::VerifyTabs => "Verify Tabs",
+            Self::GrooveSection => "Groove",
+            Self::RotaryUZones => "Rotary U",
+        }
+    }
+}
+
+/// Interactive state for the Simulated Stock Caliper inside Measure mode (Tool B1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StockCaliperState {
+    pub source_mode: MeasureSourceMode,
+    pub probe_mode: StockCaliperMode,
+    pub point_wcs: [f64; 3],
+    pub ray_start_wcs: Option<[f64; 3]>,
+    pub ray_end_wcs: Option<[f64; 3]>,
+    pub ray_origin_input: [f64; 3],
+    pub ray_dir_input: [f64; 3],
+    pub groove_start_xy: [f64; 2],
+    pub groove_end_xy: [f64; 2],
+    pub groove_z_ref_wcs: f64,
+    pub groove_first_click_xy: Option<[f64; 2]>,
+    pub rotary_zone_u_min: f64,
+    pub rotary_zone_u_max: f64,
+    pub rotary_tolerance_mm: f64,
+    pub last_report: Option<StockCaliperReport>,
+    pub last_error: Option<String>,
+}
+
+impl Default for StockCaliperState {
+    fn default() -> Self {
+        Self {
+            source_mode: MeasureSourceMode::Cad,
+            probe_mode: StockCaliperMode::Point,
+            point_wcs: [0.0, 0.0, 0.0],
+            ray_start_wcs: None,
+            ray_end_wcs: None,
+            ray_origin_input: [0.0, 0.0, 20.0],
+            ray_dir_input: [0.0, 0.0, -1.0],
+            groove_start_xy: [-10.0, 0.0],
+            groove_end_xy: [10.0, 0.0],
+            groove_z_ref_wcs: 0.0,
+            groove_first_click_xy: None,
+            rotary_zone_u_min: -20.0,
+            rotary_zone_u_max: 20.0,
+            rotary_tolerance_mm: 0.05,
+            last_report: None,
+            last_error: None,
+        }
+    }
+}
+
+impl StockCaliperState {
+    /// Clears last stock caliper probe readout, error, and partial two-click anchors.
+    pub fn clear_probe(&mut self) {
+        self.ray_start_wcs = None;
+        self.ray_end_wcs = None;
+        self.groove_first_click_xy = None;
+        self.last_report = None;
+        self.last_error = None;
+    }
+}
+
 /// Interactive click-to-measure state machine for [`crate::panels::ViewportPickMode::Measure`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MeasureToolState {
@@ -138,6 +247,7 @@ pub struct MeasureToolState {
     pub anchor1: Option<MeasureSnapTarget>,
     pub anchor2: Option<MeasureSnapTarget>,
     pub result: Option<MeasurementResult>,
+    pub stock_caliper: StockCaliperState,
 }
 
 impl MeasureToolState {
@@ -146,6 +256,7 @@ impl MeasureToolState {
         self.anchor1 = None;
         self.anchor2 = None;
         self.result = None;
+        self.stock_caliper.clear_probe();
     }
 
     /// Resets all measurement state including hover snap (called on `Esc` / mode exit).

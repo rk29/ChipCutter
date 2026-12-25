@@ -1,11 +1,18 @@
 use chip_math::DisplayUnit;
+use chip_project::{ProjectDocument, ProjectQuery, ProjectSession, QueryContext, QueryOutcome};
 use chip_tools::{
     CHAMFER_INCLUDED_ANGLE_DEG_RANGE, CutterGeometry, CutterKind, DOVETAIL_SIDE_ANGLE_DEG_RANGE,
     DRILL_POINT_ANGLE_DEG_RANGE, ProfileStation, ProfileZone, TAPER_ANGLE_DEG_RANGE,
-    THREAD_ANGLE_DEG_RANGE, Tool, ToolAssemblyEnvelope,
+    THREAD_ANGLE_DEG_RANGE, Tool, ToolAssemblyEnvelope, ToolLibrary, ToolProfileReport,
 };
 
-use crate::widgets::{INPUT_COL_WIDTH, drag_angle_deg, drag_length_mm, grid_row, inspector_grid};
+use crate::{
+    theme::ThemeTokens,
+    widgets::{
+        BadgeTone, BannerKind, INPUT_COL_WIDTH, badge_pill, drag_angle_deg, drag_length_mm,
+        grid_row, inline_banner, inspector_grid,
+    },
+};
 
 /// Canonical arc subdivision count used by the 2D Tool Library & Project Tool schematics.
 pub const CANONICAL_SCHEMATIC_ARC_SEGMENTS: usize = 24;
@@ -853,6 +860,16 @@ fn schematic_callout_lines(tool: &Tool) -> Vec<String> {
 }
 
 pub(crate) fn draw_cutter_schematic(ui: &mut egui::Ui, tool: &Tool) {
+    draw_cutter_schematic_with_caliper(ui, tool, None);
+}
+
+/// Renders the isotropic 2D cutter + holder silhouette schematic with an optional interactive
+/// axial `dZ` caliper crosshair line and contact radius ticks (Tool B5).
+pub(crate) fn draw_cutter_schematic_with_caliper(
+    ui: &mut egui::Ui,
+    tool: &Tool,
+    caliper_dz_mm: Option<f64>,
+) {
     let tok = crate::theme::ThemeTokens::from_ui(ui);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(260.0, 128.0), egui::Sense::hover());
     let painter = ui.painter_at(rect);
@@ -979,6 +996,32 @@ pub(crate) fn draw_cutter_schematic(ui: &mut egui::Ui, tool: &Tool) {
         ));
     }
 
+    // Interactive axial dZ caliper crosshair & contact width indicator (Tool B5)
+    if let Some(dz) = caliper_dz_mm
+        && dz.is_finite()
+        && dz >= 0.0
+    {
+        let dz_clamped = dz.min(oal_mm);
+        let cy = tip_y - (dz_clamped * scale) as f32;
+        let x_left = rect.left() + 8.0;
+        let x_right = rect.left() + 132.0;
+        painter.line_segment(
+            [egui::pos2(x_left, cy), egui::pos2(x_right, cy)],
+            egui::Stroke::new(1.2, tok.info_fg),
+        );
+        let asm = ToolAssemblyEnvelope::from_tool(tool);
+        if let Some(r_mm) = asm.radius_at_dz(dz) {
+            let r_px = (r_mm * scale) as f32;
+            for side in [-1.0_f32, 1.0_f32] {
+                let tx = cx + side * r_px;
+                painter.line_segment(
+                    [egui::pos2(tx, cy - 4.0), egui::pos2(tx, cy + 4.0)],
+                    egui::Stroke::new(1.8, tok.accent),
+                );
+            }
+        }
+    }
+
     // Compact dimension callouts along the right side of the preview box.
     let callouts = schematic_callout_lines(tool);
     let font = egui::FontId::monospace(9.5);
@@ -995,6 +1038,241 @@ pub(crate) fn draw_cutter_schematic(ui: &mut egui::Ui, tool: &Tool) {
             tok.text_secondary,
         );
         text_y += line_h;
+    }
+}
+
+/// Evaluates `ProjectQuery::InspectToolProfile` for `tool_id` at axial heights `probe_dz_mm`.
+pub fn query_tool_profile(
+    project: &ProjectDocument,
+    global_lib: &ToolLibrary,
+    tool_id: &str,
+    probe_dz_mm: &[f64],
+) -> Result<ToolProfileReport, String> {
+    let mut temp_doc = ProjectDocument::new(&project.project_name);
+    if let Some(t) = project.tools.iter().find(|t| t.id.0 == tool_id) {
+        temp_doc.tools.push(t.clone());
+    }
+    let session = ProjectSession::new(temp_doc);
+    let qctx = QueryContext::empty().with_tool_library(global_lib);
+    match session.query(
+        ProjectQuery::InspectToolProfile {
+            tool_id: tool_id.to_string(),
+            probe_dz_mm: probe_dz_mm.to_vec(),
+        },
+        &qctx,
+    ) {
+        Ok(QueryOutcome::ToolProfile(rep)) => Ok(rep),
+        Ok(_) => Err("unexpected query outcome for InspectToolProfile".to_string()),
+        Err(err) => Err(format!("[{}] {err}", err.error_code())),
+    }
+}
+
+/// Renders the compact interactive axial `dZ` slider + live `R(dZ)` / `Dia(dZ)` / `Zone` readout
+/// (or negative `dZ` error banner) directly below the 2D cutter schematic (Tool B5).
+pub(super) fn show_tool_profile_caliper_controls(
+    ui: &mut egui::Ui,
+    caliper_dz_mm: &mut f64,
+    max_z_mm: f64,
+    report: &Result<ToolProfileReport, String>,
+    unit: DisplayUnit,
+) {
+    let tok = ThemeTokens::from_ui(ui);
+    let fmt = |v_mm: f64| unit.format_length(v_mm);
+    let slider_max = max_z_mm.max(10.0);
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label("dZ:");
+        let mut slider_val = caliper_dz_mm.clamp(0.0, slider_max);
+        ui.spacing_mut().slider_width = 76.0;
+        if ui
+            .add(
+                egui::Slider::new(&mut slider_val, 0.0..=slider_max)
+                    .show_value(false)
+                    .max_decimals(3),
+            )
+            .on_hover_text(
+                "Slide axial height dZ above cutter tip to inspect R(dZ), Dia(dZ), and profile zone",
+            )
+            .changed()
+        {
+            *caliper_dz_mm = slider_val;
+        }
+        ui.add_sized(
+            [72.0, 20.0],
+            egui::DragValue::new(caliper_dz_mm)
+                .speed(0.1)
+                .suffix(" mm")
+                .max_decimals(3),
+        )
+        .on_hover_text(
+            "Exact axial height dZ above cutter tip in mm (negative values report an error)",
+        );
+    });
+
+    match report {
+        Err(err_msg) => {
+            inline_banner(ui, BannerKind::Error, err_msg);
+        }
+        Ok(rep) => {
+            if let Some(probe) = rep.probes.first() {
+                ui.horizontal_wrapped(|ui| {
+                    badge_pill(
+                        ui,
+                        &format!("Zone: {}", probe.zone.label()),
+                        BadgeTone::Info,
+                    );
+                    ui.colored_label(
+                        tok.text_primary,
+                        egui::RichText::new(format!(
+                            "R={} | Dia={}",
+                            fmt(probe.radius_mm),
+                            fmt(probe.diameter_mm),
+                        ))
+                        .monospace()
+                        .small(),
+                    );
+                });
+            }
+        }
+    }
+}
+
+/// Renders the interactive **Axial `dZ` Profile Caliper & Holder Steps** body backed by
+/// `ProjectQuery::InspectToolProfile` (Tool B5).
+pub(super) fn show_tool_profile_caliper_body(
+    ui: &mut egui::Ui,
+    caliper_dz_mm: &mut f64,
+    max_z_mm: f64,
+    report: &Result<ToolProfileReport, String>,
+    unit: DisplayUnit,
+) {
+    let tok = ThemeTokens::from_ui(ui);
+    let fmt = |v_mm: f64| unit.format_length(v_mm);
+    let slider_max = max_z_mm.max(10.0);
+
+    ui.horizontal(|ui| {
+        ui.label("Axial Height dZ:");
+        let mut slider_val = caliper_dz_mm.clamp(0.0, slider_max);
+        if ui
+            .add(
+                egui::Slider::new(&mut slider_val, 0.0..=slider_max)
+                    .show_value(false)
+                    .max_decimals(3),
+            )
+            .on_hover_text("Slide axial height dZ above cutter tip to inspect R(dZ), Dia(dZ), and profile zone")
+            .changed()
+        {
+            *caliper_dz_mm = slider_val;
+        }
+        ui.add(
+            egui::DragValue::new(caliper_dz_mm)
+                .speed(0.1)
+                .suffix(" mm")
+                .max_decimals(3),
+        )
+        .on_hover_text("Exact axial height dZ above cutter tip in mm (negative values report an error)");
+    });
+
+    match report {
+        Err(err_msg) => {
+            ui.add_space(2.0);
+            inline_banner(ui, BannerKind::Error, err_msg);
+        }
+        Ok(rep) => {
+            if let Some(probe) = rep.probes.first() {
+                ui.horizontal_wrapped(|ui| {
+                    badge_pill(
+                        ui,
+                        &format!("Zone: {}", probe.zone.label()),
+                        BadgeTone::Info,
+                    );
+                    ui.colored_label(
+                        tok.text_primary,
+                        egui::RichText::new(format!(
+                            "dZ={} | R(dZ)={} | Dia(dZ)={}",
+                            fmt(probe.dz_mm),
+                            fmt(probe.radius_mm),
+                            fmt(probe.diameter_mm),
+                        ))
+                        .monospace(),
+                    );
+                });
+            }
+
+            inspector_grid(ui, "tool_caliper_derived_grid", |ui| {
+                grid_row(ui, "Derived Cut / Upper Dia", None, |ui| {
+                    let tip = rep
+                        .tip_diameter_mm
+                        .map(|d| format!("Tip {} | ", fmt(d)))
+                        .unwrap_or_default();
+                    ui.monospace(format!(
+                        "{tip}Cut {} | Upper {}",
+                        fmt(rep.cutting_diameter_mm),
+                        fmt(rep.upper_diameter_mm)
+                    ));
+                });
+                if rep.taper_half_angle_deg.is_some()
+                    || rep.included_angle_deg.is_some()
+                    || rep.corner_radius_mm.is_some()
+                {
+                    grid_row(ui, "Angles / Corner R", None, |ui| {
+                        let mut parts = Vec::new();
+                        if let Some(cr) = rep.corner_radius_mm {
+                            parts.push(format!("CR {}", fmt(cr)));
+                        }
+                        if let Some(ta) = rep.taper_half_angle_deg {
+                            parts.push(format!("Taper {ta:.2} deg/side"));
+                        }
+                        if let Some(ia) = rep.included_angle_deg {
+                            parts.push(format!("Included {ia:.2} deg"));
+                        }
+                        ui.monospace(parts.join(" | "));
+                    });
+                }
+                grid_row(ui, "Reach & Stickout", None, |ui| {
+                    ui.monospace(format!(
+                        "Flute {} | Stickout {} | Non-Rubbing Reach {}",
+                        fmt(rep.flute_length_mm),
+                        fmt(rep.stickout_length_mm),
+                        fmt(rep.effective_non_rubbing_reach_mm),
+                    ));
+                });
+                if let (Some(nd), Some(nl)) = (rep.neck_diameter_mm, rep.neck_length_mm) {
+                    grid_row(ui, "Relieved Neck", None, |ui| {
+                        ui.monospace(format!("Dia {} | Len {}", fmt(nd), fmt(nl)));
+                    });
+                }
+                grid_row(ui, "Holder Envelope", None, |ui| {
+                    ui.monospace(format!(
+                        "Start Z {} | Nut Dia {} | Body Dia {} ({} step(s))",
+                        fmt(rep.holder_start_z_mm),
+                        fmt(rep.holder_nut_diameter_mm),
+                        fmt(rep.holder_body_diameter_mm),
+                        rep.holder_steps.len(),
+                    ));
+                });
+            });
+
+            if !rep.holder_steps.is_empty() {
+                ui.add_space(2.0);
+                egui::Grid::new("tool_caliper_holder_steps_grid")
+                    .striped(true)
+                    .spacing([10.0, 2.0])
+                    .show(ui, |ui| {
+                        ui.strong("Holder Z");
+                        ui.strong("Radius");
+                        ui.strong("Diameter");
+                        ui.end_row();
+                        for st in rep.holder_steps.iter().take(6) {
+                            ui.monospace(fmt(st.z_mm));
+                            ui.monospace(fmt(st.radius_mm));
+                            ui.monospace(fmt(st.diameter_mm));
+                            ui.end_row();
+                        }
+                    });
+            }
+        }
     }
 }
 

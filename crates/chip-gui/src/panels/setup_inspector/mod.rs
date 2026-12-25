@@ -1,3 +1,6 @@
+pub mod clearances_card;
+#[cfg(test)]
+mod clearances_tests;
 mod fixture_plate_editor;
 mod fixtures_catalog_editors;
 mod fixtures_tab;
@@ -6,6 +9,7 @@ pub mod nesting_patterns_card;
 #[cfg(test)]
 mod nesting_patterns_tests;
 pub(crate) mod part_placements_card;
+pub mod resolved_summary_card;
 mod rotary_tab;
 mod stock_tab;
 mod wcs_tab;
@@ -33,7 +37,7 @@ use chip_cam::{
 use chip_machines::MachineDefinition;
 use chip_math::{DVec3, EvalContext};
 use chip_post::{PostProfileSource, load_available_post_profiles};
-use chip_project::{CommandOutcome, ModelEntry, ProjectCommand, ProjectSession};
+use chip_project::{CommandOutcome, ModelEntry, ProjectCommand, ProjectSession, QueryContext};
 
 use crate::{
     panels::{SetupTab, ViewportPickMode},
@@ -221,6 +225,67 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
     };
     let mut name_err = ui.ctx().data_mut(|d| d.get_temp::<String>(err_id));
     let mut pending_rename: Option<String> = None;
+
+    // Query Part A3 Resolved Setup Summary & Tool B3 Setup Layout Clearances through
+    // `ProjectSession::query` before taking transitional mutable borrow, memoized per setup
+    // signature so idle 60 FPS frames perform zero `CadDocument` clones or recomputation.
+    type CachedSetupQueries = (
+        u64,
+        Result<chip_project::SetupInspectionReport, String>,
+        Result<chip_project::SetupClearanceReport, String>,
+    );
+    let (resolved_summary_report, clearances_report) = {
+        use std::hash::Hasher as _;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        setup_idx.hash(&mut h);
+        chip_project::hash_serde(&doc_session.doc().setups[setup_idx], &mut h);
+        chip_project::hash_serde(&doc_session.doc().display_units, &mut h);
+        cad_doc.map(std::ptr::from_ref).hash(&mut h);
+        if let Some(mp) = multi_part.as_ref() {
+            mp.part_cads.len().hash(&mut h);
+            for (k, v) in mp.part_cads {
+                k.hash(&mut h);
+                Arc::as_ptr(v).hash(&mut h);
+            }
+        }
+        project_dir.hash(&mut h);
+        let cache_sig = h.finish();
+        let cache_id = ui.make_persistent_id(("setup_p54_query_cache", setup_idx));
+        let cached: Option<CachedSetupQueries> = ui.ctx().data_mut(|d| d.get_temp(cache_id));
+
+        if let Some((sig, summary, clearances)) = cached
+            && sig == cache_sig
+        {
+            (summary, clearances)
+        } else {
+            let part_cads_owned: Option<BTreeMap<String, CadDocument>> = multi_part
+                .as_ref()
+                .filter(|mp| !mp.part_cads.is_empty())
+                .map(|mp| {
+                    mp.part_cads
+                        .iter()
+                        .map(|(k, v)| (k.clone(), (**v).clone()))
+                        .collect()
+                });
+            let mut qctx = QueryContext::empty();
+            if let Some(doc) = cad_doc {
+                qctx = qctx.with_primary_cad(doc);
+            }
+            if let Some(docs) = part_cads_owned.as_ref() {
+                qctx = qctx.with_cad_docs(docs);
+            }
+            if let Some(dir) = project_dir {
+                qctx = qctx.with_project_dir(dir);
+            }
+            let summary =
+                resolved_summary_card::query_setup_inspection(doc_session, setup_idx, &qctx);
+            let clearances = clearances_card::query_setup_clearances(doc_session, setup_idx, &qctx);
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(cache_id, (cache_sig, summary.clone(), clearances.clone()));
+            });
+            (summary, clearances)
+        }
+    };
 
     {
         let (project, history) = doc_session.legacy_doc_and_history_mut();
@@ -530,6 +595,24 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                         },
                     ),
                 }
+
+                // Part A3: Unified Resolved Setup Summary Card (`ProjectQuery::InspectSetup`)
+                resolved_summary_card::show_resolved_summary_card(
+                    ui,
+                    setup_idx,
+                    &resolved_summary_report,
+                    display_unit,
+                    *tab == SetupTab::Wcs,
+                );
+
+                // Tool B3: Setup Layout & Workholding Clearances Card (`ProjectQuery::MeasureSetupClearances`)
+                clearances_card::show_setup_clearances_card(
+                    ui,
+                    setup_idx,
+                    &clearances_report,
+                    display_unit,
+                    matches!(*tab, SetupTab::Wcs | SetupTab::Fixtures),
+                );
             },
         );
 

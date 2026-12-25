@@ -19,13 +19,16 @@ use crate::widgets::{
     read_only_builtin_banner, search_input, section_card, status_row,
 };
 
-pub(crate) use self::geometry_editor::draw_cutter_schematic;
 pub use self::geometry_editor::{
     CANONICAL_SCHEMATIC_ARC_SEGMENTS, build_schematic_zone_polygons,
-    canonical_2d_schematic_stations_mm,
+    canonical_2d_schematic_stations_mm, query_tool_profile,
 };
+pub(crate) use self::geometry_editor::{draw_cutter_schematic, draw_cutter_schematic_with_caliper};
 use self::{
-    geometry_editor::{TOOL_COMBO_W, edit_offset_number_row, show_cutter_geometry_editor},
+    geometry_editor::{
+        TOOL_COMBO_W, edit_offset_number_row, show_cutter_geometry_editor,
+        show_tool_profile_caliper_body, show_tool_profile_caliper_controls,
+    },
     presets_editor::show_presets_editor,
 };
 
@@ -81,6 +84,8 @@ pub struct ToolLibraryModalState {
     pub pending_delete_tool_id: Option<ToolId>,
     pub search_query: String,
     pub filter: ToolLibraryFilter,
+    /// Interactive axial height `dZ` (mm above cutter tip) for the Tool B5 Profile Caliper.
+    pub caliper_dz_mm: f64,
 }
 
 impl ToolLibraryModalState {
@@ -95,6 +100,7 @@ impl ToolLibraryModalState {
             pending_delete_tool_id: None,
             search_query: String::new(),
             filter: ToolLibraryFilter::All,
+            caliper_dz_mm: 0.0,
         }
     }
 
@@ -788,7 +794,21 @@ impl ToolLibraryModalState {
                 let left_w = (body_w * 0.36).clamp(276.0, 336.0);
                 let gap_w = 10.0_f32;
                 let right_w = (body_w - left_w - gap_w - 4.0).max(380.0);
-                let list_h = (body_h - 260.0).clamp(100.0, 320.0);
+                let list_h = (body_h - 332.0).clamp(90.0, 260.0);
+
+                // Query Tool B5 Axial dZ Profile Caliper once per frame for both the left schematic
+                // crosshair readout and the right Derived Dimensions & Holder Steps card.
+                let caliper_tool_id = global_lib.tools[self.selected_tool_idx].id.0.clone();
+                let caliper_max_z = global_lib.tools[self.selected_tool_idx]
+                    .geometry
+                    .overall_length_mm()
+                    .max(global_lib.tools[self.selected_tool_idx].stickout_length_mm + 20.0);
+                let caliper_report = query_tool_profile(
+                    project,
+                    global_lib,
+                    &caliper_tool_id,
+                    &[self.caliper_dz_mm],
+                );
 
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = gap_w;
@@ -922,8 +942,20 @@ impl ToolLibraryModalState {
 
                             ui.separator();
                             let preview_tool = &global_lib.tools[self.selected_tool_idx];
+                            let preview_unit = preview_tool.native_unit;
                             ui.strong("2D Cutter Profile Preview");
-                            draw_cutter_schematic(ui, preview_tool);
+                            draw_cutter_schematic_with_caliper(
+                                ui,
+                                preview_tool,
+                                Some(self.caliper_dz_mm),
+                            );
+                            show_tool_profile_caliper_controls(
+                                ui,
+                                &mut self.caliper_dz_mm,
+                                caliper_max_z,
+                                &caliper_report,
+                                preview_unit,
+                            );
 
                             ui.horizontal(|ui| {
                                 if ui
@@ -1121,6 +1153,23 @@ impl ToolLibraryModalState {
                                                     actions.save_user_global_tools = true;
                                                 }
                                             });
+                                        },
+                                    );
+
+                                    // 4. Axial dZ Profile Caliper & Holder Steps (Tool B5, collapsed by default)
+                                    section_card(
+                                        ui,
+                                        "tool_lib_profile_caliper_card",
+                                        "Axial dZ Profile Caliper & Holder Steps",
+                                        false,
+                                        |ui| {
+                                            show_tool_profile_caliper_body(
+                                                ui,
+                                                &mut self.caliper_dz_mm,
+                                                caliper_max_z,
+                                                &caliper_report,
+                                                unit,
+                                            );
                                         },
                                     );
 

@@ -4,6 +4,7 @@
 //! - Full expression-backed parametric editors for all 7 `SketchEntity` variants + TrueType/Hershey typography controls;
 //! - Instant `rebuild_regions()` + Undo/Redo snapshot recording.
 
+pub mod dimension_inspector_card;
 mod entity_editors;
 mod group_transform_card;
 
@@ -99,6 +100,16 @@ pub fn show_sketch_inspector(
     ui: &mut egui::Ui,
     ctx: SketchInspectorCtx<'_>,
 ) -> Option<SketchInspectorAction> {
+    show_sketch_inspector_with_report(ui, ctx, None)
+}
+
+/// Renders the parametric **2D Sketch & Entity Inspector** pane together with the Tool B4
+/// [`chip_sketch::SketchInspectionReport`] card queried via `ProjectQuery::InspectSketch`.
+pub fn show_sketch_inspector_with_report(
+    ui: &mut egui::Ui,
+    ctx: SketchInspectorCtx<'_>,
+    sketch_inspection: Option<&Result<chip_sketch::SketchInspectionReport, String>>,
+) -> Option<SketchInspectorAction> {
     if ctx.sketch_idx >= ctx.project.sketches.len() {
         empty_inspector_notice(ui, "No Sketch Layer selected.");
         return None;
@@ -133,8 +144,16 @@ pub fn show_sketch_inspector(
         });
     });
 
+    let display_unit = st.ctx.project.display_units;
     inspector_scroll_area(ui, ("sketch_inspector_scroll", idx), |ui| {
         render_sketch_scroll_body(ui, &mut st);
+        dimension_inspector_card::show_sketch_dimension_inspector_card(
+            ui,
+            idx,
+            sketch_inspection,
+            display_unit,
+            true,
+        );
     });
 
     commit_sketch_mutations(st, &pre_project)

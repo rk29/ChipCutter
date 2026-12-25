@@ -7,6 +7,7 @@
 mod analysis;
 mod fixture_plate;
 mod io;
+mod measurement;
 mod pipeline;
 mod profiles_tools;
 mod remediation_r4;

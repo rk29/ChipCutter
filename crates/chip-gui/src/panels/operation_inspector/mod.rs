@@ -6,6 +6,9 @@ pub mod linking_tab;
 pub mod machinability_card;
 pub mod passes_tab;
 pub mod tool_tab;
+pub mod toolpath_inspector_card;
+#[cfg(test)]
+mod toolpath_inspector_tests;
 
 use chip_cad::CadDocument;
 use chip_cam::{
@@ -88,6 +91,17 @@ pub fn show_operation_inspector_with_machinability(
     ui: &mut egui::Ui,
     ctx: OperationInspectorCtx<'_>,
     cached_machinability: Option<&chip_cam::OperationMachinabilityReport>,
+) -> Option<OperationInspectorAction> {
+    show_operation_inspector_with_reports(ui, ctx, cached_machinability, None)
+}
+
+/// Renders the standardized 5-tab **Operation Inspector** along with optional cached machinability
+/// and Tool B2 [`chip_cam::ToolpathInspectionReport`] (queried via `ProjectQuery::InspectToolpath`).
+pub fn show_operation_inspector_with_reports(
+    ui: &mut egui::Ui,
+    ctx: OperationInspectorCtx<'_>,
+    cached_machinability: Option<&chip_cam::OperationMachinabilityReport>,
+    toolpath_inspection: Option<&Result<chip_cam::ToolpathInspectionReport, String>>,
 ) -> Option<OperationInspectorAction> {
     let OperationInspectorCtx {
         project,
@@ -518,6 +532,17 @@ pub fn show_operation_inspector_with_machinability(
                     &mut mutated_label,
                 ),
             }
+
+            // Tool B2: Operation Toolpath Geometry & Clearance Inspector (`ProjectQuery::InspectToolpath`)
+            toolpath_inspector_card::show_toolpath_inspector_card(
+                ui,
+                setup_idx,
+                op_idx,
+                toolpath_inspection,
+                display_unit,
+                matches!(*tab, OperationTab::Passes | OperationTab::Linking),
+            );
+
             if force_expand_machinability
                 && matches!(*tab, OperationTab::Tool | OperationTab::Passes)
             {

@@ -495,4 +495,18 @@ impl ChipCutterApp {
             allow_write: !self.session.prefs.mcp_read_only,
         }
     }
+
+    /// Snapshots all per-setup [`chip_sim::SetupSimulationResult`]s from the active project tab
+    /// keyed by `setup.id` so live desktop MCP bridges can forward post-simulation volumetric
+    /// stocks into `McpSessionExecutor` and `ProjectSession::query`.
+    #[must_use]
+    pub fn snapshot_mcp_sim_results(
+        &self,
+    ) -> std::collections::BTreeMap<String, chip_sim::SetupSimulationResult> {
+        self.tab_manager
+            .active_tab()
+            .map_or_else(std::collections::BTreeMap::new, |tab| {
+                tab.active_sim_results_map()
+            })
+    }
 }

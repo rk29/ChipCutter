@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 use chip_cam::OperationStatus;
 use chip_math::DVec3;
 use chip_mcp::{CallToolResult, McpError, McpSessionExecutor};
-use chip_project::ProjectSession;
+use chip_project::{ProjectQuery, ProjectSession, QueryOutcome};
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use serde_json::{Value, json};
@@ -332,6 +332,16 @@ impl ChipCutterApp {
             {
                 continue;
             }
+            let setup_summary = match tab.query_project(
+                ProjectQuery::InspectToolpathSummary {
+                    setup_idx: si,
+                    op_idx: None,
+                },
+                Some(&self.global_tools),
+            ) {
+                Ok(QueryOutcome::ToolpathSummary(rep)) => Some(rep),
+                _ => None,
+            };
             for (oi, op) in setup.operations.iter().enumerate() {
                 if let Some(of) = op_filter
                     && !op.id.eq_ignore_ascii_case(of)
@@ -351,14 +361,27 @@ impl ChipCutterApp {
                 {
                     generated_count += 1;
                     total_est_sec += tp.stats.total_est_time_sec;
+                    let sum = setup_summary
+                        .as_ref()
+                        .and_then(|s| s.operations.iter().find(|r| r.op_id == op.id));
                     ops_out.push(json!({
                         "setup_id": setup.id,
                         "op_id": op.id,
                         "op_name": op.name,
-                        "segment_count": tp.segments_wcs.len(),
-                        "cutting_distance_mm": tp.stats.cutting_distance_mm,
-                        "rapid_distance_mm": tp.stats.rapid_distance_mm,
-                        "est_time_sec": tp.stats.total_est_time_sec,
+                        "pass_count": sum.map_or(tp.stats.pass_count, |r| r.pass_count),
+                        "segment_count": sum.map_or(tp.segments_wcs.len(), |r| r.segment_count),
+                        "rapid_move_count": sum.map_or(0, |r| r.rapid_move_count),
+                        "linear_move_count": sum.map_or(tp.stats.linear_move_count, |r| r.linear_move_count),
+                        "arc_move_count": sum.map_or(tp.stats.arc_move_count, |r| r.arc_move_count),
+                        "drill_cycle_count": sum.map_or(tp.stats.drill_cycle_count, |r| r.drill_cycle_count),
+                        "cutting_distance_mm": sum.map_or(tp.stats.cutting_distance_mm, |r| r.cutting_distance_mm),
+                        "rapid_distance_mm": sum.map_or(tp.stats.rapid_distance_mm, |r| r.rapid_distance_mm),
+                        "est_time_sec": sum.map_or(tp.stats.total_est_time_sec, |r| r.total_est_time_sec),
+                        "min_feed_mm_min": sum.map_or(0.0, |r| r.min_feed_mm_min),
+                        "max_feed_mm_min": sum.map_or(0.0, |r| r.max_feed_mm_min),
+                        "rapid_lifts_inserted": sum.map_or(tp.rapid_lifts_inserted, |r| r.rapid_lifts_inserted),
+                        "bounds_min_wcs": sum.map(|r| r.bounds_min_wcs),
+                        "bounds_max_wcs": sum.map(|r| r.bounds_max_wcs),
                         "warnings": tp.warnings,
                     }));
                     if emit_cl_path.is_some() {

@@ -1,8 +1,11 @@
 use chip_cad::CadDocument;
-use chip_cam::{MachinabilityFix, MachinabilitySeverity, OperationStatus};
+use chip_cam::{MachinabilityFix, MachinabilitySeverity, OperationStatus, ToolpathSummaryReport};
 use chip_machines::MachineDefinition;
+use chip_math::{DisplayUnit, MM_PER_INCH};
 use chip_project::{
-    ProjectDocument, ToolpathCache, evaluate_setup_machinability, validate_setup_machine_limits,
+    ProjectDocument, ProjectQuery, ProjectSession, QueryContext, QueryOutcome,
+    SetupToolpathSummaryReport, ToolpathCache, evaluate_setup_machinability,
+    validate_setup_machine_limits,
 };
 use chip_sim::{SetupSimulationResult, SimDiagnostic, SimSeverity};
 use chip_tools::ToolLibrary;
@@ -97,9 +100,54 @@ pub fn show_diagnostics_panel_with_cached_machinability(
     logs: &[String],
     cached_machinability: Option<(&chip_cam::SetupMachinabilityReport, &[String])>,
 ) -> Option<DiagnosticsPanelAction> {
+    let owned_session = ProjectSession::new(project.clone());
+    show_diagnostics_panel_with_session(
+        ui,
+        &owned_session,
+        active_setup_idx,
+        global_tools,
+        cache,
+        cad_revision,
+        sim_result,
+        active_machine,
+        loaded_cad,
+        logs,
+        cached_machinability,
+    )
+}
+
+/// Zero-clone Diagnostics panel entry point querying `ProjectQuery::InspectToolpathSummary`
+/// directly against `&ProjectSession` (Part A4).
+#[allow(clippy::too_many_arguments)]
+pub fn show_diagnostics_panel_with_session(
+    ui: &mut egui::Ui,
+    doc_session: &ProjectSession,
+    active_setup_idx: usize,
+    global_tools: &ToolLibrary,
+    cache: &ToolpathCache,
+    cad_revision: u64,
+    sim_result: Option<&SetupSimulationResult>,
+    active_machine: Option<&MachineDefinition>,
+    loaded_cad: Option<&CadDocument>,
+    logs: &[String],
+    cached_machinability: Option<(&chip_cam::SetupMachinabilityReport, &[String])>,
+) -> Option<DiagnosticsPanelAction> {
+    let project = doc_session.doc();
     let tok = ThemeTokens::from_ui(ui);
     let u = project.display_units;
     let mut panel_action: Option<DiagnosticsPanelAction> = None;
+
+    let qctx = QueryContext::empty().with_toolpath_cache(cache, cad_revision);
+    let setup_tp_summary: Option<SetupToolpathSummaryReport> = match doc_session.query(
+        ProjectQuery::InspectToolpathSummary {
+            setup_idx: active_setup_idx,
+            op_idx: None,
+        },
+        &qctx,
+    ) {
+        Ok(QueryOutcome::ToolpathSummary(rep)) => Some(rep),
+        _ => None,
+    };
 
     ui.columns(2, |cols| {
         // Left column: Machinability & Tool Safety + Simulation Crash/Gouge Diagnostics + Summary
@@ -398,7 +446,6 @@ pub fn show_diagnostics_panel_with_cached_machinability(
                         ui.separator();
                     }
 
-                    let hash_snap = cache.snapshot_hashes(project, cad_revision);
                     for (o_idx, op) in setup.operations.iter().enumerate() {
                         if op.suppressed {
                             status_row(
@@ -408,14 +455,28 @@ pub fn show_diagnostics_panel_with_cached_machinability(
                             );
                             continue;
                         }
-                        if let Some((_, tp)) = cache.get_for_operation_with_snapshot(
-                            &hash_snap,
-                            project,
-                            active_setup_idx,
-                            o_idx,
-                        ) {
-                            total_sec += tp.stats.total_est_time_sec;
-                            total_cut_mm += tp.stats.cutting_distance_mm;
+                        let op_sum: Option<&ToolpathSummaryReport> = setup_tp_summary
+                            .as_ref()
+                            .and_then(|s| s.operations.iter().find(|r| r.op_id == op.id));
+                        if let Some(sum) = op_sum {
+                            total_sec += sum.total_est_time_sec;
+                            total_cut_mm += sum.cutting_distance_mm;
+                            let feed_range = match u {
+                                DisplayUnit::Millimeter => format!(
+                                    "Feed {:.0}..{:.0} mm/min",
+                                    sum.min_feed_mm_min, sum.max_feed_mm_min
+                                ),
+                                DisplayUnit::Inch => format!(
+                                    "Feed {:.1}..{:.1} ipm",
+                                    sum.min_feed_mm_min / MM_PER_INCH,
+                                    sum.max_feed_mm_min / MM_PER_INCH
+                                ),
+                            };
+                            let drill_part = if sum.drill_cycle_count > 0 {
+                                format!(" | {} Drill", sum.drill_cycle_count)
+                            } else {
+                                String::new()
+                            };
                             ui.horizontal_wrapped(|ui| {
                                 status_badge_icon(ui, StatusBadgeKind::Clean, None);
                                 ui.colored_label(
@@ -423,17 +484,28 @@ pub fn show_diagnostics_panel_with_cached_machinability(
                                     format!("{}. {}", o_idx + 1, op.name),
                                 );
                                 ui.weak(format!(
-                                    "— {} pass(es) · {} G1 · {} G2/G3 · Cut {} · Rapid {} · Est {}",
-                                    tp.stats.pass_count,
-                                    tp.stats.linear_move_count,
-                                    tp.stats.arc_move_count,
-                                    u.format_length(tp.stats.cutting_distance_mm),
-                                    u.format_length(tp.stats.rapid_distance_mm),
-                                    format_cycle_time(tp.stats.total_est_time_sec),
+                                    "- {} pass(es) | {} G0 | {} G1 | {} G2/G3{drill_part} | Cut {} | Rapid {} | {feed_range} | Lifts {} | Est {}",
+                                    sum.pass_count,
+                                    sum.rapid_move_count,
+                                    sum.linear_move_count,
+                                    sum.arc_move_count,
+                                    u.format_length(sum.cutting_distance_mm),
+                                    u.format_length(sum.rapid_distance_mm),
+                                    sum.rapid_lifts_inserted,
+                                    format_cycle_time(sum.total_est_time_sec),
                                 ));
                             });
-                            for w in &tp.warnings {
-                                ui.colored_label(tok.warn_fg, format!("   • {w}"));
+                            ui.monospace(format!(
+                                "   Bounds X[{}..{}] Y[{}..{}] Z[{}..{}]",
+                                u.format_length(sum.bounds_min_wcs[0]),
+                                u.format_length(sum.bounds_max_wcs[0]),
+                                u.format_length(sum.bounds_min_wcs[1]),
+                                u.format_length(sum.bounds_max_wcs[1]),
+                                u.format_length(sum.bounds_min_wcs[2]),
+                                u.format_length(sum.bounds_max_wcs[2]),
+                            ));
+                            for w in &sum.warnings {
+                                ui.colored_label(tok.warn_fg, format!("   - {w}"));
                             }
                         } else {
                             match &op.runtime_status {
@@ -477,10 +549,14 @@ pub fn show_diagnostics_panel_with_cached_machinability(
                     }
 
                     if total_sec > 0.0 {
+                        let total_rapid = setup_tp_summary
+                            .as_ref()
+                            .map_or(0.0, |s| s.total_rapid_distance_mm);
                         ui.separator();
                         ui.strong(format!(
-                            "Setup Total: Cut {} | Estimated Cycle Time: {}",
+                            "Setup Total: Cut {} | Rapid {} | Estimated Cycle Time: {}",
                             u.format_length(total_cut_mm),
+                            u.format_length(total_rapid),
                             format_cycle_time(total_sec)
                         ));
                     }

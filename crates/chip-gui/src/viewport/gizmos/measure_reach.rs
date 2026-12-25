@@ -1,6 +1,7 @@
 use chip_cad::{MeasureSnapTarget, MeasurementResult};
 use chip_cam::{ReachAnalysisResult, ReachSeverity};
 use chip_math::{DMat4, DVec3, RigidFrame3};
+use chip_sim::StockCaliperReport;
 
 use super::emit_circle_ring_edges;
 use crate::{
@@ -204,6 +205,135 @@ pub(super) fn emit_measure_visuals(
                 }
             }
         }
+    }
+
+    if let Some(report) = &measure.stock_caliper.last_report {
+        emit_stock_caliper_visuals(report, wcs_frame, scale, is_light, out);
+    }
+}
+
+fn emit_stock_caliper_visuals(
+    report: &StockCaliperReport,
+    wcs_frame: &RigidFrame3,
+    scale: f64,
+    is_light: bool,
+    out: &mut Vec<EdgeInstanceGpu>,
+) {
+    let solid_col = if is_light {
+        [0.04, 0.54, 0.28, 1.0]
+    } else {
+        [0.24, 0.96, 0.62, 1.0]
+    };
+    let cavity_col = if is_light {
+        [0.88, 0.42, 0.04, 1.0]
+    } else {
+        [1.0, 0.72, 0.22, 1.0]
+    };
+    let fail_col = if is_light {
+        [0.86, 0.08, 0.14, 1.0]
+    } else {
+        [1.0, 0.28, 0.34, 1.0]
+    };
+
+    let emit_crosshair = |pt_wcs: DVec3, col: [f32; 4], out: &mut Vec<EdgeInstanceGpu>| {
+        let w = wcs_frame.local_to_world_point(pt_wcs);
+        let s = scale * 0.85;
+        for axis in [wcs_frame.x_axis, wcs_frame.y_axis, wcs_frame.z_axis] {
+            out.push(EdgeInstanceGpu {
+                p0_mm: dvec3_f32(w - axis * s),
+                p1_mm: dvec3_f32(w + axis * s),
+                color: col,
+                width_px: 2.6,
+            });
+        }
+    };
+
+    match report {
+        StockCaliperReport::Point(pt) => {
+            let q = DVec3::from_array(pt.query_point_wcs);
+            emit_crosshair(q, solid_col, out);
+            if let Some(sz) = pt.surface_z_wcs {
+                let surf = DVec3::new(q.x, q.y, sz);
+                emit_crosshair(surf, cavity_col, out);
+                let w0 = wcs_frame.local_to_world_point(q);
+                let w1 = wcs_frame.local_to_world_point(surf);
+                if w0.distance(w1) > 1e-4 {
+                    out.push(EdgeInstanceGpu {
+                        p0_mm: dvec3_f32(w0),
+                        p1_mm: dvec3_f32(w1),
+                        color: solid_col,
+                        width_px: 2.8,
+                    });
+                }
+            }
+        }
+        StockCaliperReport::Ray(ray) => {
+            for sp in &ray.spans {
+                let a = DVec3::from_array(sp.entry_wcs);
+                let b = DVec3::from_array(sp.exit_wcs);
+                emit_crosshair(a, solid_col, out);
+                emit_crosshair(b, solid_col, out);
+                out.push(EdgeInstanceGpu {
+                    p0_mm: dvec3_f32(wcs_frame.local_to_world_point(a)),
+                    p1_mm: dvec3_f32(wcs_frame.local_to_world_point(b)),
+                    color: solid_col,
+                    width_px: 3.4,
+                });
+            }
+            for cav in &ray.cavities {
+                let a = DVec3::from_array(cav.start_wcs);
+                let b = DVec3::from_array(cav.end_wcs);
+                out.push(EdgeInstanceGpu {
+                    p0_mm: dvec3_f32(wcs_frame.local_to_world_point(a)),
+                    p1_mm: dvec3_f32(wcs_frame.local_to_world_point(b)),
+                    color: cavity_col,
+                    width_px: 3.4,
+                });
+            }
+        }
+        StockCaliperReport::VerifyTabs(tabs) => {
+            for chk in &tabs.checks {
+                let col = if chk.intact { solid_col } else { fail_col };
+                let p_bridge = DVec3::new(
+                    chk.center_wcs[0],
+                    chk.center_wcs[1],
+                    chk.actual_bridge_z_wcs,
+                );
+                let p_kerf = DVec3::new(
+                    chk.kerf_point_xy[0],
+                    chk.kerf_point_xy[1],
+                    chk.adjacent_kerf_z_wcs,
+                );
+                emit_crosshair(p_bridge, col, out);
+                out.push(EdgeInstanceGpu {
+                    p0_mm: dvec3_f32(wcs_frame.local_to_world_point(p_kerf)),
+                    p1_mm: dvec3_f32(wcs_frame.local_to_world_point(p_bridge)),
+                    color: col,
+                    width_px: 2.8,
+                });
+            }
+        }
+        StockCaliperReport::GrooveSection(gr) => {
+            let p0 = DVec3::new(gr.start_xy_wcs[0], gr.start_xy_wcs[1], gr.z_ref_wcs);
+            let p1 = DVec3::new(gr.end_xy_wcs[0], gr.end_xy_wcs[1], gr.z_ref_wcs);
+            let mid = (p0 + p1) * 0.5;
+            let bot = DVec3::new(mid.x, mid.y, gr.min_z_wcs);
+            emit_crosshair(p0, solid_col, out);
+            emit_crosshair(p1, solid_col, out);
+            out.push(EdgeInstanceGpu {
+                p0_mm: dvec3_f32(wcs_frame.local_to_world_point(p0)),
+                p1_mm: dvec3_f32(wcs_frame.local_to_world_point(p1)),
+                color: solid_col,
+                width_px: 3.0,
+            });
+            out.push(EdgeInstanceGpu {
+                p0_mm: dvec3_f32(wcs_frame.local_to_world_point(mid)),
+                p1_mm: dvec3_f32(wcs_frame.local_to_world_point(bot)),
+                color: cavity_col,
+                width_px: 2.6,
+            });
+        }
+        StockCaliperReport::RotaryUZones(_) => {}
     }
 }
 

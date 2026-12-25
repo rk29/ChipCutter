@@ -1,9 +1,10 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use chip_math::{DisplayUnit, MM_PER_INCH};
+use chip_project::{ProjectQuery, ProjectSession, QueryContext, QueryOutcome};
 use chip_sim::{
     ScrubSnapshot, SimComputeBackendChoice, SimDiagnosticCounts, SimEngineKind, SimIssueKind,
-    SimVerificationConfig, format_cycle_time_hms,
+    SimVerificationConfig, SimulationMetricsReport, format_cycle_time_hms,
 };
 
 use crate::{
@@ -510,6 +511,39 @@ impl SimulationPanelState {
         let active_material = project.effective_workpiece_material();
         let is_remeshing = self.is_remeshing();
 
+        // Part A2: Query canonical single-setup SimulationMetricsReport via `ProjectSession::query`
+        // once per completed simulation run (zero per-frame clones on steady-state frames).
+        let res_ptr = Arc::as_ptr(&res) as usize;
+        let needs_metrics_refresh =
+            self.cached_metrics_report
+                .as_ref()
+                .is_none_or(|(rid, si, ptr, _)| {
+                    *rid != self.active_run_id || *si != setup_idx || *ptr != res_ptr
+                });
+        if needs_metrics_refresh && let Some(setup) = project.setups.get(setup_idx) {
+            let mut sim_map = BTreeMap::new();
+            sim_map.insert(setup.id.clone(), (*res).clone());
+            let session = ProjectSession::new(project.clone());
+            let qctx = QueryContext::empty().with_sim_results(&sim_map);
+            if let Ok(QueryOutcome::SimulationMetrics(rep)) = session.query(
+                ProjectQuery::QuerySimulationMetrics {
+                    setup_idx: Some(setup_idx),
+                    include_multi_setup: false,
+                    include_surface_finish: false,
+                },
+                &qctx,
+            ) {
+                self.cached_metrics_report = Some((self.active_run_id, setup_idx, res_ptr, rep));
+            }
+        }
+        let single_setup_metrics: Option<SimulationMetricsReport> = self
+            .cached_metrics_report
+            .as_ref()
+            .filter(|(rid, si, ptr, _)| {
+                *rid == self.active_run_id && *si == setup_idx && *ptr == res_ptr
+            })
+            .map(|(_, _, _, rep)| rep.clone());
+
         egui::ScrollArea::vertical()
             .id_salt("sim_timeline_scroll")
             .auto_shrink([false, false])
@@ -833,6 +867,11 @@ impl SimulationPanelState {
                     }
                 }
 
+                // Part A2: Single-Setup Stock Volume HUD Readout (`Initial`, `Removed`, `Remaining`)
+                if let Some(metrics) = &single_setup_metrics {
+                    show_single_setup_volume_hud_row(ui, metrics, display_unit);
+                }
+
                 // Quantitative Stock-vs-Target Error-Volume & RMS Metrics Dashboard (Phase 11 M40, M89)
                 if let Some(rep) = &active_err_report {
                     let mut err_hm =
@@ -902,6 +941,40 @@ impl SimulationPanelState {
 
         action
     }
+}
+
+fn show_single_setup_volume_hud_row(
+    ui: &mut egui::Ui,
+    metrics: &SimulationMetricsReport,
+    display_unit: DisplayUnit,
+) {
+    let tok = ThemeTokens::from_ui(ui);
+    let init = metrics.initial_stock_volume_mm3.max(0.0);
+    let rem = metrics.remaining_stock_volume_mm3.max(0.0);
+    let removed = metrics.removed_volume_mm3.max(0.0);
+    let pct = if init > 1e-9 {
+        (removed / init * 100.0).clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    let in3_suffix = if display_unit == DisplayUnit::Inch {
+        let mm3_per_in3 = MM_PER_INCH * MM_PER_INCH * MM_PER_INCH;
+        format!(" ({:.3} in^3 removed)", removed / mm3_per_in3)
+    } else {
+        String::new()
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.strong("Stock Volume:");
+        ui.monospace(format!("Initial {init:.1} mm^3"));
+        ui.separator();
+        ui.colored_label(
+            tok.info_fg,
+            egui::RichText::new(format!("Removed {removed:.1} mm^3 ({pct:.1}%){in3_suffix}"))
+                .monospace(),
+        );
+        ui.separator();
+        ui.monospace(format!("Remaining {rem:.1} mm^3"));
+    });
 }
 
 fn show_multi_setup_summary_card(

@@ -255,6 +255,7 @@ impl ChipCutterApp {
                 anchor1,
                 anchor2,
                 result,
+                ..Default::default()
             };
             tab.selection.measure_state = st.clone();
             tab.highlight.measure_state = Some(st);

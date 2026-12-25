@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use chip_cad::{CurveKind, FaceId, PickFilter, PickTarget, SurfaceKind, group_coaxial_holes};
+use chip_cad::PickFilter;
 use chip_cam::{WcsOriginMode, apply_machinability_fix};
-use chip_math::DVec3;
+use chip_project::{ProjectQuery, QueryContext, QueryOutcome};
 
 use crate::{
     app::{ChipCutterApp, viewport_controller::SketchAuthorInteractionInput},
@@ -13,8 +13,9 @@ use crate::{
         browser::{BrowserAction, CamBrowserCtx, show_cam_browser_with_machinability},
         diagnostics::{
             BackplotDiagnosticsAction, DiagnosticsPanelAction, show_backplot_diagnostics_panel,
-            show_diagnostics_panel_with_cached_machinability,
+            show_diagnostics_panel_with_session,
         },
+        entity_inspector::{EntityInspectorCtx, show_entity_inspector},
         gcode_preview::{
             BackplotGCodeUiAction, GCodePanelCtx, GCodeUiAction, show_backplot_gcode_preview_ui,
         },
@@ -22,7 +23,7 @@ use crate::{
         model_inspector::{ModelInspectorCtx, show_model_inspector},
         operation_inspector::{
             OperationInspectorAction, OperationInspectorCtx, avoid_card::mark_ops_dirty_with_rest,
-            show_operation_inspector_with_machinability,
+            show_operation_inspector_with_reports,
         },
         project_properties::{ProjectPropertiesCtx, show_project_inspector},
         project_tool_inspector::{
@@ -32,14 +33,16 @@ use crate::{
             FixtureSafetySummary, SetupInspectorCtx, SetupMultiPartCtx, show_setup_inspector,
         },
         simulation::{SimPanelCtx, SimulationUiAction},
-        sketch_inspector::{SketchInspectorAction, SketchInspectorCtx, show_sketch_inspector},
+        sketch_inspector::{
+            SketchInspectorAction, SketchInspectorCtx, show_sketch_inspector_with_report,
+        },
     },
     viewport::{
-        GuidanceHudAction, MeasureCardAction, ViewportHudAction, Wcs27PtOverlayTarget,
-        draw_measure_hover_label, draw_measure_readout_card, draw_part_gizmo_drag_hud,
-        draw_probed_pin_callout_overlay, draw_reach_legend_overlay,
-        draw_sim_heatmap_legend_overlay, draw_view_cube_overlay, draw_viewport_bottom_hud,
-        draw_viewport_guidance_hud, draw_wcs_origin_27pt_overlay,
+        GuidanceHudAction, MeasureCardAction, StockCaliperOverlayAction, ViewportHudAction,
+        Wcs27PtOverlayTarget, draw_measure_hover_label, draw_measure_readout_card,
+        draw_part_gizmo_drag_hud, draw_probed_pin_callout_overlay, draw_reach_legend_overlay,
+        draw_sim_heatmap_legend_overlay, draw_stock_caliper_overlay_card, draw_view_cube_overlay,
+        draw_viewport_bottom_hud, draw_viewport_guidance_hud, draw_wcs_origin_27pt_overlay,
     },
 };
 
@@ -775,10 +778,10 @@ impl PaneBehavior<'_> {
             (setup_lbl, focused_active_op.map(|op| op.name.clone()))
         };
 
-        // Floating Measure hover snap label + Readout Card
+        // Floating Measure hover snap label + Readout Card + Tool B1 Stock Caliper Overlay Card
         if self.app.tab_manager.tabs[tab_idx].selection.pick_mode == ViewportPickMode::Measure {
-            let m_act = {
-                let tab = &self.app.tab_manager.tabs[tab_idx];
+            let (m_act, cal_act) = {
+                let tab = &mut self.app.tab_manager.tabs[tab_idx];
                 if let Some(hov) = &tab.selection.measure_state.hovered_snap {
                     draw_measure_hover_label(
                         ui,
@@ -789,13 +792,24 @@ impl PaneBehavior<'_> {
                         tab.project().display_units,
                     );
                 }
-                draw_measure_readout_card(
+                let unit = tab.project().display_units;
+                let has_sim_for_setup = tab.sim_panel.active_result.is_some()
+                    && tab.sim_panel.active_setup_idx == tab.selection.active_setup_idx;
+                let m_act = draw_measure_readout_card(
                     ui,
                     avail,
                     &tab.selection.measure_state,
-                    tab.project().display_units,
+                    unit,
                     focused_op_name.as_deref(),
-                )
+                );
+                let cal_act = draw_stock_caliper_overlay_card(
+                    ui,
+                    avail,
+                    &mut tab.selection.measure_state.stock_caliper,
+                    has_sim_for_setup,
+                    unit,
+                );
+                (m_act, cal_act)
             };
             if let Some(m_act) = m_act {
                 match m_act {
@@ -811,6 +825,23 @@ impl PaneBehavior<'_> {
                     MeasureCardAction::SetOperationBottomZ(z_wcs) => {
                         self.app.apply_measure_bottom_z_to_focused_op(z_wcs);
                         self.app.sync_viewport_scene_state();
+                    }
+                }
+            }
+            if let Some(cal_act) = cal_act {
+                match cal_act {
+                    StockCaliperOverlayAction::SetSourceMode(_)
+                    | StockCaliperOverlayAction::SetProbeMode(_) => {
+                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
+                    }
+                    StockCaliperOverlayAction::RunProbe(probe) => {
+                        let _ = self.app.run_stock_caliper_probe_active_setup(probe);
+                    }
+                    StockCaliperOverlayAction::Clear => {
+                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        tab.selection.measure_state.stock_caliper.clear_probe();
+                        tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
                     }
                 }
             }
@@ -1186,9 +1217,69 @@ impl PaneBehavior<'_> {
                         } else {
                             None
                         };
+                        // Tool B2: Query `ProjectQuery::InspectToolpath` (read-only, memoized so
+                        // steady-state frames perform zero redundant toolpath analysis).
+                        let tp_inspect_res: Option<Result<chip_cam::ToolpathInspectionReport, String>> = {
+                            use std::hash::{Hash as _, Hasher as _};
+                            let cad_rev = tab.effective_cad_arc().map_or(0, |(_, r)| r);
+                            let mut h = std::collections::hash_map::DefaultHasher::new();
+                            setup_idx.hash(&mut h);
+                            op_idx.hash(&mut h);
+                            cad_rev.hash(&mut h);
+                            if let Some(setup) = tab.project().setups.get(setup_idx) {
+                                chip_project::hash_serde(&setup.wcs, &mut h);
+                                chip_project::hash_serde(&setup.stock, &mut h);
+                                chip_project::hash_serde(&setup.fixtures, &mut h);
+                                if let Some(op) = setup.operations.get(op_idx) {
+                                    chip_project::hash_serde(op, &mut h);
+                                }
+                            }
+                            if let Some((ck, _)) = tab.toolpath_cache.get_for_operation(
+                                tab.project(),
+                                setup_idx,
+                                op_idx,
+                                cad_rev,
+                            ) {
+                                ck.hash(&mut h);
+                            }
+                            let sig = h.finish();
+                            let cache_id = ui.make_persistent_id((
+                                "op_p54_tp_inspect_cache",
+                                tab.id,
+                                setup_idx,
+                                op_idx,
+                            ));
+                            let cached: Option<(
+                                u64,
+                                Option<Result<chip_cam::ToolpathInspectionReport, String>>,
+                            )> = ui.ctx().data_mut(|d| d.get_temp(cache_id));
+                            if let Some((csig, val)) = cached
+                                && csig == sig
+                            {
+                                val
+                            } else {
+                                let fresh = match tab.query_project(
+                                    ProjectQuery::InspectToolpath {
+                                        setup_idx,
+                                        op_idx,
+                                        include_clearances: true,
+                                    },
+                                    Some(&self.app.global_tools),
+                                ) {
+                                    Ok(QueryOutcome::ToolpathInspection(rep)) => Some(Ok(rep)),
+                                    Ok(_) => None,
+                                    Err(err) => {
+                                        Some(Err(format!("[{}] {err}", err.error_code())))
+                                    }
+                                };
+                                ui.ctx()
+                                    .data_mut(|d| d.insert_temp(cache_id, (sig, fresh.clone())));
+                                fresh
+                            }
+                        };
                         let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
                         let (project, history) = tab.doc_session.legacy_doc_and_history_mut();
-                        show_operation_inspector_with_machinability(
+                        show_operation_inspector_with_reports(
                             ui,
                             OperationInspectorCtx {
                                 project,
@@ -1220,6 +1311,7 @@ impl PaneBehavior<'_> {
                                 sim_engine: tab.sim_panel.engine,
                             },
                             cached_op_machinability.as_ref(),
+                            tp_inspect_res.as_ref(),
                         )
                     };
                     match op_action {
@@ -1432,287 +1524,36 @@ impl PaneBehavior<'_> {
         let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
             return;
         };
+        let eval_ctx = self.app.tab_manager.tabs[tab_idx].eval_context();
         let tab = &mut self.app.tab_manager.tabs[tab_idx];
-        let u = tab.project().display_units;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("B-Rep Entity Inspector");
-                egui::ComboBox::from_id_salt("cad_pick_filter")
-                    .selected_text(tab.selection.pick_filter.label())
-                    .show_ui(ui, |ui| {
-                        for f in PickFilter::ALL {
-                            ui.selectable_value(&mut tab.selection.pick_filter, f, f.label())
-                                .on_hover_text(format!("Restrict 3D inspection picking to {}", f.label()));
-                        }
-                    })
-                    .response
-                    .on_hover_text("Filter which B-Rep entity types are highlighted and picked in inspection mode");
-            });
-            ui.separator();
-
-            if let Some(m) = &tab.assets.model
-                && !m.doc.meshes.is_empty()
-                && m.doc.bodies.is_empty()
-            {
-                for mesh in &m.doc.meshes {
-                    let sz = mesh.aabb_mm.size();
-                    let d = &mesh.diagnostics;
-                    ui.strong(format!("{} ({})", mesh.name, mesh.format.label()));
-                    ui.add_space(4.0);
-                    egui::Grid::new(format!("mesh_props_grid_{}", mesh.id.0))
-                        .num_columns(2)
-                        .spacing([12.0, 4.0])
-                        .show(ui, |ui| {
-                            ui.label("Applied Unit:");
-                            ui.monospace(mesh.applied_unit.label());
-                            ui.end_row();
-                            ui.label("Dimensions:");
-                            ui.monospace(format!(
-                                "{} × {} × {}",
-                                u.format_length(sz.x),
-                                u.format_length(sz.y),
-                                u.format_length(sz.z)
-                            ));
-                            ui.end_row();
-                            ui.label("Triangles:");
-                            ui.monospace(format!(
-                                "{} ({} degenerate removed)",
-                                d.valid_triangle_count, d.degenerate_triangles_removed
-                            ));
-                            ui.end_row();
-                            ui.label("Welded Vertices:");
-                            ui.monospace(format!("{}", d.welded_vertex_count));
-                            ui.end_row();
-                            ui.label("Manifold Check:");
-                            ui.monospace(if d.is_watertight {
-                                "Watertight (0 open, 0 non-manifold)".to_string()
-                            } else {
-                                format!(
-                                    "{} open, {} non-manifold edges",
-                                    d.open_boundary_edges, d.non_manifold_edges
-                                )
-                            });
-                            ui.end_row();
-                            ui.label("Signed Volume:");
-                            ui.monospace(format!("{:.2} cm³", d.signed_volume_mm3 / 1000.0));
-                            ui.end_row();
-                        });
-                }
-
-                if m.doc.faces.is_empty() && m.doc.edges.is_empty() {
-                    return;
-                }
-
-                let mut planar_faces = 0usize;
-                let mut horiz_planar = 0usize;
-                let mut vert_planar = 0usize;
-                let mut hole_face_ids: Vec<FaceId> = Vec::new();
-                let mut ext_cyl_dias: Vec<f64> = Vec::new();
-                for face in &m.doc.faces {
-                    match face.surface {
-                        SurfaceKind::Plane { normal, .. } => {
-                            planar_faces += 1;
-                            if normal.z.abs() >= 0.99 {
-                                horiz_planar += 1;
-                            } else if normal.z.abs() <= 0.01 {
-                                vert_planar += 1;
-                            }
-                        }
-                        SurfaceKind::Cylinder {
-                            is_internal: true, ..
-                        } => hole_face_ids.push(face.id),
-                        SurfaceKind::Cylinder {
-                            radius_mm,
-                            is_internal: false,
-                            ..
-                        } => ext_cyl_dias.push(radius_mm * 2.0),
-                        _ => {}
-                    }
-                }
-                let logical_holes = group_coaxial_holes(&m.doc, &hole_face_ids, DVec3::Z);
-                let mut hole_dias: Vec<f64> =
-                    logical_holes.iter().map(|h| h.radius_mm * 2.0).collect();
-                hole_dias.sort_by(|a, b| a.total_cmp(b));
-                ext_cyl_dias.sort_by(|a, b| a.total_cmp(b));
-                let line_edges = m
-                    .doc
-                    .edges
-                    .iter()
-                    .filter(|e| matches!(e.curve, CurveKind::Line { .. }))
-                    .count();
-                let arc_edges = m
-                    .doc
-                    .edges
-                    .iter()
-                    .filter(|e| matches!(e.curve, CurveKind::CircleArc { .. }))
-                    .count();
-
-                ui.add_space(6.0);
-                ui.strong("Extracted 2.5D Features");
-                ui.add_space(2.0);
-                egui::Grid::new("mesh_extracted_features_grid")
-                    .num_columns(2)
-                    .spacing([12.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.label("Planar Faces:");
-                        ui.monospace(format!(
-                            "{planar_faces} ({horiz_planar} horiz, {vert_planar} vert)"
-                        ));
-                        ui.end_row();
-
-                        ui.label("Internal Holes:");
-                        let hole_text = if hole_dias.is_empty() {
-                            "0".to_string()
-                        } else {
-                            let list = hole_dias
-                                .iter()
-                                .take(4)
-                                .map(|d| u.format_length(*d))
-                                .collect::<Vec<_>>()
-                                .join(", ");
-                            let suffix = if hole_dias.len() > 4 { ", ..." } else { "" };
-                            format!("{} (D: {list}{suffix})", hole_dias.len())
-                        };
-                        ui.monospace(hole_text);
-                        ui.end_row();
-
-                        ui.label("External Bosses:");
-                        let boss_text = if ext_cyl_dias.is_empty() {
-                            "0".to_string()
-                        } else {
-                            let list = ext_cyl_dias
-                                .iter()
-                                .take(4)
-                                .map(|d| u.format_length(*d))
-                                .collect::<Vec<_>>()
-                                .join(", ");
-                            let suffix = if ext_cyl_dias.len() > 4 { ", ..." } else { "" };
-                            format!("{} (D: {list}{suffix})", ext_cyl_dias.len())
-                        };
-                        ui.monospace(boss_text);
-                        ui.end_row();
-
-                        ui.label("Selectable Edges:");
-                        ui.monospace(format!(
-                            "{} ({line_edges} lines, {arc_edges} arcs)",
-                            m.doc.edges.len()
-                        ));
-                        ui.end_row();
-                    });
-                ui.add_space(6.0);
-                ui.separator();
-            }
-
-            match (&tab.assets.model, &tab.highlight.selected) {
-                (Some(m), Some(PickTarget::Face(fid))) => {
-                    if let Some(face) = m.doc.face(*fid) {
-                        ui.strong(format!("Face #{} — {}", fid.0, face.surface.short_label()));
-                        ui.add_space(4.0);
-                        egui::Grid::new("face_props_grid")
-                            .num_columns(2)
-                            .spacing([12.0, 4.0])
-                            .show(ui, |ui| {
-                                match face.surface {
-                                    SurfaceKind::Plane { origin_mm, normal } => {
-                                        ui.label("Normal:");
-                                        ui.monospace(format!(
-                                            "({:+.4}, {:+.4}, {:+.4})",
-                                            normal.x, normal.y, normal.z
-                                        ));
-                                        ui.end_row();
-                                        ui.label("World Z:");
-                                        ui.monospace(u.format_length(origin_mm.z));
-                                        ui.end_row();
-                                    }
-                                    SurfaceKind::Cylinder {
-                                        axis_origin_mm,
-                                        axis_dir,
-                                        radius_mm,
-                                        is_internal,
-                                    } => {
-                                        ui.label(if is_internal {
-                                            "Hole Diameter (Ø):"
-                                        } else {
-                                            "Cylinder Diameter (Ø):"
-                                        });
-                                        ui.monospace(u.format_length(radius_mm * 2.0));
-                                        ui.end_row();
-                                        ui.label("Center XY:");
-                                        ui.monospace(format!(
-                                            "({}, {})",
-                                            u.format_length(axis_origin_mm.x),
-                                            u.format_length(axis_origin_mm.y)
-                                        ));
-                                        ui.end_row();
-                                        ui.label("Axis:");
-                                        ui.monospace(format!(
-                                            "({:+.3}, {:+.3}, {:+.3})",
-                                            axis_dir.x, axis_dir.y, axis_dir.z
-                                        ));
-                                        ui.end_row();
-                                    }
-                                    _ => {}
-                                }
-                                ui.label("Surface Area:");
-                                ui.monospace(format!(
-                                    "{:.2} {}²",
-                                    u.area_from_mm2(face.area_mm2),
-                                    u.suffix()
-                                ));
-                                ui.end_row();
-                            });
-                    }
-                }
-                (Some(m), Some(PickTarget::Edge(eid))) => {
-                    if let Some(edge) = m.doc.edge(*eid) {
-                        ui.strong(format!("Edge #{} — {}", eid.0, edge.curve.short_label()));
-                        ui.label(format!("Length: {}", u.format_length(edge.length_mm)));
-                        if let CurveKind::CircleArc { radius_mm, .. } = edge.curve {
-                            ui.label(format!(
-                                "Arc R {} / Ø {}",
-                                u.format_length(radius_mm),
-                                u.format_length(radius_mm * 2.0)
-                            ));
-                        }
-                    }
-                }
-                (Some(m), Some(PickTarget::Loop { loop_id, edges, .. })) => {
-                    ui.strong(format!(
-                        "Edge Loop #{} ({} chained edges)",
-                        loop_id.0,
-                        edges.len()
-                    ));
-                    if let Some(lp) = m.doc.brep_loop(*loop_id) {
-                        ui.label(format!(
-                            "Perimeter: {}",
-                            u.format_length(lp.signature.characteristic_measure)
-                        ));
-                    }
-                }
-                _ => {
-                    ui.weak(
-                        "Click any B-Rep face, edge, loop, or cylindrical bore in the 3D viewport.",
-                    );
-                }
-            }
-
-            ui.add_space(14.0);
-            ui.heading("Parametric Expression Scratchpad");
-            ui.separator();
-
-            let mut ctx = tab.eval_context();
-            ui.label("Tool Diameter (`tool_d`):");
-            if tab.workbench.wb_tool_dia.show(ui, "wb_tool_dia", &ctx) {
-                tab.refresh_dependent_expressions();
-                ctx = tab.eval_context();
-            }
-            ui.add_space(4.0);
-            ui.label("Stepover (`ae`):");
-            let _ = tab.workbench.wb_stepover.show(ui, "wb_stepover", &ctx);
-            ui.add_space(4.0);
-            ui.label("Clearance Height (`Z`):");
-            let _ = tab.workbench.wb_clearance_z.show(ui, "wb_clearance_z", &ctx);
-        });
+        let mut qctx = QueryContext::empty();
+        if let Some(m) = &tab.assets.model {
+            qctx = qctx.with_primary_cad(m.doc.as_ref());
+        }
+        let proj_dir = tab
+            .session
+            .project_file_path
+            .as_deref()
+            .and_then(Path::parent)
+            .or(tab.session.bundle_extract_dir.as_deref());
+        if let Some(dir) = proj_dir {
+            qctx = qctx.with_project_dir(dir);
+        }
+        let res = show_entity_inspector(
+            ui,
+            EntityInspectorCtx {
+                doc_session: &tab.doc_session,
+                query_ctx: &qctx,
+                active_setup_idx: tab.selection.active_setup_idx,
+                selected: tab.highlight.selected.as_ref(),
+                pick_filter: &mut tab.selection.pick_filter,
+                workbench: &mut tab.workbench,
+                eval_ctx,
+            },
+        );
+        if res.refresh_dependent_expressions {
+            tab.refresh_dependent_expressions();
+        }
     }
 
     fn ui_sketch_inspector(&mut self, ui: &mut egui::Ui, sketch_idx: usize) -> bool {
@@ -1722,10 +1563,50 @@ impl PaneBehavior<'_> {
         let eval_ctx = self.app.tab_manager.tabs[tab_idx].eval_context();
         let has_cad_model = self.app.tab_manager.tabs[tab_idx].assets.model.is_some();
         let proj_path = self.app.tab_manager.tabs[tab_idx].virtual_project_file_path();
+        let sketch_inspect_res: Option<Result<chip_sketch::SketchInspectionReport, String>> = {
+            use std::hash::{Hash as _, Hasher as _};
+            let tab = &self.app.tab_manager.tabs[tab_idx];
+            tab.project().sketches.get(sketch_idx).map(|sk| {
+                let cad_rev = tab.effective_cad_arc().map_or(0, |(_, r)| r);
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                sketch_idx.hash(&mut h);
+                tab.selection.active_setup_idx.hash(&mut h);
+                cad_rev.hash(&mut h);
+                chip_project::hash_serde(sk, &mut h);
+                let sig = h.finish();
+                let cache_id =
+                    ui.make_persistent_id(("sketch_p54_inspect_cache", tab.id, sketch_idx));
+                let cached: Option<(u64, Result<chip_sketch::SketchInspectionReport, String>)> =
+                    ui.ctx().data_mut(|d| d.get_temp(cache_id));
+                if let Some((csig, val)) = cached
+                    && csig == sig
+                {
+                    val
+                } else {
+                    let setup_opt = (tab.selection.active_setup_idx < tab.project().setups.len())
+                        .then_some(tab.selection.active_setup_idx);
+                    let fresh = match tab.query_project(
+                        ProjectQuery::InspectSketch {
+                            sketch_id: sk.id.clone(),
+                            measure_pair: None,
+                            setup_idx: setup_opt,
+                        },
+                        Some(&self.app.global_tools),
+                    ) {
+                        Ok(QueryOutcome::SketchInspection(rep)) => Ok(rep),
+                        Ok(_) => Err("unexpected query outcome for InspectSketch".to_string()),
+                        Err(err) => Err(format!("[{}] {err}", err.error_code())),
+                    };
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(cache_id, (sig, fresh.clone())));
+                    fresh
+                }
+            })
+        };
         let act = {
             let tab = &mut self.app.tab_manager.tabs[tab_idx];
             let (project, history) = tab.doc_session.legacy_doc_and_history_mut();
-            show_sketch_inspector(
+            show_sketch_inspector_with_report(
                 ui,
                 SketchInspectorCtx {
                     project,
@@ -1740,6 +1621,7 @@ impl PaneBehavior<'_> {
                     has_cad_model,
                     project_file: proj_path.as_deref(),
                 },
+                sketch_inspect_res.as_ref(),
             )
         };
         let mut invalidated = false;
@@ -1995,9 +1877,9 @@ impl PaneBehavior<'_> {
             let tab = &self.app.tab_manager.tabs[tab_idx];
             let loaded_cad = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
             let cad_rev = tab.effective_cad_arc().map_or(0, |(_, r)| r);
-            diag_action = show_diagnostics_panel_with_cached_machinability(
+            diag_action = show_diagnostics_panel_with_session(
                 ui,
-                tab.project(),
+                &tab.doc_session,
                 tab.selection.active_setup_idx,
                 &self.app.global_tools,
                 &tab.toolpath_cache,

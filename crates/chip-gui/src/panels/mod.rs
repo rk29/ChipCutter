@@ -3,6 +3,7 @@ pub mod backplot_inspector;
 pub mod browser;
 pub mod command_palette;
 pub mod diagnostics;
+pub mod entity_inspector;
 pub mod gcode_preview;
 pub mod keepout_inspector;
 pub mod machine_manager;

@@ -363,6 +363,11 @@ pub struct SimulationPanelState {
     cached_error_report_key: Option<(u64, u32)>,
     cached_error_report: Option<StockErrorReport>,
     cached_surface_finish_report: Option<SurfaceFinishReport>,
+    /// Cached Part-A2 [`chip_sim::SimulationMetricsReport`] keyed by `(active_run_id, setup_idx,
+    /// active_result_ptr)`, populated once per completed simulation via
+    /// `ProjectQuery::QuerySimulationMetrics`.
+    pub(crate) cached_metrics_report:
+        Option<(u64, usize, usize, chip_sim::SimulationMetricsReport)>,
 
     cached_stock_meta: Option<StockMeshMeta>,
     cached_stock_rev: u64,
@@ -471,6 +476,7 @@ impl Default for SimulationPanelState {
             cached_error_report_key: None,
             cached_error_report: None,
             cached_surface_finish_report: None,
+            cached_metrics_report: None,
             cached_stock_meta: None,
             cached_stock_rev: 0,
             cached_stock_mesh: None,

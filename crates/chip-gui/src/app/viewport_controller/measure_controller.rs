@@ -1,16 +1,20 @@
-use chip_cad::{PickFilter, snap_brep_pick_to_measure_target, snap_mesh_hit_to_measure_target};
-use chip_cam::{
-    HeightReference, HeightSpec, analyze_machinability_reach, compute_reach_cache_key,
-    resolve_sketch_world_frame, resolve_sketch_world_frame_with_doc, snap_sketch_to_measure_target,
+use chip_cad::{
+    MeasureSnapTarget, PickFilter, snap_brep_pick_to_measure_target,
+    snap_mesh_hit_to_measure_target,
 };
-use chip_math::{DMat4, DVec2, Ray3, RigidFrame3};
+use chip_cam::{
+    analyze_machinability_reach, compute_reach_cache_key, resolve_sketch_world_frame,
+    resolve_sketch_world_frame_with_doc, snap_sketch_to_measure_target,
+};
+use chip_math::{Aabb3, DMat4, DVec2, DVec3, Ray3, RigidFrame3};
+use chip_project::{CommandOutcome, ProjectCommand, ProjectQuery, QueryOutcome};
+use chip_sim::StockCaliperProbe;
 use chip_sketch::SketchAnchor;
 
 use crate::{
     app::ChipCutterApp,
-    panels::{
-        InspectorFocus, ViewportPickMode, operation_inspector::avoid_card::mark_ops_dirty_with_rest,
-    },
+    panels::{InspectorFocus, ViewportPickMode},
+    viewport::{MeasureSourceMode, StockCaliperMode},
 };
 
 impl ChipCutterApp {
@@ -256,14 +260,173 @@ impl ChipCutterApp {
             }
         }
 
-        tab.selection.measure_state.hovered_snap = best_target.clone();
-        if primary_click && let Some(target) = best_target {
-            tab.selection.measure_state.on_click_target(target);
+        // 4. Tool B3 Measure-mode snapping: enabled Fixture AABBs & Setup Stock box corners/faces
+        if let Some(rs) = &resolved_opt
+            && let Some(ray_wcs) = Ray3::new(
+                setup_frame.world_to_local_point(ray.origin),
+                setup_frame.world_to_local_dir(ray.dir),
+            )
+        {
+            let try_aabb =
+                |aabb: Aabb3, best_t: &mut f64, best_target: &mut Option<MeasureSnapTarget>| {
+                    if !aabb.is_valid() {
+                        return;
+                    }
+                    if let Some((t_hit, pt_wcs)) = intersect_ray_aabb(&ray_wcs, aabb)
+                        && t_hit > 0.0
+                        && t_hit < *best_t
+                    {
+                        let snapped =
+                            snap_point_to_aabb_corner_or_face(pt_wcs, aabb, snap_radius_mm);
+                        *best_t = t_hit;
+                        *best_target = Some(MeasureSnapTarget::BRepVertex { pos_wcs: snapped });
+                    }
+                };
+            if tab.highlight.show_fixtures
+                && let Some(fg) = &tab.workers.cached_frame_geo
+            {
+                for rf in &fg.resolved_fixtures {
+                    try_aabb(rf.aabb_wcs, &mut best_t, &mut best_target);
+                }
+            }
+            if best_target.is_none() && tab.highlight.show_stock {
+                try_aabb(rs.stock.aabb_wcs(), &mut best_t, &mut best_target);
+            }
         }
-        tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
+
+        let source_mode = tab.selection.measure_state.stock_caliper.source_mode;
+        let has_sim_for_setup = tab.sim_panel.active_result.is_some()
+            && tab.sim_panel.active_setup_idx == tab.selection.active_setup_idx;
+
+        if source_mode != MeasureSourceMode::SimulatedStock {
+            tab.selection.measure_state.hovered_snap = best_target.clone();
+            if primary_click && let Some(target) = best_target.clone() {
+                tab.selection.measure_state.on_click_target(target);
+            }
+        } else {
+            tab.selection.measure_state.hovered_snap = best_target.clone();
+        }
+
+        // Tool B1: Interactive Simulated Stock Caliper viewport click probing
+        if primary_click
+            && has_sim_for_setup
+            && matches!(
+                source_mode,
+                MeasureSourceMode::SimulatedStock | MeasureSourceMode::Both
+            )
+        {
+            let click_pt_wcs = best_target
+                .as_ref()
+                .map(MeasureSnapTarget::anchor_wcs)
+                .or_else(|| {
+                    let rs = resolved_opt.as_ref()?;
+                    let ray_wcs = Ray3::new(
+                        setup_frame.world_to_local_point(ray.origin),
+                        setup_frame.world_to_local_dir(ray.dir),
+                    )?;
+                    intersect_ray_aabb(&ray_wcs, rs.stock.aabb_wcs()).map(|(_, pt)| pt)
+                });
+            if let Some(pt_wcs) = click_pt_wcs {
+                let pt_arr = [pt_wcs.x, pt_wcs.y, pt_wcs.z];
+                let probe_to_run = match tab.selection.measure_state.stock_caliper.probe_mode {
+                    StockCaliperMode::Point => {
+                        tab.selection.measure_state.stock_caliper.point_wcs = pt_arr;
+                        Some(StockCaliperProbe::Point { point_wcs: pt_arr })
+                    }
+                    StockCaliperMode::Ray => {
+                        let cal = &mut tab.selection.measure_state.stock_caliper;
+                        if cal.ray_start_wcs.is_none() || cal.ray_end_wcs.is_some() {
+                            cal.ray_start_wcs = Some(pt_arr);
+                            cal.ray_end_wcs = None;
+                            cal.ray_origin_input = pt_arr;
+                            None
+                        } else if let Some(start) = cal.ray_start_wcs {
+                            cal.ray_end_wcs = Some(pt_arr);
+                            let dir = [
+                                pt_arr[0] - start[0],
+                                pt_arr[1] - start[1],
+                                pt_arr[2] - start[2],
+                            ];
+                            cal.ray_origin_input = start;
+                            cal.ray_dir_input = dir;
+                            Some(StockCaliperProbe::Ray {
+                                origin_wcs: start,
+                                dir_wcs: dir,
+                            })
+                        } else {
+                            None
+                        }
+                    }
+                    StockCaliperMode::GrooveSection => {
+                        let cal = &mut tab.selection.measure_state.stock_caliper;
+                        if let Some(start_xy) = cal.groove_first_click_xy.take() {
+                            cal.groove_start_xy = start_xy;
+                            cal.groove_end_xy = [pt_arr[0], pt_arr[1]];
+                            cal.groove_z_ref_wcs = pt_arr[2];
+                            Some(StockCaliperProbe::GrooveSection {
+                                start_xy_wcs: start_xy,
+                                end_xy_wcs: [pt_arr[0], pt_arr[1]],
+                                z_ref_wcs: pt_arr[2],
+                            })
+                        } else {
+                            cal.groove_first_click_xy = Some([pt_arr[0], pt_arr[1]]);
+                            cal.groove_start_xy = [pt_arr[0], pt_arr[1]];
+                            cal.groove_z_ref_wcs = pt_arr[2];
+                            None
+                        }
+                    }
+                    StockCaliperMode::VerifyTabs => Some(StockCaliperProbe::VerifyTabs),
+                    StockCaliperMode::RotaryUZones => None,
+                };
+                if let Some(probe) = probe_to_run {
+                    let _ = self.run_stock_caliper_probe_active_setup(probe);
+                    return;
+                }
+            }
+        }
+
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
+        }
     }
 
-    /// Applies a measured WCS Z coordinate to the focused Operation's Bottom Height with atomic Undo.
+    /// Executes a [`StockCaliperProbe`] against the active tab's active Setup via
+    /// [`ProjectQuery::ProbeSimulatedStock`], storing the report or error in
+    /// `tab.selection.measure_state.stock_caliper` and syncing the 3D caliper gizmo.
+    pub(crate) fn run_stock_caliper_probe_active_setup(
+        &mut self,
+        probe: StockCaliperProbe,
+    ) -> Result<chip_sim::StockCaliperReport, String> {
+        let Some(tab_idx) = self.tab_manager.active_tab_idx else {
+            return Err("no active project tab".to_string());
+        };
+        let setup_idx = self.tab_manager.tabs[tab_idx].selection.active_setup_idx;
+        let query = ProjectQuery::ProbeSimulatedStock { setup_idx, probe };
+        let res = self.tab_manager.tabs[tab_idx].query_project(query, Some(&self.global_tools));
+        let tab = &mut self.tab_manager.tabs[tab_idx];
+        match res {
+            Ok(QueryOutcome::StockCaliper(report)) => {
+                tab.selection.measure_state.stock_caliper.last_report = Some(report.clone());
+                tab.selection.measure_state.stock_caliper.last_error = None;
+                tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
+                Ok(report)
+            }
+            Ok(_) => {
+                let msg = "unexpected query outcome for ProbeSimulatedStock".to_string();
+                tab.selection.measure_state.stock_caliper.last_error = Some(msg.clone());
+                Err(msg)
+            }
+            Err(err) => {
+                let msg = format!("[{}] {err}", err.error_code());
+                tab.selection.measure_state.stock_caliper.last_error = Some(msg.clone());
+                tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
+                Err(msg)
+            }
+        }
+    }
+
+    /// Applies a measured WCS Z coordinate to the focused Operation's Bottom Height with atomic
+    /// Undo and Rest Machining invalidation via [`ProjectCommand::SetOperationBottomHeightWcs`].
     pub(crate) fn apply_measure_bottom_z_to_focused_op(&mut self, z_wcs: f64) {
         if !z_wcs.is_finite() {
             return;
@@ -278,18 +441,71 @@ impl ChipCutterApp {
             let op_name = tab.project().setups[setup_idx].operations[op_idx]
                 .name
                 .clone();
-            let fmt_z = {
-                let (project, history) = tab.legacy_doc_and_history_mut();
-                history.record_before_edit("Set Operation Bottom Z from Measure", None, project);
-                project.setups[setup_idx].operations[op_idx].heights.bottom =
-                    HeightSpec::new(HeightReference::WcsOrigin, z_wcs);
-                mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
-                project.display_units.format_length(z_wcs)
-            };
-            tab.workers.cached_frame_geo = None;
-            tab.logs.push(format!(
-                "Set Bottom Height of '{op_name}' to WCS Z = {fmt_z}."
-            ));
+            let fmt_z = tab.project().display_units.format_length(z_wcs);
+            match tab.execute_command(ProjectCommand::SetOperationBottomHeightWcs {
+                setup_idx,
+                op_idx,
+                z_wcs,
+            }) {
+                Ok(CommandOutcome::OperationBottomHeightUpdated { .. }) => {
+                    tab.workers.cached_frame_geo = None;
+                    tab.logs.push(format!(
+                        "Set Bottom Height of '{op_name}' to WCS Z = {fmt_z}."
+                    ));
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tab.logs
+                        .push(format!("Failed to set Bottom Height of '{op_name}': {err}"));
+                }
+            }
         }
     }
+}
+
+fn intersect_ray_aabb(ray: &Ray3, aabb: Aabb3) -> Option<(f64, DVec3)> {
+    let mut tmin = 0.0_f64;
+    let mut tmax = f64::INFINITY;
+    let orig = [ray.origin.x, ray.origin.y, ray.origin.z];
+    let dir = [ray.dir.x, ray.dir.y, ray.dir.z];
+    let bmin = [aabb.min.x, aabb.min.y, aabb.min.z];
+    let bmax = [aabb.max.x, aabb.max.y, aabb.max.z];
+    for i in 0..3 {
+        if dir[i].abs() < 1e-12 {
+            if orig[i] < bmin[i] || orig[i] > bmax[i] {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / dir[i];
+            let mut t1 = (bmin[i] - orig[i]) * inv;
+            let mut t2 = (bmax[i] - orig[i]) * inv;
+            if t1 > t2 {
+                std::mem::swap(&mut t1, &mut t2);
+            }
+            tmin = tmin.max(t1);
+            tmax = tmax.min(t2);
+            if tmin > tmax {
+                return None;
+            }
+        }
+    }
+    Some((tmin, ray.origin + ray.dir * tmin))
+}
+
+fn snap_point_to_aabb_corner_or_face(pt: DVec3, aabb: Aabb3, snap_radius_mm: f64) -> DVec3 {
+    let mut best_corner = pt;
+    let mut best_d = snap_radius_mm;
+    for x in [aabb.min.x, aabb.max.x] {
+        for y in [aabb.min.y, aabb.max.y] {
+            for z in [aabb.min.z, aabb.max.z] {
+                let c = DVec3::new(x, y, z);
+                let d = pt.distance(c);
+                if d < best_d {
+                    best_d = d;
+                    best_corner = c;
+                }
+            }
+        }
+    }
+    best_corner
 }

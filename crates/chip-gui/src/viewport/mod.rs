@@ -6,12 +6,14 @@ pub mod pipeline;
 pub mod scene_builders;
 #[cfg(feature = "gpu-compute")]
 pub(crate) mod sim_gpu_render;
+pub mod stock_caliper_overlay;
 pub mod tool_mesh;
 pub mod toolpath_instances;
 
 pub use highlight::{
-    FixtureVisualMesh, HighlightState, MeasureToolState, ProbedPinDatumVisual,
-    SimStockRenderSource, SketchLayerVisual, ToolpathRenderEntry, ZPlaneVisual,
+    FixtureVisualMesh, HighlightState, MeasureSourceMode, MeasureToolState, ProbedPinDatumVisual,
+    SimStockRenderSource, SketchLayerVisual, StockCaliperMode, StockCaliperState,
+    ToolpathRenderEntry, ZPlaneVisual,
 };
 pub use overlays::{
     GuidanceHudAction, MeasureCardAction, ViewportHudAction, Wcs27PtOverlayTarget,
@@ -26,4 +28,5 @@ pub use pipeline::{
 };
 #[cfg(feature = "gpu-compute")]
 pub use sim_gpu_render::GpuStockRenderHandle;
+pub use stock_caliper_overlay::{StockCaliperOverlayAction, draw_stock_caliper_overlay_card};
 pub use tool_mesh::{SimToolMesh, build_cutter_assembly_mesh};

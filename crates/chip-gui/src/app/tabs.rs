@@ -31,9 +31,10 @@ use chip_cam::{
 };
 use chip_math::EvalContext;
 use chip_project::{
-    CommandError, CommandOutcome, JobDispatcher, ProjectCommand, ProjectDocument, ProjectSession,
-    ToolpathCache, UndoHistory,
+    CommandError, CommandOutcome, JobDispatcher, ProjectCommand, ProjectDocument, ProjectQuery,
+    ProjectSession, QueryContext, QueryError, QueryOutcome, ToolpathCache, UndoHistory,
 };
+use chip_sim::SetupSimulationResult;
 
 use crate::{
     app::{
@@ -145,6 +146,90 @@ impl ProjectTab {
         cmd: ProjectCommand,
     ) -> Result<CommandOutcome, CommandError> {
         self.doc_session.execute(cmd)
+    }
+
+    /// Snapshots all available per-setup [`SetupSimulationResult`]s for this tab keyed by `setup.id`
+    /// (covering both the active single-setup simulation and any cached multi-setup summary).
+    ///
+    /// Intended for on-demand queries (`ProbeSimulatedStock`, `QuerySimulationMetrics`, MCP bridge,
+    /// headless observations) — never call unconditionally on idle 60 FPS frames.
+    pub(crate) fn active_sim_results_map(
+        &self,
+    ) -> std::collections::BTreeMap<String, SetupSimulationResult> {
+        let mut map = std::collections::BTreeMap::new();
+        if let Some(summary) = &self.sim_panel.multi_setup_summary {
+            for entry in &summary.setups {
+                map.insert(entry.setup_id.clone(), (*entry.result).clone());
+            }
+        }
+        if let Some(res) = &self.sim_panel.active_result
+            && let Some(setup) = self.project().setups.get(self.sim_panel.active_setup_idx)
+        {
+            map.insert(setup.id.clone(), (**res).clone());
+        }
+        map
+    }
+
+    /// Snapshots loaded multi-part CAD documents keyed by model ID for [`QueryContext::cad_docs`].
+    pub(crate) fn part_cad_docs_map(&self) -> std::collections::BTreeMap<String, CadDocument> {
+        self.assets
+            .part_cads
+            .iter()
+            .map(|(id, m)| (id.clone(), (*m.doc).clone()))
+            .collect()
+    }
+
+    /// Executes a typed read-only [`ProjectQuery`] against this tab's [`ProjectSession`],
+    /// automatically wiring primary/multi-part CAD, toolpath cache, simulation results (only when
+    /// needed by simulation queries), global tool library, custom fonts, and project directory.
+    pub(crate) fn query_project(
+        &self,
+        query: ProjectQuery,
+        tool_library: Option<&chip_tools::ToolLibrary>,
+    ) -> Result<QueryOutcome, QueryError> {
+        let needs_sim = matches!(
+            query,
+            ProjectQuery::QuerySimulationMetrics { .. } | ProjectQuery::ProbeSimulatedStock { .. }
+        );
+        let needs_part_cads = matches!(
+            query,
+            ProjectQuery::InspectCadModel { .. }
+                | ProjectQuery::MeasureCad { .. }
+                | ProjectQuery::InspectSetup { .. }
+                | ProjectQuery::MeasureSetupClearances { .. }
+                | ProjectQuery::InspectToolpath { .. }
+                | ProjectQuery::InspectSketch { .. }
+        ) && !self.assets.part_cads.is_empty();
+        let needs_fonts = matches!(query, ProjectQuery::InspectSketch { .. });
+
+        let sim_map = needs_sim.then(|| self.active_sim_results_map());
+        let part_cads = needs_part_cads.then(|| self.part_cad_docs_map());
+        let proj_dir = self.active_project_dir();
+        let custom_fonts = needs_fonts
+            .then(|| self.project().load_custom_fonts(proj_dir))
+            .filter(|f| !f.is_empty());
+
+        let cad_rev = self.effective_cad_arc().map_or(0, |(_, r)| r);
+        let mut qctx = QueryContext::empty().with_toolpath_cache(&self.toolpath_cache, cad_rev);
+        if let Some(m) = &self.assets.model {
+            qctx = qctx.with_primary_cad(m.doc.as_ref());
+        }
+        if let Some(docs) = part_cads.as_ref() {
+            qctx = qctx.with_cad_docs(docs);
+        }
+        if let Some(sim) = sim_map.as_ref() {
+            qctx = qctx.with_sim_results(sim);
+        }
+        if let Some(lib) = tool_library {
+            qctx = qctx.with_tool_library(lib);
+        }
+        if let Some(fonts) = custom_fonts.as_ref() {
+            qctx = qctx.with_custom_fonts(fonts);
+        }
+        if let Some(dir) = proj_dir {
+            qctx = qctx.with_project_dir(dir);
+        }
+        self.doc_session.query(query, &qctx)
     }
 
     /// Returns the number of Undo snapshots currently recorded on this tab.
