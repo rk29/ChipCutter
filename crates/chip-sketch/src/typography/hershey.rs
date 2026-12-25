@@ -625,7 +625,7 @@ fn glyph_strokes(ch: char, font: HersheyFontKind) -> HersheyGlyph {
         }
     };
 
-    if add_serifs && ch.is_ascii_uppercase() && matches!(ch, 'H' | 'K' | 'L' | 'M' | 'N') {
+    if add_serifs && ch.is_ascii_uppercase() && matches!(ch, 'H' | 'K'..='N') {
         chains.push(vec![[1.0, 0.0], [4.0, 0.0]]);
         chains.push(vec![[1.0, 21.0], [4.0, 21.0]]);
     }

@@ -86,7 +86,7 @@ pub fn run_setup_set_rotary(
         } else if trimmed.len() == 1 {
             let ch = trimmed.chars().next().map(|c| c.to_ascii_uppercase());
             match ch {
-                Some('A' | 'B' | 'C') => rot.axis_letter_override = ch,
+                Some('A'..='C') => rot.axis_letter_override = ch,
                 _ => {
                     return Err(format!(
                         "invalid --axis-letter '{trimmed}'; expected A, B, C, or auto"

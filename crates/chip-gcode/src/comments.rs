@@ -221,7 +221,7 @@ fn parse_chipcutter_stock(rest: &str) -> Option<HeaderStockHint> {
     if let Some(after_cyl) = strip_prefix_ci(rest, "Cyl(").or_else(|| strip_prefix_ci(rest, "Cyl["))
     {
         let axis_label = after_cyl.chars().next()?.to_ascii_uppercase();
-        if !matches!(axis_label, 'X' | 'Y' | 'Z') {
+        if !matches!(axis_label, 'X'..='Z') {
             return None;
         }
         let mut d_val: Option<f64> = None;
@@ -283,14 +283,14 @@ fn parse_chipcutter_stock(rest: &str) -> Option<HeaderStockHint> {
 fn parse_chipcutter_rotary(rest: &str) -> Option<HeaderRotaryHint> {
     // Format: `A-Axis (X) | ... | Clearance R=25mm`
     let axis_letter = rest.chars().next()?.to_ascii_uppercase();
-    if !matches!(axis_letter, 'A' | 'B' | 'C') {
+    if !matches!(axis_letter, 'A'..='C') {
         return None;
     }
     let axis_label = rest
         .find(['(', '['])
         .and_then(|idx| rest[idx + 1..].chars().next())
         .map(|c| c.to_ascii_uppercase())
-        .filter(|c| matches!(c, 'X' | 'Y' | 'Z'))
+        .filter(|c| matches!(c, 'X'..='Z'))
         .unwrap_or(match axis_letter {
             'A' => 'X',
             'B' => 'Y',

@@ -322,7 +322,7 @@ impl RotaryConfig {
     pub fn effective_axis_letter(&self) -> char {
         self.axis_letter_override
             .map(|c| c.to_ascii_uppercase())
-            .filter(|c| matches!(c, 'A' | 'B' | 'C'))
+            .filter(|c| matches!(c, 'A'..='C'))
             .unwrap_or_else(|| self.axis.default_letter())
     }
 

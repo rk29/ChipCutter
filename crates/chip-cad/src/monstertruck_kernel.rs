@@ -477,7 +477,7 @@ fn extract_single_shell(
                 let fallback_n = cross.try_normalize().unwrap_or(DVec3::Z);
                 let resolve_n = |nor_opt: Option<usize>| -> (DVec3, Option<usize>) {
                     if let Some(idx) = nor_opt
-                        && let Some(v) = normals.as_slice().get(idx).copied()
+                        && let Some(v) = normals.get(idx)
                         && let Some(unit) = vec_to_dvec3(v).try_normalize()
                     {
                         (unit, Some(idx))
