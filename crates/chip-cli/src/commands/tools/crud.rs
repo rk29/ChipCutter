@@ -7,11 +7,11 @@ use serde::Serialize;
 
 use super::{
     args::{
-        ToolsAddArgs, ToolsDuplicateArgs, ToolsEditArgs, ToolsInspectArgs, ToolsListArgs,
-        ToolsPruneUnusedArgs, ToolsRemoveArgs, ToolsSyncFromMachineArgs,
+        ToolsAddArgs, ToolsDuplicateArgs, ToolsEditArgs, ToolsListArgs, ToolsPruneUnusedArgs,
+        ToolsRemoveArgs, ToolsSyncFromMachineArgs,
     },
     catalog::{
-        ToolStore, find_tool_in_global_catalog, find_tool_index, load_cli_global_tool_catalog,
+        ToolStore, find_tool_index, load_cli_global_tool_catalog,
         load_cli_global_tool_catalog_for_machine, next_tool_id, next_tool_number,
         parse_coolant_mode, parse_spindle_dir,
     },
@@ -23,7 +23,6 @@ use crate::{
             load_json_arg, merge_json_value, parse_display_unit, print_json, save_project_to_dest,
         },
         load_project_or_chipz,
-        reach::find_tool_by_filter,
     },
     io::CliExitCode,
 };
@@ -162,78 +161,6 @@ pub fn run_tools_list(args: ToolsListArgs) -> Result<CliExitCode, Box<dyn std::e
                 r.flute_length_mm,
                 r.stickout_length_mm,
                 r.preset_count
-            );
-        }
-    }
-    Ok(CliExitCode::SUCCESS)
-}
-
-#[inline(never)]
-pub fn run_tools_inspect(
-    args: ToolsInspectArgs,
-) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let tool = if let Some(proj_path) = args.project.as_deref() {
-        let loaded = load_project_or_chipz(proj_path)?;
-        find_tool_by_filter(&loaded.proj.tools, &args.tool)
-            .cloned()
-            .ok_or_else(|| {
-                format!(
-                    "no tool matched '{}' in project:{}",
-                    args.tool, loaded.proj.project_name
-                )
-            })?
-    } else {
-        let (catalog, _) = load_cli_global_tool_catalog_for_machine(
-            args.machine.as_deref(),
-            args.config_dir.as_deref(),
-            None,
-        )?;
-        find_tool_in_global_catalog(&catalog, &args.tool)
-            .cloned()
-            .ok_or_else(|| format!("no tool matched '{}' in global tool catalog", args.tool))?
-    };
-
-    if args.json {
-        print_json(&tool)?;
-    } else {
-        crate::cli_println!(
-            "=== Tool T{}: {} [{}] ({}) ===",
-            tool.tool_number,
-            tool.name,
-            tool.id.0,
-            tool.geometry.kind_label()
-        );
-        crate::cli_println!(
-            "Diameter: Ø{:.3} mm | Flutes: {} | LOC: {:.2} mm | OAL: {:.2} mm | Shank: Ø{:.3} mm | Stickout: {:.2} mm",
-            tool.geometry.cutting_diameter_mm(),
-            tool.geometry.flutes(),
-            tool.geometry.flute_length_mm(),
-            tool.geometry.overall_length_mm(),
-            tool.geometry.shank_diameter_mm(),
-            tool.stickout_length_mm
-        );
-        crate::cli_println!(
-            "Spindle: {} | Coolant: {} | Presets: {}",
-            tool.spindle_direction.label(),
-            tool.default_coolant.label(),
-            tool.presets.len()
-        );
-        for p in &tool.presets {
-            let mat_id_note = p
-                .material_id
-                .as_deref()
-                .map(|id| format!(", material_id={id}"))
-                .unwrap_or_default();
-            crate::cli_println!(
-                "  Preset [{}] {} ({}{mat_id_note}) — {:.0} RPM, {:.0} mm/min, fz={:.4} mm, ap={:.2}, ae={:.2}",
-                p.id,
-                p.name,
-                p.material,
-                p.spindle_rpm,
-                p.cutting_feed_mm_min,
-                p.chipload_mm_tooth,
-                p.default_stepdown_mm,
-                p.default_stepover_mm
             );
         }
     }

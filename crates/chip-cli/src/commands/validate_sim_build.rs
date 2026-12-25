@@ -10,26 +10,26 @@ use chip_cam::{FixtureKind, MachinabilitySeverity, resolve_setup_fixtures};
 use chip_machines::{
     builtin_generic_machine, resolve_machine_definition, resolve_machine_definition_cli_override,
 };
-use chip_math::{Aabb3, DVec2, DVec3};
+use chip_math::DVec3;
 use chip_post::{
     PostProfileSource, resolve_post_profile, resolve_post_profile_cli_override,
     validate_safe_output_filename,
 };
 use chip_project::{
     AllSetupsSimRequest, DiagnosticSeverity, ProjectDocument, ProjectMachinabilityReport,
-    SetupPostRequest, SetupSimRequest, ToolpathCache, ValidationDiagnostic,
-    analyze_project_machinability, collect_ready_setup_operations, compose_setup_cad_document,
-    compute_operation_input_hash, generate_project_blocking_with_parts,
-    kinematics_for_post_profile, post_process_project_setup, resolve_setup_kinematics,
-    setup_requires_volumetric_sim, simulate_all_setups_with_parts,
+    ProjectQuery, ProjectSession, QueryContext, QueryOutcome, SetupPostRequest, SetupSimRequest,
+    ToolpathCache, ValidationDiagnostic, analyze_project_machinability,
+    collect_ready_setup_operations, compose_setup_cad_document, compute_operation_input_hash,
+    generate_project_blocking_with_parts, kinematics_for_post_profile, post_process_project_setup,
+    resolve_setup_kinematics, setup_requires_volumetric_sim, simulate_all_setups_with_parts,
     simulate_project_setup_with_parts, validate_project_with_machine_and_parts,
     validate_project_with_parts,
 };
 use chip_sim::{
-    Axis3, HeightfieldStock, SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice,
-    SimEngineKind, SimMeshOptions, SimOperationInput, SimResolution, SimStockColorMode,
-    SimStockMesh, SimulatedStock, StockModelKind, TriDexelStock,
-    chip_stock::tridexel::spans_contain_coord, extract_tridexel_target_from_cad,
+    SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice, SimEngineKind,
+    SimMeshOptions, SimOperationInput, SimResolution, SimStockColorMode, SimulationMetricsReport,
+    StockCaliperProbe, StockCaliperReport, TriDexelStock, chip_stock::RotaryUZoneSpec,
+    evaluate_smooth_preview as sim_evaluate_smooth_preview, extract_tridexel_target_from_cad,
     format_cycle_time_hms, run_setup_simulation, stock_shape_spec_from_cam,
 };
 use clap::Args;
@@ -37,7 +37,8 @@ use serde::Serialize;
 
 use crate::commands::{
     BuildFileSummaryJson, BuildSummaryJson, ProjectSimReportJson, RayProbeResultJson, RaySpanJson,
-    SetupSimReportJson, SmoothPreviewReportJson, TabCheckJson, TabVerificationJson,
+    RotaryZoneMetricsJson, SetupSimReportJson, SmoothPreviewReportJson, TabCheckJson,
+    TabVerificationJson,
     generate::{ClExportBundle, matches_setup_filter},
     load_project_or_chipz, load_project_part_cads, parse_sim_backend, parse_sim_engine,
     parse_sim_resolution,
@@ -338,7 +339,7 @@ pub struct SimulateArgs {
     pub report: Option<PathBuf>,
 }
 
-fn parse_rotary_u_zone(raw: &str) -> Result<(f64, f64), Box<dyn std::error::Error>> {
+fn parse_rotary_u_zone(raw: &str) -> Result<RotaryUZoneSpec, Box<dyn std::error::Error>> {
     let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
     if parts.len() != 2 {
         return Err(format!("invalid --rotary-u-zone '{raw}': expected `u_min,u_max`").into());
@@ -350,53 +351,13 @@ fn parse_rotary_u_zone(raw: &str) -> Result<(f64, f64), Box<dyn std::error::Erro
             format!("invalid --rotary-u-zone '{raw}': require finite u_min <= u_max").into(),
         );
     }
-    Ok((u_min, u_max))
-}
-
-fn evaluate_rotary_u_zones(
-    sim: &SetupSimulationResult,
-    zones: &[(f64, f64)],
-) -> Option<crate::commands::RotaryZoneMetricsJson> {
-    let cyl = sim.as_cylindrical()?;
-    let mut sum_sq = 0.0_f64;
-    let mut sum_signed = 0.0_f64;
-    let mut max_gouge = 0.0_f64;
-    let mut in_tol = 0usize;
-    let mut total = 0usize;
-    for iu in 0..cyl.nu {
-        let u = cyl.u_min + (iu as f64 + 0.5) * cyl.du;
-        if !zones.iter().any(|&(lo, hi)| (lo..=hi).contains(&u)) {
-            continue;
-        }
-        for it in 0..cyl.ntheta {
-            let idx = iu * cyl.ntheta + it;
-            let rt = f64::from(cyl.r_target[idx]);
-            if rt < 0.0 {
-                continue;
-            }
-            let dev = f64::from(cyl.r_stock[idx]) - rt;
-            sum_sq += dev * dev;
-            sum_signed += dev;
-            if dev < 0.0 {
-                max_gouge = max_gouge.max(-dev);
-            }
-            if dev.abs() <= 0.05 {
-                in_tol += 1;
-            }
-            total += 1;
-        }
-    }
-    let denom = total.max(1) as f64;
-    Some(crate::commands::RotaryZoneMetricsJson {
-        sample_count: total,
-        rms_mm: (sum_sq / denom).sqrt(),
-        signed_bias_mm: sum_signed / denom,
-        max_gouge_mm: max_gouge,
-        in_tol_pct: 100.0 * (in_tol as f64) / denom,
+    Ok(RotaryUZoneSpec {
+        u_min_mm: u_min,
+        u_max_mm: u_max,
     })
 }
 
-fn parse_probe_ray(raw: &str) -> Result<(DVec3, DVec3), Box<dyn std::error::Error>> {
+fn parse_probe_ray(raw: &str) -> Result<([f64; 3], [f64; 3]), Box<dyn std::error::Error>> {
     let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
     if parts.len() != 6 {
         return Err(format!(
@@ -414,332 +375,14 @@ fn parse_probe_ray(raw: &str) -> Result<(DVec3, DVec3), Box<dyn std::error::Erro
         }
         nums[idx] = v;
     }
-    let origin = DVec3::new(nums[0], nums[1], nums[2]);
     let dir = DVec3::new(nums[3], nums[4], nums[5]);
-    let len = dir.length();
-    if len <= 1e-12 {
-        return Err(format!("invalid --probe-ray '{raw}': direction vector cannot be zero").into());
+    if dir.length() <= 1e-12 {
+        return Err(format!(
+            "error [zero-length-ray]: invalid --probe-ray '{raw}': direction vector cannot be zero"
+        )
+        .into());
     }
-    Ok((origin, dir / len))
-}
-
-fn ray_aabb_slab(origin: DVec3, dir: DVec3, aabb: Aabb3) -> Option<(f64, f64)> {
-    let mut tmin = 0.0_f64;
-    let mut tmax = f64::INFINITY;
-    for axis in 0..3 {
-        let (o, d, bmin, bmax) = match axis {
-            0 => (origin.x, dir.x, aabb.min.x, aabb.max.x),
-            1 => (origin.y, dir.y, aabb.min.y, aabb.max.y),
-            _ => (origin.z, dir.z, aabb.min.z, aabb.max.z),
-        };
-        if d.abs() <= 1e-12 {
-            if o < bmin || o > bmax {
-                return None;
-            }
-        } else {
-            let mut t1 = (bmin - o) / d;
-            let mut t2 = (bmax - o) / d;
-            if t1 > t2 {
-                std::mem::swap(&mut t1, &mut t2);
-            }
-            tmin = tmin.max(t1);
-            tmax = tmax.min(t2);
-            if tmin > tmax {
-                return None;
-            }
-        }
-    }
-    if tmax >= tmin && tmax >= 0.0 {
-        Some((tmin, tmax))
-    } else {
-        None
-    }
-}
-
-fn spans_from_axis_intervals(
-    origin: DVec3,
-    dir: DVec3,
-    axis: Axis3,
-    raw_spans: &[(f64, f64)],
-) -> Vec<RaySpanJson> {
-    let o_w = axis.get(origin);
-    let d_w = axis.get(dir);
-    if d_w.abs() <= 1e-12 {
-        return Vec::new();
-    }
-    let mut intervals: Vec<(f64, f64)> = Vec::with_capacity(raw_spans.len());
-    for &(lo, hi) in raw_spans {
-        let mut t0 = (lo - o_w) / d_w;
-        let mut t1 = (hi - o_w) / d_w;
-        if t0 > t1 {
-            std::mem::swap(&mut t0, &mut t1);
-        }
-        if t1 < 0.0 {
-            continue;
-        }
-        let t_enter = t0.max(0.0);
-        if t1 > t_enter + 1e-9 {
-            intervals.push((t_enter, t1));
-        }
-    }
-    intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
-    intervals
-        .into_iter()
-        .map(|(t_enter, t_exit)| {
-            let p_enter = origin + dir * t_enter;
-            let p_exit = origin + dir * t_exit;
-            RaySpanJson {
-                t_enter,
-                t_exit,
-                length_mm: t_exit - t_enter,
-                entry_wcs: [p_enter.x, p_enter.y, p_enter.z],
-                exit_wcs: [p_exit.x, p_exit.y, p_exit.z],
-            }
-        })
-        .collect()
-}
-
-fn tridexel_point_solid(td: &TriDexelStock, p: DVec3) -> bool {
-    let mut votes = 0u8;
-    for axis in Axis3::ALL {
-        let u_ax = axis.u_axis();
-        let v_ax = axis.v_axis();
-        let iu = ((u_ax.get(p) - u_ax.get(td.origin_wcs)) / td.pitch(u_ax)).floor() as isize;
-        let iv = ((v_ax.get(p) - v_ax.get(td.origin_wcs)) / td.pitch(v_ax)).floor() as isize;
-        if iu < 0 || iv < 0 || (iu as usize) >= td.dim(u_ax) || (iv as usize) >= td.dim(v_ax) {
-            return false;
-        }
-        let spans = td.plane(axis).ray_spans(iu as usize, iv as usize);
-        if spans_contain_coord(&spans, axis.get(p)) {
-            votes += 1;
-        }
-    }
-    votes >= 2
-}
-
-fn probe_tridexel_ray(td: &TriDexelStock, origin: DVec3, dir: DVec3) -> Vec<RaySpanJson> {
-    // Exact axis-aligned dexel plane lookup for +/-X, +/-Y, +/-Z rays
-    let aligned_axis = if dir.y.abs() <= 1e-6 && dir.z.abs() <= 1e-6 {
-        Some(Axis3::X)
-    } else if dir.x.abs() <= 1e-6 && dir.z.abs() <= 1e-6 {
-        Some(Axis3::Y)
-    } else if dir.x.abs() <= 1e-6 && dir.y.abs() <= 1e-6 {
-        Some(Axis3::Z)
-    } else {
-        None
-    };
-
-    if let Some(axis) = aligned_axis {
-        let u_ax = axis.u_axis();
-        let v_ax = axis.v_axis();
-        let iu = ((u_ax.get(origin) - u_ax.get(td.origin_wcs)) / td.pitch(u_ax)).floor() as isize;
-        let iv = ((v_ax.get(origin) - v_ax.get(td.origin_wcs)) / td.pitch(v_ax)).floor() as isize;
-        if iu < 0 || iv < 0 || (iu as usize) >= td.dim(u_ax) || (iv as usize) >= td.dim(v_ax) {
-            return Vec::new();
-        }
-        let spans: Vec<(f64, f64)> = td
-            .plane(axis)
-            .ray_spans(iu as usize, iv as usize)
-            .iter()
-            .map(|s| (s.min_mm, s.max_mm))
-            .collect();
-        return spans_from_axis_intervals(origin, dir, axis, &spans);
-    }
-
-    // General oblique ray marching against the 3-axis majority vote volume
-    let Some((t0, t1)) = ray_aabb_slab(origin, dir, td.aabb_wcs()) else {
-        return Vec::new();
-    };
-    let step = (td.mean_pitch_mm() * 0.25).max(0.02);
-    let n_steps = (((t1 - t0) / step).ceil() as usize).clamp(1, 200_000);
-    let dt = (t1 - t0) / (n_steps as f64);
-
-    let mut out = Vec::new();
-    let mut in_solid = false;
-    let mut span_start = t0;
-    for k in 0..=n_steps {
-        let t = t0 + (k as f64) * dt;
-        let solid = k < n_steps && tridexel_point_solid(td, origin + dir * (t + 0.5 * dt));
-        if solid && !in_solid {
-            span_start = t;
-            in_solid = true;
-        } else if !solid && in_solid {
-            let p_enter = origin + dir * span_start;
-            let p_exit = origin + dir * t;
-            if t > span_start + 1e-9 {
-                out.push(RaySpanJson {
-                    t_enter: span_start,
-                    t_exit: t,
-                    length_mm: t - span_start,
-                    entry_wcs: [p_enter.x, p_enter.y, p_enter.z],
-                    exit_wcs: [p_exit.x, p_exit.y, p_exit.z],
-                });
-            }
-            in_solid = false;
-        }
-    }
-    out
-}
-
-fn probe_heightfield_ray(hf: &HeightfieldStock, origin: DVec3, dir: DVec3) -> Vec<RaySpanJson> {
-    if dir.x.abs() <= 1e-6 && dir.y.abs() <= 1e-6 {
-        let Some(top_z) = hf.sample_stock_z(origin.x, origin.y) else {
-            return Vec::new();
-        };
-        if top_z <= hf.min_bottom_z_mm + 1e-9 {
-            return Vec::new();
-        }
-        return spans_from_axis_intervals(origin, dir, Axis3::Z, &[(hf.min_bottom_z_mm, top_z)]);
-    }
-    let aabb = Aabb3::new(
-        DVec3::new(hf.origin_wcs.x, hf.origin_wcs.y, hf.min_bottom_z_mm),
-        DVec3::new(
-            hf.origin_wcs.x + (hf.nx as f64) * hf.dx_mm,
-            hf.origin_wcs.y + (hf.ny as f64) * hf.dy_mm,
-            hf.max_initial_top_z_mm,
-        ),
-    );
-    let Some((t0, t1)) = ray_aabb_slab(origin, dir, aabb) else {
-        return Vec::new();
-    };
-    let step = (hf.dx_mm.min(hf.dy_mm) * 0.25).max(0.02);
-    let n_steps = (((t1 - t0) / step).ceil() as usize).clamp(1, 200_000);
-    let dt = (t1 - t0) / (n_steps as f64);
-    let mut out = Vec::new();
-    let mut in_solid = false;
-    let mut span_start = t0;
-    for k in 0..=n_steps {
-        let t = t0 + (k as f64) * dt;
-        let p = origin + dir * (t + 0.5 * dt);
-        let solid = k < n_steps
-            && p.z >= hf.min_bottom_z_mm
-            && hf
-                .sample_stock_z(p.x, p.y)
-                .is_some_and(|top_z| p.z <= top_z);
-        if solid && !in_solid {
-            span_start = t;
-            in_solid = true;
-        } else if !solid && in_solid {
-            let p_enter = origin + dir * span_start;
-            let p_exit = origin + dir * t;
-            if t > span_start + 1e-9 {
-                out.push(RaySpanJson {
-                    t_enter: span_start,
-                    t_exit: t,
-                    length_mm: t - span_start,
-                    entry_wcs: [p_enter.x, p_enter.y, p_enter.z],
-                    exit_wcs: [p_exit.x, p_exit.y, p_exit.z],
-                });
-            }
-            in_solid = false;
-        }
-    }
-    out
-}
-
-fn probe_stock_ray(stock: &SimulatedStock, origin: DVec3, dir: DVec3) -> RayProbeResultJson {
-    let spans = match stock {
-        SimulatedStock::TriDexel(td) => probe_tridexel_ray(td, origin, dir),
-        SimulatedStock::Heightfield(hf) => probe_heightfield_ray(hf, origin, dir),
-        SimulatedStock::Cylindrical(cyl) => {
-            if dir.x.abs() <= 1e-6 && dir.y.abs() <= 1e-6 {
-                if let Some(top_z) = stock.sample_stock_z(origin.x, origin.y) {
-                    let bottom_z = cyl.rotary.center_wcs.z - cyl.rotary.stock_outer_radius_mm;
-                    if top_z > bottom_z + 1e-9 {
-                        spans_from_axis_intervals(origin, dir, Axis3::Z, &[(bottom_z, top_z)])
-                    } else {
-                        Vec::new()
-                    }
-                } else {
-                    Vec::new()
-                }
-            } else {
-                Vec::new()
-            }
-        }
-    };
-    RayProbeResultJson {
-        origin_wcs: [origin.x, origin.y, origin.z],
-        dir_wcs: [dir.x, dir.y, dir.z],
-        hit: !spans.is_empty(),
-        span_count: spans.len(),
-        spans,
-    }
-}
-
-fn count_non_flat_quads(mesh: &SimStockMesh) -> usize {
-    if mesh.vertices.len() < 4 || !mesh.vertices.len().is_multiple_of(4) {
-        return 0;
-    }
-    let mut non_flat = 0usize;
-    for vs in mesh.vertices.as_chunks::<4>().0 {
-        let mut max_angle_deg = 0.0_f64;
-        for (a, va) in vs.iter().enumerate() {
-            let na = DVec3::new(
-                f64::from(va.normal[0]),
-                f64::from(va.normal[1]),
-                f64::from(va.normal[2]),
-            );
-            for vb in &vs[(a + 1)..] {
-                let nb = DVec3::new(
-                    f64::from(vb.normal[0]),
-                    f64::from(vb.normal[1]),
-                    f64::from(vb.normal[2]),
-                );
-                let ang = na.cross(nb).length().atan2(na.dot(nb)).to_degrees();
-                if ang > max_angle_deg {
-                    max_angle_deg = ang;
-                }
-            }
-        }
-        if max_angle_deg > 0.1 {
-            non_flat += 1;
-        }
-    }
-    non_flat
-}
-
-fn evaluate_smooth_preview(
-    sim: &SetupSimulationResult,
-    tolerance_mm: f64,
-) -> SmoothPreviewReportJson {
-    let volume_before_mm3 = sim.final_stock.compute_volume_mm3();
-    let err_before = sim.error_report.clone();
-
-    let raw_mesh = sim.extract_stock_mesh_with_options(
-        &sim.final_stock,
-        SimMeshOptions::new(SimStockColorMode::ByOperation, false),
-    );
-    let smooth_mesh = sim.extract_stock_mesh_with_options(
-        &sim.final_stock,
-        SimMeshOptions::new(SimStockColorMode::ByOperation, true),
-    );
-
-    let volume_after_mm3 = sim.final_stock.compute_volume_mm3();
-    let volume_delta_mm3 = (volume_after_mm3 - volume_before_mm3).abs();
-    let err_after = sim.compute_error_report_at_tolerance(tolerance_mm);
-    let error_identical = match (&err_before, &err_after) {
-        (Some(a), Some(b)) => {
-            (a.total_error_volume_mm3 - b.total_error_volume_mm3).abs() <= 1e-6
-                && (a.rms_error_mm - b.rms_error_mm).abs() <= 1e-6
-                && (a.max_gouge_mm - b.max_gouge_mm).abs() <= 1e-6
-        }
-        (None, None) => true,
-        _ => false,
-    };
-
-    SmoothPreviewReportJson {
-        raw_vertex_count: raw_mesh.vertices.len(),
-        raw_triangle_count: raw_mesh.indices.len() / 3,
-        raw_non_flat_quad_count: count_non_flat_quads(&raw_mesh),
-        smoothed_vertex_count: smooth_mesh.vertices.len(),
-        smoothed_triangle_count: smooth_mesh.indices.len() / 3,
-        smoothed_non_flat_quad_count: count_non_flat_quads(&smooth_mesh),
-        volume_before_mm3,
-        volume_after_mm3,
-        volume_delta_mm3,
-        metrology_invariant: volume_delta_mm3 <= 1e-9 && error_identical,
-    }
+    Ok(([nums[0], nums[1], nums[2]], [nums[3], nums[4], nums[5]]))
 }
 
 fn write_stock_mesh_stl(
@@ -788,113 +431,6 @@ fn write_stock_mesh_stl(
     let bytes = encode_binary_stl("ChipCutter Simulated Stock", &tris);
     std::fs::write(out_path, bytes)?;
     Ok(tris.len())
-}
-
-fn verify_setup_tabs(
-    proj_doc: &ProjectDocument,
-    setup_idx: usize,
-    cache: &ToolpathCache,
-    sim: &SetupSimulationResult,
-) -> TabVerificationJson {
-    let ready = collect_ready_setup_operations(proj_doc, setup_idx, cache, 1);
-    let mut checks = Vec::new();
-    let mut intact_tabs = 0usize;
-    let mut failed_tabs = 0usize;
-
-    for item in ready {
-        if item.toolpath.tab_markers_wcs.is_empty() {
-            continue;
-        }
-        let tool_radius_mm = 0.5 * item.tool.geometry.cutting_diameter_mm().max(1e-6);
-        for (tab_idx, tab) in item.toolpath.tab_markers_wcs.iter().enumerate() {
-            let part_bottom_z = tab.center_wcs.z;
-            let min_bridge_z = part_bottom_z + (tab.height_mm * 0.45).max(0.35);
-            let center_xy = DVec2::new(tab.center_wcs.x, tab.center_wcs.y);
-            let tan = tab.tangent_xy.normalize_or_zero();
-            let shift = tan * (tab.width_mm + tool_radius_mm + 2.0);
-            let (kerf_pt, away_z) = if tab.is_shared_bridge {
-                let away_pos_z = sim
-                    .final_stock
-                    .sample_stock_z(center_xy.x + shift.x, center_xy.y + shift.y)
-                    .unwrap_or(part_bottom_z);
-                let away_neg_z = sim
-                    .final_stock
-                    .sample_stock_z(center_xy.x - shift.x, center_xy.y - shift.y)
-                    .unwrap_or(part_bottom_z);
-                (center_xy, away_pos_z.min(away_neg_z))
-            } else {
-                let n_left = DVec2::new(-tan.y, tan.x);
-                let n_right = -n_left;
-                let kerf_left = center_xy + n_left * tool_radius_mm;
-                let kerf_right = center_xy + n_right * tool_radius_mm;
-                let away_left_z = sim
-                    .final_stock
-                    .sample_stock_z(kerf_left.x + shift.x, kerf_left.y + shift.y)
-                    .unwrap_or(part_bottom_z);
-                let away_right_z = sim
-                    .final_stock
-                    .sample_stock_z(kerf_right.x + shift.x, kerf_right.y + shift.y)
-                    .unwrap_or(part_bottom_z);
-                if away_left_z <= away_right_z {
-                    (kerf_left, away_left_z)
-                } else {
-                    (kerf_right, away_right_z)
-                }
-            };
-            let bridge_z = sim
-                .final_stock
-                .sample_stock_z(kerf_pt.x, kerf_pt.y)
-                .unwrap_or(part_bottom_z);
-
-            let (intact, detail) = if bridge_z < min_bridge_z {
-                (
-                    false,
-                    Some(format!(
-                        "kerf Z={bridge_z:.3} mm < min_bridge_z={min_bridge_z:.3} mm (adjacent kerf Z={away_z:.3} mm)"
-                    )),
-                )
-            } else if bridge_z <= away_z + 0.35 {
-                (
-                    false,
-                    Some(format!(
-                        "bridge Z={bridge_z:.3} mm is not raised above surrounding cut kerf Z={away_z:.3} mm"
-                    )),
-                )
-            } else {
-                (true, None)
-            };
-            if intact {
-                intact_tabs += 1;
-            } else {
-                failed_tabs += 1;
-            }
-            checks.push(TabCheckJson {
-                op_id: item.op.id.clone(),
-                op_name: item.op.name.clone(),
-                tab_index: tab_idx,
-                contour_index: tab.contour_index,
-                center_wcs: [tab.center_wcs.x, tab.center_wcs.y, tab.center_wcs.z],
-                kerf_point_xy: [kerf_pt.x, kerf_pt.y],
-                width_mm: tab.width_mm,
-                height_mm: tab.height_mm,
-                is_triangular: tab.is_triangular,
-                expected_min_bridge_z_wcs: min_bridge_z,
-                actual_bridge_z_wcs: bridge_z,
-                adjacent_kerf_z_wcs: away_z,
-                intact,
-                detail,
-            });
-        }
-    }
-
-    let total_tabs = checks.len();
-    TabVerificationJson {
-        total_tabs,
-        intact_tabs,
-        failed_tabs,
-        passed: failed_tabs == 0,
-        checks,
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -967,12 +503,12 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
     let sim_res_enum = parse_sim_resolution(&args.resolution);
     let tolerance_mm = args.tolerance.abs().max(1e-4);
 
-    let parsed_rays: Vec<(DVec3, DVec3)> = args
+    let parsed_rays: Vec<([f64; 3], [f64; 3])> = args
         .probe_rays
         .iter()
         .map(|r| parse_probe_ray(r))
         .collect::<Result<Vec<_>, _>>()?;
-    let parsed_rotary_zones: Vec<(f64, f64)> = args
+    let parsed_rotary_zones: Vec<RotaryUZoneSpec> = args
         .rotary_u_zones
         .iter()
         .map(|z| parse_rotary_u_zone(z))
@@ -1120,46 +656,182 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
             all_sims.into_iter().enumerate().collect()
         };
 
-    let sim_count = simulated_pairs.len();
+    let mut simulated_indices = Vec::with_capacity(simulated_pairs.len());
+    let mut sim_map: BTreeMap<String, SetupSimulationResult> = BTreeMap::new();
+    for (s_idx, mut sim) in simulated_pairs {
+        if (tolerance_mm - 0.05).abs() > 1e-6
+            && let Some(recomputed) = sim.compute_error_report_at_tolerance(tolerance_mm)
+        {
+            sim.error_report = Some(recomputed);
+        }
+        let sid = proj_doc.setups[s_idx].id.clone();
+        simulated_indices.push(s_idx);
+        sim_map.insert(sid, sim);
+    }
+
+    let project_name = proj_doc.project_name.clone();
+    let session = ProjectSession::new(proj_doc);
+    let qctx = QueryContext::empty()
+        .with_cad_docs(&part_cads)
+        .with_toolpath_cache(&cache, 1)
+        .with_sim_results(&sim_map);
+
+    let sim_count = simulated_indices.len();
     let mut setup_reports = Vec::with_capacity(sim_count);
     let mut any_critical = false;
     let mut any_tab_failure = false;
     let mut total_verified_tabs = 0usize;
     let mut final_error_report = None;
 
-    for (pos, (s_idx, mut sim)) in simulated_pairs.into_iter().enumerate() {
-        let setup = &proj_doc.setups[s_idx];
-        if (tolerance_mm - 0.05).abs() > 1e-6
-            && let Some(recomputed) = sim.compute_error_report_at_tolerance(tolerance_mm)
-        {
-            sim.error_report = Some(recomputed);
-        }
+    for (pos, &s_idx) in simulated_indices.iter().enumerate() {
+        let setup = &session.doc().setups[s_idx];
+        let sim = &sim_map[&setup.id];
 
         let smooth_preview = if args.smooth_preview {
-            Some(evaluate_smooth_preview(&sim, tolerance_mm))
+            let sp = sim_evaluate_smooth_preview(sim, tolerance_mm);
+            Some(SmoothPreviewReportJson {
+                raw_vertex_count: sp.raw_vertex_count,
+                raw_triangle_count: sp.raw_triangle_count,
+                raw_non_flat_quad_count: sp.raw_non_flat_quad_count,
+                smoothed_vertex_count: sp.smoothed_vertex_count,
+                smoothed_triangle_count: sp.smoothed_triangle_count,
+                smoothed_non_flat_quad_count: sp.smoothed_non_flat_quad_count,
+                volume_before_mm3: sp.volume_before_mm3,
+                volume_after_mm3: sp.volume_after_mm3,
+                volume_delta_mm3: sp.volume_delta_mm3,
+                metrology_invariant: sp.metrology_invariant,
+            })
         } else {
             None
         };
 
-        let ray_probes: Vec<RayProbeResultJson> = parsed_rays
-            .iter()
-            .map(|&(o, d)| probe_stock_ray(&sim.final_stock, o, d))
-            .collect();
-        let rotary_zone_metrics = if parsed_rotary_zones.is_empty() {
-            None
+        let mut ray_probes: Vec<RayProbeResultJson> = Vec::with_capacity(parsed_rays.len());
+        for &(origin_wcs, dir_wcs) in &parsed_rays {
+            let QueryOutcome::StockCaliper(StockCaliperReport::Ray(r)) = session.query(
+                ProjectQuery::ProbeSimulatedStock {
+                    setup_idx: s_idx,
+                    probe: StockCaliperProbe::Ray {
+                        origin_wcs,
+                        dir_wcs,
+                    },
+                },
+                &qctx,
+            )?
+            else {
+                return Err("unexpected query outcome for ProbeSimulatedStock::Ray".into());
+            };
+            ray_probes.push(RayProbeResultJson {
+                origin_wcs: r.origin_wcs,
+                dir_wcs: r.dir_wcs,
+                hit: r.hit,
+                span_count: r.span_count,
+                spans: r
+                    .spans
+                    .into_iter()
+                    .map(|s| RaySpanJson {
+                        t_enter: s.t_enter,
+                        t_exit: s.t_exit,
+                        length_mm: s.length_mm,
+                        entry_wcs: s.entry_wcs,
+                        exit_wcs: s.exit_wcs,
+                    })
+                    .collect(),
+                cavities: r.cavities,
+                max_cavity_height_mm: r.max_cavity_height_mm,
+            });
+        }
+
+        let rotary_zone_metrics = if !parsed_rotary_zones.is_empty()
+            && sim.as_cylindrical().is_some()
+        {
+            let QueryOutcome::StockCaliper(StockCaliperReport::RotaryUZones(rz)) = session.query(
+                ProjectQuery::ProbeSimulatedStock {
+                    setup_idx: s_idx,
+                    probe: StockCaliperProbe::RotaryUZones {
+                        zones: parsed_rotary_zones.clone(),
+                        tolerance_mm: 0.05,
+                    },
+                },
+                &qctx,
+            )?
+            else {
+                return Err(
+                    "unexpected query outcome for ProbeSimulatedStock::RotaryUZones".into(),
+                );
+            };
+            Some(RotaryZoneMetricsJson {
+                sample_count: rz.sample_count,
+                rms_mm: rz.rms_mm,
+                signed_bias_mm: rz.signed_bias_mm,
+                max_gouge_mm: rz.max_gouge_mm,
+                in_tol_pct: rz.in_tol_pct,
+                zones: rz.zones,
+            })
         } else {
-            evaluate_rotary_u_zones(&sim, &parsed_rotary_zones)
+            None
         };
 
         let tab_verification = if args.verify_tabs {
-            let tv = verify_setup_tabs(&proj_doc, s_idx, &cache, &sim);
+            let QueryOutcome::StockCaliper(StockCaliperReport::VerifyTabs(tv)) = session.query(
+                ProjectQuery::ProbeSimulatedStock {
+                    setup_idx: s_idx,
+                    probe: StockCaliperProbe::VerifyTabs,
+                },
+                &qctx,
+            )?
+            else {
+                return Err("unexpected query outcome for ProbeSimulatedStock::VerifyTabs".into());
+            };
             total_verified_tabs += tv.total_tabs;
             if !tv.passed {
                 any_tab_failure = true;
             }
-            Some(tv)
+            Some(TabVerificationJson {
+                total_tabs: tv.total_tabs,
+                intact_tabs: tv.intact_tabs,
+                failed_tabs: tv.failed_tabs,
+                passed: tv.passed,
+                min_bridge_height_mm: tv.min_bridge_height_mm,
+                max_bridge_height_mm: tv.max_bridge_height_mm,
+                mean_bridge_height_mm: tv.mean_bridge_height_mm,
+                max_kerf_bottom_clearance_mm: tv.max_kerf_bottom_clearance_mm,
+                checks: tv
+                    .checks
+                    .into_iter()
+                    .map(|c| TabCheckJson {
+                        op_id: c.op_id,
+                        op_name: c.op_name,
+                        tab_index: c.tab_index,
+                        contour_index: c.contour_index,
+                        center_wcs: c.center_wcs,
+                        kerf_point_xy: c.kerf_point_xy,
+                        width_mm: c.width_mm,
+                        height_mm: c.height_mm,
+                        is_triangular: c.is_triangular,
+                        expected_min_bridge_z_wcs: c.expected_min_bridge_z_wcs,
+                        actual_bridge_z_wcs: c.actual_bridge_z_wcs,
+                        adjacent_kerf_z_wcs: c.adjacent_kerf_z_wcs,
+                        bridge_height_above_kerf_mm: c.bridge_height_above_kerf_mm,
+                        kerf_bottom_clearance_mm: c.kerf_bottom_clearance_mm,
+                        intact: c.intact,
+                        detail: c.detail,
+                    })
+                    .collect(),
+            })
         } else {
             None
+        };
+
+        let QueryOutcome::SimulationMetrics(metrics) = session.query(
+            ProjectQuery::QuerySimulationMetrics {
+                setup_idx: Some(s_idx),
+                include_multi_setup: args.all_setups && pos + 1 == sim_count,
+                include_surface_finish: args.surface_finish,
+            },
+            &qctx,
+        )?
+        else {
+            return Err("unexpected query outcome for QuerySimulationMetrics".into());
         };
 
         let mut exported_stock_stl = None;
@@ -1167,20 +839,20 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
         if let Some(stl_path) = &args.export_stock_stl
             && pos + 1 == sim_count
         {
-            let tri_count = write_stock_mesh_stl(&sim, args.smooth_preview, stl_path)?;
+            let tri_count = write_stock_mesh_stl(sim, args.smooth_preview, stl_path)?;
             exported_stock_stl = Some(stl_path.display().to_string());
             exported_stock_stl_triangles = Some(tri_count);
         }
 
         if !args.json {
-            let hms = format_cycle_time_hms(sim.timeline.total_time_sec);
-            let backend_short = if sim.active_backend.is_gpu {
-                format!("GPU/{}", sim.active_backend.backend_api)
+            let hms = format_cycle_time_hms(metrics.total_time_sec);
+            let backend_short = if metrics.backend.is_gpu {
+                format!("GPU/{}", metrics.backend.backend_api)
             } else {
                 "CPU".to_string()
             };
-            let stock_tag = stock_kind_slug(sim.stock_kind());
-            let carry_tag = sim
+            let stock_tag = metrics.stock_kind.as_str();
+            let carry_tag = metrics
                 .carried_over_from_setup
                 .as_deref()
                 .map(|src| format!(" · carried over from '{src}'"))
@@ -1193,28 +865,24 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                 backend_short,
                 carry_tag,
                 hms,
-                sim.timeline.total_cutting_time_sec,
-                sim.timeline.total_rapid_time_sec,
-                sim.timeline.total_tool_change_time_sec,
-                sim.initial_stock_volume_mm3,
-                sim.remaining_stock_volume_mm3,
-                sim.removed_volume_mm3
+                metrics.cutting_time_sec,
+                metrics.rapid_time_sec,
+                metrics.tool_change_time_sec,
+                metrics.initial_stock_volume_mm3,
+                metrics.remaining_stock_volume_mm3,
+                metrics.removed_volume_mm3
             );
             if args.benchmark {
-                let backend_mode = if sim.active_backend.is_gpu {
-                    "gpu"
-                } else {
-                    "cpu"
-                };
+                let backend_mode = if metrics.backend.is_gpu { "gpu" } else { "cpu" };
                 crate::cli_println!(
                     "  Benchmark: backend={} | adapter='{}' ({}) | engine={} | stock={} | resolution={:?} ({})",
                     backend_mode,
-                    sim.active_backend.adapter_name,
-                    sim.active_backend.backend_api,
-                    sim.engine.short_slug(),
+                    metrics.backend.adapter_name,
+                    metrics.backend.backend_api,
+                    metrics.engine.short_slug(),
                     stock_tag,
                     sim.resolution,
-                    sim.resolution.max_grid_dim_for_engine(sim.engine),
+                    sim.resolution.max_grid_dim_for_engine(metrics.engine),
                 );
                 crate::cli_println!(
                     "  Timing: total={:.2} ms (target_setup={:.2} ms, sweep={:.2} ms, metrics={:.2} ms) | segments={} | throughput={:.1} seg/s",
@@ -1226,7 +894,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                     sim.timing.segments_per_sec,
                 );
             }
-            if let Some(err) = &sim.error_report {
+            if let Some(err) = &metrics.error_report {
                 crate::cli_println!(
                     "  Error Volume: total={:.2} mm^3 ({:.2}% of target) | excess={:.2} mm^3 | gouge={:.2} mm^3 | efficiency={:.1}%",
                     err.total_error_volume_mm3,
@@ -1264,7 +932,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                     err.max_gouge_mm
                 );
             }
-            if let Some(sf) = &sim.surface_finish_report {
+            if let Some(sf) = &metrics.surface_finish_report {
                 crate::cli_println!(
                     "  Surface Speed & Finish ({} verts): Vc={:.1}/{:.1}/{:.1} m/min (min/med/max, rec {:.0}-{:.0}) | Feed={:.0}/{:.0}/{:.0} mm/min | Rubbing={:.1}% | Dwell={:.1}% | Spike={:.1}% | Cusp={:.1} um (P95 {:.1} um) | Score={:.2}",
                     sf.analyzed_vertex_count,
@@ -1348,7 +1016,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
             {
                 crate::cli_println!("  Exported stock STL ({tris} triangles) to {stl_path}");
             }
-            for d in &sim.diagnostics {
+            for d in &metrics.diagnostics {
                 crate::cli_println!(
                     "  {} [{}] {} (seg #{}, t={:.2}s): {}",
                     d.severity.badge(),
@@ -1361,13 +1029,17 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
             }
         }
 
-        if sim.has_critical_errors() {
+        if !metrics.passed {
             any_critical = true;
         }
-        if let Some(ref rep) = sim.error_report {
+        if let Some(ref ms) = metrics.multi_setup
+            && let Some(ref rep) = ms.final_error_report
+        {
+            final_error_report = Some(rep.clone());
+        } else if let Some(ref rep) = metrics.error_report {
             final_error_report = Some(rep.clone());
         }
-        let mut rep = build_sim_report_json(&setup.id, &setup.name, sim_res_enum, sim);
+        let mut rep = build_sim_report_json_from_metrics(metrics, sim_res_enum, sim.timing);
         rep.smooth_preview = smooth_preview;
         rep.ray_probes = ray_probes;
         rep.tab_verification = tab_verification;
@@ -1431,7 +1103,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
 
     let passed = !any_critical && !any_tab_failure;
     let full_report = ProjectSimReportJson {
-        project_name: proj_doc.project_name.clone(),
+        project_name,
         passed,
         setups: setup_reports,
         cumulative_error_report,
@@ -1707,11 +1379,41 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
     Ok(CliExitCode::SUCCESS)
 }
 
-fn stock_kind_slug(kind: StockModelKind) -> &'static str {
-    match kind {
-        StockModelKind::Heightfield25D => "heightfield",
-        StockModelKind::TriDexel3D => "tri_dexel",
-        StockModelKind::Cylindrical4Axis(_) => "cylindrical",
+fn build_sim_report_json_from_metrics(
+    metrics: SimulationMetricsReport,
+    resolution: SimResolution,
+    timing: chip_sim::SimTimingBreakdown,
+) -> SetupSimReportJson {
+    let hms = format_cycle_time_hms(metrics.total_time_sec);
+    SetupSimReportJson {
+        setup_id: metrics.setup_id,
+        setup_name: metrics.setup_name,
+        carried_over_from_setup: metrics.carried_over_from_setup,
+        engine: metrics.engine,
+        stock_kind: metrics.stock_kind,
+        resolution,
+        backend: metrics.backend,
+        timing,
+        total_time_sec: metrics.total_time_sec,
+        total_time_hms: hms,
+        cutting_time_sec: metrics.cutting_time_sec,
+        rapid_time_sec: metrics.rapid_time_sec,
+        tool_change_time_sec: metrics.tool_change_time_sec,
+        initial_stock_volume_mm3: metrics.initial_stock_volume_mm3,
+        starting_stock_volume_mm3: metrics.starting_stock_volume_mm3,
+        remaining_stock_volume_mm3: metrics.remaining_stock_volume_mm3,
+        removed_volume_mm3: metrics.removed_volume_mm3,
+        critical_error_count: metrics.critical_error_count,
+        warning_count: metrics.warning_count,
+        diagnostics: metrics.diagnostics,
+        error_report: metrics.error_report,
+        surface_finish_report: metrics.surface_finish_report,
+        smooth_preview: None,
+        ray_probes: Vec::new(),
+        tab_verification: None,
+        exported_stock_stl: None,
+        exported_stock_stl_triangles: None,
+        rotary_zone_metrics: None,
     }
 }
 
@@ -1721,40 +1423,7 @@ fn build_sim_report_json(
     resolution: SimResolution,
     sim: SetupSimulationResult,
 ) -> SetupSimReportJson {
-    let hms = format_cycle_time_hms(sim.timeline.total_time_sec);
-    let counts = sim.diagnostic_counts();
-    let crit = counts.critical_errors;
-    let warn = counts.warnings;
-    let stock_kind = stock_kind_slug(sim.stock_kind()).to_string();
-    let starting_stock_volume_mm3 = sim.reconstruct_stock_at_time(0.0).compute_volume_mm3();
-    SetupSimReportJson {
-        setup_id: setup_id.to_string(),
-        setup_name: setup_name.to_string(),
-        carried_over_from_setup: sim.carried_over_from_setup,
-        engine: sim.engine,
-        stock_kind,
-        resolution,
-        backend: sim.active_backend,
-        timing: sim.timing,
-        total_time_sec: sim.timeline.total_time_sec,
-        total_time_hms: hms,
-        cutting_time_sec: sim.timeline.total_cutting_time_sec,
-        rapid_time_sec: sim.timeline.total_rapid_time_sec,
-        tool_change_time_sec: sim.timeline.total_tool_change_time_sec,
-        initial_stock_volume_mm3: sim.initial_stock_volume_mm3,
-        starting_stock_volume_mm3,
-        remaining_stock_volume_mm3: sim.remaining_stock_volume_mm3,
-        removed_volume_mm3: sim.removed_volume_mm3,
-        critical_error_count: crit,
-        warning_count: warn,
-        diagnostics: sim.diagnostics,
-        error_report: sim.error_report,
-        surface_finish_report: sim.surface_finish_report,
-        smooth_preview: None,
-        ray_probes: Vec::new(),
-        tab_verification: None,
-        exported_stock_stl: None,
-        exported_stock_stl_triangles: None,
-        rotary_zone_metrics: None,
-    }
+    let timing = sim.timing;
+    let metrics = SimulationMetricsReport::from_setup_result(setup_id, setup_name, &sim, true);
+    build_sim_report_json_from_metrics(metrics, resolution, timing)
 }

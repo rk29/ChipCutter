@@ -5,10 +5,13 @@ use std::{
     path::PathBuf,
 };
 
-use chip_cam::{GeneratedToolpath, MotionRole, SegmentMotion3D, TabMarker3D};
+use chip_cam::{
+    GeneratedToolpath, MotionRole, SegmentMotion3D, TabMarker3D, ToolpathSummaryReport,
+};
 use chip_project::{
-    ProjectDocument, ToolpathCache, compute_operation_input_hash,
-    generate_project_blocking_with_parts, resolve_upstream_rest_op_indices,
+    ProjectDocument, ProjectQuery, ProjectSession, QueryContext, QueryOutcome, ToolpathCache,
+    compute_operation_input_hash, generate_project_blocking_with_parts,
+    resolve_upstream_rest_op_indices,
 };
 use clap::Args;
 use serde::{Deserialize, Serialize};
@@ -69,6 +72,24 @@ pub struct GenerateOpSummaryJson {
     pub rapid_lifts_inserted: usize,
     pub max_lifted_z_wcs: f64,
     pub has_clearing_stage: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds_min_wcs: Option<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds_max_wcs: Option<[f64; 3]>,
+    #[serde(default)]
+    pub ramp_count: usize,
+    #[serde(default)]
+    pub lead_in_count: usize,
+    #[serde(default)]
+    pub cut_count: usize,
+    #[serde(default)]
+    pub finish_cut_count: usize,
+    #[serde(default)]
+    pub lead_out_count: usize,
+    #[serde(default)]
+    pub tab_ramp_count: usize,
+    #[serde(default)]
+    pub link_transition_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -211,82 +232,110 @@ fn collect_required_coords(
     required
 }
 
-fn summarize_toolpath(
+fn build_op_summary_from_query(
+    setup_id: &str,
+    setup_name: &str,
+    sum: ToolpathSummaryReport,
+    tp: &GeneratedToolpath,
+) -> GenerateOpSummaryJson {
+    let helix_count = tp
+        .segments_wcs
+        .iter()
+        .filter(|seg| {
+            matches!(
+                seg.motion,
+                SegmentMotion3D::Arc { role, .. }
+                    if (seg.end_wcs.z - seg.start_wcs.z).abs() > 1e-6 || role == MotionRole::Ramp
+            )
+        })
+        .count();
+    let min_feed_mm_min = (sum.min_feed_mm_min > 0.0).then_some(sum.min_feed_mm_min);
+    let max_feed_mm_min = (sum.max_feed_mm_min > 0.0).then_some(sum.max_feed_mm_min);
+
+    GenerateOpSummaryJson {
+        setup_id: setup_id.to_string(),
+        setup_name: setup_name.to_string(),
+        op_id: sum.op_id,
+        op_name: sum.op_name,
+        op_kind: sum.op_kind.label().to_string(),
+        status: "ok".to_string(),
+        error: None,
+        warnings: sum.warnings,
+        segment_count: sum.segment_count,
+        rapid_count: sum.rapid_move_count,
+        linear_count: sum.linear_move_count,
+        arc_count: sum.arc_move_count,
+        plunge_count: sum.plunge_move_count,
+        helix_count,
+        drill_cycle_count: sum.drill_cycle_count,
+        pass_count: sum.pass_count,
+        cutting_distance_mm: sum.cutting_distance_mm,
+        rapid_distance_mm: sum.rapid_distance_mm,
+        est_time_sec: sum.total_est_time_sec,
+        min_feed_mm_min,
+        max_feed_mm_min,
+        tab_marker_count: sum.tab_marker_count,
+        tab_markers_wcs: sum.tab_markers_wcs,
+        rapid_lifts_inserted: sum.rapid_lifts_inserted,
+        max_lifted_z_wcs: sum.max_lifted_z_wcs,
+        has_clearing_stage: tp.clearing_stage.is_some(),
+        bounds_min_wcs: Some(sum.bounds_min_wcs),
+        bounds_max_wcs: Some(sum.bounds_max_wcs),
+        ramp_count: sum.ramp_move_count,
+        lead_in_count: sum.lead_in_move_count,
+        cut_count: sum.cut_move_count,
+        finish_cut_count: sum.finish_cut_move_count,
+        lead_out_count: sum.lead_out_move_count,
+        tab_ramp_count: sum.tab_ramp_move_count,
+        link_transition_count: sum.link_transition_move_count,
+    }
+}
+
+fn empty_op_summary(
     setup_id: &str,
     setup_name: &str,
     op_id: &str,
     op_name: &str,
     op_kind: &str,
-    tp: &GeneratedToolpath,
+    status: &str,
+    error: Option<String>,
 ) -> GenerateOpSummaryJson {
-    let mut rapid_count = 0usize;
-    let mut linear_count = 0usize;
-    let mut arc_count = 0usize;
-    let mut plunge_count = 0usize;
-    let mut helix_count = 0usize;
-    let mut min_feed = f64::INFINITY;
-    let mut max_feed = f64::NEG_INFINITY;
-
-    for seg in &tp.segments_wcs {
-        match seg.motion {
-            SegmentMotion3D::Rapid => {
-                rapid_count += 1;
-            }
-            SegmentMotion3D::Linear { feed_mm_min, role } => {
-                linear_count += 1;
-                if role == MotionRole::Plunge {
-                    plunge_count += 1;
-                }
-                if feed_mm_min.is_finite() && feed_mm_min > 0.0 {
-                    min_feed = min_feed.min(feed_mm_min);
-                    max_feed = max_feed.max(feed_mm_min);
-                }
-            }
-            SegmentMotion3D::Arc {
-                feed_mm_min, role, ..
-            } => {
-                arc_count += 1;
-                if (seg.end_wcs.z - seg.start_wcs.z).abs() > 1e-6 || role == MotionRole::Ramp {
-                    helix_count += 1;
-                }
-                if feed_mm_min.is_finite() && feed_mm_min > 0.0 {
-                    min_feed = min_feed.min(feed_mm_min);
-                    max_feed = max_feed.max(feed_mm_min);
-                }
-            }
-        }
-    }
-
-    let min_feed_mm_min = min_feed.is_finite().then_some(min_feed);
-    let max_feed_mm_min = max_feed.is_finite().then_some(max_feed);
-
     GenerateOpSummaryJson {
         setup_id: setup_id.to_string(),
         setup_name: setup_name.to_string(),
         op_id: op_id.to_string(),
         op_name: op_name.to_string(),
         op_kind: op_kind.to_string(),
-        status: "ok".to_string(),
-        error: None,
-        warnings: tp.warnings.clone(),
-        segment_count: tp.segments_wcs.len(),
-        rapid_count,
-        linear_count,
-        arc_count,
-        plunge_count,
-        helix_count,
-        drill_cycle_count: tp.stats.drill_cycle_count,
-        pass_count: tp.stats.pass_count,
-        cutting_distance_mm: tp.stats.cutting_distance_mm,
-        rapid_distance_mm: tp.stats.rapid_distance_mm,
-        est_time_sec: tp.stats.total_est_time_sec,
-        min_feed_mm_min,
-        max_feed_mm_min,
-        tab_marker_count: tp.tab_markers_wcs.len(),
-        tab_markers_wcs: tp.tab_markers_wcs.clone(),
-        rapid_lifts_inserted: tp.rapid_lifts_inserted,
-        max_lifted_z_wcs: tp.max_lifted_z_wcs,
-        has_clearing_stage: tp.clearing_stage.is_some(),
+        status: status.to_string(),
+        error,
+        warnings: Vec::new(),
+        segment_count: 0,
+        rapid_count: 0,
+        linear_count: 0,
+        arc_count: 0,
+        plunge_count: 0,
+        helix_count: 0,
+        drill_cycle_count: 0,
+        pass_count: 0,
+        cutting_distance_mm: 0.0,
+        rapid_distance_mm: 0.0,
+        est_time_sec: 0.0,
+        min_feed_mm_min: None,
+        max_feed_mm_min: None,
+        tab_marker_count: 0,
+        tab_markers_wcs: Vec::new(),
+        rapid_lifts_inserted: 0,
+        max_lifted_z_wcs: 0.0,
+        has_clearing_stage: false,
+        bounds_min_wcs: None,
+        bounds_max_wcs: None,
+        ramp_count: 0,
+        lead_in_count: 0,
+        cut_count: 0,
+        finish_cut_count: 0,
+        lead_out_count: 0,
+        tab_ramp_count: 0,
+        link_transition_count: 0,
     }
 }
 
@@ -393,6 +442,12 @@ pub fn run_generate(args: GenerateArgs) -> Result<CliExitCode, Box<dyn std::erro
     }
     orig_suppressed.clear();
 
+    let project_name = proj_doc.project_name.clone();
+    let session = ProjectSession::new(proj_doc);
+    let qctx = QueryContext::empty()
+        .with_cad_docs(&part_cads)
+        .with_toolpath_cache(&cache, 1);
+
     let mut op_summaries = Vec::new();
     let mut errors: Vec<GenerateErrorJson> = Vec::new();
     let mut cl_setups: Vec<ClExportSetup> = Vec::new();
@@ -401,59 +456,42 @@ pub fn run_generate(args: GenerateArgs) -> Result<CliExitCode, Box<dyn std::erro
     let mut warning_count = 0usize;
     let mut total_est_time_sec = 0.0_f64;
 
-    for (s_idx, setup) in proj_doc.setups.iter().enumerate() {
+    for (s_idx, setup) in session.doc().setups.iter().enumerate() {
         let mut setup_op_ids = Vec::new();
         for (o_idx, op) in setup.operations.iter().enumerate() {
             if has_filter && !target_coords.contains(&(s_idx, o_idx)) {
                 continue;
             }
             if op.suppressed {
-                op_summaries.push(GenerateOpSummaryJson {
-                    setup_id: setup.id.clone(),
-                    setup_name: setup.name.clone(),
-                    op_id: op.id.clone(),
-                    op_name: op.name.clone(),
-                    op_kind: op.kind.label().to_string(),
-                    status: "suppressed".to_string(),
-                    error: None,
-                    warnings: Vec::new(),
-                    segment_count: 0,
-                    rapid_count: 0,
-                    linear_count: 0,
-                    arc_count: 0,
-                    plunge_count: 0,
-                    helix_count: 0,
-                    drill_cycle_count: 0,
-                    pass_count: 0,
-                    cutting_distance_mm: 0.0,
-                    rapid_distance_mm: 0.0,
-                    est_time_sec: 0.0,
-                    min_feed_mm_min: None,
-                    max_feed_mm_min: None,
-                    tab_marker_count: 0,
-                    tab_markers_wcs: Vec::new(),
-                    rapid_lifts_inserted: 0,
-                    max_lifted_z_wcs: 0.0,
-                    has_clearing_stage: false,
-                });
-                continue;
-            }
-
-            let hash_opt = compute_operation_input_hash(&proj_doc, s_idx, o_idx, 1);
-            let cached_tp = hash_opt.and_then(|h| cache.get(&op.id, h));
-            let cached_err = hash_opt
-                .and_then(|h| cache.get_error(&op.id, h))
-                .map(str::to_string);
-
-            if let Some(tp) = cached_tp {
-                let sum = summarize_toolpath(
+                op_summaries.push(empty_op_summary(
                     &setup.id,
                     &setup.name,
                     &op.id,
                     &op.name,
                     op.kind.label(),
-                    &tp,
-                );
+                    "suppressed",
+                    None,
+                ));
+                continue;
+            }
+
+            let hash_opt = compute_operation_input_hash(session.doc(), s_idx, o_idx, 1);
+            let cached_tp = hash_opt.and_then(|h| cache.get(&op.id, h));
+            let cached_err = hash_opt
+                .and_then(|h| cache.get_error(&op.id, h))
+                .map(str::to_string);
+
+            if let Some(tp) = cached_tp
+                && let Ok(QueryOutcome::ToolpathSummary(mut setup_sum)) = session.query(
+                    ProjectQuery::InspectToolpathSummary {
+                        setup_idx: s_idx,
+                        op_idx: Some(o_idx),
+                    },
+                    &qctx,
+                )
+                && let Some(op_sum) = setup_sum.operations.pop()
+            {
+                let sum = build_op_summary_from_query(&setup.id, &setup.name, op_sum, &tp);
                 generated_count += 1;
                 warning_count += sum.warnings.len();
                 total_est_time_sec += sum.est_time_sec;
@@ -486,34 +524,15 @@ pub fn run_generate(args: GenerateArgs) -> Result<CliExitCode, Box<dyn std::erro
                     scope: format!("Setup '{}' -> Op '{}'", setup.name, op.name),
                     message: msg.clone(),
                 });
-                op_summaries.push(GenerateOpSummaryJson {
-                    setup_id: setup.id.clone(),
-                    setup_name: setup.name.clone(),
-                    op_id: op.id.clone(),
-                    op_name: op.name.clone(),
-                    op_kind: op.kind.label().to_string(),
-                    status: "error".to_string(),
-                    error: Some(msg),
-                    warnings: Vec::new(),
-                    segment_count: 0,
-                    rapid_count: 0,
-                    linear_count: 0,
-                    arc_count: 0,
-                    plunge_count: 0,
-                    helix_count: 0,
-                    drill_cycle_count: 0,
-                    pass_count: 0,
-                    cutting_distance_mm: 0.0,
-                    rapid_distance_mm: 0.0,
-                    est_time_sec: 0.0,
-                    min_feed_mm_min: None,
-                    max_feed_mm_min: None,
-                    tab_marker_count: 0,
-                    tab_markers_wcs: Vec::new(),
-                    rapid_lifts_inserted: 0,
-                    max_lifted_z_wcs: 0.0,
-                    has_clearing_stage: false,
-                });
+                op_summaries.push(empty_op_summary(
+                    &setup.id,
+                    &setup.name,
+                    &op.id,
+                    &op.name,
+                    op.kind.label(),
+                    "error",
+                    Some(msg),
+                ));
             }
         }
         if !setup_op_ids.is_empty() {
@@ -550,7 +569,7 @@ pub fn run_generate(args: GenerateArgs) -> Result<CliExitCode, Box<dyn std::erro
         }
         let bundle = ClExportBundle {
             schema_version: 1,
-            project_name: proj_doc.project_name.clone(),
+            project_name: project_name.clone(),
             setups: cl_setups,
             operations: cl_ops,
         };
@@ -559,7 +578,7 @@ pub fn run_generate(args: GenerateArgs) -> Result<CliExitCode, Box<dyn std::erro
     }
 
     let report = GenerateReportJson {
-        project_name: proj_doc.project_name.clone(),
+        project_name,
         passed,
         generated_count,
         error_count: errors.len(),

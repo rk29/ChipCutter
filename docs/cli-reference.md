@@ -9,8 +9,8 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 |---|---|
 | Binary | `chipcutter` (`v0.53.0`) |
 | Top-Level Commands | 26 |
-| Total Commands & Subcommands | 137 (125 executable leaves) |
-| Documented Arguments & Flags | 1240 |
+| Total Commands & Subcommands | 138 (126 executable leaves) |
+| Documented Arguments & Flags | 1271 |
 
 ## Quick Reference
 
@@ -36,7 +36,7 @@ chipcutter --version
 
 ## Command Directory
 
-### Authoring (6 top-level · 83 total)
+### Authoring (6 top-level · 84 total)
 
 Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operation, keep-out, and 3D workholding authoring.
 
@@ -71,7 +71,7 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
   - [`chipcutter setup set-target-bodies`](#cmd-setup-set-target-bodies) — Set explicit target CAD body IDs for a Setup (`all`/`clear` resets to all part bodies)
 - [`chipcutter sketch`](#cmd-sketch) — 2D Sketch Layer authoring & feature extraction (`list`, `inspect`, `create`, `add-rect`, `add-circle`, `add-slot`, `add-polygon`, `add-polyline`, `add-bolt-circle`, `add-text`, `move-entity`, `set-construction`, `remove-entity`, `rebuild`, `extract-features`)
   - [`chipcutter sketch list`](#cmd-sketch-list) — List all 2D Sketch Layers in a project
-  - [`chipcutter sketch inspect`](#cmd-sketch-inspect) — Inspect evaluated regions, islands, open chains, entities, and hole centers of a Sketch Layer
+  - [`chipcutter sketch inspect`](#cmd-sketch-inspect) — Inspect evaluated regions, islands, open chains, entities, 3D plane, hole centers, and optional pair distances of a Sketch Layer
   - [`chipcutter sketch create`](#cmd-sketch-create) — Create a new 2D Sketch Layer anchored to Setup XY or a 3D planar B-Rep face
   - [`chipcutter sketch add-rect`](#cmd-sketch-add-rect) — Add a parametric Rectangle entity to a Sketch Layer
   - [`chipcutter sketch add-circle`](#cmd-sketch-add-circle) — Add a parametric Circle entity to a Sketch Layer
@@ -87,9 +87,10 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
   - [`chipcutter sketch extract-features`](#cmd-sketch-extract-features) — Extract 2.5D CAM features from a sketch against a Setup (validating spindle-axis alignment)
   - [`chipcutter sketch transform`](#cmd-sketch-transform) — Scale, fit, rotate, translate, or center an entire Sketch Layer as a 2D group
   - [`chipcutter sketch import-2d`](#cmd-sketch-import-2d) — Import a 2D DXF or SVG drawing into a Sketch Layer with optional group scale/fit/center/rotate
-- [`chipcutter op`](#cmd-op) — CAM operation authoring (`list`, `inspect`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`)
+- [`chipcutter op`](#cmd-op) — CAM operation authoring & toolpath inspection (`list`, `inspect`, `inspect-toolpath`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`)
   - [`chipcutter op list`](#cmd-op-list) — List operations in a project (optionally filtered to one Setup)
   - [`chipcutter op inspect`](#cmd-op-inspect) — Inspect full operation details, selections, heights, passes, and strategy parameters
+  - [`chipcutter op inspect-toolpath`](#cmd-op-inspect-toolpath) — Inspect generated toolpath geometry, Z-levels, stepover/cusp, entry modes, kinematics, and optional clearances
   - [`chipcutter op add`](#cmd-op-add) — Add a new CAM operation of any of the 18 strategies (plus `adaptive-2d`) to a Setup
   - [`chipcutter op edit`](#cmd-op-edit) — Edit an existing operation's tool, preset, heights, passes, strategy params, rest, or feed-opt (propagating Rest DAG dirty flags)
   - [`chipcutter op select`](#cmd-op-select) — Bind 3D B-Rep faces/edges/holes or 2D sketch regions/entities/layers to an operation
@@ -128,8 +129,8 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
 
 CAD/mesh/vector inspection, exact f64 B-Rep metrology, cutter reach & min-radius analysis, cutting-physics advisor, and 3D/2D model import.
 
-- [`chipcutter inspect`](#cmd-inspect) — Inspect a 3D STEP (`.step`/`.stp`), Triangle Mesh (`.stl`/`.obj`/`.3mf`), or 2D Vector (`.dxf`/`.svg`) file
-- [`chipcutter measure`](#cmd-measure) — Exact `f64` B-Rep and Setup WCS geometric measurement (`--bore`, `--bores`, `--faces`, `--entities`)
+- [`chipcutter inspect`](#cmd-inspect) — Inspect a 3D STEP (`.step`/`.stp`), Triangle Mesh (`.stl`/`.obj`/`.3mf`), or 2D Vector (`.dxf`/`.svg`) file (`--topology`, `--expand`)
+- [`chipcutter measure`](#cmd-measure) — Exact `f64` B-Rep/WCS measurement, Setup layout clearances (`--setup-clearances`), and simulated stock caliper (`--simulated-stock`)
 - [`chipcutter reach`](#cmd-reach) — Analyze minimum internal corner radii, blocked slots/holes, and flute/stickout reach against a cutter
 - [`chipcutter advisor`](#cmd-advisor) — Cutting-physics machinability advisor (`check`, `fix`)
   - [`chipcutter advisor check`](#cmd-advisor-check) — Evaluate cutting physics (spindle load, MRR, deflection, chip thinning, helical hazards)
@@ -1057,7 +1058,7 @@ chipcutter sketch <COMMAND>
 | Subcommand | Summary |
 |---|---|
 | [`list`](#cmd-sketch-list) | List all 2D Sketch Layers in a project |
-| [`inspect`](#cmd-sketch-inspect) | Inspect evaluated regions, islands, open chains, entities, and hole centers of a Sketch Layer |
+| [`inspect`](#cmd-sketch-inspect) | Inspect evaluated regions, islands, open chains, entities, 3D plane, hole centers, and optional pair distances of a Sketch Layer |
 | [`create`](#cmd-sketch-create) | Create a new 2D Sketch Layer anchored to Setup XY or a 3D planar B-Rep face |
 | [`add-rect`](#cmd-sketch-add-rect) | Add a parametric Rectangle entity to a Sketch Layer |
 | [`add-circle`](#cmd-sketch-add-circle) | Add a parametric Circle entity to a Sketch Layer |
@@ -1098,7 +1099,7 @@ chipcutter sketch list [OPTIONS] <PROJECT>
 <a id="cmd-sketch-inspect"></a>
 ##### `chipcutter sketch inspect`
 
-Inspect evaluated regions, islands, open chains, entities, and hole centers of a Sketch Layer
+Inspect evaluated regions, islands, open chains, entities, 3D plane, hole centers, and optional pair distances of a Sketch Layer
 
 ```bash
 chipcutter sketch inspect [OPTIONS] <PROJECT>
@@ -1115,6 +1116,8 @@ chipcutter sketch inspect [OPTIONS] <PROJECT>
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
 | `--sketch <SKETCH>` | required, value | — | Target Sketch (ID, name, or 0-based index) |
+| `--setup <SETUP>` | value | — | Optional Setup filter (ID, name, or 0-based index) for resolving the sketch's 3D WCS plane |
+| `--measure-pair <MEASURE_PAIR>` | value | — | Optional comma-separated entity pair `<a,b>` (entity index, ID, or name) for exact 2D center/edge distance measurement |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
 <a id="cmd-sketch-create"></a>
@@ -1577,7 +1580,7 @@ chipcutter sketch import-2d [OPTIONS] <PROJECT>
 <a id="cmd-op"></a>
 #### `chipcutter op`
 
-CAM operation authoring (`list`, `inspect`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`)
+CAM operation authoring & toolpath inspection (`list`, `inspect`, `inspect-toolpath`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`)
 
 ```bash
 chipcutter op <COMMAND>
@@ -1587,6 +1590,7 @@ chipcutter op <COMMAND>
 |---|---|
 | [`list`](#cmd-op-list) | List operations in a project (optionally filtered to one Setup) |
 | [`inspect`](#cmd-op-inspect) | Inspect full operation details, selections, heights, passes, and strategy parameters |
+| [`inspect-toolpath`](#cmd-op-inspect-toolpath) | Inspect generated toolpath geometry, Z-levels, stepover/cusp, entry modes, kinematics, and optional clearances |
 | [`add`](#cmd-op-add) | Add a new CAM operation of any of the 18 strategies (plus `adaptive-2d`) to a Setup |
 | [`edit`](#cmd-op-edit) | Edit an existing operation's tool, preset, heights, passes, strategy params, rest, or feed-opt (propagating Rest DAG dirty flags) |
 | [`select`](#cmd-op-select) | Bind 3D B-Rep faces/edges/holes or 2D sketch regions/entities/layers to an operation |
@@ -1640,6 +1644,32 @@ chipcutter op inspect [OPTIONS] <PROJECT>
 | `--op <OP>` | required, value | — | Target operation (ID, name, or 0-based index) |
 | `--setup <SETUP>` | value | — | Optional Setup disambiguator (0-based index, ID, or name) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-op-inspect-toolpath"></a>
+##### `chipcutter op inspect-toolpath`
+
+Inspect generated toolpath geometry, Z-levels, stepover/cusp, entry modes, kinematics, and optional clearances
+
+```bash
+chipcutter op inspect-toolpath [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file or `.chipz` bundle |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--op <OP>` | required, value | — | Target operation (ID, name, or 0-based index) |
+| `--setup <SETUP>` | value | — | Optional Setup disambiguator (0-based index, ID, or name) |
+| `--clearances` | flag | — | Compute minimum 3D/XY/Z clearances against fixtures, keep-outs, rotary chuck/tailstock, islands, walls, and relieved cutter necks |
+| `--cl-bundle <CL_BUNDLE>` | value | — | Optional pre-generated CL-data bundle (`chipcutter generate --emit-cl`) to inspect without re-generating |
+| `--require-generated` | flag | — | Require an existing CL-data bundle instead of auto-generating (returns `ungenerated-operation` if absent) |
+| `--json` | flag | — | Emit structured JSON `ToolpathInspectionReport` to stdout |
 
 <a id="cmd-op-add"></a>
 ##### `chipcutter op add`
@@ -2697,7 +2727,7 @@ CAD/mesh/vector inspection, exact f64 B-Rep metrology, cutter reach & min-radius
 <a id="cmd-inspect"></a>
 #### `chipcutter inspect`
 
-Inspect a 3D STEP (`.step`/`.stp`), Triangle Mesh (`.stl`/`.obj`/`.3mf`), or 2D Vector (`.dxf`/`.svg`) file
+Inspect a 3D STEP (`.step`/`.stp`), Triangle Mesh (`.stl`/`.obj`/`.3mf`), or 2D Vector (`.dxf`/`.svg`) file (`--topology`, `--expand`)
 
 ```bash
 chipcutter inspect [OPTIONS] <PATH>
@@ -2707,7 +2737,7 @@ chipcutter inspect [OPTIONS] <PATH>
 
 | Argument | Required | Default / Values | Description |
 |---|---|---|---|
-| `<PATH>` | required | — | Path to `.step`, `.stp`, `.stl`, `.obj`, `.3mf`, `.dxf`, or `.svg` file |
+| `<PATH>` | required | — | Path to `.step`, `.stp`, `.stl`, `.obj`, `.3mf`, `.dxf`, `.svg`, or `.chip.toml`/`.chipz` file |
 
 **Options & Flags**
 
@@ -2717,12 +2747,14 @@ chipcutter inspect [OPTIONS] <PATH>
 | `--mesh-units <MESH_UNITS>` | value | Default: `auto` | Optional mesh unit override (`auto`, `mm`, `in`, `cm`, `m`, `ft`, `um`) for `.stl`/`.obj`/`.3mf` |
 | `--svg-dpi <SVG_DPI>` | value | Default: `96` | SVG unitless pixel DPI (`96` CSS/Inkscape, `72` Illustrator, `90` legacy Inkscape) |
 | `--join-tol <JOIN_TOL>` | value | Default: `0.05` | Endpoint gap-healing join tolerance in millimeters (`0.0` disables gap healing) |
+| `--topology` | flag | — | Include per-face B-Rep topology details (surface kind, area, outward normals, inner loops, periodic seam closure) |
+| `--expand <EXPAND>` | value | — | Preview assistive B-Rep topology expansion from a seed face (`<mode>:<face_id>`, where `<mode>` is `coplanar`, `tangent_chain`, `coaxial_holes`, `pocket_walls`, or `all`) |
 | `--json` | flag | — | Emit structured JSON inspection summary to stdout |
 
 <a id="cmd-measure"></a>
 #### `chipcutter measure`
 
-Exact `f64` B-Rep and Setup WCS geometric measurement (`--bore`, `--bores`, `--faces`, `--entities`)
+Exact `f64` B-Rep/WCS measurement, Setup layout clearances (`--setup-clearances`), and simulated stock caliper (`--simulated-stock`)
 
 ```bash
 chipcutter measure [OPTIONS] <TARGET>
@@ -2741,8 +2773,26 @@ chipcutter measure [OPTIONS] <TARGET>
 | `--setup <SETUP_FILTER>` | value | — | Optional Setup filter when measuring a `.chip.toml`/`.chipz` project (Setup ID, name, or 0-based index) |
 | `--bore <BORE>` | value | — | Inspect a single cylindrical bore by B-Rep face ID (`--bore <face_id>`) |
 | `--bores <BORES>` | value | — | Measure center-to-center pitch and wall thickness between two bores (`--bores <id_a,id_b>`) |
+| `--face <FACE>` | value | — | Inspect a single B-Rep face (planar or cylindrical) by face ID (`--face <face_id>`) |
 | `--faces <FACES>` | value | — | Measure gap, dihedral angle, or distance between two B-Rep faces (`--faces <id_a,id_b>`) |
+| `--edge <EDGE>` | value | — | Inspect a single B-Rep edge (line length or circular arc radius/diameter) by edge ID (`--edge <edge_id>`) |
+| `--edges <EDGES>` | value | — | Measure 3D/XY distance and delta between two B-Rep edges (`--edges <id_a,id_b>`) |
+| `--vertex <VERTEX>` | value | — | Inspect a single welded B-Rep vertex WCS coordinate (`--vertex <vertex_idx>`) |
+| `--vertices <VERTICES>` | value | — | Measure exact 3D/XY distance and delta between two welded B-Rep vertices (`--vertices <idx_a,idx_b>`) |
+| `--sketch-pair <SKETCH_PAIR>` | value | — | Measure 3D/XY distance between two entities in a 2D Sketch Layer (`--sketch-pair <sketch>:<a,b>`) |
+| `--mesh-point <MESH_POINT>` | value | — | Inspect a 3D mesh/world surface coordinate (`--mesh-point <x,y,z>`) |
 | `--entities` | flag | — | List measurable B-Rep faces, grouped cylindrical holes, and edge counts |
+| `--setup-clearances` | flag | — | Measure Setup part-to-part/pattern/nesting gaps, stock border margins, and workholding seating & clearances |
+| `--simulated-stock` | flag | — | Probe simulated stock after running Setup simulation (requires one of `--stock-point`, `--stock-ray`, `--verify-tabs`, `--groove-section`, or `--rotary-u-zone`) |
+| `--stock-point <STOCK_POINT>` | value | — | Post-simulation point surface probe in Setup WCS (`x,y,z`, used with `--simulated-stock`) |
+| `--stock-ray <STOCK_RAY>` | value | — | Post-simulation 3D caliper ray `ox,oy,oz,dx,dy,dz` in Setup WCS (used with `--simulated-stock`) |
+| `--verify-tabs` | flag | — | Verify uncut holding-tab bridge heights against adjacent cut kerfs (used with `--simulated-stock`) |
+| `--groove-section <GROOVE_SECTION>` | value | — | Measure groove cross-section width & depth `x0,y0,x1,y1,z_ref` in Setup WCS (used with `--simulated-stock`) |
+| `--rotary-u-zone <ROTARY_U_ZONES>` | repeatable | — | Compare rotary stock radius and target deviation across axial interval `u_min,u_max` (repeatable, used with `--simulated-stock`) |
+| `--engine <ENGINE>` | value | — | Optional simulation engine override for `--simulated-stock` (`heightmap` or `tri-dexel`; auto-selected if omitted) |
+| `--resolution <RESOLUTION>` | value | Default: `standard` | Simulation resolution for `--simulated-stock` (`standard`, `fine`, `ultra`) |
+| `--tolerance <TOLERANCE>` | value | Default: `0.05` | Tolerance band in millimeters for rotary U-zone pass ratio (used with `--simulated-stock --rotary-u-zone`) |
+| `--require-existing-sim` | flag | — | Require a pre-existing simulation result instead of running simulation on-demand (returns `unsimulated-setup`) |
 | `--units <UNITS>` | value | Default: `mm` | Display units for human-readable output (`mm` or `in`) |
 | `--json` | flag | — | Emit structured JSON measurement report to stdout |
 
@@ -3145,19 +3195,21 @@ chipcutter tools list [OPTIONS]
 Inspect full cutter geometry, stickout, and cutting presets for a tool
 
 ```bash
-chipcutter tools inspect [OPTIONS] <TOOL>
+chipcutter tools inspect [OPTIONS] <TARGET>
 ```
 
 **Positional Arguments**
 
 | Argument | Required | Default / Values | Description |
 |---|---|---|---|
-| `<TOOL>` | required | — | Tool ID, tool number (`1` or `T1`), or tool name to inspect |
+| `<TARGET>` | required | — | Tool ID/number/name (`T1`, `1`, or ID), OR a `.chip.toml`/`.chipz` project path when `--tool <id>` is supplied |
 
 **Options & Flags**
 
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
+| `--tool <TOOL_FILTER>` | value | — | Tool ID, tool number (`1` or `T1`), or tool name when the positional argument is a project path |
+| `--at-z <AT_Z>` | repeatable | — | Optional axial height `dZ` (mm above cutter tip, `>= 0`) at which to evaluate `R(dZ)`, `Dia(dZ)`, and profile zone (repeatable) |
 | `--project <PROJECT>` | value | — | Optional `.chip.toml` or `.chipz` project providing the tool library |
 | `--machine <MACHINE>` | value | — | Optional machine ID or `.machine.toml` path providing the tool library |
 | `--config-dir <CONFIG_DIR>` | value | — | Override user configuration root directory (`<dir>/default.tools.toml`) |

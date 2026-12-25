@@ -11,6 +11,7 @@ pub mod machines;
 pub mod mcp;
 pub mod measure;
 pub mod op;
+pub mod op_toolpath;
 pub mod posts;
 pub mod project;
 pub mod reach;
@@ -92,6 +93,10 @@ pub struct RayProbeResultJson {
     pub hit: bool,
     pub span_count: usize,
     pub spans: Vec<RaySpanJson>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cavities: Vec<chip_sim::chip_stock::StockAirCavity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_cavity_height_mm: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -108,6 +113,8 @@ pub struct TabCheckJson {
     pub expected_min_bridge_z_wcs: f64,
     pub actual_bridge_z_wcs: f64,
     pub adjacent_kerf_z_wcs: f64,
+    pub bridge_height_above_kerf_mm: f64,
+    pub kerf_bottom_clearance_mm: f64,
     pub intact: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -119,6 +126,10 @@ pub struct TabVerificationJson {
     pub intact_tabs: usize,
     pub failed_tabs: usize,
     pub passed: bool,
+    pub min_bridge_height_mm: f64,
+    pub max_bridge_height_mm: f64,
+    pub mean_bridge_height_mm: f64,
+    pub max_kerf_bottom_clearance_mm: f64,
     pub checks: Vec<TabCheckJson>,
 }
 
@@ -129,6 +140,8 @@ pub struct RotaryZoneMetricsJson {
     pub signed_bias_mm: f64,
     pub max_gouge_mm: f64,
     pub in_tol_pct: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zones: Vec<chip_sim::chip_stock::RotaryUZoneSummary>,
 }
 
 #[derive(Debug, Serialize)]

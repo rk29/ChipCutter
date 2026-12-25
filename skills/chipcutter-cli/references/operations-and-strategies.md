@@ -1,6 +1,6 @@
 # Operations, All 18 CAM Strategies, & Parametric 2D Sketches
 
-Covers all 10 `chipcutter op` subcommands (`list`, `inspect`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`) and all 15 `chipcutter sketch` subcommands (`list`, `inspect`, `create`, `add-rect`, `add-circle`, `add-slot`, `add-polygon`, `add-polyline`, `add-bolt-circle`, `add-text`, `move-entity`, `set-construction`, `remove-entity`, `rebuild`, `extract-features`).
+Covers all 11 `chipcutter op` subcommands (`list`, `inspect`, `inspect-toolpath`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`) and all 17 `chipcutter sketch` subcommands (`list`, `inspect`, `create`, `add-rect`, `add-circle`, `add-slot`, `add-polygon`, `add-polyline`, `add-bolt-circle`, `add-text`, `move-entity`, `set-construction`, `remove-entity`, `rebuild`, `extract-features`, `transform`, `import-2d`).
 
 ---
 
@@ -11,6 +11,10 @@ Operations can be targeted via `--op <sel>` using Operation ID, display name, or
 ```bash
 chipcutter op list <project_or_chipz> [--setup <sel>] [--json]
 chipcutter op inspect <project_or_chipz> --op <sel> [--setup <sel>] [--json]
+
+# Deep toolpath geometry, Z-levels, stepdown/stepover/cusp, entry modes, rotary envelope, & clearances
+chipcutter op inspect-toolpath <project_or_chipz> --op <sel> [--setup <sel>] \
+  [--clearances] [--cl-bundle <bundle.cl.json>] [--require-generated] [--json]
 
 chipcutter op add <project> --strategy <kind> \
   [--setup <sel>] [--tool <id|T#|name>] [--config-dir <dir>] \
@@ -108,7 +112,7 @@ Create sketches anchored either to a Setup XY plane (`--anchor setup-xy --plane-
 
 ```bash
 chipcutter sketch list <project_or_chipz> [--json]
-chipcutter sketch inspect <project_or_chipz> --sketch <sel> [--json]
+chipcutter sketch inspect <project_or_chipz> --sketch <sel> [--setup <sel>] [--measure-pair <a,b>] [--json]
 
 chipcutter sketch create <project> --name <str> --setup <sel> \
   [--id <id>] [--anchor setup-xy|planar-face] [--plane-ref stock-top|model-top|stock-bottom|wcs-origin] \

@@ -5,7 +5,10 @@ use chip_cam::{
     RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryUnwindMode, SetupModelTransform,
     StockAxis, StockTransform,
 };
-use chip_project::ProjectDocument;
+use chip_project::{
+    ProjectDocument, ProjectQuery, ProjectSession, QueryContext, QueryOutcome,
+    SetupInspectionReport,
+};
 use serde::Serialize;
 
 use super::args::{SetupInspectArgs, SetupListPartsArgs};
@@ -180,6 +183,8 @@ pub(super) struct SetupInspectJson {
     probed_pin_datum: Option<ProbedPinDatumSummary>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     fixture_plates: Vec<SetupPlateSummaryJson>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inspection: Option<SetupInspectionReport>,
 }
 
 pub(super) fn build_setup_inspect_json(
@@ -276,6 +281,7 @@ pub(super) fn build_setup_inspect_json(
         rotary_envelope: resolved.rotary.map(Into::into),
         probed_pin_datum: resolved.probed_pin_datum.clone(),
         fixture_plates,
+        inspection: None,
     }
 }
 
@@ -284,12 +290,57 @@ pub fn run_setup_inspect(
     args: SetupInspectArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let loaded = load_project_or_chipz(&args.project)?;
-    let proj = &loaded.proj;
-    let idx = find_setup_index(proj, args.setup.as_deref())?;
+    let idx = match args.setup.as_deref() {
+        Some(sf) => match find_setup_index(&loaded.proj, Some(sf)) {
+            Ok(i) => i,
+            Err(err) => {
+                if let Ok(raw_idx) = sf.trim().parse::<usize>() {
+                    raw_idx
+                } else {
+                    return Err(err.into());
+                }
+            }
+        },
+        None => 0,
+    };
+    let part_cads = load_project_part_cads(&loaded.proj, loaded.dir.as_deref()).unwrap_or_default();
+    let session = ProjectSession::new(loaded.proj);
+    let mut qctx = QueryContext::empty();
+    if !part_cads.is_empty() {
+        qctx = qctx.with_cad_docs(&part_cads);
+    }
+    if let Some(dir) = loaded.dir.as_deref() {
+        qctx = qctx.with_project_dir(dir);
+    }
+    let inspection = match session.query(ProjectQuery::InspectSetup { setup_idx: idx }, &qctx) {
+        Ok(QueryOutcome::SetupInspection(rep)) => rep,
+        Ok(_) => return Err("unexpected query outcome for InspectSetup".into()),
+        Err(err) => {
+            if args.json {
+                #[derive(Serialize)]
+                struct ErrJson<'a> {
+                    error_code: &'a str,
+                    error: String,
+                }
+                print_json(&ErrJson {
+                    error_code: err.error_code(),
+                    error: err.to_string(),
+                })?;
+            }
+            crate::cli_eprintln!("error [{}]: {err}", err.error_code());
+            return Ok(CliExitCode::FAILURE);
+        }
+    };
+
+    let proj = session.doc();
     let cad_doc = load_setup_cad_doc(proj, idx, loaded.dir.as_deref())?;
     let resolved =
         proj.setups[idx].resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)?;
-    let info = build_setup_inspect_json(proj, idx, &resolved);
+    let mut info = build_setup_inspect_json(proj, idx, &resolved);
+    info.clearance_z_wcs = inspection.clearance_z_wcs;
+    info.retract_z_wcs = inspection.retract_z_wcs;
+    info.probed_pin_datum = inspection.probed_pin_datum.clone();
+    info.inspection = Some(inspection);
 
     if args.json {
         print_json(&info)?;

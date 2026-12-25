@@ -682,7 +682,7 @@ layout: null
 
   <section class="cli-hero">
     <div class="cli-shell">
-      <span class="hero-badge">chipcutter v0.53.0 · Auto-Generated from clap · 137 Commands · 1240 Arguments &amp; Flags</span>
+      <span class="hero-badge">chipcutter v0.53.0 · Auto-Generated from clap · 138 Commands · 1271 Arguments &amp; Flags</span>
       <h1>ChipCutter Headless CLI Reference</h1>
       <p class="cli-lead">ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, &amp; profile libraries)</p>
       <div class="cli-hero-links">
@@ -702,14 +702,14 @@ layout: null
         </div>
         <div class="cli-filter-row">
           <div class="cli-pills" role="group" aria-label="Filter by category">
-            <button type="button" class="cli-pill active" data-filter="all" aria-pressed="true">All <span class="pill-count">137</span></button>
-            <button type="button" class="cli-pill" data-filter="authoring" aria-pressed="false">Authoring <span class="pill-count">83</span></button>
+            <button type="button" class="cli-pill active" data-filter="all" aria-pressed="true">All <span class="pill-count">138</span></button>
+            <button type="button" class="cli-pill" data-filter="authoring" aria-pressed="false">Authoring <span class="pill-count">84</span></button>
             <button type="button" class="cli-pill" data-filter="analysis-import" aria-pressed="false">Analysis &amp; Import <span class="pill-count">9</span></button>
             <button type="button" class="cli-pill" data-filter="pipeline" aria-pressed="false">Pipeline <span class="pill-count">5</span></button>
             <button type="button" class="cli-pill" data-filter="libraries-profiles" aria-pressed="false">Libraries &amp; Profiles <span class="pill-count">34</span></button>
             <button type="button" class="cli-pill" data-filter="automation" aria-pressed="false">Automation <span class="pill-count">6</span></button>
           </div>
-          <div id="cli-match-count" class="cli-match-count" aria-live="polite">Showing 137 of 137 commands</div>
+          <div id="cli-match-count" class="cli-match-count" aria-live="polite">Showing 138 of 138 commands</div>
         </div>
       </div>
     </div>
@@ -780,6 +780,7 @@ layout: null
           <li class="toc-d0" data-toc-cmd="cmd-op" data-toc-cat="authoring"><a href="#cmd-op"><code>op</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-op-list" data-toc-cat="authoring"><a href="#cmd-op-list"><code>list</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-op-inspect" data-toc-cat="authoring"><a href="#cmd-op-inspect"><code>inspect</code></a></li>
+          <li class="toc-d1" data-toc-cmd="cmd-op-inspect-toolpath" data-toc-cat="authoring"><a href="#cmd-op-inspect-toolpath"><code>inspect-toolpath</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-op-add" data-toc-cat="authoring"><a href="#cmd-op-add"><code>add</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-op-edit" data-toc-cat="authoring"><a href="#cmd-op-edit"><code>edit</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-op-select" data-toc-cat="authoring"><a href="#cmd-op-select"><code>select</code></a></li>
@@ -920,7 +921,7 @@ chipcutter --version</code></pre>
 
       <section class="cli-cat-section" id="cat-authoring" data-category-section="authoring">
         <div class="cli-cat-head">
-          <h2>Authoring <span class="cat-count">83 commands</span></h2>
+          <h2>Authoring <span class="cat-count">84 commands</span></h2>
           <p>Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operation, keep-out, and 3D workholding authoring.</p>
         </div>
         <article class="cmd-card cmd-depth-0" id="cmd-project" data-cmd-slug="cmd-project" data-category="authoring" data-search="chipcutter project cmd-project authoring project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `remove-model`, `save`) new info set-properties swap-machine add-model list-models remove-model save">
@@ -3641,12 +3642,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-sketch-inspect" data-cmd-slug="cmd-sketch-inspect" data-category="authoring" data-search="chipcutter sketch inspect cmd-sketch-inspect authoring inspect evaluated regions, islands, open chains, entities, and hole centers of a sketch layer path to `.chip.toml` project file or `.chipz` bundle --sketch target sketch (id, name, or 0-based index) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-sketch-inspect" data-cmd-slug="cmd-sketch-inspect" data-category="authoring" data-search="chipcutter sketch inspect cmd-sketch-inspect authoring inspect evaluated regions, islands, open chains, entities, 3d plane, hole centers, and optional pair distances of a sketch layer path to `.chip.toml` project file or `.chipz` bundle --sketch target sketch (id, name, or 0-based index) --setup optional setup filter (id, name, or 0-based index) for resolving the sketch&#39;s 3d wcs plane --measure-pair optional comma-separated entity pair `&lt;a,b&gt;` (entity index, id, or name) for exact 2d center/edge distance measurement --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter sketch inspect</code>
-                <span class="badge badge-muted">3 args</span>
+                <span class="badge badge-muted">5 args</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -3654,7 +3655,7 @@ chipcutter --version</code></pre>
               </div>
             </summary>
             <div class="cmd-body">
-              <p class="cmd-about">Inspect evaluated regions, islands, open chains, entities, and hole centers of a Sketch Layer</p>
+              <p class="cmd-about">Inspect evaluated regions, islands, open chains, entities, 3D plane, hole centers, and optional pair distances of a Sketch Layer</p>
               <div class="cli-code-wrap">
                 <pre><code>chipcutter sketch inspect [OPTIONS] &lt;PROJECT&gt;</code></pre>
                 <button type="button" class="cli-copy-btn" data-copy="chipcutter sketch inspect">Copy</button>
@@ -3683,6 +3684,18 @@ chipcutter --version</code></pre>
                       <td class="col-type"><span class="badge badge-req">required</span> <span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Target Sketch (ID, name, or 0-based index)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--setup &lt;SETUP&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional Setup filter (ID, name, or 0-based index) for resolving the sketch&#39;s 3D WCS plane</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--measure-pair &lt;MEASURE_PAIR&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional comma-separated entity pair <code>&lt;a,b&gt;</code> (entity index, ID, or name) for exact 2D center/edge distance measurement</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--json</code></td>
@@ -5283,12 +5296,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-0" id="cmd-op" data-cmd-slug="cmd-op" data-category="authoring" data-search="chipcutter op cmd-op authoring cam operation authoring (`list`, `inspect`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`) list inspect add edit select suppress unsuppress duplicate remove reorder">
+        <article class="cmd-card cmd-depth-0" id="cmd-op" data-cmd-slug="cmd-op" data-category="authoring" data-search="chipcutter op cmd-op authoring cam operation authoring &amp; toolpath inspection (`list`, `inspect`, `inspect-toolpath`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`) list inspect inspect-toolpath add edit select suppress unsuppress duplicate remove reorder">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter op</code>
-                <span class="badge badge-group">10 subcommands</span>
+                <span class="badge badge-group">11 subcommands</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -5296,7 +5309,7 @@ chipcutter --version</code></pre>
               </div>
             </summary>
             <div class="cmd-body">
-              <p class="cmd-about">CAM operation authoring (<code>list</code>, <code>inspect</code>, <code>add</code>, <code>edit</code>, <code>select</code>, <code>suppress</code>, <code>unsuppress</code>, <code>duplicate</code>, <code>remove</code>, <code>reorder</code>)</p>
+              <p class="cmd-about">CAM operation authoring &amp; toolpath inspection (<code>list</code>, <code>inspect</code>, <code>inspect-toolpath</code>, <code>add</code>, <code>edit</code>, <code>select</code>, <code>suppress</code>, <code>unsuppress</code>, <code>duplicate</code>, <code>remove</code>, <code>reorder</code>)</p>
               <div class="cli-code-wrap">
                 <pre><code>chipcutter op &lt;COMMAND&gt;</code></pre>
                 <button type="button" class="cli-copy-btn" data-copy="chipcutter op">Copy</button>
@@ -5306,6 +5319,7 @@ chipcutter --version</code></pre>
                 <div class="cmd-subchips">
                   <a class="cmd-subchip" href="#cmd-op-list"><code>list</code></a>
                   <a class="cmd-subchip" href="#cmd-op-inspect"><code>inspect</code></a>
+                  <a class="cmd-subchip" href="#cmd-op-inspect-toolpath"><code>inspect-toolpath</code></a>
                   <a class="cmd-subchip" href="#cmd-op-add"><code>add</code></a>
                   <a class="cmd-subchip" href="#cmd-op-edit"><code>edit</code></a>
                   <a class="cmd-subchip" href="#cmd-op-select"><code>select</code></a>
@@ -5428,6 +5442,85 @@ chipcutter --version</code></pre>
                       <td class="col-type"><span class="badge badge-flag">flag</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Emit structured JSON output to stdout</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        </article>
+        <article class="cmd-card cmd-depth-1" id="cmd-op-inspect-toolpath" data-cmd-slug="cmd-op-inspect-toolpath" data-category="authoring" data-search="chipcutter op inspect-toolpath cmd-op-inspect-toolpath authoring inspect generated toolpath geometry, z-levels, stepover/cusp, entry modes, kinematics, and optional clearances path to `.chip.toml` project file or `.chipz` bundle --op target operation (id, name, or 0-based index) --setup optional setup disambiguator (0-based index, id, or name) --clearances compute minimum 3d/xy/z clearances against fixtures, keep-outs, rotary chuck/tailstock, islands, walls, and relieved cutter necks --cl-bundle optional pre-generated cl-data bundle (`chipcutter generate --emit-cl`) to inspect without re-generating --require-generated require an existing cl-data bundle instead of auto-generating (returns `ungenerated-operation` if absent) --json emit structured json `toolpathinspectionreport` to stdout">
+          <details class="cmd-details" open>
+            <summary class="cmd-summary">
+              <div class="cmd-title-row">
+                <code class="cmd-invocation">chipcutter op inspect-toolpath</code>
+                <span class="badge badge-muted">7 args</span>
+                <span class="badge badge-cat">Authoring</span>
+              </div>
+              <div class="cmd-summary-actions">
+                <a class="cli-anchor" href="#cmd-op-inspect-toolpath" aria-label="Permalink to chipcutter op inspect-toolpath">#</a>
+              </div>
+            </summary>
+            <div class="cmd-body">
+              <p class="cmd-about">Inspect generated toolpath geometry, Z-levels, stepover/cusp, entry modes, kinematics, and optional clearances</p>
+              <div class="cli-code-wrap">
+                <pre><code>chipcutter op inspect-toolpath [OPTIONS] &lt;PROJECT&gt;</code></pre>
+                <button type="button" class="cli-copy-btn" data-copy="chipcutter op inspect-toolpath">Copy</button>
+              </div>
+              <div class="cmd-subheading">Positional Arguments</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Argument</th><th>Status</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>&lt;PROJECT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> </td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Path to <code>.chip.toml</code> project file or <code>.chipz</code> bundle</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="cmd-subheading">Options &amp; Flags</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>--op &lt;OP&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> <span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Target operation (ID, name, or 0-based index)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--setup &lt;SETUP&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional Setup disambiguator (0-based index, ID, or name)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--clearances</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Compute minimum 3D/XY/Z clearances against fixtures, keep-outs, rotary chuck/tailstock, islands, walls, and relieved cutter necks</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--cl-bundle &lt;CL_BUNDLE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional pre-generated CL-data bundle (<code>chipcutter generate --emit-cl</code>) to inspect without re-generating</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--require-generated</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Require an existing CL-data bundle instead of auto-generating (returns <code>ungenerated-operation</code> if absent)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--json</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Emit structured JSON <code>ToolpathInspectionReport</code> to stdout</td>
                     </tr>
                   </tbody>
                 </table>
@@ -9130,12 +9223,12 @@ chipcutter --version</code></pre>
           <h2>Analysis &amp; Import <span class="cat-count">9 commands</span></h2>
           <p>CAD/mesh/vector inspection, exact f64 B-Rep metrology, cutter reach &amp; min-radius analysis, cutting-physics advisor, and 3D/2D model import.</p>
         </div>
-        <article class="cmd-card cmd-depth-0" id="cmd-inspect" data-cmd-slug="cmd-inspect" data-category="analysis-import" data-search="chipcutter inspect cmd-inspect analysis &amp; import inspect a 3d step (`.step`/`.stp`), triangle mesh (`.stl`/`.obj`/`.3mf`), or 2d vector (`.dxf`/`.svg`) file path to `.step`, `.stp`, `.stl`, `.obj`, `.3mf`, `.dxf`, or `.svg` file --units mm display unit for dimensions (`mm` or `in`) --mesh-units auto optional mesh unit override (`auto`, `mm`, `in`, `cm`, `m`, `ft`, `um`) for `.stl`/`.obj`/`.3mf` --svg-dpi 96 svg unitless pixel dpi (`96` css/inkscape, `72` illustrator, `90` legacy inkscape) --join-tol 0.05 endpoint gap-healing join tolerance in millimeters (`0.0` disables gap healing) --json emit structured json inspection summary to stdout">
+        <article class="cmd-card cmd-depth-0" id="cmd-inspect" data-cmd-slug="cmd-inspect" data-category="analysis-import" data-search="chipcutter inspect cmd-inspect analysis &amp; import inspect a 3d step (`.step`/`.stp`), triangle mesh (`.stl`/`.obj`/`.3mf`), or 2d vector (`.dxf`/`.svg`) file (`--topology`, `--expand`) path to `.step`, `.stp`, `.stl`, `.obj`, `.3mf`, `.dxf`, `.svg`, or `.chip.toml`/`.chipz` file --units mm display unit for dimensions (`mm` or `in`) --mesh-units auto optional mesh unit override (`auto`, `mm`, `in`, `cm`, `m`, `ft`, `um`) for `.stl`/`.obj`/`.3mf` --svg-dpi 96 svg unitless pixel dpi (`96` css/inkscape, `72` illustrator, `90` legacy inkscape) --join-tol 0.05 endpoint gap-healing join tolerance in millimeters (`0.0` disables gap healing) --topology include per-face b-rep topology details (surface kind, area, outward normals, inner loops, periodic seam closure) --expand preview assistive b-rep topology expansion from a seed face (`&lt;mode&gt;:&lt;face_id&gt;`, where `&lt;mode&gt;` is `coplanar`, `tangent_chain`, `coaxial_holes`, `pocket_walls`, or `all`) --json emit structured json inspection summary to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter inspect</code>
-                <span class="badge badge-muted">6 args</span>
+                <span class="badge badge-muted">8 args</span>
                 <span class="badge badge-cat">Analysis &amp; Import</span>
               </div>
               <div class="cmd-summary-actions">
@@ -9143,7 +9236,7 @@ chipcutter --version</code></pre>
               </div>
             </summary>
             <div class="cmd-body">
-              <p class="cmd-about">Inspect a 3D STEP (<code>.step</code>/<code>.stp</code>), Triangle Mesh (<code>.stl</code>/<code>.obj</code>/<code>.3mf</code>), or 2D Vector (<code>.dxf</code>/<code>.svg</code>) file</p>
+              <p class="cmd-about">Inspect a 3D STEP (<code>.step</code>/<code>.stp</code>), Triangle Mesh (<code>.stl</code>/<code>.obj</code>/<code>.3mf</code>), or 2D Vector (<code>.dxf</code>/<code>.svg</code>) file (<code>--topology</code>, <code>--expand</code>)</p>
               <div class="cli-code-wrap">
                 <pre><code>chipcutter inspect [OPTIONS] &lt;PATH&gt;</code></pre>
                 <button type="button" class="cli-copy-btn" data-copy="chipcutter inspect">Copy</button>
@@ -9157,7 +9250,7 @@ chipcutter --version</code></pre>
                       <td class="col-flag"><code>&lt;PATH&gt;</code></td>
                       <td class="col-type"><span class="badge badge-req">required</span> </td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Path to <code>.step</code>, <code>.stp</code>, <code>.stl</code>, <code>.obj</code>, <code>.3mf</code>, <code>.dxf</code>, or <code>.svg</code> file</td>
+                      <td class="col-desc">Path to <code>.step</code>, <code>.stp</code>, <code>.stl</code>, <code>.obj</code>, <code>.3mf</code>, <code>.dxf</code>, <code>.svg</code>, or <code>.chip.toml</code>/<code>.chipz</code> file</td>
                     </tr>
                   </tbody>
                 </table>
@@ -9192,6 +9285,18 @@ chipcutter --version</code></pre>
                       <td class="col-desc">Endpoint gap-healing join tolerance in millimeters (<code>0.0</code> disables gap healing)</td>
                     </tr>
                     <tr>
+                      <td class="col-flag"><code>--topology</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Include per-face B-Rep topology details (surface kind, area, outward normals, inner loops, periodic seam closure)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--expand &lt;EXPAND&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Preview assistive B-Rep topology expansion from a seed face (<code>&lt;mode&gt;:&lt;face_id&gt;</code>, where <code>&lt;mode&gt;</code> is <code>coplanar</code>, <code>tangent_chain</code>, <code>coaxial_holes</code>, <code>pocket_walls</code>, or <code>all</code>)</td>
+                    </tr>
+                    <tr>
                       <td class="col-flag"><code>--json</code></td>
                       <td class="col-type"><span class="badge badge-flag">flag</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
@@ -9203,12 +9308,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-0" id="cmd-measure" data-cmd-slug="cmd-measure" data-category="analysis-import" data-search="chipcutter measure cmd-measure analysis &amp; import exact `f64` b-rep and setup wcs geometric measurement (`--bore`, `--bores`, `--faces`, `--entities`) path to a 3d cad/mesh model (`.step`/`.stp`/`.stl`/`.obj`/`.3mf`) or `.chip.toml`/`.chipz` project --setup optional setup filter when measuring a `.chip.toml`/`.chipz` project (setup id, name, or 0-based index) --bore inspect a single cylindrical bore by b-rep face id (`--bore &lt;face_id&gt;`) --bores measure center-to-center pitch and wall thickness between two bores (`--bores &lt;id_a,id_b&gt;`) --faces measure gap, dihedral angle, or distance between two b-rep faces (`--faces &lt;id_a,id_b&gt;`) --entities list measurable b-rep faces, grouped cylindrical holes, and edge counts --units mm display units for human-readable output (`mm` or `in`) --json emit structured json measurement report to stdout">
+        <article class="cmd-card cmd-depth-0" id="cmd-measure" data-cmd-slug="cmd-measure" data-category="analysis-import" data-search="chipcutter measure cmd-measure analysis &amp; import exact `f64` b-rep/wcs measurement, setup layout clearances (`--setup-clearances`), and simulated stock caliper (`--simulated-stock`) path to a 3d cad/mesh model (`.step`/`.stp`/`.stl`/`.obj`/`.3mf`) or `.chip.toml`/`.chipz` project --setup optional setup filter when measuring a `.chip.toml`/`.chipz` project (setup id, name, or 0-based index) --bore inspect a single cylindrical bore by b-rep face id (`--bore &lt;face_id&gt;`) --bores measure center-to-center pitch and wall thickness between two bores (`--bores &lt;id_a,id_b&gt;`) --face inspect a single b-rep face (planar or cylindrical) by face id (`--face &lt;face_id&gt;`) --faces measure gap, dihedral angle, or distance between two b-rep faces (`--faces &lt;id_a,id_b&gt;`) --edge inspect a single b-rep edge (line length or circular arc radius/diameter) by edge id (`--edge &lt;edge_id&gt;`) --edges measure 3d/xy distance and delta between two b-rep edges (`--edges &lt;id_a,id_b&gt;`) --vertex inspect a single welded b-rep vertex wcs coordinate (`--vertex &lt;vertex_idx&gt;`) --vertices measure exact 3d/xy distance and delta between two welded b-rep vertices (`--vertices &lt;idx_a,idx_b&gt;`) --sketch-pair measure 3d/xy distance between two entities in a 2d sketch layer (`--sketch-pair &lt;sketch&gt;:&lt;a,b&gt;`) --mesh-point inspect a 3d mesh/world surface coordinate (`--mesh-point &lt;x,y,z&gt;`) --entities list measurable b-rep faces, grouped cylindrical holes, and edge counts --setup-clearances measure setup part-to-part/pattern/nesting gaps, stock border margins, and workholding seating &amp; clearances --simulated-stock probe simulated stock after running setup simulation (requires one of `--stock-point`, `--stock-ray`, `--verify-tabs`, `--groove-section`, or `--rotary-u-zone`) --stock-point post-simulation point surface probe in setup wcs (`x,y,z`, used with `--simulated-stock`) --stock-ray post-simulation 3d caliper ray `ox,oy,oz,dx,dy,dz` in setup wcs (used with `--simulated-stock`) --verify-tabs verify uncut holding-tab bridge heights against adjacent cut kerfs (used with `--simulated-stock`) --groove-section measure groove cross-section width &amp; depth `x0,y0,x1,y1,z_ref` in setup wcs (used with `--simulated-stock`) --rotary-u-zone compare rotary stock radius and target deviation across axial interval `u_min,u_max` (repeatable, used with `--simulated-stock`) --engine optional simulation engine override for `--simulated-stock` (`heightmap` or `tri-dexel`; auto-selected if omitted) --resolution standard simulation resolution for `--simulated-stock` (`standard`, `fine`, `ultra`) --tolerance 0.05 tolerance band in millimeters for rotary u-zone pass ratio (used with `--simulated-stock --rotary-u-zone`) --require-existing-sim require a pre-existing simulation result instead of running simulation on-demand (returns `unsimulated-setup`) --units mm display units for human-readable output (`mm` or `in`) --json emit structured json measurement report to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter measure</code>
-                <span class="badge badge-muted">8 args</span>
+                <span class="badge badge-muted">26 args</span>
                 <span class="badge badge-cat">Analysis &amp; Import</span>
               </div>
               <div class="cmd-summary-actions">
@@ -9216,7 +9321,7 @@ chipcutter --version</code></pre>
               </div>
             </summary>
             <div class="cmd-body">
-              <p class="cmd-about">Exact <code>f64</code> B-Rep and Setup WCS geometric measurement (<code>--bore</code>, <code>--bores</code>, <code>--faces</code>, <code>--entities</code>)</p>
+              <p class="cmd-about">Exact <code>f64</code> B-Rep/WCS measurement, Setup layout clearances (<code>--setup-clearances</code>), and simulated stock caliper (<code>--simulated-stock</code>)</p>
               <div class="cli-code-wrap">
                 <pre><code>chipcutter measure [OPTIONS] &lt;TARGET&gt;</code></pre>
                 <button type="button" class="cli-copy-btn" data-copy="chipcutter measure">Copy</button>
@@ -9259,16 +9364,124 @@ chipcutter --version</code></pre>
                       <td class="col-desc">Measure center-to-center pitch and wall thickness between two bores (<code>--bores &lt;id_a,id_b&gt;</code>)</td>
                     </tr>
                     <tr>
+                      <td class="col-flag"><code>--face &lt;FACE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Inspect a single B-Rep face (planar or cylindrical) by face ID (<code>--face &lt;face_id&gt;</code>)</td>
+                    </tr>
+                    <tr>
                       <td class="col-flag"><code>--faces &lt;FACES&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Measure gap, dihedral angle, or distance between two B-Rep faces (<code>--faces &lt;id_a,id_b&gt;</code>)</td>
                     </tr>
                     <tr>
+                      <td class="col-flag"><code>--edge &lt;EDGE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Inspect a single B-Rep edge (line length or circular arc radius/diameter) by edge ID (<code>--edge &lt;edge_id&gt;</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--edges &lt;EDGES&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Measure 3D/XY distance and delta between two B-Rep edges (<code>--edges &lt;id_a,id_b&gt;</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--vertex &lt;VERTEX&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Inspect a single welded B-Rep vertex WCS coordinate (<code>--vertex &lt;vertex_idx&gt;</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--vertices &lt;VERTICES&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Measure exact 3D/XY distance and delta between two welded B-Rep vertices (<code>--vertices &lt;idx_a,idx_b&gt;</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--sketch-pair &lt;SKETCH_PAIR&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Measure 3D/XY distance between two entities in a 2D Sketch Layer (<code>--sketch-pair &lt;sketch&gt;:&lt;a,b&gt;</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--mesh-point &lt;MESH_POINT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Inspect a 3D mesh/world surface coordinate (<code>--mesh-point &lt;x,y,z&gt;</code>)</td>
+                    </tr>
+                    <tr>
                       <td class="col-flag"><code>--entities</code></td>
                       <td class="col-type"><span class="badge badge-flag">flag</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">List measurable B-Rep faces, grouped cylindrical holes, and edge counts</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--setup-clearances</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Measure Setup part-to-part/pattern/nesting gaps, stock border margins, and workholding seating &amp; clearances</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--simulated-stock</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Probe simulated stock after running Setup simulation (requires one of <code>--stock-point</code>, <code>--stock-ray</code>, <code>--verify-tabs</code>, <code>--groove-section</code>, or <code>--rotary-u-zone</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--stock-point &lt;STOCK_POINT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Post-simulation point surface probe in Setup WCS (<code>x,y,z</code>, used with <code>--simulated-stock</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--stock-ray &lt;STOCK_RAY&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Post-simulation 3D caliper ray <code>ox,oy,oz,dx,dy,dz</code> in Setup WCS (used with <code>--simulated-stock</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--verify-tabs</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Verify uncut holding-tab bridge heights against adjacent cut kerfs (used with <code>--simulated-stock</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--groove-section &lt;GROOVE_SECTION&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Measure groove cross-section width &amp; depth <code>x0,y0,x1,y1,z_ref</code> in Setup WCS (used with <code>--simulated-stock</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--rotary-u-zone &lt;ROTARY_U_ZONES&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-sub">repeatable</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Compare rotary stock radius and target deviation across axial interval <code>u_min,u_max</code> (repeatable, used with <code>--simulated-stock</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--engine &lt;ENGINE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional simulation engine override for <code>--simulated-stock</code> (<code>heightmap</code> or <code>tri-dexel</code>; auto-selected if omitted)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--resolution &lt;RESOLUTION&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>standard</code></div></td>
+                      <td class="col-desc">Simulation resolution for <code>--simulated-stock</code> (<code>standard</code>, <code>fine</code>, <code>ultra</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--tolerance &lt;TOLERANCE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>0.05</code></div></td>
+                      <td class="col-desc">Tolerance band in millimeters for rotary U-zone pass ratio (used with <code>--simulated-stock --rotary-u-zone</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--require-existing-sim</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Require a pre-existing simulation result instead of running simulation on-demand (returns <code>unsimulated-setup</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--units &lt;UNITS&gt;</code></td>
@@ -10514,12 +10727,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-tools-inspect" data-cmd-slug="cmd-tools-inspect" data-category="libraries-profiles" data-search="chipcutter tools inspect cmd-tools-inspect libraries &amp; profiles inspect full cutter geometry, stickout, and cutting presets for a tool tool id, tool number (`1` or `t1`), or tool name to inspect --project optional `.chip.toml` or `.chipz` project providing the tool library --machine optional machine id or `.machine.toml` path providing the tool library --config-dir override user configuration root directory (`&lt;dir&gt;/default.tools.toml`) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-tools-inspect" data-cmd-slug="cmd-tools-inspect" data-category="libraries-profiles" data-search="chipcutter tools inspect cmd-tools-inspect libraries &amp; profiles inspect full cutter geometry, stickout, and cutting presets for a tool tool id/number/name (`t1`, `1`, or id), or a `.chip.toml`/`.chipz` project path when `--tool &lt;id&gt;` is supplied --tool tool id, tool number (`1` or `t1`), or tool name when the positional argument is a project path --at-z optional axial height `dz` (mm above cutter tip, `&gt;= 0`) at which to evaluate `r(dz)`, `dia(dz)`, and profile zone (repeatable) --project optional `.chip.toml` or `.chipz` project providing the tool library --machine optional machine id or `.machine.toml` path providing the tool library --config-dir override user configuration root directory (`&lt;dir&gt;/default.tools.toml`) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter tools inspect</code>
-                <span class="badge badge-muted">5 args</span>
+                <span class="badge badge-muted">7 args</span>
                 <span class="badge badge-cat">Libraries &amp; Profiles</span>
               </div>
               <div class="cmd-summary-actions">
@@ -10529,7 +10742,7 @@ chipcutter --version</code></pre>
             <div class="cmd-body">
               <p class="cmd-about">Inspect full cutter geometry, stickout, and cutting presets for a tool</p>
               <div class="cli-code-wrap">
-                <pre><code>chipcutter tools inspect [OPTIONS] &lt;TOOL&gt;</code></pre>
+                <pre><code>chipcutter tools inspect [OPTIONS] &lt;TARGET&gt;</code></pre>
                 <button type="button" class="cli-copy-btn" data-copy="chipcutter tools inspect">Copy</button>
               </div>
               <div class="cmd-subheading">Positional Arguments</div>
@@ -10538,10 +10751,10 @@ chipcutter --version</code></pre>
                   <thead><tr><th>Argument</th><th>Status</th><th>Default / Values</th><th>Description</th></tr></thead>
                   <tbody>
                     <tr>
-                      <td class="col-flag"><code>&lt;TOOL&gt;</code></td>
+                      <td class="col-flag"><code>&lt;TARGET&gt;</code></td>
                       <td class="col-type"><span class="badge badge-req">required</span> </td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Tool ID, tool number (<code>1</code> or <code>T1</code>), or tool name to inspect</td>
+                      <td class="col-desc">Tool ID/number/name (<code>T1</code>, <code>1</code>, or ID), OR a <code>.chip.toml</code>/<code>.chipz</code> project path when <code>--tool &lt;id&gt;</code> is supplied</td>
                     </tr>
                   </tbody>
                 </table>
@@ -10551,6 +10764,18 @@ chipcutter --version</code></pre>
                 <table class="cli-table">
                   <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
                   <tbody>
+                    <tr>
+                      <td class="col-flag"><code>--tool &lt;TOOL_FILTER&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Tool ID, tool number (<code>1</code> or <code>T1</code>), or tool name when the positional argument is a project path</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--at-z &lt;AT_Z&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-sub">repeatable</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional axial height <code>dZ</code> (mm above cutter tip, <code>&gt;= 0</code>) at which to evaluate <code>R(dZ)</code>, <code>Dia(dZ)</code>, and profile zone (repeatable)</td>
+                    </tr>
                     <tr>
                       <td class="col-flag"><code>--project &lt;PROJECT&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>

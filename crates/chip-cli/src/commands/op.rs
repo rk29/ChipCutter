@@ -39,6 +39,9 @@ pub enum OpCommands {
     List(Box<OpListArgs>),
     /// Inspect full operation details, selections, heights, passes, and strategy parameters.
     Inspect(Box<OpInspectArgs>),
+    /// Inspect generated toolpath geometry, Z-levels, stepover/cusp, entry modes, kinematics, and optional clearances.
+    #[command(name = "inspect-toolpath")]
+    InspectToolpath(Box<crate::commands::op_toolpath::OpInspectToolpathArgs>),
     /// Add a new CAM operation of any of the 18 strategies (plus `adaptive-2d`) to a Setup.
     Add(Box<OpAddArgs>),
     /// Edit an existing operation's tool, preset, heights, passes, strategy params, rest, or feed-opt (propagating Rest DAG dirty flags).
@@ -729,6 +732,9 @@ pub fn dispatch_op(cmd: OpCommands) -> Result<CliExitCode, Box<dyn std::error::E
     match cmd {
         OpCommands::List(args) => run_op_list(*args),
         OpCommands::Inspect(args) => run_op_inspect(*args),
+        OpCommands::InspectToolpath(args) => {
+            crate::commands::op_toolpath::run_op_inspect_toolpath(*args)
+        }
         OpCommands::Add(args) => run_op_add(*args),
         OpCommands::Edit(args) => run_op_edit(*args),
         OpCommands::Select(args) => run_op_select(*args),

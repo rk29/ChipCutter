@@ -73,8 +73,14 @@ pub struct ToolsListArgs {
 
 #[derive(Debug, Args)]
 pub struct ToolsInspectArgs {
-    /// Tool ID, tool number (`1` or `T1`), or tool name to inspect.
-    pub tool: String,
+    /// Tool ID/number/name (`T1`, `1`, or ID), OR a `.chip.toml`/`.chipz` project path when `--tool <id>` is supplied.
+    pub target: String,
+    /// Tool ID, tool number (`1` or `T1`), or tool name when the positional argument is a project path.
+    #[arg(long = "tool")]
+    pub tool_filter: Option<String>,
+    /// Optional axial height `dZ` (mm above cutter tip, `>= 0`) at which to evaluate `R(dZ)`, `Dia(dZ)`, and profile zone (repeatable).
+    #[arg(long = "at-z", allow_hyphen_values = true)]
+    pub at_z: Vec<f64>,
     /// Optional `.chip.toml` or `.chipz` project providing the tool library.
     #[arg(long, conflicts_with = "machine")]
     pub project: Option<PathBuf>,

@@ -8,6 +8,7 @@ mod catalog;
 mod crud;
 mod geometry;
 mod import_calc;
+mod inspect;
 mod presets;
 
 pub use args::{
@@ -18,12 +19,13 @@ pub use args::{
 };
 pub(crate) use catalog::{find_tool_in_global_catalog, load_cli_global_tool_catalog};
 pub use crud::{
-    run_tools_add, run_tools_duplicate, run_tools_edit, run_tools_inspect, run_tools_list,
-    run_tools_prune_unused, run_tools_remove, run_tools_sync_from_machine,
+    run_tools_add, run_tools_duplicate, run_tools_edit, run_tools_list, run_tools_prune_unused,
+    run_tools_remove, run_tools_sync_from_machine,
 };
 pub use import_calc::{
     run_tools_calc, run_tools_import_fusion, run_tools_match_preset, run_tools_materials,
 };
+pub use inspect::run_tools_inspect;
 pub use presets::{run_tools_preset_add, run_tools_preset_delete};
 
 use crate::io::CliExitCode;

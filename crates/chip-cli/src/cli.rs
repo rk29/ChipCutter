@@ -165,7 +165,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: Box<SketchCommands>,
     },
-    /// CAM operation authoring (`list`, `inspect`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`).
+    /// CAM operation authoring & toolpath inspection (`list`, `inspect`, `inspect-toolpath`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`).
     Op {
         #[command(subcommand)]
         action: Box<OpCommands>,
@@ -175,9 +175,9 @@ pub enum Commands {
         #[command(subcommand)]
         action: Box<KeepoutCommands>,
     },
-    /// Inspect a 3D STEP (`.step`/`.stp`), Triangle Mesh (`.stl`/`.obj`/`.3mf`), or 2D Vector (`.dxf`/`.svg`) file.
+    /// Inspect a 3D STEP (`.step`/`.stp`), Triangle Mesh (`.stl`/`.obj`/`.3mf`), or 2D Vector (`.dxf`/`.svg`) file (`--topology`, `--expand`).
     Inspect(Box<InspectArgs>),
-    /// Exact `f64` B-Rep and Setup WCS geometric measurement (`--bore`, `--bores`, `--faces`, `--entities`).
+    /// Exact `f64` B-Rep/WCS measurement, Setup layout clearances (`--setup-clearances`), and simulated stock caliper (`--simulated-stock`).
     Measure(Box<MeasureArgs>),
     /// Analyze minimum internal corner radii, blocked slots/holes, and flute/stickout reach against a cutter.
     Reach(Box<ReachArgs>),

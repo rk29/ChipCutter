@@ -4,22 +4,35 @@ Covers: `measure`, `reach`, `advisor` (`check`, `fix`), `generate`, `validate`, 
 
 ---
 
-## 1. Exact `f64` B-Rep & WCS Metrology (`chipcutter measure`)
+## 1. Exact `f64` B-Rep/WCS Metrology, Setup Clearances, & Simulated Stock Caliper (`chipcutter measure`)
 
-Measures exact B-Rep faces, cylindrical bores, wall thicknesses, gaps, and dihedral angles on a raw CAD/mesh file or inside a project's Setup WCS.
+Measures exact B-Rep faces, edges, vertices, cylindrical bores, sketch pairs, mesh points, Setup layout/workholding clearances, and stateless post-simulation stock caliper probes on a raw CAD/mesh file or inside a project's Setup WCS.
 
 ```bash
-# List all measurable B-Rep faces and grouped coaxial cylindrical holes with WCS coordinates
+# List all measurable B-Rep faces, edges, welded vertices, and grouped coaxial holes in WCS
 chipcutter measure <model_or_project> --entities [--setup <sel>] [--units mm|in] [--json]
 
-# Measure a single bore (diameter, depth, center_wcs, top/bottom Z)
+# Single-entity & pair CAD measurements (faces, bores, edges, vertices, sketch pairs, mesh points)
 chipcutter measure <model_or_project> --bore <face_id> [--setup <sel>] [--units mm|in] [--json]
-
-# Measure center-to-center pitch & minimum wall thickness between two bores
 chipcutter measure <model_or_project> --bores <id_a,id_b> [--setup <sel>] [--units mm|in] [--json]
-
-# Measure gap, distance, or dihedral angle between two faces
+chipcutter measure <model_or_project> --face <face_id> [--setup <sel>] [--units mm|in] [--json]
 chipcutter measure <model_or_project> --faces <id_a,id_b> [--setup <sel>] [--units mm|in] [--json]
+chipcutter measure <model_or_project> --edge <edge_id> [--setup <sel>] [--units mm|in] [--json]
+chipcutter measure <model_or_project> --edges <id_a,id_b> [--setup <sel>] [--units mm|in] [--json]
+chipcutter measure <model_or_project> --vertex <vertex_idx> [--setup <sel>] [--units mm|in] [--json]
+chipcutter measure <model_or_project> --vertices <idx_a,idx_b> [--setup <sel>] [--units mm|in] [--json]
+chipcutter measure <project> --sketch-pair <sketch>:<a,b> [--setup <sel>] [--units mm|in] [--json]
+chipcutter measure <model_or_project> --mesh-point <x,y,z> [--setup <sel>] [--units mm|in] [--json]
+
+# Setup layout & workholding clearances (part/pattern/nesting gaps, stock borders, vise/parallels/V-block/dowel seating)
+chipcutter measure <project> --setup-clearances [--setup <sel>] [--json]
+
+# Post-simulation stock caliper probes (point, multi-span ray, tabs, groove cross-section, rotary U-zones)
+chipcutter measure <project> --simulated-stock --stock-point <x,y,z> [--setup <sel>] [--engine heightmap|tri-dexel] [--resolution standard|fine|ultra] [--json]
+chipcutter measure <project> --simulated-stock --stock-ray <ox,oy,oz,dx,dy,dz> [--setup <sel>] [--engine tri-dexel] [--json]
+chipcutter measure <project> --simulated-stock --verify-tabs [--setup <sel>] [--json]
+chipcutter measure <project> --simulated-stock --groove-section <x0,y0,x1,y1,z_ref> [--setup <sel>] [--json]
+chipcutter measure <project> --simulated-stock --rotary-u-zone <u_min,u_max> [--tolerance 0.05] [--setup <sel>] [--json]
 ```
 
 ---

@@ -30,8 +30,12 @@ Omit `--project` to operate on the unified global tool library (`<config_dir>/de
 ### Inspect & List
 ```bash
 chipcutter tools list [--project <proj> | --machine <id|path>] [--preferred-only] [--config-dir <dir>] [--json]
-chipcutter tools inspect <tool> [--project <proj> | --machine <id|path>] [--config-dir <dir>] [--json]
+
+# Inspect full cutter geometry, derived profile dimensions, holder steps, and axial R(dZ)/Dia(dZ) probes
+chipcutter tools inspect <tool_id_or_project> [--tool <id|T#|name>] [--at-z <dz_mm>...] \
+  [--project <proj> | --machine <id|path>] [--config-dir <dir>] [--json]
 ```
+- Pass one or more `--at-z <dz_mm>` flags (`dZ >= 0` above cutter tip) to evaluate `R(dZ)`, `Dia(dZ)`, and axial `ProfileZone` (`tip`, `flute`, `taper`, `neck`, `shank`, `holder`) in `profile.probes`. Negative `dZ` values fail with `negative-axial-height`.
 
 ### Add, Edit, Duplicate, Remove, Prune, & Sync
 ```bash

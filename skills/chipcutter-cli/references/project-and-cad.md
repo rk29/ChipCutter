@@ -20,7 +20,9 @@ chipcutter inspect <path> [OPTIONS]
 | `--mesh-units <unit>` | `auto` | Unit override for `.stl`/`.obj`/`.3mf`: `auto`, `mm`, `in`, `cm`, `m`, `ft`, `um`. |
 | `--svg-dpi <f64>` | `96.0` | Unitless SVG pixel DPI (`96` CSS/Inkscape, `72` Illustrator, `90` legacy Inkscape). |
 | `--join-tol <mm>` | `0.05` | Endpoint gap-healing join tolerance for DXF/SVG (`0.0` disables healing). |
-| `--json` | `false` | Emit structured JSON (`kind`: `"step"`, `"mesh"`, or `"vector_2d"`). |
+| `--topology` | `false` | Include per-face B-Rep topology details (surface kind, area, outward normals, inner loops, periodic seam closure). |
+| `--expand <mode>:<face_id>` | — | Preview assistive B-Rep topology expansion from a seed face (`coplanar`, `tangent_chain`, `coaxial_holes`, `pocket_walls`, or `all`). |
+| `--json` | `false` | Emit structured JSON (`kind`: `"step"`, `"mesh"`, or `"vector_2d"`, including canonical `cad_report`). |
 
 ---
 
