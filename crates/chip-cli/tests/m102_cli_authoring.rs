@@ -1487,3 +1487,596 @@ fn p53_m3_cli_setup_rename_duplicate_wcs_carryover_and_rest_invalidation() {
         "removing the last remaining setup must fail"
     );
 }
+
+#[test]
+fn p55_m3_cli_d1_d3_d2_core_cam_command_adoption_and_bug_fixes() {
+    use chip_cam::OperationStatus;
+    use chip_project::{CommandOutcome, ProjectCommand, ProjectSession};
+
+    let dir = fresh_temp_dir("p55_m3_core_cam");
+    let proj_path = dir.join("core_cam.chip.toml");
+    let p = proj_path.to_str().unwrap();
+
+    run_json(&[
+        "project",
+        "new",
+        p,
+        "--name",
+        "P55 M3 Core CAM",
+        "--machine",
+        "milo-1.5",
+        "--material",
+        "aluminum-6061-t6",
+        "--pure-2d",
+        "--stock-x",
+        "120",
+        "--stock-y",
+        "80",
+        "--stock-z",
+        "12",
+        "--json",
+    ]);
+
+    // Create a sketch for selections and keep-outs
+    let sk = run_json(&[
+        "sketch",
+        "create",
+        p,
+        "--name",
+        "Main Sketch",
+        "--setup",
+        "setup_1",
+        "--id",
+        "sk_main",
+        "--json",
+    ]);
+    assert_eq!(sk["id"], "sk_main");
+    run_json(&[
+        "sketch", "add-rect", p, "--sketch", "sk_main", "--id", "r_pocket", "--x", "60", "--y",
+        "40", "--width", "40", "--height", "24", "--json",
+    ]);
+    run_json(&[
+        "sketch",
+        "add-circle",
+        p,
+        "--sketch",
+        "sk_main",
+        "--id",
+        "c_clamp",
+        "--x",
+        "15",
+        "--y",
+        "15",
+        "--diameter",
+        "8",
+        "--json",
+    ]);
+    run_json(&["sketch", "rebuild", p, "--sketch", "sk_main", "--json"]);
+
+    // ── D1: Setup Add explicit ID + post profile, carryover cycle rejection, post Clean preservation
+    let s2 = run_json(&[
+        "setup",
+        "add",
+        p,
+        "--id",
+        "setup_flip",
+        "--name",
+        "Setup 2 Flip",
+        "--post",
+        "linuxcnc",
+        "--json",
+    ]);
+    assert_eq!(s2["id"], "setup_flip");
+    assert_eq!(s2["post_profile"], "linuxcnc");
+
+    // Duplicate setup ID & blank post must fail cleanly
+    let dup_setup = run_from_args([
+        "chipcutter",
+        "setup",
+        "add",
+        p,
+        "--id",
+        "setup_flip",
+        "--json",
+    ]);
+    assert_ne!(dup_setup.exit_code, 0, "duplicate setup ID must fail");
+    let blank_post = run_from_args([
+        "chipcutter",
+        "setup",
+        "set-post",
+        p,
+        "--setup",
+        "setup_flip",
+        "--post",
+        "   ",
+        "--json",
+    ]);
+    assert_ne!(blank_post.exit_code, 0, "blank post profile must fail");
+
+    // Link setup_flip -> setup_1 carryover, then reject cyclic setup_1 -> setup_flip
+    run_json(&[
+        "setup",
+        "set-stock",
+        p,
+        "--setup",
+        "setup_flip",
+        "--carryover-from",
+        "setup_1",
+        "--json",
+    ]);
+    let cyclic = run_from_args([
+        "chipcutter",
+        "setup",
+        "set-stock",
+        p,
+        "--setup",
+        "setup_1",
+        "--carryover-from",
+        "setup_flip",
+        "--json",
+    ]);
+    assert_ne!(cyclic.exit_code, 0, "transitive carryover cycle must fail");
+
+    // Clear carryover on setup_flip so we can verify D3 scoped isolation across setups cleanly
+    run_json(&[
+        "setup",
+        "set-stock",
+        p,
+        "--setup",
+        "setup_flip",
+        "--carryover-from",
+        "none",
+        "--json",
+    ]);
+
+    // ── D2: op add unique-ID & tool compatibility validation
+    run_json(&[
+        "op",
+        "add",
+        p,
+        "--setup",
+        "setup_1",
+        "--strategy",
+        "pocket-2d",
+        "--id",
+        "op_rough",
+        "--name",
+        "Rough Pocket",
+        "--tool",
+        "T1",
+        "--stepdown",
+        "2.0",
+        "--json",
+    ]);
+    run_json(&[
+        "op",
+        "add",
+        p,
+        "--setup",
+        "setup_1",
+        "--strategy",
+        "pocket-2d",
+        "--id",
+        "op_rest",
+        "--name",
+        "Rest Pocket",
+        "--tool",
+        "T1",
+        "--rest-mode",
+        "preceding",
+        "--json",
+    ]);
+    run_json(&[
+        "op",
+        "add",
+        p,
+        "--setup",
+        "setup_1",
+        "--strategy",
+        "facing",
+        "--id",
+        "op_unrelated",
+        "--name",
+        "Unrelated Face",
+        "--tool",
+        "T1",
+        "--json",
+    ]);
+    run_json(&[
+        "op",
+        "add",
+        p,
+        "--setup",
+        "setup_flip",
+        "--strategy",
+        "facing",
+        "--id",
+        "op_s2",
+        "--name",
+        "Setup 2 Face",
+        "--tool",
+        "T1",
+        "--json",
+    ]);
+
+    // Duplicate op ID rejected
+    let dup_op = run_from_args([
+        "chipcutter",
+        "op",
+        "add",
+        p,
+        "--setup",
+        "setup_1",
+        "--strategy",
+        "facing",
+        "--id",
+        "op_rough",
+        "--json",
+    ]);
+    assert_ne!(dup_op.exit_code, 0, "duplicate op ID must fail");
+
+    // Incompatible tool on `op add` (flat endmill T1 on V-Carve) rejected cleanly
+    let incompat_add = run_from_args([
+        "chipcutter",
+        "op",
+        "add",
+        p,
+        "--setup",
+        "setup_1",
+        "--strategy",
+        "vcarve",
+        "--id",
+        "op_bad_vcarve",
+        "--tool",
+        "T1",
+        "--json",
+    ]);
+    assert_ne!(
+        incompat_add.exit_code, 0,
+        "incompatible tool on op add must fail"
+    );
+
+    // ── D3: Keep-Out CRUD, validation, scoped Rest invalidation, & unrelated-setup isolation
+    let ko = run_json(&[
+        "keepout",
+        "add",
+        p,
+        "--id",
+        "ko_clamp",
+        "--name",
+        "Clamp Zone",
+        "--sketches",
+        "sk_main/entity/c_clamp",
+        "--radial-clearance",
+        "1.5",
+        "--suppressed",
+        "--json",
+    ]);
+    assert_eq!(ko["keepout"]["id"], "ko_clamp");
+    assert_eq!(ko["keepout"]["suppressed"], true);
+
+    // Duplicate keepout ID & negative clearance rejected cleanly
+    let dup_ko = run_from_args([
+        "chipcutter",
+        "keepout",
+        "add",
+        p,
+        "--id",
+        "ko_clamp",
+        "--name",
+        "Duplicate",
+        "--json",
+    ]);
+    assert_ne!(dup_ko.exit_code, 0, "duplicate keepout ID must fail");
+    let neg_ko = run_from_args([
+        "chipcutter",
+        "keepout",
+        "add",
+        p,
+        "--id",
+        "ko_neg",
+        "--radial-clearance=-1.0",
+        "--json",
+    ]);
+    assert_ne!(neg_ko.exit_code, 0, "negative keepout clearance must fail");
+
+    // Link keep-out to op_rough (idempotent on repeat), verify op_rough + op_rest invalidated while op_s2 stays untouched
+    let doc_pre_ko = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let h_rough_0 = compute_operation_input_hash(&doc_pre_ko, 0, 0, 0).unwrap();
+    let h_rest_0 = compute_operation_input_hash(&doc_pre_ko, 0, 1, 0).unwrap();
+    let h_s2_0 = compute_operation_input_hash(&doc_pre_ko, 1, 0, 0).unwrap();
+
+    let link1 = run_json(&[
+        "keepout", "link", p, "--id", "ko_clamp", "--op", "op_rough", "--json",
+    ]);
+    assert_eq!(link1["changed"], true);
+    let link2 = run_json(&[
+        "keepout", "link", p, "--id", "ko_clamp", "--op", "op_rough", "--json",
+    ]);
+    assert_eq!(link2["changed"], false);
+
+    // Edit keepout: unsuppress & bump clearance -> invalidates op_rough & op_rest, leaves op_s2 untouched
+    run_json(&[
+        "keepout",
+        "edit",
+        p,
+        "--id",
+        "ko_clamp",
+        "--suppressed",
+        "false",
+        "--radial-clearance",
+        "2.5",
+        "--json",
+    ]);
+    let doc_post_ko_edit = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_ne!(
+        h_rough_0,
+        compute_operation_input_hash(&doc_post_ko_edit, 0, 0, 0).unwrap()
+    );
+    assert_ne!(
+        h_rest_0,
+        compute_operation_input_hash(&doc_post_ko_edit, 0, 1, 0).unwrap()
+    );
+    assert_eq!(
+        h_s2_0,
+        compute_operation_input_hash(&doc_post_ko_edit, 1, 0, 0).unwrap(),
+        "keep-out edit in setup_1 must leave unrelated setup_2 untouched"
+    );
+
+    // Negative clearance & blank name rejected on keepout edit
+    let neg_edit = run_from_args([
+        "chipcutter",
+        "keepout",
+        "edit",
+        p,
+        "--id",
+        "ko_clamp",
+        "--axial-clearance=-0.5",
+        "--json",
+    ]);
+    assert_ne!(neg_edit.exit_code, 0, "negative edit clearance must fail");
+    let blank_ko_name = run_from_args([
+        "chipcutter",
+        "keepout",
+        "edit",
+        p,
+        "--id",
+        "ko_clamp",
+        "--name",
+        "   ",
+        "--json",
+    ]);
+    assert_ne!(blank_ko_name.exit_code, 0, "blank keepout name must fail");
+
+    // Apply-to-setup & remove keep-out cleanly with scoped invalidation
+    let apply_resp = run_json(&[
+        "keepout",
+        "apply-to-setup",
+        p,
+        "--setup",
+        "setup_1",
+        "--id",
+        "ko_clamp",
+        "--avoid-all-fixtures",
+        "true",
+        "--json",
+    ]);
+    assert_eq!(apply_resp["keepout_changed"], true);
+    assert_eq!(apply_resp["avoid_all_updated_ops"], 3);
+    let doc_post_apply = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(
+        h_s2_0,
+        compute_operation_input_hash(&doc_post_apply, 1, 0, 0).unwrap(),
+        "apply-to-setup on setup_1 must not affect setup_2"
+    );
+
+    let h_rest_pre_rm = compute_operation_input_hash(&doc_post_apply, 0, 1, 0).unwrap();
+    let rm_ko = run_json(&["keepout", "remove", p, "--id", "ko_clamp", "--json"]);
+    assert_eq!(rm_ko["remaining_keepouts"], 0);
+    let doc_post_rm = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_ne!(
+        h_rest_pre_rm,
+        compute_operation_input_hash(&doc_post_rm, 0, 1, 0).unwrap(),
+        "removing keep-out must invalidate referencing op and downstream Rest op"
+    );
+    assert_eq!(
+        h_s2_0,
+        compute_operation_input_hash(&doc_post_rm, 1, 0, 0).unwrap()
+    );
+
+    // ── D2: `op edit` preserves unrelated Dirty ops, flags Rest ops, & rejects invalid inputs
+    let edit_resp = run_json(&[
+        "op",
+        "edit",
+        p,
+        "--op",
+        "op_rough",
+        "--stepdown",
+        "1.5",
+        "--json",
+    ]);
+    let inv_ids: Vec<&str> = edit_resp["invalidated_op_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(inv_ids.contains(&"op_rough"));
+    assert!(inv_ids.contains(&"op_rest"));
+    assert!(
+        !inv_ids.contains(&"op_unrelated"),
+        "op edit must not report unrelated operations as invalidated: {inv_ids:?}"
+    );
+
+    // Direct in-memory proof that UpdateOperationConfig preserves an unrelated Dirty op's status
+    {
+        let mut doc = ProjectDocument::load_from_path(&proj_path).unwrap();
+        doc.setups[0].operations[0].runtime_status = OperationStatus::Clean;
+        doc.setups[0].operations[1].runtime_status = OperationStatus::Clean;
+        doc.setups[0].operations[2].runtime_status = OperationStatus::Dirty;
+        let mut session = ProjectSession::new(doc);
+        let mut draft = session.doc().setups[0].operations[0].clone();
+        draft.passes.stock_to_leave_radial = chip_math::ParamLength::from_mm(0.25);
+        let CommandOutcome::OperationConfigUpdated {
+            invalidated_op_ids, ..
+        } = session
+            .execute(ProjectCommand::UpdateOperationConfig {
+                setup_idx: 0,
+                op_idx: 0,
+                operation: Box::new(draft),
+                undo_label: Some("CLI Edit Operation".to_string()),
+                embed_tools: Vec::new(),
+            })
+            .unwrap()
+        else {
+            panic!("expected OperationConfigUpdated");
+        };
+        assert_eq!(invalidated_op_ids, vec!["op_rough", "op_rest"]);
+        assert_eq!(
+            session.doc().setups[0].operations[2].runtime_status,
+            OperationStatus::Dirty,
+            "unrelated Dirty operation status must be preserved"
+        );
+    }
+
+    // Blank name and non-positive feedrate rejected cleanly on `op edit`
+    let blank_op_name = run_from_args([
+        "chipcutter",
+        "op",
+        "edit",
+        p,
+        "--op",
+        "op_rough",
+        "--name",
+        "   ",
+        "--json",
+    ]);
+    assert_ne!(blank_op_name.exit_code, 0, "blank op name must fail");
+    let bad_feed = run_from_args([
+        "chipcutter",
+        "op",
+        "edit",
+        p,
+        "--op",
+        "op_rough",
+        "--feed",
+        "0",
+        "--json",
+    ]);
+    assert_ne!(bad_feed.exit_code, 0, "zero feedrate must fail");
+
+    // ── D2: `op select` invalidates op + downstream Rest op while leaving unrelated op untouched
+    let doc_pre_sel = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let h_rest_pre_sel = compute_operation_input_hash(&doc_pre_sel, 0, 1, 0).unwrap();
+    let h_unrel_pre_sel = compute_operation_input_hash(&doc_pre_sel, 0, 2, 0).unwrap();
+    run_json(&[
+        "op",
+        "select",
+        p,
+        "--op",
+        "op_rough",
+        "--sketches",
+        "sk_main/entity/r_pocket",
+        "--clear",
+        "--json",
+    ]);
+    let doc_post_sel = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_ne!(
+        h_rest_pre_sel,
+        compute_operation_input_hash(&doc_post_sel, 0, 1, 0).unwrap(),
+        "op select on upstream op must invalidate downstream Rest op"
+    );
+    assert_eq!(
+        h_unrel_pre_sel,
+        compute_operation_input_hash(&doc_post_sel, 0, 2, 0).unwrap()
+    );
+
+    // ── D2: `advisor fix` flags downstream Rest ops while skipping suppressed ops
+    // Configure an intentionally aggressive cut (on low-power `carvera-air`) on both `op_rough`
+    // and a suppressed operation `op_suppressed` so the advisor emits actionable Critical fixes.
+    run_json(&[
+        "op",
+        "edit",
+        p,
+        "--op",
+        "op_rough",
+        "--multiple-depths",
+        "true",
+        "--stepdown",
+        "12.0",
+        "--rpm",
+        "24000",
+        "--feed",
+        "4000",
+        "--json",
+    ]);
+    run_json(&[
+        "op",
+        "add",
+        p,
+        "--setup",
+        "setup_1",
+        "--strategy",
+        "pocket-2d",
+        "--id",
+        "op_suppressed",
+        "--name",
+        "Suppressed Overloaded",
+        "--tool",
+        "T1",
+        "--multiple-depths",
+        "true",
+        "--stepdown",
+        "12.0",
+        "--rpm",
+        "24000",
+        "--feed",
+        "4000",
+        "--json",
+    ]);
+    run_json(&["op", "suppress", p, "--op", "op_suppressed", "--json"]);
+
+    let doc_pre_adv = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let h_rest_pre_adv = compute_operation_input_hash(&doc_pre_adv, 0, 1, 0).unwrap();
+
+    let adv_resp = run_json(&[
+        "advisor",
+        "fix",
+        p,
+        "--machine",
+        "carvera-air",
+        "--all",
+        "--json",
+    ]);
+    let applied = adv_resp["applied_fixes"].as_array().unwrap();
+    assert!(
+        applied.iter().any(|f| f["op_id"] == "op_rough"),
+        "advisor fix must fix active op_rough: {applied:?}"
+    );
+    assert!(
+        !applied.iter().any(|f| f["op_id"] == "op_suppressed"),
+        "advisor fix must skip suppressed operations: {applied:?}"
+    );
+
+    let doc_post_adv = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let sup_op = doc_post_adv.setups[0]
+        .operations
+        .iter()
+        .find(|o| o.id == "op_suppressed")
+        .unwrap();
+    assert_eq!(
+        sup_op.feed_overrides.spindle_rpm,
+        Some(24000.0),
+        "suppressed operation parameters must remain untouched by advisor fix"
+    );
+    assert_eq!(
+        sup_op.feed_overrides.cutting_feed_mm_min,
+        Some(4000.0),
+        "suppressed operation feed must remain untouched by advisor fix"
+    );
+    assert_ne!(
+        h_rest_pre_adv,
+        compute_operation_input_hash(&doc_post_adv, 0, 1, 0).unwrap(),
+        "advisor fix on upstream op_rough must invalidate downstream Rest Machining op_rest"
+    );
+}

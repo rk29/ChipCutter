@@ -7,13 +7,13 @@ use chip_cam::{
     WorkOffsetSlot,
 };
 use chip_math::{EvalContext, ParamLength};
-use chip_project::ProjectDocument;
+use chip_project::{ProjectCommand, ProjectDocument, ProjectSession};
 use serde::Serialize;
 
 use super::{
     args::{SetupSetStockArgs, SetupSetWcsArgs},
     inspect::{SetupInspectJson, build_setup_inspect_json},
-    mark_setup_and_carryover_dirty, parse_vec3_csv,
+    parse_vec3_csv,
 };
 use crate::{
     commands::{
@@ -40,9 +40,10 @@ fn parse_stock_axis(raw: &str) -> Result<StockAxis, String> {
 pub fn run_setup_set_stock(
     args: SetupSetStockArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, args.setup.as_deref())?;
     let ctx = EvalContext::new(proj.display_units);
+    let mut stock = proj.setups[idx].stock.clone();
 
     if let Some(ref mode_raw) = args.mode {
         match mode_raw
@@ -52,13 +53,13 @@ pub fn run_setup_set_stock(
             .as_str()
         {
             "relative-box" => {
-                if !matches!(proj.setups[idx].stock, StockConfig::RelativeBox { .. }) {
-                    proj.setups[idx].stock = StockConfig::default();
+                if !matches!(stock, StockConfig::RelativeBox { .. }) {
+                    stock = StockConfig::default();
                 }
             }
             "fixed-box" => {
-                if !matches!(proj.setups[idx].stock, StockConfig::FixedBox { .. }) {
-                    proj.setups[idx].stock = StockConfig::FixedBox {
+                if !matches!(stock, StockConfig::FixedBox { .. }) {
+                    stock = StockConfig::FixedBox {
                         width_x: ParamLength::from_mm(100.0),
                         depth_y: ParamLength::from_mm(100.0),
                         height_z: ParamLength::from_mm(20.0),
@@ -68,8 +69,8 @@ pub fn run_setup_set_stock(
                 }
             }
             "relative-cylinder" => {
-                if !matches!(proj.setups[idx].stock, StockConfig::RelativeCylinder { .. }) {
-                    proj.setups[idx].stock = StockConfig::RelativeCylinder {
+                if !matches!(stock, StockConfig::RelativeCylinder { .. }) {
+                    stock = StockConfig::RelativeCylinder {
                         axis: StockAxis::Z,
                         radial_offset: ParamLength::from_mm(2.0),
                         top_offset: ParamLength::from_mm(1.0),
@@ -78,8 +79,8 @@ pub fn run_setup_set_stock(
                 }
             }
             "fixed-cylinder" => {
-                if !matches!(proj.setups[idx].stock, StockConfig::FixedCylinder { .. }) {
-                    proj.setups[idx].stock = StockConfig::FixedCylinder {
+                if !matches!(stock, StockConfig::FixedCylinder { .. }) {
+                    stock = StockConfig::FixedCylinder {
                         axis: StockAxis::Z,
                         diameter: ParamLength::from_mm(50.0),
                         length: ParamLength::from_mm(100.0),
@@ -96,7 +97,7 @@ pub fn run_setup_set_stock(
         }
     }
 
-    match &mut proj.setups[idx].stock {
+    match &mut stock {
         StockConfig::RelativeBox {
             side_pos_x,
             side_neg_x,
@@ -291,22 +292,20 @@ pub fn run_setup_set_stock(
         }
     }
 
-    if let Some(ref carry) = args.carryover_from {
+    let carryover_update: Option<Option<String>> = if let Some(ref carry) = args.carryover_from {
         let trimmed = carry.trim();
         if trimmed.is_empty()
             || trimmed.eq_ignore_ascii_case("none")
             || trimmed.eq_ignore_ascii_case("clear")
         {
-            proj.setups[idx].carryover_from_setup_id = None;
+            Some(None)
         } else {
             let src_idx = find_setup_index(&proj, Some(trimmed))?;
-            if src_idx == idx {
-                return Err("a setup cannot carry over stock from itself".into());
-            }
-            let src_id = proj.setups[src_idx].id.clone();
-            proj.setups[idx].carryover_from_setup_id = Some(src_id);
+            Some(Some(proj.setups[src_idx].id.clone()))
         }
-    }
+    } else {
+        None
+    };
 
     if args.rot_axis.is_some() != args.rot_angle.is_some() {
         return Err("--rot-axis and --rot-angle must be specified together".into());
@@ -340,9 +339,20 @@ pub fn run_setup_set_stock(
         stock_xf.translate_mm[2] = tz;
     }
     stock_xf.validate()?;
-    proj.setups[idx].stock_transform = stock_xf;
 
-    mark_setup_and_carryover_dirty(&mut proj, idx);
+    let mut session = ProjectSession::new(proj);
+    session.execute(ProjectCommand::ConfigureSetupStock {
+        setup_idx: idx,
+        stock: Some(stock),
+        stock_transform: Some(stock_xf),
+    })?;
+    if let Some(carryover_from_setup_id) = carryover_update {
+        session.execute(ProjectCommand::SetSetupCarryover {
+            setup_idx: idx,
+            carryover_from_setup_id,
+        })?;
+    }
+    let proj = session.into_document();
     let cad_doc = load_setup_cad_doc(&proj, idx, args.project.parent())?;
     let resolved =
         proj.setups[idx].resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)?;
@@ -450,20 +460,23 @@ fn parse_feature_point_ref(
 
 #[inline(never)]
 pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, args.setup.as_deref())?;
     let cad_doc = load_setup_cad_doc(&proj, idx, args.project.parent())?;
     let ctx = EvalContext::new(proj.display_units);
 
-    if let Some(ref slot) = args.slot {
-        proj.setups[idx].wcs_slot = WorkOffsetSlot::parse(slot)?;
-    }
+    let wcs_slot = args
+        .slot
+        .as_deref()
+        .map(WorkOffsetSlot::parse)
+        .transpose()?;
+    let mut wcs = proj.setups[idx].wcs.clone();
 
     // 1. Origin mode
     if let Some(ref origin_raw) = args.origin {
         let anchor = match &args.anchor {
             Some(a) => BoxAnchor27::parse(a)?,
-            None => match proj.setups[idx].wcs.origin {
+            None => match wcs.origin {
                 WcsOriginMode::StockBoxPoint { anchor }
                 | WcsOriginMode::ModelBoxPoint { anchor } => anchor,
                 WcsOriginMode::SelectedCadFeature { .. }
@@ -477,10 +490,10 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
             .as_str()
         {
             "stock-box-point" | "stock" => {
-                proj.setups[idx].wcs.origin = WcsOriginMode::StockBoxPoint { anchor };
+                wcs.origin = WcsOriginMode::StockBoxPoint { anchor };
             }
             "model-box-point" | "model" => {
-                proj.setups[idx].wcs.origin = WcsOriginMode::ModelBoxPoint { anchor };
+                wcs.origin = WcsOriginMode::ModelBoxPoint { anchor };
             }
             "selected-feature" | "selected-cad-feature" | "feature" => {
                 let feat_raw = args
@@ -488,7 +501,7 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
                     .as_deref()
                     .ok_or("--origin selected-feature requires --feature <kind:id>")?;
                 let feature = parse_feature_point_ref(feat_raw, &cad_doc)?;
-                proj.setups[idx].wcs.origin = WcsOriginMode::SelectedCadFeature { feature };
+                wcs.origin = WcsOriginMode::SelectedCadFeature { feature };
             }
             "fixture-pin" | "fixture-datum-pin" | "pin" => {
                 let fix_raw = args
@@ -506,7 +519,7 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
                     Some(raw) => parse_pin_z_datum(raw)?,
                     None => PinWcsZDatum::StockTop,
                 };
-                proj.setups[idx].wcs.origin = WcsOriginMode::FixtureDatumPin {
+                wcs.origin = WcsOriginMode::FixtureDatumPin {
                     fixture_id,
                     pin_id,
                     z_datum,
@@ -521,21 +534,21 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
         }
     } else if let Some(ref anchor_raw) = args.anchor {
         let anchor = BoxAnchor27::parse(anchor_raw)?;
-        match &mut proj.setups[idx].wcs.origin {
+        match &mut wcs.origin {
             WcsOriginMode::StockBoxPoint { anchor: a }
             | WcsOriginMode::ModelBoxPoint { anchor: a } => *a = anchor,
             WcsOriginMode::SelectedCadFeature { .. } | WcsOriginMode::FixtureDatumPin { .. } => {
-                proj.setups[idx].wcs.origin = WcsOriginMode::StockBoxPoint { anchor };
+                wcs.origin = WcsOriginMode::StockBoxPoint { anchor };
             }
         }
     } else if let Some(ref feat_raw) = args.feature {
         let feature = parse_feature_point_ref(feat_raw, &cad_doc)?;
-        proj.setups[idx].wcs.origin = WcsOriginMode::SelectedCadFeature { feature };
+        wcs.origin = WcsOriginMode::SelectedCadFeature { feature };
     } else if args.fixture.is_some() || args.pin.is_some() || args.z_datum.is_some() {
         if let Some(ref zd_raw) = args.z_datum
             && args.fixture.is_none()
             && args.pin.is_none()
-            && let WcsOriginMode::FixtureDatumPin { z_datum, .. } = &mut proj.setups[idx].wcs.origin
+            && let WcsOriginMode::FixtureDatumPin { z_datum, .. } = &mut wcs.origin
         {
             *z_datum = parse_pin_z_datum(zd_raw)?;
         } else {
@@ -554,16 +567,12 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
                 Some(raw) => parse_pin_z_datum(raw)?,
                 None => PinWcsZDatum::StockTop,
             };
-            proj.setups[idx].wcs.origin = WcsOriginMode::FixtureDatumPin {
+            wcs.origin = WcsOriginMode::FixtureDatumPin {
                 fixture_id,
                 pin_id,
                 z_datum,
             };
         }
-    }
-
-    if let Some(emit_macro) = args.emit_probe_macro {
-        proj.setups[idx].emit_probe_datum_macro = emit_macro;
     }
 
     // 2. Orientation mode
@@ -575,7 +584,7 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
             .as_str()
         {
             "model" | "model-orientation" => {
-                proj.setups[idx].wcs.orientation = WcsOrientationMode::ModelOrientation {
+                wcs.orientation = WcsOrientationMode::ModelOrientation {
                     flip_z: args.flip_z.unwrap_or(false),
                     flip_x: args.flip_x.unwrap_or(false),
                     clock_90: args.clock_90.unwrap_or(0) % 4,
@@ -597,7 +606,7 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
                     ),
                     None => None,
                 };
-                proj.setups[idx].wcs.orientation = WcsOrientationMode::SelectXYPlane {
+                wcs.orientation = WcsOrientationMode::SelectXYPlane {
                     face_ref,
                     flip_z: args.flip_z.unwrap_or(false),
                     x_edge_ref,
@@ -636,7 +645,7 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
                 } else {
                     None
                 };
-                proj.setups[idx].wcs.orientation = WcsOrientationMode::SelectZAndX {
+                wcs.orientation = WcsOrientationMode::SelectZAndX {
                     z_ref,
                     flip_z: args.flip_z.unwrap_or(false),
                     x_ref,
@@ -654,7 +663,7 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
         }
     } else {
         // Apply incremental orientation tweaks on existing mode
-        match &mut proj.setups[idx].wcs.orientation {
+        match &mut wcs.orientation {
             WcsOrientationMode::ModelOrientation {
                 flip_z,
                 flip_x,
@@ -714,10 +723,18 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
     }
 
     if let Some(ref off_raw) = args.offset {
-        proj.setups[idx].wcs.additional_offset_wcs = parse_param_vec3(off_raw, &ctx)?;
+        wcs.additional_offset_wcs = parse_param_vec3(off_raw, &ctx)?;
     }
 
-    mark_setup_and_carryover_dirty(&mut proj, idx);
+    let mut session = ProjectSession::new(proj);
+    session.execute(ProjectCommand::ConfigureSetupWcs {
+        setup_idx: idx,
+        wcs_slot,
+        wcs: Some(Box::new(wcs)),
+        heights: None,
+        emit_probe_datum_macro: args.emit_probe_macro,
+    })?;
+    let proj = session.into_document();
     let resolved =
         proj.setups[idx].resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)?;
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;

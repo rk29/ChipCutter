@@ -13,11 +13,13 @@ use chip_project::compute_operation_input_hash;
 use super::{
     SetupAddArgs, SetupAlignPartsArgs, SetupArrangePartsArgs, SetupDuplicateArgs,
     SetupNestSheetArgs, SetupPatternPartsArgs, SetupRemoveArgs, SetupRenameArgs,
-    SetupSetModelPoseArgs, SetupSetPartPoseArgs, SetupSetStockArgs,
+    SetupSetModelPoseArgs, SetupSetPartPoseArgs, SetupSetPostArgs, SetupSetRotaryArgs,
+    SetupSetStockArgs, SetupSetTargetBodiesArgs, SetupSetWcsArgs,
     inspect::build_setup_inspect_json, run_setup_add, run_setup_align_parts,
     run_setup_arrange_parts, run_setup_duplicate, run_setup_nest_sheet, run_setup_pattern_parts,
     run_setup_remove, run_setup_rename, run_setup_set_model_pose, run_setup_set_part_pose,
-    run_setup_set_stock,
+    run_setup_set_post, run_setup_set_rotary, run_setup_set_stock, run_setup_set_target_bodies,
+    run_setup_set_wcs,
 };
 use crate::commands::transform_model::{TransformModelArgs, run_transform_model};
 use crate::{commands::load_setup_cad_doc, io::CliExitCode};
@@ -775,6 +777,284 @@ fn p53_m3_setup_rename_duplicate_wcs_and_remove_carryover_unit() {
     assert_ne!(
         hash_s2_before_rm, hash_s2_after_rm,
         "clearing upstream carryover must invalidate downstream operation cache hashes"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn p55_m3_setup_config_validation_carryover_cycles_and_post_clean_preservation() {
+    let (dir, proj_path) = make_two_setup_temp_project("p55_m3_d1");
+
+    // Seed clean-baseline operations on both setups & link setup_2 carryover -> setup_1
+    let mut proj = ProjectDocument::load_from_path(&proj_path).unwrap();
+    proj.setups[0].operations.push(Operation::new(
+        "op_s1_face",
+        "Setup 1 Face",
+        OperationKind::Facing,
+    ));
+    proj.setups[1].operations.push(Operation::new(
+        "op_s2_face",
+        "Setup 2 Face",
+        OperationKind::Facing,
+    ));
+    proj.save_to_path(&proj_path).unwrap();
+
+    // 1. `setup add --id ... --post ...` routes natively through ProjectCommand::AddSetup
+    let add_ok = run_setup_add(SetupAddArgs {
+        project: proj_path.clone(),
+        name: Some("  Op 3 Custom  ".to_string()),
+        id: Some("setup_custom".to_string()),
+        wcs_slot: Some("g56".to_string()),
+        post: Some("  linuxcnc  ".to_string()),
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(add_ok, CliExitCode::SUCCESS);
+    let after_add = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(after_add.setups.len(), 3);
+    assert_eq!(after_add.setups[2].id, "setup_custom");
+    assert_eq!(after_add.setups[2].name, "Op 3 Custom");
+    assert_eq!(after_add.setups[2].post_profile, "linuxcnc");
+
+    // Duplicate ID, blank ID, and blank post profile are rejected cleanly without mutating file
+    for (id, post) in [
+        (Some("setup_custom".to_string()), None),
+        (Some("   ".to_string()), None),
+        (Some("setup_unique".to_string()), Some("   ".to_string())),
+    ] {
+        let err = run_setup_add(SetupAddArgs {
+            project: proj_path.clone(),
+            name: Some("Bad Setup".to_string()),
+            id,
+            wcs_slot: None,
+            post,
+            output: None,
+            json: false,
+        });
+        assert!(err.is_err(), "expected invalid setup add args to fail");
+    }
+    assert_eq!(
+        ProjectDocument::load_from_path(&proj_path)
+            .unwrap()
+            .setups
+            .len(),
+        3
+    );
+
+    let blank_stock_args = |setup: &str| SetupSetStockArgs {
+        project: proj_path.clone(),
+        setup: Some(setup.to_string()),
+        mode: None,
+        side_x: None,
+        side_neg_x: None,
+        side_y: None,
+        side_neg_y: None,
+        top_offset: None,
+        bottom_offset: None,
+        sheet_thickness: None,
+        round_increment: None,
+        x: None,
+        y: None,
+        z: None,
+        xy_align: None,
+        xy_dx: None,
+        xy_dy: None,
+        z_align: None,
+        z_allowance: None,
+        axis: None,
+        radial_offset: None,
+        diameter: None,
+        length: None,
+        axial_top_offset: None,
+        carryover_from: None,
+        rot_x: None,
+        rot_y: None,
+        rot_z: None,
+        rot_axis: None,
+        rot_angle: None,
+        move_x: None,
+        move_y: None,
+        move_z: None,
+        reset_transform: false,
+        output: None,
+        json: true,
+    };
+
+    // 2. Link setup_2 carryover -> setup_1, then reject self-carryover & transitive cycle!
+    let mut link_s2 = blank_stock_args("setup_2");
+    link_s2.carryover_from = Some("setup_1".to_string());
+    assert_eq!(run_setup_set_stock(link_s2).unwrap(), CliExitCode::SUCCESS);
+
+    let mut self_carry = blank_stock_args("setup_1");
+    self_carry.carryover_from = Some("setup_1".to_string());
+    assert!(
+        run_setup_set_stock(self_carry).is_err(),
+        "self-carryover must be rejected"
+    );
+
+    let mut cycle_carry = blank_stock_args("setup_1");
+    cycle_carry.carryover_from = Some("setup_2".to_string());
+    let cycle_err = run_setup_set_stock(cycle_carry).unwrap_err();
+    assert!(
+        cycle_err.to_string().contains("cycle"),
+        "expected carryover cycle error, got: {cycle_err}"
+    );
+
+    // Negative stock offset is rejected cleanly
+    let mut neg_stock = blank_stock_args("setup_1");
+    neg_stock.side_x = Some("-2.0".to_string());
+    assert!(
+        run_setup_set_stock(neg_stock).is_err(),
+        "negative stock side allowance must be rejected"
+    );
+
+    // 3. Stock / WCS / Rotary / TargetBodies edits on setup_1 invalidate carryover setup_2!
+    let doc0 = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let s2_hash_0 = compute_operation_input_hash(&doc0, 1, 0, 0).unwrap();
+
+    let mut grow_stock = blank_stock_args("setup_1");
+    grow_stock.side_x = Some("6.0".to_string());
+    assert_eq!(
+        run_setup_set_stock(grow_stock).unwrap(),
+        CliExitCode::SUCCESS
+    );
+    let doc1 = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let s2_hash_1 = compute_operation_input_hash(&doc1, 1, 0, 0).unwrap();
+    assert_ne!(
+        s2_hash_0, s2_hash_1,
+        "upstream stock change must invalidate carryover setup_2"
+    );
+
+    // WCS edit on setup_1 invalidates carryover setup_2
+    let wcs_ok = run_setup_set_wcs(SetupSetWcsArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        origin: Some("stock-box-point".to_string()),
+        anchor: Some("top-center".to_string()),
+        feature: None,
+        fixture: None,
+        pin: None,
+        z_datum: None,
+        emit_probe_macro: None,
+        align: None,
+        z_face: None,
+        z_edge: None,
+        x_face: None,
+        x_edge: None,
+        offset: Some("1.5,0,0".to_string()),
+        flip_z: None,
+        flip_x: None,
+        clock_90: None,
+        clock_deg: None,
+        slot: None,
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(wcs_ok, CliExitCode::SUCCESS);
+    let doc2 = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let s2_hash_2 = compute_operation_input_hash(&doc2, 1, 0, 0).unwrap();
+    assert_ne!(
+        s2_hash_1, s2_hash_2,
+        "upstream WCS change must invalidate carryover setup_2"
+    );
+
+    // Rotary edit rejects non-positive chuck diameter, succeeds on valid config, and invalidates setup_2
+    let bad_rot = run_setup_set_rotary(SetupSetRotaryArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        mode: Some("indexed".to_string()),
+        axis: Some("a".to_string()),
+        direction: None,
+        axis_letter: None,
+        center_offset: None,
+        chuck_diameter: Some("0".to_string()),
+        chuck_length: None,
+        chuck_side: None,
+        clearance_radius: None,
+        unwind: None,
+        output: None,
+        json: false,
+    });
+    assert!(
+        bad_rot.is_err(),
+        "zero rotary chuck diameter must be rejected"
+    );
+
+    let rot_ok = run_setup_set_rotary(SetupSetRotaryArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        mode: Some("indexed".to_string()),
+        axis: Some("a".to_string()),
+        direction: None,
+        axis_letter: None,
+        center_offset: None,
+        chuck_diameter: Some("80".to_string()),
+        chuck_length: Some("30".to_string()),
+        chuck_side: Some("negative".to_string()),
+        clearance_radius: Some("10".to_string()),
+        unwind: None,
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(rot_ok, CliExitCode::SUCCESS);
+    let doc3 = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let s2_hash_3 = compute_operation_input_hash(&doc3, 1, 0, 0).unwrap();
+    assert_ne!(
+        s2_hash_2, s2_hash_3,
+        "upstream rotary change must invalidate carryover setup_2"
+    );
+
+    // Target bodies canonicalizes (sorts & dedups) and invalidates carryover setup_2
+    let tb_ok = run_setup_set_target_bodies(SetupSetTargetBodiesArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        bodies: "2,0,2".to_string(),
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(tb_ok, CliExitCode::SUCCESS);
+    let doc4 = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(
+        doc4.setups[0].target_bodies,
+        vec![chip_cad::BodyId(0), chip_cad::BodyId(2)]
+    );
+    let s2_hash_4 = compute_operation_input_hash(&doc4, 1, 0, 0).unwrap();
+    assert_ne!(
+        s2_hash_3, s2_hash_4,
+        "upstream target-bodies change must invalidate carryover setup_2"
+    );
+
+    // 4. `setup set-post` rejects blank post profile and preserves Clean op cache hash on valid edit
+    let bad_post = run_setup_set_post(SetupSetPostArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        post: "   ".to_string(),
+        output: None,
+        json: false,
+    });
+    assert!(bad_post.is_err(), "blank post profile must be rejected");
+
+    let s1_hash_before_post = compute_operation_input_hash(&doc4, 0, 0, 0).unwrap();
+    let post_ok = run_setup_set_post(SetupSetPostArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        post: "  haas_ngc  ".to_string(),
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(post_ok, CliExitCode::SUCCESS);
+    let doc5 = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(doc5.setups[0].post_profile, "haas_ngc");
+    let s1_hash_after_post = compute_operation_input_hash(&doc5, 0, 0, 0).unwrap();
+    assert_eq!(
+        s1_hash_before_post, s1_hash_after_post,
+        "changing post profile must preserve Clean operation cache hashes"
     );
 
     let _ = std::fs::remove_dir_all(&dir);

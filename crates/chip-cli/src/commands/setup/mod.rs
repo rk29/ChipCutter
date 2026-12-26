@@ -31,23 +31,8 @@ pub use pose_rotary::{
 pub use stock_wcs::{run_setup_set_stock, run_setup_set_wcs};
 
 use chip_math::DVec3;
-use chip_project::ProjectDocument;
 
 use crate::io::CliExitCode;
-
-pub(super) fn mark_setup_and_carryover_dirty(proj: &mut ProjectDocument, setup_idx: usize) {
-    let changed_id = proj.setups[setup_idx].id.clone();
-    for op in &mut proj.setups[setup_idx].operations {
-        op.mark_dirty();
-    }
-    for s in &mut proj.setups {
-        if s.carryover_from_setup_id.as_deref() == Some(changed_id.as_str()) {
-            for op in &mut s.operations {
-                op.mark_dirty();
-            }
-        }
-    }
-}
 
 pub(super) fn parse_vec3_csv(
     raw: &str,

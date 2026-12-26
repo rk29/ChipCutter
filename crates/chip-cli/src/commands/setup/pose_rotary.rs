@@ -7,9 +7,10 @@ use chip_cam::{
 };
 use chip_math::{DVec3, EvalContext};
 use chip_project::{
-    AlignPartsReport, ArrangePartsOptions, ArrangePartsReport, PartAlignMode, ProjectDocument,
-    SetupArrangeMode, ZGroundMode, align_setup_parts, arrange_setup_parts,
-    compose_setup_cad_document, load_project_part_cads, parse_part_key_selector,
+    AlignPartsReport, ArrangePartsOptions, ArrangePartsReport, PartAlignMode, ProjectCommand,
+    ProjectDocument, ProjectSession, SetupArrangeMode, ZGroundMode, align_setup_parts,
+    arrange_setup_parts, compose_setup_cad_document, load_project_part_cads,
+    parse_part_key_selector,
 };
 use serde::Serialize;
 
@@ -19,7 +20,7 @@ use super::{
         SetupSetPostArgs, SetupSetRotaryArgs, SetupSetTargetBodiesArgs,
     },
     inspect::{SetupInspectJson, build_setup_inspect_json},
-    mark_setup_and_carryover_dirty, parse_vec3_csv,
+    parse_vec3_csv,
 };
 use crate::{
     commands::{
@@ -36,10 +37,10 @@ use crate::{
 pub fn run_setup_set_rotary(
     args: SetupSetRotaryArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, args.setup.as_deref())?;
     let ctx = EvalContext::new(proj.display_units);
-    let rot = &mut proj.setups[idx].rotary;
+    let mut rot = proj.setups[idx].rotary.clone();
 
     if let Some(ref m) = args.mode {
         rot.mode = match m.trim().to_ascii_lowercase().replace('_', "-").as_str() {
@@ -139,7 +140,12 @@ pub fn run_setup_set_rotary(
         };
     }
 
-    mark_setup_and_carryover_dirty(&mut proj, idx);
+    let mut session = ProjectSession::new(proj);
+    session.execute(ProjectCommand::ConfigureSetupRotary {
+        setup_idx: idx,
+        rotary: rot,
+    })?;
+    let proj = session.into_document();
     let cad_doc = load_setup_cad_doc(&proj, idx, args.project.parent())?;
     let resolved =
         proj.setups[idx].resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)?;
@@ -172,12 +178,14 @@ pub fn run_setup_set_rotary(
 pub fn run_setup_set_post(
     args: SetupSetPostArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, args.setup.as_deref())?;
-    if args.post.trim().is_empty() {
-        return Err("--post must not be empty".into());
-    }
-    proj.setups[idx].post_profile = args.post.trim().to_string();
+    let mut session = ProjectSession::new(proj);
+    session.execute(ProjectCommand::SetSetupPostProfile {
+        setup_idx: idx,
+        post_profile: args.post,
+    })?;
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
 
     if args.json {
@@ -542,19 +550,26 @@ pub fn run_setup_set_part_pose(
 pub fn run_setup_set_target_bodies(
     args: SetupSetTargetBodiesArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, args.setup.as_deref())?;
     let trimmed = args.bodies.trim();
-    if trimmed.eq_ignore_ascii_case("all")
+    let target_bodies = if trimmed.eq_ignore_ascii_case("all")
         || trimmed.eq_ignore_ascii_case("clear")
         || trimmed.is_empty()
     {
-        proj.setups[idx].target_bodies.clear();
+        Vec::new()
     } else {
-        let ids = parse_u32_csv(trimmed, "body")?;
-        proj.setups[idx].target_bodies = ids.into_iter().map(BodyId).collect();
-    }
-    mark_setup_and_carryover_dirty(&mut proj, idx);
+        parse_u32_csv(trimmed, "body")?
+            .into_iter()
+            .map(BodyId)
+            .collect()
+    };
+    let mut session = ProjectSession::new(proj);
+    session.execute(ProjectCommand::SetSetupTargetBodies {
+        setup_idx: idx,
+        target_bodies,
+    })?;
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
 
     if args.json {

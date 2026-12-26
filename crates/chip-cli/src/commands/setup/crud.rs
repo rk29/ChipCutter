@@ -81,18 +81,6 @@ pub fn run_setup_list(args: SetupListArgs) -> Result<CliExitCode, Box<dyn std::e
 pub fn run_setup_add(args: SetupAddArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let proj = ProjectDocument::load_from_path(&args.project)?;
     let work_offset = args.wcs_slot.as_deref().map(parse_wcs_slot).transpose()?;
-    let explicit_id = match args.id {
-        Some(id) => {
-            if id.trim().is_empty() {
-                return Err("--id must not be empty".into());
-            }
-            if proj.setups.iter().any(|s| s.id == id) {
-                return Err(format!("setup ID '{id}' already exists").into());
-            }
-            Some(id)
-        }
-        None => None,
-    };
 
     let mut session = ProjectSession::new(proj);
     let CommandOutcome::SetupAdded {
@@ -100,22 +88,12 @@ pub fn run_setup_add(args: SetupAddArgs) -> Result<CliExitCode, Box<dyn std::err
     } = session.execute(ProjectCommand::AddSetup {
         name: args.name,
         work_offset,
-        explicit_id: None,
-        post_profile: None,
+        explicit_id: args.id,
+        post_profile: args.post,
     })?
     else {
         return Err("unexpected command outcome for AddSetup".into());
     };
-
-    if explicit_id.is_some() || args.post.is_some() {
-        let setup = &mut session.legacy_doc_mut().setups[new_idx];
-        if let Some(id) = explicit_id {
-            setup.id = id;
-        }
-        if let Some(post) = args.post {
-            setup.post_profile = post;
-        }
-    }
 
     let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;

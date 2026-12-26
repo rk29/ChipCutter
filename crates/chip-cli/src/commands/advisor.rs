@@ -2,11 +2,14 @@
 
 use std::path::PathBuf;
 
-use chip_cam::{MachinabilitySeverity, apply_machinability_fix};
+use chip_cam::MachinabilitySeverity;
 use chip_machines::{
     builtin_generic_machine, resolve_machine_definition, resolve_machine_definition_cli_override,
 };
-use chip_project::{ProjectMachinabilityReport, analyze_project_machinability};
+use chip_project::{
+    CommandError, CommandOutcome, ProjectCommand, ProjectMachinabilityReport, ProjectSession,
+    analyze_project_machinability,
+};
 use clap::{Args, Subcommand};
 use serde::Serialize;
 
@@ -276,9 +279,9 @@ pub fn run_advisor_check(
 #[inline(never)]
 pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let loaded = load_project_or_chipz(&args.project)?;
-    let mut proj_doc = loaded.proj;
+    let mut session = ProjectSession::new(loaded.proj);
     let proj_dir = loaded.dir.as_deref();
-    let loaded_cad = load_setup_cad_doc(&proj_doc, 0, proj_dir).ok();
+    let loaded_cad = load_setup_cad_doc(session.doc(), 0, proj_dir).ok();
 
     let dest_path = match args.output {
         Some(out) => out,
@@ -295,11 +298,11 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
 
     let machine = match args.machine.as_deref() {
         Some(mid) => resolve_machine_definition_cli_override(mid, proj_dir)?,
-        None => resolve_machine_definition(proj_doc.effective_machine_id(), proj_dir)
+        None => resolve_machine_definition(session.doc().effective_machine_id(), proj_dir)
             .unwrap_or_else(|_| builtin_generic_machine()),
     };
 
-    let before_full = analyze_project_machinability(&proj_doc, &machine, loaded_cad.as_ref());
+    let before_full = analyze_project_machinability(session.doc(), &machine, loaded_cad.as_ref());
     let before = filter_machinability_report(
         before_full,
         args.setup_filter.as_deref(),
@@ -316,10 +319,11 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
     for _pass in 0..4 {
         let mut applied_in_pass = 0usize;
         for setup_rep in &current_report.setups {
-            let Some(setup_mut) = proj_doc
+            let Some(setup_idx) = session
+                .doc()
                 .setups
-                .iter_mut()
-                .find(|s| s.id == setup_rep.setup_id)
+                .iter()
+                .position(|s| s.id == setup_rep.setup_id)
             else {
                 continue;
             };
@@ -327,10 +331,10 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
                 if op_rep.suppressed {
                     continue;
                 }
-                let Some(op_mut) = setup_mut
+                let Some(op_idx) = session.doc().setups[setup_idx]
                     .operations
-                    .iter_mut()
-                    .find(|o| o.id == op_rep.op_id)
+                    .iter()
+                    .position(|o| o.id == op_rep.op_id)
                 else {
                     continue;
                 };
@@ -338,25 +342,38 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
                     (apply_non_critical || f.severity == MachinabilitySeverity::Critical)
                         && f.suggested_fix.is_some()
                 }) && let Some(ref fix) = finding.suggested_fix
-                    && apply_machinability_fix(op_mut, fix)
                 {
-                    applied_in_pass += 1;
-                    applied_fixes.push(AppliedFixRecordJson {
-                        setup_id: setup_rep.setup_id.clone(),
-                        setup_name: setup_rep.setup_name.clone(),
-                        op_id: op_rep.op_id.clone(),
-                        op_name: op_rep.op_name.clone(),
-                        finding_title: finding.title.clone(),
-                        finding_severity: finding.severity,
-                        fix_label: fix.label(),
-                    });
+                    match session.execute(ProjectCommand::ApplyMachinabilityFix {
+                        setup_idx,
+                        op_idx,
+                        fix: fix.clone(),
+                    }) {
+                        Ok(CommandOutcome::MachinabilityFixApplied {
+                            applied: true,
+                            fix_label,
+                            ..
+                        }) => {
+                            applied_in_pass += 1;
+                            applied_fixes.push(AppliedFixRecordJson {
+                                setup_id: setup_rep.setup_id.clone(),
+                                setup_name: setup_rep.setup_name.clone(),
+                                op_id: op_rep.op_id.clone(),
+                                op_name: op_rep.op_name.clone(),
+                                finding_title: finding.title.clone(),
+                                finding_severity: finding.severity,
+                                fix_label,
+                            });
+                        }
+                        Ok(_) | Err(CommandError::OperationSuppressed { .. }) => {}
+                        Err(e) => return Err(e.into()),
+                    }
                 }
             }
         }
         if applied_in_pass == 0 {
             break;
         }
-        let next_full = analyze_project_machinability(&proj_doc, &machine, loaded_cad.as_ref());
+        let next_full = analyze_project_machinability(session.doc(), &machine, loaded_cad.as_ref());
         current_report = filter_machinability_report(
             next_full,
             args.setup_filter.as_deref(),
@@ -364,6 +381,7 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
         )?;
     }
 
+    let proj_doc = session.into_document();
     if let Some(parent) = dest_path.parent()
         && !parent.as_os_str().is_empty()
     {

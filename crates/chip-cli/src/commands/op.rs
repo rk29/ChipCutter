@@ -10,12 +10,10 @@ use chip_cam::{
 };
 use chip_math::{EvalContext, ParamLength};
 use chip_project::{
-    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, mark_ops_dirty_with_rest,
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, SelectionEditMode,
+    SelectionTarget,
 };
-use chip_tools::{
-    AUTO_MATERIAL_PRESET_ID, PresetMatchQuality, Tool, WorkpieceMaterialProfile,
-    is_auto_material_preset_id, match_best_preset_with_quality,
-};
+use chip_tools::{AUTO_MATERIAL_PRESET_ID, is_auto_material_preset_id};
 use clap::{Args, Subcommand};
 use serde::Serialize;
 
@@ -389,13 +387,6 @@ pub struct OpReorderArgs {
     /// Emit structured JSON output to stdout.
     #[arg(long)]
     pub json: bool,
-}
-
-fn initial_preset_id_for_tool(tool: &Tool, material: &WorkpieceMaterialProfile) -> String {
-    match match_best_preset_with_quality(tool, material) {
-        Some(best) if best.quality != PresetMatchQuality::Mismatch => best.preset.id.clone(),
-        _ => AUTO_MATERIAL_PRESET_ID.to_string(),
-    }
 }
 
 fn apply_op_param_flags(
@@ -897,19 +888,18 @@ pub fn run_op_add(args: OpAddArgs) -> Result<CliExitCode, Box<dyn std::error::Er
         args.project.parent(),
     );
 
-    if let Some(ref explicit_id) = args.id {
-        if explicit_id.trim().is_empty() {
-            return Err("--id must not be empty".into());
-        }
-        if proj.setups[si]
-            .operations
-            .iter()
-            .any(|o| o.id == *explicit_id)
-        {
-            return Err(format!("operation ID '{explicit_id}' already exists in setup").into());
-        }
-    }
+    let resolved_tool_id = if let Some(ref tool_filter) = args.tool {
+        let found = find_tool_by_filter(&proj.tools, tool_filter)
+            .or_else(|| find_tool_in_global_catalog(&catalog, tool_filter))
+            .ok_or_else(|| {
+                format!("tool '{tool_filter}' not found in project or global tool library")
+            })?;
+        Some(found.id.clone())
+    } else {
+        None
+    };
 
+    let ctx = EvalContext::new(proj.display_units);
     let mut session = ProjectSession::new(proj);
     let CommandOutcome::OperationAdded { op_idx, .. } =
         session.execute(ProjectCommand::AddOperation {
@@ -918,45 +908,22 @@ pub fn run_op_add(args: OpAddArgs) -> Result<CliExitCode, Box<dyn std::error::Er
             adaptive_2d,
             name: args.name,
             tool_library: Some(catalog.library.clone()),
-            explicit_id: None,
-            tool_id: None,
+            explicit_id: args.id,
+            tool_id: resolved_tool_id,
         })?
     else {
         return Err("unexpected command outcome for AddOperation".into());
     };
 
-    let proj = session.legacy_doc_mut();
-    if let Some(explicit_id) = args.id {
-        proj.setups[si].operations[op_idx].id = explicit_id;
-    }
-
-    if let Some(ref tool_filter) = args.tool {
-        let found = find_tool_by_filter(&proj.tools, tool_filter)
-            .cloned()
-            .or_else(|| find_tool_in_global_catalog(&catalog, tool_filter).cloned())
-            .ok_or_else(|| {
-                format!("tool '{tool_filter}' not found in project or global tool library")
-            })?;
-        let op_kind = proj.setups[si].operations[op_idx].kind;
-        if !op_kind.is_compatible_with_tool(&found) {
-            return Err(format!(
-                "tool '{}' ({}) is incompatible with operation kind '{}'",
-                found.id.0,
-                found.geometry.kind_label(),
-                op_kind.label()
-            )
-            .into());
-        }
-        let mat = proj.effective_workpiece_material();
-        proj.ensure_tool_embedded(&found);
-        let op = &mut proj.setups[si].operations[op_idx];
-        op.tool_id = Some(found.id.clone());
-        op.preset_id = Some(initial_preset_id_for_tool(&found, &mat));
-    }
-
-    let ctx = EvalContext::new(proj.display_units);
-    apply_op_param_flags(&mut proj.setups[si].operations[op_idx], &args.params, &ctx)?;
-    mark_ops_dirty_with_rest(&mut proj.setups[si], &[op_idx]);
+    let mut draft = session.doc().setups[si].operations[op_idx].clone();
+    apply_op_param_flags(&mut draft, &args.params, &ctx)?;
+    session.execute(ProjectCommand::UpdateOperationConfig {
+        setup_idx: si,
+        op_idx,
+        operation: Box::new(draft),
+        undo_label: Some("CLI Configure Added Operation".to_string()),
+        embed_tools: Vec::new(),
+    })?;
 
     let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
@@ -992,14 +959,11 @@ pub fn run_op_add(args: OpAddArgs) -> Result<CliExitCode, Box<dyn std::error::Er
 
 #[inline(never)]
 pub fn run_op_edit(args: OpEditArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let (si, oi) = find_op_indices(&proj, &args.op, args.setup.as_deref())?;
     let ctx = EvalContext::new(proj.display_units);
 
-    if let Some(ref name) = args.name {
-        proj.setups[si].operations[oi].name = name.clone();
-    }
-    if let Some(ref tool_filter) = args.tool {
+    let resolved_tool = if let Some(ref tool_filter) = args.tool {
         let found = find_tool_by_filter(&proj.tools, tool_filter)
             .cloned()
             .or_else(|| {
@@ -1013,38 +977,64 @@ pub fn run_op_edit(args: OpEditArgs) -> Result<CliExitCode, Box<dyn std::error::
             .ok_or_else(|| {
                 format!("tool '{tool_filter}' not found in project or global tool library")
             })?;
-        let op_kind = proj.setups[si].operations[oi].kind;
-        if !op_kind.is_compatible_with_tool(&found) {
-            return Err(format!(
-                "tool '{}' ({}) is incompatible with operation kind '{}'",
-                found.id.0,
-                found.geometry.kind_label(),
-                op_kind.label()
-            )
-            .into());
+        Some(found)
+    } else {
+        None
+    };
+
+    let mut session = ProjectSession::new(proj);
+    let mut invalidated_op_ids: Vec<String> = Vec::new();
+
+    if let Some(tool) = resolved_tool {
+        let CommandOutcome::OperationToolAssigned {
+            invalidated_op_ids: inv,
+            ..
+        } = session.execute(ProjectCommand::AssignOperationTool {
+            setup_idx: si,
+            op_idx: oi,
+            tool,
+            preset_id: None,
+            clear_feed_overrides: args.clear_overrides,
+        })?
+        else {
+            return Err("unexpected command outcome for AssignOperationTool".into());
+        };
+        for id in inv {
+            if !invalidated_op_ids.contains(&id) {
+                invalidated_op_ids.push(id);
+            }
         }
-        let mat = proj.effective_workpiece_material();
-        proj.ensure_tool_embedded(&found);
-        let op = &mut proj.setups[si].operations[oi];
-        op.tool_id = Some(found.id.clone());
-        op.preset_id = Some(initial_preset_id_for_tool(&found, &mat));
+    }
+
+    let mut draft = session.doc().setups[si].operations[oi].clone();
+    if let Some(ref name) = args.name {
+        draft.name = name.clone();
     }
     if args.clear_overrides {
-        proj.setups[si].operations[oi].feed_overrides.clear_all();
+        draft.feed_overrides.clear_all();
+    }
+    apply_op_param_flags(&mut draft, &args.params, &ctx)?;
+
+    let CommandOutcome::OperationConfigUpdated {
+        invalidated_op_ids: inv,
+        ..
+    } = session.execute(ProjectCommand::UpdateOperationConfig {
+        setup_idx: si,
+        op_idx: oi,
+        operation: Box::new(draft),
+        undo_label: Some("CLI Edit Operation".to_string()),
+        embed_tools: Vec::new(),
+    })?
+    else {
+        return Err("unexpected command outcome for UpdateOperationConfig".into());
+    };
+    for id in inv {
+        if !invalidated_op_ids.contains(&id) {
+            invalidated_op_ids.push(id);
+        }
     }
 
-    apply_op_param_flags(&mut proj.setups[si].operations[oi], &args.params, &ctx)?;
-    for op in &mut proj.setups[si].operations {
-        op.runtime_status = chip_cam::OperationStatus::Clean;
-    }
-    mark_ops_dirty_with_rest(&mut proj.setups[si], &[oi]);
-    let invalidated_op_ids: Vec<String> = proj.setups[si]
-        .operations
-        .iter()
-        .filter(|o| o.runtime_status == chip_cam::OperationStatus::Dirty)
-        .map(|o| o.id.clone())
-        .collect();
-
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
     let setup_id = proj.setups[si].id.clone();
     let op = &proj.setups[si].operations[oi];
@@ -1079,7 +1069,7 @@ pub fn run_op_edit(args: OpEditArgs) -> Result<CliExitCode, Box<dyn std::error::
 
 #[inline(never)]
 pub fn run_op_select(args: OpSelectArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let (si, oi) = find_op_indices(&proj, &args.op, args.setup.as_deref())?;
     let part_cads = load_project_part_cads(&proj, args.project.parent())?;
     let (target_model_id, cad_doc): (Option<String>, chip_cad::CadDocument) =
@@ -1134,18 +1124,19 @@ pub fn run_op_select(args: OpSelectArgs) -> Result<CliExitCode, Box<dyn std::err
         new_items.push(chip_cam::GeometrySelectionItem::PartOuterSilhouettes { part_keys });
     }
 
-    {
-        let op = &mut proj.setups[si].operations[oi];
-        if args.clear {
-            op.selections.clear();
-        }
-        for item in new_items {
-            if !op.selections.contains(&item) {
-                op.selections.push(item);
-            }
-        }
-    }
-    mark_ops_dirty_with_rest(&mut proj.setups[si], &[oi]);
+    let mut session = ProjectSession::new(proj);
+    session.execute(ProjectCommand::SetOperationSelections {
+        setup_idx: si,
+        op_idx: oi,
+        target: SelectionTarget::Machining,
+        mode: if args.clear {
+            SelectionEditMode::Replace
+        } else {
+            SelectionEditMode::Add
+        },
+        items: new_items,
+    })?;
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
 
     let op = &proj.setups[si].operations[oi];

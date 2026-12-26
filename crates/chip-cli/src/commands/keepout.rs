@@ -5,10 +5,7 @@ use std::path::PathBuf;
 
 use chip_cam::{FixtureBody, FixtureKind, SharedAvoidRegion};
 use chip_math::{DVec3, EvalContext, ParamLength};
-use chip_project::{
-    ProjectDocument, UndoHistory, mark_ops_dirty_with_rest, mark_shared_avoid_dependents_dirty,
-    next_shared_avoid_id_and_name, set_shared_avoid_for_all_setup_ops,
-};
+use chip_project::{CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession};
 use clap::{Args, Subcommand};
 use serde::Serialize;
 
@@ -313,22 +310,7 @@ pub fn run_keepout_add(args: KeepoutAddArgs) -> Result<CliExitCode, Box<dyn std:
     let ctx = EvalContext::new(proj.display_units);
     let cad_doc = load_setup_cad_doc(&proj, 0, args.project.parent())?;
 
-    let (auto_id, name) = next_shared_avoid_id_and_name(&proj, args.name.as_deref());
-    let id = if let Some(explicit) = args.id {
-        if explicit.trim().is_empty() {
-            return Err("--id must not be empty".into());
-        }
-        if proj.avoid_region(&explicit).is_some() {
-            return Err(format!("keep-out ID '{explicit}' already exists").into());
-        }
-        explicit
-    } else {
-        auto_id
-    };
-
-    let mut region = SharedAvoidRegion::new(id.clone(), name.clone());
-    region.suppressed = args.suppressed;
-    region.selections = build_geometry_selections(
+    let selections = build_geometry_selections(
         &proj,
         &cad_doc,
         &GeometrySelectionQuery {
@@ -342,10 +324,11 @@ pub fn run_keepout_add(args: KeepoutAddArgs) -> Result<CliExitCode, Box<dyn std:
         },
     )?;
 
+    let mut fixture_ids = Vec::new();
     if let Some(ref fids) = args.fixtures {
         for fid in split_csv(fids) {
-            if !region.fixture_ids.contains(&fid) {
-                region.fixture_ids.push(fid);
+            if !fixture_ids.contains(&fid) {
+                fixture_ids.push(fid);
             }
         }
     }
@@ -362,7 +345,14 @@ pub fn run_keepout_add(args: KeepoutAddArgs) -> Result<CliExitCode, Box<dyn std:
             }
             n += 1;
         };
-        let mut body = FixtureBody::default_box_keepout(fix_id.clone(), name.clone(), center);
+        let box_name = args
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&fix_id)
+            .to_string();
+        let mut body = FixtureBody::default_box_keepout(fix_id.clone(), box_name, center);
         if let FixtureKind::BoxKeepOut {
             size_wcs, yaw_deg, ..
         } = &mut body.kind
@@ -375,21 +365,41 @@ pub fn run_keepout_add(args: KeepoutAddArgs) -> Result<CliExitCode, Box<dyn std:
             *yaw_deg = args.yaw;
         }
         proj.setups[si].fixtures.push(body);
-        region.fixture_ids.push(fix_id.clone());
+        fixture_ids.push(fix_id.clone());
         created_box_fixture_id = Some(fix_id);
     }
 
-    if let Some(ref rc) = args.radial_clearance {
-        region.radial_clearance = Some(parse_param_length_deferred(rc, &ctx)?);
-    }
-    if let Some(ref ac) = args.axial_clearance {
-        region.axial_clearance = Some(parse_param_length_deferred(ac, &ctx)?);
-    }
+    let radial_clearance = args
+        .radial_clearance
+        .as_deref()
+        .map(|rc| parse_param_length_deferred(rc, &ctx))
+        .transpose()?;
+    let axial_clearance = args
+        .axial_clearance
+        .as_deref()
+        .map(|ac| parse_param_length_deferred(ac, &ctx))
+        .transpose()?;
 
-    proj.avoid_regions.push(region);
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SharedKeepOutAdded { region_id, .. } =
+        session.execute(ProjectCommand::AddSharedKeepOut {
+            id: args.id,
+            name: args.name,
+            selections,
+            fixture_ids,
+            radial_clearance,
+            axial_clearance,
+            suppressed: args.suppressed,
+            insert_at: None,
+            link_to_op: None,
+        })?
+    else {
+        return Err("unexpected command outcome for AddSharedKeepOut".into());
+    };
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
     let added = proj
-        .avoid_region(&id)
+        .avoid_region(&region_id)
         .ok_or("internal keep-out lookup error")?;
 
     if args.json {
@@ -420,7 +430,7 @@ pub fn run_keepout_add(args: KeepoutAddArgs) -> Result<CliExitCode, Box<dyn std:
 
 #[inline(never)]
 pub fn run_keepout_edit(args: KeepoutEditArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_avoid_index(&proj, &args.id)?;
     let ctx = EvalContext::new(proj.display_units);
     let cad_doc = load_setup_cad_doc(&proj, 0, args.project.parent())?;
@@ -440,47 +450,60 @@ pub fn run_keepout_edit(args: KeepoutEditArgs) -> Result<CliExitCode, Box<dyn st
     )?;
 
     let shared_id = proj.avoid_regions[idx].id.clone();
-    {
-        let r = &mut proj.avoid_regions[idx];
-        if let Some(name) = args.name {
-            r.name = name;
-        }
-        if let Some(ref rc) = args.radial_clearance {
-            r.radial_clearance = if rc.eq_ignore_ascii_case("none") || rc.trim().is_empty() {
-                None
-            } else {
-                Some(parse_param_length_deferred(rc, &ctx)?)
-            };
-        }
-        if let Some(ref ac) = args.axial_clearance {
-            r.axial_clearance = if ac.eq_ignore_ascii_case("none") || ac.trim().is_empty() {
-                None
-            } else {
-                Some(parse_param_length_deferred(ac, &ctx)?)
-            };
-        }
-        if let Some(sup) = args.suppressed {
-            r.suppressed = sup;
-        }
-        if args.clear_geometry {
-            r.selections.clear();
-            r.fixture_ids.clear();
-        }
+    let radial_clearance = match args.radial_clearance.as_deref() {
+        None => None,
+        Some(rc) if rc.eq_ignore_ascii_case("none") || rc.trim().is_empty() => Some(None),
+        Some(rc) => Some(Some(parse_param_length_deferred(rc, &ctx)?)),
+    };
+    let axial_clearance = match args.axial_clearance.as_deref() {
+        None => None,
+        Some(ac) if ac.eq_ignore_ascii_case("none") || ac.trim().is_empty() => Some(None),
+        Some(ac) => Some(Some(parse_param_length_deferred(ac, &ctx)?)),
+    };
+    let selections = if args.clear_geometry || !new_sels.is_empty() {
+        let mut merged = if args.clear_geometry {
+            Vec::new()
+        } else {
+            proj.avoid_regions[idx].selections.clone()
+        };
         for sel in new_sels {
-            if !r.selections.contains(&sel) {
-                r.selections.push(sel);
+            if !merged.contains(&sel) {
+                merged.push(sel);
             }
         }
+        Some(merged)
+    } else {
+        None
+    };
+    let fixture_ids = if args.clear_geometry || args.fixtures.is_some() {
+        let mut merged = if args.clear_geometry {
+            Vec::new()
+        } else {
+            proj.avoid_regions[idx].fixture_ids.clone()
+        };
         if let Some(ref fids) = args.fixtures {
             for fid in split_csv(fids) {
-                if !r.fixture_ids.contains(&fid) {
-                    r.fixture_ids.push(fid);
+                if !merged.contains(&fid) {
+                    merged.push(fid);
                 }
             }
         }
-    }
+        Some(merged)
+    } else {
+        None
+    };
 
-    mark_shared_avoid_dependents_dirty(&mut proj, &shared_id);
+    let mut session = ProjectSession::new(proj);
+    session.execute(ProjectCommand::UpdateSharedKeepOut {
+        region_id: shared_id,
+        name: args.name,
+        selections,
+        fixture_ids,
+        radial_clearance,
+        axial_clearance,
+        suppressed: args.suppressed,
+    })?;
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
     let edited = &proj.avoid_regions[idx];
 
@@ -509,11 +532,23 @@ pub fn run_keepout_edit(args: KeepoutEditArgs) -> Result<CliExitCode, Box<dyn st
 pub fn run_keepout_remove(
     args: KeepoutRemoveArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_avoid_index(&proj, &args.id)?;
     let target_id = proj.avoid_regions[idx].id.clone();
-    let target_name = proj.avoid_regions[idx].name.clone();
-    proj.remove_avoid_region(&target_id);
+
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SharedKeepOutRemoved {
+        removed_id,
+        removed_name,
+        remaining_regions,
+        ..
+    } = session.execute(ProjectCommand::RemoveSharedKeepOut {
+        region_id: target_id,
+    })?
+    else {
+        return Err("unexpected command outcome for RemoveSharedKeepOut".into());
+    };
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
 
     if args.json {
@@ -525,16 +560,16 @@ pub fn run_keepout_remove(
             output_path: String,
         }
         print_json(&Resp {
-            removed_id: target_id,
-            removed_name: target_name,
-            remaining_keepouts: proj.avoid_regions.len(),
+            removed_id,
+            removed_name,
+            remaining_keepouts: remaining_regions,
             output_path: dest.display().to_string(),
         })?;
     } else {
         crate::cli_println!(
             "Removed keep-out region '{}' ({}) -> {}",
-            target_id,
-            target_name,
+            removed_id,
+            removed_name,
             dest.display()
         );
     }
@@ -546,30 +581,24 @@ pub fn run_keepout_link(
     args: KeepoutLinkArgs,
     link: bool,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let ko_idx = find_avoid_index(&proj, &args.id)?;
     let shared_id = proj.avoid_regions[ko_idx].id.clone();
     let (si, oi) = find_op_indices(&proj, &args.op, args.setup.as_deref())?;
 
-    let op = &mut proj.setups[si].operations[oi];
-    let changed = if link {
-        if !op.avoid.shared_region_ids.iter().any(|r| r == &shared_id) {
-            op.avoid.shared_region_ids.push(shared_id.clone());
-            true
-        } else {
-            false
-        }
-    } else {
-        let before = op.avoid.shared_region_ids.len();
-        op.avoid.shared_region_ids.retain(|r| r != &shared_id);
-        op.avoid.shared_region_ids.len() < before
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::OperationKeepOutLinkUpdated { op_id, changed, .. } =
+        session.execute(ProjectCommand::SetOperationKeepOutLink {
+            setup_idx: si,
+            op_idx: oi,
+            region_id: shared_id.clone(),
+            linked: link,
+        })?
+    else {
+        return Err("unexpected command outcome for SetOperationKeepOutLink".into());
     };
-
-    if changed {
-        mark_ops_dirty_with_rest(&mut proj.setups[si], &[oi]);
-    }
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
-    let op_id = proj.setups[si].operations[oi].id.clone();
 
     if args.json {
         #[derive(Serialize)]
@@ -606,24 +635,16 @@ pub fn run_keepout_link(
 pub fn run_keepout_apply_to_setup(
     args: KeepoutApplyToSetupArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let si = find_setup_index(&proj, args.setup.as_deref())?;
-    let mut history = UndoHistory::default();
 
-    let mut applied_keepout_id: Option<String> = None;
-    let mut keepout_changed = false;
-    if let Some(ref ko_ref) = args.id {
-        let ko_idx = find_avoid_index(&proj, ko_ref)?;
-        let shared_id = proj.avoid_regions[ko_idx].id.clone();
-        keepout_changed = set_shared_avoid_for_all_setup_ops(
-            &mut proj,
-            &mut history,
-            si,
-            &shared_id,
-            !args.unlink,
-        );
-        applied_keepout_id = Some(shared_id);
-    }
+    let applied_keepout_id = match args.id.as_deref() {
+        Some(ko_ref) => {
+            let ko_idx = find_avoid_index(&proj, ko_ref)?;
+            Some(proj.avoid_regions[ko_idx].id.clone())
+        }
+        None => None,
+    };
 
     let effective_avoid_all_fixtures = match (args.avoid_all_fixtures, &applied_keepout_id) {
         (Some(v), _) => Some(v),
@@ -631,18 +652,29 @@ pub fn run_keepout_apply_to_setup(
         (None, Some(_)) => None,
     };
 
-    let mut avoid_all_updated_ops = 0usize;
-    if let Some(val) = effective_avoid_all_fixtures {
-        let mut changed_indices = Vec::new();
-        for (oi, op) in proj.setups[si].operations.iter_mut().enumerate() {
-            if op.avoid.avoid_all_fixtures != val {
-                op.avoid.avoid_all_fixtures = val;
-                changed_indices.push(oi);
-            }
-        }
-        avoid_all_updated_ops = changed_indices.len();
-        mark_ops_dirty_with_rest(&mut proj.setups[si], &changed_indices);
-    }
+    let linked = !args.unlink;
+    let keepout_changed = applied_keepout_id.as_ref().is_some_and(|rid| {
+        proj.setups[si]
+            .operations
+            .iter()
+            .any(|op| op.avoid.shared_region_ids.iter().any(|id| id == rid) != linked)
+    });
+    let avoid_all_updated_ops = effective_avoid_all_fixtures.map_or(0, |val| {
+        proj.setups[si]
+            .operations
+            .iter()
+            .filter(|op| op.avoid.avoid_all_fixtures != val)
+            .count()
+    });
+
+    let mut session = ProjectSession::new(proj);
+    session.execute(ProjectCommand::SetSetupKeepOutForAllOps {
+        setup_idx: si,
+        region_id: applied_keepout_id.clone(),
+        linked,
+        avoid_all_fixtures: effective_avoid_all_fixtures,
+    })?;
+    let proj = session.into_document();
 
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
     let setup_id = proj.setups[si].id.clone();
