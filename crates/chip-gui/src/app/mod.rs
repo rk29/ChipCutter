@@ -2016,6 +2016,8 @@ mod phase21_ui_tests {
             tab.execute_command(ProjectCommand::AddSetup {
                 name: Some("Setup 2 — Flip Op".to_string()),
                 work_offset: Some(WorkOffsetSlot::G55),
+                explicit_id: None,
+                post_profile: None,
             })
             .unwrap();
             tab.selection.active_setup_idx = 1;

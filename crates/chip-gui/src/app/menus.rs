@@ -477,6 +477,8 @@ impl ChipCutterApp {
                         tab.execute_command(ProjectCommand::AddSetup {
                             name: None,
                             work_offset: None,
+                            explicit_id: None,
+                            post_profile: None,
                         })
                 {
                     tab.selection.active_setup_idx = setup_idx;

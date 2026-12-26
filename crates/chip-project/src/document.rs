@@ -320,31 +320,45 @@ impl ProjectDocument {
     }
 
     /// Marks all operations in `self.setups[setup_idx]` and any transitive downstream
-    /// `carryover_from_setup_id` Setup dependents `Dirty`, leaving unrelated Setups untouched.
-    pub fn mark_setup_and_carryover_dependents_dirty(&mut self, setup_idx: usize) {
+    /// `carryover_from_setup_id` Setup dependents `Dirty`, returning
+    /// `(invalidated_setup_ids, invalidated_op_ids)` and leaving unrelated Setups untouched.
+    pub(crate) fn mark_setup_and_carryover_dependents_dirty_returning_ids(
+        &mut self,
+        setup_idx: usize,
+    ) -> (Vec<String>, Vec<String>) {
         let Some(target) = self.setups.get_mut(setup_idx) else {
-            return;
+            return (Vec::new(), Vec::new());
         };
+        let mut dirty_setup_ids: Vec<String> = vec![target.id.clone()];
+        let mut dirty_op_ids: Vec<String> = Vec::new();
         for op in &mut target.operations {
             op.mark_dirty();
+            dirty_op_ids.push(op.id.clone());
         }
-        let mut dirty_ids: Vec<String> = vec![target.id.clone()];
         let mut changed = true;
         while changed {
             changed = false;
             for setup in &mut self.setups {
                 if let Some(ref src_id) = setup.carryover_from_setup_id
-                    && dirty_ids.iter().any(|id| id == src_id)
-                    && !dirty_ids.iter().any(|id| id == &setup.id)
+                    && dirty_setup_ids.iter().any(|id| id == src_id)
+                    && !dirty_setup_ids.iter().any(|id| id == &setup.id)
                 {
                     for op in &mut setup.operations {
                         op.mark_dirty();
+                        dirty_op_ids.push(op.id.clone());
                     }
-                    dirty_ids.push(setup.id.clone());
+                    dirty_setup_ids.push(setup.id.clone());
                     changed = true;
                 }
             }
         }
+        (dirty_setup_ids, dirty_op_ids)
+    }
+
+    /// Marks all operations in `self.setups[setup_idx]` and any transitive downstream
+    /// `carryover_from_setup_id` Setup dependents `Dirty`, leaving unrelated Setups untouched.
+    pub fn mark_setup_and_carryover_dependents_dirty(&mut self, setup_idx: usize) {
+        let _ = self.mark_setup_and_carryover_dependents_dirty_returning_ids(setup_idx);
     }
 
     /// Updates `self.setups[setup_idx].model_transform` to `transform` and marks only that Setup's
@@ -661,19 +675,22 @@ impl ProjectDocument {
     }
 
     /// Removes the [`SharedAvoidRegion`] with `id`, prunes all stale `shared_region_ids`
-    /// references across every Setup/Operation, and marks affected operations `Dirty`.
+    /// references across every Setup/Operation, and marks affected operations (plus downstream
+    /// Rest Machining dependents) `Dirty`.
     pub fn remove_avoid_region(&mut self, id: &str) -> bool {
         let before = self.avoid_regions.len();
         self.avoid_regions.retain(|r| r.id != id);
         let removed = self.avoid_regions.len() < before;
         for setup in &mut self.setups {
-            for op in &mut setup.operations {
+            let mut affected = Vec::new();
+            for (op_idx, op) in setup.operations.iter_mut().enumerate() {
                 let before_refs = op.avoid.shared_region_ids.len();
                 op.avoid.shared_region_ids.retain(|rid| rid != id);
                 if op.avoid.shared_region_ids.len() < before_refs {
-                    op.mark_dirty();
+                    affected.push(op_idx);
                 }
             }
+            crate::mutations::mark_ops_dirty_with_rest(setup, &affected);
         }
         removed
     }

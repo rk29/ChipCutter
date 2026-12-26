@@ -261,7 +261,12 @@ pub(crate) fn tool_setup_manage(
         let work_offset = arg_str(args, "wcs_slot")
             .map(WorkOffsetSlot::parse)
             .transpose()?;
-        Cmd::AddSetup { name, work_offset }
+        Cmd::AddSetup {
+            name,
+            work_offset,
+            explicit_id: None,
+            post_profile: None,
+        }
     } else {
         let setup_idx = find_setup_index(session.doc(), arg_str(args, "setup"))?;
         match action {

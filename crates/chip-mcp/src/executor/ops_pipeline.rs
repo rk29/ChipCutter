@@ -330,6 +330,8 @@ pub(crate) fn tool_op_add(
             adaptive_2d,
             name,
             tool_library: Some(catalog.library),
+            explicit_id: None,
+            tool_id: None,
         })
         .map_err(|e| e.to_string())?;
     let CommandOutcome::OperationAdded { op_idx: oi, .. } = out else {

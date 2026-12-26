@@ -546,6 +546,8 @@ impl InProcessDriver {
             adaptive_2d: true,
             name: None,
             tool_library: Some(starter.clone()),
+            explicit_id: None,
+            tool_id: None,
         }) {
             if let Ok(CommandOutcome::OperationDuplicated {
                 op_idx: dup_idx, ..
@@ -629,6 +631,8 @@ impl InProcessDriver {
         }) = setup_session.execute(ProjectCommand::AddSetup {
             name: None,
             work_offset: None,
+            explicit_id: None,
+            post_profile: None,
         }) {
             let _ = setup_session.execute(ProjectCommand::RemoveSetup {
                 setup_idx: tmp_setup_idx,

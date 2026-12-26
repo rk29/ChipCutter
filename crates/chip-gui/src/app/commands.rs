@@ -128,6 +128,8 @@ impl ChipCutterApp {
                 adaptive_2d: true,
                 name: None,
                 tool_library: Some(ordered_tools),
+                explicit_id: None,
+                tool_id: None,
             })
         {
             tab.selection.inspector_focus = InspectorFocus::Operation {
@@ -157,6 +159,8 @@ impl ChipCutterApp {
                 adaptive_2d: false,
                 name: None,
                 tool_library: Some(ordered_tools),
+                explicit_id: None,
+                tool_id: None,
             })
         {
             tab.selection.inspector_focus = InspectorFocus::Operation {
@@ -228,6 +232,8 @@ impl ChipCutterApp {
                         tab.execute_command(ProjectCommand::AddSetup {
                             name: None,
                             work_offset: None,
+                            explicit_id: None,
+                            post_profile: None,
                         })
                 {
                     tab.selection.active_setup_idx = setup_idx;

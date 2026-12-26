@@ -459,6 +459,8 @@ fn set_op_bottom_z_from_measure_executes_command_with_undo_round_trip() {
                 adaptive_2d: false,
                 name: Some("Pocket Test".to_string()),
                 tool_library: None,
+                explicit_id: None,
+                tool_id: None,
             })
             .unwrap();
         match outcome {

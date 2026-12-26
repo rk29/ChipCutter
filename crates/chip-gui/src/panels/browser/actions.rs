@@ -210,6 +210,8 @@ pub(super) fn add_new_setup(
     match doc_session.execute(ProjectCommand::AddSetup {
         name: None,
         work_offset: None,
+        explicit_id: None,
+        post_profile: None,
     }) {
         Ok(CommandOutcome::SetupAdded {
             setup_idx,

@@ -100,6 +100,8 @@ pub fn run_setup_add(args: SetupAddArgs) -> Result<CliExitCode, Box<dyn std::err
     } = session.execute(ProjectCommand::AddSetup {
         name: args.name,
         work_offset,
+        explicit_id: None,
+        post_profile: None,
     })?
     else {
         return Err("unexpected command outcome for AddSetup".into());

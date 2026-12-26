@@ -453,6 +453,8 @@ pub fn show_cam_browser_with_machinability(
                 adaptive_2d,
                 name: None,
                 tool_library: Some(global_tools.clone()),
+                explicit_id: None,
+                tool_id: None,
             })
         {
             let kind = doc_session.doc().setups[s_idx].operations[o_idx].kind;

@@ -263,6 +263,8 @@ impl GuiDriver {
             .execute_project_command_headless(ProjectCommand::AddSetup {
                 name: None,
                 work_offset: None,
+                explicit_id: None,
+                post_profile: None,
             })
             .map_err(|e| StepError::Execution(format!("GUI AddSetup failed: {e}")))?;
         let new_idx = self.app.project().setups.len().saturating_sub(1);

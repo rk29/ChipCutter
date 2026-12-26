@@ -58,6 +58,8 @@ impl InProcessDriver {
             .execute(ProjectCommand::AddSetup {
                 name: None,
                 work_offset: None,
+                explicit_id: None,
+                post_profile: None,
             })
             .map_err(|e| StepError::Execution(format!("AddSetup failed: {e}")))?;
         let CommandOutcome::SetupAdded {

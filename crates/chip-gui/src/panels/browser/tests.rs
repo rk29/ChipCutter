@@ -615,6 +615,8 @@ fn creating_default_thread_mill_op_auto_selects_compatible_thread_mill_cutter() 
             adaptive_2d: false,
             name: None,
             tool_library: Some(global_lib),
+            explicit_id: None,
+            tool_id: None,
         })
         .unwrap();
     assert!(matches!(

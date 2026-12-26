@@ -4,6 +4,7 @@
 pub mod backplot;
 pub(crate) mod bundle;
 pub(crate) mod cache;
+pub mod commands;
 pub(crate) mod dispatcher;
 pub(crate) mod document;
 pub(crate) mod history;
@@ -101,7 +102,10 @@ pub use query::{
     ViseClearanceReadout,
 };
 pub use reload::{CadReloadReport, OperationReloadOutcome, rebind_project_to_reloaded_cad};
-pub use session::{CommandError, CommandOutcome, ProjectCommand, ProjectSession};
+pub use session::{
+    CommandError, CommandOutcome, ProjectCommand, ProjectSession, SelectionEditMode,
+    SelectionTarget,
+};
 pub use toml_io::ProjectIoError;
 pub use validation::{
     DiagnosticSeverity, ProjectMachinabilityReport, ProjectValidationReport, ValidationDiagnostic,

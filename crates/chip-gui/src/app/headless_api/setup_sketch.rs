@@ -111,6 +111,8 @@ impl ChipCutterApp {
             let idx = match tab.doc_session.execute(ProjectCommand::AddSetup {
                 name,
                 work_offset: Some(setup.wcs_slot),
+                explicit_id: None,
+                post_profile: None,
             }) {
                 Ok(CommandOutcome::SetupAdded { setup_idx, .. }) => setup_idx,
                 _ => return tab.project().setups.len().saturating_sub(1),
@@ -217,6 +219,8 @@ impl ChipCutterApp {
                     adaptive_2d: false,
                     name,
                     tool_library: None,
+                    explicit_id: None,
+                    tool_id: None,
                 })
                 .map_err(|e| e.to_string())?;
             let CommandOutcome::OperationAdded { op_idx, .. } = out else {

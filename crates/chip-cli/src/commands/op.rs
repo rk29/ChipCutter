@@ -918,6 +918,8 @@ pub fn run_op_add(args: OpAddArgs) -> Result<CliExitCode, Box<dyn std::error::Er
             adaptive_2d,
             name: args.name,
             tool_library: Some(catalog.library.clone()),
+            explicit_id: None,
+            tool_id: None,
         })?
     else {
         return Err("unexpected command outcome for AddOperation".into());
