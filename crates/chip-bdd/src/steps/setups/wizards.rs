@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use chip_cam::{BoxAnchor27, FixtureKind, ViseClampAxis, WcsOrientationMode, WcsOriginMode};
+use chip_cam::{BoxAnchor27, ViseClampAxis, WcsOrientationMode, WcsOriginMode};
 use chip_math::{DVec2, DVec3};
 use chip_project::{
     FlipAxis, FlipJigConfig, FlipJigPinCount, SoftJawBoltPattern, SoftJawConfig, SoftJawOutputMode,
@@ -141,6 +141,11 @@ fn when_run_flip_jig_wizard(world: &mut BddWorld) -> Result<(), StepError> {
         .run_flip_jig_wizard(project, doc, model_ref, &config)?;
     world.mark_driver_exercised();
 
+    // Attach Setup 2 onto the active project so `query_setup_clearances(1)` inspects the real
+    // generated flip-jig dowel keep-out bodies across all 4 drivers.
+    if let Some(proj_mut) = world.project.as_mut() {
+        proj_mut.setups.push(outcome.setup2_flip.clone());
+    }
     world.setups_state.flip_jig_config = Some(config);
     world.setups_state.flip_jig_outcome = Some(outcome);
     Ok(())
@@ -181,72 +186,124 @@ pub fn verify_pins_flip_invariant(
 fn then_flip_jig_pins_outside_part_and_flip_invariant(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let config = world
-        .setups_state
-        .flip_jig_config
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("flip_jig_config".to_string()))?;
-    let outcome = world
-        .setups_state
-        .flip_jig_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("flip_jig_outcome".to_string()))?;
-
-    if outcome.pin_centers_setup1_wcs.len() != config.pin_count.count() {
-        return Err(StepError::Assertion(format!(
-            "expected {} registration pins, got {}",
+    let (
+        expected_pin_count,
+        edge_margin_mm,
+        pin_centers,
+        flip_axis,
+        flip_centerline_mm,
+        min_part_clearance_mm,
+        max_symmetry_error_mm,
+        pin_sketch_entity_count,
+    ) = {
+        let config = world
+            .setups_state
+            .flip_jig_config
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("flip_jig_config".to_string()))?;
+        let outcome = world
+            .setups_state
+            .flip_jig_outcome
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("flip_jig_outcome".to_string()))?;
+        (
             config.pin_count.count(),
-            outcome.pin_centers_setup1_wcs.len()
-        )));
-    }
-    if outcome.min_part_clearance_mm < config.edge_margin_mm - 1e-2 {
-        return Err(StepError::Assertion(format!(
-            "pin part clearance {:.4} mm < requested edge_margin {:.4} mm",
-            outcome.min_part_clearance_mm, config.edge_margin_mm
-        )));
-    }
-    if outcome.max_symmetry_error_mm > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "plan reported symmetry error {:.6} mm > 1e-6 mm",
-            outcome.max_symmetry_error_mm
-        )));
-    }
-    verify_pins_flip_invariant(
-        &outcome.pin_centers_setup1_wcs,
-        outcome.flip_axis,
-        outcome.flip_centerline_mm,
-    )?;
-    if outcome.pin_sketch_entity_count != config.pin_count.count() {
-        return Err(StepError::Assertion(format!(
-            "pin sketch entity count {} != expected {}",
+            config.edge_margin_mm,
+            outcome.pin_centers_setup1_wcs.clone(),
+            outcome.flip_axis,
+            outcome.flip_centerline_mm,
+            outcome.min_part_clearance_mm,
+            outcome.max_symmetry_error_mm,
             outcome.pin_sketch_entity_count,
-            config.pin_count.count()
+        )
+    };
+
+    if pin_centers.len() != expected_pin_count {
+        return Err(StepError::Assertion(format!(
+            "expected {expected_pin_count} registration pins, got {}",
+            pin_centers.len()
+        )));
+    }
+    if min_part_clearance_mm < edge_margin_mm - 1e-2 {
+        return Err(StepError::Assertion(format!(
+            "pin part clearance {min_part_clearance_mm:.4} mm < requested edge_margin {edge_margin_mm:.4} mm"
+        )));
+    }
+    if max_symmetry_error_mm > 1e-6 {
+        return Err(StepError::Assertion(format!(
+            "plan reported symmetry error {max_symmetry_error_mm:.6} mm > 1e-6 mm"
+        )));
+    }
+    verify_pins_flip_invariant(&pin_centers, flip_axis, flip_centerline_mm)?;
+    if pin_sketch_entity_count != expected_pin_count {
+        return Err(StepError::Assertion(format!(
+            "pin sketch entity count {pin_sketch_entity_count} != expected {expected_pin_count}"
+        )));
+    }
+
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 1))?
+        .map_err(|e| StepError::Assertion(format!("flip-jig Setup 2 clearances failed: {e}")))?;
+    let fj_ro = clr.flip_jig_dowel_readouts.first().ok_or_else(|| {
+        StepError::Assertion(
+            "SetupClearanceReport for Setup 2 missing flip_jig_dowel_readouts".into(),
+        )
+    })?;
+    world.record_observation(
+        "flip_jig.dowel_clearance_and_symmetry_mm",
+        format!(
+            "pins={}, clr={:.3}, sym_err={:.6}",
+            fj_ro.pin_count, fj_ro.min_dowel_to_part_clearance_mm, fj_ro.symmetry_error_mm
+        ),
+    );
+    if fj_ro.pin_count != expected_pin_count {
+        return Err(StepError::Assertion(format!(
+            "clearance report reported {} dowel pins, expected {expected_pin_count}",
+            fj_ro.pin_count
+        )));
+    }
+    if fj_ro.min_dowel_to_part_clearance_mm < edge_margin_mm - 0.1 {
+        return Err(StepError::Assertion(format!(
+            "clearance report dowel-to-part clearance {:.3} mm < edge margin {edge_margin_mm:.3} mm",
+            fj_ro.min_dowel_to_part_clearance_mm
+        )));
+    }
+    if fj_ro.symmetry_error_mm > 1e-3 {
+        return Err(StepError::Assertion(format!(
+            "clearance report flip-jig dowel symmetry error {:.6} mm > 1e-3 mm",
+            fj_ro.symmetry_error_mm
         )));
     }
     Ok(())
 }
 
 fn then_flip_jig_creates_paired_carryover_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let config = world
-        .setups_state
-        .flip_jig_config
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("flip_jig_config".to_string()))?;
-    let outcome = world
-        .setups_state
-        .flip_jig_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("flip_jig_outcome".to_string()))?;
+    let (setup1_id, expected_pin_count, s2) = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let config = world
+            .setups_state
+            .flip_jig_config
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("flip_jig_config".to_string()))?;
+        let outcome = world
+            .setups_state
+            .flip_jig_outcome
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("flip_jig_outcome".to_string()))?;
+        (
+            project.setups[0].id.clone(),
+            config.pin_count.count(),
+            outcome.setup2_flip.clone(),
+        )
+    };
 
-    let s2 = &outcome.setup2_flip;
-    if s2.carryover_from_setup_id.as_deref() != Some(project.setups[0].id.as_str()) {
+    if s2.carryover_from_setup_id.as_deref() != Some(setup1_id.as_str()) {
         return Err(StepError::Assertion(format!(
-            "Setup 2 carryover_from_setup_id {:?} != Some({:?})",
-            s2.carryover_from_setup_id, project.setups[0].id
+            "Setup 2 carryover_from_setup_id {:?} != Some({setup1_id:?})",
+            s2.carryover_from_setup_id
         )));
     }
     match s2.wcs.orientation {
@@ -257,15 +314,16 @@ fn then_flip_jig_creates_paired_carryover_setup(world: &mut BddWorld) -> Result<
             )));
         }
     }
-    let cyl_keepouts = s2
-        .fixtures
-        .iter()
-        .filter(|f| matches!(f.kind, FixtureKind::CylinderKeepOut { .. }))
-        .count();
-    if cyl_keepouts != config.pin_count.count() {
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 1))?
+        .map_err(|e| StepError::Assertion(format!("flip-jig Setup 2 clearances failed: {e}")))?;
+    let fj_ro = clr.flip_jig_dowel_readouts.first().ok_or_else(|| {
+        StepError::Assertion("Setup 2 clearance report missing flip_jig_dowel_readouts".into())
+    })?;
+    if fj_ro.pin_count != expected_pin_count {
         return Err(StepError::Assertion(format!(
-            "Setup 2 expected {} CylinderKeepOut dowel bodies, got {cyl_keepouts}",
-            config.pin_count.count()
+            "Setup 2 expected {expected_pin_count} dowel keep-out bodies, got {}",
+            fj_ro.pin_count
         )));
     }
     Ok(())

@@ -28,6 +28,7 @@ pub mod p52_mesh_features;
 pub mod p52_vcarve_arcs;
 pub mod p52_vertical_pocket;
 pub mod p53_lifecycle_parity;
+pub mod p54_layout_clearances;
 pub mod p54_quant_stats;
 pub mod p54_stock_caliper;
 pub mod p54_toolpath_inspector;
@@ -93,5 +94,6 @@ pub fn build_default_registry() -> StepRegistry {
     p54_quant_stats::register(&mut reg);
     p54_stock_caliper::register(&mut reg);
     p54_toolpath_inspector::register(&mut reg);
+    p54_layout_clearances::register(&mut reg);
     reg
 }

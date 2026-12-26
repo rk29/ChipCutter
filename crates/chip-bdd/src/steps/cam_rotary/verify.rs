@@ -1,7 +1,9 @@
 //! Public assertion verification helpers and negative self-tests for 4th-axis rotary
 //! toolpaths and surface-accuracy behavioral checks.
 
-use chip_cam::{ClEvent, GeneratedToolpath, RotaryAxisKind};
+#[cfg(test)]
+use chip_cam::{ClEvent, GeneratedToolpath};
+use chip_cam::{RotaryAxisKind, ToolpathInspectionReport};
 use chip_math::DVec3;
 use chip_stock::StockErrorReport;
 
@@ -9,7 +11,93 @@ use crate::registry::StepError;
 
 use super::state::RotaryZoneQualityMetrics;
 
+/// Verifies every segment in `rep` stays strictly locked on the cross-axis centerline using
+/// canonical [`ToolpathInspectionReport`] bounds.
+pub fn verify_rotary_centerline_lock_report(
+    rep: &ToolpathInspectionReport,
+    axis: RotaryAxisKind,
+    center_wcs: DVec3,
+    tol_mm: f64,
+) -> Result<(), StepError> {
+    if rep.summary.segment_count == 0 {
+        return Err(StepError::Assertion(
+            "rotary toolpath contains zero segments".to_string(),
+        ));
+    }
+    let bmin = rep.summary.bounds_min_wcs;
+    let bmax = rep.summary.bounds_max_wcs;
+    let (d0, d1) = match axis {
+        RotaryAxisKind::XAxis => (
+            (bmin[1] - center_wcs.y).abs(),
+            (bmax[1] - center_wcs.y).abs(),
+        ),
+        RotaryAxisKind::YAxis => (
+            (bmin[0] - center_wcs.x).abs(),
+            (bmax[0] - center_wcs.x).abs(),
+        ),
+        RotaryAxisKind::ZAxis => {
+            let mut max_r = 0.0_f64;
+            for x in [bmin[0], bmax[0]] {
+                for y in [bmin[1], bmax[1]] {
+                    max_r = max_r.max((x - center_wcs.x).hypot(y - center_wcs.y));
+                }
+            }
+            (max_r, max_r)
+        }
+    };
+    if d0 > tol_mm || d1 > tol_mm {
+        return Err(StepError::Assertion(format!(
+            "toolpath violated {axis:?} centerline lock: offsets ({d0:.6}, {d1:.6}) > {tol_mm}"
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies an indexed 3+1 toolpath report stays at `expected_angle_deg` across all segments and
+/// retracts/rapids to at least `safe_z_wcs`.
+pub fn verify_indexed_rotary_retract_and_angle_report(
+    rep: &ToolpathInspectionReport,
+    expected_angle_deg: f64,
+    safe_z_wcs: f64,
+) -> Result<(), StepError> {
+    if rep.summary.segment_count == 0 {
+        return Err(StepError::Assertion(
+            "indexed toolpath has zero segments".to_string(),
+        ));
+    }
+    let a_min = rep.rotary_angle_min_deg.ok_or_else(|| {
+        StepError::Assertion(format!(
+            "indexed toolpath missing rotary angle min for {expected_angle_deg:.2}°"
+        ))
+    })?;
+    let a_max = rep.rotary_angle_max_deg.ok_or_else(|| {
+        StepError::Assertion(format!(
+            "indexed toolpath missing rotary angle max for {expected_angle_deg:.2}°"
+        ))
+    })?;
+    if (a_min - expected_angle_deg).abs() > 1e-6 || (a_max - expected_angle_deg).abs() > 1e-6 {
+        return Err(StepError::Assertion(format!(
+            "indexed rotary angle span [{a_min:.3}°, {a_max:.3}°] diverged from {expected_angle_deg:.3}°"
+        )));
+    }
+    let rapid_max_z = rep.rapid_bounds_max_wcs[2];
+    if rapid_max_z < safe_z_wcs - 1e-3 {
+        return Err(StepError::Assertion(format!(
+            "indexed toolpath rapid/retract max Z ({rapid_max_z:.3}) fell below rotary clearance Z {safe_z_wcs:.3}"
+        )));
+    }
+    if let Some(retract_z) = rep.min_retract_z_wcs
+        && retract_z < safe_z_wcs - 1e-3
+    {
+        return Err(StepError::Assertion(format!(
+            "indexed toolpath min retract Z ({retract_z:.3}) fell below rotary clearance Z {safe_z_wcs:.3}"
+        )));
+    }
+    Ok(())
+}
+
 /// Verifies every segment in `tp` stays strictly locked on the cross-axis centerline.
+#[cfg(test)]
 pub fn verify_rotary_centerline_lock(
     tp: &GeneratedToolpath,
     axis: RotaryAxisKind,
@@ -47,6 +135,7 @@ pub fn verify_rotary_centerline_lock(
 
 /// Verifies an indexed 3+1 toolpath emits its index event, enters/exits at clearance Z,
 /// and maintains a constant rotary angle on all segments.
+#[cfg(test)]
 pub fn verify_indexed_rotary_retract_and_angle(
     tp: &GeneratedToolpath,
     expected_angle_deg: f64,
@@ -256,5 +345,37 @@ mod tests {
             verify_monotonic_tolerance_coverage(&tight, &loose),
             Err(StepError::Assertion(_))
         ));
+    }
+
+    #[test]
+    fn negative_report_centerline_and_indexed_verifiers_reject_defects() {
+        let mut b = ToolpathBuilder::new("op_bad_rot_rep");
+        b.rotary_rapid_to(DVec3::new(0.0, 0.0, 25.0), 0.0);
+        b.rotary_linear_to(
+            DVec3::new(10.0, 1.25, 18.0),
+            90.0,
+            600.0,
+            18.0,
+            MotionRole::Cut,
+        );
+        let tp = b.finish();
+        let op = chip_cam::Operation::new("op_bad", "Bad", chip_cam::OperationKind::Rotary2Linear);
+        let rep = chip_cam::inspect_toolpath(&chip_cam::ToolpathInspectContext {
+            op: &op,
+            toolpath: &tp,
+            resolved_setup: None,
+            tool: None,
+            doc: None,
+            sketches: &[],
+            shared_avoid_regions: &[],
+            fixtures: &[],
+            display_unit: chip_math::DisplayUnit::Millimeter,
+            include_clearances: false,
+        });
+        assert!(
+            verify_rotary_centerline_lock_report(&rep, RotaryAxisKind::XAxis, DVec3::ZERO, 1e-6)
+                .is_err()
+        );
+        assert!(verify_indexed_rotary_retract_and_angle_report(&rep, 90.0, 30.0).is_err());
     }
 }

@@ -295,6 +295,30 @@ fn then_verify_linear_x_arranged_parts(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let gap_mm = args.var_num("gap")?;
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("linear-x clearances query failed: {e}")))?;
+    let min_gap = clr.min_part_to_part_gap_mm.ok_or_else(|| {
+        StepError::Assertion("linear-x SetupClearanceReport missing min_part_to_part_gap_mm".into())
+    })?;
+    world.record_observation(
+        "p46_linear_x.min_gap_mm",
+        format!(
+            "{min_gap:.3} (expected {gap_mm:.3}, instances={})",
+            clr.placed_instance_count
+        ),
+    );
+    if clr.placed_instance_count < 2 {
+        return Err(StepError::Assertion(format!(
+            "linear-x expected >= 2 placed instances, got {}",
+            clr.placed_instance_count
+        )));
+    }
+    if (min_gap - gap_mm).abs() > TOL_MM {
+        return Err(StepError::Assertion(format!(
+            "linear-x SetupClearanceReport min_part_to_part_gap_mm {min_gap:.3} != expected {gap_mm:.3}"
+        )));
+    }
     let linear = world
         .p46
         .linear_report
@@ -308,6 +332,32 @@ fn then_verify_wrapped_grid_arranged_parts(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let gap_mm = args.var_num("gap")?;
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("wrapped-grid clearances query failed: {e}")))?;
+    let min_gap = clr.min_part_to_part_gap_mm.ok_or_else(|| {
+        StepError::Assertion(
+            "wrapped-grid SetupClearanceReport missing min_part_to_part_gap_mm".into(),
+        )
+    })?;
+    world.record_observation(
+        "p46_grid.min_gap_mm",
+        format!(
+            "{min_gap:.3} (expected >= {gap_mm:.3}, instances={})",
+            clr.placed_instance_count
+        ),
+    );
+    if clr.placed_instance_count < 2 {
+        return Err(StepError::Assertion(format!(
+            "wrapped-grid expected >= 2 placed instances, got {}",
+            clr.placed_instance_count
+        )));
+    }
+    if min_gap + TOL_MM < gap_mm {
+        return Err(StepError::Assertion(format!(
+            "wrapped-grid SetupClearanceReport min_part_to_part_gap_mm {min_gap:.3} < expected {gap_mm:.3}"
+        )));
+    }
     let grid = world
         .p46
         .grid_report
@@ -385,6 +435,30 @@ fn then_verify_linear_y_arranged_parts(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let gap_mm = args.var_num("gap")?;
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("linear-y clearances query failed: {e}")))?;
+    let min_gap = clr.min_part_to_part_gap_mm.ok_or_else(|| {
+        StepError::Assertion("linear-y SetupClearanceReport missing min_part_to_part_gap_mm".into())
+    })?;
+    world.record_observation(
+        "p46_linear_y.min_gap_mm",
+        format!(
+            "{min_gap:.3} (expected {gap_mm:.3}, instances={})",
+            clr.placed_instance_count
+        ),
+    );
+    if clr.placed_instance_count < 2 {
+        return Err(StepError::Assertion(format!(
+            "linear-y expected >= 2 placed instances, got {}",
+            clr.placed_instance_count
+        )));
+    }
+    if (min_gap - gap_mm).abs() > TOL_MM {
+        return Err(StepError::Assertion(format!(
+            "linear-y SetupClearanceReport min_part_to_part_gap_mm {min_gap:.3} != expected {gap_mm:.3}"
+        )));
+    }
     let linear_y = world
         .p46
         .linear_y_report

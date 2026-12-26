@@ -5,14 +5,14 @@
 //! Routes 100% through `world.driver` (`p47_execute`, `generate_project`, `simulate_setup`) for
 //! honest 4-driver parity across `InProcess`, `CLI`, `GUI`, and `MCP`.
 
-use std::sync::Arc;
-
 use chip_cam::{
     GeometrySelectionItem, GrainDirectionRule, HoldingTabsConfig, MirrorPlane, OperationKind,
-    PartPatternSpec, PartSelector, SegmentMotion3D, Setup, SetupModelTransform, SetupPartPlacement,
+    PartPatternSpec, PartSelector, Setup, SetupModelTransform, SetupPartPlacement,
     SheetNestQuantity, SheetNestSpec, StrategyParams, TabPlacementMode, TabProfileKind,
-    ToolpathSegment3D, WorkOffsetSlot,
+    ToolpathInspectionReport, WorkOffsetSlot,
 };
+#[cfg(test)]
+use chip_cam::{SegmentMotion3D, ToolpathSegment3D};
 use chip_math::{Aabb3, DVec3, ParamLength};
 use chip_project::{ModelEntry, ProjectDocument, compose_setup_cad_document, compute_sha256_hex};
 
@@ -25,6 +25,7 @@ use crate::{
             P47ClearPatternOutcome, P47CoreOutcome, P47CoreRequest, P47PatternOutcome,
             P47RejectedRequestOutcome, P47SheetNestOutcome,
         },
+        p54_types::SetupClearanceReport,
     },
     registry::{StepError, StepRegistry},
     steps::params::{GrainRotationMode, PartPatternFault, SheetNestFault},
@@ -350,6 +351,39 @@ fn then_verify_rectangular_array_instances(
 ) -> Result<(), StepError> {
     let gap_x_mm = args.var_num("gap_x")?;
     let gap_y_mm = args.var_num("gap_y")?;
+    let setup_idx = world.active_setup_idx;
+    let count_x = world.p47.rect_count_x;
+    let count_y = world.p47.rect_count_y;
+    let expected_total = (count_x * count_y) as usize;
+
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
+        .map_err(|e| StepError::Assertion(format!("rect array clearances query failed: {e}")))?;
+    world.record_observation(
+        "p47_rect_array.instances_and_gap",
+        format!(
+            "count={} (expected {expected_total}), min_gap={:?}",
+            clr.placed_instance_count, clr.min_part_to_part_gap_mm
+        ),
+    );
+    if clr.placed_instance_count != expected_total {
+        return Err(StepError::Assertion(format!(
+            "rectangular array SetupClearanceReport expected {expected_total} instances, got {}",
+            clr.placed_instance_count
+        )));
+    }
+    let min_gap = clr.min_part_to_part_gap_mm.ok_or_else(|| {
+        StepError::Assertion(
+            "rectangular array SetupClearanceReport missing min_part_to_part_gap_mm".into(),
+        )
+    })?;
+    let expected_min_gap = gap_x_mm.min(gap_y_mm);
+    if (min_gap - expected_min_gap).abs() > POS_TOL_MM {
+        return Err(StepError::Assertion(format!(
+            "rectangular array min_part_to_part_gap_mm {min_gap:.3} != expected min({gap_x_mm:.2}, {gap_y_mm:.2}) = {expected_min_gap:.3}"
+        )));
+    }
+
     let out = world
         .p47
         .rect_outcome
@@ -363,18 +397,71 @@ fn then_verify_rectangular_array_instances(
     let part_sy = first_part.max_mm[1] - first_part.min_mm[1];
     verify_rectangular_array_instances(
         out,
-        world.p47.rect_count_x,
-        world.p47.rect_count_y,
+        count_x,
+        count_y,
         part_sx + gap_x_mm,
         part_sy + gap_y_mm,
     )
 }
 
+#[cfg(test)]
 fn segment_is_cutting(seg: &ToolpathSegment3D) -> bool {
     !matches!(seg.motion, SegmentMotion3D::Rapid)
 }
 
+/// Pure read-only verifier ensuring every cutting operation's [`ToolpathInspectionReport`] spans
+/// the full XY footprint of all placed instances reported by [`SetupClearanceReport`].
+pub fn verify_toolpath_reports_cover_instances(
+    reports: &[ToolpathInspectionReport],
+    clr: &SetupClearanceReport,
+    label: &str,
+) -> Result<(), StepError> {
+    if reports.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "{label}: expected >= 1 generated toolpath, got 0"
+        )));
+    }
+    if clr.instances.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "{label}: expected >= 1 placed instance in SetupClearanceReport, got 0"
+        )));
+    }
+    let mut inst_min_x = f64::INFINITY;
+    let mut inst_max_x = f64::NEG_INFINITY;
+    let mut inst_min_y = f64::INFINITY;
+    let mut inst_max_y = f64::NEG_INFINITY;
+    for inst in &clr.instances {
+        inst_min_x = inst_min_x.min(inst.aabb_min_wcs[0]);
+        inst_max_x = inst_max_x.max(inst.aabb_max_wcs[0]);
+        inst_min_y = inst_min_y.min(inst.aabb_min_wcs[1]);
+        inst_max_y = inst_max_y.max(inst.aabb_max_wcs[1]);
+    }
+    let inst_span_x = inst_max_x - inst_min_x;
+    let inst_span_y = inst_max_y - inst_min_y;
+    for (op_i, rep) in reports.iter().enumerate() {
+        if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
+            return Err(StepError::Assertion(format!(
+                "{label}: operation {op_i} has zero cutting segments"
+            )));
+        }
+        let cut_min_x = rep.cutting_bounds_min_wcs[0];
+        let cut_max_x = rep.cutting_bounds_max_wcs[0];
+        let cut_min_y = rep.cutting_bounds_min_wcs[1];
+        let cut_max_y = rep.cutting_bounds_max_wcs[1];
+        let cut_span_x = cut_max_x - cut_min_x;
+        let cut_span_y = cut_max_y - cut_min_y;
+        // Cutting envelope must span across all placed instances (within tool-radius margin).
+        if cut_span_x + 12.0 < inst_span_x || cut_span_y + 12.0 < inst_span_y {
+            return Err(StepError::Assertion(format!(
+                "{label}: operation {op_i} cutting XY span ({cut_span_x:.1} x {cut_span_y:.1} mm) failed to cover placed instance span ({inst_span_x:.1} x {inst_span_y:.1} mm)"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Pure read-only verifier ensuring every cutting operation covers every placed instance footprint.
+#[cfg(test)]
 pub fn verify_toolpaths_cover_instance_bounds(
     toolpaths: &[&chip_cam::GeneratedToolpath],
     instance_bounds_xy: &[([f64; 2], [f64; 2])],
@@ -454,47 +541,49 @@ pub fn verify_toolpaths_cover_instance_bounds(
     Ok(())
 }
 
-fn collect_setup_toolpaths(
-    world: &BddWorld,
+fn inspect_setup_toolpaths(
+    world: &mut BddWorld,
     setup_idx: usize,
-) -> Result<Vec<Arc<chip_cam::GeneratedToolpath>>, StepError> {
-    let project = world
+) -> Result<Vec<ToolpathInspectionReport>, StepError> {
+    let op_count = world
         .project
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let setup = project
-        .setups
-        .get(setup_idx)
+        .and_then(|p| p.setups.get(setup_idx))
+        .map(|s| s.operations.len())
         .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
-    let mut tps = Vec::new();
-    for op_idx in 0..setup.operations.len() {
-        if let Some((_, tp)) =
-            world
-                .toolpath_cache
-                .get_for_operation(project, setup_idx, op_idx, world.cad_revision)
-        {
-            tps.push(tp);
-        }
+    let mut reps = Vec::with_capacity(op_count);
+    for op_idx in 0..op_count {
+        let rep = world
+            .query_with_driver(|drv, env| {
+                drv.query_toolpath_inspection(env, setup_idx, op_idx, false)
+            })?
+            .map_err(|e| {
+                StepError::Assertion(format!(
+                    "setup {setup_idx} op {op_idx} toolpath inspect failed: {e}"
+                ))
+            })?;
+        reps.push(rep);
     }
-    Ok(tps)
+    Ok(reps)
 }
 
 fn then_verify_toolpaths_cover_all_patterned_instances(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let out = world
-        .p47
-        .rect_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.rect_outcome".into()))?;
-    let bounds: Vec<([f64; 2], [f64; 2])> = out
-        .composed_parts
-        .iter()
-        .map(|p| ([p.min_mm[0], p.min_mm[1]], [p.max_mm[0], p.max_mm[1]]))
-        .collect();
-    let tps = collect_setup_toolpaths(world, world.active_setup_idx)?;
-    let refs: Vec<&chip_cam::GeneratedToolpath> = tps.iter().map(Arc::as_ref).collect();
-    verify_toolpaths_cover_instance_bounds(&refs, &bounds, "rectangular-array toolpath")
+    let setup_idx = world.active_setup_idx;
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
+        .map_err(|e| StepError::Assertion(format!("patterned setup clearances failed: {e}")))?;
+    let reps = inspect_setup_toolpaths(world, setup_idx)?;
+    world.record_observation(
+        "p47_rect_toolpaths.ops_and_instances",
+        format!(
+            "ops={}, instances={}",
+            reps.len(),
+            clr.placed_instance_count
+        ),
+    );
+    verify_toolpath_reports_cover_instances(&reps, &clr, "rectangular-array toolpath")
 }
 
 fn when_create_polar_array(world: &mut BddWorld) -> Result<(), StepError> {
@@ -652,31 +741,59 @@ pub fn verify_polar_array_outcome(
 }
 
 fn then_verify_initial_polar_array(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
+    let expected_count = world.p47.polar_initial_count;
+    let expected_sweep = world.p47.polar_initial_sweep_deg;
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
+        .map_err(|e| StepError::Assertion(format!("initial polar clearances failed: {e}")))?;
+    world.record_observation(
+        "p47_polar_initial.count_and_spacing",
+        format!(
+            "count={}, spacing_deg={:?}",
+            clr.placed_instance_count, clr.polar_angular_spacing_deg
+        ),
+    );
+    if clr.placed_instance_count != expected_count as usize {
+        return Err(StepError::Assertion(format!(
+            "initial polar SetupClearanceReport expected {expected_count} instances, got {}",
+            clr.placed_instance_count
+        )));
+    }
     let out = world
         .p47
         .polar_initial_outcome
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p47.polar_initial_outcome".into()))?;
-    verify_polar_array_outcome(
-        out,
-        world.p47.polar_initial_count,
-        world.p47.polar_initial_sweep_deg,
-        "initial polar array",
-    )
+    verify_polar_array_outcome(out, expected_count, expected_sweep, "initial polar array")
 }
 
 fn then_verify_updated_polar_array(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
+    let expected_count = world.p47.polar_updated_count;
+    let expected_sweep = world.p47.polar_updated_sweep_deg;
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
+        .map_err(|e| StepError::Assertion(format!("updated polar clearances failed: {e}")))?;
+    world.record_observation(
+        "p47_polar_updated.count_and_spacing",
+        format!(
+            "count={}, spacing_deg={:?}",
+            clr.placed_instance_count, clr.polar_angular_spacing_deg
+        ),
+    );
+    if clr.placed_instance_count != expected_count as usize {
+        return Err(StepError::Assertion(format!(
+            "updated polar SetupClearanceReport expected {expected_count} instances, got {}",
+            clr.placed_instance_count
+        )));
+    }
     let out = world
         .p47
         .polar_updated_outcome
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p47.polar_updated_outcome".into()))?;
-    verify_polar_array_outcome(
-        out,
-        world.p47.polar_updated_count,
-        world.p47.polar_updated_sweep_deg,
-        "updated polar array",
-    )
+    verify_polar_array_outcome(out, expected_count, expected_sweep, "updated polar array")
 }
 
 /// Pure read-only verifier that no derived pattern instances remain in the setup.
@@ -745,7 +862,23 @@ pub fn verify_cleared_part_pattern(
 }
 
 fn then_verify_no_derived_pattern_instances(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
     let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
+        .map_err(|e| {
+            StepError::Assertion(format!("cleared pattern clearances query failed: {e}"))
+        })?;
+    world.record_observation(
+        "p47_clear_pattern.remaining_instances",
+        format!("{}", clr.placed_instance_count),
+    );
+    if clr.instances.iter().any(|i| i.pattern_id.is_some()) {
+        return Err(StepError::Assertion(
+            "SetupClearanceReport still contains a derived pattern_id after clearing pattern"
+                .into(),
+        ));
+    }
+    let clr_out = world
         .p47
         .clear_outcome
         .as_ref()
@@ -756,11 +889,23 @@ fn then_verify_no_derived_pattern_instances(world: &mut BddWorld) -> Result<(), 
         world.p47.polar_initial_count
     };
     let expected_removed = active_count.saturating_sub(1) as usize;
-    verify_no_derived_pattern_instances(clr, expected_removed.max(1))
+    verify_no_derived_pattern_instances(clr_out, expected_removed.max(1))
 }
 
 fn then_verify_source_part_placement_preserved(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
     let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
+        .map_err(|e| {
+            StepError::Assertion(format!("source placement clearances query failed: {e}"))
+        })?;
+    if clr.placed_instance_count != 1 {
+        return Err(StepError::Assertion(format!(
+            "SetupClearanceReport expected 1 preserved source placement, got {}",
+            clr.placed_instance_count
+        )));
+    }
+    let clr_out = world
         .p47
         .clear_outcome
         .as_ref()
@@ -773,7 +918,7 @@ fn then_verify_source_part_placement_preserved(world: &mut BddWorld) -> Result<(
         .and_then(|o| o.placements.iter().find(|p| p.pattern_id.is_none()))
         .map(|p| p.transform)
         .unwrap_or_default();
-    verify_preserved_source_part_placement(clr, &expected_transform)
+    verify_preserved_source_part_placement(clr_out, &expected_transform)
 }
 
 fn given_asymmetric_part_in_3axis_setup(world: &mut BddWorld) -> Result<(), StepError> {
@@ -913,6 +1058,26 @@ pub fn verify_mirrored_instance_geometry(
 }
 
 fn then_verify_mirrored_instance_geometry(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
+        .map_err(|e| {
+            StepError::Assertion(format!("mirror geometry clearances query failed: {e}"))
+        })?;
+    world.record_observation(
+        "p47_mirror.instances",
+        format!(
+            "count={}, has_mirror_x={}",
+            clr.placed_instance_count,
+            clr.instances.iter().any(|i| i.mirror_x)
+        ),
+    );
+    if clr.placed_instance_count != 2 || !clr.instances.iter().any(|i| i.mirror_x) {
+        return Err(StepError::Assertion(format!(
+            "SetupClearanceReport expected 2 placements including mirror_x=true, got count={}",
+            clr.placed_instance_count
+        )));
+    }
     let out = world
         .p47
         .mirror_outcome
@@ -926,19 +1091,26 @@ fn then_verify_mirrored_instance_geometry(world: &mut BddWorld) -> Result<(), St
 }
 
 fn then_verify_toolpaths_cover_source_and_mirror(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = world
-        .p47
-        .mirror_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.mirror_outcome".into()))?;
-    let bounds: Vec<([f64; 2], [f64; 2])> = out
-        .composed_parts
-        .iter()
-        .map(|p| ([p.min_mm[0], p.min_mm[1]], [p.max_mm[0], p.max_mm[1]]))
-        .collect();
-    let tps = collect_setup_toolpaths(world, world.active_setup_idx)?;
-    let refs: Vec<&chip_cam::GeneratedToolpath> = tps.iter().map(Arc::as_ref).collect();
-    verify_toolpaths_cover_instance_bounds(&refs, &bounds, "source+mirrored toolpath")
+    let setup_idx = world.active_setup_idx;
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
+        .map_err(|e| StepError::Assertion(format!("mirror setup clearances failed: {e}")))?;
+    if clr.placed_instance_count != 2 || !clr.instances.iter().any(|i| i.mirror_x) {
+        return Err(StepError::Assertion(format!(
+            "mirror setup expected 2 instances with mirror_x=true, got count={}",
+            clr.placed_instance_count
+        )));
+    }
+    let reps = inspect_setup_toolpaths(world, setup_idx)?;
+    world.record_observation(
+        "p47_mirror_toolpaths.ops_and_instances",
+        format!(
+            "ops={}, instances={}",
+            reps.len(),
+            clr.placed_instance_count
+        ),
+    );
+    verify_toolpath_reports_cover_instances(&reps, &clr, "source+mirrored toolpath")
 }
 
 fn when_attempt_single_part_pattern_fault(
@@ -1200,6 +1372,42 @@ fn then_verify_nested_parts_margin_and_clearance(
 ) -> Result<(), StepError> {
     let margin_mm = args.var_num("margin")?;
     let clearance_mm = args.var_num("clearance")?;
+    let setup_idx = world.active_setup_idx;
+    let expected_placed = world.p47.nest_requested_total;
+
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
+        .map_err(|e| StepError::Assertion(format!("nested sheet clearances query failed: {e}")))?;
+    world.record_observation(
+        "p47_nest.gap_and_margin_mm",
+        format!(
+            "placed={}, min_gap={:?}, min_xy_margin={:.3}",
+            clr.placed_instance_count,
+            clr.min_part_to_part_gap_mm,
+            clr.stock_border_margins.min_xy_margin_mm
+        ),
+    );
+    if clr.placed_instance_count != expected_placed {
+        return Err(StepError::Assertion(format!(
+            "nested SetupClearanceReport expected {expected_placed} placed parts, got {}",
+            clr.placed_instance_count
+        )));
+    }
+    if clr.stock_border_margins.min_xy_margin_mm + POS_TOL_MM < margin_mm {
+        return Err(StepError::Assertion(format!(
+            "nested stock border margin {:.3} mm < expected {margin_mm:.3} mm",
+            clr.stock_border_margins.min_xy_margin_mm
+        )));
+    }
+    let min_gap = clr.min_part_to_part_gap_mm.ok_or_else(|| {
+        StepError::Assertion("nested SetupClearanceReport missing min_part_to_part_gap_mm".into())
+    })?;
+    if min_gap + 0.08 < clearance_mm {
+        return Err(StepError::Assertion(format!(
+            "nested min_part_to_part_gap_mm {min_gap:.3} mm < required clearance {clearance_mm:.3} mm"
+        )));
+    }
+
     let out = world
         .p47
         .nest_outcome
@@ -1211,7 +1419,7 @@ fn then_verify_nested_parts_margin_and_clearance(
             out.report.border_margin_mm
         )));
     }
-    verify_nested_margin_and_clearance(out, world.p47.nest_requested_total, clearance_mm)
+    verify_nested_margin_and_clearance(out, expected_placed, clearance_mm)
 }
 
 /// Pure read-only verifier ensuring setup stock dimensions match the configured nesting sheet.
@@ -1238,12 +1446,33 @@ pub fn verify_stock_matches_sheet(
 }
 
 fn then_verify_stock_matches_nesting_sheet(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
+    let sheet_w = world.p47.nest_sheet_w_mm;
+    let sheet_h = world.p47.nest_sheet_h_mm;
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, setup_idx))?
+        .map_err(|e| StepError::Assertion(format!("nested sheet setup inspect failed: {e}")))?;
+    world.record_observation(
+        "p47_nest.stock_size_xy_mm",
+        format!(
+            "{:.2} x {:.2} (expected {sheet_w:.2} x {sheet_h:.2})",
+            insp.stock_size_mm[0], insp.stock_size_mm[1]
+        ),
+    );
+    if (insp.stock_size_mm[0] - sheet_w).abs() > POS_TOL_MM
+        || (insp.stock_size_mm[1] - sheet_h).abs() > POS_TOL_MM
+    {
+        return Err(StepError::Assertion(format!(
+            "resolved stock XY ({:.2}x{:.2} mm) != nesting sheet ({sheet_w:.2}x{sheet_h:.2} mm)",
+            insp.stock_size_mm[0], insp.stock_size_mm[1]
+        )));
+    }
     let out = world
         .p47
         .nest_outcome
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p47.nest_outcome".into()))?;
-    verify_stock_matches_sheet(out, world.p47.nest_sheet_w_mm, world.p47.nest_sheet_h_mm)
+    verify_stock_matches_sheet(out, sheet_w, sheet_h)
 }
 
 fn given_elongated_parts_for_grain_nesting(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1455,6 +1684,31 @@ pub fn verify_overflow_placed_subset(out: &P47SheetNestOutcome) -> Result<(), St
 }
 
 fn then_verify_overflow_placed_subset(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
+        .map_err(|e| StepError::Assertion(format!("overflow clearances query failed: {e}")))?;
+    world.record_observation(
+        "p47_overflow.placed_and_min_gap",
+        format!(
+            "placed={}, min_gap={:?}, min_margin={:.3}",
+            clr.placed_instance_count,
+            clr.min_part_to_part_gap_mm,
+            clr.stock_border_margins.min_xy_margin_mm
+        ),
+    );
+    if clr.placed_instance_count == 0 {
+        return Err(StepError::Assertion(
+            "overflow SetupClearanceReport reported 0 placed parts".into(),
+        ));
+    }
+    if let Some(gap) = clr.min_part_to_part_gap_mm
+        && gap <= 0.1
+    {
+        return Err(StepError::Assertion(format!(
+            "overflow SetupClearanceReport reported overlapping parts (min_gap={gap:.3} mm)"
+        )));
+    }
     let out = world
         .p47
         .nest_outcome
@@ -1563,7 +1817,46 @@ fn given_shared_holding_tabs_enabled(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 /// Pure read-only verifier ensuring Contour2D generated shared holding-tab bridge markers and lifts
+/// over every shared bridge via [`ToolpathInspectionReport`].
+pub fn verify_contour_lifts_over_shared_bridges_report(
+    rep: &ToolpathInspectionReport,
+) -> Result<(), StepError> {
+    let shared_markers: Vec<_> = rep
+        .summary
+        .tab_markers_wcs
+        .iter()
+        .filter(|m| m.is_shared_bridge)
+        .collect();
+    if shared_markers.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "expected >= 1 shared holding-tab bridge marker in Contour2D toolpath (total tab markers: {})",
+            rep.summary.tab_marker_count
+        )));
+    }
+    if rep.summary.tab_ramp_move_count == 0 {
+        return Err(StepError::Assertion(
+            "expected >= 1 tab-ramp lift move over shared holding-tab bridges, got 0".into(),
+        ));
+    }
+    let min_expected_h = shared_markers
+        .iter()
+        .map(|m| m.height_mm)
+        .fold(f64::INFINITY, f64::min);
+    let observed_h = rep.min_tab_bridge_height_mm.ok_or_else(|| {
+        StepError::Assertion("Contour2D report missing min_tab_bridge_height_mm".into())
+    })?;
+    if observed_h < min_expected_h * 0.5 {
+        return Err(StepError::Assertion(format!(
+            "shared holding-tab bridge lift height {observed_h:.3} mm fell below half target height {:.3} mm",
+            min_expected_h * 0.5
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier ensuring Contour2D generated shared holding-tab bridge markers and lifts
 /// over every shared bridge.
+#[cfg(test)]
 pub fn verify_contour_lifts_over_shared_bridges(
     tp: &chip_cam::GeneratedToolpath,
 ) -> Result<(), StepError> {
@@ -1609,11 +1902,26 @@ pub fn verify_contour_lifts_over_shared_bridges(
 }
 
 fn then_verify_contour_lifts_over_shared_bridges(world: &mut BddWorld) -> Result<(), StepError> {
-    let tps = collect_setup_toolpaths(world, world.active_setup_idx)?;
-    let tp = tps.first().ok_or_else(|| {
-        StepError::MissingState("generated contour toolpath for shared tabs".into())
-    })?;
-    verify_contour_lifts_over_shared_bridges(tp)
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!("shared-tab contour toolpath inspect failed: {e}"))
+        })?;
+    let shared_count = rep
+        .summary
+        .tab_markers_wcs
+        .iter()
+        .filter(|m| m.is_shared_bridge)
+        .count();
+    world.record_observation(
+        "p47_shared_tabs.bridges_and_lift_mm",
+        format!(
+            "shared_bridges={shared_count}, tab_ramps={}, min_bridge_h={:?}",
+            rep.summary.tab_ramp_move_count, rep.min_tab_bridge_height_mm
+        ),
+    );
+    verify_contour_lifts_over_shared_bridges_report(&rep)
 }
 
 /// Pure read-only verifier ensuring stock simulation confirms every shared holding-tab bridge intact

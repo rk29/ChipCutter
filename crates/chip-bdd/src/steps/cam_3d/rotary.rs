@@ -1,17 +1,20 @@
 //! BDD assertions for 4th-axis rotary surfacing bounds & chuck keep-out, indexed multi-angle
 //! stock carryover, and rotary validation (`rotary_4axis_machining.feature`).
 
-use std::sync::atomic::AtomicBool;
-
+#[cfg(test)]
 use chip_cam::{
-    ClEvent, GeneratedToolpath, MotionRole, RestMachiningMode, SegmentMotion3D,
-    generate_operation_toolpath_with_rest, validate_toolpath_rotary_chuck_clearance,
+    ClEvent, GeneratedToolpath, MotionRole, SegmentMotion3D,
+    validate_toolpath_rotary_chuck_clearance,
 };
-use chip_project::{DiagnosticSeverity, ProjectValidationReport};
+use chip_cam::{RestMachiningMode, ToolpathInspectionReport};
+use chip_project::{DiagnosticSeverity, ProjectValidationReport, ToolpathCache};
 
+#[cfg(test)]
+use crate::steps::common::cutting_path_length_mm;
 use crate::{
+    driver::p54_types::P54QueryEnv,
     registry::{StepError, StepRegistry},
-    steps::common::{cached_toolpath, cutting_path_length_mm},
+    steps::common::generate_for_project,
     world::BddWorld,
 };
 
@@ -38,6 +41,62 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 // ── 4th-Axis Rotary Bounds & Chuck Keep-Out ──────────────────────────────────────────────────────
 
+/// Verifies rotary axial cutting bounds and angular span via [`ToolpathInspectionReport`].
+pub fn verify_rotary_axial_and_angular_bounds_report(
+    rep: &ToolpathInspectionReport,
+    st: &RotaryBoundsState,
+) -> Result<(), StepError> {
+    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
+        return Err(StepError::Assertion(
+            "4th-axis rotary operation emitted zero rotary cutting moves".to_string(),
+        ));
+    }
+    let effective_u_min = st.explicit_u_start_mm.max(st.chuck_guard_u_mm);
+    let effective_u_max = st.explicit_u_end_mm;
+    let u_tol = 0.25;
+    let ang_tol = 0.5;
+    let cut_u_min = rep.cutting_bounds_min_wcs[0];
+    let cut_u_max = rep.cutting_bounds_max_wcs[0];
+    if cut_u_min < effective_u_min - u_tol || cut_u_max > effective_u_max + u_tol {
+        return Err(StepError::Assertion(format!(
+            "rotary cutting axial U [{cut_u_min:.3}, {cut_u_max:.3}] mm violates clamped axial bounds [{effective_u_min:.3}, {effective_u_max:.3}] mm (chuck guard={:.3} mm)",
+            st.chuck_guard_u_mm
+        )));
+    }
+    let a_min = rep.rotary_angle_min_deg.ok_or_else(|| {
+        StepError::Assertion("rotary surfacing report missing rotary_angle_min_deg".to_string())
+    })?;
+    let a_max = rep.rotary_angle_max_deg.ok_or_else(|| {
+        StepError::Assertion("rotary surfacing report missing rotary_angle_max_deg".to_string())
+    })?;
+    if a_min < st.start_angle_deg - ang_tol || a_max > st.end_angle_deg + ang_tol {
+        return Err(StepError::Assertion(format!(
+            "rotary angle span [{a_min:.2}°, {a_max:.2}°] violates configured angular span [{:.2}°, {:.2}°]",
+            st.start_angle_deg, st.end_angle_deg
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies every rotary cutting move stays clear of the chuck keep-out zone via
+/// [`ToolpathInspectionReport`].
+pub fn verify_rotary_chuck_clearance_report(
+    rep: &ToolpathInspectionReport,
+    st: &RotaryBoundsState,
+) -> Result<(), StepError> {
+    let min_chuck = rep.min_chuck_clearance_mm.ok_or_else(|| {
+        StepError::Assertion("rotary surfacing report missing min_chuck_clearance_mm".to_string())
+    })?;
+    if min_chuck < -0.05 {
+        return Err(StepError::Assertion(format!(
+            "rotary chuck clearance {min_chuck:.3} mm intruded into chuck keep-out zone (guard={:.3} mm)",
+            st.chuck_guard_u_mm
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 fn verify_rotary_axial_and_angular_bounds(
     tp: &GeneratedToolpath,
     st: &RotaryBoundsState,
@@ -85,6 +144,7 @@ fn verify_rotary_axial_and_angular_bounds(
     Ok(())
 }
 
+#[cfg(test)]
 fn verify_rotary_chuck_clearance(
     tp: &GeneratedToolpath,
     st: &RotaryBoundsState,
@@ -117,27 +177,87 @@ fn then_rotary_cuts_stay_within_axial_and_angular_bounds(
     let st = world
         .cam_3d
         .rotary_bounds
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("rotary_bounds".to_string()))?;
-    let tp = cached_toolpath(world, world.active_setup_idx, 0, "rotary surfacing")?;
-    verify_rotary_axial_and_angular_bounds(&tp, st)
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
+        .map_err(|e| StepError::Assertion(format!("rotary surfacing inspect failed: {e}")))?;
+    world.record_observation(
+        "rotary_surfacing.u_and_angle",
+        format!(
+            "U=[{:.3}, {:.3}] mm, A=[{:?}, {:?}] deg",
+            rep.cutting_bounds_min_wcs[0],
+            rep.cutting_bounds_max_wcs[0],
+            rep.rotary_angle_min_deg,
+            rep.rotary_angle_max_deg
+        ),
+    );
+    verify_rotary_axial_and_angular_bounds_report(&rep, &st)
 }
 
 fn then_rotary_moves_stay_outside_chuck_clearance(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_3d
         .rotary_bounds
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("rotary_bounds".to_string()))?;
-    let tp = cached_toolpath(world, world.active_setup_idx, 0, "rotary surfacing")?;
-    verify_rotary_chuck_clearance(&tp, st)
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, true))?
+        .map_err(|e| StepError::Assertion(format!("rotary chuck clearance inspect failed: {e}")))?;
+    world.record_observation(
+        "rotary_surfacing.min_chuck_clearance_mm",
+        format!("{:?}", rep.min_chuck_clearance_mm),
+    );
+    verify_rotary_chuck_clearance_report(&rep, &st)
 }
 
 // ── Indexed Multi-Angle Rotary Stock Carryover ───────────────────────────────────────────────────
 
+/// Verifies indexed rotary carryover reduction via canonical toolpath inspection/summary metrics.
+pub fn verify_indexed_rotary_carryover_reduction_metrics(
+    first_len_mm: f64,
+    second_with_carryover_len_mm: f64,
+    second_without_carryover_len_mm: f64,
+    second_rep: &ToolpathInspectionReport,
+    angle_first_deg: f64,
+    angle_second_deg: f64,
+) -> Result<(), StepError> {
+    if first_len_mm <= 1.0 {
+        return Err(StepError::Assertion(format!(
+            "first indexed rotary operation at {angle_first_deg:.1}° emitted negligible cutting length ({first_len_mm:.2} mm)"
+        )));
+    }
+    let a_min = second_rep.rotary_angle_min_deg.ok_or_else(|| {
+        StepError::Assertion("second indexed rotary op missing rotary_angle_min_deg".to_string())
+    })?;
+    let a_max = second_rep.rotary_angle_max_deg.ok_or_else(|| {
+        StepError::Assertion("second indexed rotary op missing rotary_angle_max_deg".to_string())
+    })?;
+    if (a_min - angle_second_deg).abs() >= 0.5 || (a_max - angle_second_deg).abs() >= 0.5 {
+        return Err(StepError::Assertion(format!(
+            "second indexed rotary toolpath angles [{a_min:.1}°, {a_max:.1}°] did not match expected index angle {angle_second_deg:.1}°"
+        )));
+    }
+    if second_without_carryover_len_mm <= 1.0 {
+        return Err(StepError::Assertion(
+            "baseline indexed rotary operation without carryover emitted negligible cutting length"
+                .to_string(),
+        ));
+    }
+    if second_with_carryover_len_mm >= second_without_carryover_len_mm - 1.0 {
+        return Err(StepError::Assertion(format!(
+            "indexed rotary carryover did not reduce cutting path length at {angle_second_deg:.1}°: with carryover={second_with_carryover_len_mm:.2} mm vs without carryover={second_without_carryover_len_mm:.2} mm"
+        )));
+    }
+    Ok(())
+}
+
 /// Verifies that the second indexed rotary roughing pass operates at `angle_second_deg` and cuts
 /// strictly less material (shorter cutting path length) with in-setup rotary carryover than without.
 /// Exposed publicly for negative unit testing.
+#[cfg(test)]
 pub fn verify_indexed_rotary_carryover_reduction(
     tp_first: &GeneratedToolpath,
     tp_second_with_carryover: &GeneratedToolpath,
@@ -185,62 +305,98 @@ pub fn verify_indexed_rotary_carryover_reduction(
 }
 
 fn then_indexed_rotary_carries_stock_and_cuts_less(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .rotary_indexed
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_indexed".to_string()))?;
-    let project = world
+    let (angle_first_deg, angle_second_deg) = {
+        let st = world
+            .cam_3d
+            .rotary_indexed
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("rotary_indexed".to_string()))?;
+        (st.angle_first_deg, st.angle_second_deg)
+    };
+    let setup_idx = world.active_setup_idx;
+
+    // Query full-setup summary so carryover from op 0 -> op 1 is preserved across all 4 drivers.
+    let setup_sum = world
+        .query_with_driver(|drv, env| drv.query_toolpath_summary(env, setup_idx, None))?
+        .map_err(|e| StepError::Assertion(format!("indexed setup summary failed: {e}")))?;
+    if setup_sum.operations.len() < 2 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 2 indexed operations in summary, got {}",
+            setup_sum.operations.len()
+        )));
+    }
+    let first_len_mm = setup_sum.operations[0].cutting_distance_mm;
+    let with_carryover_len_mm = setup_sum.operations[1].cutting_distance_mm;
+
+    let rep1 = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 1, false))?
+        .map_err(|e| StepError::Assertion(format!("indexed op 1 inspect failed: {e}")))?;
+
+    // Generate baseline without carryover through the active BddDriver and inspect it.
+    let mut baseline_proj = world
         .project
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-
-    let tp0 = cached_toolpath(world, world.active_setup_idx, 0, "indexed op 0")?;
-    let tp1_carryover = cached_toolpath(world, world.active_setup_idx, 1, "indexed op 1")?;
-
-    let setup = &project.setups[world.active_setup_idx];
-    let resolved = setup
-        .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve indexed setup for baseline: {e}")))?;
-    let mut op1_no_rest = setup.operations[1].clone();
-    op1_no_rest.passes.rest_machining.mode = RestMachiningMode::Disabled;
-    let tool_id = op1_no_rest
-        .tool_id
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("indexed tool_id".to_string()))?;
-    let tool = project
-        .tool(tool_id)
-        .ok_or_else(|| StepError::MissingState("indexed tool".to_string()))?;
-    let cancel = AtomicBool::new(false);
-    let tp1_baseline = generate_operation_toolpath_with_rest(&chip_cam::OperationGenRequest {
-        doc: cad_doc,
-        sketches: &project.sketches,
-        setup: &resolved,
-        op: &op1_no_rest,
-        tool,
-        clearing_tool: None,
-        display_unit: project.display_units,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &project.avoid_regions,
-        cancel: &cancel,
-    })
-    .map_err(|e| {
-        StepError::Execution(format!("generate indexed baseline without carryover: {e}"))
-    })?;
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let mut op1_no_rest = baseline_proj.setups[setup_idx].operations[1].clone();
+    op1_no_rest.passes.rest_machining.mode = RestMachiningMode::Disabled;
+    baseline_proj.setups[setup_idx].operations = vec![op1_no_rest];
 
-    verify_indexed_rotary_carryover_reduction(
-        &tp0,
-        &tp1_carryover,
-        &tp1_baseline,
-        st.angle_first_deg,
-        st.angle_second_deg,
+    let mut baseline_cache = ToolpathCache::new(8);
+    let gen_out = generate_for_project(
+        world,
+        &mut baseline_proj,
+        &cad_doc,
+        world.cad_revision,
+        &mut baseline_cache,
+        model_ref,
+    )?;
+    if !gen_out.is_ok() {
+        return Err(StepError::Execution(format!(
+            "generate indexed baseline without carryover failed: {:?}",
+            gen_out.errors
+        )));
+    }
+    let empty_files = std::collections::BTreeMap::new();
+    let baseline_env = P54QueryEnv {
+        project: Some(&baseline_proj),
+        cad_doc: Some(&cad_doc),
+        primary_model_bytes: model_ref,
+        model_files: &empty_files,
+        cad_revision: world.cad_revision,
+        toolpath_cache: &baseline_cache,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let baseline_rep = world
+        .driver
+        .query_toolpath_inspection(&baseline_env, setup_idx, 0, false)?
+        .map_err(|e| StepError::Assertion(format!("indexed baseline inspect failed: {e}")))?;
+    world.mark_driver_exercised();
+    let without_carryover_len_mm = baseline_rep.summary.cutting_distance_mm;
+
+    world.record_observation(
+        "indexed_carryover.cut_len_mm",
+        format!(
+            "op0={first_len_mm:.2}, op1_carryover={with_carryover_len_mm:.2}, op1_baseline={without_carryover_len_mm:.2}"
+        ),
+    );
+    verify_indexed_rotary_carryover_reduction_metrics(
+        first_len_mm,
+        with_carryover_len_mm,
+        without_carryover_len_mm,
+        &rep1,
+        angle_first_deg,
+        angle_second_deg,
     )
 }
 
@@ -304,4 +460,43 @@ pub(crate) fn then_validation_warns_wrapped_chuck_intrusion(
         .as_ref()
         .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
     verify_wrapped_chuck_intrusion_warning(report)
+}
+
+#[cfg(test)]
+mod p54_m7_tests {
+    use chip_cam::{
+        Operation, OperationKind, ToolpathBuilder, ToolpathInspectContext, inspect_toolpath,
+    };
+    use chip_math::{DVec3, DisplayUnit};
+
+    use super::*;
+
+    #[test]
+    fn negative_indexed_carryover_report_verifier_rejects_wrong_angle() {
+        let op = Operation::new("op_idx", "Idx", OperationKind::Adaptive3D);
+        let mut b = ToolpathBuilder::new("op_idx");
+        b.rotary_linear_to(
+            DVec3::new(10.0, 0.0, 10.0),
+            45.0,
+            500.0,
+            10.0,
+            MotionRole::Cut,
+        );
+        let rep = inspect_toolpath(&ToolpathInspectContext {
+            op: &op,
+            toolpath: &b.finish(),
+            resolved_setup: None,
+            tool: None,
+            doc: None,
+            sketches: &[],
+            shared_avoid_regions: &[],
+            fixtures: &[],
+            display_unit: DisplayUnit::Millimeter,
+            include_clearances: false,
+        });
+        assert!(
+            verify_indexed_rotary_carryover_reduction_metrics(100.0, 80.0, 120.0, &rep, 0.0, 90.0)
+                .is_err()
+        );
+    }
 }

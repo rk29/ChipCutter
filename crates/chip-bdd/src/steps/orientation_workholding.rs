@@ -11,7 +11,7 @@ use chip_project::{FixturePlateWorkflowConfig, FlipAxis};
 use crate::{
     driver::{DriverFixturePlateRequest, DriverModelPoseSpec},
     registry::{StepError, StepRegistry},
-    steps::{common::cached_toolpath, params::PoseRotationMode},
+    steps::params::PoseRotationMode,
     template::StepArgs,
     workflows::orientation_workholding::{
         OrientedStockRequest, PerSetupModelPoseRequest, RotaryFixtureOutcome, RotaryFixtureRequest,
@@ -564,6 +564,36 @@ fn then_two_clamps_positioned_on_opposing_sides(world: &mut BddWorld) -> Result<
             "2 clamps must oppose each other (inward unit dot < -0.5), got {clamp_inward_dot:.3}"
         )));
     }
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 1))?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "opposing clamps query_setup_clearances failed: {e}"
+            ))
+        })?;
+    world.record_observation(
+        "smw_flip_clamps.count_and_dot",
+        format!(
+            "clamps={}, dot={clamp_inward_dot:.3}, spans={:?}",
+            clr.clamp_readouts.len(),
+            clr.clamp_readouts
+                .iter()
+                .map(|c| c.strap_span_mm)
+                .collect::<Vec<_>>()
+        ),
+    );
+    if clr.clamp_readouts.len() != 2 {
+        return Err(StepError::Assertion(format!(
+            "SetupClearanceReport expected 2 clamp_readouts on Setup 1, got {}",
+            clr.clamp_readouts.len()
+        )));
+    }
+    if clr.clamp_readouts.iter().any(|c| c.strap_span_mm <= 0.0) {
+        return Err(StepError::Assertion(format!(
+            "expected positive clamp strap_span_mm for both clamps, got {:?}",
+            clr.clamp_readouts
+        )));
+    }
     Ok(())
 }
 
@@ -1104,17 +1134,27 @@ fn then_tilted_stock_selects_volumetric_sim(world: &mut BddWorld) -> Result<(), 
 }
 
 fn then_facing_and_roughing_clear_oriented_blank(world: &mut BddWorld) -> Result<(), StepError> {
-    let face_tp = cached_toolpath(world, 0, 0, "oriented facing")?;
-    let rough_tp = cached_toolpath(world, 0, 1, "oriented 3D roughing")?;
-    if face_tp.events.is_empty() || rough_tp.events.is_empty() {
+    let face_rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, false))?
+        .map_err(|e| StepError::Assertion(format!("oriented facing inspect failed: {e}")))?;
+    let rough_rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 1, false))?
+        .map_err(|e| StepError::Assertion(format!("oriented 3D roughing inspect failed: {e}")))?;
+    if face_rep.summary.segment_count == 0 || rough_rep.summary.segment_count == 0 {
         return Err(StepError::Assertion(
             "expected Facing and 3D Adaptive roughing operations to generate cleanly".to_string(),
         ));
     }
     let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("oriented stock sim result".to_string()))?;
+        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
+        .map_err(|e| StepError::Assertion(format!("oriented blank sim metrics failed: {e}")))?;
+    world.record_observation(
+        "oriented_blank.removed_vol_and_crit",
+        format!(
+            "removed={:.2} mm3, crit={}",
+            sim.removed_volume_mm3, sim.critical_error_count
+        ),
+    );
     if sim.removed_volume_mm3 <= 1.0 {
         return Err(StepError::Assertion(format!(
             "expected positive stock removal on oriented blank, got {:.2} mm^3",

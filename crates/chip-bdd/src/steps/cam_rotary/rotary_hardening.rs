@@ -6,12 +6,13 @@
 
 use chip_cad::{MeshImportOptions, encode_binary_stl, load_mesh_cad_document};
 use chip_cam::{
-    AxisAnchor, BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, GeneratedToolpath, HeightReference,
-    HeightSpec, MachinabilitySeverity, MotionRole, Operation, OperationKind, Rotary4AxisPattern,
-    RotaryAxialBoundaryMode, RotaryAxisKind, RotaryDriveMode, RotaryPatternMode, RotaryTiltMode,
-    Setup, StockAxis, StockConfig, StrategyParams, ToolpathBuilder, WcsOriginMode,
-    toolpath::SegmentMotion3D,
+    AxisAnchor, BoxAnchor27, HeightReference, HeightSpec, MachinabilitySeverity, MotionRole,
+    Operation, OperationKind, Rotary4AxisPattern, RotaryAxialBoundaryMode, RotaryAxisKind,
+    RotaryDriveMode, RotaryPatternMode, RotaryTiltMode, Setup, StockAxis, StockConfig,
+    StrategyParams, ToolpathBuilder, ToolpathInspectionReport, WcsOriginMode,
 };
+#[cfg(test)]
+use chip_cam::{GeneratedToolpath, toolpath::SegmentMotion3D};
 use chip_machines::builtin_carvera_air_machine;
 use chip_math::{DVec3, ParamLength};
 use chip_project::{ModelEntry, ToolpathCache, compute_sha256_hex};
@@ -27,10 +28,7 @@ use crate::{
     },
     driver::{DriverRayProbeResult, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
-    steps::{
-        cam_3d::MachinabilityAdvisorState,
-        common::{cached_toolpath, simulate_setup_for_world_with},
-    },
+    steps::{cam_3d::MachinabilityAdvisorState, common::simulate_setup_for_world_with},
     world::BddWorld,
 };
 
@@ -147,6 +145,7 @@ fn configure_box_stub_setup(setup: &mut Setup, y_pad_pos: f64, y_pad_neg: f64, z
 
 // ── Toolpath metric helpers ──────────────────────────────────────────────────────────────────────
 
+#[cfg(test)]
 fn measure_rotary_tp_metrics(tp: &GeneratedToolpath) -> (f64, f64, usize) {
     let mut first_cut_z: Option<f64> = None;
     let mut total_deg = 0.0_f64;
@@ -222,8 +221,8 @@ fn given_box_stock_circumscribed_spiral(world: &mut BddWorld) -> Result<(), Step
             width_x: ParamLength::from_mm(60.0),
             depth_y: ParamLength::from_mm(40.0),
             height_z: ParamLength::from_mm(40.0),
-            xy_align: FixedBoxXyAlign::CenterXy,
-            z_align: FixedBoxZAlign::CenterZ,
+            xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+            z_align: chip_cam::FixedBoxZAlign::CenterZ,
         };
         setup.rotary.mode = match op_kind {
             OperationKind::Rotary2Linear => RotaryDriveMode::TwoLinearPlusRotary,
@@ -285,8 +284,48 @@ fn given_box_stock_circumscribed_spiral(world: &mut BddWorld) -> Result<(), Step
 }
 
 /// Verifies box-stock rotary roughing starts within 1 stepdown of `r_stock_mm`, applies
+/// stock-aware turn skipping, and avoids excessive per-revolution plunges via
+/// [`ToolpathInspectionReport`].
+pub fn verify_box_stock_rotary_report(
+    label: &str,
+    rep: &ToolpathInspectionReport,
+    r_stock_mm: f64,
+    max_stepdown_mm: f64,
+    stepover_mm: f64,
+) -> Result<(), StepError> {
+    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
+        return Err(StepError::Assertion(format!(
+            "{label}: produced zero cutting moves"
+        )));
+    }
+    let first_z = rep.cutting_bounds_max_wcs[2];
+    let turns = rep.rotary_angular_span_deg / 360.0;
+    let plunges = rep.summary.plunge_move_count;
+    let min_first_z = r_stock_mm - max_stepdown_mm - 0.05;
+    if first_z < min_first_z || first_z > r_stock_mm + 0.05 {
+        return Err(StepError::Assertion(format!(
+            "{label}: first_cut_z={first_z:.3} mm must start within 1 stepdown ({max_stepdown_mm:.2} mm) of R_stock={r_stock_mm:.3} mm"
+        )));
+    }
+    let naive_turns = (r_stock_mm / max_stepdown_mm).ceil() * ((52.0 / stepover_mm).ceil() + 2.0);
+    if turns > naive_turns * 0.65 {
+        return Err(StepError::Assertion(format!(
+            "{label}: expected stock-aware skipping to cut turns below {:.1}, got {turns:.1}",
+            naive_turns * 0.65
+        )));
+    }
+    if plunges >= 100 {
+        return Err(StepError::Assertion(format!(
+            "{label}: expected bounded plunges (< 100, no per-revolution thrashing), got {plunges}"
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies box-stock rotary roughing starts within 1 stepdown of `r_stock_mm`, applies
 /// stock-aware turn skipping, and avoids excessive per-revolution plunges.
 /// Exposed publicly for negative unit testing.
+#[cfg(test)]
 pub fn verify_box_stock_rotary_metrics(
     label: &str,
     tp: &GeneratedToolpath,
@@ -317,19 +356,33 @@ pub fn verify_box_stock_rotary_metrics(
 }
 
 fn then_box_stock_rotary_passes_safe(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .box_stock_single
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("box_stock_single".to_string()))?;
-    let tp = cached_toolpath(world, world.active_setup_idx, 0, &st.label)?;
-    verify_box_stock_rotary_metrics(
-        &st.label,
-        &tp,
-        st.r_stock_mm,
-        st.max_stepdown_mm,
-        st.stepover_mm,
-    )
+    let (label, r_stock_mm, max_stepdown_mm, stepover_mm) = {
+        let st = world
+            .cam_rotary
+            .box_stock_single
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("box_stock_single".to_string()))?;
+        (
+            st.label.clone(),
+            st.r_stock_mm,
+            st.max_stepdown_mm,
+            st.stepover_mm,
+        )
+    };
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
+        .map_err(|e| StepError::Assertion(format!("{label}: toolpath inspection failed: {e}")))?;
+    world.record_observation(
+        "box_stock_rotary.first_z_turns_plunges",
+        format!(
+            "z={:.3} mm, turns={:.1}, plunges={}",
+            rep.cutting_bounds_max_wcs[2],
+            rep.rotary_angular_span_deg / 360.0,
+            rep.summary.plunge_move_count
+        ),
+    );
+    verify_box_stock_rotary_report(&label, &rep, r_stock_mm, max_stepdown_mm, stepover_mm)
 }
 
 // ── Off-axis eccentric simultaneous 4-axis finishing ─────────────────────────────────────────────
@@ -349,17 +402,20 @@ pub(super) fn when_sim_offaxis_eccentric(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn then_offaxis_eccentric_reaches_underside(world: &mut BddWorld) -> Result<(), StepError> {
-    let tp_finish = cached_toolpath(world, world.active_setup_idx, 1, "op_ecc_finish")?;
-    let min_finish_z = tp_finish
-        .segments_wcs
-        .iter()
-        .map(|s| s.start_wcs.z.min(s.end_wcs.z))
-        .fold(f64::INFINITY, f64::min);
-    let max_abs_finish_y = tp_finish
-        .segments_wcs
-        .iter()
-        .map(|s| s.start_wcs.y.abs().max(s.end_wcs.y.abs()))
-        .fold(0.0_f64, f64::max);
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 1, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!("op_ecc_finish toolpath inspection failed: {e}"))
+        })?;
+    let min_finish_z = rep.summary.bounds_min_wcs[2];
+    let max_abs_finish_y = rep.summary.bounds_min_wcs[1]
+        .abs()
+        .max(rep.summary.bounds_max_wcs[1].abs());
+    world.record_observation(
+        "eccentric_finish.min_z_max_y_mm",
+        format!("min_z={min_finish_z:.3}, max_abs_y={max_abs_finish_y:.3}"),
+    );
 
     if min_finish_z >= -1.0 {
         return Err(StepError::Assertion(format!(
@@ -599,13 +655,21 @@ fn then_rotary_advisor_unroughed_fixed(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn then_rotary_cycle_time_parity_ok(world: &mut BddWorld) -> Result<(), StepError> {
-    let tp = cached_toolpath(world, world.active_setup_idx, 0, "op_rot_par")?;
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    let est_time_sec = tp.stats.total_est_time_sec;
-    let sim_time_sec = sim.total_time_sec;
+    let setup_idx = world.active_setup_idx;
+    let tp_rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
+        .map_err(|e| StepError::Assertion(format!("op_rot_par toolpath inspect failed: {e}")))?;
+    let sim_rep = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("op_rot_par sim metrics failed: {e}")))?;
+    let est_time_sec = tp_rep.summary.total_est_time_sec;
+    let sim_time_sec = sim_rep.total_time_sec;
+    world.record_observation(
+        "rotary_cycle_time.est_vs_sim_sec",
+        format!("est={est_time_sec:.2}s, sim={sim_time_sec:.2}s"),
+    );
 
     if est_time_sec <= 5.0 || sim_time_sec <= 5.0 {
         return Err(StepError::Assertion(format!(
@@ -1033,4 +1097,30 @@ fn then_stubbed_shaft_metrology_separates_stub(world: &mut BddWorld) -> Result<(
             .as_ref()
             .or(st.stub_td_report.as_ref()),
     )
+}
+
+#[cfg(test)]
+mod p54_m7_tests {
+    use chip_cam::{ToolpathInspectContext, inspect_toolpath};
+    use chip_math::DisplayUnit;
+
+    use super::*;
+
+    #[test]
+    fn negative_box_stock_rotary_report_verifier_rejects_empty_report() {
+        let op = Operation::new("op_b", "Box", OperationKind::Rotary2Linear);
+        let rep = inspect_toolpath(&ToolpathInspectContext {
+            op: &op,
+            toolpath: &ToolpathBuilder::new("op_b").finish(),
+            resolved_setup: None,
+            tool: None,
+            doc: None,
+            sketches: &[],
+            shared_avoid_regions: &[],
+            fixtures: &[],
+            display_unit: DisplayUnit::Millimeter,
+            include_clearances: false,
+        });
+        assert!(verify_box_stock_rotary_report("TestBox", &rep, 28.0, 2.0, 2.0).is_err());
+    }
 }

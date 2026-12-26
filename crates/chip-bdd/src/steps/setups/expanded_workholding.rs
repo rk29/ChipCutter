@@ -7,7 +7,6 @@ use chip_cam::{
     HeightReference, HeightSpec, InceptionJawMode, Operation, OperationKind, ParallelsPreset,
     ParallelsSpec, PocketStrategyKind, SetupBlock123Spec, StrategyParams, VBlockAxis,
     VBlockSeatMode, VBlockSpec, VBlockStockProfile, ViseClampAxis, VisePreset,
-    resolve_setup_fixtures,
 };
 use chip_math::{DVec2, ParamLength};
 use chip_project::ProjectDocument;
@@ -227,53 +226,65 @@ fn when_add_vblock_with_overhead_clamp(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn then_cylindrical_stock_seats_in_v_cradle(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let f_idx = world
-        .setups_state
-        .expanded_workholding
-        .added_fixture_idx
-        .ok_or_else(|| StepError::MissingState("added_fixture_idx".to_string()))?;
-    let expected_dia = world.setups_state.expanded_workholding.cyl_diameter_mm;
+    let (f_idx, expected_dia, v_angle_deg) = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let f_idx = world
+            .setups_state
+            .expanded_workholding
+            .added_fixture_idx
+            .ok_or_else(|| StepError::MissingState("added_fixture_idx".to_string()))?;
+        let expected_dia = world.setups_state.expanded_workholding.cyl_diameter_mm;
+        let fix = project.setups[0]
+            .fixtures
+            .get(f_idx)
+            .ok_or_else(|| StepError::Assertion("missing V-block fixture".to_string()))?;
+        let FixtureKind::VBlock(spec) = &fix.kind else {
+            return Err(StepError::Assertion(format!(
+                "expected VBlock fixture, got {:?}",
+                fix.kind
+            )));
+        };
+        if !spec.include_bridge_clamp {
+            return Err(StepError::Assertion(
+                "expected V-block overhead bridge clamp to be enabled".to_string(),
+            ));
+        }
+        (f_idx, expected_dia, spec.v_angle_deg)
+    };
 
-    let setup = &project.setups[0];
-    let fix = setup
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("V-block clearances query failed: {e}")))?;
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("V-block setup inspect failed: {e}")))?;
+
+    let seating = clr.vblock_readouts.first().ok_or_else(|| {
+        StepError::Assertion("missing V-block readout in clearance report".into())
+    })?;
+    let fix_summary = insp
         .fixtures
         .get(f_idx)
-        .ok_or_else(|| StepError::Assertion("missing V-block fixture".to_string()))?;
-    let FixtureKind::VBlock(spec) = &fix.kind else {
-        return Err(StepError::Assertion(format!(
-            "expected VBlock fixture, got {:?}",
-            fix.kind
-        )));
-    };
-    if !spec.include_bridge_clamp {
-        return Err(StepError::Assertion(
-            "expected V-block overhead bridge clamp to be enabled".to_string(),
-        ));
-    }
+        .ok_or_else(|| StepError::Assertion("missing resolved V-block fixture summary".into()))?;
+    let fix_max_z = fix_summary
+        .aabb_max_wcs
+        .ok_or_else(|| StepError::Assertion("missing V-block fixture AABB max".into()))?[2];
 
-    let resolved = setup
-        .resolve_with_sketches(doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve setup: {e}")))?;
-    let solids = resolve_setup_fixtures(setup, &resolved, project.display_units, |_| None)
-        .map_err(|e| StepError::Execution(format!("resolve V-block fixture: {e}")))?;
-    let solid = solids
-        .get(f_idx)
-        .ok_or_else(|| StepError::Assertion("missing resolved V-block solid".to_string()))?;
-
-    let seating = spec.resolve_seating(&resolved.stock);
     let r = 0.5 * expected_dia;
-    let half_angle = (0.5 * spec.v_angle_deg).to_radians();
+    let half_angle = (0.5 * v_angle_deg).to_radians();
     let expected_hc = r / half_angle.sin();
-    let stock_aabb = resolved.stock.aabb_wcs();
+    let stock_max_z = insp.stock_aabb_max_wcs[2];
 
+    world.record_observation(
+        "vblock.seating_height_mm",
+        format!(
+            "{:.4} (expected {:.4}), contacts_walls={}",
+            seating.stock_center_above_vertex_mm, expected_hc, seating.contacts_v_walls
+        ),
+    );
     if !seating.contacts_v_walls {
         return Err(StepError::Assertion(format!(
             "cylindrical stock (D={expected_dia} mm) must seat tangent to V-walls, got seating={seating:?}"
@@ -285,12 +296,9 @@ fn then_cylindrical_stock_seats_in_v_cradle(world: &mut BddWorld) -> Result<(), 
             seating.stock_center_above_vertex_mm, expected_hc
         )));
     }
-    if solid.mesh_wcs.is_empty() || solid.aabb_wcs.max.z <= stock_aabb.max.z + 5.0 {
+    if fix_max_z <= stock_max_z + 5.0 {
         return Err(StepError::Assertion(format!(
-            "V-block overhead bridge clamp must extend above stock top {:.2} mm (got max.z={:.2} mm, tris={})",
-            stock_aabb.max.z,
-            solid.aabb_wcs.max.z,
-            solid.mesh_wcs.len()
+            "V-block overhead bridge clamp must extend above stock top {stock_max_z:.2} mm (got max.z={fix_max_z:.2} mm)"
         )));
     }
     Ok(())
@@ -345,84 +353,106 @@ fn when_add_low_profile_vise_step_jaws(world: &mut BddWorld) -> Result<(), StepE
 fn then_low_profile_vise_clamps_on_step_jaws_with_body(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let f_idx = world
-        .setups_state
-        .expanded_workholding
-        .added_fixture_idx
-        .ok_or_else(|| StepError::MissingState("added_fixture_idx".to_string()))?;
+    let f_idx = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let f_idx = world
+            .setups_state
+            .expanded_workholding
+            .added_fixture_idx
+            .ok_or_else(|| StepError::MissingState("added_fixture_idx".to_string()))?;
 
-    let setup = &project.setups[0];
-    let fix = setup
+        let fix = project.setups[0]
+            .fixtures
+            .get(f_idx)
+            .ok_or_else(|| StepError::Assertion("missing vise fixture".to_string()))?;
+        let FixtureKind::ViseJaws {
+            preset,
+            jaw_mode,
+            include_vise_body,
+            step_shelf_depth,
+            step_shelf_height,
+            grip_depth,
+            max_jaw_opening,
+            ..
+        } = &fix.kind
+        else {
+            return Err(StepError::Assertion(format!(
+                "expected ViseJaws fixture, got {:?}",
+                fix.kind
+            )));
+        };
+        if *preset != VisePreset::InceptionLowProfile
+            || *jaw_mode != InceptionJawMode::StepSmooth3mm
+            || !*include_vise_body
+        {
+            return Err(StepError::Assertion(format!(
+                "expected InceptionLowProfile + StepSmooth3mm + include_vise_body=true, got ({preset:?}, {jaw_mode:?}, {include_vise_body})"
+            )));
+        }
+        if (step_shelf_depth.value_mm - 3.0).abs() > 1e-4
+            || (step_shelf_height.value_mm - 3.0).abs() > 1e-4
+            || (grip_depth.value_mm - 3.0).abs() > 1e-4
+            || (max_jaw_opening.value_mm - 128.0).abs() > 1e-4
+        {
+            return Err(StepError::Assertion(format!(
+                "unexpected reversible 3 mm step jaw dims: step=({:.2}, {:.2}), grip={:.2}, max_opening={:.2}",
+                step_shelf_depth.value_mm,
+                step_shelf_height.value_mm,
+                grip_depth.value_mm,
+                max_jaw_opening.value_mm
+            )));
+        }
+        f_idx
+    };
+
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("vise clearances query failed: {e}")))?;
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("vise setup inspect failed: {e}")))?;
+
+    let vise_ro = clr
+        .vise_readouts
+        .first()
+        .ok_or_else(|| StepError::Assertion("missing vise readout in clearance report".into()))?;
+    let fix_summary = insp
         .fixtures
         .get(f_idx)
-        .ok_or_else(|| StepError::Assertion("missing vise fixture".to_string()))?;
-    let FixtureKind::ViseJaws {
-        preset,
-        jaw_mode,
-        include_vise_body,
-        step_shelf_depth,
-        step_shelf_height,
-        grip_depth,
-        max_jaw_opening,
-        ..
-    } = &fix.kind
-    else {
-        return Err(StepError::Assertion(format!(
-            "expected ViseJaws fixture, got {:?}",
-            fix.kind
-        )));
-    };
-    if *preset != VisePreset::InceptionLowProfile
-        || *jaw_mode != InceptionJawMode::StepSmooth3mm
-        || !*include_vise_body
-    {
-        return Err(StepError::Assertion(format!(
-            "expected InceptionLowProfile + StepSmooth3mm + include_vise_body=true, got ({preset:?}, {jaw_mode:?}, {include_vise_body})"
-        )));
-    }
-    if (step_shelf_depth.value_mm - 3.0).abs() > 1e-4
-        || (step_shelf_height.value_mm - 3.0).abs() > 1e-4
-        || (grip_depth.value_mm - 3.0).abs() > 1e-4
-        || (max_jaw_opening.value_mm - 128.0).abs() > 1e-4
-    {
-        return Err(StepError::Assertion(format!(
-            "unexpected reversible 3 mm step jaw dims: step=({:.2}, {:.2}), grip={:.2}, max_opening={:.2}",
-            step_shelf_depth.value_mm,
-            step_shelf_height.value_mm,
-            grip_depth.value_mm,
-            max_jaw_opening.value_mm
-        )));
-    }
+        .ok_or_else(|| StepError::Assertion("missing resolved vise fixture summary".into()))?;
+    let fix_min_z = fix_summary
+        .aabb_min_wcs
+        .ok_or_else(|| StepError::Assertion("missing vise fixture AABB min".into()))?[2];
+    let fix_max_z = fix_summary
+        .aabb_max_wcs
+        .ok_or_else(|| StepError::Assertion("missing vise fixture AABB max".into()))?[2];
+    let stock_min_z = insp.stock_aabb_min_wcs[2];
 
-    let resolved = setup
-        .resolve_with_sketches(doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve setup: {e}")))?;
-    let solids = resolve_setup_fixtures(setup, &resolved, project.display_units, |_| None)
-        .map_err(|e| StepError::Execution(format!("resolve low-profile vise: {e}")))?;
-    let solid = solids
-        .get(f_idx)
-        .ok_or_else(|| StepError::Assertion("missing resolved vise solid".to_string()))?;
-    let stock_aabb = resolved.stock.aabb_wcs();
-
-    if solid.aabb_wcs.min.z >= stock_aabb.min.z - 10.0 {
+    world.record_observation(
+        "low_profile_vise.grip_and_z_mm",
+        format!(
+            "grip={:.2}, fix_z=[{fix_min_z:.2}, {fix_max_z:.2}], stock_min_z={stock_min_z:.2}",
+            vise_ro.jaw_engagement_height_mm
+        ),
+    );
+    if (vise_ro.jaw_engagement_height_mm - 3.0).abs() > 1e-4 {
         return Err(StepError::Assertion(format!(
-            "low-profile vise base body must extend beneath stock bottom {:.2} mm (got min.z={:.2} mm)",
-            stock_aabb.min.z, solid.aabb_wcs.min.z
+            "expected vise jaw engagement height 3.0 mm, got {:.3} mm",
+            vise_ro.jaw_engagement_height_mm
         )));
     }
-    if (solid.aabb_wcs.max.z - (stock_aabb.min.z + 3.0)).abs() > 0.15 {
+    if fix_min_z >= stock_min_z - 10.0 {
         return Err(StepError::Assertion(format!(
-            "reversible step jaw top Z expected at {:.2} mm, got {:.2} mm",
-            stock_aabb.min.z + 3.0,
-            solid.aabb_wcs.max.z
+            "low-profile vise base body must extend beneath stock bottom {stock_min_z:.2} mm (got min.z={fix_min_z:.2} mm)"
+        )));
+    }
+    if (fix_max_z - (stock_min_z + 3.0)).abs() > 0.15 {
+        return Err(StepError::Assertion(format!(
+            "reversible step jaw top Z expected at {:.2} mm, got {fix_max_z:.2} mm",
+            stock_min_z + 3.0
         )));
     }
     Ok(())
@@ -625,42 +655,52 @@ pub(crate) fn configure_encroaching_parallels_pass(world: &mut BddWorld) -> Resu
 }
 
 fn then_parallels_elevate_stock_with_open_channel(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let f_idx = world
-        .setups_state
-        .expanded_workholding
-        .added_fixture_idx
-        .ok_or_else(|| StepError::MissingState("added_fixture_idx".to_string()))?;
-
-    let setup = &project.setups[0];
-    let FixtureKind::ParallelsPair(spec) = &setup.fixtures[f_idx].kind else {
-        return Err(StepError::Assertion(
-            "expected ParallelsPair fixture".to_string(),
-        ));
+    let expected_height_mm = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let f_idx = world
+            .setups_state
+            .expanded_workholding
+            .added_fixture_idx
+            .ok_or_else(|| StepError::MissingState("added_fixture_idx".to_string()))?;
+        let FixtureKind::ParallelsPair(spec) = &project.setups[0].fixtures[f_idx].kind else {
+            return Err(StepError::Assertion(
+                "expected ParallelsPair fixture".to_string(),
+            ));
+        };
+        spec.parallel_height.value_mm
     };
-    let resolved = setup
-        .resolve_with_sketches(doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve setup: {e}")))?;
-    let elev = spec.resolved_elevation_summary(&resolved.stock);
-    let stock_aabb = resolved.stock.aabb_wcs();
 
-    if (elev.stock_bottom_z_wcs_mm - stock_aabb.min.z).abs() > 1e-4 {
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("parallels clearances query failed: {e}")))?;
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("parallels setup inspect failed: {e}")))?;
+    let elev = clr.parallels_readouts.first().ok_or_else(|| {
+        StepError::Assertion("missing parallels readout in SetupClearanceReport".into())
+    })?;
+    let stock_min_z = insp.stock_aabb_min_wcs[2];
+
+    world.record_observation(
+        "parallels.elevation_and_channel_mm",
+        format!(
+            "stock_bot={:.3}, clr={:.2}, channel={:.2}",
+            elev.stock_bottom_z_wcs_mm, elev.through_cut_clearance_mm, elev.clear_channel_width_mm
+        ),
+    );
+    if (elev.stock_bottom_z_wcs_mm - stock_min_z).abs() > 1e-4 {
         return Err(StepError::Assertion(format!(
-            "parallels top face Z ({:.3}) must support stock bottom Z ({:.3})",
-            elev.stock_bottom_z_wcs_mm, stock_aabb.min.z
+            "parallels top face Z ({:.3}) must support stock bottom Z ({stock_min_z:.3})",
+            elev.stock_bottom_z_wcs_mm
         )));
     }
-    if elev.through_cut_clearance_mm < spec.parallel_height.value_mm - 1e-4 {
+    if elev.through_cut_clearance_mm < expected_height_mm - 1e-4 {
         return Err(StepError::Assertion(format!(
-            "parallels through-cut clearance ({:.2} mm) below parallel height ({:.2} mm)",
-            elev.through_cut_clearance_mm, spec.parallel_height.value_mm
+            "parallels through-cut clearance ({:.2} mm) below parallel height ({expected_height_mm:.2} mm)",
+            elev.through_cut_clearance_mm
         )));
     }
     if elev.clear_channel_width_mm <= 20.0 {
@@ -783,14 +823,6 @@ fn then_block123_matches_explicit_orientation_height(
 }
 
 fn then_block123_matches_orientation_height(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
     let f_idx = world
         .setups_state
         .expanded_workholding
@@ -800,32 +832,47 @@ fn then_block123_matches_orientation_height(world: &mut BddWorld) -> Result<(), 
         .setups_state
         .expanded_workholding
         .expected_block123
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("expected_block123".to_string()))?;
 
-    let setup = &project.setups[0];
-    let resolved = setup
-        .resolve_with_sketches(doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve setup: {e}")))?;
-    let solids = resolve_setup_fixtures(setup, &resolved, project.display_units, |_| None)
-        .map_err(|e| StepError::Execution(format!("resolve 1-2-3 blocks: {e}")))?;
-    let solid = solids
-        .get(f_idx)
-        .ok_or_else(|| StepError::Assertion("missing resolved 1-2-3 block solid".to_string()))?;
-    let stock_aabb = resolved.stock.aabb_wcs();
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("1-2-3 block clearances query failed: {e}")))?;
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("1-2-3 block setup inspect failed: {e}")))?;
+    let b123_ro = clr.block123_readouts.first().ok_or_else(|| {
+        StepError::Assertion("missing block123 readout in clearance report".into())
+    })?;
+    let fix_summary = insp.fixtures.get(f_idx).ok_or_else(|| {
+        StepError::Assertion("missing resolved 1-2-3 block fixture summary".into())
+    })?;
+    let fix_min_z = fix_summary
+        .aabb_min_wcs
+        .ok_or_else(|| StepError::Assertion("missing 1-2-3 block AABB min".into()))?[2];
+    let fix_max_z = fix_summary
+        .aabb_max_wcs
+        .ok_or_else(|| StepError::Assertion("missing 1-2-3 block AABB max".into()))?[2];
+    let stock_min_z = insp.stock_aabb_min_wcs[2];
 
-    let resolved_h = solid.aabb_wcs.max.z - solid.aabb_wcs.min.z;
+    let resolved_h = fix_max_z - fix_min_z;
     let expected_h = expected.height_mm();
-    if (resolved_h - expected_h).abs() > 1e-3 {
+    world.record_observation(
+        "block123.resolved_height_mm",
+        format!(
+            "readout={:.3}, aabb_h={resolved_h:.3}, expected={expected_h:.3}",
+            b123_ro.height_mm
+        ),
+    );
+    if (b123_ro.height_mm - expected_h).abs() > 1e-3 || (resolved_h - expected_h).abs() > 1e-3 {
         return Err(StepError::Assertion(format!(
-            "1-2-3 block Z height mismatch for {:?}/{:?}: got {:.3} mm, expected {:.3} mm",
-            expected.standard, expected.orientation, resolved_h, expected_h
+            "1-2-3 block Z height mismatch for {:?}/{:?}: readout={:.3} mm, aabb={resolved_h:.3} mm, expected={expected_h:.3} mm",
+            expected.standard, expected.orientation, b123_ro.height_mm
         )));
     }
-    if (solid.aabb_wcs.max.z - stock_aabb.min.z).abs() > 1e-3 {
+    if (fix_max_z - stock_min_z).abs() > 1e-3 {
         return Err(StepError::Assertion(format!(
-            "1-2-3 riser top Z ({:.3} mm) must seat against stock bottom Z ({:.3} mm)",
-            solid.aabb_wcs.max.z, stock_aabb.min.z
+            "1-2-3 riser top Z ({fix_max_z:.3} mm) must seat against stock bottom Z ({stock_min_z:.3} mm)"
         )));
     }
     Ok(())

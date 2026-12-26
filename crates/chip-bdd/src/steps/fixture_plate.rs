@@ -6,11 +6,12 @@ use std::collections::HashSet;
 use chip_cad::CadDocument;
 use chip_cam::{
     BoxAnchor27, FixtureGridPattern, FixtureKind, FixturePlateClamp, FixturePlatePin,
-    FixturePlatePreset, GeneratedToolpath, GridCoord, Operation, OperationKind, PinWcsZDatum,
-    ProbedPinDatumSummary, ResolvedFixtureSolid, ResolvedSetup, Setup, StrategyParams,
-    WcsOriginMode, WorkOffsetSlot, check_segment_fixture_collision, grid_coord_to_xy_mm,
-    hole_kind_at, resolve_setup_fixtures_parametric,
+    FixturePlatePreset, GridCoord, Operation, OperationKind, PinWcsZDatum, ProbedPinDatumSummary,
+    ResolvedSetup, Setup, StrategyParams, WcsOriginMode, WorkOffsetSlot, grid_coord_to_xy_mm,
+    hole_kind_at,
 };
+#[cfg(test)]
+use chip_cam::{GeneratedToolpath, ResolvedFixtureSolid, check_segment_fixture_collision};
 use chip_math::{DVec2, DisplayUnit, ParamLength};
 use chip_post::{PostOutputFile, PostProfile, resolve_post_profile};
 use chip_project::{FixturePlateWorkflowConfig, FlipAxis, FlipJigPinCount, ProjectDocument};
@@ -671,6 +672,7 @@ pub(crate) fn verify_datum_header_contract(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn verify_toolpath_avoids_resolved_fixtures(
     toolpath: &GeneratedToolpath,
     tool: &Tool,
@@ -727,41 +729,57 @@ pub(crate) fn try_verify_toolpaths_clear_of_plate_hardware(
 }
 
 fn then_toolpaths_stay_clear_of_plate_hardware(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = need(world.driver_sim_results.first(), "simulation result")?;
+    let sim_metrics = world
+        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "plate hardware query_simulation_metrics failed: {e}"
+            ))
+        })?;
+    let has_fix_collision = sim_metrics
+        .diagnostics
+        .iter()
+        .any(|d| d.kind == SimIssueKind::FixtureCollision);
     ensure(
-        !sim.diagnostic_counts()
-            .has_kind(SimIssueKind::FixtureCollision),
-        format!("unexpected FixtureCollision: {:?}", sim.diagnostics),
+        !has_fix_collision,
+        format!("unexpected FixtureCollision: {:?}", sim_metrics.diagnostics),
     )?;
 
-    let project = need(world.project.as_ref(), "project")?;
-    let cad_doc = need(world.cad_doc.as_ref(), "cad_doc")?;
-    let setup = &project.setups[0];
-    let resolved = setup
-        .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve setup: {e}")))?;
-    let fixtures = resolve_setup_fixtures_parametric(setup, &resolved, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve fixtures: {e}")))?;
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
+        .map_err(|e| {
+            StepError::Assertion(format!("plate hardware query_setup_clearances failed: {e}"))
+        })?;
     ensure(
-        !fixtures.is_empty(),
-        "expected non-empty resolved fixture plate solid",
+        !clr.clamp_readouts.is_empty() || !clr.flip_jig_dowel_readouts.is_empty(),
+        "expected resolved fixture plate pins/clamps in SetupClearanceReport",
     )?;
-    let op = &setup.operations[0];
-    let tool = need(
-        project
-            .tools
-            .iter()
-            .find(|t| op.tool_id.as_ref() == Some(&t.id)),
-        "facing tool",
+
+    let tp_rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, true))?
+        .map_err(|e| {
+            StepError::Assertion(format!("plate hardware toolpath inspect failed: {e}"))
+        })?;
+    world.record_observation(
+        "fixture_plate.toolpath_clearance_mm",
+        format!(
+            "segments={}, min_3d={:?}, crit_errors={}",
+            tp_rep.summary.segment_count,
+            tp_rep.min_fixture_clearance_3d_mm,
+            sim_metrics.critical_error_count
+        ),
+    );
+    ensure(
+        tp_rep.summary.segment_count > 0 && tp_rep.min_fixture_clearance_3d_mm.is_some(),
+        "expected non-empty toolpath inspected against resolved fixture plate solid",
     )?;
-    if let Some((_, tp)) = world
-        .toolpath_cache
-        .get_for_operation(project, 0, 0, world.cad_revision)
-    {
-        verify_toolpath_avoids_resolved_fixtures(tp.as_ref(), tool, &fixtures)
-            .map_err(StepError::Assertion)?;
-    }
-    Ok(())
+    ensure(
+        sim_metrics.critical_error_count == 0,
+        format!(
+            "unexpected critical simulation errors against fixture plate hardware: {:?}",
+            sim_metrics.diagnostics
+        ),
+    )
 }
 
 fn active_plate_pattern(setup: &Setup) -> FixtureGridPattern {
@@ -839,7 +857,37 @@ fn then_wizard_aligns_grid_spaced_pins_and_clamps(world: &mut BddWorld) -> Resul
         format!("Setup 2 pins {s2_set:?} != Setup 1 pins {s1_set:?}"),
     )?;
     verify_plate_holes_for_pattern(pattern, &out.pin_grid_coords, &out.clamp_grid_coords)
-        .map_err(StepError::Assertion)
+        .map_err(StepError::Assertion)?;
+
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 1))?
+        .map_err(|e| StepError::Assertion(format!("plate flip Setup 1 clearances failed: {e}")))?;
+    let fj_ro = clr.flip_jig_dowel_readouts.first().ok_or_else(|| {
+        StepError::Assertion(
+            "plate flip Setup 1 SetupClearanceReport missing flip_jig_dowel_readouts".into(),
+        )
+    })?;
+    world.record_observation(
+        "fixture_plate_wizard.dowel_sym_and_clr_mm",
+        format!(
+            "pins={}, sym_err={:.6}, clr={:.3}, clamps={}",
+            fj_ro.pin_count,
+            fj_ro.symmetry_error_mm,
+            fj_ro.min_dowel_to_part_clearance_mm,
+            clr.clamp_readouts.len()
+        ),
+    );
+    ensure(
+        fj_ro.symmetry_error_mm <= 1e-3 && fj_ro.min_dowel_to_part_clearance_mm > 0.0,
+        format!(
+            "plate flip dowel readout invalid: sym_err={:.6}, clr={:.3}",
+            fj_ro.symmetry_error_mm, fj_ro.min_dowel_to_part_clearance_mm
+        ),
+    )?;
+    ensure(
+        !clr.clamp_readouts.is_empty(),
+        "plate flip Setup 1 SetupClearanceReport missing clamp_readouts",
+    )
 }
 
 fn then_wizard_prepares_vise_dowel_facing_and_tabs(world: &mut BddWorld) -> Result<(), StepError> {
@@ -969,17 +1017,18 @@ fn then_posted_gcode_has_grbl_safe_datum_callouts_for_datum(
 }
 
 fn then_posted_gcode_emits_shifted_toolpath_coords(world: &mut BddWorld) -> Result<(), StepError> {
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("shifted gcode setup inspect failed: {e}")))?;
+    let expected_cx = 0.5 * (insp.stock_aabb_min_wcs[0] + insp.stock_aabb_max_wcs[0]);
     let file = need(world.posted_files.first(), "posted G-code file")?;
-    let active_datum = world
-        .fixture_plate
-        .stock_top_datum
-        .as_ref()
-        .or(world.fixture_plate.plate_top_datum.as_ref())
-        .ok_or_else(|| StepError::MissingState("probed pin datum".to_string()))?;
-    let expected_cx = active_datum.resolved_setup.stock.aabb_wcs().center().x;
     let xs = extract_gcode_axis_coords(&file.content, 'X');
     ensure(!xs.is_empty(), "no X coordinates in posted G-code")?;
     let avg_x = xs.iter().sum::<f64>() / (xs.len() as f64);
+    world.record_observation(
+        "probed_pin.gcode_avg_x_vs_stock_cx",
+        format!("avg_x={avg_x:.2}, expected_cx={expected_cx:.2}"),
+    );
     ensure(
         (avg_x - expected_cx).abs() <= 15.0,
         format!("average X ({avg_x:.2}) did not shift toward {expected_cx:.2}"),

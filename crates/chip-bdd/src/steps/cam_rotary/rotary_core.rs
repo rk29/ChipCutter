@@ -3,10 +3,12 @@
 //! simultaneous 4th-axis helical flutes, and rotary setup/chuck safety errors.
 
 use chip_cam::{
-    BoxAnchor27, GeneratedToolpath, Rotary4AxisPattern, RotaryAxisKind, RotaryCutDirection,
-    RotaryPatternMode, RotaryTiltMode, SegmentMotion3D, StockAxis, StockConfig, StrategyParams,
+    BoxAnchor27, Rotary4AxisPattern, RotaryAxisKind, RotaryCutDirection, RotaryPatternMode,
+    RotaryTiltMode, StockAxis, StockConfig, StrategyParams, ToolpathInspectionReport,
     WcsOrientationMode, WcsOriginMode,
 };
+#[cfg(test)]
+use chip_cam::{GeneratedToolpath, SegmentMotion3D};
 use chip_math::{DVec3, DisplayUnit, ParamLength};
 use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
 
@@ -17,7 +19,7 @@ use crate::{
     },
     registry::{StepError, StepRegistry},
     steps::{
-        common::{cached_toolpath, simulate_setup_for_world_with},
+        common::simulate_setup_for_world_with,
         params::{CamRotaryGenErrorKind, Rotary2LinearPattern, RotaryAxisChoice},
     },
     world::BddWorld,
@@ -25,7 +27,9 @@ use crate::{
 
 use super::{
     state::{SingleRotary2LinearState, SingleRotary4AxisState},
-    verify::{verify_indexed_rotary_retract_and_angle, verify_rotary_centerline_lock},
+    verify::{
+        verify_indexed_rotary_retract_and_angle_report, verify_rotary_centerline_lock_report,
+    },
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
@@ -370,15 +374,29 @@ fn given_rotary_4axis_fixed_offset_flowline(world: &mut BddWorld) -> Result<(), 
 // ── Assertions ───────────────────────────────────────────────────────────────────────────────────
 
 fn then_rotary_2linear_centerline_locked(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(st) = world.cam_rotary.rotary_2lin_single.as_ref() {
-        let tp = cached_toolpath(world, world.active_setup_idx, 0, "rotary 2-linear toolpath")?;
-        if st.is_spiral && tp.segments_wcs.len() <= 150 {
+    if let Some((axis, is_spiral, center_wcs)) = world
+        .cam_rotary
+        .rotary_2lin_single
+        .as_ref()
+        .map(|st| (st.axis, st.is_spiral, st.resolved_rotary.center_wcs))
+    {
+        let setup_idx = world.active_setup_idx;
+        let rep = world
+            .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
+            .map_err(|e| {
+                StepError::Assertion(format!("rotary 2-linear toolpath inspect failed: {e}"))
+            })?;
+        world.record_observation(
+            "rotary_2lin.segment_count",
+            format!("{}", rep.summary.segment_count),
+        );
+        if is_spiral && rep.summary.segment_count <= 150 {
             return Err(StepError::Assertion(format!(
                 "spiral should produce dense rotary motion, got {}",
-                tp.segments_wcs.len()
+                rep.summary.segment_count
             )));
         }
-        return verify_rotary_centerline_lock(&tp, st.axis, st.resolved_rotary.center_wcs, 1e-9);
+        return verify_rotary_centerline_lock_report(&rep, axis, center_wcs, 1e-9);
     }
     then_wrapped_2d_pocket_centerline_locked(world)
 }
@@ -417,47 +435,65 @@ fn then_rotary_sim_removes_substantial_material(world: &mut BddWorld) -> Result<
 // ── Wrapped 2D Rectangular Pocket ────────────────────────────────────────────────────────────────
 
 fn then_wrapped_2d_pocket_centerline_locked(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let center_wcs = world
         .cam_rotary
         .wrap_pocket
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("wrap_pocket".to_string()))?;
-    let tp = cached_toolpath(world, 0, 0, "wrapped pocket toolpath")?;
-    verify_rotary_centerline_lock(
-        &tp,
-        RotaryAxisKind::XAxis,
-        st.resolved_rotary.center_wcs,
-        1e-9,
-    )
+        .ok_or_else(|| StepError::MissingState("wrap_pocket".to_string()))?
+        .resolved_rotary
+        .center_wcs;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!("wrapped pocket toolpath inspect failed: {e}"))
+        })?;
+    verify_rotary_centerline_lock_report(&rep, RotaryAxisKind::XAxis, center_wcs, 1e-9)
 }
 
 fn then_wrapped_2d_pocket_span_and_radius(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .wrap_pocket
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("wrap_pocket".to_string()))?;
-    let tp = cached_toolpath(world, 0, 0, "wrapped pocket toolpath")?;
+    let (center_z, pocket_arc_height_mm, tool_radius_mm, wrap_radius_mm, pocket_depth_mm) = {
+        let st = world
+            .cam_rotary
+            .wrap_pocket
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("wrap_pocket".to_string()))?;
+        (
+            st.resolved_rotary.center_wcs.z,
+            st.pocket_arc_height_mm,
+            st.tool_radius_mm,
+            st.wrap_radius_mm,
+            st.pocket_depth_mm,
+        )
+    };
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!("wrapped pocket toolpath inspect failed: {e}"))
+        })?;
+    let min_deg = rep.rotary_angle_min_deg.ok_or_else(|| {
+        StepError::Assertion("wrapped pocket missing rotary_angle_min_deg".to_string())
+    })?;
+    let max_deg = rep.rotary_angle_max_deg.ok_or_else(|| {
+        StepError::Assertion("wrapped pocket missing rotary_angle_max_deg".to_string())
+    })?;
+    let min_r = rep
+        .rotary_r_min_mm
+        .unwrap_or_else(|| rep.summary.bounds_min_wcs[2] - center_z);
 
-    let mut min_deg = f64::INFINITY;
-    let mut max_deg = f64::NEG_INFINITY;
-    let mut min_r = f64::INFINITY;
-    for seg in &tp.segments_wcs {
-        min_deg = min_deg.min(seg.start_rotary_deg).min(seg.end_rotary_deg);
-        max_deg = max_deg.max(seg.start_rotary_deg).max(seg.end_rotary_deg);
-        min_r = min_r
-            .min(seg.start_wcs.z - st.resolved_rotary.center_wcs.z)
-            .min(seg.end_wcs.z - st.resolved_rotary.center_wcs.z);
-    }
+    world.record_observation(
+        "wrapped_pocket.angle_span_deg",
+        format!("[{min_deg:.2}, {max_deg:.2}]"),
+    );
+    world.record_observation("wrapped_pocket.min_radius_mm", format!("{min_r:.3}"));
 
     let expected_deg =
-        ((0.5 * st.pocket_arc_height_mm - st.tool_radius_mm) / st.wrap_radius_mm).to_degrees();
+        ((0.5 * pocket_arc_height_mm - tool_radius_mm) / wrap_radius_mm).to_degrees();
     if (max_deg - expected_deg).abs() >= 1.2 || (min_deg + expected_deg).abs() >= 1.2 {
         return Err(StepError::Assertion(format!(
             "expected wrapped angular span ±{expected_deg:.2}°, got [{min_deg:.2}°, {max_deg:.2}°]"
         )));
     }
-    let expected_floor_r = st.wrap_radius_mm - st.pocket_depth_mm;
+    let expected_floor_r = wrap_radius_mm - pocket_depth_mm;
     if (min_r - expected_floor_r).abs() >= 0.06 {
         return Err(StepError::Assertion(format!(
             "expected wrapped cut floor radius {expected_floor_r:.3} mm, got {min_r:.3} mm"
@@ -485,23 +521,91 @@ fn then_wrapped_2d_pocket_removes_stock(world: &mut BddWorld) -> Result<(), Step
 // ── Indexed 3+1 Four Shaft Faces ─────────────────────────────────────────────────────────────────
 
 fn then_indexed_four_flats_angles_and_retracts(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .indexed_four_flats
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("indexed_four_flats".to_string()))?;
+    let (expected_angles_deg, safe_z_wcs) = {
+        let st = world
+            .cam_rotary
+            .indexed_four_flats
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("indexed_four_flats".to_string()))?;
+        (st.expected_angles_deg.clone(), st.safe_z_wcs)
+    };
 
-    for (idx, &angle_deg) in st.expected_angles_deg.iter().enumerate() {
-        let tp = cached_toolpath(world, 0, idx, &format!("indexed op {idx} toolpath"))?;
-        verify_indexed_rotary_retract_and_angle(&tp, angle_deg, st.safe_z_wcs)?;
+    for (idx, angle_deg) in expected_angles_deg.into_iter().enumerate() {
+        let rep = world
+            .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, idx, false))?
+            .map_err(|e| {
+                StepError::Assertion(format!("indexed op {idx} toolpath inspect failed: {e}"))
+            })?;
+        world.record_observation(
+            format!("indexed_op_{idx}.angle_deg"),
+            format!(
+                "[{:?}, {:?}]",
+                rep.rotary_angle_min_deg, rep.rotary_angle_max_deg
+            ),
+        );
+        verify_indexed_rotary_retract_and_angle_report(&rep, angle_deg, safe_z_wcs)?;
     }
     Ok(())
 }
 
 // ── Simultaneous 4th-Axis Off-Centerline & Fixed Lateral Offset ──────────────────────────────────
 
+/// Verifies a simultaneous 4th-axis auto-tilt toolpath inspection report moves off the rotary
+/// centerline while cutting.
+pub fn verify_simultaneous_4axis_off_centerline_report(
+    rep: &ToolpathInspectionReport,
+    axis: RotaryAxisKind,
+    center_wcs: DVec3,
+) -> Result<(), StepError> {
+    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
+        return Err(StepError::Assertion(format!(
+            "simultaneous 4-axis {axis:?} auto-tilt emitted zero cutting segments"
+        )));
+    }
+    let bmin = rep.summary.bounds_min_wcs;
+    let bmax = rep.summary.bounds_max_wcs;
+    let max_abs_cross = match axis {
+        RotaryAxisKind::XAxis => (bmin[1] - center_wcs.y)
+            .abs()
+            .max((bmax[1] - center_wcs.y).abs()),
+        RotaryAxisKind::YAxis | RotaryAxisKind::ZAxis => (bmin[0] - center_wcs.x)
+            .abs()
+            .max((bmax[0] - center_wcs.x).abs()),
+    };
+    if max_abs_cross <= 1.2 {
+        return Err(StepError::Assertion(format!(
+            "simultaneous 4-axis {axis:?} auto-tilt did not move off centerline: max cross={max_abs_cross:.3}"
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies a fixed lateral-offset helical flowline report stays strictly at
+/// `center_y + lateral_offset_mm`.
+pub fn verify_fixed_lateral_offset_flowline_report(
+    rep: &ToolpathInspectionReport,
+    center_y: f64,
+    lateral_offset_mm: f64,
+) -> Result<(), StepError> {
+    if rep.summary.segment_count == 0 {
+        return Err(StepError::Assertion(
+            "fixed lateral offset flowline emitted 0 segments".to_string(),
+        ));
+    }
+    let expected_y = center_y + lateral_offset_mm;
+    let min_y = rep.summary.bounds_min_wcs[1];
+    let max_y = rep.summary.bounds_max_wcs[1];
+    if (min_y - expected_y).abs() >= 1e-6 || (max_y - expected_y).abs() >= 1e-6 {
+        return Err(StepError::Assertion(format!(
+            "fixed lateral offset flowline did not stay at Y={expected_y:.3} (got [{min_y:.6}, {max_y:.6}])"
+        )));
+    }
+    Ok(())
+}
+
 /// Verifies a simultaneous 4th-axis auto-tilt toolpath moves smoothly off the rotary centerline.
 /// Exposed publicly for negative unit testing.
+#[cfg(test)]
 pub fn verify_simultaneous_4axis_off_centerline(
     tp: &GeneratedToolpath,
     axis: RotaryAxisKind,
@@ -536,6 +640,7 @@ pub fn verify_simultaneous_4axis_off_centerline(
 
 /// Verifies a fixed lateral-offset helical flowline stays strictly at `center_y + lateral_offset_mm`.
 /// Exposed publicly for negative unit testing.
+#[cfg(test)]
 pub fn verify_fixed_lateral_offset_flowline(
     tp: &GeneratedToolpath,
     center_y: f64,
@@ -560,26 +665,54 @@ pub fn verify_fixed_lateral_offset_flowline(
 }
 
 fn then_rotary_4axis_helical_off_centerline(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .rotary_4ax_single
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_4ax_single".to_string()))?;
-    let tp = cached_toolpath(world, world.active_setup_idx, 0, "4-axis auto-tilt spiral")?;
-    verify_simultaneous_4axis_off_centerline(&tp, st.axis, st.resolved_rotary.center_wcs)
+    let (axis, center_wcs) = {
+        let st = world
+            .cam_rotary
+            .rotary_4ax_single
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("rotary_4ax_single".to_string()))?;
+        (st.axis, st.resolved_rotary.center_wcs)
+    };
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!("4-axis auto-tilt spiral inspect failed: {e}"))
+        })?;
+    world.record_observation(
+        "rotary_4ax.bounds_y_mm",
+        format!(
+            "[{:.3}, {:.3}]",
+            rep.summary.bounds_min_wcs[1], rep.summary.bounds_max_wcs[1]
+        ),
+    );
+    verify_simultaneous_4axis_off_centerline_report(&rep, axis, center_wcs)
 }
 
 fn then_rotary_4axis_helical_lateral_offset(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .rotary_4ax_single
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_4ax_single".to_string()))?;
-    let lateral_off = st
-        .lateral_offset_mm
-        .ok_or_else(|| StepError::MissingState("lateral_offset_mm".to_string()))?;
-    let tp = cached_toolpath(world, world.active_setup_idx, 0, "4-axis fixed flowline")?;
-    verify_fixed_lateral_offset_flowline(&tp, st.resolved_rotary.center_wcs.y, lateral_off)
+    let (center_y, lateral_off) = {
+        let st = world
+            .cam_rotary
+            .rotary_4ax_single
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("rotary_4ax_single".to_string()))?;
+        let lateral_off = st
+            .lateral_offset_mm
+            .ok_or_else(|| StepError::MissingState("lateral_offset_mm".to_string()))?;
+        (st.resolved_rotary.center_wcs.y, lateral_off)
+    };
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
+        .map_err(|e| StepError::Assertion(format!("4-axis fixed flowline inspect failed: {e}")))?;
+    world.record_observation(
+        "rotary_4ax.fixed_y_mm",
+        format!(
+            "[{:.4}, {:.4}]",
+            rep.summary.bounds_min_wcs[1], rep.summary.bounds_max_wcs[1]
+        ),
+    );
+    verify_fixed_lateral_offset_flowline_report(&rep, center_y, lateral_off)
 }
 
 // ── Rotary Generation Safety / Compatibility Errors ──────────────────────────────────────────────
@@ -616,4 +749,39 @@ fn then_rotary_gen_fails_with_kind(
     kind: CamRotaryGenErrorKind,
 ) -> Result<(), StepError> {
     verify_rotary_gen_error(&world.cam_2d.last_gen_errors, kind)
+}
+
+#[cfg(test)]
+mod p54_m7_tests {
+    use chip_cam::{
+        Operation, OperationKind, ToolpathBuilder, ToolpathInspectContext, inspect_toolpath,
+    };
+
+    use super::*;
+
+    #[test]
+    fn negative_rotary_core_report_verifiers_reject_empty_reports() {
+        let op = Operation::new("op_r", "Rot", OperationKind::Rotary4AxisSim);
+        let rep = inspect_toolpath(&ToolpathInspectContext {
+            op: &op,
+            toolpath: &ToolpathBuilder::new("op_r").finish(),
+            resolved_setup: None,
+            tool: None,
+            doc: None,
+            sketches: &[],
+            shared_avoid_regions: &[],
+            fixtures: &[],
+            display_unit: DisplayUnit::Millimeter,
+            include_clearances: false,
+        });
+        assert!(
+            verify_simultaneous_4axis_off_centerline_report(
+                &rep,
+                RotaryAxisKind::XAxis,
+                DVec3::ZERO
+            )
+            .is_err()
+        );
+        assert!(verify_fixed_lateral_offset_flowline_report(&rep, 0.0, 2.5).is_err());
+    }
 }

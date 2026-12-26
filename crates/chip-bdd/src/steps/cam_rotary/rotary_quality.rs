@@ -223,17 +223,35 @@ pub(super) fn when_gen_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepE
             out.errors
         )));
     }
-    let (_, tp_full) = cache_both
-        .get_for_operation(&proj_both, 0, 0, 1)
-        .ok_or_else(|| StepError::MissingState("tp_full".to_string()))?;
-    let (_, tp_low) = cache_both
-        .get_for_operation(&proj_both, 0, 1, 1)
-        .ok_or_else(|| StepError::MissingState("tp_low".to_string()))?;
+    let empty_files = std::collections::BTreeMap::new();
+    let env_both = crate::driver::p54_types::P54QueryEnv {
+        project: Some(&proj_both),
+        cad_doc: Some(&st.doc),
+        primary_model_bytes: model_ref,
+        model_files: &empty_files,
+        cad_revision: 1,
+        toolpath_cache: &cache_both,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let rep_full = world
+        .driver
+        .query_toolpath_inspection(&env_both, 0, 0, false)?
+        .map_err(|e| {
+            StepError::Assertion(format!("inspect stepped ceiling op_full failed: {e}"))
+        })?;
+    let rep_low = world
+        .driver
+        .query_toolpath_inspection(&env_both, 0, 1, false)?
+        .map_err(|e| StepError::Assertion(format!("inspect stepped ceiling op_low failed: {e}")))?;
+    world.mark_driver_exercised();
 
-    st.pass_full = tp_full.stats.pass_count;
-    st.pass_low = tp_low.stats.pass_count;
+    st.pass_full = rep_full.summary.pass_count;
+    st.pass_low = rep_low.summary.pass_count;
 
-    let proj_low = make_single_setup_project(
+    let mut proj_low = make_single_setup_project(
         &st.label,
         model_ref,
         st.setup_cfg.clone(),
@@ -242,8 +260,13 @@ pub(super) fn when_gen_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepE
         vec![st.op_low.clone()],
     );
     let mut cache_low = ToolpathCache::new(8);
-    if let Some(hash) = cache_low.snapshot_hashes(&proj_low, 1).op_hash(0, 0) {
-        cache_low.insert(st.op_low.id.clone(), hash, tp_low);
+    let out_low =
+        generate_for_project(world, &mut proj_low, &st.doc, 1, &mut cache_low, model_ref)?;
+    if !out_low.is_ok() {
+        return Err(StepError::Execution(format!(
+            "gen stepped ceiling op_low failed: {:?}",
+            out_low.errors
+        )));
     }
 
     st.proj_low = Some(proj_low);
@@ -267,8 +290,9 @@ pub(super) fn when_sim_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepE
 
     st.sim_checks.clear();
     let mut sim_results = Vec::with_capacity(2);
+    world.sim_results.clear();
     for engine in [SimEngineKind::Heightmap, SimEngineKind::TriDexel] {
-        let sim =
+        let mut sim =
             simulate_project_setup(world, proj_low, &st.doc, &st.cache_low, model_ref, engine)?;
         let err_rep = sim.error_report.as_ref().ok_or_else(|| {
             StepError::Assertion(format!(
@@ -285,8 +309,14 @@ pub(super) fn when_sim_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepE
             max_gouge_mm: err_rep.max_gouge_mm,
             max_allowed_mm: max_allowed,
         });
+        if let Some(full) = sim.full_result.take() {
+            world.sim_results = vec![full];
+        }
         sim_results.push(sim);
     }
+    world.project = Some(proj_low.clone());
+    world.cad_doc = Some(st.doc.clone());
+    world.toolpath_cache = st.cache_low.clone();
     world.driver_sim_results = sim_results;
     world.cam_rotary.stepped_ceiling = Some(st);
     Ok(())
@@ -602,7 +632,7 @@ pub(super) fn when_sim_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(),
         SimEngineKind::Heightmap,
         verify_cfg,
     );
-    let sim_2lin = world.driver.simulate_setup(req_2lin)?;
+    let mut sim_2lin = world.driver.simulate_setup(req_2lin)?;
     let env_2lin = crate::driver::p54_types::P54QueryEnv {
         project: Some(proj_2lin),
         cad_doc: Some(&st.doc_2lin),
@@ -610,7 +640,7 @@ pub(super) fn when_sim_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(),
         model_files: &empty_files,
         cad_revision: 1,
         toolpath_cache: &st.cache_2lin,
-        sim_results: &[],
+        sim_results: sim_2lin.full_result.as_slice(),
         tool_library: None,
         project_dir: None,
         has_simulated_setup: true,
@@ -656,6 +686,14 @@ pub(super) fn when_sim_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(),
         max_gouge_mm: rz2.max_gouge_mm,
         in_tol_pct: rz2.in_tol_pct,
     });
+    world.sim_results.clear();
+    if let Some(full) = sim_2lin.full_result.take() {
+        world.sim_results.push(full);
+    }
+    world.project = Some(proj_2lin.clone());
+    world.cad_doc = Some(st.doc_2lin.clone());
+    world.toolpath_cache = st.cache_2lin.clone();
+    world.set_primary_model_bytes("rotary_shaft.stl", st.stl_2lin.clone());
     world.driver_sim_results = vec![sim_4ax, sim_2lin];
     world.cam_rotary.rotary_cusp_quality = Some(st);
     Ok(())

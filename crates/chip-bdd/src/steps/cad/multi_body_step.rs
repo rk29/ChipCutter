@@ -9,7 +9,7 @@ use chip_cam::{
     SetupPartPlacement, StockConfig, WorkOffsetSlot,
 };
 use chip_math::{Aabb3, DVec2, DVec3};
-use chip_project::{ModelEntry, ProjectDocument, compose_setup_cad_document, compute_sha256_hex};
+use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 
 use crate::{
     builders::{
@@ -19,7 +19,7 @@ use crate::{
         },
         tools::{flat_endmill, twist_drill},
     },
-    driver::load_part_cads_from_files,
+    driver::p54_types::{SetupClearanceReport, SetupInspectionReport},
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -258,7 +258,116 @@ pub(super) fn when_import_multi_body_or_assembly_step(
     Ok(())
 }
 
+fn wcs_point_to_world(p: [f64; 3], insp: &SetupInspectionReport) -> DVec3 {
+    let o = DVec3::from_array(insp.wcs_origin_world_mm);
+    let x = DVec3::from_array(insp.wcs_x_axis);
+    let y = DVec3::from_array(insp.wcs_y_axis);
+    let z = DVec3::from_array(insp.wcs_z_axis);
+    o + x * p[0] + y * p[1] + z * p[2]
+}
+
+fn wcs_aabb_to_world(min_wcs: [f64; 3], max_wcs: [f64; 3], insp: &SetupInspectionReport) -> Aabb3 {
+    let mut out = Aabb3::EMPTY;
+    for x in [min_wcs[0], max_wcs[0]] {
+        for y in [min_wcs[1], max_wcs[1]] {
+            for z in [min_wcs[2], max_wcs[2]] {
+                out.extend_point(wcs_point_to_world([x, y, z], insp));
+            }
+        }
+    }
+    out
+}
+
+/// Verifies selectable per-body placement entries via [`SetupClearanceReport`].
+pub fn verify_multibody_selectable_entries_report(
+    rep: &SetupClearanceReport,
+    expected_count: usize,
+) -> Result<(), StepError> {
+    if rep.placed_instance_count != expected_count || rep.instances.len() != expected_count {
+        return Err(StepError::Assertion(format!(
+            "expected {expected_count} independently selectable per-body entries, got count={} instances={}",
+            rep.placed_instance_count,
+            rep.instances.len()
+        )));
+    }
+    let mut seen_keys = std::collections::BTreeSet::new();
+    for (idx, inst) in rep.instances.iter().enumerate() {
+        if inst.body_index.is_none() {
+            return Err(StepError::Assertion(format!(
+                "instance #{idx} ('{}') missing body_index",
+                inst.part_key
+            )));
+        }
+        if inst.size_mm[0] <= 1e-4 || inst.size_mm[1] <= 1e-4 || inst.size_mm[2] <= 1e-4 {
+            return Err(StepError::Assertion(format!(
+                "instance #{idx} ('{}') has degenerate AABB size {:?}",
+                inst.part_key, inst.size_mm
+            )));
+        }
+        if !seen_keys.insert(inst.part_key.clone()) {
+            return Err(StepError::Assertion(format!(
+                "duplicate selectable part_key '{}'",
+                inst.part_key
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Verifies relative position & orientation bounds of every body/instance via
+/// [`SetupClearanceReport`] + [`SetupInspectionReport`].
+pub fn verify_multibody_relative_placements_report(
+    clr: &SetupClearanceReport,
+    insp: &SetupInspectionReport,
+    expected: &[ExpectedBodySpec],
+    tol_mm: f64,
+) -> Result<(), StepError> {
+    if clr.instances.len() != expected.len() {
+        return Err(StepError::Assertion(format!(
+            "body count mismatch: got {}, expected {}",
+            clr.instances.len(),
+            expected.len()
+        )));
+    }
+    let actual_aabbs: Vec<Aabb3> = clr
+        .instances
+        .iter()
+        .map(|inst| wcs_aabb_to_world(inst.aabb_min_wcs, inst.aabb_max_wcs, insp))
+        .collect();
+    let mut used = vec![false; actual_aabbs.len()];
+    for exp in expected {
+        let mut best_match: Option<(usize, f64)> = None;
+        for (bi, actual) in actual_aabbs.iter().enumerate() {
+            if used[bi] || !actual.is_valid() {
+                continue;
+            }
+            let min_err = (actual.min - exp.expected_min).abs().max_element();
+            let max_err = (actual.max - exp.expected_max).abs().max_element();
+            let err = min_err.max(max_err);
+            if best_match.is_none_or(|(_, best)| err < best) {
+                best_match = Some((bi, err));
+            }
+        }
+        let Some((bi, err)) = best_match else {
+            return Err(StepError::Assertion(format!(
+                "no unmatched solid body found for expected '{}'",
+                exp.name
+            )));
+        };
+        if err > tol_mm {
+            let actual = actual_aabbs[bi];
+            return Err(StepError::Assertion(format!(
+                "body '{}' bounds {:?}..{:?} deviate by {:.4} mm > tol {:.4} mm from expected {:?}..{:?}",
+                exp.name, actual.min, actual.max, err, tol_mm, exp.expected_min, exp.expected_max
+            )));
+        }
+        used[bi] = true;
+    }
+    Ok(())
+}
+
 /// Public verifier for Scenario 1 & 2 selectable body/instance entries (negative-testable).
+#[cfg(test)]
 pub fn verify_multibody_selectable_entries(
     doc: &CadDocument,
     effective_placements: &[SetupPartPlacement],
@@ -307,6 +416,7 @@ pub fn verify_multibody_selectable_entries(
 }
 
 /// Public verifier for Scenario 1 & 2 relative position & orientation bounds (negative-testable).
+#[cfg(test)]
 pub fn verify_multibody_relative_placements(
     doc: &CadDocument,
     expected: &[ExpectedBodySpec],
@@ -353,41 +463,51 @@ pub fn verify_multibody_relative_placements(
 }
 
 fn then_project_exposes_each_solid_body(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cad_state.multi_body;
-    let doc = st
-        .imported_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported multi-body STEP doc".to_string()))?;
-    verify_multibody_selectable_entries(doc, &st.effective_placements, st.expected_bodies.len())
+    let expected_count = world.cad_state.multi_body.expected_bodies.len();
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("multi-body clearances query failed: {e}")))?;
+    world.record_observation(
+        "multibody.placed_instance_count",
+        format!("{}", clr.placed_instance_count),
+    );
+    verify_multibody_selectable_entries_report(&clr, expected_count)
 }
 
 fn then_imported_bodies_preserve_relative_positions(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cad_state.multi_body;
-    let doc = st
-        .imported_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported multi-body STEP doc".to_string()))?;
-    verify_multibody_relative_placements(doc, &st.expected_bodies, MULTIBODY_POS_TOL_MM)
+    let expected = world.cad_state.multi_body.expected_bodies.clone();
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("multi-body clearances query failed: {e}")))?;
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("multi-body setup inspect failed: {e}")))?;
+    verify_multibody_relative_placements_report(&clr, &insp, &expected, MULTIBODY_POS_TOL_MM)
 }
 
 fn then_project_creates_distinct_assembly_entries(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cad_state.multi_body;
-    let doc = st
-        .imported_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported STEP assembly doc".to_string()))?;
-    verify_multibody_selectable_entries(doc, &st.effective_placements, st.expected_bodies.len())
+    let expected_count = world.cad_state.multi_body.expected_bodies.len();
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("assembly clearances query failed: {e}")))?;
+    world.record_observation(
+        "assembly.placed_instance_count",
+        format!("{}", clr.placed_instance_count),
+    );
+    verify_multibody_selectable_entries_report(&clr, expected_count)
 }
 
 fn then_imported_assembly_preserves_orientation_and_position(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = &world.cad_state.multi_body;
-    let doc = st
-        .imported_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported STEP assembly doc".to_string()))?;
-    verify_multibody_relative_placements(doc, &st.expected_bodies, MULTIBODY_POS_TOL_MM)
+    let expected = world.cad_state.multi_body.expected_bodies.clone();
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("assembly clearances query failed: {e}")))?;
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("assembly setup inspect failed: {e}")))?;
+    verify_multibody_relative_placements_report(&clr, &insp, &expected, MULTIBODY_POS_TOL_MM)
 }
 
 // ── Scenario 3: Moving one body inside a multi-body STEP setup ───────────────────────────────────
@@ -540,6 +660,7 @@ fn when_reposition_targeted_body(world: &mut BddWorld) -> Result<(), StepError> 
 }
 
 /// Public verifier checking sibling body AABB remained unchanged after target body move (reusable step library).
+#[cfg(test)]
 pub fn verify_sibling_body_undisturbed(
     composed_doc: &CadDocument,
     sibling_key: &PartKey,
@@ -607,77 +728,90 @@ pub fn verify_toolpath_aligned_with_moved_body(
 }
 
 fn then_sibling_bodies_remain_at_prior_positions(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let prior_aabb = world
         .cad_state
         .multi_body
         .prior_sibling_aabb
         .ok_or_else(|| StepError::MissingState("prior_sibling_aabb".to_string()))?;
-    let part_cads = load_part_cads_from_files(project, &world.model_files)?;
-    let composed = compose_setup_cad_document(project, 0, &part_cads)
-        .map_err(|e| StepError::Execution(format!("compose setup CAD: {e}")))?;
-    let sibling_key = PartKey::model_body("model_1", world.cad_state.multi_body.sibling_body_index);
-    verify_sibling_body_undisturbed(
-        &composed.doc,
-        &sibling_key,
-        &prior_aabb,
-        MULTIBODY_POS_TOL_MM,
-    )
+    let sibling_bi = world.cad_state.multi_body.sibling_body_index;
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("sibling clearances query failed: {e}")))?;
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("sibling setup inspect failed: {e}")))?;
+    let sibling_inst = clr
+        .instances
+        .iter()
+        .find(|inst| inst.body_index == Some(sibling_bi))
+        .ok_or_else(|| {
+            StepError::Assertion(format!(
+                "sibling body #{sibling_bi} missing from SetupClearanceReport instances"
+            ))
+        })?;
+    let actual = wcs_aabb_to_world(sibling_inst.aabb_min_wcs, sibling_inst.aabb_max_wcs, &insp);
+    let min_err = (actual.min - prior_aabb.min).abs().max_element();
+    let max_err = (actual.max - prior_aabb.max).abs().max_element();
+    world.record_observation(
+        "multibody.sibling_max_drift_mm",
+        format!("{:.4}", min_err.max(max_err)),
+    );
+    if min_err > MULTIBODY_POS_TOL_MM || max_err > MULTIBODY_POS_TOL_MM {
+        return Err(StepError::Assertion(format!(
+            "sibling body moved unexpectedly: actual {:?}..{:?}, prior {:?}..{:?}",
+            actual.min, actual.max, prior_aabb.min, prior_aabb.max
+        )));
+    }
+    Ok(())
 }
 
 fn then_op_aligns_with_moved_body(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let prior_aabb = world
-        .cad_state
-        .multi_body
-        .moved_body_prior_aabb
-        .ok_or_else(|| StepError::MissingState("moved_body_prior_aabb".to_string()))?;
-    let shift = world.cad_state.multi_body.moved_body_shift_xy;
-    let op_id = &world.cad_state.multi_body.bound_op_id;
-    let op_idx = project.setups[0]
-        .operations
-        .iter()
-        .position(|o| o.id == *op_id)
-        .ok_or_else(|| StepError::MissingState(format!("op '{op_id}'")))?;
+    let (prior_aabb, shift, op_idx) = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let prior_aabb = world
+            .cad_state
+            .multi_body
+            .moved_body_prior_aabb
+            .ok_or_else(|| StepError::MissingState("moved_body_prior_aabb".to_string()))?;
+        let shift = world.cad_state.multi_body.moved_body_shift_xy;
+        let op_id = &world.cad_state.multi_body.bound_op_id;
+        let op_idx = project.setups[0]
+            .operations
+            .iter()
+            .position(|o| o.id == *op_id)
+            .ok_or_else(|| StepError::MissingState(format!("op '{op_id}'")))?;
+        (prior_aabb, shift, op_idx)
+    };
 
-    let part_cads = load_part_cads_from_files(project, &world.model_files)?;
-    let composed = compose_setup_cad_document(project, 0, &part_cads)
-        .map_err(|e| StepError::Execution(format!("compose setup CAD: {e}")))?;
-    let resolved = project.setups[0]
-        .resolve_with_sketches(&composed.doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve setup: {e}")))?;
-    let wcs_posed = resolved.wcs_frame_posed();
-
-    let (_, tp) = world
-        .toolpath_cache
-        .get_for_operation(project, 0, op_idx, world.cad_revision)
-        .ok_or_else(|| StepError::Assertion(format!("missing cached toolpath for '{op_id}'")))?;
-
-    let mut cut_min = DVec2::splat(f64::INFINITY);
-    let mut cut_max = DVec2::splat(f64::NEG_INFINITY);
-    for seg in &tp.segments_wcs {
-        if !matches!(seg.motion, chip_cam::SegmentMotion3D::Rapid) {
-            for pt_wcs in [seg.start_wcs, seg.end_wcs] {
-                let pt_world = wcs_posed.local_to_world_point(pt_wcs);
-                cut_min = cut_min.min(DVec2::new(pt_world.x, pt_world.y));
-                cut_max = cut_max.max(DVec2::new(pt_world.x, pt_world.y));
-            }
-        }
-    }
-    if !cut_min.x.is_finite() || !cut_max.x.is_finite() {
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("moved body setup inspect failed: {e}")))?;
+    let tp_rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, op_idx, false))?
+        .map_err(|e| StepError::Assertion(format!("moved body toolpath inspect failed: {e}")))?;
+    if tp_rep.summary.cut_move_count + tp_rep.summary.finish_cut_move_count == 0 {
         return Err(StepError::Assertion(
             "generated contour toolpath has zero cutting segments".to_string(),
         ));
     }
-    let tp_center_world = (cut_min + cut_max) * 0.5;
+    let cut_aabb_world = wcs_aabb_to_world(
+        tp_rep.cutting_bounds_min_wcs,
+        tp_rep.cutting_bounds_max_wcs,
+        &insp,
+    );
+    let tp_center_world = DVec2::new(cut_aabb_world.center().x, cut_aabb_world.center().y);
     let prior_center = DVec2::new(prior_aabb.center().x, prior_aabb.center().y);
     let expected_new_center = prior_center + shift;
+    world.record_observation(
+        "multibody.moved_op_center_world_xy",
+        format!(
+            "({:.2}, {:.2}) vs expected ({:.2}, {:.2})",
+            tp_center_world.x, tp_center_world.y, expected_new_center.x, expected_new_center.y
+        ),
+    );
 
     // Allow 2.0 mm tolerance for lead-in/lead-out asymmetry on the outer contour
     verify_toolpath_aligned_with_moved_body(tp_center_world, expected_new_center, prior_center, 2.0)
