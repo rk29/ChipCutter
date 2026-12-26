@@ -343,11 +343,11 @@ fn all_tutorials_are_indexed_with_valid_numbered_files() {
         numbered_files.push(name.to_string());
     }
 
-    const EXPECTED_TUTORIAL_COUNT: usize = 36;
+    const EXPECTED_TUTORIAL_COUNT: usize = 39;
     assert_eq!(
         numbered_files.len(),
         EXPECTED_TUTORIAL_COUNT,
-        "expected {EXPECTED_TUTORIAL_COUNT} numbered tutorials (00..=35) under {}, found {}",
+        "expected {EXPECTED_TUTORIAL_COUNT} numbered tutorials (00..=38) under {}, found {}",
         tutorials_dir.display(),
         numbered_files.len()
     );
@@ -385,7 +385,7 @@ fn all_tutorials_are_indexed_with_valid_numbered_files() {
 fn landing_page_and_progression_dashboard_stay_synchronized() {
     let root = repo_root();
     let expected_samples = SAMPLE_CATALOG.len() + 1;
-    let expected_tutorials = 36usize;
+    let expected_tutorials = 39usize;
 
     // 1. docs/index.html sample/tutorial counts & local thumbnail images
     let index_path = root.join("docs/index.html");
