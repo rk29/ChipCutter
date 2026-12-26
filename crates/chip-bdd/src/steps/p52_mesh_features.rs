@@ -27,11 +27,12 @@ use crate::{
     },
     driver::p52_types::{
         P52CoreOutcome, P52CoreRequest, P52ProbeSpec, verify_mesh_summary_closed_outer_silhouette,
-        verify_mesh_summary_external_boss_dia, verify_patterned_drill_hole_spacing,
+        verify_mesh_summary_external_boss_dia,
     },
     registry::{StepError, StepRegistry},
     steps::{
         p52_vertical_pocket::{configure_convex_bar_end_pocket_op, make_p52_flat_endmill},
+        p54_toolpath_inspector::query_toolpath_inspection_ok,
         params::{P52MeshCamCutter, P52MeshCamStrategy},
     },
     template::StepArgs,
@@ -822,28 +823,41 @@ fn then_patterned_drill_spacing_matches(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let pitch_x = args.var_num("pitch_x")?;
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup = project
-        .setups
-        .get(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    let op_id = world
-        .p52
-        .patterned_drill_op_id
-        .as_deref()
-        .or_else(|| setup.operations.first().map(|o| o.id.as_str()))
-        .ok_or_else(|| StepError::MissingState("patterned_drill_op_id".to_string()))?;
-    let op_idx = setup
-        .operations
-        .iter()
-        .position(|o| o.id == op_id)
-        .ok_or_else(|| StepError::MissingState(format!("operation '{op_id}'")))?;
-    let (_, tp) = world
-        .toolpath_cache
-        .get_for_operation(project, world.active_setup_idx, op_idx, world.cad_revision)
-        .ok_or_else(|| StepError::MissingState("cached patterned drill toolpath".to_string()))?;
-    verify_patterned_drill_hole_spacing(&tp, pitch_x, 0.05)
+    let setup_idx = world.active_setup_idx;
+    let op_idx = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let setup = project
+            .setups
+            .get(setup_idx)
+            .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+        let op_id = world
+            .p52
+            .patterned_drill_op_id
+            .as_deref()
+            .or_else(|| setup.operations.first().map(|o| o.id.as_str()))
+            .ok_or_else(|| StepError::MissingState("patterned_drill_op_id".to_string()))?;
+        setup
+            .operations
+            .iter()
+            .position(|o| o.id == op_id)
+            .ok_or_else(|| StepError::MissingState(format!("operation '{op_id}'")))?
+    };
+    let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
+    if rep.summary.drill_cycle_count < 2 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 2 patterned drill cycles, got {}",
+            rep.summary.drill_cycle_count
+        )));
+    }
+    let span_x = rep.summary.bounds_max_wcs[0] - rep.summary.bounds_min_wcs[0];
+    if (span_x - pitch_x).abs() > 0.05 {
+        return Err(StepError::Assertion(format!(
+            "patterned drill hole X spacing {span_x:.3} mm != expected pitch_x={pitch_x:.3} mm (tol=0.05 mm)"
+        )));
+    }
+    world.record_observation("patterned_drill.span_x_mm", format!("{span_x:.3}"));
+    Ok(())
 }

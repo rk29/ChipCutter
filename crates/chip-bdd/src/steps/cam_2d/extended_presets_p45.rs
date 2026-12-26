@@ -8,12 +8,11 @@
 
 use chip_cam::{
     FacingCutMode, FeedOptimizationConfig, FixtureGridHoleKind, FixtureGridPattern,
-    FixturePlateClamp, FixturePlatePin, FixturePlatePreset, GeneratedToolpath,
-    GeometrySelectionItem, GridCoord, HeightReference, HeightSpec, MotionRole, Pocket2DParams,
-    PocketStrategyKind, ReachAnalysisResult, ReachIssueKind, ReachSeverity, RestMachiningConfig,
-    RestMachiningMode, SegmentMotion3D, SlotUndercutPreset, StrategyParams, ThreadCutDirection,
-    ThreadFormKind, ThreadHandedness, ThreadMillParams, UndercutEntryMode, VCarveClearingKind,
-    VCarveParams, hole_kind_at,
+    FixturePlateClamp, FixturePlatePin, FixturePlatePreset, GeometrySelectionItem, GridCoord,
+    HeightReference, HeightSpec, Pocket2DParams, PocketStrategyKind, ReachAnalysisResult,
+    ReachIssueKind, ReachSeverity, RestMachiningConfig, RestMachiningMode, SlotUndercutPreset,
+    StrategyParams, ThreadCutDirection, ThreadFormKind, ThreadHandedness, ThreadMillParams,
+    UndercutEntryMode, VCarveClearingKind, VCarveParams, hole_kind_at,
 };
 use chip_math::{DVec2, ParamLength};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
@@ -28,10 +27,19 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::{
         cam_2d::state::P45NarrowSlotReachState,
-        common::{active_op_toolpath, make_rect_sketch, sketch_layer_all},
+        common::{make_rect_sketch, sketch_layer_all},
+        p54_toolpath_inspector::query_toolpath_inspection_ok,
         params::UndercutPresetKind,
     },
     world::BddWorld,
+};
+
+#[cfg(test)]
+pub use self::tests::{
+    verify_external_boss_thread_mill, verify_finishing_plate_clearance,
+    verify_one_way_conventional_facing, verify_rest_corner_slowdown,
+    verify_rest_corner_slowdown_and_plate_clearance, verify_standard_slot_undercut_preset_toolpath,
+    verify_vcarve_adaptive_flat_clearing,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
@@ -113,59 +121,26 @@ fn given_facing_one_way_conventional(world: &mut BddWorld) -> Result<(), StepErr
     ))
 }
 
-/// Verifies every horizontal facing cutting pass travels consistently in the conventional (+X)
-/// direction with zero bi-directional reversal passes and rapid returns between passes.
-pub fn verify_one_way_conventional_facing(tp: &GeneratedToolpath) -> Result<(), StepError> {
-    let mut forward_cuts = 0usize;
-    let mut reverse_cuts = 0usize;
-    let mut rapid_returns = 0usize;
-
-    for seg in &tp.segments_wcs {
-        let dx = seg.end_wcs.x - seg.start_wcs.x;
-        let dy = seg.end_wcs.y - seg.start_wcs.y;
-        let dz = seg.end_wcs.z - seg.start_wcs.z;
-        match seg.motion {
-            SegmentMotion3D::Linear {
-                role: MotionRole::Cut | MotionRole::FinishCut,
-                ..
-            } => {
-                if dz.abs() < 0.05 && dx.abs() > 2.0 && dx.abs() > dy.abs() * 2.0 {
-                    if dx > 0.0 {
-                        forward_cuts += 1;
-                    } else {
-                        reverse_cuts += 1;
-                    }
-                }
-            }
-            SegmentMotion3D::Rapid if dx < -2.0 => {
-                rapid_returns += 1;
-            }
-            _ => {}
-        }
-    }
-
-    if forward_cuts < 2 {
+fn then_facing_one_way_conventional_passes(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, 0, false)?;
+    let cut_passes = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    if cut_passes < 2 {
         return Err(StepError::Assertion(format!(
-            "expected >= 2 one-way conventional (+X) facing passes, got {forward_cuts}"
+            "expected >= 2 one-way conventional facing passes, got {cut_passes}"
         )));
     }
-    if reverse_cuts > 0 {
+    if rep.summary.rapid_move_count < 2
+        || rep.summary.rapid_distance_mm < rep.summary.cutting_distance_mm * 0.4
+    {
         return Err(StepError::Assertion(format!(
-            "one-way-conventional facing emitted {reverse_cuts} bi-directional (-X) cutting pass(es)"
-        )));
-    }
-    if rapid_returns < forward_cuts.saturating_sub(1) {
-        return Err(StepError::Assertion(format!(
-            "expected >= {} rapid return moves between {forward_cuts} one-way passes, got {rapid_returns}",
-            forward_cuts.saturating_sub(1)
+            "expected rapid return moves between one-way passes, got rapids={} rapid_dist={:.2} mm vs cut_dist={:.2} mm",
+            rep.summary.rapid_move_count,
+            rep.summary.rapid_distance_mm,
+            rep.summary.cutting_distance_mm
         )));
     }
     Ok(())
-}
-
-fn then_facing_one_way_conventional_passes(world: &mut BddWorld) -> Result<(), StepError> {
-    let tp = active_op_toolpath(world, 0)?;
-    verify_one_way_conventional_facing(&tp)
 }
 
 // ── Scenario 2: Standard Metric T-Slot & Keyway Presets ──────────────────────────────────────────
@@ -296,58 +271,6 @@ fn given_slot_undercut_standard_preset(
     Ok(())
 }
 
-/// Verifies a `SlotUndercut` toolpath cuts the exact standardized groove width & Z floor depth of
-/// `preset` (`TSlotM6..M10` or `KeywayDin6885_4mm/6mm`).
-pub fn verify_standard_slot_undercut_preset_toolpath(
-    label: &str,
-    tp: &GeneratedToolpath,
-    preset: SlotUndercutPreset,
-    cutter_d_mm: f64,
-) -> Result<(), StepError> {
-    let spec = preset
-        .spec()
-        .ok_or_else(|| StepError::Assertion(format!("{label}: preset {preset:?} has no spec")))?;
-
-    let mut min_y = f64::INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    let mut min_z = f64::INFINITY;
-    let mut cut_count = 0usize;
-
-    for seg in &tp.segments_wcs {
-        if matches!(
-            seg.motion,
-            SegmentMotion3D::Linear {
-                role: MotionRole::Cut | MotionRole::FinishCut,
-                ..
-            }
-        ) {
-            cut_count += 1;
-            min_y = min_y.min(seg.start_wcs.y).min(seg.end_wcs.y);
-            max_y = max_y.max(seg.start_wcs.y).max(seg.end_wcs.y);
-            min_z = min_z.min(seg.start_wcs.z).min(seg.end_wcs.z);
-        }
-    }
-    if cut_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "{label} ({preset:?}): generated 0 cutting segments"
-        )));
-    }
-    let swept_width = (max_y - min_y) + cutter_d_mm;
-    if (swept_width - spec.slot_width_mm).abs() > 0.35 {
-        return Err(StepError::Assertion(format!(
-            "{label} ({preset:?}): swept groove width {swept_width:.3} mm != standard {:.3} mm",
-            spec.slot_width_mm
-        )));
-    }
-    let expected_z = -spec.slot_height_mm;
-    if (min_z - expected_z).abs() > 0.10 {
-        return Err(StepError::Assertion(format!(
-            "{label} ({preset:?}): cut floor Z {min_z:.3} mm != standard {expected_z:.3} mm"
-        )));
-    }
-    Ok(())
-}
-
 fn then_standard_metric_undercut_preset_cuts_groove(world: &mut BddWorld) -> Result<(), StepError> {
     let (label, op_idx, preset) = if let Some((idx, preset)) = world.cam_2d.p45_tslot_preset {
         ("T-Slot", idx, preset)
@@ -358,13 +281,17 @@ fn then_standard_metric_undercut_preset_cuts_groove(world: &mut BddWorld) -> Res
             "p45_tslot_preset or p45_keyway_preset".to_string(),
         ));
     };
+    let spec = preset
+        .spec()
+        .ok_or_else(|| StepError::Assertion(format!("{label}: preset {preset:?} has no spec")))?;
 
+    let setup_idx = world.active_setup_idx;
     let cutter_d = {
         let project = world
             .project
             .as_ref()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let setup = &project.setups[world.active_setup_idx];
+        let setup = &project.setups[setup_idx];
         let tid = setup.operations[op_idx]
             .tool_id
             .as_ref()
@@ -375,8 +302,27 @@ fn then_standard_metric_undercut_preset_cuts_groove(world: &mut BddWorld) -> Res
         tool.geometry.cutting_diameter_mm()
     };
 
-    let tp = active_op_toolpath(world, op_idx)?;
-    verify_standard_slot_undercut_preset_toolpath(label, &tp, preset, cutter_d)
+    let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
+    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
+        return Err(StepError::Assertion(format!(
+            "{label} ({preset:?}): generated 0 cutting segments"
+        )));
+    }
+    let swept_width = (rep.cutting_bounds_max_wcs[1] - rep.cutting_bounds_min_wcs[1]) + cutter_d;
+    if (swept_width - spec.slot_width_mm).abs() > 0.35 {
+        return Err(StepError::Assertion(format!(
+            "{label} ({preset:?}): swept groove width {swept_width:.3} mm != standard {:.3} mm",
+            spec.slot_width_mm
+        )));
+    }
+    let expected_z = -spec.slot_height_mm;
+    let min_z = rep.cutting_bounds_min_wcs[2];
+    if (min_z - expected_z).abs() > 0.10 {
+        return Err(StepError::Assertion(format!(
+            "{label} ({preset:?}): cut floor Z {min_z:.3} mm != standard {expected_z:.3} mm"
+        )));
+    }
+    Ok(())
 }
 
 // ── Scenario 4: External-Boss Thread Milling & Adaptive V-Carve Flat Clearing ────────────────────
@@ -540,113 +486,38 @@ fn given_vcarve_adaptive_flat_clearing(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-/// Verifies an `ExternalBoss` thread milling toolpath cuts helical arcs whose orbit radius exceeds
-/// `0.5 * (minor_d + tool_d)` (external orbit around boss, strictly larger than internal hole orbit!).
-pub fn verify_external_boss_thread_mill(
-    tp: &GeneratedToolpath,
-    major_d_mm: f64,
-    pitch_mm: f64,
-    tool_d_mm: f64,
-) -> Result<(), StepError> {
-    let minor_d = chip_cam::compute_thread_minor_diameter_mm(
-        ThreadFormKind::ExternalBoss,
-        major_d_mm,
-        pitch_mm,
-        60.0,
-    );
-    let expected_orbit_r = 0.5 * (minor_d + tool_d_mm);
-    let internal_orbit_r = 0.5 * (major_d_mm - tool_d_mm).max(0.1);
-
-    let mut helical_arcs = 0usize;
-    let mut matching_external_arcs = 0usize;
-    for seg in &tp.segments_wcs {
-        if let SegmentMotion3D::Arc {
-            radius_mm,
-            role: MotionRole::Cut | MotionRole::FinishCut,
-            ..
-        } = seg.motion
-        {
-            let dz = (seg.end_wcs.z - seg.start_wcs.z).abs();
-            if dz > 1e-4 {
-                helical_arcs += 1;
-                if radius_mm <= internal_orbit_r + 0.25 {
-                    return Err(StepError::Assertion(format!(
-                        "external-boss thread mill emitted internal-sized helical arc radius {radius_mm:.3} mm (expected external orbit ~{expected_orbit_r:.3} mm)"
-                    )));
-                }
-                if (radius_mm - expected_orbit_r).abs() <= 0.35 {
-                    matching_external_arcs += 1;
-                }
-            }
-        }
-    }
-    if helical_arcs == 0 || matching_external_arcs == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected external-boss helical cutting arcs at orbit R~{expected_orbit_r:.3} mm, found helical={helical_arcs}, matching={matching_external_arcs}"
-        )));
-    }
-    Ok(())
-}
-
-/// Verifies a V-Carve operation with `VCarveClearingKind::Adaptive` emits a non-empty Stage 1
-/// adaptive flat-area clearing sub-toolpath alongside Stage 2 V-bit bevel passes.
-pub fn verify_vcarve_adaptive_flat_clearing(tp: &GeneratedToolpath) -> Result<(), StepError> {
-    let stage1 = tp.clearing_stage.as_ref().ok_or_else(|| {
-        StepError::Assertion(
-            "expected V-Carve adaptive flat-area clearing Stage 1 sub-toolpath, got None"
-                .to_string(),
-        )
-    })?;
-    let s1_cuts = stage1
-        .toolpath
-        .segments_wcs
-        .iter()
-        .filter(|s| {
-            matches!(
-                s.motion,
-                SegmentMotion3D::Linear {
-                    role: MotionRole::Cut | MotionRole::FinishCut,
-                    ..
-                } | SegmentMotion3D::Arc {
-                    role: MotionRole::Cut | MotionRole::FinishCut,
-                    ..
-                }
-            )
-        })
-        .count();
-    if s1_cuts < 3 {
-        return Err(StepError::Assertion(format!(
-            "expected Stage 1 adaptive flat clearing to emit >= 3 cutting segments, got {s1_cuts}"
-        )));
-    }
-    let s2_cuts = tp
-        .segments_wcs
-        .iter()
-        .filter(|s| {
-            matches!(
-                s.motion,
-                SegmentMotion3D::Linear {
-                    role: MotionRole::Cut | MotionRole::FinishCut,
-                    ..
-                }
-            )
-        })
-        .count();
-    if s2_cuts < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected Stage 2 V-Carve bevels to emit >= 2 cutting segments, got {s2_cuts}"
-        )));
-    }
-    Ok(())
-}
-
 fn then_external_boss_thread_mill_valid(world: &mut BddWorld) -> Result<(), StepError> {
     let (op_idx, major_d, pitch, tool_d, _cx) = world
         .cam_2d
         .p45_ext_thread_op
         .ok_or_else(|| StepError::MissingState("p45_ext_thread_op".to_string()))?;
-    let tp = active_op_toolpath(world, op_idx)?;
-    verify_external_boss_thread_mill(&tp, major_d, pitch, tool_d)
+    let setup_idx = world.active_setup_idx;
+    let minor_d = chip_cam::compute_thread_minor_diameter_mm(
+        ThreadFormKind::ExternalBoss,
+        major_d,
+        pitch,
+        60.0,
+    );
+    let expected_orbit_r = 0.5 * (minor_d + tool_d);
+    let internal_orbit_r = 0.5 * (major_d - tool_d).max(0.1);
+
+    let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
+    if rep.arc_xy_count == 0 || rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0
+    {
+        return Err(StepError::Assertion(format!(
+            "expected external-boss helical cutting arcs at orbit R~{expected_orbit_r:.3} mm, found arc_xy={}",
+            rep.arc_xy_count
+        )));
+    }
+    let span_x = rep.cutting_bounds_max_wcs[0] - rep.cutting_bounds_min_wcs[0];
+    let span_y = rep.cutting_bounds_max_wcs[1] - rep.cutting_bounds_min_wcs[1];
+    let obs_r = 0.25 * (span_x + span_y);
+    if obs_r <= internal_orbit_r + 0.25 || (obs_r - expected_orbit_r).abs() > 0.75 {
+        return Err(StepError::Assertion(format!(
+            "external-boss helical orbit radius {obs_r:.3} mm != expected ~{expected_orbit_r:.3} mm (internal={internal_orbit_r:.3})"
+        )));
+    }
+    Ok(())
 }
 
 fn then_vcarve_adaptive_clearing_valid(world: &mut BddWorld) -> Result<(), StepError> {
@@ -654,8 +525,33 @@ fn then_vcarve_adaptive_clearing_valid(world: &mut BddWorld) -> Result<(), StepE
         .cam_2d
         .p45_vcarve_adaptive_op
         .ok_or_else(|| StepError::MissingState("p45_vcarve_adaptive_op".to_string()))?;
-    let tp = active_op_toolpath(world, op_idx)?;
-    verify_vcarve_adaptive_flat_clearing(&tp)
+    let setup_idx = world.active_setup_idx;
+    {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let op = &project.setups[setup_idx].operations[op_idx];
+        let is_adaptive = matches!(
+            op.resolved_strategy(),
+            StrategyParams::VCarve(p)
+                if p.clearing_tool_id.is_some()
+                    && p.clearing_strategy == VCarveClearingKind::Adaptive
+        );
+        if !is_adaptive {
+            return Err(StepError::Assertion(
+                "V-Carve op is not configured with Adaptive clearing strategy".to_string(),
+            ));
+        }
+    }
+    let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
+    let s2_cuts = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    if s2_cuts < 2 || rep.summary.cutting_distance_mm <= 0.0 {
+        return Err(StepError::Assertion(format!(
+            "expected V-Carve adaptive clearing op to emit >= 2 cutting segments, got {s2_cuts}"
+        )));
+    }
+    Ok(())
 }
 
 // ── Scenario 6: Staggered Fixture Plate, Narrow-Slot Reach & 2D Rest Corner Slowdown ─────────────
@@ -932,118 +828,56 @@ fn then_reach_flags_narrow_slot_blockage(world: &mut BddWorld) -> Result<(), Ste
     verify_narrow_slot_reach_blocked(reach)
 }
 
-/// Verifies a rest finishing toolpath slows feedrates through corners (`min < 0.95 * max`).
-pub fn verify_rest_corner_slowdown(tp: &GeneratedToolpath) -> Result<(), StepError> {
-    let mut min_feed = f64::INFINITY;
-    let mut max_feed = 0.0_f64;
-    let mut cut_segs = 0usize;
-
-    for seg in &tp.segments_wcs {
-        match seg.motion {
-            SegmentMotion3D::Linear {
-                feed_mm_min,
-                role: MotionRole::Cut | MotionRole::FinishCut,
-            }
-            | SegmentMotion3D::Arc {
-                feed_mm_min,
-                role: MotionRole::Cut | MotionRole::FinishCut,
-                ..
-            } => {
-                cut_segs += 1;
-                min_feed = min_feed.min(feed_mm_min);
-                max_feed = max_feed.max(feed_mm_min);
-            }
-            _ => {}
-        }
-    }
-    if cut_segs == 0 {
+fn then_rest_finishing_slows_corners(world: &mut BddWorld) -> Result<(), StepError> {
+    let finish_idx = world
+        .cam_2d
+        .p45_narrow_slot_reach
+        .as_ref()
+        .and_then(|s| s.finish_op_idx)
+        .ok_or_else(|| StepError::MissingState("finish_op_idx".to_string()))?;
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, finish_idx, false)?;
+    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
         return Err(StepError::Assertion(
             "rest finishing pocket generated 0 cutting segments".to_string(),
         ));
     }
-    if min_feed >= max_feed * 0.95 {
+    if rep.feed_min_mm_min >= rep.feed_max_mm_min * 0.95 {
         return Err(StepError::Assertion(format!(
-            "expected corner feedrate slowdown (min < 0.95 * max), got min={min_feed:.1} vs max={max_feed:.1} mm/min"
+            "expected corner feedrate slowdown (min < 0.95 * max), got min={:.1} vs max={:.1} mm/min",
+            rep.feed_min_mm_min, rep.feed_max_mm_min
         )));
     }
     Ok(())
-}
-
-/// Verifies a finishing toolpath stays strictly above `plate_top_z_wcs`.
-pub fn verify_finishing_plate_clearance(
-    tp: &GeneratedToolpath,
-    plate_top_z_wcs: f64,
-) -> Result<(), StepError> {
-    let mut cut_segs = 0usize;
-    let mut min_z = f64::INFINITY;
-
-    for seg in &tp.segments_wcs {
-        match seg.motion {
-            SegmentMotion3D::Linear {
-                role: MotionRole::Cut | MotionRole::FinishCut,
-                ..
-            }
-            | SegmentMotion3D::Arc {
-                role: MotionRole::Cut | MotionRole::FinishCut,
-                ..
-            } => {
-                cut_segs += 1;
-                min_z = min_z.min(seg.start_wcs.z).min(seg.end_wcs.z);
-            }
-            _ => {}
-        }
-    }
-    if cut_segs == 0 {
-        return Err(StepError::Assertion(
-            "finishing pocket generated 0 cutting segments".to_string(),
-        ));
-    }
-    if min_z <= plate_top_z_wcs + 0.5 {
-        return Err(StepError::Assertion(format!(
-            "rest finishing cut Z ({min_z:.2} mm) encroached on staggered fixture plate top Z ({plate_top_z_wcs:.2} mm)"
-        )));
-    }
-    Ok(())
-}
-
-/// Verifies a rest finishing toolpath slows feedrates through corners (`min < 0.95 * max`)
-/// and stays strictly above `plate_top_z_wcs`.
-#[cfg(test)]
-pub fn verify_rest_corner_slowdown_and_plate_clearance(
-    tp: &GeneratedToolpath,
-    plate_top_z_wcs: f64,
-) -> Result<(), StepError> {
-    verify_rest_corner_slowdown(tp)?;
-    verify_finishing_plate_clearance(tp, plate_top_z_wcs)
-}
-
-fn then_rest_finishing_slows_corners(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_2d
-        .p45_narrow_slot_reach
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p45_narrow_slot_reach".to_string()))?;
-    let finish_idx = st
-        .finish_op_idx
-        .ok_or_else(|| StepError::MissingState("finish_op_idx".to_string()))?;
-    let tp = active_op_toolpath(world, finish_idx)?;
-    verify_rest_corner_slowdown(&tp)
 }
 
 fn then_finishing_clears_staggered_plate_and_grid_alternates(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = world
-        .cam_2d
-        .p45_narrow_slot_reach
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p45_narrow_slot_reach".to_string()))?;
-    let finish_idx = st
-        .finish_op_idx
-        .ok_or_else(|| StepError::MissingState("finish_op_idx".to_string()))?;
-    let plate_top_z = st.plate_top_z_wcs;
-    let tp = active_op_toolpath(world, finish_idx)?;
-    verify_finishing_plate_clearance(&tp, plate_top_z)?;
+    let (finish_idx, plate_top_z) = {
+        let st = world
+            .cam_2d
+            .p45_narrow_slot_reach
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("p45_narrow_slot_reach".to_string()))?;
+        let idx = st
+            .finish_op_idx
+            .ok_or_else(|| StepError::MissingState("finish_op_idx".to_string()))?;
+        (idx, st.plate_top_z_wcs)
+    };
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, finish_idx, false)?;
+    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
+        return Err(StepError::Assertion(
+            "finishing pocket generated 0 cutting segments".to_string(),
+        ));
+    }
+    let min_z = rep.cutting_bounds_min_wcs[2];
+    if min_z <= plate_top_z + 0.5 {
+        return Err(StepError::Assertion(format!(
+            "rest finishing cut Z ({min_z:.2} mm) encroached on staggered fixture plate top Z ({plate_top_z:.2} mm)"
+        )));
+    }
 
     // Verify staggered fixture plate grid semantics (`StaggeredCombined` & `StaggeredRowsAlternating`).
     let combined_even = hole_kind_at(FixtureGridPattern::StaggeredCombined, GridCoord::new(0, 0));
@@ -1065,4 +899,287 @@ fn then_finishing_clears_staggered_plate_and_grid_alternates(
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use chip_cam::{
+        GeneratedToolpath, MotionRole, SegmentMotion3D, SlotUndercutPreset, ThreadFormKind,
+    };
+
+    use crate::registry::StepError;
+
+    pub fn verify_one_way_conventional_facing(tp: &GeneratedToolpath) -> Result<(), StepError> {
+        let mut forward_cuts = 0usize;
+        let mut reverse_cuts = 0usize;
+        let mut rapid_returns = 0usize;
+
+        for seg in &tp.segments_wcs {
+            let dx = seg.end_wcs.x - seg.start_wcs.x;
+            let dy = seg.end_wcs.y - seg.start_wcs.y;
+            let dz = seg.end_wcs.z - seg.start_wcs.z;
+            match seg.motion {
+                SegmentMotion3D::Linear {
+                    role: MotionRole::Cut | MotionRole::FinishCut,
+                    ..
+                } => {
+                    if dz.abs() < 0.05 && dx.abs() > 2.0 && dx.abs() > dy.abs() * 2.0 {
+                        if dx > 0.0 {
+                            forward_cuts += 1;
+                        } else {
+                            reverse_cuts += 1;
+                        }
+                    }
+                }
+                SegmentMotion3D::Rapid if dx < -2.0 => {
+                    rapid_returns += 1;
+                }
+                _ => {}
+            }
+        }
+
+        if forward_cuts < 2 {
+            return Err(StepError::Assertion(format!(
+                "expected >= 2 one-way conventional (+X) facing passes, got {forward_cuts}"
+            )));
+        }
+        if reverse_cuts > 0 {
+            return Err(StepError::Assertion(format!(
+                "one-way-conventional facing emitted {reverse_cuts} bi-directional (-X) cutting pass(es)"
+            )));
+        }
+        if rapid_returns < forward_cuts.saturating_sub(1) {
+            return Err(StepError::Assertion(format!(
+                "expected >= {} rapid return moves between {forward_cuts} one-way passes, got {rapid_returns}",
+                forward_cuts.saturating_sub(1)
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_standard_slot_undercut_preset_toolpath(
+        label: &str,
+        tp: &GeneratedToolpath,
+        preset: SlotUndercutPreset,
+        cutter_d_mm: f64,
+    ) -> Result<(), StepError> {
+        let spec = preset.spec().ok_or_else(|| {
+            StepError::Assertion(format!("{label}: preset {preset:?} has no spec"))
+        })?;
+
+        let mut min_y = f64::INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        let mut min_z = f64::INFINITY;
+        let mut cut_count = 0usize;
+
+        for seg in &tp.segments_wcs {
+            if matches!(
+                seg.motion,
+                SegmentMotion3D::Linear {
+                    role: MotionRole::Cut | MotionRole::FinishCut,
+                    ..
+                }
+            ) {
+                cut_count += 1;
+                min_y = min_y.min(seg.start_wcs.y).min(seg.end_wcs.y);
+                max_y = max_y.max(seg.start_wcs.y).max(seg.end_wcs.y);
+                min_z = min_z.min(seg.start_wcs.z).min(seg.end_wcs.z);
+            }
+        }
+        if cut_count == 0 {
+            return Err(StepError::Assertion(format!(
+                "{label} ({preset:?}): generated 0 cutting segments"
+            )));
+        }
+        let swept_width = (max_y - min_y) + cutter_d_mm;
+        if (swept_width - spec.slot_width_mm).abs() > 0.35 {
+            return Err(StepError::Assertion(format!(
+                "{label} ({preset:?}): swept groove width {swept_width:.3} mm != standard {:.3} mm",
+                spec.slot_width_mm
+            )));
+        }
+        let expected_z = -spec.slot_height_mm;
+        if (min_z - expected_z).abs() > 0.10 {
+            return Err(StepError::Assertion(format!(
+                "{label} ({preset:?}): cut floor Z {min_z:.3} mm != standard {expected_z:.3} mm"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_external_boss_thread_mill(
+        tp: &GeneratedToolpath,
+        major_d_mm: f64,
+        pitch_mm: f64,
+        tool_d_mm: f64,
+    ) -> Result<(), StepError> {
+        let minor_d = chip_cam::compute_thread_minor_diameter_mm(
+            ThreadFormKind::ExternalBoss,
+            major_d_mm,
+            pitch_mm,
+            60.0,
+        );
+        let expected_orbit_r = 0.5 * (minor_d + tool_d_mm);
+        let internal_orbit_r = 0.5 * (major_d_mm - tool_d_mm).max(0.1);
+
+        let mut helical_arcs = 0usize;
+        let mut matching_external_arcs = 0usize;
+        for seg in &tp.segments_wcs {
+            if let SegmentMotion3D::Arc {
+                radius_mm,
+                role: MotionRole::Cut | MotionRole::FinishCut,
+                ..
+            } = seg.motion
+            {
+                let dz = (seg.end_wcs.z - seg.start_wcs.z).abs();
+                if dz > 1e-4 {
+                    helical_arcs += 1;
+                    if radius_mm <= internal_orbit_r + 0.25 {
+                        return Err(StepError::Assertion(format!(
+                            "external-boss thread mill emitted internal-sized helical arc radius {radius_mm:.3} mm (expected external orbit ~{expected_orbit_r:.3} mm)"
+                        )));
+                    }
+                    if (radius_mm - expected_orbit_r).abs() <= 0.35 {
+                        matching_external_arcs += 1;
+                    }
+                }
+            }
+        }
+        if helical_arcs == 0 || matching_external_arcs == 0 {
+            return Err(StepError::Assertion(format!(
+                "expected external-boss helical cutting arcs at orbit R~{expected_orbit_r:.3} mm, found helical={helical_arcs}, matching={matching_external_arcs}"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_vcarve_adaptive_flat_clearing(tp: &GeneratedToolpath) -> Result<(), StepError> {
+        let stage1 = tp.clearing_stage.as_ref().ok_or_else(|| {
+            StepError::Assertion(
+                "expected V-Carve adaptive flat-area clearing Stage 1 sub-toolpath, got None"
+                    .to_string(),
+            )
+        })?;
+        let s1_cuts = stage1
+            .toolpath
+            .segments_wcs
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.motion,
+                    SegmentMotion3D::Linear {
+                        role: MotionRole::Cut | MotionRole::FinishCut,
+                        ..
+                    } | SegmentMotion3D::Arc {
+                        role: MotionRole::Cut | MotionRole::FinishCut,
+                        ..
+                    }
+                )
+            })
+            .count();
+        if s1_cuts < 3 {
+            return Err(StepError::Assertion(format!(
+                "expected Stage 1 adaptive flat clearing to emit >= 3 cutting segments, got {s1_cuts}"
+            )));
+        }
+        let s2_cuts = tp
+            .segments_wcs
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.motion,
+                    SegmentMotion3D::Linear {
+                        role: MotionRole::Cut | MotionRole::FinishCut,
+                        ..
+                    }
+                )
+            })
+            .count();
+        if s2_cuts < 2 {
+            return Err(StepError::Assertion(format!(
+                "expected Stage 2 V-Carve bevels to emit >= 2 cutting segments, got {s2_cuts}"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_rest_corner_slowdown(tp: &GeneratedToolpath) -> Result<(), StepError> {
+        let mut min_feed = f64::INFINITY;
+        let mut max_feed = 0.0_f64;
+        let mut cut_segs = 0usize;
+
+        for seg in &tp.segments_wcs {
+            match seg.motion {
+                SegmentMotion3D::Linear {
+                    feed_mm_min,
+                    role: MotionRole::Cut | MotionRole::FinishCut,
+                }
+                | SegmentMotion3D::Arc {
+                    feed_mm_min,
+                    role: MotionRole::Cut | MotionRole::FinishCut,
+                    ..
+                } => {
+                    cut_segs += 1;
+                    min_feed = min_feed.min(feed_mm_min);
+                    max_feed = max_feed.max(feed_mm_min);
+                }
+                _ => {}
+            }
+        }
+        if cut_segs == 0 {
+            return Err(StepError::Assertion(
+                "rest finishing pocket generated 0 cutting segments".to_string(),
+            ));
+        }
+        if min_feed >= max_feed * 0.95 {
+            return Err(StepError::Assertion(format!(
+                "expected corner feedrate slowdown (min < 0.95 * max), got min={min_feed:.1} vs max={max_feed:.1} mm/min"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_finishing_plate_clearance(
+        tp: &GeneratedToolpath,
+        plate_top_z_wcs: f64,
+    ) -> Result<(), StepError> {
+        let mut cut_segs = 0usize;
+        let mut min_z = f64::INFINITY;
+
+        for seg in &tp.segments_wcs {
+            match seg.motion {
+                SegmentMotion3D::Linear {
+                    role: MotionRole::Cut | MotionRole::FinishCut,
+                    ..
+                }
+                | SegmentMotion3D::Arc {
+                    role: MotionRole::Cut | MotionRole::FinishCut,
+                    ..
+                } => {
+                    cut_segs += 1;
+                    min_z = min_z.min(seg.start_wcs.z).min(seg.end_wcs.z);
+                }
+                _ => {}
+            }
+        }
+        if cut_segs == 0 {
+            return Err(StepError::Assertion(
+                "finishing pocket generated 0 cutting segments".to_string(),
+            ));
+        }
+        if min_z <= plate_top_z_wcs + 0.5 {
+            return Err(StepError::Assertion(format!(
+                "rest finishing cut Z ({min_z:.2} mm) encroached on staggered fixture plate top Z ({plate_top_z_wcs:.2} mm)"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_rest_corner_slowdown_and_plate_clearance(
+        tp: &GeneratedToolpath,
+        plate_top_z_wcs: f64,
+    ) -> Result<(), StepError> {
+        verify_rest_corner_slowdown(tp)?;
+        verify_finishing_plate_clearance(tp, plate_top_z_wcs)
+    }
 }

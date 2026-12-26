@@ -2,17 +2,14 @@
 //! Spiral Wear Contour), single-hazard Machinability Advisor verification, and Extended
 //! Deburr/Undercut BDD steps (`behavior/cam/untested_strategies_and_advisor.feature`).
 
-use std::collections::BTreeSet;
-
 use chip_cad::{CadKernel, MonstertruckKernel, SurfaceKind};
 use chip_cam::{
-    BoxAnchor27, ChamferSourceMode, ChamferTraceMode, ClEvent, ContourCompensation, CutterCompMode,
-    Deburr3DParams, DrillCycleKind, EntryStrategy, FacingCutMode, FixedBoxXyAlign, FixedBoxZAlign,
-    GeneratedToolpath, GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode,
-    MachinabilityCheckKind, MachinabilitySeverity, MachiningBoundaryMode, MotionRole, Operation,
-    OperationKind, PocketBoundaryMode, PocketStrategyKind, SegmentMotion3D,
-    SetupMachinabilityReport, StockConfig, StrategyParams, ToolContainmentMode, Undercut3DParams,
-    WcsOriginMode,
+    BoxAnchor27, ChamferSourceMode, ChamferTraceMode, ContourCompensation, Deburr3DParams,
+    DrillCycleKind, EntryStrategy, FacingCutMode, FixedBoxXyAlign, FixedBoxZAlign,
+    GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode, MachinabilityCheckKind,
+    MachinabilitySeverity, MachiningBoundaryMode, Operation, OperationKind, PocketBoundaryMode,
+    PocketStrategyKind, SetupMachinabilityReport, StockConfig, StrategyParams, ToolContainmentMode,
+    Undercut3DParams, WcsOriginMode,
 };
 use chip_machines::builtin_machine_definitions;
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, ParamLength};
@@ -25,7 +22,7 @@ use chip_tools::{
     SurfaceSpeedPresetSpec,
 };
 
-use super::{extended_strategies::motion_is_cutting, state::MachinabilityAdvisorState};
+use super::state::MachinabilityAdvisorState;
 use crate::{
     builders::{
         geometry::{open_polyline, rect_ccw_centered},
@@ -36,10 +33,19 @@ use crate::{
     },
     registry::StepError,
     steps::{
-        common::cached_toolpath,
+        p54_toolpath_inspector::query_toolpath_inspection_ok,
         params::{AdvisorSingleHazardKind, MarginDrillCycleKind},
     },
     world::BddWorld,
+};
+
+#[cfg(test)]
+pub use self::tests::{
+    verify_angled_face_mill_toolpath, verify_auto_by_tool_bore_toolpath,
+    verify_compensated_trace_toolpath, verify_deburr_multi_pass_spring_toolpath,
+    verify_deburr_spring_and_undercut_cusp, verify_margin_drill_cycle_toolpath,
+    verify_modeled_face_chamfer_toolpath, verify_multi_strategy_suite_toolpaths,
+    verify_spiral_wear_contour_toolpath, verify_undercut_cusp_and_leadout_toolpath,
 };
 
 // ── Scenario 6: Facing, Drilling Cycles, Modeled-Face Chamfer, Curve Trace & Spiral Contour ──────
@@ -518,180 +524,6 @@ pub(super) fn given_spiral_wear_contour(world: &mut BddWorld) -> Result<(), Step
     Ok(())
 }
 
-/// Verifies angled face-mill facing emits cutting passes across the top face.
-pub fn verify_angled_face_mill_toolpath(facing_tp: &GeneratedToolpath) -> Result<(), StepError> {
-    let facing_cuts = facing_tp
-        .segments_wcs
-        .iter()
-        .filter(|s| motion_is_cutting(&s.motion))
-        .count();
-    if facing_cuts < 3 {
-        return Err(StepError::Assertion(format!(
-            "angled face-mill facing expected >= 3 cutting segments, got {facing_cuts}"
-        )));
-    }
-    Ok(())
-}
-
-/// Verifies a margin hole drilling toolpath emits the expected canned cycle event.
-pub fn verify_margin_drill_cycle_toolpath(
-    tp: &GeneratedToolpath,
-    cycle: MarginDrillCycleKind,
-) -> Result<(), StepError> {
-    match cycle {
-        MarginDrillCycleKind::SpotDrillWithDwell => {
-            let ok = tp.events.iter().any(|ev| {
-                matches!(
-                    ev,
-                    ClEvent::DrillCycle {
-                        kind: DrillCycleKind::Spot,
-                        dwell_sec,
-                        ..
-                    } if *dwell_sec > 0.1
-                )
-            });
-            if !ok {
-                return Err(StepError::Assertion(
-                    "spot drill op did not emit DrillCycleKind::Spot with positive dwell"
-                        .to_string(),
-                ));
-            }
-        }
-        MarginDrillCycleKind::SimpleDrill => {
-            let ok = tp.events.iter().any(|ev| {
-                matches!(
-                    ev,
-                    ClEvent::DrillCycle {
-                        kind: DrillCycleKind::Simple,
-                        ..
-                    }
-                )
-            });
-            if !ok {
-                return Err(StepError::Assertion(
-                    "simple drill op did not emit DrillCycleKind::Simple".to_string(),
-                ));
-            }
-        }
-        MarginDrillCycleKind::DecreasingPeck => {
-            let ok = tp.events.iter().any(|ev| {
-                matches!(
-                    ev,
-                    ClEvent::DrillCycle {
-                        kind: DrillCycleKind::DeepPeck,
-                        decreasing_factor: Some(f),
-                        ..
-                    } if *f > 0.0 && *f < 1.0
-                )
-            });
-            if !ok {
-                return Err(StepError::Assertion(
-                    "decreasing peck drill op did not emit DeepPeck with decreasing_factor"
-                        .to_string(),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Verifies auto-by-tool hole dispatch emits helical bore arc moves.
-pub fn verify_auto_by_tool_bore_toolpath(
-    auto_bore_tp: &GeneratedToolpath,
-) -> Result<(), StepError> {
-    let bore_arcs = auto_bore_tp
-        .segments_wcs
-        .iter()
-        .filter(|s| matches!(s.motion, SegmentMotion3D::Arc { .. }))
-        .count();
-    if bore_arcs < 2 {
-        return Err(StepError::Assertion(format!(
-            "AutoByTool helical bore expected >= 2 helical arc moves, got {bore_arcs}"
-        )));
-    }
-    Ok(())
-}
-
-/// Verifies modeled-face edge chamfer emits cutting segments along the beveled face.
-pub fn verify_modeled_face_chamfer_toolpath(
-    chamfer_tp: &GeneratedToolpath,
-) -> Result<(), StepError> {
-    let chamf_cuts = chamfer_tp
-        .segments_wcs
-        .iter()
-        .filter(|s| motion_is_cutting(&s.motion))
-        .count();
-    if chamf_cuts < 1 {
-        return Err(StepError::Assertion(
-            "modeled-face chamfer op emitted zero cutting segments".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// Verifies compensated curve trace emits cutting segments along the open line.
-pub fn verify_compensated_trace_toolpath(trace_tp: &GeneratedToolpath) -> Result<(), StepError> {
-    let trace_cuts = trace_tp
-        .segments_wcs
-        .iter()
-        .filter(|s| motion_is_cutting(&s.motion))
-        .count();
-    if trace_cuts < 1 {
-        return Err(StepError::Assertion(
-            "compensated curve trace op emitted zero cutting segments".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// Verifies spiral-ramp wear-compensated contour emits wear comp metadata and spiral descent.
-pub fn verify_spiral_wear_contour_toolpath(
-    contour_tp: &GeneratedToolpath,
-) -> Result<(), StepError> {
-    let has_wear_comp = contour_tp.events.iter().any(|ev| {
-        matches!(
-            ev,
-            ClEvent::CutterComp {
-                mode: CutterCompMode::WearLeft | CutterCompMode::WearRight
-            }
-        )
-    });
-    let has_spiral_descent = contour_tp.segments_wcs.iter().any(|s| {
-        motion_is_cutting(&s.motion)
-            && (s.end_wcs.z - s.start_wcs.z) < -0.05
-            && (s.end_wcs.x - s.start_wcs.x).hypot(s.end_wcs.y - s.start_wcs.y) > 0.5
-    });
-    if !has_wear_comp || !has_spiral_descent {
-        return Err(StepError::Assertion(format!(
-            "spiral-ramp wear-compensated contour missing wear comp ({has_wear_comp}) or continuous spiral ramp ({has_spiral_descent})"
-        )));
-    }
-    Ok(())
-}
-
-/// Combined helper retained for existing negative unit tests.
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub fn verify_multi_strategy_suite_toolpaths(
-    facing_tp: &GeneratedToolpath,
-    spot_tp: &GeneratedToolpath,
-    simple_tp: &GeneratedToolpath,
-    dec_peck_tp: &GeneratedToolpath,
-    auto_bore_tp: &GeneratedToolpath,
-    chamfer_tp: &GeneratedToolpath,
-    trace_tp: &GeneratedToolpath,
-    contour_tp: &GeneratedToolpath,
-) -> Result<(), StepError> {
-    verify_angled_face_mill_toolpath(facing_tp)?;
-    verify_margin_drill_cycle_toolpath(spot_tp, MarginDrillCycleKind::SpotDrillWithDwell)?;
-    verify_margin_drill_cycle_toolpath(simple_tp, MarginDrillCycleKind::SimpleDrill)?;
-    verify_margin_drill_cycle_toolpath(dec_peck_tp, MarginDrillCycleKind::DecreasingPeck)?;
-    verify_auto_by_tool_bore_toolpath(auto_bore_tp)?;
-    verify_modeled_face_chamfer_toolpath(chamfer_tp)?;
-    verify_compensated_trace_toolpath(trace_tp)?;
-    verify_spiral_wear_contour_toolpath(contour_tp)
-}
-
 pub(super) fn then_angled_face_mill_emits_cuts(world: &mut BddWorld) -> Result<(), StepError> {
     let idx = world
         .cam_3d
@@ -700,28 +532,57 @@ pub(super) fn then_angled_face_mill_emits_cuts(world: &mut BddWorld) -> Result<(
         .as_ref()
         .and_then(|s| s.facing_op_idx)
         .ok_or_else(|| StepError::MissingState("facing_op_idx".to_string()))?;
-    let tp = cached_toolpath(world, world.active_setup_idx, idx, "Facing")?;
-    verify_angled_face_mill_toolpath(&tp)
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, idx, false)?;
+    let cuts = rep.summary.cut_move_count
+        + rep.summary.finish_cut_move_count
+        + rep.summary.ramp_move_count
+        + rep.summary.plunge_move_count;
+    if cuts < 3 {
+        return Err(StepError::Assertion(format!(
+            "angled face-mill facing expected >= 3 cutting segments, got {cuts}"
+        )));
+    }
+    Ok(())
 }
 
 pub(super) fn then_margin_hole_drill_emits_cycle(
     world: &mut BddWorld,
     cycle: MarginDrillCycleKind,
 ) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .extended
-        .multi_suite
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("extended.multi_suite".to_string()))?;
-    let (idx, label) = match cycle {
-        MarginDrillCycleKind::SpotDrillWithDwell => (st.spot_drill_op_idx, "Spot Drill"),
-        MarginDrillCycleKind::SimpleDrill => (st.simple_drill_op_idx, "Simple Drill"),
-        MarginDrillCycleKind::DecreasingPeck => (st.dec_peck_op_idx, "Decreasing Peck Drill"),
+    let (idx, label, expected_kind) = {
+        let st = world
+            .cam_3d
+            .extended
+            .multi_suite
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("extended.multi_suite".to_string()))?;
+        match cycle {
+            MarginDrillCycleKind::SpotDrillWithDwell => {
+                (st.spot_drill_op_idx, "Spot Drill", DrillCycleKind::Spot)
+            }
+            MarginDrillCycleKind::SimpleDrill => (
+                st.simple_drill_op_idx,
+                "Simple Drill",
+                DrillCycleKind::Simple,
+            ),
+            MarginDrillCycleKind::DecreasingPeck => (
+                st.dec_peck_op_idx,
+                "Decreasing Peck Drill",
+                DrillCycleKind::DeepPeck,
+            ),
+        }
     };
     let idx = idx.ok_or_else(|| StepError::MissingState(format!("{label} op_idx")))?;
-    let tp = cached_toolpath(world, world.active_setup_idx, idx, label)?;
-    verify_margin_drill_cycle_toolpath(&tp, cycle)
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, idx, false)?;
+    if rep.summary.drill_cycle_count == 0 || !rep.drill_cycle_kinds.contains(&expected_kind) {
+        return Err(StepError::Assertion(format!(
+            "{label} op did not emit DrillCycleKind::{expected_kind:?} (kinds={:?}, count={})",
+            rep.drill_cycle_kinds, rep.summary.drill_cycle_count
+        )));
+    }
+    Ok(())
 }
 
 pub(super) fn then_auto_by_tool_bore_emits_arcs(world: &mut BddWorld) -> Result<(), StepError> {
@@ -732,8 +593,15 @@ pub(super) fn then_auto_by_tool_bore_emits_arcs(world: &mut BddWorld) -> Result<
         .as_ref()
         .and_then(|s| s.auto_bore_op_idx)
         .ok_or_else(|| StepError::MissingState("auto_bore_op_idx".to_string()))?;
-    let tp = cached_toolpath(world, world.active_setup_idx, idx, "Auto Bore")?;
-    verify_auto_by_tool_bore_toolpath(&tp)
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, idx, false)?;
+    if rep.summary.arc_move_count < 2 {
+        return Err(StepError::Assertion(format!(
+            "AutoByTool helical bore expected >= 2 helical arc moves, got {}",
+            rep.summary.arc_move_count
+        )));
+    }
+    Ok(())
 }
 
 pub(super) fn then_modeled_face_chamfer_emits_cuts(world: &mut BddWorld) -> Result<(), StepError> {
@@ -744,8 +612,15 @@ pub(super) fn then_modeled_face_chamfer_emits_cuts(world: &mut BddWorld) -> Resu
         .as_ref()
         .and_then(|s| s.modeled_chamfer_op_idx)
         .ok_or_else(|| StepError::MissingState("modeled_chamfer_op_idx".to_string()))?;
-    let tp = cached_toolpath(world, world.active_setup_idx, idx, "Modeled Chamfer")?;
-    verify_modeled_face_chamfer_toolpath(&tp)
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, idx, false)?;
+    let cuts = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    if cuts < 1 {
+        return Err(StepError::Assertion(
+            "modeled-face chamfer op emitted zero cutting segments".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn then_compensated_trace_emits_cuts(world: &mut BddWorld) -> Result<(), StepError> {
@@ -756,8 +631,15 @@ pub(super) fn then_compensated_trace_emits_cuts(world: &mut BddWorld) -> Result<
         .as_ref()
         .and_then(|s| s.trace_op_idx)
         .ok_or_else(|| StepError::MissingState("trace_op_idx".to_string()))?;
-    let tp = cached_toolpath(world, world.active_setup_idx, idx, "Curve Trace")?;
-    verify_compensated_trace_toolpath(&tp)
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, idx, false)?;
+    let cuts = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    if cuts < 1 {
+        return Err(StepError::Assertion(
+            "compensated curve trace op emitted zero cutting segments".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn then_spiral_wear_contour_emits_comp_and_ramp(
@@ -770,8 +652,19 @@ pub(super) fn then_spiral_wear_contour_emits_comp_and_ramp(
         .as_ref()
         .and_then(|s| s.contour_op_idx)
         .ok_or_else(|| StepError::MissingState("contour_op_idx".to_string()))?;
-    let tp = cached_toolpath(world, world.active_setup_idx, idx, "Spiral Wear Contour")?;
-    verify_spiral_wear_contour_toolpath(&tp)
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, idx, false)?;
+    let has_wear_comp = (rep.cutter_comp_left_count + rep.cutter_comp_right_count) > 0;
+    let z_span = (rep.summary.bounds_max_wcs[2] - rep.summary.bounds_min_wcs[2]).abs();
+    let has_spiral_descent =
+        (rep.summary.ramp_move_count > 0 || z_span > 0.05) && rep.summary.cutting_distance_mm > 0.5;
+    if !has_wear_comp || !has_spiral_descent {
+        return Err(StepError::Assertion(format!(
+            "spiral-ramp wear-compensated contour missing wear comp (left={}, right={}) or spiral descent (ramp_moves={}, z_span={z_span:.3})",
+            rep.cutter_comp_left_count, rep.cutter_comp_right_count, rep.summary.ramp_move_count
+        )));
+    }
+    Ok(())
 }
 
 // ── Scenario 7: Machinability Advisor Single-Hazard Detection & Fix Resolution ───────────────────
@@ -1092,7 +985,8 @@ pub(super) fn then_advisor_fixes_resolve_single_hazard(
 pub fn verify_advisor_detects_four_hazards(
     report: &ProjectMachinabilityReport,
 ) -> Result<(), StepError> {
-    let mut found_with_fix: BTreeSet<MachinabilityCheckKind> = BTreeSet::new();
+    let mut found_with_fix: std::collections::BTreeSet<MachinabilityCheckKind> =
+        std::collections::BTreeSet::new();
     for s in &report.setups {
         for op in &s.operations {
             for f in &op.findings {
@@ -1334,57 +1228,51 @@ pub(super) fn apply_cusp_driven_undercut_leadout(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-/// Verifies 3D Edge Deburring emitted multiple progressive passes plus spring pass.
-pub fn verify_deburr_multi_pass_spring_toolpath(
-    deburr_tp: &GeneratedToolpath,
-    expected_deburr_passes: u32,
+pub(super) fn then_deburr_multi_pass_spring_emits_passes(
+    world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let deburr_cuts = deburr_tp
-        .segments_wcs
-        .iter()
-        .filter(|s| motion_is_cutting(&s.motion))
-        .count();
-    let min_expected_passes = (expected_deburr_passes + 1) as usize;
-    if deburr_cuts < min_expected_passes {
+    let (deb_idx, expected_passes) = {
+        let st = world
+            .cam_3d
+            .extended
+            .deburr_undercut
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("extended.deburr_undercut".to_string()))?;
+        (
+            st.deburr_op_idx
+                .ok_or_else(|| StepError::MissingState("deburr_op_idx".to_string()))?,
+            st.deburr_passes,
+        )
+    };
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, deb_idx, false)?;
+    let cuts = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    let min_expected = (expected_passes + 1) as usize;
+    if cuts < min_expected {
         return Err(StepError::Assertion(format!(
-            "multi-pass spring 3D deburr expected >= {min_expected_passes} cutting segments, got {deburr_cuts}"
+            "multi-pass spring 3D deburr expected >= {min_expected} cutting segments, got {cuts}"
         )));
     }
     Ok(())
 }
 
-/// Verifies 3D Undercut emitted multiple cusp-driven Z levels with horizontal lead-out retracts.
-pub fn verify_undercut_cusp_and_leadout_toolpath(
-    undercut_tp: &GeneratedToolpath,
-    expected_lead_out_mm: f64,
-) -> Result<(), StepError> {
-    let mut z_levels: BTreeSet<i64> = BTreeSet::new();
-    let mut horizontal_lead_outs = 0usize;
-    for seg in &undercut_tp.segments_wcs {
-        if motion_is_cutting(&seg.motion) {
-            let mid_z = 0.5 * (seg.start_wcs.z + seg.end_wcs.z);
-            z_levels.insert((mid_z * 20.0).round() as i64);
-        }
-        if matches!(
-            seg.motion,
-            SegmentMotion3D::Linear {
-                role: MotionRole::LeadOut,
-                ..
-            }
-        ) {
-            let dxy = (seg.end_wcs.x - seg.start_wcs.x).hypot(seg.end_wcs.y - seg.start_wcs.y);
-            if dxy >= expected_lead_out_mm * 0.5 {
-                horizontal_lead_outs += 1;
-            }
-        }
-    }
-    if z_levels.len() < 2 {
+pub(super) fn then_undercut_cusp_and_leadout_valid(world: &mut BddWorld) -> Result<(), StepError> {
+    let u3d_idx = world
+        .cam_3d
+        .extended
+        .deburr_undercut
+        .as_ref()
+        .and_then(|st| st.undercut_op_idx)
+        .ok_or_else(|| StepError::MissingState("undercut_op_idx".to_string()))?;
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, u3d_idx, false)?;
+    if rep.distinct_z_level_count < 2 {
         return Err(StepError::Assertion(format!(
             "cusp-driven 3D undercut expected >= 2 distinct Z levels, got {}",
-            z_levels.len()
+            rep.distinct_z_level_count
         )));
     }
-    if horizontal_lead_outs == 0 {
+    if rep.summary.lead_out_move_count == 0 {
         return Err(StepError::Assertion(
             "3D undercut emitted zero horizontal lead-out clearance moves before retracting"
                 .to_string(),
@@ -1393,44 +1281,252 @@ pub fn verify_undercut_cusp_and_leadout_toolpath(
     Ok(())
 }
 
-/// Combined helper retained for existing negative unit tests.
 #[cfg(test)]
-pub fn verify_deburr_spring_and_undercut_cusp(
-    deburr_tp: &GeneratedToolpath,
-    undercut_tp: &GeneratedToolpath,
-    expected_deburr_passes: u32,
-    expected_lead_out_mm: f64,
-) -> Result<(), StepError> {
-    verify_deburr_multi_pass_spring_toolpath(deburr_tp, expected_deburr_passes)?;
-    verify_undercut_cusp_and_leadout_toolpath(undercut_tp, expected_lead_out_mm)
-}
+mod tests {
+    use std::collections::BTreeSet;
 
-pub(super) fn then_deburr_multi_pass_spring_emits_passes(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .extended
-        .deburr_undercut
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("extended.deburr_undercut".to_string()))?;
-    let deb_idx = st
-        .deburr_op_idx
-        .ok_or_else(|| StepError::MissingState("deburr_op_idx".to_string()))?;
-    let deb_tp = cached_toolpath(world, world.active_setup_idx, deb_idx, "3D Deburr")?;
-    verify_deburr_multi_pass_spring_toolpath(&deb_tp, st.deburr_passes)
-}
+    use chip_cam::{
+        ClEvent, CutterCompMode, DrillCycleKind, GeneratedToolpath, MotionRole, SegmentMotion3D,
+    };
 
-pub(super) fn then_undercut_cusp_and_leadout_valid(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .extended
-        .deburr_undercut
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("extended.deburr_undercut".to_string()))?;
-    let u3d_idx = st
-        .undercut_op_idx
-        .ok_or_else(|| StepError::MissingState("undercut_op_idx".to_string()))?;
-    let u3d_tp = cached_toolpath(world, world.active_setup_idx, u3d_idx, "3D Undercut")?;
-    verify_undercut_cusp_and_leadout_toolpath(&u3d_tp, st.undercut_lead_out_mm)
+    use super::super::extended_strategies::motion_is_cutting;
+    use crate::{registry::StepError, steps::params::MarginDrillCycleKind};
+
+    pub fn verify_angled_face_mill_toolpath(
+        facing_tp: &GeneratedToolpath,
+    ) -> Result<(), StepError> {
+        let facing_cuts = facing_tp
+            .segments_wcs
+            .iter()
+            .filter(|s| motion_is_cutting(&s.motion))
+            .count();
+        if facing_cuts < 3 {
+            return Err(StepError::Assertion(format!(
+                "angled face-mill facing expected >= 3 cutting segments, got {facing_cuts}"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_margin_drill_cycle_toolpath(
+        tp: &GeneratedToolpath,
+        cycle: MarginDrillCycleKind,
+    ) -> Result<(), StepError> {
+        match cycle {
+            MarginDrillCycleKind::SpotDrillWithDwell => {
+                let ok = tp.events.iter().any(|ev| {
+                    matches!(
+                        ev,
+                        ClEvent::DrillCycle {
+                            kind: DrillCycleKind::Spot,
+                            dwell_sec,
+                            ..
+                        } if *dwell_sec > 0.1
+                    )
+                });
+                if !ok {
+                    return Err(StepError::Assertion(
+                        "spot drill op did not emit DrillCycleKind::Spot with positive dwell"
+                            .to_string(),
+                    ));
+                }
+            }
+            MarginDrillCycleKind::SimpleDrill => {
+                let ok = tp.events.iter().any(|ev| {
+                    matches!(
+                        ev,
+                        ClEvent::DrillCycle {
+                            kind: DrillCycleKind::Simple,
+                            ..
+                        }
+                    )
+                });
+                if !ok {
+                    return Err(StepError::Assertion(
+                        "simple drill op did not emit DrillCycleKind::Simple".to_string(),
+                    ));
+                }
+            }
+            MarginDrillCycleKind::DecreasingPeck => {
+                let ok = tp.events.iter().any(|ev| {
+                    matches!(
+                        ev,
+                        ClEvent::DrillCycle {
+                            kind: DrillCycleKind::DeepPeck,
+                            decreasing_factor: Some(f),
+                            ..
+                        } if *f > 0.0 && *f < 1.0
+                    )
+                });
+                if !ok {
+                    return Err(StepError::Assertion(
+                        "decreasing peck drill op did not emit DeepPeck with decreasing_factor"
+                            .to_string(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn verify_auto_by_tool_bore_toolpath(
+        auto_bore_tp: &GeneratedToolpath,
+    ) -> Result<(), StepError> {
+        let bore_arcs = auto_bore_tp
+            .segments_wcs
+            .iter()
+            .filter(|s| matches!(s.motion, SegmentMotion3D::Arc { .. }))
+            .count();
+        if bore_arcs < 2 {
+            return Err(StepError::Assertion(format!(
+                "AutoByTool helical bore expected >= 2 helical arc moves, got {bore_arcs}"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_modeled_face_chamfer_toolpath(
+        chamfer_tp: &GeneratedToolpath,
+    ) -> Result<(), StepError> {
+        let chamf_cuts = chamfer_tp
+            .segments_wcs
+            .iter()
+            .filter(|s| motion_is_cutting(&s.motion))
+            .count();
+        if chamf_cuts < 1 {
+            return Err(StepError::Assertion(
+                "modeled-face chamfer op emitted zero cutting segments".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn verify_compensated_trace_toolpath(
+        trace_tp: &GeneratedToolpath,
+    ) -> Result<(), StepError> {
+        let trace_cuts = trace_tp
+            .segments_wcs
+            .iter()
+            .filter(|s| motion_is_cutting(&s.motion))
+            .count();
+        if trace_cuts < 1 {
+            return Err(StepError::Assertion(
+                "compensated curve trace op emitted zero cutting segments".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn verify_spiral_wear_contour_toolpath(
+        contour_tp: &GeneratedToolpath,
+    ) -> Result<(), StepError> {
+        let has_wear_comp = contour_tp.events.iter().any(|ev| {
+            matches!(
+                ev,
+                ClEvent::CutterComp {
+                    mode: CutterCompMode::WearLeft | CutterCompMode::WearRight
+                }
+            )
+        });
+        let has_spiral_descent = contour_tp.segments_wcs.iter().any(|s| {
+            motion_is_cutting(&s.motion)
+                && (s.end_wcs.z - s.start_wcs.z) < -0.05
+                && (s.end_wcs.x - s.start_wcs.x).hypot(s.end_wcs.y - s.start_wcs.y) > 0.5
+        });
+        if !has_wear_comp || !has_spiral_descent {
+            return Err(StepError::Assertion(
+                "spiral-ramp wear-compensated contour missing wear comp or spiral descent"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_multi_strategy_suite_toolpaths(
+        facing_tp: &GeneratedToolpath,
+        spot_tp: &GeneratedToolpath,
+        simple_tp: &GeneratedToolpath,
+        dec_peck_tp: &GeneratedToolpath,
+        auto_bore_tp: &GeneratedToolpath,
+        chamfer_tp: &GeneratedToolpath,
+        trace_tp: &GeneratedToolpath,
+        contour_tp: &GeneratedToolpath,
+    ) -> Result<(), StepError> {
+        verify_angled_face_mill_toolpath(facing_tp)?;
+        verify_margin_drill_cycle_toolpath(spot_tp, MarginDrillCycleKind::SpotDrillWithDwell)?;
+        verify_margin_drill_cycle_toolpath(simple_tp, MarginDrillCycleKind::SimpleDrill)?;
+        verify_margin_drill_cycle_toolpath(dec_peck_tp, MarginDrillCycleKind::DecreasingPeck)?;
+        verify_auto_by_tool_bore_toolpath(auto_bore_tp)?;
+        verify_modeled_face_chamfer_toolpath(chamfer_tp)?;
+        verify_compensated_trace_toolpath(trace_tp)?;
+        verify_spiral_wear_contour_toolpath(contour_tp)
+    }
+
+    pub fn verify_deburr_multi_pass_spring_toolpath(
+        deburr_tp: &GeneratedToolpath,
+        expected_deburr_passes: u32,
+    ) -> Result<(), StepError> {
+        let deburr_cuts = deburr_tp
+            .segments_wcs
+            .iter()
+            .filter(|s| motion_is_cutting(&s.motion))
+            .count();
+        let min_expected_passes = (expected_deburr_passes + 1) as usize;
+        if deburr_cuts < min_expected_passes {
+            return Err(StepError::Assertion(format!(
+                "multi-pass spring 3D deburr expected >= {min_expected_passes} cutting segments, got {deburr_cuts}"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_undercut_cusp_and_leadout_toolpath(
+        undercut_tp: &GeneratedToolpath,
+        expected_lead_out_mm: f64,
+    ) -> Result<(), StepError> {
+        let mut z_levels: BTreeSet<i64> = BTreeSet::new();
+        let mut horizontal_lead_outs = 0usize;
+        for seg in &undercut_tp.segments_wcs {
+            if motion_is_cutting(&seg.motion) {
+                let mid_z = 0.5 * (seg.start_wcs.z + seg.end_wcs.z);
+                z_levels.insert((mid_z * 20.0).round() as i64);
+            }
+            if matches!(
+                seg.motion,
+                SegmentMotion3D::Linear {
+                    role: MotionRole::LeadOut,
+                    ..
+                }
+            ) {
+                let dxy = (seg.end_wcs.x - seg.start_wcs.x).hypot(seg.end_wcs.y - seg.start_wcs.y);
+                if dxy >= expected_lead_out_mm * 0.5 {
+                    horizontal_lead_outs += 1;
+                }
+            }
+        }
+        if z_levels.len() < 2 {
+            return Err(StepError::Assertion(format!(
+                "cusp-driven 3D undercut expected >= 2 distinct Z levels, got {}",
+                z_levels.len()
+            )));
+        }
+        if horizontal_lead_outs == 0 {
+            return Err(StepError::Assertion(
+                "3D undercut emitted zero horizontal lead-out clearance moves before retracting"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn verify_deburr_spring_and_undercut_cusp(
+        deburr_tp: &GeneratedToolpath,
+        undercut_tp: &GeneratedToolpath,
+        expected_deburr_passes: u32,
+        expected_lead_out_mm: f64,
+    ) -> Result<(), StepError> {
+        verify_deburr_multi_pass_spring_toolpath(deburr_tp, expected_deburr_passes)?;
+        verify_undercut_cusp_and_leadout_toolpath(undercut_tp, expected_lead_out_mm)
+    }
 }

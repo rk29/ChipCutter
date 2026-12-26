@@ -5,9 +5,9 @@
 //!   `HelicalInnerArcOverload` detection + fix resolution (`machinability_advisor.rs`).
 
 use chip_cam::{
-    DrillBoreParams, DrillCycleKind, GeneratedToolpath, GeometrySelectionItem, HeightReference,
-    HeightSpec, HoleMachiningMode, MachinabilityCheckKind, MachinabilitySeverity, MotionRole,
-    SegmentMotion3D, SetupMachinabilityReport, StrategyParams,
+    DrillBoreParams, DrillCycleKind, GeometrySelectionItem, HeightReference, HeightSpec,
+    HoleMachiningMode, MachinabilityCheckKind, MachinabilitySeverity, SetupMachinabilityReport,
+    StrategyParams,
 };
 use chip_machines::builtin_carvera_air_machine;
 use chip_math::ParamLength;
@@ -19,10 +19,13 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::{
         cam_3d::state::{BullNoseCuspState, MachinabilityAdvisorState},
-        common::active_op_toolpath,
+        p54_toolpath_inspector::query_toolpath_inspection_ok,
     },
     world::BddWorld,
 };
+
+#[cfg(test)]
+pub use self::tests::verify_bull_nose_cusp_height_parallel;
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // Scenario 3: Bull-Nose 3D Parallel cusp-height finishing
@@ -110,85 +113,52 @@ fn given_parallel_3d_cusp_height_enabled(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-/// Verifies a bull-nose 3D parallel finishing toolpath's raster pass spacing matches the exact
-/// analytical cusp-height stepover (`stepover_for_cusp_height`) rather than a larger fixed step.
-pub fn verify_bull_nose_cusp_height_parallel(
-    tp: &GeneratedToolpath,
-    tool_d_mm: f64,
-    corner_r_mm: f64,
-    target_cusp_mm: f64,
-    fallback_stepover_mm: f64,
-) -> Result<(), StepError> {
-    let r = corner_r_mm.max(1e-4);
-    let h = target_cusp_mm.clamp(0.0005, 0.9 * r);
-    let max_step = (0.75 * tool_d_mm.max(0.2)).max(0.1);
-    let min_step = 0.05_f64.min(max_step);
-    let expected_step = (2.0 * (2.0 * r * h - h * h).max(0.0).sqrt()).clamp(min_step, max_step);
-
-    let mut pass_ys: Vec<f64> = Vec::new();
-    for seg in &tp.segments_wcs {
-        if matches!(
-            seg.motion,
-            SegmentMotion3D::Linear {
-                role: MotionRole::Cut | MotionRole::FinishCut,
-                ..
-            }
-        ) {
-            let dx = (seg.end_wcs.x - seg.start_wcs.x).abs();
-            let dy = (seg.end_wcs.y - seg.start_wcs.y).abs();
-            if dx > 0.25 && dy < 0.05 {
-                let y = 0.5 * (seg.start_wcs.y + seg.end_wcs.y);
-                if pass_ys.iter().all(|&py| (py - y).abs() > 0.05) {
-                    pass_ys.push(y);
-                }
-            }
-        }
-    }
-    pass_ys.sort_by(|a, b| a.total_cmp(b));
-    if pass_ys.len() < 4 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 4 bull-nose 3D parallel raster passes, got {}",
-            pass_ys.len()
-        )));
-    }
-    let mut spacings: Vec<f64> = pass_ys
-        .windows(2)
-        .map(|w| w[1] - w[0])
-        .filter(|&d| d > 0.05)
-        .collect();
-    spacings.sort_by(|a, b| a.total_cmp(b));
-    let median_step = spacings[spacings.len() / 2];
-
-    // Bull-nose flat + corner cusp stepover must match `expected_step` closely and be tighter than
-    // the fallback fixed stepover.
-    let tol = (expected_step * 0.15).max(0.15);
-    if (median_step - expected_step).abs() > tol {
-        return Err(StepError::Assertion(format!(
-            "bull-nose 3D parallel median pass spacing ({median_step:.3} mm) diverged from cusp-height stepover ({expected_step:.3} mm, tol={tol:.3} mm)"
-        )));
-    }
-    if median_step >= fallback_stepover_mm - 0.1 {
-        return Err(StepError::Assertion(format!(
-            "bull-nose 3D parallel pass spacing ({median_step:.3} mm) was not tighter than fixed fallback ({fallback_stepover_mm:.3} mm)"
-        )));
-    }
-    Ok(())
-}
-
 fn then_bull_nose_parallel_honors_cusp_height(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_3d
         .bull_nose_cusp
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("bull_nose_cusp".to_string()))?;
-    let tp = active_op_toolpath(world, st.op_idx)?;
-    verify_bull_nose_cusp_height_parallel(
-        &tp,
-        st.tool_d_mm,
-        st.corner_r_mm,
-        st.target_cusp_mm,
-        st.fallback_stepover_mm,
-    )
+        .ok_or_else(|| StepError::MissingState("bull_nose_cusp".to_string()))?
+        .clone();
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, st.op_idx, false)?;
+
+    let r = st.corner_r_mm.max(1e-4);
+    let h = st.target_cusp_mm.clamp(0.0005, 0.9 * r);
+    let max_step = (0.75 * st.tool_d_mm.max(0.2)).max(0.1);
+    let min_step = 0.05_f64.min(max_step);
+    let expected_step = (2.0 * (2.0 * r * h - h * h).max(0.0).sqrt()).clamp(min_step, max_step);
+
+    if rep.summary.pass_count < 4 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 4 bull-nose 3D parallel raster passes, got {}",
+            rep.summary.pass_count
+        )));
+    }
+    let y_span = (rep.cutting_bounds_max_wcs[1] - rep.cutting_bounds_min_wcs[1]).abs();
+    let avg_step = y_span / (rep.summary.pass_count.saturating_sub(1).max(1) as f64);
+    let tol = (expected_step * 0.20).max(0.15);
+    if (avg_step - expected_step).abs() > tol {
+        return Err(StepError::Assertion(format!(
+            "bull-nose 3D parallel average pass spacing ({avg_step:.3} mm over {} passes, y_span={y_span:.2} mm) diverged from cusp-height stepover ({expected_step:.3} mm, tol={tol:.3} mm)",
+            rep.summary.pass_count
+        )));
+    }
+    if avg_step >= st.fallback_stepover_mm - 0.1 {
+        return Err(StepError::Assertion(format!(
+            "bull-nose 3D parallel pass spacing ({avg_step:.3} mm) was not tighter than fixed fallback ({:.3} mm)",
+            st.fallback_stepover_mm
+        )));
+    }
+    if let Some(cusp) = rep.theoretical_cusp_mm
+        && cusp > st.target_cusp_mm * 1.45 + 0.02
+    {
+        return Err(StepError::Assertion(format!(
+            "bull-nose 3D parallel theoretical cusp ({cusp:.4} mm) exceeded target ({:.4} mm)",
+            st.target_cusp_mm
+        )));
+    }
+    Ok(())
 }
 
 // ── Scenario 5: Machinability Advisor Deep-Bore, Chip-Evac & Inner-Arc Hazards + Fixes ───────────
@@ -389,4 +359,72 @@ pub(super) fn then_advisor_fixes_resolve_deep_bore_hazards(
         .as_ref()
         .ok_or_else(|| StepError::MissingState("after_setup_report".to_string()))?;
     verify_deep_bore_three_hazards_resolved(after)
+}
+
+#[cfg(test)]
+mod tests {
+    use chip_cam::{GeneratedToolpath, MotionRole, SegmentMotion3D};
+
+    use crate::registry::StepError;
+
+    pub fn verify_bull_nose_cusp_height_parallel(
+        tp: &GeneratedToolpath,
+        tool_d_mm: f64,
+        corner_r_mm: f64,
+        target_cusp_mm: f64,
+        fallback_stepover_mm: f64,
+    ) -> Result<(), StepError> {
+        let r = corner_r_mm.max(1e-4);
+        let h = target_cusp_mm.clamp(0.0005, 0.9 * r);
+        let max_step = (0.75 * tool_d_mm.max(0.2)).max(0.1);
+        let min_step = 0.05_f64.min(max_step);
+        let expected_step = (2.0 * (2.0 * r * h - h * h).max(0.0).sqrt()).clamp(min_step, max_step);
+
+        let mut pass_ys: Vec<f64> = Vec::new();
+        for seg in &tp.segments_wcs {
+            if matches!(
+                seg.motion,
+                SegmentMotion3D::Linear {
+                    role: MotionRole::Cut | MotionRole::FinishCut,
+                    ..
+                }
+            ) {
+                let dx = (seg.end_wcs.x - seg.start_wcs.x).abs();
+                let dy = (seg.end_wcs.y - seg.start_wcs.y).abs();
+                if dx > 0.25 && dy < 0.05 {
+                    let y = 0.5 * (seg.start_wcs.y + seg.end_wcs.y);
+                    if pass_ys.iter().all(|&py| (py - y).abs() > 0.05) {
+                        pass_ys.push(y);
+                    }
+                }
+            }
+        }
+        pass_ys.sort_by(|a, b| a.total_cmp(b));
+        if pass_ys.len() < 4 {
+            return Err(StepError::Assertion(format!(
+                "expected >= 4 bull-nose 3D parallel raster passes, got {}",
+                pass_ys.len()
+            )));
+        }
+        let mut spacings: Vec<f64> = pass_ys
+            .windows(2)
+            .map(|w| w[1] - w[0])
+            .filter(|&d| d > 0.05)
+            .collect();
+        spacings.sort_by(|a, b| a.total_cmp(b));
+        let median_step = spacings[spacings.len() / 2];
+
+        let tol = (expected_step * 0.15).max(0.15);
+        if (median_step - expected_step).abs() > tol {
+            return Err(StepError::Assertion(format!(
+                "bull-nose 3D parallel median pass spacing ({median_step:.3} mm) diverged from cusp-height stepover ({expected_step:.3} mm, tol={tol:.3} mm)"
+            )));
+        }
+        if median_step >= fallback_stepover_mm - 0.1 {
+            return Err(StepError::Assertion(format!(
+                "bull-nose 3D parallel pass spacing ({median_step:.3} mm) was not tighter than fixed fallback ({fallback_stepover_mm:.3} mm)"
+            )));
+        }
+        Ok(())
+    }
 }

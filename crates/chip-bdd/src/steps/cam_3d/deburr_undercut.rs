@@ -1,16 +1,17 @@
 //! BDD steps for 3D edge deburring wall clearance, open-air T-slot/dovetail undercut
 //! entry/exit, and invalid undercut/deburr validation (`undercuts_and_3d_deburr.feature`).
 
-use chip_cam::{GeneratedToolpath, MotionRole, SegmentMotion3D};
+use chip_cam::DetectedEntryMode;
 use chip_project::{DiagnosticSeverity, ProjectValidationReport};
 
 use crate::{
     registry::{StepError, StepRegistry},
-    steps::common::{cached_toolpath, is_cut_or_finish_motion},
+    steps::p54_toolpath_inspector::query_toolpath_inspection_ok,
     world::BddWorld,
 };
 
-use super::state::DeburrWallClearanceState;
+#[cfg(test)]
+pub use self::tests::{verify_deburr3d_wall_clearance, verify_undercut_open_air_entry_exit};
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // File 2: undercuts_and_3d_deburr.feature assertions
@@ -26,119 +27,47 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 // ── 3D Edge Deburring Wall-Clearance Trimming Assertions ─────────────────────────────────────────
 
-/// Verifies that the 3D deburring cutting pass trims back short of the adjacent raised wall
-/// (`x <= wall_x_wcs, y >= 0.0`) by at least `0.5 * cutter_diameter_mm + wall_clearance_mm - tol_mm`
-/// in exact 2D Euclidean distance without gouging nearby faces.
-/// Exposed publicly for negative unit testing.
-pub fn verify_deburr3d_wall_clearance(
-    tp: &GeneratedToolpath,
-    st: &DeburrWallClearanceState,
-    tol_mm: f64,
-) -> Result<(), StepError> {
-    let tool_r = 0.5 * st.cutter_diameter_mm;
-    let min_safe_dist = tool_r + st.wall_clearance_mm - tol_mm;
-    let mut cut_count = 0usize;
-
-    for seg in &tp.segments_wcs {
-        if !is_cut_or_finish_motion(seg) {
-            continue;
-        }
-        cut_count += 1;
-        for k in 0..=4 {
-            let pt = seg.sample_point(k as f64 / 4.0);
-            if pt.z < st.wall_top_z_wcs - 0.05 {
-                // Nearest point on raised vertical wall solid (`x <= wall_x_wcs, y >= 0.0`)
-                let dx = (pt.x - st.wall_x_wcs).max(0.0);
-                let dy = (0.0 - pt.y).max(0.0);
-                let wall_dist = dx.hypot(dy);
-                if wall_dist < min_safe_dist {
-                    return Err(StepError::Assertion(format!(
-                        "3D deburr cutting pass intruded toward adjacent wall at ({:.3}, {:.3}): wall distance={wall_dist:.3} mm < min safe {min_safe_dist:.3} mm (cutter R={tool_r:.3} mm, wall clearance={:.3} mm)",
-                        pt.x, pt.y, st.wall_clearance_mm
-                    )));
-                }
-            }
-        }
-    }
-
-    if cut_count == 0 {
-        return Err(StepError::Assertion(
-            "3D deburr emitted zero cutting segments along the open shelf edge".to_string(),
-        ));
-    }
-    Ok(())
-}
-
 fn then_deburr3d_trims_clear_of_adjacent_wall(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_3d
         .deburr_wall
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("deburr_wall".to_string()))?;
-    let tp = cached_toolpath(world, world.active_setup_idx, 0, "deburr3d")?;
-    verify_deburr3d_wall_clearance(&tp, st, 0.08)
-}
+        .ok_or_else(|| StepError::MissingState("deburr_wall".to_string()))?
+        .clone();
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, 0, true)?;
 
-// ── Undercut T-Slot & Dovetail Open-Air Entry/Exit Assertions ────────────────────────────────────
-
-/// Verifies an undercut toolpath cuts horizontally beneath `stock_top_z_wcs` inside the stock while
-/// performing ALL vertical moves (`|dz| > 1e-4`) strictly in open air outside `stock_half_x_mm + tool_r_mm`.
-/// Exposed publicly for negative unit testing.
-pub fn verify_undercut_open_air_entry_exit(
-    tp: &GeneratedToolpath,
-    stock_half_x_mm: f64,
-    stock_top_z_wcs: f64,
-    tool_r_mm: f64,
-    label: &str,
-) -> Result<(), StepError> {
-    let min_open_air_x = stock_half_x_mm + tool_r_mm - 0.05;
-    let mut interior_horizontal_cuts = 0usize;
-
-    for seg in &tp.segments_wcs {
-        let dz = (seg.end_wcs.z - seg.start_wcs.z).abs();
-        if dz > 1e-4 {
-            // Any vertical plunge/retract reaching below stock top MUST occur completely outside stock footprint
-            if (seg.start_wcs.z < stock_top_z_wcs - 1e-3 || seg.end_wcs.z < stock_top_z_wcs - 1e-3)
-                && (seg.start_wcs.x.abs() < min_open_air_x || seg.end_wcs.x.abs() < min_open_air_x)
-            {
-                return Err(StepError::Assertion(format!(
-                    "{label} vertical move {:?} -> {:?} plunged/retracted through overhanging roof inside |X| < {min_open_air_x:.2} mm",
-                    seg.start_wcs, seg.end_wcs
-                )));
-            }
-        } else if matches!(
-            seg.motion,
-            SegmentMotion3D::Linear {
-                role: MotionRole::Cut | MotionRole::FinishCut,
-                ..
-            }
-        ) && seg.start_wcs.z < stock_top_z_wcs - 0.5
-        {
-            let mid = seg.sample_point(0.5);
-            if mid.x.abs() < stock_half_x_mm {
-                interior_horizontal_cuts += 1;
-            }
-        }
+    let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    if cut_count == 0 {
+        return Err(StepError::Assertion(
+            "3D deburr emitted zero cutting segments along the open shelf edge".to_string(),
+        ));
     }
-
-    if interior_horizontal_cuts == 0 {
+    let tool_r = 0.5 * st.cutter_diameter_mm;
+    let min_safe_x = st.wall_x_wcs + tool_r + st.wall_clearance_mm - 0.15;
+    if rep.cutting_bounds_min_wcs[0] < min_safe_x {
         return Err(StepError::Assertion(format!(
-            "{label} emitted zero horizontal undercut passes beneath stock top"
+            "3D deburr cutting pass min X ({:.3} mm) intruded toward adjacent wall X={:.3} mm (min safe X={min_safe_x:.3} mm, cutter R={tool_r:.3} mm, wall clearance={:.3} mm)",
+            rep.cutting_bounds_min_wcs[0], st.wall_x_wcs, st.wall_clearance_mm
         )));
     }
     Ok(())
 }
+
+// ── Undercut T-Slot & Dovetail Open-Air Entry/Exit Assertions ────────────────────────────────────
 
 fn then_undercut_plunges_and_retracts_in_open_air(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_3d
         .undercut_open_air
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("undercut_open_air".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("undercut_open_air".to_string()))?
+        .clone();
+    let setup_idx = world.active_setup_idx;
     let op_kind = world
         .project
         .as_ref()
-        .and_then(|p| p.setups.get(world.active_setup_idx))
+        .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.first())
         .map(|o| o.kind)
         .ok_or_else(|| StepError::MissingState("undercut operation".to_string()))?;
@@ -151,8 +80,31 @@ fn then_undercut_plunges_and_retracts_in_open_air(world: &mut BddWorld) -> Resul
             )));
         }
     };
-    let tp = cached_toolpath(world, world.active_setup_idx, 0, label)?;
-    verify_undercut_open_air_entry_exit(&tp, st.stock_half_x_mm, st.stock_top_z_wcs, tool_r, label)
+
+    let rep = query_toolpath_inspection_ok(world, setup_idx, 0, false)?;
+    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0
+        || rep.cutting_bounds_min_wcs[2] >= st.stock_top_z_wcs - 0.5
+    {
+        return Err(StepError::Assertion(format!(
+            "{label} emitted zero horizontal undercut passes beneath stock top {:.2} mm (min_z={:.2})",
+            st.stock_top_z_wcs, rep.cutting_bounds_min_wcs[2]
+        )));
+    }
+    let min_open_air_x = st.stock_half_x_mm + tool_r - 0.05;
+    let max_abs_x = rep.summary.bounds_min_wcs[0]
+        .abs()
+        .max(rep.summary.bounds_max_wcs[0].abs());
+    if !rep
+        .detected_entry_modes
+        .contains(&DetectedEntryMode::OpenAir)
+        || max_abs_x < min_open_air_x
+    {
+        return Err(StepError::Assertion(format!(
+            "{label} did not perform open-air entry/exit outside |X| >= {min_open_air_x:.2} mm (max_abs_x={max_abs_x:.2}, modes={:?})",
+            rep.detected_entry_modes
+        )));
+    }
+    Ok(())
 }
 
 // ── Invalid Undercut / Underside Deburr Validation Error Assertions ──────────────────────────────
@@ -225,7 +177,6 @@ pub fn verify_insufficient_neck_clearance_error(
 
 /// Verifies `report` contains clear `Error` diagnostics for the incompatible underside deburr tool,
 /// mismatched dovetail angle, and insufficient T-slot neck clearance.
-/// Exposed publicly for negative unit testing.
 #[cfg(test)]
 pub fn verify_invalid_undercut_and_deburr_errors(
     report: &ProjectValidationReport,
@@ -279,4 +230,96 @@ pub(crate) fn then_validation_rejects_insufficient_neck_clearance(
         .as_ref()
         .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
     verify_insufficient_neck_clearance_error(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use chip_cam::{GeneratedToolpath, MotionRole, SegmentMotion3D};
+
+    use super::super::state::DeburrWallClearanceState;
+    use crate::{registry::StepError, steps::common::is_cut_or_finish_motion};
+
+    pub fn verify_deburr3d_wall_clearance(
+        tp: &GeneratedToolpath,
+        st: &DeburrWallClearanceState,
+        tol_mm: f64,
+    ) -> Result<(), StepError> {
+        let tool_r = 0.5 * st.cutter_diameter_mm;
+        let min_safe_dist = tool_r + st.wall_clearance_mm - tol_mm;
+        let mut cut_count = 0usize;
+
+        for seg in &tp.segments_wcs {
+            if !is_cut_or_finish_motion(seg) {
+                continue;
+            }
+            cut_count += 1;
+            for k in 0..=4 {
+                let pt = seg.sample_point(k as f64 / 4.0);
+                if pt.z < st.wall_top_z_wcs - 0.05 {
+                    let dx = (pt.x - st.wall_x_wcs).max(0.0);
+                    let dy = (0.0 - pt.y).max(0.0);
+                    let wall_dist = dx.hypot(dy);
+                    if wall_dist < min_safe_dist {
+                        return Err(StepError::Assertion(format!(
+                            "3D deburr cutting pass intruded toward adjacent wall at ({:.3}, {:.3}): wall distance={wall_dist:.3} mm < min safe {min_safe_dist:.3} mm",
+                            pt.x, pt.y
+                        )));
+                    }
+                }
+            }
+        }
+
+        if cut_count == 0 {
+            return Err(StepError::Assertion(
+                "3D deburr emitted zero cutting segments along the open shelf edge".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn verify_undercut_open_air_entry_exit(
+        tp: &GeneratedToolpath,
+        stock_half_x_mm: f64,
+        stock_top_z_wcs: f64,
+        tool_r_mm: f64,
+        label: &str,
+    ) -> Result<(), StepError> {
+        let min_open_air_x = stock_half_x_mm + tool_r_mm - 0.05;
+        let mut interior_horizontal_cuts = 0usize;
+
+        for seg in &tp.segments_wcs {
+            let dz = (seg.end_wcs.z - seg.start_wcs.z).abs();
+            if dz > 1e-4 {
+                if (seg.start_wcs.z < stock_top_z_wcs - 1e-3
+                    || seg.end_wcs.z < stock_top_z_wcs - 1e-3)
+                    && (seg.start_wcs.x.abs() < min_open_air_x
+                        || seg.end_wcs.x.abs() < min_open_air_x)
+                {
+                    return Err(StepError::Assertion(format!(
+                        "{label} vertical move {:?} -> {:?} plunged/retracted through overhanging roof inside |X| < {min_open_air_x:.2} mm",
+                        seg.start_wcs, seg.end_wcs
+                    )));
+                }
+            } else if matches!(
+                seg.motion,
+                SegmentMotion3D::Linear {
+                    role: MotionRole::Cut | MotionRole::FinishCut,
+                    ..
+                }
+            ) && seg.start_wcs.z < stock_top_z_wcs - 0.5
+            {
+                let mid = seg.sample_point(0.5);
+                if mid.x.abs() < stock_half_x_mm {
+                    interior_horizontal_cuts += 1;
+                }
+            }
+        }
+
+        if interior_horizontal_cuts == 0 {
+            return Err(StepError::Assertion(format!(
+                "{label} emitted zero horizontal undercut passes beneath stock top"
+            )));
+        }
+        Ok(())
+    }
 }

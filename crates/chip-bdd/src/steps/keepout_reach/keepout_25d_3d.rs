@@ -23,6 +23,7 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::{
         common::{ball_endmill, box_stl_bytes, flat_endmill, make_rect_sketch, sketch_layer_all},
+        p54_toolpath_inspector::{query_toolpath_inspection_ok, query_toolpath_summary_ok},
         params::EnableDisable,
     },
     template::StepArgs,
@@ -32,8 +33,8 @@ use crate::{
 use super::{
     state::SketchedKeepoutCheck,
     verify::{
-        verify_drill_skips_blocked_hole, verify_no_cuts_inside_keepout_rect,
-        verify_unblocked_cuts_remain,
+        verify_drill_skips_blocked_hole_report, verify_keepout_clearance_report,
+        verify_unblocked_cuts_remain_report,
     },
 };
 
@@ -103,20 +104,13 @@ fn given_set_rapid_avoid_mode(
     Ok(())
 }
 
-fn total_rapid_lifts_for_setup0(world: &BddWorld) -> Result<usize, StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let mut lifts = 0usize;
-    for op_idx in 0..project.setups[0].operations.len() {
-        let (_, tp) = world
-            .toolpath_cache
-            .get_for_operation(project, 0, op_idx, world.cad_revision)
-            .ok_or_else(|| StepError::MissingState(format!("toolpath for setup 0 op {op_idx}")))?;
-        lifts += tp.rapid_lifts_inserted;
-    }
-    Ok(lifts)
+fn total_rapid_lifts_for_setup0(world: &mut BddWorld) -> Result<usize, StepError> {
+    let summary = query_toolpath_summary_ok(world, 0, None)?;
+    Ok(summary
+        .operations
+        .iter()
+        .map(|o| o.rapid_lifts_inserted)
+        .sum())
 }
 
 fn then_rapid_avoid_disabled_collides(world: &mut BddWorld) -> Result<(), StepError> {
@@ -742,56 +736,38 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
 }
 
 fn then_multi_op_keepout_excludes_blocked_moves(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    if world.keepout_reach.sketched_keepouts.is_empty() {
+    let checks = world.keepout_reach.sketched_keepouts.clone();
+    if checks.is_empty() {
         return Err(StepError::MissingState("sketched_keepouts".to_string()));
     }
-    for chk in &world.keepout_reach.sketched_keepouts {
-        let (_, tp) = world
-            .toolpath_cache
-            .get_for_operation(project, chk.setup_idx, chk.op_idx, world.cad_revision)
-            .ok_or_else(|| StepError::MissingState(format!("toolpath for {}", chk.label)))?;
-        verify_no_cuts_inside_keepout_rect(&chk.label, &tp, chk.rect_wcs, chk.min_clearance_mm)?;
+    for chk in &checks {
+        let rep = query_toolpath_inspection_ok(world, chk.setup_idx, chk.op_idx, true)?;
+        verify_keepout_clearance_report(&chk.label, &rep)?;
     }
     Ok(())
 }
 
 fn then_multi_op_keepout_drill_skips_blocked_hole(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let chk = world
         .keepout_reach
         .sketched_keepouts
         .iter()
         .find(|c| c.drill_total_holes.is_some())
+        .cloned()
         .ok_or_else(|| StepError::MissingState("drilling sketched keepout".to_string()))?;
     let total_holes = chk.drill_total_holes.unwrap_or(0);
-    let (_, tp) = world
-        .toolpath_cache
-        .get_for_operation(project, chk.setup_idx, chk.op_idx, world.cad_revision)
-        .ok_or_else(|| StepError::MissingState("drilling toolpath".to_string()))?;
-    verify_drill_skips_blocked_hole(&tp, total_holes)
+    let rep = query_toolpath_inspection_ok(world, chk.setup_idx, chk.op_idx, false)?;
+    verify_drill_skips_blocked_hole_report(&rep, total_holes)
 }
 
 fn then_multi_op_keepout_cuts_unblocked_areas(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    if world.keepout_reach.sketched_keepouts.is_empty() {
+    let checks = world.keepout_reach.sketched_keepouts.clone();
+    if checks.is_empty() {
         return Err(StepError::MissingState("sketched_keepouts".to_string()));
     }
-    for chk in &world.keepout_reach.sketched_keepouts {
-        let (_, tp) = world
-            .toolpath_cache
-            .get_for_operation(project, chk.setup_idx, chk.op_idx, world.cad_revision)
-            .ok_or_else(|| StepError::MissingState(format!("toolpath for {}", chk.label)))?;
-        verify_unblocked_cuts_remain(&chk.label, &tp, chk.min_passes)?;
+    for chk in &checks {
+        let rep = query_toolpath_inspection_ok(world, chk.setup_idx, chk.op_idx, false)?;
+        verify_unblocked_cuts_remain_report(&chk.label, &rep, chk.min_passes)?;
     }
     Ok(())
 }

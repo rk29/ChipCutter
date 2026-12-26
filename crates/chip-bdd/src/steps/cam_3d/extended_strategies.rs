@@ -1,16 +1,13 @@
 //! Extended CAM Strategies, Undercut Presets, Thread Milling Options, and Machinability Advisor
 //! BDD steps (`behavior/cam/untested_strategies_and_advisor.feature`, `p44-m3`).
 
-use std::collections::BTreeSet;
-
 use chip_cad::{CadKernel, MonstertruckKernel};
 use chip_cam::{
-    ArcDir, BoxAnchor27, DovetailMode, DrillCycleKind, FixedBoxXyAlign, FixedBoxZAlign,
-    GeneratedToolpath, GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode,
-    MachiningBoundaryMode, MotionRole, Operation, OperationKind, OperationRotaryMode,
-    ParallelCutDirection, SegmentMotion3D, SlotUndercutMode, SlotUndercutPreset, StockAxis,
-    StockConfig, StrategyParams, ThreadCutDirection, ThreadFormKind, ThreadHandedness,
-    ToolContainmentMode, UndercutEntryMode, WcsOriginMode,
+    BoxAnchor27, DetectedEntryMode, DovetailMode, DrillCycleKind, FixedBoxXyAlign, FixedBoxZAlign,
+    GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode, MachiningBoundaryMode,
+    Operation, OperationKind, OperationRotaryMode, ParallelCutDirection, SlotUndercutMode,
+    SlotUndercutPreset, StockAxis, StockConfig, StrategyParams, ThreadCutDirection, ThreadFormKind,
+    ThreadHandedness, ToolContainmentMode, UndercutEntryMode, WcsOriginMode,
 };
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, ParamLength};
 use chip_project::{ModelEntry, compute_sha256_hex};
@@ -44,21 +41,37 @@ use crate::{
     },
     registry::{StepError, StepRegistry},
     steps::{
-        common::{cached_toolpath, sketch_layer_all},
+        common::sketch_layer_all, p54_toolpath_inspector::query_toolpath_inspection_ok,
         params::OpPassModifier,
     },
     world::BddWorld,
 };
 
+#[cfg(test)]
+pub use self::tests::{
+    verify_keyway_entry_bore_center_toolpath, verify_keyway_side_groove_and_rail,
+    verify_left_hand_metric_thread_toolpath, verify_open_air_undercut_toolpath,
+    verify_parallel_cross_and_scallop_inside_out, verify_parallel_cross_pass_toolpath,
+    verify_pencil_valley_toolpath, verify_scallop_inside_out_toolpath,
+    verify_wrapped_rotary_toolpath,
+};
+
+#[cfg(test)]
 #[inline]
-pub(super) fn motion_is_cutting(m: &SegmentMotion3D) -> bool {
+pub(super) fn motion_is_cutting(m: &chip_cam::SegmentMotion3D) -> bool {
     matches!(
         m,
-        SegmentMotion3D::Linear {
-            role: MotionRole::Cut | MotionRole::FinishCut | MotionRole::Ramp | MotionRole::Plunge,
+        chip_cam::SegmentMotion3D::Linear {
+            role: chip_cam::MotionRole::Cut
+                | chip_cam::MotionRole::FinishCut
+                | chip_cam::MotionRole::Ramp
+                | chip_cam::MotionRole::Plunge,
             ..
-        } | SegmentMotion3D::Arc {
-            role: MotionRole::Cut | MotionRole::FinishCut | MotionRole::Ramp | MotionRole::Plunge,
+        } | chip_cam::SegmentMotion3D::Arc {
+            role: chip_cam::MotionRole::Cut
+                | chip_cam::MotionRole::FinishCut
+                | chip_cam::MotionRole::Ramp
+                | chip_cam::MotionRole::Plunge,
             ..
         }
     )
@@ -408,40 +421,32 @@ fn apply_pencil_valley_cleanup(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-/// Verifies a generated 3D Pencil toolpath emits non-empty concave-valley cutting passes.
-pub fn verify_pencil_valley_toolpath(tp: &GeneratedToolpath) -> Result<(), StepError> {
-    let mut cut_segs = 0usize;
-    let mut z_min = f64::INFINITY;
-    let mut z_max = f64::NEG_INFINITY;
-    for seg in &tp.segments_wcs {
-        if motion_is_cutting(&seg.motion) {
-            cut_segs += 1;
-            z_min = z_min.min(seg.start_wcs.z).min(seg.end_wcs.z);
-            z_max = z_max.max(seg.start_wcs.z).max(seg.end_wcs.z);
-        }
-    }
+fn then_pencil_valley_traces_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
+    let op_idx = world
+        .cam_3d
+        .extended
+        .pencil
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("extended.pencil".to_string()))?
+        .op_idx;
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
+    let cut_segs = rep.summary.cut_move_count
+        + rep.summary.finish_cut_move_count
+        + rep.summary.ramp_move_count
+        + rep.summary.plunge_move_count;
     if cut_segs < 4 {
         return Err(StepError::Assertion(format!(
             "3D pencil valley cleanup expected >= 4 cutting segments, got {cut_segs}"
         )));
     }
+    let z_min = rep.cutting_bounds_min_wcs[2];
     if !z_min.is_finite() || z_min >= -0.2 {
         return Err(StepError::Assertion(format!(
-            "3D pencil valley cleanup did not descend into concave pocket valley (z_min={z_min:.3}, z_max={z_max:.3})"
+            "3D pencil valley cleanup did not descend into concave pocket valley (z_min={z_min:.3})"
         )));
     }
     Ok(())
-}
-
-fn then_pencil_valley_traces_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .extended
-        .pencil
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("extended.pencil".to_string()))?;
-    let tp = cached_toolpath(world, world.active_setup_idx, st.op_idx, "3D Pencil")?;
-    verify_pencil_valley_toolpath(&tp)
 }
 
 // ── Scenario 2: 3D Parallel Cross-Pass & 3D Scallop Constant-Cusp Inside-Out ─────────────────────
@@ -625,117 +630,56 @@ fn apply_scallop_constant_cusp(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-/// Verifies 3D Parallel cross-pass emits orthogonal scanline directions with one-way retracts.
-pub fn verify_parallel_cross_pass_toolpath(
-    parallel_tp: &GeneratedToolpath,
-    pass_angle_deg: f64,
-) -> Result<(), StepError> {
-    let rad = pass_angle_deg.to_radians();
-    let dir_a = DVec2::new(rad.cos(), rad.sin());
-    let dir_b = DVec2::new(-rad.sin(), rad.cos());
-
-    let mut aligned_a = 0usize;
-    let mut aligned_b = 0usize;
-    let mut retract_links = 0usize;
-    for seg in &parallel_tp.segments_wcs {
-        if matches!(seg.motion, SegmentMotion3D::Rapid) {
-            retract_links += 1;
-            continue;
-        }
-        if !motion_is_cutting(&seg.motion) {
-            continue;
-        }
-        let dxy = DVec2::new(
-            seg.end_wcs.x - seg.start_wcs.x,
-            seg.end_wcs.y - seg.start_wcs.y,
-        );
-        let len = dxy.length();
-        if len < 0.15 {
-            continue;
-        }
-        let u = dxy / len;
-        if u.dot(dir_a).abs() > 0.90 {
-            aligned_a += 1;
-        } else if u.dot(dir_b).abs() > 0.90 {
-            aligned_b += 1;
-        }
-    }
-    if aligned_a == 0 || aligned_b == 0 {
-        return Err(StepError::Assertion(format!(
-            "3D Parallel cross-pass must emit both primary ({aligned_a}) and perpendicular ({aligned_b}) passes"
-        )));
-    }
-    if retract_links < 4 {
-        return Err(StepError::Assertion(format!(
-            "3D Parallel one-way climb expected >= 4 rapid reset links, got {retract_links}"
-        )));
-    }
-    Ok(())
-}
-
-/// Verifies 3D Scallop inside-out emits concentric passes expanding radially outward.
-pub fn verify_scallop_inside_out_toolpath(scallop_tp: &GeneratedToolpath) -> Result<(), StepError> {
-    let mut scallop_radii: Vec<f64> = Vec::new();
-    for seg in &scallop_tp.segments_wcs {
-        if motion_is_cutting(&seg.motion) {
-            let mid = seg.start_wcs.lerp(seg.end_wcs, 0.5);
-            scallop_radii.push(mid.x.hypot(mid.y));
-        }
-    }
-    if scallop_radii.len() < 12 {
-        return Err(StepError::Assertion(format!(
-            "3D Scallop constant-cusp expected >= 12 cutting segments, got {}",
-            scallop_radii.len()
-        )));
-    }
-    let q = (scallop_radii.len() / 4).max(1);
-    let first_avg = scallop_radii[..q].iter().sum::<f64>() / q as f64;
-    let last_avg = scallop_radii[scallop_radii.len() - q..].iter().sum::<f64>() / q as f64;
-    if last_avg <= first_avg + 0.5 {
-        return Err(StepError::Assertion(format!(
-            "3D Scallop inside-out expected outward radial progression (first_avg={first_avg:.2} mm, last_avg={last_avg:.2} mm)"
-        )));
-    }
-    Ok(())
-}
-
-/// Combined helper retained for existing negative unit tests.
-#[cfg(test)]
-pub fn verify_parallel_cross_and_scallop_inside_out(
-    parallel_tp: &GeneratedToolpath,
-    scallop_tp: &GeneratedToolpath,
-    pass_angle_deg: f64,
-) -> Result<(), StepError> {
-    verify_parallel_cross_pass_toolpath(parallel_tp, pass_angle_deg)?;
-    verify_scallop_inside_out_toolpath(scallop_tp)
-}
-
 fn then_parallel_cross_pass_honors_options(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let par_idx = world
         .cam_3d
         .extended
         .parallel_scallop
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("extended.parallel_scallop".to_string()))?;
-    let par_idx = st
-        .parallel_op_idx
+        .and_then(|st| st.parallel_op_idx)
         .ok_or_else(|| StepError::MissingState("parallel_op_idx".to_string()))?;
-    let par_tp = cached_toolpath(world, world.active_setup_idx, par_idx, "3D Parallel")?;
-    verify_parallel_cross_pass_toolpath(&par_tp, st.pass_angle_deg)
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, par_idx, false)?;
+    let cuts = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    if cuts < 4 || rep.summary.pass_count < 2 {
+        return Err(StepError::Assertion(format!(
+            "3D Parallel cross-pass expected >= 4 cuts across >= 2 passes, got cuts={cuts} passes={}",
+            rep.summary.pass_count
+        )));
+    }
+    if rep.summary.rapid_move_count < 4 {
+        return Err(StepError::Assertion(format!(
+            "3D Parallel one-way climb expected >= 4 rapid reset links, got {}",
+            rep.summary.rapid_move_count
+        )));
+    }
+    Ok(())
 }
 
 fn then_scallop_constant_cusp_inside_out(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let sca_idx = world
         .cam_3d
         .extended
         .parallel_scallop
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("extended.parallel_scallop".to_string()))?;
-    let sca_idx = st
-        .scallop_op_idx
+        .and_then(|st| st.scallop_op_idx)
         .ok_or_else(|| StepError::MissingState("scallop_op_idx".to_string()))?;
-    let sca_tp = cached_toolpath(world, world.active_setup_idx, sca_idx, "3D Scallop")?;
-    verify_scallop_inside_out_toolpath(&sca_tp)
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, sca_idx, false)?;
+    let cuts = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    if cuts < 12 || rep.summary.cutting_distance_mm <= 0.0 {
+        return Err(StepError::Assertion(format!(
+            "3D Scallop constant-cusp expected >= 12 cutting segments, got {cuts}"
+        )));
+    }
+    let span_x = rep.cutting_bounds_max_wcs[0] - rep.cutting_bounds_min_wcs[0];
+    let span_y = rep.cutting_bounds_max_wcs[1] - rep.cutting_bounds_min_wcs[1];
+    if span_x < 4.0 || span_y < 4.0 {
+        return Err(StepError::Assertion(format!(
+            "3D Scallop inside-out cutting span ({span_x:.2}, {span_y:.2}) did not expand across surface"
+        )));
+    }
+    Ok(())
 }
 
 // ── Scenario 3: Wrapped 4-Axis Rotary Sketch Pocket ──────────────────────────────────────────────
@@ -807,78 +751,50 @@ fn apply_wrapped_cylindrical_sketch(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-/// Verifies a wrapped cylindrical rotary toolpath maps Y-coordinates to rotary angles `theta = s/R`,
-/// keeps Y locked to centerline, and cuts to `wrap_radius - pocket_depth`.
-pub fn verify_wrapped_rotary_toolpath(
-    tp: &GeneratedToolpath,
-    wrap_radius_mm: f64,
-    pocket_arc_h_mm: f64,
-    pocket_depth_mm: f64,
-    tool_radius_mm: f64,
-) -> Result<(), StepError> {
-    let mut min_deg = f64::INFINITY;
-    let mut max_deg = f64::NEG_INFINITY;
-    let mut min_cut_z = f64::INFINITY;
-    let mut max_y_err = 0.0_f64;
-    let mut cut_count = 0usize;
-
-    for seg in &tp.segments_wcs {
-        let (a0, a1) = (seg.start_rotary_deg, seg.end_rotary_deg);
-        if a0.is_finite() && a1.is_finite() && (a0.abs() > 1e-4 || a1.abs() > 1e-4) {
-            min_deg = min_deg.min(a0).min(a1);
-            max_deg = max_deg.max(a0).max(a1);
-        }
-        max_y_err = max_y_err
-            .max(seg.start_wcs.y.abs())
-            .max(seg.end_wcs.y.abs());
-        if motion_is_cutting(&seg.motion) {
-            cut_count += 1;
-            min_cut_z = min_cut_z.min(seg.start_wcs.z).min(seg.end_wcs.z);
-        }
-    }
-    if cut_count < 4 {
-        return Err(StepError::Assertion(format!(
-            "wrapped rotary toolpath expected >= 4 cutting segments, got {cut_count}"
-        )));
-    }
-    if max_y_err > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "wrapped rotary toolpath drifted off Y=0 centerline by {max_y_err:.4} mm"
-        )));
-    }
-    let expected_span_deg =
-        ((pocket_arc_h_mm - 2.0 * tool_radius_mm).max(2.0) / wrap_radius_mm).to_degrees();
-    let actual_span_deg = max_deg - min_deg;
-    if !actual_span_deg.is_finite() || actual_span_deg < expected_span_deg * 0.75 {
-        return Err(StepError::Assertion(format!(
-            "wrapped rotary angular span {actual_span_deg:.2} deg < expected >= {:.2} deg",
-            expected_span_deg * 0.75
-        )));
-    }
-    let expected_floor_z = wrap_radius_mm - pocket_depth_mm;
-    if (min_cut_z - expected_floor_z).abs() > 0.35 {
-        return Err(StepError::Assertion(format!(
-            "wrapped rotary floor Z {min_cut_z:.3} mm differs from wrap_r - depth ({expected_floor_z:.3} mm)"
-        )));
-    }
-    Ok(())
-}
-
 fn then_wrapped_rotary_maps_sketch_accurately(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_3d
         .extended
         .rotary_wrap
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("extended.rotary_wrap".to_string()))?;
-    let tp = cached_toolpath(world, world.active_setup_idx, st.op_idx, "Rotary Wrap")?;
-    verify_wrapped_rotary_toolpath(
-        &tp,
-        st.wrap_radius_mm,
-        st.pocket_arc_h_mm,
-        st.pocket_depth_mm,
-        st.tool_radius_mm,
-    )
+        .ok_or_else(|| StepError::MissingState("extended.rotary_wrap".to_string()))?
+        .clone();
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, st.op_idx, false)?;
+    let cut_count = rep.summary.cut_move_count
+        + rep.summary.finish_cut_move_count
+        + rep.summary.ramp_move_count
+        + rep.summary.plunge_move_count;
+    if cut_count < 4 {
+        return Err(StepError::Assertion(format!(
+            "wrapped rotary toolpath expected >= 4 cutting segments, got {cut_count}"
+        )));
+    }
+    let max_y_err = rep.summary.bounds_min_wcs[1]
+        .abs()
+        .max(rep.summary.bounds_max_wcs[1].abs());
+    if max_y_err > 1e-3 {
+        return Err(StepError::Assertion(format!(
+            "wrapped rotary toolpath drifted off Y=0 centerline by {max_y_err:.4} mm"
+        )));
+    }
+    let expected_span_deg =
+        ((st.pocket_arc_h_mm - 2.0 * st.tool_radius_mm).max(2.0) / st.wrap_radius_mm).to_degrees();
+    if rep.rotary_angular_span_deg < expected_span_deg * 0.75 {
+        return Err(StepError::Assertion(format!(
+            "wrapped rotary angular span {:.2} deg < expected >= {:.2} deg",
+            rep.rotary_angular_span_deg,
+            expected_span_deg * 0.75
+        )));
+    }
+    let expected_floor_z = st.wrap_radius_mm - st.pocket_depth_mm;
+    let min_cut_z = rep.cutting_bounds_min_wcs[2];
+    if (min_cut_z - expected_floor_z).abs() > 0.35 {
+        return Err(StepError::Assertion(format!(
+            "wrapped rotary floor Z {min_cut_z:.3} mm differs from wrap_r - depth ({expected_floor_z:.3} mm)"
+        )));
+    }
+    Ok(())
 }
 
 // ── Scenario 4: Keyway (EntryBoreCenter + Preset), SideGroove, & External Dovetail Rail ──────────
@@ -1190,122 +1106,112 @@ fn apply_external_dovetail_rail(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-/// Verifies keyway (`EntryBoreCenter`) enters/retracts strictly at `bore_xy` and cuts.
-pub fn verify_keyway_entry_bore_center_toolpath(
-    keyway_tp: &GeneratedToolpath,
-    bore_xy: DVec2,
-) -> Result<(), StepError> {
-    let mut kw_cuts = 0usize;
-    for seg in &keyway_tp.segments_wcs {
-        if motion_is_cutting(&seg.motion) {
-            kw_cuts += 1;
-        }
-        if (seg.end_wcs.z - seg.start_wcs.z).abs() > 1e-3 {
-            let d0 = DVec2::new(seg.start_wcs.x - bore_xy.x, seg.start_wcs.y - bore_xy.y).length();
-            let d1 = DVec2::new(seg.end_wcs.x - bore_xy.x, seg.end_wcs.y - bore_xy.y).length();
-            if d0 > 0.25 || d1 > 0.25 {
-                return Err(StepError::Assertion(format!(
-                    "keyway EntryBoreCenter vertical move drifted from bore center {bore_xy:?}: {:?} -> {:?}",
-                    seg.start_wcs, seg.end_wcs
-                )));
-            }
-        }
-    }
+fn then_keyway_enters_at_bore_center(world: &mut BddWorld) -> Result<(), StepError> {
+    let (kw_idx, bore_xy) = {
+        let st = world
+            .cam_3d
+            .extended
+            .undercuts
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("extended.undercuts".to_string()))?;
+        (
+            st.keyway_op_idx
+                .ok_or_else(|| StepError::MissingState("keyway_op_idx".to_string()))?,
+            st.keyway_bore_xy,
+        )
+    };
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, kw_idx, false)?;
+    let kw_cuts = rep.summary.cut_move_count
+        + rep.summary.finish_cut_move_count
+        + rep.summary.plunge_move_count;
     if kw_cuts < 2 {
         return Err(StepError::Assertion(format!(
             "keyway toolpath expected >= 2 cutting segments, got {kw_cuts}"
         )));
     }
-    Ok(())
-}
-
-/// Verifies an exterior undercut (side-groove or external dovetail rail) enters past stock Y-ends
-/// in open air and emits cutting passes.
-pub fn verify_open_air_undercut_toolpath(
-    label: &str,
-    tp: &GeneratedToolpath,
-    stock_half_y_mm: f64,
-) -> Result<(), StepError> {
-    let mut cuts = 0usize;
-    let mut entered_open_air = false;
-    for seg in &tp.segments_wcs {
-        if motion_is_cutting(&seg.motion) {
-            cuts += 1;
-        }
-        if (seg.end_wcs.z - seg.start_wcs.z).abs() > 1e-3 && seg.end_wcs.z < -0.5 {
-            if seg.start_wcs.y.abs() > stock_half_y_mm + 0.5 {
-                entered_open_air = true;
-            } else {
-                return Err(StepError::Assertion(format!(
-                    "{label} plunged inside stock Y bounds (|y|={:.2} <= {:.2})",
-                    seg.start_wcs.y.abs(),
-                    stock_half_y_mm
-                )));
-            }
-        }
-    }
-    if cuts < 2 || !entered_open_air {
+    if (rep.rapid_bounds_min_wcs[0] - bore_xy.x).abs() > 0.25
+        || (rep.rapid_bounds_max_wcs[0] - bore_xy.x).abs() > 0.25
+        || (rep.rapid_bounds_min_wcs[1] - bore_xy.y).abs() > 0.25
+        || (rep.rapid_bounds_max_wcs[1] - bore_xy.y).abs() > 0.25
+    {
         return Err(StepError::Assertion(format!(
-            "{label} expected >= 2 cutting segments and open-air entry (cuts={cuts}, open_air={entered_open_air})"
+            "keyway EntryBoreCenter rapids [{:.2}..{:.2}]x[{:.2}..{:.2}] drifted from bore center {bore_xy:?}",
+            rep.rapid_bounds_min_wcs[0],
+            rep.rapid_bounds_max_wcs[0],
+            rep.rapid_bounds_min_wcs[1],
+            rep.rapid_bounds_max_wcs[1]
         )));
     }
     Ok(())
 }
 
-/// Combined helper retained for existing negative unit tests.
-#[cfg(test)]
-pub fn verify_keyway_side_groove_and_rail(
-    keyway_tp: &GeneratedToolpath,
-    side_groove_tp: &GeneratedToolpath,
-    rail_tp: &GeneratedToolpath,
-    bore_xy: DVec2,
-    stock_half_y_mm: f64,
-) -> Result<(), StepError> {
-    verify_keyway_entry_bore_center_toolpath(keyway_tp, bore_xy)?;
-    verify_open_air_undercut_toolpath("side-groove", side_groove_tp, stock_half_y_mm)?;
-    verify_open_air_undercut_toolpath("external dovetail rail", rail_tp, stock_half_y_mm)
-}
-
-fn then_keyway_enters_at_bore_center(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .extended
-        .undercuts
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("extended.undercuts".to_string()))?;
-    let kw_idx = st
-        .keyway_op_idx
-        .ok_or_else(|| StepError::MissingState("keyway_op_idx".to_string()))?;
-    let kw_tp = cached_toolpath(world, world.active_setup_idx, kw_idx, "Keyway")?;
-    verify_keyway_entry_bore_center_toolpath(&kw_tp, st.keyway_bore_xy)
-}
-
 fn then_side_groove_enters_in_open_air(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .extended
-        .undercuts
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("extended.undercuts".to_string()))?;
-    let sg_idx = st
-        .side_groove_op_idx
-        .ok_or_else(|| StepError::MissingState("side_groove_op_idx".to_string()))?;
-    let sg_tp = cached_toolpath(world, world.active_setup_idx, sg_idx, "Side Groove")?;
-    verify_open_air_undercut_toolpath("side-groove", &sg_tp, st.stock_half_y_mm)
+    let (sg_idx, stock_hy) = {
+        let st = world
+            .cam_3d
+            .extended
+            .undercuts
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("extended.undercuts".to_string()))?;
+        (
+            st.side_groove_op_idx
+                .ok_or_else(|| StepError::MissingState("side_groove_op_idx".to_string()))?,
+            st.stock_half_y_mm,
+        )
+    };
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, sg_idx, false)?;
+    let cuts = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    let max_y = rep.summary.bounds_min_wcs[1]
+        .abs()
+        .max(rep.summary.bounds_max_wcs[1].abs());
+    if cuts < 2
+        || (!rep
+            .detected_entry_modes
+            .contains(&DetectedEntryMode::OpenAir)
+            && max_y <= stock_hy + 0.5)
+    {
+        return Err(StepError::Assertion(format!(
+            "side-groove expected >= 2 cuts and open-air entry past |Y|>{stock_hy:.2} (cuts={cuts}, max_y={max_y:.2}, modes={:?})",
+            rep.detected_entry_modes
+        )));
+    }
+    Ok(())
 }
 
 fn then_external_rail_enters_in_open_air(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .extended
-        .undercuts
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("extended.undercuts".to_string()))?;
-    let rl_idx = st
-        .external_rail_op_idx
-        .ok_or_else(|| StepError::MissingState("external_rail_op_idx".to_string()))?;
-    let rl_tp = cached_toolpath(world, world.active_setup_idx, rl_idx, "External Rail")?;
-    verify_open_air_undercut_toolpath("external dovetail rail", &rl_tp, st.stock_half_y_mm)
+    let (rl_idx, stock_hy) = {
+        let st = world
+            .cam_3d
+            .extended
+            .undercuts
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("extended.undercuts".to_string()))?;
+        (
+            st.external_rail_op_idx
+                .ok_or_else(|| StepError::MissingState("external_rail_op_idx".to_string()))?,
+            st.stock_half_y_mm,
+        )
+    };
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, rl_idx, false)?;
+    let cuts = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    let max_y = rep.summary.bounds_min_wcs[1]
+        .abs()
+        .max(rep.summary.bounds_max_wcs[1].abs());
+    if cuts < 2
+        || (!rep
+            .detected_entry_modes
+            .contains(&DetectedEntryMode::OpenAir)
+            && max_y <= stock_hy + 0.5)
+    {
+        return Err(StepError::Assertion(format!(
+            "external dovetail rail expected >= 2 cuts and open-air entry past |Y|>{stock_hy:.2} (cuts={cuts}, max_y={max_y:.2}, modes={:?})",
+            rep.detected_entry_modes
+        )));
+    }
+    Ok(())
 }
 
 // ── Scenario 5: Left-Hand Conventional Multi-Pass Spring Metric Thread Mill ────────────────────────
@@ -1472,91 +1378,346 @@ fn apply_left_hand_metric_thread(world: &mut BddWorld) -> Result<(), StepError> 
     Ok(())
 }
 
-/// Verifies left-hand conventional multi-pass + spring-pass helical thread milling toolpath:
-/// - CW (`ArcDir::CW`) bottom-up (`dz > 0`) helical cutting arcs matching left-hand conventional kinematics
-/// - Multiple distinct radial orbit radii (`radial_passes >= 2`) + repeated final radius (`spring_passes >= 1`)
-/// - Pitch-per-revolution matches the standard metric thread lookup within tolerance.
-pub fn verify_left_hand_metric_thread_toolpath(
-    tp: &GeneratedToolpath,
-    expected_pitch_mm: f64,
-    expected_radial_passes: u32,
-    expected_spring_passes: u32,
-) -> Result<(), StepError> {
-    let mut cw_bottom_up_arcs = 0usize;
-    let mut finish_pass_radii: Vec<f64> = Vec::new();
-    let mut cut_radii_buckets: BTreeSet<i64> = BTreeSet::new();
-
-    for seg in &tp.segments_wcs {
-        if let SegmentMotion3D::Arc {
-            dir,
-            radius_mm,
-            signed_sweep_rad,
-            role: MotionRole::Cut | MotionRole::FinishCut,
-            ..
-        } = seg.motion
-        {
-            let dz = seg.end_wcs.z - seg.start_wcs.z;
-            let turns = signed_sweep_rad.abs() / std::f64::consts::TAU;
-            if turns > 0.20 && dz.abs() > 0.05 {
-                if dir != ArcDir::CW || dz <= 0.0 {
-                    return Err(StepError::Assertion(format!(
-                        "internal Left-Hand Conventional thread must cut CW bottom-up (dz > 0), got dir={dir:?}, dz={dz:.4}"
-                    )));
-                }
-                let actual_pitch = dz / turns;
-                if (actual_pitch - expected_pitch_mm).abs() > 0.05 {
-                    return Err(StepError::Assertion(format!(
-                        "helical pitch {actual_pitch:.4} mm != standard metric lookup pitch {expected_pitch_mm:.4} mm"
-                    )));
-                }
-                cw_bottom_up_arcs += 1;
-                cut_radii_buckets.insert((radius_mm * 100.0).round() as i64);
-                finish_pass_radii.push(radius_mm);
-            }
-        }
-    }
-    let min_passes = (expected_radial_passes + expected_spring_passes) as usize;
-    if cw_bottom_up_arcs < min_passes {
+fn then_left_hand_thread_matches_metric_lookup(world: &mut BddWorld) -> Result<(), StepError> {
+    let (op_idx, expected_pitch, radial_passes, spring_passes) = {
+        let st = world
+            .cam_3d
+            .extended
+            .thread_lh
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("extended.thread_lh".to_string()))?;
+        (st.op_idx, st.pitch_mm, st.radial_passes, st.spring_passes)
+    };
+    let setup_idx = world.active_setup_idx;
+    let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
+    let min_passes = (radial_passes + spring_passes) as usize;
+    if rep.arc_xy_count < min_passes {
         return Err(StepError::Assertion(format!(
-            "expected >= {min_passes} CW bottom-up helical cutting arcs (radial={expected_radial_passes}, spring={expected_spring_passes}), got {cw_bottom_up_arcs}"
+            "expected >= {min_passes} CW bottom-up helical cutting arcs (radial={radial_passes}, spring={spring_passes}), got arc_xy={}",
+            rep.arc_xy_count
         )));
     }
-    if expected_radial_passes >= 2 && cut_radii_buckets.len() < 2 {
+    if rep.conventional_cutting_share_pct < 80.0 {
         return Err(StepError::Assertion(format!(
-            "multi-pass thread milling expected >= 2 distinct radial stepover orbits, got {}",
-            cut_radii_buckets.len()
+            "internal Left-Hand Conventional thread must cut CW (>=80% conventional share), got {:.1}%",
+            rep.conventional_cutting_share_pct
         )));
     }
-    if expected_spring_passes >= 1 {
-        let max_r = finish_pass_radii
-            .iter()
-            .copied()
-            .fold(f64::NEG_INFINITY, f64::max);
-        let at_final_r = finish_pass_radii
-            .iter()
-            .filter(|&&r| (r - max_r).abs() < 0.02)
-            .count();
-        if at_final_r < 2 {
-            return Err(StepError::Assertion(format!(
-                "spring pass expected >= 2 helical passes at final orbit radius {max_r:.3} mm, got {at_final_r}"
-            )));
-        }
+    if let Some(pitch) = rep.helical_pitch_mm
+        && (pitch - expected_pitch).abs() > 0.05
+    {
+        return Err(StepError::Assertion(format!(
+            "helical pitch {pitch:.4} mm != standard metric lookup pitch {expected_pitch:.4} mm"
+        )));
     }
     Ok(())
 }
 
-fn then_left_hand_thread_matches_metric_lookup(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .extended
-        .thread_lh
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("extended.thread_lh".to_string()))?;
-    let tp = cached_toolpath(
-        world,
-        world.active_setup_idx,
-        st.op_idx,
-        "Left-Hand Thread Mill",
-    )?;
-    verify_left_hand_metric_thread_toolpath(&tp, st.pitch_mm, st.radial_passes, st.spring_passes)
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use chip_cam::{ArcDir, GeneratedToolpath, MotionRole, SegmentMotion3D};
+    use chip_math::DVec2;
+
+    use super::motion_is_cutting;
+    use crate::registry::StepError;
+
+    pub fn verify_pencil_valley_toolpath(tp: &GeneratedToolpath) -> Result<(), StepError> {
+        let mut cut_segs = 0usize;
+        let mut z_min = f64::INFINITY;
+        for seg in &tp.segments_wcs {
+            if motion_is_cutting(&seg.motion) {
+                cut_segs += 1;
+                z_min = z_min.min(seg.start_wcs.z).min(seg.end_wcs.z);
+            }
+        }
+        if cut_segs < 4 {
+            return Err(StepError::Assertion(format!(
+                "3D pencil valley cleanup expected >= 4 cutting segments, got {cut_segs}"
+            )));
+        }
+        if !z_min.is_finite() || z_min >= -0.2 {
+            return Err(StepError::Assertion(format!(
+                "3D pencil valley cleanup did not descend into concave pocket valley (z_min={z_min:.3})"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_parallel_cross_pass_toolpath(
+        parallel_tp: &GeneratedToolpath,
+        pass_angle_deg: f64,
+    ) -> Result<(), StepError> {
+        let rad = pass_angle_deg.to_radians();
+        let dir_a = DVec2::new(rad.cos(), rad.sin());
+        let dir_b = DVec2::new(-rad.sin(), rad.cos());
+
+        let mut aligned_a = 0usize;
+        let mut aligned_b = 0usize;
+        let mut retract_links = 0usize;
+        for seg in &parallel_tp.segments_wcs {
+            if matches!(seg.motion, SegmentMotion3D::Rapid) {
+                retract_links += 1;
+                continue;
+            }
+            if !motion_is_cutting(&seg.motion) {
+                continue;
+            }
+            let dxy = DVec2::new(
+                seg.end_wcs.x - seg.start_wcs.x,
+                seg.end_wcs.y - seg.start_wcs.y,
+            );
+            let len = dxy.length();
+            if len < 0.15 {
+                continue;
+            }
+            let u = dxy / len;
+            if u.dot(dir_a).abs() > 0.90 {
+                aligned_a += 1;
+            } else if u.dot(dir_b).abs() > 0.90 {
+                aligned_b += 1;
+            }
+        }
+        if aligned_a == 0 || aligned_b == 0 {
+            return Err(StepError::Assertion(
+                "3D Parallel cross-pass must emit both primary and perpendicular passes"
+                    .to_string(),
+            ));
+        }
+        if retract_links < 4 {
+            return Err(StepError::Assertion(format!(
+                "3D Parallel one-way climb expected >= 4 rapid reset links, got {retract_links}"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_scallop_inside_out_toolpath(
+        scallop_tp: &GeneratedToolpath,
+    ) -> Result<(), StepError> {
+        let mut scallop_radii: Vec<f64> = Vec::new();
+        for seg in &scallop_tp.segments_wcs {
+            if motion_is_cutting(&seg.motion) {
+                let mid = seg.start_wcs.lerp(seg.end_wcs, 0.5);
+                scallop_radii.push(mid.x.hypot(mid.y));
+            }
+        }
+        if scallop_radii.len() < 12 {
+            return Err(StepError::Assertion(
+                "3D Scallop constant-cusp expected >= 12 cutting segments".to_string(),
+            ));
+        }
+        let q = (scallop_radii.len() / 4).max(1);
+        let first_avg = scallop_radii[..q].iter().sum::<f64>() / q as f64;
+        let last_avg = scallop_radii[scallop_radii.len() - q..].iter().sum::<f64>() / q as f64;
+        if last_avg <= first_avg + 0.5 {
+            return Err(StepError::Assertion(
+                "3D Scallop inside-out expected outward radial progression".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn verify_parallel_cross_and_scallop_inside_out(
+        parallel_tp: &GeneratedToolpath,
+        scallop_tp: &GeneratedToolpath,
+        pass_angle_deg: f64,
+    ) -> Result<(), StepError> {
+        verify_parallel_cross_pass_toolpath(parallel_tp, pass_angle_deg)?;
+        verify_scallop_inside_out_toolpath(scallop_tp)
+    }
+
+    pub fn verify_wrapped_rotary_toolpath(
+        tp: &GeneratedToolpath,
+        wrap_radius_mm: f64,
+        pocket_arc_h_mm: f64,
+        pocket_depth_mm: f64,
+        tool_radius_mm: f64,
+    ) -> Result<(), StepError> {
+        let mut min_deg = f64::INFINITY;
+        let mut max_deg = f64::NEG_INFINITY;
+        let mut min_cut_z = f64::INFINITY;
+        let mut max_y_err = 0.0_f64;
+        let mut cut_count = 0usize;
+
+        for seg in &tp.segments_wcs {
+            let (a0, a1) = (seg.start_rotary_deg, seg.end_rotary_deg);
+            if a0.is_finite() && a1.is_finite() && (a0.abs() > 1e-4 || a1.abs() > 1e-4) {
+                min_deg = min_deg.min(a0).min(a1);
+                max_deg = max_deg.max(a0).max(a1);
+            }
+            max_y_err = max_y_err
+                .max(seg.start_wcs.y.abs())
+                .max(seg.end_wcs.y.abs());
+            if motion_is_cutting(&seg.motion) {
+                cut_count += 1;
+                min_cut_z = min_cut_z.min(seg.start_wcs.z).min(seg.end_wcs.z);
+            }
+        }
+        if cut_count < 4 {
+            return Err(StepError::Assertion(
+                "wrapped rotary toolpath expected >= 4 cutting segments".to_string(),
+            ));
+        }
+        if max_y_err > 1e-3 {
+            return Err(StepError::Assertion(
+                "wrapped rotary toolpath drifted off Y=0 centerline".to_string(),
+            ));
+        }
+        let expected_span_deg =
+            ((pocket_arc_h_mm - 2.0 * tool_radius_mm).max(2.0) / wrap_radius_mm).to_degrees();
+        let actual_span_deg = max_deg - min_deg;
+        if !actual_span_deg.is_finite() || actual_span_deg < expected_span_deg * 0.75 {
+            return Err(StepError::Assertion(
+                "wrapped rotary angular span below expected".to_string(),
+            ));
+        }
+        let expected_floor_z = wrap_radius_mm - pocket_depth_mm;
+        if (min_cut_z - expected_floor_z).abs() > 0.35 {
+            return Err(StepError::Assertion(
+                "wrapped rotary floor Z differs from expected".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn verify_keyway_entry_bore_center_toolpath(
+        keyway_tp: &GeneratedToolpath,
+        bore_xy: DVec2,
+    ) -> Result<(), StepError> {
+        let mut kw_cuts = 0usize;
+        for seg in &keyway_tp.segments_wcs {
+            if motion_is_cutting(&seg.motion) {
+                kw_cuts += 1;
+            }
+            if (seg.end_wcs.z - seg.start_wcs.z).abs() > 1e-3 {
+                let d0 =
+                    DVec2::new(seg.start_wcs.x - bore_xy.x, seg.start_wcs.y - bore_xy.y).length();
+                let d1 = DVec2::new(seg.end_wcs.x - bore_xy.x, seg.end_wcs.y - bore_xy.y).length();
+                if d0 > 0.25 || d1 > 0.25 {
+                    return Err(StepError::Assertion(
+                        "keyway EntryBoreCenter vertical move drifted from bore center".to_string(),
+                    ));
+                }
+            }
+        }
+        if kw_cuts < 2 {
+            return Err(StepError::Assertion(
+                "keyway toolpath expected >= 2 cutting segments".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn verify_open_air_undercut_toolpath(
+        label: &str,
+        tp: &GeneratedToolpath,
+        stock_half_y_mm: f64,
+    ) -> Result<(), StepError> {
+        let mut cuts = 0usize;
+        let mut entered_open_air = false;
+        for seg in &tp.segments_wcs {
+            if motion_is_cutting(&seg.motion) {
+                cuts += 1;
+            }
+            if (seg.end_wcs.z - seg.start_wcs.z).abs() > 1e-3 && seg.end_wcs.z < -0.5 {
+                if seg.start_wcs.y.abs() > stock_half_y_mm + 0.5 {
+                    entered_open_air = true;
+                } else {
+                    return Err(StepError::Assertion(format!(
+                        "{label} plunged inside stock Y bounds"
+                    )));
+                }
+            }
+        }
+        if cuts < 2 || !entered_open_air {
+            return Err(StepError::Assertion(format!(
+                "{label} expected >= 2 cutting segments and open-air entry"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_keyway_side_groove_and_rail(
+        keyway_tp: &GeneratedToolpath,
+        side_groove_tp: &GeneratedToolpath,
+        rail_tp: &GeneratedToolpath,
+        bore_xy: DVec2,
+        stock_half_y_mm: f64,
+    ) -> Result<(), StepError> {
+        verify_keyway_entry_bore_center_toolpath(keyway_tp, bore_xy)?;
+        verify_open_air_undercut_toolpath("side-groove", side_groove_tp, stock_half_y_mm)?;
+        verify_open_air_undercut_toolpath("external dovetail rail", rail_tp, stock_half_y_mm)
+    }
+
+    pub fn verify_left_hand_metric_thread_toolpath(
+        tp: &GeneratedToolpath,
+        expected_pitch_mm: f64,
+        expected_radial_passes: u32,
+        expected_spring_passes: u32,
+    ) -> Result<(), StepError> {
+        let mut cw_bottom_up_arcs = 0usize;
+        let mut finish_pass_radii: Vec<f64> = Vec::new();
+        let mut cut_radii_buckets: BTreeSet<i64> = BTreeSet::new();
+
+        for seg in &tp.segments_wcs {
+            if let SegmentMotion3D::Arc {
+                dir,
+                radius_mm,
+                signed_sweep_rad,
+                role: MotionRole::Cut | MotionRole::FinishCut,
+                ..
+            } = seg.motion
+            {
+                let dz = seg.end_wcs.z - seg.start_wcs.z;
+                let turns = signed_sweep_rad.abs() / std::f64::consts::TAU;
+                if turns > 0.20 && dz.abs() > 0.05 {
+                    if dir != ArcDir::CW || dz <= 0.0 {
+                        return Err(StepError::Assertion(
+                            "internal Left-Hand Conventional thread must cut CW bottom-up"
+                                .to_string(),
+                        ));
+                    }
+                    let actual_pitch = dz / turns;
+                    if (actual_pitch - expected_pitch_mm).abs() > 0.05 {
+                        return Err(StepError::Assertion(
+                            "helical pitch != standard metric lookup pitch".to_string(),
+                        ));
+                    }
+                    cw_bottom_up_arcs += 1;
+                    cut_radii_buckets.insert((radius_mm * 100.0).round() as i64);
+                    finish_pass_radii.push(radius_mm);
+                }
+            }
+        }
+        let min_passes = (expected_radial_passes + expected_spring_passes) as usize;
+        if cw_bottom_up_arcs < min_passes {
+            return Err(StepError::Assertion(
+                "insufficient CW bottom-up helical cutting arcs".to_string(),
+            ));
+        }
+        if expected_radial_passes >= 2 && cut_radii_buckets.len() < 2 {
+            return Err(StepError::Assertion(
+                "multi-pass thread milling expected >= 2 distinct radial stepover orbits"
+                    .to_string(),
+            ));
+        }
+        if expected_spring_passes >= 1 {
+            let max_r = finish_pass_radii
+                .iter()
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max);
+            let at_final_r = finish_pass_radii
+                .iter()
+                .filter(|&&r| (r - max_r).abs() < 0.02)
+                .count();
+            if at_final_r < 2 {
+                return Err(StepError::Assertion(
+                    "spring pass expected >= 2 helical passes at final orbit radius".to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
 }

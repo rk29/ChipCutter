@@ -3,18 +3,17 @@
 //! and `Deburr3D` auto-detected `SelectedRegions`.
 
 use chip_cam::{
-    ExtractedSelectionSummary, MachiningBoundaryConfig, MachiningBoundaryMode, SegmentMotion3D,
-    SurfaceMesh3D, ToolContainmentMode, resolve_3d_boundary_config_detailed,
+    ExtractedSelectionSummary, MachiningBoundaryConfig, MachiningBoundaryMode, SurfaceMesh3D,
+    ToolContainmentMode, resolve_3d_boundary_config_detailed,
 };
 use chip_math::{DVec2, DisplayUnit, ParamLength};
 
-use super::verify::verify_cut_x_span_within;
+use super::verify::verify_report_cut_x_span_within;
 use crate::{
     context::{OpTag, SetupTag},
     registry::{StepError, StepRegistry},
     steps::{
-        common::{cached_toolpath, is_cut_or_finish_motion},
-        params::UndercutContainmentMode,
+        p54_toolpath_inspector::query_toolpath_inspection_ok, params::UndercutContainmentMode,
     },
     world::BddWorld,
 };
@@ -233,8 +232,7 @@ fn then_model_bounding_box_preserves_sharp_corners(world: &mut BddWorld) -> Resu
 }
 
 fn then_model_bounding_box_clears_concave_bays(world: &mut BddWorld) -> Result<(), StepError> {
-    let features = world.cursor.require_model_features()?;
-    let half_x = features.half_size_xy().x;
+    let features = world.cursor.require_model_features()?.clone();
     let y_end = features
         .y_end_mm
         .ok_or_else(|| StepError::MissingState("ModelFeatures.y_end_mm".to_string()))?;
@@ -243,18 +241,18 @@ fn then_model_bounding_box_clears_concave_bays(world: &mut BddWorld) -> Result<(
         .ok_or_else(|| StepError::MissingState("ModelFeatures.bay_depth_mm".to_string()))?;
 
     let (rough_s, rough_o) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
-    let tp_rough = cached_toolpath(world, rough_s, rough_o, "PrimaryRough")?;
+    let rep = query_toolpath_inspection_ok(world, rough_s, rough_o, false)?;
 
     let bay_y_thresh = y_end - bay_depth + 2.0;
-    let cuts_bay = tp_rough.segments_wcs.iter().any(|s| {
-        is_cut_or_finish_motion(s)
-            && s.end_wcs.x.abs() < 0.4 * half_x
-            && s.end_wcs.y.abs() > bay_y_thresh
-    });
-    if !cuts_bay {
-        return Err(StepError::Assertion(
-            "Adaptive3D with ModelBoundingBox did not clear concave exterior bays".to_string(),
-        ));
+    let max_abs_y = rep.cutting_bounds_min_wcs[1]
+        .abs()
+        .max(rep.cutting_bounds_max_wcs[1].abs());
+    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0
+        || max_abs_y <= bay_y_thresh
+    {
+        return Err(StepError::Assertion(format!(
+            "Adaptive3D with ModelBoundingBox did not clear concave exterior bays (max_abs_y={max_abs_y:.2} <= {bay_y_thresh:.2})"
+        )));
     }
     Ok(())
 }
@@ -262,7 +260,7 @@ fn then_model_bounding_box_clears_concave_bays(world: &mut BddWorld) -> Result<(
 fn then_model_bounding_box_stops_short_of_stock_ends(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let features = world.cursor.require_model_features()?;
+    let features = world.cursor.require_model_features()?.clone();
     let half_x = features.half_size_xy().x;
     let (rough_s, rough_o) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
     let tool_r = world
@@ -270,14 +268,11 @@ fn then_model_bounding_box_stops_short_of_stock_ends(
         .op_params((rough_s, rough_o))
         .and_then(|p| p.tool_radius_mm)
         .ok_or_else(|| StepError::MissingState("PrimaryRough tool_radius_mm".to_string()))?;
-    let tp_rough = cached_toolpath(world, rough_s, rough_o, "PrimaryRough")?;
+    let rep = query_toolpath_inspection_ok(world, rough_s, rough_o, false)?;
 
-    let max_abs_x = tp_rough
-        .segments_wcs
-        .iter()
-        .filter(|s| !matches!(s.motion, SegmentMotion3D::Rapid))
-        .map(|s| s.start_wcs.x.abs().max(s.end_wcs.x.abs()))
-        .fold(0.0_f64, f64::max);
+    let max_abs_x = rep.cutting_bounds_min_wcs[0]
+        .abs()
+        .max(rep.cutting_bounds_max_wcs[0].abs());
     let x_limit = half_x + tool_r + 1.5;
     if max_abs_x > x_limit {
         return Err(StepError::Assertion(format!(
@@ -373,7 +368,7 @@ fn then_undercut3d_respects_selected_region_mode(
         UndercutContainmentMode::ToolOutside => OpTag::ToolOutside,
     };
     let (op_s, op_o) = world.cursor.op_by_tag(tag)?;
-    let params = world.cursor.op_params_by_tag(tag)?;
+    let params = world.cursor.op_params_by_tag(tag)?.clone();
     let win_cx = params
         .region_center_xy_mm
         .map(|c| c.x)
@@ -389,9 +384,9 @@ fn then_undercut3d_respects_selected_region_mode(
 
     match mode {
         UndercutContainmentMode::ToolInside => {
-            let tp_in = cached_toolpath(world, op_s, op_o, "UndercutToolInside")?;
-            let (min_in, max_in) = verify_cut_x_span_within(
-                &tp_in,
+            let rep_in = query_toolpath_inspection_ok(world, op_s, op_o, false)?;
+            let (min_in, max_in) = verify_report_cut_x_span_within(
+                &rep_in,
                 win_cx - half_w + r - 0.15,
                 win_cx + half_w - r + 0.15,
                 "Undercut3D ToolInsideBoundary",
@@ -404,9 +399,9 @@ fn then_undercut3d_respects_selected_region_mode(
         }
         UndercutContainmentMode::ToolOutside => {
             let out_offset = params.boundary_offset_mm.unwrap_or(0.0);
-            let tp_out = cached_toolpath(world, op_s, op_o, "UndercutToolOutside")?;
-            let (min_out, max_out) = verify_cut_x_span_within(
-                &tp_out,
+            let rep_out = query_toolpath_inspection_ok(world, op_s, op_o, false)?;
+            let (min_out, max_out) = verify_report_cut_x_span_within(
+                &rep_out,
                 win_cx - half_w - r - out_offset - 0.15,
                 win_cx + half_w + r + out_offset + 0.15,
                 "Undercut3D ToolOutsideBoundary",
@@ -431,19 +426,13 @@ fn then_deburr3d_restricted_to_selected_boundary(world: &mut BddWorld) -> Result
         .and_then(|p| p.split_x_mm)
         .ok_or_else(|| StepError::MissingState("RestrictedRegion split_x_mm".to_string()))?;
 
-    let tp_left = cached_toolpath(world, left_s, left_o, "DeburrRestricted")?;
-
-    let mut left_cut_count = 0usize;
-    for seg in &tp_left.segments_wcs {
-        if is_cut_or_finish_motion(seg) {
-            left_cut_count += 1;
-            if seg.start_wcs.x > split_x + 0.1 || seg.end_wcs.x > split_x + 0.1 {
-                return Err(StepError::Assertion(format!(
-                    "Deburr3D SelectedRegions escaped X <= {split_x:.2} at {:?}",
-                    seg
-                )));
-            }
-        }
+    let rep = query_toolpath_inspection_ok(world, left_s, left_o, false)?;
+    let left_cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    if rep.cutting_bounds_max_wcs[0] > split_x + 0.1 {
+        return Err(StepError::Assertion(format!(
+            "Deburr3D SelectedRegions escaped X <= {split_x:.2} (max_x={:.2})",
+            rep.cutting_bounds_max_wcs[0]
+        )));
     }
     if left_cut_count <= 10 {
         return Err(StepError::Assertion(format!(

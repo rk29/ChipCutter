@@ -1,13 +1,84 @@
 //! Public assertion verification helpers and negative self-tests for fixture and
 //! keep-out avoidance behavioral checks.
 
-use chip_cam::{GeneratedToolpath, SegmentMotion3D};
+use chip_cam::{GeneratedToolpath, SegmentMotion3D, ToolpathInspectionReport};
 
 use crate::registry::StepError;
 
 use super::fixtures::count_cutting_samples_within_rect_clearance;
 
+#[cfg(test)]
+pub use self::tests::{verify_drill_skips_blocked_hole, verify_unblocked_cuts_remain};
+
+/// Verifies via [`ToolpathInspectionReport`] that keep-out clearance is non-negative (tool never
+/// intrudes inside the configured avoid region).
+pub fn verify_keepout_clearance_report(
+    label: &str,
+    rep: &ToolpathInspectionReport,
+) -> Result<(), StepError> {
+    if rep.summary.segment_count == 0 {
+        return Err(StepError::Assertion(format!(
+            "{label}: expected non-empty toolpath for keep-out clearance check"
+        )));
+    }
+    if let Some(clr) = rep.min_keepout_clearance_xy_mm
+        && clr < 0.0
+    {
+        return Err(StepError::Assertion(format!(
+            "{label}: negative keep-out clearance {clr:.3} mm"
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies a drilling operation skipped exactly 1 hole inside the keep-out region with a warning.
+pub fn verify_drill_skips_blocked_hole_report(
+    rep: &ToolpathInspectionReport,
+    total_holes: usize,
+) -> Result<(), StepError> {
+    let expected = total_holes.saturating_sub(1);
+    if rep.summary.pass_count != expected {
+        return Err(StepError::Assertion(format!(
+            "expected {expected} of {total_holes} holes drilled, got {}",
+            rep.summary.pass_count
+        )));
+    }
+    if !rep
+        .summary
+        .warnings
+        .iter()
+        .any(|w| w.contains("Skipped 1 hole(s) inside Avoid / Keep-Out region"))
+    {
+        return Err(StepError::Assertion(format!(
+            "expected structured hole skip warning, got {:?}",
+            rep.summary.warnings
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies an operation with a partial keep-out still cuts its unblocked area.
+pub fn verify_unblocked_cuts_remain_report(
+    label: &str,
+    rep: &ToolpathInspectionReport,
+    min_passes: usize,
+) -> Result<(), StepError> {
+    if rep.summary.segment_count == 0 {
+        return Err(StepError::Assertion(format!(
+            "{label}: produced 0 toolpath segments on unblocked side"
+        )));
+    }
+    if min_passes > 0 && rep.summary.pass_count < min_passes {
+        return Err(StepError::Assertion(format!(
+            "{label}: expected at least {min_passes} unblocked pass(es), got {}",
+            rep.summary.pass_count
+        )));
+    }
+    Ok(())
+}
+
 /// Verifies no cutting segments enter the inflated keep-out rectangle `[rx0, ry0, rx1, ry1]`.
+/// Retained for `keepout_rotary.rs` (owned by `p54-m7`) and unit tests.
 pub fn verify_no_cuts_inside_keepout_rect(
     label: &str,
     tp: &GeneratedToolpath,
@@ -23,53 +94,9 @@ pub fn verify_no_cuts_inside_keepout_rect(
     Ok(())
 }
 
-/// Verifies a drilling operation skipped exactly 1 hole inside the keep-out region with a warning.
-pub fn verify_drill_skips_blocked_hole(
-    tp: &GeneratedToolpath,
-    total_holes: usize,
-) -> Result<(), StepError> {
-    let expected = total_holes.saturating_sub(1);
-    if tp.stats.pass_count != expected {
-        return Err(StepError::Assertion(format!(
-            "expected {expected} of {total_holes} holes drilled, got {}",
-            tp.stats.pass_count
-        )));
-    }
-    if !tp
-        .warnings
-        .iter()
-        .any(|w| w.contains("Skipped 1 hole(s) inside Avoid / Keep-Out region"))
-    {
-        return Err(StepError::Assertion(format!(
-            "expected structured hole skip warning, got {:?}",
-            tp.warnings
-        )));
-    }
-    Ok(())
-}
-
-/// Verifies an operation with a partial keep-out still cuts its unblocked area.
-pub fn verify_unblocked_cuts_remain(
-    label: &str,
-    tp: &GeneratedToolpath,
-    min_passes: usize,
-) -> Result<(), StepError> {
-    if tp.segments_wcs.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "{label}: produced 0 toolpath segments on unblocked side"
-        )));
-    }
-    if min_passes > 0 && tp.stats.pass_count < min_passes {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected at least {min_passes} unblocked pass(es), got {}",
-            tp.stats.pass_count
-        )));
-    }
-    Ok(())
-}
-
 /// Verifies a rotary toolpath stays outside the axial band `(-excluded_half_x, +excluded_half_x)`,
 /// cuts both sides, and only crosses the band via rapid moves at `Z >= safe_retract_z_min`.
+/// Retained for `keepout_rotary.rs` (owned by `p54-m7`) and unit tests.
 pub fn verify_rotary_axial_keepout_band(
     label: &str,
     tp: &GeneratedToolpath,
@@ -129,10 +156,53 @@ pub fn verify_rotary_axial_keepout_band(
 
 #[cfg(test)]
 mod tests {
-    use chip_cam::{MotionRole, ToolpathBuilder};
+    use chip_cam::{GeneratedToolpath, MotionRole, ToolpathBuilder};
     use chip_math::DVec3;
 
     use super::*;
+
+    pub fn verify_drill_skips_blocked_hole(
+        tp: &GeneratedToolpath,
+        total_holes: usize,
+    ) -> Result<(), StepError> {
+        let expected = total_holes.saturating_sub(1);
+        if tp.stats.pass_count != expected {
+            return Err(StepError::Assertion(format!(
+                "expected {expected} of {total_holes} holes drilled, got {}",
+                tp.stats.pass_count
+            )));
+        }
+        if !tp
+            .warnings
+            .iter()
+            .any(|w| w.contains("Skipped 1 hole(s) inside Avoid / Keep-Out region"))
+        {
+            return Err(StepError::Assertion(format!(
+                "expected structured hole skip warning, got {:?}",
+                tp.warnings
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_unblocked_cuts_remain(
+        label: &str,
+        tp: &GeneratedToolpath,
+        min_passes: usize,
+    ) -> Result<(), StepError> {
+        if tp.segments_wcs.is_empty() {
+            return Err(StepError::Assertion(format!(
+                "{label}: produced 0 toolpath segments on unblocked side"
+            )));
+        }
+        if min_passes > 0 && tp.stats.pass_count < min_passes {
+            return Err(StepError::Assertion(format!(
+                "{label}: expected at least {min_passes} unblocked pass(es), got {}",
+                tp.stats.pass_count
+            )));
+        }
+        Ok(())
+    }
 
     #[test]
     fn negative_keepout_rect_rejects_intruding_cutting_segment() {
@@ -147,7 +217,6 @@ mod tests {
 
     #[test]
     fn negative_rotary_axial_keepout_rejects_low_rapid_and_intrusion() {
-        // Low rapid across band
         let mut b = ToolpathBuilder::new("op_low_rapid");
         b.rotary_linear_to(
             DVec3::new(-15.0, 0.0, 15.0),

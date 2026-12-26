@@ -30,6 +30,7 @@ pub mod p52_vertical_pocket;
 pub mod p53_lifecycle_parity;
 pub mod p54_quant_stats;
 pub mod p54_stock_caliper;
+pub mod p54_toolpath_inspector;
 pub mod params;
 pub mod post;
 pub mod project;
@@ -91,5 +92,6 @@ pub fn build_default_registry() -> StepRegistry {
     p53_lifecycle_parity::register(&mut reg);
     p54_quant_stats::register(&mut reg);
     p54_stock_caliper::register(&mut reg);
+    p54_toolpath_inspector::register(&mut reg);
     reg
 }

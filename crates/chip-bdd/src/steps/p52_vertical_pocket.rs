@@ -3,8 +3,8 @@
 
 use chip_cad::{CadKernel, FaceId, MonstertruckKernel, SurfaceKind};
 use chip_cam::{
-    AdaptiveClearingParams, AxisAnchor, BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign,
-    GeometrySelectionItem, HeightReference, HeightSpec, Operation, OperationKind,
+    AdaptiveClearingParams, AxisAnchor, BoxAnchor27, DetectedEntryMode, FixedBoxXyAlign,
+    FixedBoxZAlign, GeometrySelectionItem, HeightReference, HeightSpec, Operation, OperationKind,
     PocketBoundaryMode, PocketPassOrder, PocketStrategyKind, Setup, StockConfig, StrategyParams,
     WcsOriginMode, WorkOffsetSlot,
 };
@@ -24,12 +24,14 @@ use crate::{
         p52_types::{
             P52ProbeSpec, verify_simulated_stock_probes,
             verify_unsupported_pocket_face_orientation_error,
-            verify_vertical_pocket_free_air_entry,
         },
         p54_types::{StockCaliperProbe, StockCaliperReport, stock_ray_report_to_driver_probe},
     },
     registry::{StepError, StepRegistry},
-    steps::params::{P52VerticalWallOpKind, P52VerticalWallStrategy},
+    steps::{
+        p54_toolpath_inspector::query_toolpath_inspection_ok,
+        params::{P52VerticalWallOpKind, P52VerticalWallStrategy},
+    },
     template::StepArgs,
     world::BddWorld,
 };
@@ -733,9 +735,7 @@ fn given_pocket_selecting_sloped_face(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
-fn active_vertical_wall_toolpath(
-    world: &BddWorld,
-) -> Result<std::sync::Arc<chip_cam::GeneratedToolpath>, StepError> {
+fn active_vertical_wall_op_idx(world: &BddWorld) -> Result<usize, StepError> {
     let project = world
         .project
         .as_ref()
@@ -750,26 +750,43 @@ fn active_vertical_wall_toolpath(
         .as_deref()
         .or_else(|| setup.operations.first().map(|o| o.id.as_str()))
         .ok_or_else(|| StepError::MissingState("vertical_wall_op_id".to_string()))?;
-    let op_idx = setup
+    setup
         .operations
         .iter()
         .position(|o| o.id == op_id)
-        .ok_or_else(|| StepError::MissingState(format!("operation '{op_id}'")))?;
-    world
-        .toolpath_cache
-        .get_for_operation(project, world.active_setup_idx, op_idx, world.cad_revision)
-        .map(|(_, tp)| tp)
-        .ok_or_else(|| StepError::MissingState("cached vertical-face pocket toolpath".to_string()))
+        .ok_or_else(|| StepError::MissingState(format!("operation '{op_id}'")))
 }
 
 fn then_vertical_pocket_enters_from_free_air(world: &mut BddWorld) -> Result<(), StepError> {
-    let tp = active_vertical_wall_toolpath(world)?;
+    let setup_idx = world.active_setup_idx;
+    let op_idx = active_vertical_wall_op_idx(world)?;
     let stock_aabb = world
         .p52
         .vertical_wall_stock_aabb_wcs
         .ok_or_else(|| StepError::MissingState("vertical_wall_stock_aabb_wcs".to_string()))?;
-    let tool_r = world.p52.vertical_wall_tool_radius_mm.unwrap_or(3.0);
-    verify_vertical_pocket_free_air_entry(&tp, stock_aabb, tool_r)
+    let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
+    if rep.summary.segment_count == 0
+        || rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0
+    {
+        return Err(StepError::Assertion(
+            "vertical-face open pocket produced zero cutting moves".to_string(),
+        ));
+    }
+    let outside_stock = rep
+        .detected_entry_modes
+        .contains(&DetectedEntryMode::OpenAir)
+        || rep.stock_max_outside_xy_mm > 0.1
+        || rep.summary.bounds_min_wcs[0] < stock_aabb.min.x - 0.1
+        || rep.summary.bounds_max_wcs[0] > stock_aabb.max.x + 0.1
+        || rep.summary.bounds_min_wcs[1] < stock_aabb.min.y - 0.1
+        || rep.summary.bounds_max_wcs[1] > stock_aabb.max.y + 0.1;
+    if !outside_stock {
+        return Err(StepError::Assertion(format!(
+            "vertical-face open pocket did not enter from free air outside stock bounds {:?} (modes={:?}, stock_max_outside={:.2})",
+            stock_aabb, rep.detected_entry_modes, rep.stock_max_outside_xy_mm
+        )));
+    }
+    Ok(())
 }
 
 fn then_stock_removes_overhang_margin(

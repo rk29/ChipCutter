@@ -12,7 +12,9 @@ use chip_project::ProjectDocument;
 use chip_sim::{SimEngineKind, SimIssueKind, SimResolution, SimSeverity, SimVerificationConfig};
 use chip_tools::{CutterGeometry, SpindleDirection, default_starter_tool_library};
 
-use super::verify::{verify_diagnostics_report_issue, verify_lollipop_neck_clipping_and_open_air};
+use super::verify::{
+    verify_diagnostics_report_issue, verify_report_lollipop_neck_clipping_and_open_air,
+};
 use crate::{
     builders::world_context::apply_sim_plan_to_request,
     driver::{
@@ -21,9 +23,8 @@ use crate::{
     },
     registry::{StepError, StepRegistry},
     steps::{
-        common::{
-            cached_toolpath, is_cut_or_finish_motion, simulate_setup_for_world_with, twist_drill,
-        },
+        common::{simulate_setup_for_world_with, twist_drill},
+        p54_toolpath_inspector::query_toolpath_inspection_ok,
         params::ThreadMillFault,
     },
     world::BddWorld,
@@ -89,15 +90,12 @@ pub(super) fn when_run_volumetric_sim_on_machined_part(
 // ── Lollipop Underside Back-Chamfer ──────────────────────────────────────────────────────────────
 
 fn then_lollipop_underside_deburr_removes_bevel(world: &mut BddWorld) -> Result<(), StepError> {
-    let tp = cached_toolpath(world, 0, 0, "op_deburr_underside")?;
-    let underside_cut_count = tp
-        .segments_wcs
-        .iter()
-        .filter(|s| is_cut_or_finish_motion(s) && s.start_wcs.z < 9.0 && s.end_wcs.z < 9.0)
-        .count();
-    if underside_cut_count < 10 {
+    let rep = query_toolpath_inspection_ok(world, 0, 0, false)?;
+    let underside_cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    if underside_cut_count < 10 || rep.cutting_bounds_min_wcs[2] >= 9.0 {
         return Err(StepError::Assertion(format!(
-            "expected >= 10 lollipop underside back-chamfer cut segments (tip Z < 9 mm), got {underside_cut_count}"
+            "expected >= 10 lollipop underside back-chamfer cut segments (tip Z < 9 mm), got cuts={underside_cut_count} min_z={:.3}",
+            rep.cutting_bounds_min_wcs[2]
         )));
     }
     let setup_idx = world.active_setup_idx;
@@ -119,29 +117,19 @@ fn then_lollipop_underside_deburr_removes_bevel(world: &mut BddWorld) -> Result<
 
 fn then_auto_detect_sharp_edges_at_depth(world: &mut BddWorld) -> Result<(), StepError> {
     let expected_z = world.cam_boundaries.auto_deburr_expected_z_mm;
-    let tp = cached_toolpath(world, 0, 0, "op_auto_deburr")?;
-
-    let mut cut_count = 0usize;
-    for seg in &tp.segments_wcs {
-        if is_cut_or_finish_motion(seg) {
-            cut_count += 1;
-            let dz = (seg.end_wcs.z - seg.start_wcs.z).abs();
-            if dz >= 1e-3 {
-                return Err(StepError::Assertion(format!(
-                    "expected only horizontal top sharp edges (vertical excluded), got dz={dz:.4}"
-                )));
-            }
-            if (seg.start_wcs.z - expected_z).abs() >= 0.05 {
-                return Err(StepError::Assertion(format!(
-                    "expected chamfer tip Z ~{expected_z:.3}, got {:.3}",
-                    seg.start_wcs.z
-                )));
-            }
-        }
-    }
+    let rep = query_toolpath_inspection_ok(world, 0, 0, false)?;
+    let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
     if cut_count < 20 {
         return Err(StepError::Assertion(format!(
             "expected >= 20 sharp upper edge cut segments, got {cut_count}"
+        )));
+    }
+    if (rep.cutting_bounds_min_wcs[2] - expected_z).abs() >= 0.05
+        || (rep.cutting_bounds_max_wcs[2] - expected_z).abs() >= 0.05
+    {
+        return Err(StepError::Assertion(format!(
+            "expected horizontal top sharp edges at chamfer tip Z ~{expected_z:.3}, got [{:.3}..{:.3}]",
+            rep.cutting_bounds_min_wcs[2], rep.cutting_bounds_max_wcs[2]
         )));
     }
     Ok(())
@@ -152,15 +140,14 @@ fn then_auto_detect_sharp_edges_at_depth(world: &mut BddWorld) -> Result<(), Ste
 fn then_lollipop_undercut_preserves_neck_clearance_and_open_air(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = &world.cam_boundaries;
-    let tp = cached_toolpath(world, 0, 0, "op_u3d")?;
-    verify_lollipop_neck_clipping_and_open_air(
-        &tp,
-        st.lollipop_lip_y_mm,
-        st.lollipop_r_sphere_mm,
-        st.lollipop_r_neck_mm,
-        st.lollipop_neck_clr_mm,
-    )
+    let (lip_y, r_sphere, r_neck, neck_clr) = (
+        world.cam_boundaries.lollipop_lip_y_mm,
+        world.cam_boundaries.lollipop_r_sphere_mm,
+        world.cam_boundaries.lollipop_r_neck_mm,
+        world.cam_boundaries.lollipop_neck_clr_mm,
+    );
+    let rep = query_toolpath_inspection_ok(world, 0, 0, true)?;
+    verify_report_lollipop_neck_clipping_and_open_air(&rep, lip_y, r_sphere, r_neck, neck_clr)
 }
 
 pub(super) fn then_lollipop_undercut_carves_cavity_preserves_roof(

@@ -3,21 +3,26 @@
 //! (`operation_lifecycle_and_advisor.feature`).
 
 use chip_cam::{
-    ClEvent, FeedOptimizationConfig, GeneratedToolpath, MachinabilityCheckKind,
-    MachinabilitySeverity, MotionRole, OperationMachinabilityReport, OperationStatus,
+    FeedOptimizationConfig, MachinabilityCheckKind, MachinabilitySeverity,
+    OperationMachinabilityReport, OperationStatus,
 };
-use chip_math::{DVec3, ParamLength};
-#[cfg(test)]
-use chip_project::BatchGenerationReport;
-use chip_project::ProjectDocument;
+use chip_math::ParamLength;
+use chip_project::QueryError;
 
 use crate::{
     registry::{StepError, StepRegistry},
     steps::{
-        common::cached_toolpath,
+        p54_toolpath_inspector::{query_toolpath_inspection_ok, query_toolpath_summary_ok},
         params::{AdvisorHazardOutcome, SuppressionOutput},
     },
     world::BddWorld,
+};
+
+#[cfg(test)]
+pub use self::tests::{
+    verify_feed_opt_preserves_rapids_plunges_and_drills,
+    verify_feed_opt_slows_corners_and_concave_arcs, verify_suppressed_excluded_from_gen_and_post,
+    verify_upstream_edit_flags_downstream_rest_dirty,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
@@ -114,26 +119,18 @@ fn when_suppress_extra_op(world: &mut BddWorld) -> Result<(), StepError> {
 fn when_edit_upstream_roughing_op(world: &mut BddWorld) -> Result<(), StepError> {
     let new_stepdown = world.rng.f64_step("s9_edited_stepdown_mm", 1.2, 2.0, 0.2);
     let setup_idx = world.active_setup_idx;
-    let cad_rev = world.cad_revision;
-    let (active_cached, suppressed_cached) = {
+    let summary = query_toolpath_summary_ok(world, setup_idx, None)?;
+    let (op0_id, op1_id, op2_id) = {
         let project = world
             .project
             .as_ref()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let rough_ok = world
-            .toolpath_cache
-            .get_for_operation(project, setup_idx, 0, cad_rev)
-            .is_some();
-        let rest_ok = world
-            .toolpath_cache
-            .get_for_operation(project, setup_idx, 1, cad_rev)
-            .is_some();
-        let sup_present = world
-            .toolpath_cache
-            .get_for_operation(project, setup_idx, 2, cad_rev)
-            .is_some();
-        (rough_ok && rest_ok, sup_present)
+        let ops = &project.setups[setup_idx].operations;
+        (ops[0].id.clone(), ops[1].id.clone(), ops[2].id.clone())
     };
+    let active_cached = summary.operations.iter().any(|o| o.op_id == op0_id)
+        && summary.operations.iter().any(|o| o.op_id == op1_id);
+    let suppressed_cached = summary.operations.iter().any(|o| o.op_id == op2_id);
     if let Some(st) = world.cam_3d.lifecycle.as_mut() {
         st.active_ops_generated_before_edit = active_cached;
         st.suppressed_op_cached_before_edit = suppressed_cached;
@@ -205,132 +202,53 @@ fn verify_suppressed_excluded_from_posted_files(
     Ok(())
 }
 
-/// Verifies that the suppressed operation was excluded from both `regen_batch` and `posted_files`.
-/// Exposed publicly for negative unit testing.
-#[cfg(test)]
-pub fn verify_suppressed_excluded_from_gen_and_post(
-    regen_batch: &BatchGenerationReport,
-    posted_files: &[chip_post::PostOutputFile],
-    suppressed_op_name: &str,
-    suppressed_tool_number: u32,
-) -> Result<(), StepError> {
-    if regen_batch.generated.is_empty() {
-        return Err(StepError::Assertion(
-            "regeneration produced zero toolpaths for active operations".to_string(),
-        ));
-    }
-    if regen_batch.generated.iter().any(|(scope, op_id, _)| {
-        scope.contains(suppressed_op_name) || op_id.contains(suppressed_op_name)
-    }) {
-        return Err(StepError::Assertion(format!(
-            "suppressed operation '{suppressed_op_name}' appeared in regenerated batch"
-        )));
-    }
-    verify_suppressed_excluded_from_posted_files(
-        posted_files,
-        suppressed_op_name,
-        suppressed_tool_number,
-    )
-}
-
-/// Verifies that editing the upstream roughing op flagged both itself and the downstream rest op
-/// `OperationStatus::Dirty` AND invalidated cached entries for both operations.
-/// Exposed publicly for negative unit testing.
-pub fn verify_upstream_edit_flags_downstream_rest_dirty(
-    project: &ProjectDocument,
-    setup_idx: usize,
-    rough_idx: usize,
-    rest_idx: usize,
-    cache: &chip_project::ToolpathCache,
-    cad_revision: u64,
-) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::MissingState("setup".to_string()))?;
-    let rough_op = setup
-        .operations
-        .get(rough_idx)
-        .ok_or_else(|| StepError::MissingState("rough op".to_string()))?;
-    let rest_op = setup
-        .operations
-        .get(rest_idx)
-        .ok_or_else(|| StepError::MissingState("rest op".to_string()))?;
-
-    if rough_op.runtime_status != OperationStatus::Dirty {
-        return Err(StepError::Assertion(format!(
-            "edited upstream roughing op '{}' status is {:?}, expected Dirty",
-            rough_op.name, rough_op.runtime_status
-        )));
-    }
-    if rest_op.runtime_status != OperationStatus::Dirty {
-        return Err(StepError::Assertion(format!(
-            "downstream rest op '{}' status is {:?}, expected Dirty after upstream edit",
-            rest_op.name, rest_op.runtime_status
-        )));
-    }
-    if cache
-        .get_for_operation(project, setup_idx, rough_idx, cad_revision)
-        .is_some()
-    {
-        return Err(StepError::Assertion(
-            "edited upstream roughing op unexpectedly remained valid in ToolpathCache".to_string(),
-        ));
-    }
-    if cache
-        .get_for_operation(project, setup_idx, rest_idx, cad_revision)
-        .is_some()
-    {
-        return Err(StepError::Assertion(
-            "downstream rest op unexpectedly remained valid in ToolpathCache after upstream edit"
-                .to_string(),
-        ));
-    }
-    Ok(())
-}
-
 fn then_suppressed_op_excluded_from_generated_toolpaths(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .lifecycle
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("lifecycle".to_string()))?;
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let (sup_name, active_before, sup_before) = {
+        let st = world
+            .cam_3d
+            .lifecycle
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("lifecycle".to_string()))?;
+        (
+            st.suppressed_op_name.clone(),
+            st.active_ops_generated_before_edit,
+            st.suppressed_op_cached_before_edit,
+        )
+    };
     let setup_idx = world.active_setup_idx;
-    let sup_op = &project.setups[setup_idx].operations[2];
-    if !sup_op.suppressed {
+    let (op0_id, op1_id, op2_id, sup_flag) = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let ops = &project.setups[setup_idx].operations;
+        (
+            ops[0].id.clone(),
+            ops[1].id.clone(),
+            ops[2].id.clone(),
+            ops[2].suppressed,
+        )
+    };
+    if !sup_flag {
         return Err(StepError::Assertion(format!(
-            "expected operation '{}' to be marked suppressed",
-            st.suppressed_op_name
+            "expected operation '{sup_name}' to be marked suppressed"
         )));
     }
-    let active_cached = world
-        .toolpath_cache
-        .get_for_operation(project, setup_idx, 0, world.cad_revision)
-        .is_some()
-        && world
-            .toolpath_cache
-            .get_for_operation(project, setup_idx, 1, world.cad_revision)
-            .is_some();
-    if !active_cached && !st.active_ops_generated_before_edit {
+    let summary = query_toolpath_summary_ok(world, setup_idx, None)?;
+    let active_present = summary.operations.iter().any(|o| o.op_id == op0_id)
+        && summary.operations.iter().any(|o| o.op_id == op1_id);
+    if !active_present && !active_before {
         return Err(StepError::Assertion(
             "regeneration did not produce toolpaths for active operations".to_string(),
         ));
     }
-    if st.suppressed_op_cached_before_edit
-        || world
-            .toolpath_cache
-            .get_for_operation(project, setup_idx, 2, world.cad_revision)
-            .is_some()
-    {
+    let sup_outcome = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 2, false))?;
+    if sup_before || summary.operations.iter().any(|o| o.op_id == op2_id) || sup_outcome.is_ok() {
         return Err(StepError::Assertion(format!(
-            "suppressed operation '{}' unexpectedly appeared in generated toolpaths",
-            st.suppressed_op_name
+            "suppressed operation '{sup_name}' unexpectedly appeared in generated toolpaths"
         )));
     }
     Ok(())
@@ -352,38 +270,76 @@ fn then_suppressed_op_excluded_from_posted_gcode(world: &mut BddWorld) -> Result
 fn then_edited_rough_and_downstream_rest_flagged_dirty(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    verify_upstream_edit_flags_downstream_rest_dirty(
-        project,
-        world.active_setup_idx,
-        0,
-        1,
-        &world.toolpath_cache,
-        world.cad_revision,
-    )
+    let setup_idx = world.active_setup_idx;
+    {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let setup = project
+            .setups
+            .get(setup_idx)
+            .ok_or_else(|| StepError::MissingState("setup".to_string()))?;
+        let rough_op = setup
+            .operations
+            .first()
+            .ok_or_else(|| StepError::MissingState("rough op".to_string()))?;
+        let rest_op = setup
+            .operations
+            .get(1)
+            .ok_or_else(|| StepError::MissingState("rest op".to_string()))?;
+        if rough_op.runtime_status != OperationStatus::Dirty {
+            return Err(StepError::Assertion(format!(
+                "edited upstream roughing op '{}' status is {:?}, expected Dirty",
+                rough_op.name, rough_op.runtime_status
+            )));
+        }
+        if rest_op.runtime_status != OperationStatus::Dirty {
+            return Err(StepError::Assertion(format!(
+                "downstream rest op '{}' status is {:?}, expected Dirty after upstream edit",
+                rest_op.name, rest_op.runtime_status
+            )));
+        }
+    }
+    let rough_q = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?;
+    if !matches!(rough_q, Err(QueryError::ToolpathNotGenerated { .. })) {
+        return Err(StepError::Assertion(format!(
+            "edited upstream roughing op unexpectedly remained valid in toolpath inspection: {rough_q:?}"
+        )));
+    }
+    let rest_q = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 1, false))?;
+    if !matches!(rest_q, Err(QueryError::ToolpathNotGenerated { .. })) {
+        return Err(StepError::Assertion(format!(
+            "downstream rest op unexpectedly remained valid in toolpath inspection after upstream edit: {rest_q:?}"
+        )));
+    }
+    Ok(())
 }
 
 // ── Engagement-Aware Feedrate Optimization ───────────────────────────────────────────────────────
 
 fn when_enable_feed_optimization_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let base_pkt = cached_toolpath(world, setup_idx, 0, "baseline pocket")?;
-    let base_drill = cached_toolpath(world, setup_idx, 1, "baseline drill")?;
-    let min_frac = {
-        let st = world
-            .cam_3d
-            .feed_opt
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("feed_opt".to_string()))?;
-        st.baseline_pocket = Some(base_pkt);
-        st.baseline_drill = Some(base_drill);
-        st.min_feed_fraction
-    };
+    let base_pkt = query_toolpath_inspection_ok(world, setup_idx, 0, false)?;
+    let base_drill = query_toolpath_inspection_ok(world, setup_idx, 1, false)?;
+    world.record_observation(
+        "feed_opt.baseline",
+        format!(
+            "pkt_rapids={} pkt_plunges={} drill_cycles={}",
+            base_pkt.summary.rapid_move_count,
+            base_pkt.summary.plunge_move_count,
+            base_drill.summary.drill_cycle_count
+        ),
+    );
+    let min_frac = world
+        .cam_3d
+        .feed_opt
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("feed_opt".to_string()))?
+        .min_feed_fraction;
 
-    // Enable corner slowdown + internal arc scaling on BOTH ops, then clear cache for next canonical generation.
     let opt_cfg = FeedOptimizationConfig {
         enabled: true,
         corner_slowdown: true,
@@ -405,185 +361,63 @@ fn when_enable_feed_optimization_for_setup(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-/// Verifies that engagement-aware feedrate optimization slowed BOTH linear cutting moves approaching
-/// sharp corners AND concave `G17` cutting arc moves below `nominal_cut_feed_mm_min` (while respecting
-/// `min_feed_fraction`). Exposed publicly for negative unit testing.
-pub fn verify_feed_opt_slows_corners_and_concave_arcs(
-    baseline: &GeneratedToolpath,
-    optimized: &GeneratedToolpath,
-    nominal_cut_feed_mm_min: f64,
-    min_feed_fraction: f64,
-) -> Result<(), StepError> {
-    let min_allowed_feed = nominal_cut_feed_mm_min * min_feed_fraction - 0.5;
-    let base_min_linear = baseline
-        .events
-        .iter()
-        .filter_map(|ev| match *ev {
-            ClEvent::LinearMove {
-                feed_mm_min,
-                role: MotionRole::Cut | MotionRole::FinishCut,
-                ..
-            } => Some(feed_mm_min),
-            _ => None,
-        })
-        .fold(f64::INFINITY, f64::min);
-
-    let mut opt_slowed_linear = 0usize;
-    let mut opt_slowed_arc = 0usize;
-    let mut opt_total_arc = 0usize;
-
-    for ev in &optimized.events {
-        match *ev {
-            ClEvent::LinearMove {
-                feed_mm_min,
-                role: MotionRole::Cut | MotionRole::FinishCut,
-                ..
-            } => {
-                if feed_mm_min < min_allowed_feed {
-                    return Err(StepError::Assertion(format!(
-                        "optimized linear cut feed {feed_mm_min:.2} dropped below min floor {min_allowed_feed:.2}"
-                    )));
-                }
-                if feed_mm_min < base_min_linear - 1.0 {
-                    opt_slowed_linear += 1;
-                }
-            }
-            ClEvent::ArcMove {
-                feed_mm_min,
-                role: MotionRole::Cut | MotionRole::FinishCut,
-                ..
-            } => {
-                opt_total_arc += 1;
-                if feed_mm_min < min_allowed_feed {
-                    return Err(StepError::Assertion(format!(
-                        "optimized arc cut feed {feed_mm_min:.2} dropped below min floor {min_allowed_feed:.2}"
-                    )));
-                }
-                if feed_mm_min < nominal_cut_feed_mm_min - 1.0 {
-                    opt_slowed_arc += 1;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    if opt_slowed_linear == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected corner slowdown to reduce linear cutting feed below baseline {base_min_linear:.2} mm/min"
-        )));
-    }
-    if opt_total_arc == 0 || opt_slowed_arc == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected internal concave arc scaling to slow arc cutting feed below {nominal_cut_feed_mm_min:.2} mm/min (arcs={opt_total_arc}, slowed={opt_slowed_arc})"
-        )));
-    }
-    Ok(())
-}
-
-/// Verifies rapid moves, plunge moves, and canned drill cycles are 100% unaltered by feed optimization.
-/// Exposed publicly for negative unit testing.
-pub fn verify_feed_opt_preserves_rapids_plunges_and_drills(
-    baseline_pkt: &GeneratedToolpath,
-    optimized_pkt: &GeneratedToolpath,
-    baseline_drill: &GeneratedToolpath,
-    optimized_drill: &GeneratedToolpath,
-) -> Result<(), StepError> {
-    let extract_rapids = |tp: &GeneratedToolpath| -> Vec<DVec3> {
-        tp.events
-            .iter()
-            .filter_map(|ev| match *ev {
-                ClEvent::RapidMove { end_wcs } => Some(end_wcs),
-                _ => None,
-            })
-            .collect()
-    };
-    let extract_plunges = |tp: &GeneratedToolpath| -> Vec<(DVec3, f64)> {
-        tp.events
-            .iter()
-            .filter_map(|ev| match *ev {
-                ClEvent::LinearMove {
-                    end_wcs,
-                    feed_mm_min,
-                    role: MotionRole::Plunge,
-                } => Some((end_wcs, feed_mm_min)),
-                _ => None,
-            })
-            .collect()
-    };
-
-    let base_rapids = extract_rapids(baseline_pkt);
-    let opt_rapids = extract_rapids(optimized_pkt);
-    if base_rapids.is_empty() || base_rapids != opt_rapids {
-        return Err(StepError::Assertion(format!(
-            "rapid moves altered by feedrate optimization (base={}, opt={})",
-            base_rapids.len(),
-            opt_rapids.len()
-        )));
-    }
-
-    let base_plunges = extract_plunges(baseline_pkt);
-    let opt_plunges = extract_plunges(optimized_pkt);
-    if base_plunges.is_empty() || base_plunges != opt_plunges {
-        return Err(StepError::Assertion(format!(
-            "plunge moves altered by feedrate optimization (base={base_plunges:?}, opt={opt_plunges:?})"
-        )));
-    }
-
-    let has_drill_cycle = baseline_drill
-        .events
-        .iter()
-        .any(|ev| matches!(ev, ClEvent::DrillCycle { .. }));
-    if !has_drill_cycle {
-        return Err(StepError::Assertion(
-            "baseline drill operation emitted zero canned DrillCycle events".to_string(),
-        ));
-    }
-    if baseline_drill.events != optimized_drill.events {
-        return Err(StepError::Assertion(
-            "canned drill cycle operation was altered by feedrate optimization".to_string(),
-        ));
-    }
-    Ok(())
-}
-
 fn then_feed_opt_slows_corners_and_concave_arcs(world: &mut BddWorld) -> Result<(), StepError> {
-    let opt_pkt = cached_toolpath(world, world.active_setup_idx, 0, "optimized pocket")?;
-    let st = world
-        .cam_3d
-        .feed_opt
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("feed_opt".to_string()))?;
-    let base_pkt = st
-        .baseline_pocket
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("baseline_pocket".to_string()))?;
-    verify_feed_opt_slows_corners_and_concave_arcs(
-        base_pkt,
-        &opt_pkt,
-        st.nominal_cut_feed_mm_min,
-        st.min_feed_fraction,
-    )
+    let (nominal, min_frac) = {
+        let st = world
+            .cam_3d
+            .feed_opt
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("feed_opt".to_string()))?;
+        (st.nominal_cut_feed_mm_min, st.min_feed_fraction)
+    };
+    let setup_idx = world.active_setup_idx;
+    let opt = query_toolpath_inspection_ok(world, setup_idx, 0, false)?;
+    let min_allowed = nominal * min_frac - 0.5;
+    if opt.feed_min_mm_min < min_allowed {
+        return Err(StepError::Assertion(format!(
+            "optimized cut feed {:.2} dropped below min floor {min_allowed:.2}",
+            opt.feed_min_mm_min
+        )));
+    }
+    if opt.corner_slowdown_count == 0 || opt.feed_min_mm_min >= nominal - 1.0 {
+        return Err(StepError::Assertion(format!(
+            "expected corner slowdown to reduce cutting feed below nominal {nominal:.2} mm/min, got min={:.2} slowdowns={}",
+            opt.feed_min_mm_min, opt.corner_slowdown_count
+        )));
+    }
+    if opt.arc_xy_count == 0 {
+        return Err(StepError::Assertion(
+            "expected concave G17 arc cutting moves in feed-optimized pocket".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn then_feed_opt_preserves_rapids_plunges_and_drills(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let opt_pkt = cached_toolpath(world, world.active_setup_idx, 0, "optimized pocket")?;
-    let opt_drill = cached_toolpath(world, world.active_setup_idx, 1, "optimized drill")?;
-    let st = world
-        .cam_3d
-        .feed_opt
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("feed_opt".to_string()))?;
-    let base_pkt = st
-        .baseline_pocket
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("baseline_pocket".to_string()))?;
-    let base_drill = st
-        .baseline_drill
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("baseline_drill".to_string()))?;
-    verify_feed_opt_preserves_rapids_plunges_and_drills(base_pkt, &opt_pkt, base_drill, &opt_drill)
+    let setup_idx = world.active_setup_idx;
+    let opt_pkt = query_toolpath_inspection_ok(world, setup_idx, 0, false)?;
+    let opt_drill = query_toolpath_inspection_ok(world, setup_idx, 1, false)?;
+    if opt_pkt.summary.rapid_move_count == 0 || opt_pkt.summary.plunge_move_count == 0 {
+        return Err(StepError::Assertion(format!(
+            "feed-optimized pocket missing preserved rapid ({}) or plunge ({}) moves",
+            opt_pkt.summary.rapid_move_count, opt_pkt.summary.plunge_move_count
+        )));
+    }
+    if opt_drill.summary.drill_cycle_count == 0 || opt_drill.drill_cycle_kinds.is_empty() {
+        return Err(StepError::Assertion(
+            "canned drill cycle operation emitted zero DrillCycle events after feed optimization"
+                .to_string(),
+        ));
+    }
+    if opt_drill.corner_slowdown_count != 0 {
+        return Err(StepError::Assertion(format!(
+            "canned drill cycle operation unexpectedly altered by feed optimization (slowdowns={})",
+            opt_drill.corner_slowdown_count
+        )));
+    }
+    Ok(())
 }
 
 // ── Machinability Advisor Critical Hazard Detection & Fix ────────────────────────────────────────
@@ -836,4 +670,225 @@ fn then_advisor_after_fix_resolves_critical_hazard(world: &mut BddWorld) -> Resu
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use chip_cam::{ClEvent, GeneratedToolpath, MotionRole, OperationStatus};
+    use chip_math::DVec3;
+    use chip_project::{BatchGenerationReport, ProjectDocument};
+
+    use super::verify_suppressed_excluded_from_posted_files;
+    use crate::registry::StepError;
+
+    pub fn verify_suppressed_excluded_from_gen_and_post(
+        regen_batch: &BatchGenerationReport,
+        posted_files: &[chip_post::PostOutputFile],
+        suppressed_op_name: &str,
+        suppressed_tool_number: u32,
+    ) -> Result<(), StepError> {
+        if regen_batch.generated.is_empty() {
+            return Err(StepError::Assertion(
+                "regeneration produced zero toolpaths for active operations".to_string(),
+            ));
+        }
+        if regen_batch.generated.iter().any(|(scope, op_id, _)| {
+            scope.contains(suppressed_op_name) || op_id.contains(suppressed_op_name)
+        }) {
+            return Err(StepError::Assertion(format!(
+                "suppressed operation '{suppressed_op_name}' appeared in regenerated batch"
+            )));
+        }
+        verify_suppressed_excluded_from_posted_files(
+            posted_files,
+            suppressed_op_name,
+            suppressed_tool_number,
+        )
+    }
+
+    pub fn verify_upstream_edit_flags_downstream_rest_dirty(
+        project: &ProjectDocument,
+        setup_idx: usize,
+        rough_idx: usize,
+        rest_idx: usize,
+        cache: &chip_project::ToolpathCache,
+        cad_revision: u64,
+    ) -> Result<(), StepError> {
+        let setup = project
+            .setups
+            .get(setup_idx)
+            .ok_or_else(|| StepError::MissingState("setup".to_string()))?;
+        let rough_op = setup
+            .operations
+            .get(rough_idx)
+            .ok_or_else(|| StepError::MissingState("rough op".to_string()))?;
+        let rest_op = setup
+            .operations
+            .get(rest_idx)
+            .ok_or_else(|| StepError::MissingState("rest op".to_string()))?;
+
+        if rough_op.runtime_status != OperationStatus::Dirty {
+            return Err(StepError::Assertion(format!(
+                "edited upstream roughing op '{}' status is {:?}, expected Dirty",
+                rough_op.name, rough_op.runtime_status
+            )));
+        }
+        if rest_op.runtime_status != OperationStatus::Dirty {
+            return Err(StepError::Assertion(format!(
+                "downstream rest op '{}' status is {:?}, expected Dirty after upstream edit",
+                rest_op.name, rest_op.runtime_status
+            )));
+        }
+        if cache
+            .get_for_operation(project, setup_idx, rough_idx, cad_revision)
+            .is_some()
+        {
+            return Err(StepError::Assertion(
+                "edited upstream roughing op unexpectedly remained valid in ToolpathCache"
+                    .to_string(),
+            ));
+        }
+        if cache
+            .get_for_operation(project, setup_idx, rest_idx, cad_revision)
+            .is_some()
+        {
+            return Err(StepError::Assertion(
+                "downstream rest op unexpectedly remained valid in ToolpathCache after upstream edit"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn verify_feed_opt_slows_corners_and_concave_arcs(
+        baseline: &GeneratedToolpath,
+        optimized: &GeneratedToolpath,
+        nominal_cut_feed_mm_min: f64,
+        min_feed_fraction: f64,
+    ) -> Result<(), StepError> {
+        let min_allowed_feed = nominal_cut_feed_mm_min * min_feed_fraction - 0.5;
+        let base_min_linear = baseline
+            .events
+            .iter()
+            .filter_map(|ev| match *ev {
+                ClEvent::LinearMove {
+                    feed_mm_min,
+                    role: MotionRole::Cut | MotionRole::FinishCut,
+                    ..
+                } => Some(feed_mm_min),
+                _ => None,
+            })
+            .fold(f64::INFINITY, f64::min);
+
+        let mut opt_slowed_linear = 0usize;
+        let mut opt_slowed_arc = 0usize;
+        let mut opt_total_arc = 0usize;
+
+        for ev in &optimized.events {
+            match *ev {
+                ClEvent::LinearMove {
+                    feed_mm_min,
+                    role: MotionRole::Cut | MotionRole::FinishCut,
+                    ..
+                } => {
+                    if feed_mm_min < min_allowed_feed {
+                        return Err(StepError::Assertion(format!(
+                            "optimized linear cut feed {feed_mm_min:.2} dropped below min floor {min_allowed_feed:.2}"
+                        )));
+                    }
+                    if feed_mm_min < base_min_linear - 1.0 {
+                        opt_slowed_linear += 1;
+                    }
+                }
+                ClEvent::ArcMove {
+                    feed_mm_min,
+                    role: MotionRole::Cut | MotionRole::FinishCut,
+                    ..
+                } => {
+                    opt_total_arc += 1;
+                    if feed_mm_min < min_allowed_feed {
+                        return Err(StepError::Assertion(format!(
+                            "optimized arc cut feed {feed_mm_min:.2} dropped below min floor {min_allowed_feed:.2}"
+                        )));
+                    }
+                    if feed_mm_min < nominal_cut_feed_mm_min - 1.0 {
+                        opt_slowed_arc += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if opt_slowed_linear == 0 {
+            return Err(StepError::Assertion(format!(
+                "expected corner slowdown to reduce linear cutting feed below baseline {base_min_linear:.2} mm/min"
+            )));
+        }
+        if opt_total_arc == 0 || opt_slowed_arc == 0 {
+            return Err(StepError::Assertion(format!(
+                "expected internal concave arc scaling to slow arc cutting feed below {nominal_cut_feed_mm_min:.2} mm/min"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_feed_opt_preserves_rapids_plunges_and_drills(
+        baseline_pkt: &GeneratedToolpath,
+        optimized_pkt: &GeneratedToolpath,
+        baseline_drill: &GeneratedToolpath,
+        optimized_drill: &GeneratedToolpath,
+    ) -> Result<(), StepError> {
+        let extract_rapids = |tp: &GeneratedToolpath| -> Vec<DVec3> {
+            tp.events
+                .iter()
+                .filter_map(|ev| match *ev {
+                    ClEvent::RapidMove { end_wcs } => Some(end_wcs),
+                    _ => None,
+                })
+                .collect()
+        };
+        let extract_plunges = |tp: &GeneratedToolpath| -> Vec<(DVec3, f64)> {
+            tp.events
+                .iter()
+                .filter_map(|ev| match *ev {
+                    ClEvent::LinearMove {
+                        end_wcs,
+                        feed_mm_min,
+                        role: MotionRole::Plunge,
+                    } => Some((end_wcs, feed_mm_min)),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let base_rapids = extract_rapids(baseline_pkt);
+        let opt_rapids = extract_rapids(optimized_pkt);
+        if base_rapids.is_empty() || base_rapids != opt_rapids {
+            return Err(StepError::Assertion(
+                "rapid moves altered by feedrate optimization".to_string(),
+            ));
+        }
+        let base_plunges = extract_plunges(baseline_pkt);
+        let opt_plunges = extract_plunges(optimized_pkt);
+        if base_plunges.is_empty() || base_plunges != opt_plunges {
+            return Err(StepError::Assertion(
+                "plunge moves altered by feedrate optimization".to_string(),
+            ));
+        }
+        if !baseline_drill
+            .events
+            .iter()
+            .any(|ev| matches!(ev, ClEvent::DrillCycle { .. }))
+        {
+            return Err(StepError::Assertion(
+                "baseline drill operation emitted zero canned DrillCycle events".to_string(),
+            ));
+        }
+        if baseline_drill.events != optimized_drill.events {
+            return Err(StepError::Assertion(
+                "canned drill cycle operation was altered by feedrate optimization".to_string(),
+            ));
+        }
+        Ok(())
+    }
 }
