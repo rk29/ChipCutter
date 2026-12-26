@@ -155,5 +155,5 @@ jobs:
 
       - name: Run BDD behavior suite (${{ matrix.driver }}) & publish report
         env:
-          CHIP_BDD_JOBS: ${{ (matrix.os == 'windows-latest' && matrix.driver == 'gui') && '1' || '' }}
+          CHIP_BDD_JOBS: ${{ (matrix.os == 'windows-latest' && (matrix.driver == 'gui' || matrix.driver == 'in-process')) && '1' || '' }}
         run: cargo run --release -p chip-bdd --bin bdd-report -- --driver ${{ matrix.driver }} --fail-on-unsupported
