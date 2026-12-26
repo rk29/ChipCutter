@@ -6,7 +6,9 @@
 
 pub mod backplot;
 pub(crate) mod inspect_measure;
+pub(crate) mod keepout_setup_config;
 pub(crate) mod nesting_patterns;
+pub(crate) mod op_config_advisor;
 pub(crate) mod ops_pipeline;
 pub(crate) mod project_cad;
 pub(crate) mod setups_workholding;
@@ -412,9 +414,10 @@ impl McpSessionExecutor {
     /// Executes a core CAM tool against a [`ProjectSession`] and per-setup simulation cache
     /// (`sim_results`) with write-gate enforcement.
     ///
-    /// Migrated Setup & Operation Lifecycle tools (`setup_manage`, `op_add`, `op_manage`)
-    /// execute directly via [`ProjectSession::execute`]; read-only measurement & inspection tools
-    /// route directly through [`ProjectSession::query`].
+    /// Migrated Setup Lifecycle, Operation Lifecycle, Setup Configuration (`D1`), Keep-Out
+    /// Region (`D3`), and Operation Configuration / Advisor (`D2`) tools execute directly via
+    /// [`ProjectSession::execute`]; read-only measurement & inspection tools route directly
+    /// through [`ProjectSession::query`].
     #[allow(clippy::too_many_arguments)]
     pub fn execute_tool_in_session_with_sim(
         session: &mut ProjectSession,
@@ -443,12 +446,33 @@ impl McpSessionExecutor {
         }
 
         let stage = match name {
-            // Migrated Setup & Operation Lifecycle tools
+            // Migrated Setup Lifecycle, Operation Lifecycle, D1 Setup Config, D3 Keep-Outs, & D2 Op Config/Advisor tools
             "setup_manage" => {
-                PostQueryStage::Done(setups_workholding::tool_setup_manage(session, &args))
+                PostQueryStage::Done(keepout_setup_config::tool_setup_manage(session, &args))
             }
-            "op_add" => PostQueryStage::Done(ops_pipeline::tool_op_add(session, ctx, &args)),
-            "op_manage" => PostQueryStage::Done(ops_pipeline::tool_op_manage(session, &args)),
+            "setup_set_stock" => {
+                PostQueryStage::Done(keepout_setup_config::tool_setup_set_stock(session, &args))
+            }
+            "setup_set_wcs" => PostQueryStage::Done(keepout_setup_config::tool_setup_set_wcs(
+                session, assets, &args,
+            )),
+            "setup_set_rotary" => {
+                PostQueryStage::Done(keepout_setup_config::tool_setup_set_rotary(session, &args))
+            }
+            "keepout_manage" => {
+                PostQueryStage::Done(keepout_setup_config::tool_keepout_manage(session, &args))
+            }
+            "op_add" => PostQueryStage::Done(op_config_advisor::tool_op_add(session, ctx, &args)),
+            "op_edit" => PostQueryStage::Done(op_config_advisor::tool_op_edit(session, ctx, &args)),
+            "op_select" => {
+                PostQueryStage::Done(op_config_advisor::tool_op_select(session, assets, &args))
+            }
+            "op_manage" => {
+                PostQueryStage::Done(op_config_advisor::tool_op_manage(session, ctx, &args))
+            }
+            "advisor_fix" => PostQueryStage::Done(op_config_advisor::tool_advisor_fix(
+                session, assets, ctx, &args,
+            )),
 
             // Read-only tools (never need mutable document access)
             "project_info" => {
@@ -565,13 +589,7 @@ impl McpSessionExecutor {
                         project, assets, ctx, &args,
                     )),
 
-                    // Setup properties, WCS, Stock, Placement, & Rotary
-                    "setup_set_stock" => PostQueryStage::Done(
-                        setups_workholding::tool_setup_set_stock(project, &args),
-                    ),
-                    "setup_set_wcs" => PostQueryStage::Done(
-                        setups_workholding::tool_setup_set_wcs(project, assets, &args),
-                    ),
+                    // Setup model/part placement & nesting
                     "setup_set_model_pose" => PostQueryStage::Done(
                         setups_workholding::tool_setup_set_model_pose(project, assets, &args),
                     ),
@@ -590,11 +608,8 @@ impl McpSessionExecutor {
                     "setup_nest_sheet" => PostQueryStage::Done(
                         nesting_patterns::tool_setup_nest_sheet(project, assets, &args),
                     ),
-                    "setup_set_rotary" => PostQueryStage::Done(
-                        setups_workholding::tool_setup_set_rotary(project, &args),
-                    ),
 
-                    // Workholding & Keep-Outs
+                    // Workholding
                     "workholding_add" => PostQueryStage::Done(
                         setups_workholding::tool_workholding_add(project, assets, &args),
                     ),
@@ -604,27 +619,13 @@ impl McpSessionExecutor {
                     "workholding_wizard" => PostQueryStage::Done(
                         setups_workholding::tool_workholding_wizard(project, assets, ctx, &args),
                     ),
-                    "keepout_manage" => PostQueryStage::Done(
-                        setups_workholding::tool_keepout_manage(project, &args),
-                    ),
 
                     // Tools
                     "tools_manage" => {
                         PostQueryStage::Done(tools_profiles::tool_tools_manage(project, ctx, &args))
                     }
 
-                    // Operations (non-lifecycle)
-                    "op_edit" => {
-                        PostQueryStage::Done(ops_pipeline::tool_op_edit(project, ctx, &args))
-                    }
-                    "op_select" => {
-                        PostQueryStage::Done(ops_pipeline::tool_op_select(project, assets, &args))
-                    }
-
-                    // Advisor, Pipeline, Bundles, & Samples
-                    "advisor_fix" => PostQueryStage::Done(ops_pipeline::tool_advisor_fix(
-                        project, assets, ctx, &args,
-                    )),
+                    // Pipeline, Bundles, & Samples
                     "validate" => PostQueryStage::Done(ops_pipeline::tool_validate(
                         project, assets, cache, ctx, &args,
                     )),

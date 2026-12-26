@@ -1,4 +1,4 @@
-//! Operations CRUD/select/manage, physics advisor check/fix, validation, parallel generation,
+//! Operation listing/inspection, physics advisor check, validation, parallel generation,
 //! simulation, verified G-code build, `.chipz` bundle pack/unpack, and MCP resource readers.
 
 use std::{
@@ -6,24 +6,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chip_cam::{
-    HeightReference, HeightSpec, MachinabilitySeverity, OperationKind, RestMachiningMode,
-    StrategyParams, TabPlacementMode, TabProfileKind, apply_machinability_fix,
-};
 use chip_demos::SAMPLE_CATALOG;
 use chip_machines::load_available_machines_in;
-use chip_math::{EvalContext, ParamLength};
 use chip_post::{
     load_available_post_profiles_in, resolve_post_profile_cli_override,
     validate_safe_output_filename,
 };
 use chip_project::{
-    AllSetupsSimRequest, BatchGenerationReport, CommandOutcome, ProjectCommand, ProjectDocument,
-    ProjectQuery, ProjectSession, QueryContext, QueryOutcome, SetupPostRequest, SetupSimRequest,
-    ToolpathCache, analyze_project_machinability, export_chipz_bundle,
-    generate_project_blocking_with_parts, mark_ops_dirty_with_rest, post_process_project_setup,
-    resolve_setup_kinematics, setup_requires_volumetric_sim, simulate_all_setups_with_parts,
-    simulate_project_setup_with_parts, unpack_chipz_bundle,
+    AllSetupsSimRequest, BatchGenerationReport, ProjectDocument, ProjectQuery, ProjectSession,
+    QueryContext, QueryOutcome, SetupPostRequest, SetupSimRequest, ToolpathCache,
+    analyze_project_machinability, export_chipz_bundle, generate_project_blocking_with_parts,
+    post_process_project_setup, resolve_setup_kinematics, setup_requires_volumetric_sim,
+    simulate_all_setups_with_parts, simulate_project_setup_with_parts, unpack_chipz_bundle,
     validate_project_with_machine_and_parts,
 };
 use chip_sim::{
@@ -31,7 +25,7 @@ use chip_sim::{
     SimVerificationConfig, SmoothPreviewReport, StockCaliperProbe, StockCaliperReport,
     evaluate_smooth_preview,
 };
-use chip_tools::{AUTO_MATERIAL_PRESET_ID, builtin_workpiece_materials};
+use chip_tools::builtin_workpiece_materials;
 use serde_json::{Value, json};
 
 use crate::{
@@ -43,234 +37,10 @@ use crate::{
 };
 
 use super::{
-    LoadedCadAssets, McpSessionContext, arg_bool, arg_f64, arg_param_length, arg_str, arg_u32,
-    arg_usize, build_cad_selections, build_sketch_selections, find_op_indices, find_setup_index,
-    find_tool_by_filter, load_global_catalog_for_session, merge_json_value, parse_param_length,
-    project_summary_json, req_str, resolve_machine_for_session,
+    LoadedCadAssets, McpSessionContext, arg_bool, arg_f64, arg_str, find_op_indices,
+    find_setup_index, load_global_catalog_for_session, project_summary_json, req_str,
+    resolve_machine_for_session,
 };
-
-fn arg_height_spec(
-    args: &Value,
-    key: &str,
-    eval_ctx: &EvalContext,
-) -> Result<Option<HeightSpec>, String> {
-    let Some(val) = args.get(key) else {
-        return Ok(None);
-    };
-    if val.is_null() {
-        return Ok(None);
-    }
-    if let Some(num) = val.as_f64() {
-        if !num.is_finite() {
-            return Err(format!(
-                "invalid height-expression for '{key}': non-finite number"
-            ));
-        }
-        return Ok(Some(HeightSpec::new(HeightReference::WcsOrigin, num)));
-    }
-    if let Some(s) = val.as_str() {
-        return HeightSpec::parse(s, eval_ctx).map(Some);
-    }
-    Err(format!(
-        "invalid height-expression for '{key}': expected string or finite number"
-    ))
-}
-
-fn apply_op_edits(
-    project: &mut ProjectDocument,
-    ctx: &McpSessionContext,
-    si: usize,
-    oi: usize,
-    args: &Value,
-) -> Result<(), String> {
-    if let Some(tool_sel) = arg_str(args, "tool") {
-        let tool = if let Some(t) = find_tool_by_filter(&project.tools, tool_sel) {
-            t.clone()
-        } else {
-            let cat = load_global_catalog_for_session(ctx, project.machine_id.as_deref());
-            let global_t = find_tool_by_filter(&cat.library.tools, tool_sel)
-                .ok_or_else(|| format!("tool '{tool_sel}' not found in project or global library"))?
-                .clone();
-            project.ensure_tool_embedded(&global_t);
-            global_t
-        };
-        project.setups[si].operations[oi].tool_id = Some(tool.id);
-    }
-
-    let display_units = project.display_units;
-    let op = &mut project.setups[si].operations[oi];
-    let eval_ctx = EvalContext::new(display_units);
-
-    if let Some(name) = arg_str(args, "name") {
-        op.name = name.to_string();
-    }
-    if let Some(preset) = arg_str(args, "preset") {
-        if preset.eq_ignore_ascii_case("none") {
-            op.preset_id = None;
-        } else if preset.eq_ignore_ascii_case("auto")
-            || preset.eq_ignore_ascii_case(AUTO_MATERIAL_PRESET_ID)
-        {
-            op.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
-        } else {
-            op.preset_id = Some(preset.to_string());
-        }
-    }
-
-    if let Some(h) = arg_height_spec(args, "clearance", &eval_ctx)? {
-        op.heights.clearance = h;
-    }
-    if let Some(h) = arg_height_spec(args, "retract", &eval_ctx)? {
-        op.heights.retract = h;
-    }
-    if let Some(h) = arg_height_spec(args, "feed_height", &eval_ctx)? {
-        op.heights.feed = h;
-    }
-    if let Some(h) = arg_height_spec(args, "top", &eval_ctx)? {
-        op.heights.top = h;
-    }
-    if let Some(h) = arg_height_spec(args, "bottom", &eval_ctx)? {
-        op.heights.bottom = h;
-    }
-
-    if let Some(sd) = arg_param_length(args, "stepdown", &eval_ctx)? {
-        op.passes.max_stepdown = sd;
-    }
-    if let Some(md) = arg_bool(args, "multiple_depths") {
-        op.passes.multiple_depths = md;
-    }
-    if let Some(sr) = arg_param_length(args, "stock_radial", &eval_ctx)? {
-        op.passes.stock_to_leave_radial = sr;
-    }
-    if let Some(sa) = arg_param_length(args, "stock_axial", &eval_ctx)? {
-        op.passes.stock_to_leave_axial = sa;
-    }
-    if let Some(val) = args.get("rpm").filter(|v| !v.is_null()) {
-        let rpm = val
-            .as_f64()
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .ok_or_else(|| "invalid rpm: must be finite and > 0".to_string())?;
-        op.feed_overrides.spindle_rpm = Some(rpm);
-    }
-    if let Some(val) = args.get("feed").filter(|v| !v.is_null()) {
-        let feed = val
-            .as_f64()
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .ok_or_else(|| "invalid feed: must be finite and > 0".to_string())?;
-        op.feed_overrides.cutting_feed_mm_min = Some(feed);
-    }
-    if let Some(val) = args.get("plunge_feed").filter(|v| !v.is_null()) {
-        let plunge = val
-            .as_f64()
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .ok_or_else(|| "invalid plunge_feed: must be finite and > 0".to_string())?;
-        op.feed_overrides.plunge_feed_mm_min = Some(plunge);
-    }
-    if let Some(len) = arg_param_length(args, "stepover", &eval_ctx)? {
-        op.strategy_mut().set_stepover(len)?;
-    }
-
-    if let Some(StrategyParams::Contour2D(ref mut c)) = op.strategy {
-        if let Some(tabs_count) = arg_u32(args, "tabs_count") {
-            c.tabs.enabled = tabs_count > 0;
-            if tabs_count > 0 {
-                c.tabs.placement = TabPlacementMode::Automatic {
-                    count: tabs_count,
-                    by_spacing: false,
-                    target_spacing: ParamLength::from_mm(60.0),
-                };
-            }
-        }
-        if let Some(tw) = arg_str(args, "tabs_width") {
-            c.tabs.width = parse_param_length(tw, &eval_ctx)?;
-            c.tabs.enabled = true;
-        }
-        if let Some(th) = arg_str(args, "tabs_height") {
-            c.tabs.height = parse_param_length(th, &eval_ctx)?;
-            c.tabs.enabled = true;
-        }
-        if let Some(ts) = arg_str(args, "tabs_shape") {
-            c.tabs.profile = match ts.trim().to_ascii_lowercase().as_str() {
-                "rectangular" | "rect" => TabProfileKind::Rectangular,
-                "triangular" | "tri" => TabProfileKind::Triangular {
-                    ramp_angle_deg: 25.0,
-                },
-                other => {
-                    return Err(format!(
-                        "invalid tabs_shape '{other}'; expected 'triangular' or 'rectangular'"
-                    ));
-                }
-            };
-            c.tabs.enabled = true;
-        }
-        if let Some(st) = arg_bool(args, "shared_tabs") {
-            c.tabs.shared_tabs = st;
-            if st {
-                c.tabs.enabled = true;
-            }
-        }
-        if let Some(val) = args.get("shared_tab_max_gap_mm").filter(|v| !v.is_null()) {
-            if let Some(num) = val.as_f64() {
-                if !num.is_finite() || num < 0.0 {
-                    return Err("'shared_tab_max_gap_mm' must be finite and >= 0".to_string());
-                }
-                c.tabs.shared_tab_max_gap_mm = Some(ParamLength::from_mm(num));
-                c.tabs.shared_tabs = true;
-                c.tabs.enabled = true;
-            } else if let Some(s) = val.as_str() {
-                let trimmed = s.trim();
-                if trimmed.eq_ignore_ascii_case("auto") || trimmed.eq_ignore_ascii_case("none") {
-                    c.tabs.shared_tab_max_gap_mm = None;
-                } else {
-                    c.tabs.shared_tab_max_gap_mm = Some(parse_param_length(trimmed, &eval_ctx)?);
-                    c.tabs.shared_tabs = true;
-                    c.tabs.enabled = true;
-                }
-            }
-        }
-    }
-
-    if let Some(rest_mode) = arg_str(args, "rest_mode") {
-        op.passes.rest_machining.mode = match rest_mode
-            .trim()
-            .to_ascii_lowercase()
-            .replace('-', "_")
-            .as_str()
-        {
-            "disabled" | "off" | "none" => RestMachiningMode::Disabled,
-            "preceding" | "from_preceding_operations" => {
-                RestMachiningMode::FromPrecedingOperations {
-                    source_op_ids: Vec::new(),
-                }
-            }
-            "reference_tool" | "prev_tool" | "from_previous_tool" => {
-                RestMachiningMode::FromPreviousTool {
-                    prev_tool_diameter: ParamLength::from_mm(12.0),
-                    prev_stock_to_leave: ParamLength::from_mm(0.0),
-                }
-            }
-            other => {
-                return Err(format!(
-                    "invalid rest_mode '{other}'; expected 'disabled', 'prev_tool'/'reference_tool', or 'preceding'"
-                ));
-            }
-        };
-    }
-
-    if let Some(fopt) = arg_bool(args, "feed_opt") {
-        op.passes.feed_optimization.enabled = fopt;
-    }
-
-    if let Some(patch) = args.get("params_patch")
-        && patch.is_object()
-        && let Some(strat) = op.strategy.as_mut()
-    {
-        let mut cur = serde_json::to_value(&*strat).map_err(|e| e.to_string())?;
-        merge_json_value(&mut cur, patch);
-        *strat = serde_json::from_value(cur).map_err(|e| format!("invalid params_patch: {e}"))?;
-    }
-
-    Ok(())
-}
 
 pub(crate) fn tool_op_list(project: &ProjectDocument, args: &Value) -> Result<Value, String> {
     let setup_indices: Vec<usize> = if let Some(sf) = arg_str(args, "setup") {
@@ -310,287 +80,6 @@ pub(crate) fn tool_op_inspect(project: &ProjectDocument, args: &Value) -> Result
     }))
 }
 
-pub(crate) fn tool_op_add(
-    session: &mut ProjectSession,
-    ctx: &McpSessionContext,
-    args: &Value,
-) -> Result<Value, String> {
-    let setup_idx = find_setup_index(session.doc(), arg_str(args, "setup"))?;
-    let (kind, adaptive_2d) = OperationKind::parse_with_adaptive_flag(req_str(args, "strategy")?)?;
-    let name = args
-        .get("name")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned);
-    let catalog = load_global_catalog_for_session(ctx, session.doc().machine_id.as_deref());
-
-    let out = session
-        .execute(ProjectCommand::AddOperation {
-            setup_idx,
-            kind,
-            adaptive_2d,
-            name,
-            tool_library: Some(catalog.library),
-            explicit_id: None,
-            tool_id: None,
-        })
-        .map_err(|e| e.to_string())?;
-    let CommandOutcome::OperationAdded { op_idx: oi, .. } = out else {
-        unreachable!("AddOperation always yields OperationAdded");
-    };
-
-    let edit_res = {
-        let project = session.legacy_doc_mut();
-        if let Some(explicit_id) = arg_str(args, "id") {
-            project.setups[setup_idx].operations[oi].id = explicit_id.to_string();
-        }
-        let r = apply_op_edits(project, ctx, setup_idx, oi, args);
-        if r.is_ok() {
-            mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[oi]);
-        }
-        r
-    };
-    if let Err(err) = edit_res {
-        session.undo();
-        return Err(err);
-    }
-
-    let doc = session.doc();
-    let op = &doc.setups[setup_idx].operations[oi];
-    Ok(json!({
-        "setup_id": doc.setups[setup_idx].id,
-        "op_id": op.id,
-        "name": op.name,
-        "kind": op.kind,
-        "tool_id": op.tool_id.as_ref().map(|t| t.0.as_str()),
-        "preset_id": op.preset_id,
-    }))
-}
-
-pub(crate) fn tool_op_edit(
-    project: &mut ProjectDocument,
-    ctx: &McpSessionContext,
-    args: &Value,
-) -> Result<Value, String> {
-    let (si, oi) = find_op_indices(project, req_str(args, "op")?, arg_str(args, "setup"))?;
-    apply_op_edits(project, ctx, si, oi, args)?;
-    let mut probe_setup = project.setups[si].clone();
-    for op in &mut probe_setup.operations {
-        op.runtime_status = chip_cam::OperationStatus::Clean;
-    }
-    mark_ops_dirty_with_rest(&mut probe_setup, &[oi]);
-    let invalidated_op_ids: Vec<String> = probe_setup
-        .operations
-        .iter()
-        .filter(|o| o.runtime_status == chip_cam::OperationStatus::Dirty)
-        .map(|o| o.id.clone())
-        .collect();
-    mark_ops_dirty_with_rest(&mut project.setups[si], &[oi]);
-    let op = &project.setups[si].operations[oi];
-    Ok(json!({
-        "setup_id": project.setups[si].id,
-        "op_id": op.id,
-        "name": op.name,
-        "tool_id": op.tool_id.as_ref().map(|t| t.0.as_str()),
-        "preset_id": op.preset_id,
-        "invalidated_op_ids": invalidated_op_ids,
-    }))
-}
-
-pub(crate) fn tool_op_select(
-    project: &mut ProjectDocument,
-    assets: &LoadedCadAssets,
-    args: &Value,
-) -> Result<Value, String> {
-    let (si, oi) = find_op_indices(project, req_str(args, "op")?, arg_str(args, "setup"))?;
-    let mode = arg_str(args, "mode").unwrap_or("replace");
-
-    if mode == "clear" {
-        project.setups[si].operations[oi].selections.clear();
-        mark_ops_dirty_with_rest(&mut project.setups[si], &[oi]);
-        return Ok(json!({
-            "op_id": project.setups[si].operations[oi].id,
-            "selection_count": 0,
-        }));
-    }
-
-    let faces: Vec<u32> = args
-        .get("faces")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_u64().and_then(|n| u32::try_from(n).ok()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let holes: Vec<u32> = args
-        .get("holes")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_u64().and_then(|n| u32::try_from(n).ok()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let edges: Vec<u32> = args
-        .get("edges")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_u64().and_then(|n| u32::try_from(n).ok()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let sketches: Vec<String> = args
-        .get("sketches")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(ToOwned::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let target_doc = if let Some(mid) = arg_str(args, "model_id") {
-        assets
-            .part_cads
-            .get(mid)
-            .ok_or_else(|| format!("part model '{mid}' not found in loaded CAD assets"))?
-    } else {
-        assets.primary_cad()
-    };
-    let mut new_items = build_cad_selections(target_doc, &faces, &holes, &edges)?;
-    if let Some(mid) = arg_str(args, "model_id") {
-        for item in &mut new_items {
-            match item {
-                chip_cam::GeometrySelectionItem::PlanarFace { binding }
-                | chip_cam::GeometrySelectionItem::ClosedLoop { binding, .. }
-                | chip_cam::GeometrySelectionItem::CylindricalHole { binding } => {
-                    binding.model_id = Some(mid.to_string());
-                }
-                _ => {}
-            }
-        }
-    }
-    new_items.extend(build_sketch_selections(project, &sketches)?);
-
-    if let Some(sil_val) = args.get("part_outer_silhouettes").filter(|v| !v.is_null()) {
-        if sil_val.as_bool() == Some(true) {
-            new_items.push(chip_cam::GeometrySelectionItem::PartOuterSilhouettes {
-                part_keys: Vec::new(),
-            });
-        } else if let Some(arr) = sil_val.as_array() {
-            let mut part_keys = Vec::with_capacity(arr.len());
-            for item in arr {
-                let raw = item.as_str().ok_or_else(|| {
-                    "'part_outer_silhouettes' array elements must be part selector strings"
-                        .to_string()
-                })?;
-                let sel = chip_project::parse_part_key_selector(raw).map_err(|e| e.to_string())?;
-                part_keys.push(sel.to_part_key());
-            }
-            new_items.push(chip_cam::GeometrySelectionItem::PartOuterSilhouettes { part_keys });
-        } else if sil_val.as_bool() != Some(false) {
-            return Err(
-                "'part_outer_silhouettes' must be a boolean or array of part selector strings"
-                    .to_string(),
-            );
-        }
-    }
-
-    let op = &mut project.setups[si].operations[oi];
-    if mode == "append" {
-        op.selections.extend(new_items);
-    } else {
-        op.selections = new_items;
-    }
-    let op_id = op.id.clone();
-    let count = op.selections.len();
-    mark_ops_dirty_with_rest(&mut project.setups[si], &[oi]);
-    Ok(json!({ "op_id": op_id, "selection_count": count }))
-}
-
-pub(crate) fn tool_op_manage(session: &mut ProjectSession, args: &Value) -> Result<Value, String> {
-    let action = req_str(args, "action")?;
-    let (si, oi) = find_op_indices(session.doc(), req_str(args, "op")?, arg_str(args, "setup"))?;
-    match action {
-        "suppress" | "unsuppress" => {
-            let suppressed = action == "suppress";
-            let out = session
-                .execute(ProjectCommand::SetOperationSuppressed {
-                    setup_idx: si,
-                    op_idx: oi,
-                    suppressed,
-                })
-                .map_err(|e| e.to_string())?;
-            let CommandOutcome::OperationSuppressedChanged {
-                op_id, suppressed, ..
-            } = out
-            else {
-                unreachable!("SetOperationSuppressed always yields OperationSuppressedChanged");
-            };
-            Ok(json!({ "op_id": op_id, "suppressed": suppressed }))
-        }
-        "duplicate" => {
-            let name = args
-                .get("name")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
-            let out = session
-                .execute(ProjectCommand::DuplicateOperation {
-                    setup_idx: si,
-                    op_idx: oi,
-                    name,
-                })
-                .map_err(|e| e.to_string())?;
-            let CommandOutcome::OperationDuplicated { op_idx, op_id, .. } = out else {
-                unreachable!("DuplicateOperation always yields OperationDuplicated");
-            };
-            Ok(json!({ "duplicated_op_id": op_id, "index": op_idx }))
-        }
-        "remove" => {
-            let out = session
-                .execute(ProjectCommand::RemoveOperation {
-                    setup_idx: si,
-                    op_idx: oi,
-                })
-                .map_err(|e| e.to_string())?;
-            let CommandOutcome::OperationRemoved {
-                removed_id,
-                remaining_ops,
-                ..
-            } = out
-            else {
-                unreachable!("RemoveOperation always yields OperationRemoved");
-            };
-            Ok(json!({ "removed_op_id": removed_id, "remaining_ops": remaining_ops }))
-        }
-        "reorder" => {
-            let to_idx = arg_usize(args, "to_index")
-                .ok_or_else(|| "reorder requires integer 'to_index'".to_string())?;
-            let op_count = session.doc().setups[si].operations.len();
-            if to_idx >= op_count {
-                return Err(format!(
-                    "to_index {to_idx} out of range (setup has {op_count} operation(s))"
-                ));
-            }
-            let to_slot = if to_idx > oi { to_idx + 1 } else { to_idx };
-            let out = session
-                .execute(ProjectCommand::ReorderOperation {
-                    setup_idx: si,
-                    from_idx: oi,
-                    to_slot,
-                })
-                .map_err(|e| e.to_string())?;
-            let CommandOutcome::OperationReordered { to_idx: moved, .. } = out else {
-                unreachable!("ReorderOperation always yields OperationReordered");
-            };
-            Ok(json!({ "from_index": oi, "to_index": moved }))
-        }
-        other => Err(format!("unsupported op_manage action '{other}'")),
-    }
-}
-
 pub(crate) fn tool_advisor_check(
     project: &ProjectDocument,
     assets: &LoadedCadAssets,
@@ -608,64 +97,6 @@ pub(crate) fn tool_advisor_check(
         "warning_count": report.warning_count,
         "info_count": report.info_count,
         "report": report,
-    }))
-}
-
-pub(crate) fn tool_advisor_fix(
-    project: &mut ProjectDocument,
-    assets: &LoadedCadAssets,
-    ctx: &McpSessionContext,
-    args: &Value,
-) -> Result<Value, String> {
-    let machine = resolve_machine_for_session(project, ctx, arg_str(args, "machine"))?;
-    let fix_all = arg_bool(args, "all").unwrap_or(false);
-    let before = analyze_project_machinability(project, &machine, Some(assets.primary_cad()));
-    let mut applied = Vec::new();
-
-    for _pass in 0..4 {
-        let cur = analyze_project_machinability(project, &machine, Some(assets.primary_cad()));
-        let mut pass_changes = 0usize;
-        for (si, s_rep) in cur.setups.iter().enumerate() {
-            for (oi, o_rep) in s_rep.operations.iter().enumerate() {
-                for finding in &o_rep.findings {
-                    let eligible = fix_all || finding.severity == MachinabilitySeverity::Critical;
-                    if !eligible {
-                        continue;
-                    }
-                    if let Some(fix) = &finding.suggested_fix {
-                        let setup_id = project.setups[si].id.clone();
-                        let op = &mut project.setups[si].operations[oi];
-                        if apply_machinability_fix(op, fix) {
-                            let op_id = op.id.clone();
-                            applied.push(json!({
-                                "setup_id": setup_id,
-                                "op_id": op_id,
-                                "finding": finding.title,
-                                "fix": fix.label(),
-                            }));
-                            mark_ops_dirty_with_rest(&mut project.setups[si], &[oi]);
-                            pass_changes += 1;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        if pass_changes == 0 {
-            break;
-        }
-    }
-
-    let after = analyze_project_machinability(project, &machine, Some(assets.primary_cad()));
-    Ok(json!({
-        "applied_count": applied.len(),
-        "before_critical_count": before.critical_count,
-        "after_critical_count": after.critical_count,
-        "before_warning_count": before.warning_count,
-        "after_warning_count": after.warning_count,
-        "applied_fixes": applied,
-        "before_report": before,
-        "after_report": after,
     }))
 }
 
@@ -1765,9 +1196,19 @@ mod tests {
     use super::*;
     use crate::executor::{
         McpSessionExecutor, McpSessionState,
-        setups_workholding::{tool_setup_manage, tool_setup_set_wcs},
+        keepout_setup_config::{tool_setup_manage, tool_setup_set_wcs},
+        op_config_advisor::{tool_op_add, tool_op_edit, tool_op_manage},
     };
-    use chip_cam::{OperationStatus, WorkOffsetSlot};
+    use chip_cam::{HeightReference, OperationStatus, WorkOffsetSlot};
+
+    fn mark_setup_ops_clean(state: &mut McpSessionState, setup_idx: usize) {
+        let mut doc = state.session.doc().clone();
+        for op in &mut doc.setups[setup_idx].operations {
+            op.runtime_status = OperationStatus::Clean;
+        }
+        let hist = state.session.legacy_history_mut().clone();
+        state.session = ProjectSession::from_parts(doc, hist);
+    }
 
     #[test]
     fn mcp_op_edit_stepover_heights_anchor_and_non_positive_rpm_feed_parity() {
@@ -1799,7 +1240,7 @@ mod tests {
 
             let requested = 0.65 + (idx as f64) * 0.1;
             tool_op_edit(
-                state.session.legacy_doc_mut(),
+                &mut state.session,
                 &state.context,
                 &json!({
                     "op": op_id,
@@ -1829,7 +1270,7 @@ mod tests {
         .unwrap();
         assert!(
             tool_op_edit(
-                state.session.legacy_doc_mut(),
+                &mut state.session,
                 &state.context,
                 &json!({ "op": "op_drill", "stepover": "1.0" }),
             )
@@ -1840,7 +1281,7 @@ mod tests {
         for bad in [0.0, -250.0] {
             assert!(
                 tool_op_edit(
-                    state.session.legacy_doc_mut(),
+                    &mut state.session,
                     &state.context,
                     &json!({ "op": "op_so_0", "rpm": bad }),
                 )
@@ -1848,7 +1289,7 @@ mod tests {
             );
             assert!(
                 tool_op_edit(
-                    state.session.legacy_doc_mut(),
+                    &mut state.session,
                     &state.context,
                     &json!({ "op": "op_so_0", "feed": bad }),
                 )
@@ -1856,7 +1297,7 @@ mod tests {
             );
             assert!(
                 tool_op_edit(
-                    state.session.legacy_doc_mut(),
+                    &mut state.session,
                     &state.context,
                     &json!({ "op": "op_so_0", "plunge_feed": bad }),
                 )
@@ -1866,7 +1307,7 @@ mod tests {
 
         // 4. Unified HeightSpec syntax (<ref>:<expr> and bare numeric) & invalid rejection
         tool_op_edit(
-            state.session.legacy_doc_mut(),
+            &mut state.session,
             &state.context,
             &json!({
                 "op": "op_so_0",
@@ -1882,7 +1323,7 @@ mod tests {
         assert!((op0.heights.bottom.offset.value_mm - (-6.0)).abs() < 1e-12);
         assert!(
             tool_op_edit(
-                state.session.legacy_doc_mut(),
+                &mut state.session,
                 &state.context,
                 &json!({ "op": "op_so_0", "bottom": "not_a_height_expr" }),
             )
@@ -1892,14 +1333,14 @@ mod tests {
         // 5. setup_set_wcs rejects invalid box anchors & applies canonical Z=Max default
         assert!(
             tool_setup_set_wcs(
-                state.session.legacy_doc_mut(),
+                &mut state.session,
                 &state.assets,
                 &json!({ "anchor": "totally_invalid_anchor" }),
             )
             .is_err()
         );
         tool_setup_set_wcs(
-            state.session.legacy_doc_mut(),
+            &mut state.session,
             &state.assets,
             &json!({ "anchor": "front-left" }),
         )
@@ -1939,8 +1380,7 @@ mod tests {
             }),
         )
         .unwrap();
-        state.session.legacy_doc_mut().setups[1].operations[0].runtime_status =
-            OperationStatus::Clean;
+        mark_setup_ops_clean(&mut state, 1);
 
         let removed = tool_setup_manage(
             &mut state.session,
@@ -1977,8 +1417,7 @@ mod tests {
             &json!({ "strategy": "facing", "id": "op_face" }),
         )
         .unwrap();
-        state.session.legacy_doc_mut().setups[0].operations[0].runtime_status =
-            OperationStatus::Clean;
+        mark_setup_ops_clean(&mut state, 0);
         let original_name = state.project().setups[0].name.clone();
 
         for blank in ["", "   ", "\t\n"] {
@@ -2067,11 +1506,6 @@ mod tests {
             )
             .unwrap();
         }
-        let mark_all_clean = |st: &mut McpSessionState| {
-            for op in &mut st.session.legacy_doc_mut().setups[0].operations {
-                op.runtime_status = OperationStatus::Clean;
-            }
-        };
         let rest_status = |st: &McpSessionState| {
             st.project().setups[0]
                 .operations
@@ -2083,18 +1517,20 @@ mod tests {
         };
 
         // 1. Suppress / unsuppress dirties downstream rest op
-        mark_all_clean(&mut state);
+        mark_setup_ops_clean(&mut state, 0);
         let sup = tool_op_manage(
             &mut state.session,
+            &state.context,
             &json!({ "action": "suppress", "op": "op_rough" }),
         )
         .unwrap();
         assert_eq!(sup["suppressed"], json!(true));
         assert_eq!(rest_status(&state), OperationStatus::Dirty);
 
-        mark_all_clean(&mut state);
+        mark_setup_ops_clean(&mut state, 0);
         let unsup = tool_op_manage(
             &mut state.session,
+            &state.context,
             &json!({ "action": "unsuppress", "op": "op_rough" }),
         )
         .unwrap();
@@ -2102,9 +1538,10 @@ mod tests {
         assert_eq!(rest_status(&state), OperationStatus::Dirty);
 
         // 2. Duplicate dirties downstream rest op
-        mark_all_clean(&mut state);
+        mark_setup_ops_clean(&mut state, 0);
         let dup = tool_op_manage(
             &mut state.session,
+            &state.context,
             &json!({ "action": "duplicate", "op": "op_rough" }),
         )
         .unwrap();
@@ -2112,16 +1549,18 @@ mod tests {
         assert_eq!(rest_status(&state), OperationStatus::Dirty);
 
         // 3. Reorder dirties downstream rest op (and validates to_index bounds)
-        mark_all_clean(&mut state);
+        mark_setup_ops_clean(&mut state, 0);
         assert!(
             tool_op_manage(
                 &mut state.session,
+                &state.context,
                 &json!({ "action": "reorder", "op": "op_mid", "to_index": 99 }),
             )
             .is_err()
         );
         let moved = tool_op_manage(
             &mut state.session,
+            &state.context,
             &json!({ "action": "reorder", "op": "op_mid", "to_index": 0 }),
         )
         .unwrap();
@@ -2129,9 +1568,10 @@ mod tests {
         assert_eq!(rest_status(&state), OperationStatus::Dirty);
 
         // 4. Remove dirties downstream rest op
-        mark_all_clean(&mut state);
+        mark_setup_ops_clean(&mut state, 0);
         let rem = tool_op_manage(
             &mut state.session,
+            &state.context,
             &json!({ "action": "remove", "op": dup_id }),
         )
         .unwrap();

@@ -419,10 +419,10 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
         ),
         tool(
             "setup_set_stock",
-            "Configure a Setup's stock geometry (relative_box, fixed_box, or cylinder) and optional stock_transform orientation.",
+            "Configure a Setup's stock geometry (relative_box, fixed_box, relative_cylinder, or fixed_cylinder/cylinder) and optional stock_transform orientation.",
             json!({
                 "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
-                "mode": { "type": "string", "enum": ["relative_box", "fixed_box", "cylinder"], "description": "Stock mode." },
+                "mode": { "type": "string", "enum": ["relative_box", "fixed_box", "relative_cylinder", "fixed_cylinder", "cylinder"], "description": "Stock mode." },
                 "side_x": { "type": "number", "description": "RelativeBox XY X-side allowance in mm." },
                 "side_y": { "type": "number", "description": "RelativeBox XY Y-side allowance in mm." },
                 "top_z": { "type": "number", "description": "RelativeBox top Z allowance in mm." },
@@ -432,8 +432,12 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "width_x": { "type": "number", "description": "FixedBox X width in mm." },
                 "depth_y": { "type": "number", "description": "FixedBox Y depth in mm." },
                 "height_z": { "type": "number", "description": "FixedBox Z height in mm." },
-                "diameter_mm": { "type": "number", "description": "Cylinder stock diameter in mm." },
-                "length_mm": { "type": "number", "description": "Cylinder stock length in mm." },
+                "diameter_mm": { "type": "number", "description": "FixedCylinder stock diameter in mm." },
+                "length_mm": { "type": "number", "description": "FixedCylinder stock length in mm." },
+                "axial_top_offset_mm": { "type": "number", "description": "FixedCylinder axial top allowance in mm." },
+                "radial_offset_mm": { "type": "number", "description": "RelativeCylinder radial allowance in mm." },
+                "top_offset_mm": { "type": "number", "description": "RelativeCylinder top axial allowance in mm." },
+                "bottom_offset_mm": { "type": "number", "description": "RelativeCylinder bottom axial allowance in mm." },
                 "axis": { "type": "string", "enum": ["x", "y", "z"], "description": "Cylinder stock axis (default 'x')." },
                 "stock_rot_xyz_deg": { "type": "array", "items": { "type": "number" }, "description": "Optional oriented stock Euler XYZ rotation in degrees." },
                 "stock_translate_mm": { "type": "array", "items": { "type": "number" }, "description": "Optional oriented stock translation [dx, dy, dz] in mm." }
@@ -596,10 +600,11 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
         ),
         tool(
             "setup_set_rotary",
-            "Configure 4th-axis rotary machining settings on a Setup (disabled, indexed, or continuous mode, axis A/B/C, chuck geometry, clearance radius).",
+            "Configure 4th-axis rotary machining settings on a Setup (disabled, 2-linear, indexed, or simultaneous mode, axis A/B/C, chuck geometry, clearance radius).",
             json!({
                 "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
-                "enabled": { "type": "boolean", "description": "Enable or disable 4th-axis rotary mode on this Setup." },
+                "mode": { "type": "string", "enum": ["disabled", "2_linear", "indexed", "simultaneous"], "description": "Rotary drive mode ('disabled', '2_linear', 'indexed', or 'simultaneous')." },
+                "enabled": { "type": "boolean", "description": "Backward-compatible toggle to enable (indexed) or disable 4th-axis rotary mode on this Setup." },
                 "axis": { "type": "string", "enum": ["a", "b", "c", "x", "y", "z"], "description": "Rotary axis (A/X, B/Y, or C/Z)." },
                 "chuck_diameter_mm": { "type": "number", "description": "Rotary chuck outer diameter in mm." },
                 "chuck_length_mm": { "type": "number", "description": "Rotary chuck jaw length in mm." },
@@ -734,14 +739,20 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
         ),
         tool_open(
             "keepout_manage",
-            "List, add, edit, remove, link, unlink, or apply shared Avoid / Keep-Out regions across operations and setups.",
+            "List, add, edit, remove, link, unlink, apply, promote, detach, or reorder shared Avoid / Keep-Out regions across operations and setups.",
             json!({
-                "action": { "type": "string", "enum": ["list", "add", "edit", "remove", "link", "unlink", "apply_to_setup"], "description": "Keep-out action." },
+                "action": { "type": "string", "enum": ["list", "add", "edit", "remove", "link", "unlink", "apply_to_setup", "promote_local", "detach_to_local", "reorder"], "description": "Keep-out action." },
                 "id": { "type": "string", "description": "Keep-out region ID (or name/index for lookup)." },
                 "name": { "type": "string", "description": "Display name for keep-out region." },
                 "setup": { "type": "string", "description": "Target Setup ID/name/index." },
-                "op": { "type": "string", "description": "Target Operation ID/name (for link/unlink)." },
-                "clearance_mm": { "type": "number", "description": "Radial keep-out clearance in mm (default 2.0)." },
+                "op": { "type": "string", "description": "Target Operation ID/name (for link/unlink/promote_local/detach_to_local or optional immediate link on add)." },
+                "clearance_mm": { "type": "number", "description": "Radial keep-out clearance in mm (default 2.0 on add)." },
+                "axial_clearance_mm": { "type": "number", "description": "Optional axial keep-out clearance in mm." },
+                "fixture_ids": { "type": "array", "items": { "type": "string" }, "description": "Fixture IDs bound to the shared keep-out region." },
+                "suppressed": { "type": "boolean", "description": "Whether the shared keep-out region is suppressed." },
+                "linked": { "type": "boolean", "description": "Link (true, default) or unlink (false) when action='apply_to_setup'." },
+                "avoid_all_fixtures": { "type": "boolean", "description": "Enable/disable avoid_all_fixtures across setup operations when action='apply_to_setup'." },
+                "to_index": { "type": "integer", "description": "Destination 0-based index for 'reorder'." },
                 "sketch_entities": { "type": "array", "items": { "type": "string" }, "description": "Sketch references (e.g. 'sk_1/entity/clamp_zone') to bind as avoid geometry." }
             }),
             &["action"],
@@ -974,6 +985,22 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "tabs_shape": { "type": "string", "enum": ["triangular", "rectangular"], "description": "Holding tab cross-section shape for contour_2d." },
                 "shared_tabs": { "type": "boolean", "description": "Enable/disable shared holding tabs bridging adjacent nested contours on contour_2d." },
                 "shared_tab_max_gap_mm": { "type": "string", "description": "Maximum wall-to-wall gap (mm or expression, or 'auto') for shared holding tabs on contour_2d." },
+                "tabs_enabled": { "type": "boolean", "description": "Enable/disable holding tabs on contour_2d." },
+                "manual_tabs": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "contour_index": { "type": "integer" },
+                            "s_norm": { "type": "number" },
+                            "world_point_mm": { "type": "array", "items": { "type": "number" } }
+                        },
+                        "required": ["s_norm", "world_point_mm"]
+                    },
+                    "description": "Explicit manual holding-tab anchors for contour_2d."
+                },
+                "clear_feed_overrides": { "type": "boolean", "description": "Clear manual feed overrides when reassigning 'tool'." },
+                "materialize_derived_preset": { "type": "boolean", "description": "Materialize a physics-derived cutting preset onto the operation's embedded tool and clear feed overrides." },
                 "params_patch": { "type": "object", "description": "Optional JSON patch merged into strategy params." }
             }),
             &["op"],
@@ -985,7 +1012,8 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             json!({
                 "op": { "type": "string", "description": "Operation ID, name, or 0-based index." },
                 "setup": { "type": "string", "description": "Optional Setup disambiguator." },
-                "mode": { "type": "string", "enum": ["replace", "append", "clear"], "description": "Selection update mode (default 'replace')." },
+                "target": { "type": "string", "enum": ["machining", "local_avoid"], "description": "Selection target list (default 'machining')." },
+                "mode": { "type": "string", "enum": ["replace", "append", "add", "toggle", "remove", "clear"], "description": "Selection update mode (default 'replace')." },
                 "faces": { "type": "array", "items": { "type": "integer" }, "description": "Planar B-Rep face IDs." },
                 "holes": { "type": "array", "items": { "type": "integer" }, "description": "Cylindrical hole B-Rep face IDs." },
                 "edges": { "type": "array", "items": { "type": "integer" }, "description": "B-Rep edge IDs." },
@@ -997,12 +1025,14 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
         ),
         tool(
             "op_manage",
-            "Suppress, unsuppress, duplicate, remove, or reorder a CAM operation within its Setup (propagating Rest DAG dirty invalidation).",
+            "Suppress, unsuppress, duplicate, remove, reorder, or materialize a derived cutting preset on a CAM operation within its Setup (propagating Rest DAG dirty invalidation).",
             json!({
-                "action": { "type": "string", "enum": ["suppress", "unsuppress", "duplicate", "remove", "reorder"], "description": "Operation lifecycle action." },
+                "action": { "type": "string", "enum": ["suppress", "unsuppress", "duplicate", "remove", "reorder", "materialize_derived_preset"], "description": "Operation lifecycle/preset action." },
                 "op": { "type": "string", "description": "Operation ID, name, or 0-based index." },
                 "setup": { "type": "string", "description": "Optional Setup disambiguator." },
-                "to_index": { "type": "integer", "description": "Destination 0-based index (for 'reorder')." }
+                "to_index": { "type": "integer", "description": "Destination 0-based index (for 'reorder')." },
+                "machine": { "type": "string", "description": "Optional machine ID override for 'materialize_derived_preset'." },
+                "max_spindle_rpm": { "type": "number", "description": "Optional spindle RPM ceiling for 'materialize_derived_preset'." }
             }),
             &["action", "op"],
             rw_annotations(false),
