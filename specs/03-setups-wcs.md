@@ -190,3 +190,12 @@ Extends `Setup.fixtures` (`schema_version = 3` backward-compatible) with waterti
 2. **Pure-Rust True-Shape 2D Sheet Nesting Engine (`chip-project/src/nesting.rs`, `chip-cam/src/nesting.rs`, `p47-m4`):**
    - Adds `GrainDirectionRule` (`Locked0`, `GrainParallel0Or180`, `Orthogonal90`, `FreeAngleStep { step_deg }`), `SheetNestSpec` (`sheet_width_mm`, `sheet_height_mm`, `border_margin_mm`, `min_spacing_mm`, `tool_diameter_mm`, `grain_rule`, `allow_mirror`, `sync_stock`, per-part `quantities`), and structured `SheetNestReport` (`placed_count`, `requested_count`, `utilization_pct`, `unplaced_overflow`, `shared_tab_pair_count`, `placed_instances`).
    - Extracts exact 2D silhouettes from composed `SurfaceMesh3D` via `project_surface_z_slab_xy` and runs deterministic gravity-compacted true-shape bottom-left-fill nesting using `chip-geom2d` polygon clearance (`max(min_spacing_mm, tool_diameter_mm)`), respecting sheet border margins, grain-direction allowed rotations, optional stock sync (`StockConfig::FixedBox`), and explicit overflow reporting when requested quantities exceed sheet capacity.
+
+---
+
+## Setup Resolution Readout & Layout Clearance Measurement (`crates/chip-project/src/query/{setup.rs, clearances.rs}`, `p54-m1`)
+
+1. **Canonical Resolved Setup Inspection (`ProjectQuery::InspectSetup` -> `SetupInspectionReport`):**
+   - Surfaces the resolved Setup WCS origin and orthonormal axes, model and stock WCS AABBs/sizes (plus cylinder radius/length when cylindrical), clearance and retract Z heights, 4th-axis rotary envelope (`SetupRotaryInspection`), probed pin datum offsets (`ProbedPinDatumSummary`), placement/fixture/operation counts, and per-fixture WCS bounds identically across GUI Setup Inspector, CLI `setup inspect`, and MCP `setup_inspect`.
+2. **Setup Clearance & Layout Measurement Tool (`ProjectQuery::MeasureSetupClearances` -> `SetupClearanceReport`):**
+   - Computes multi-body / patterned / nested-sheet instance poses (`PartInstancePoseSummary`), pairwise part-to-part XY & 3D clearance gaps (`PartPairGap`, `min_part_to_part_gap_mm`), polar angular spacing, signed 6-face stock border margins (`StockBorderMargins`), fixture-to-fixture and stock-to-fixture minimum gaps, and workholding seating readouts (`ViseClearanceReadout`, `ParallelsClearanceReadout`, `VBlockClearanceReadout`, `ClampClearanceReadout`, `Block123ClearanceReadout`, and `FlipJigDowelReadout` symmetry error and dowel-to-part clearance). Rejects out-of-range Setup indices with `QueryError::SetupOutOfRange`.

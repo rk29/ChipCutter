@@ -101,3 +101,13 @@ When creating or editing a `SketchLayer` in `chip-gui`:
 - `SketchLayer::bounding_box_2d()` computes the combined exact `f64` 2D bounding box across all active entities on a sketch layer.
 - `SketchLayer::transform_entities(&SketchTransform2D, custom_fonts)` scales (uniformly, non-uniformly, or via `fit_width_mm` / `fit_height_mm`), rotates, translates, and optionally centers the entire drawing at `(0, 0)` around `SketchTransformAnchor::{GroupCenter, Origin, Custom(x, y)}` across all seven `SketchEntity` variants (`Polyline`, `Circle`, `Rectangle`, `Slot`, `RegularPolygon`, `PointPattern`, `Text`), clearing stale parametric expressions when baked, calling `rebuild_regions`, and returning structured `SketchError` on `scale <= 0.0`, non-finite inputs, or empty layers.
 - Exposed with full parity across `chip-cli` (`sketch transform`, `sketch import-2d --scale/--fit-width/--fit-height/--center-origin/--rotate`), `chip-mcp` (`cad_import_2d`, `sketch_manage`), and `chip-gui` (`VectorImportModalState`, `SketchInspector` Layer / Group Transform card).
+
+---
+
+## 2D Sketch Dimension, Entity, Region/Island, & Face-Anchored Plane Inspector (`crates/chip-sketch/src/inspect.rs`, `p54-m1`)
+- `inspect_sketch_layer(&SketchLayer, custom_fonts, measure_pair, resolved_plane_wcs) -> Result<SketchInspectionReport, SketchInspectError>` (served via `ProjectQuery::InspectSketch`) evaluates:
+  - Combined layer 2D AABB (`aabb_min_xy`, `aabb_max_xy`, `size_xy`) and visibility/geometry flags.
+  - Per-entity `SketchEntityInspection`: kind, sub-layer, construction state, 2D bounds, closed flag, segment count, exact arc-preserving total length, signed area, center/diameter/radius, arc radii, bolt-circle / linear pattern hole centers & diameters, and typography metadata (`text_mode` single-stroke vs. outline, `text_cap_height_mm`, `text_line_count`, `text_mirror_x`).
+  - Closed planar region summaries (`SketchRegionInspection`, `closed_region_count`, `total_inner_island_count`), remaining `open_chain_count`, and gap-healing counts (`endpoint_healed_count`, `has_healed_endpoints`).
+  - Optional face-anchored 3D Setup WCS plane (`SketchResolvedPlane`: `origin_wcs`, `normal_wcs`, `z_wcs`, `is_face_anchored`) and optional exact inter-entity distance (`SketchEntityPairDistance`: center-to-center distance, `ΔXY`, and minimum edge-to-edge clearance).
+- Exposed uniformly via GUI `SketchInspector` Dimension Inspector card, CLI `chipcutter sketch inspect`, and MCP `sketch_inspect`.

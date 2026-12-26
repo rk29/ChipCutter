@@ -372,14 +372,14 @@ fn measure_crate_escape_hatches(root: &Path, crate_name: &str) -> EscapeHatchCou
 
 #[test]
 fn transitional_escape_hatch_ceilings_never_regress() {
-    // Locked post-Phase-53 exact ceilings (zero slack). Subsequent migration phases must only
+    // Locked post-Phase-54 exact ceilings (zero slack). Subsequent migration phases must only
     // ratchet these ceilings monotonically toward `0`.
     let ceilings: &[(&str, EscapeHatchCounts)] = &[
         (
             "chip-gui",
             EscapeHatchCounts {
                 legacy_doc_mut: 32,
-                legacy_doc_and_history_mut: 106,
+                legacy_doc_and_history_mut: 105,
                 mut_project_document: 20,
                 let_mut_proj: 3,
             },
@@ -390,7 +390,7 @@ fn transitional_escape_hatch_ceilings_never_regress() {
                 legacy_doc_mut: 2,
                 legacy_doc_and_history_mut: 0,
                 mut_project_document: 4,
-                let_mut_proj: 66,
+                let_mut_proj: 51,
             },
         ),
         (
@@ -449,6 +449,65 @@ fn transitional_escape_hatch_ceilings_never_regress() {
     assert!(
         violations.is_empty(),
         "Transitional escape-hatch ratchet ceiling(s) breached:\n  - {}",
+        violations.join("\n  - ")
+    );
+}
+
+#[test]
+fn zero_duplicated_simulated_stock_probers_outside_stock_and_sim() {
+    // Permanent single-prober invariant (Phase 54): simulated-stock ray/tab/rotary-U-zone probers
+    // live strictly inside `crates/chip-stock/` and `crates/chip-sim/` and are consumed through
+    // `ProjectSession::query(ProjectQuery::ProbeSimulatedStock { .. })`. Zero duplicated prober
+    // functions may exist in `chip-gui`, `chip-cli`, `chip-mcp`, `chip-bdd`, or any other crate.
+    const FORBIDDEN_PROBER_FNS: &[&str] = &[
+        "fn probe_tridexel_ray",
+        "fn probe_heightfield_ray",
+        "fn evaluate_rotary_u_zones",
+        "fn verify_setup_tabs",
+    ];
+
+    let root = workspace_root();
+    let crates_dir = root.join("crates");
+    let chip_stock_dir = crates_dir.join("chip-stock");
+    let chip_sim_dir = crates_dir.join("chip-sim");
+
+    let mut files = Vec::new();
+    let entries = fs::read_dir(&crates_dir)
+        .unwrap_or_else(|e| panic!("failed to read '{}': {e}", crates_dir.display()));
+    let mut crate_dirs: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+    crate_dirs.sort();
+    for cdir in crate_dirs {
+        if cdir == chip_stock_dir || cdir == chip_sim_dir {
+            continue;
+        }
+        let src_dir = cdir.join("src");
+        if src_dir.is_dir() {
+            collect_rs_files(&src_dir, &mut files);
+        }
+    }
+
+    let mut violations = Vec::new();
+    for file in files {
+        if is_test_source_file(&file) {
+            continue;
+        }
+        let src = fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("failed to read '{}': {e}", file.display()));
+        let rel = rel_path(&root, &file);
+        for (line_no, code) in production_code_lines(&src) {
+            for &pat in FORBIDDEN_PROBER_FNS {
+                if code.contains(pat) {
+                    violations.push(format!(
+                        "{rel}:{line_no}: duplicated simulated-stock prober `{pat}` outside `crates/chip-stock/` & `crates/chip-sim/`"
+                    ));
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Duplicated simulated-stock prober(s) detected outside `chip-stock` / `chip-sim`:\n  - {}",
         violations.join("\n  - ")
     );
 }

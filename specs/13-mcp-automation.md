@@ -290,3 +290,15 @@ sequenceDiagram
 - **Unified `McpSessionState.session` & Embedded GUI Bridge (`crates/chip-mcp/src/executor/{mod.rs, setups_workholding.rs, ops_pipeline.rs}`, `crates/chip-gui/src/app/mcp_bridge/{dispatch.rs, jobs.rs}`):**
   - Wraps `McpSessionState` around `session: ProjectSession` (with read-only `state.project()`) and routes both standalone `HeadlessMcpBackend` and the desktop GUI MCP bridge through `McpSessionExecutor::execute_tool_in_session(&mut session, ...)`, retiring raw `&mut ProjectDocument` tool execution.
   - Routes all `10` Setup & Operation Lifecycle actions across `setup_manage` (`add`, `duplicate`, `remove`, `reorder`, `rename`), `op_add`, and `op_manage` (`suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`) through `ProjectSession::execute`, automatically closing MCP's `setup_manage("remove")` downstream `carryover_from_setup_id` leak and `setup_manage("rename")` blank-name validation gap with zero MCP tool schema breakage.
+
+---
+
+## 18. Phase 54 Extensions — Measurement & Inspection Tools, Per-Setup Simulation Cache, & `inspect_measure.rs` Extraction (`56` Core / `65` GUI Tools, `p54-m4`)
+
+- **Per-Setup Simulation Cache & Prober Retirement (`crates/chip-mcp/src/executor/{mod.rs, ops_pipeline.rs, sim_parity.rs}`):**
+  - Adds a per-setup `sim_results: BTreeMap<String, Arc<SetupSimulationResult>>` cache on `McpSessionState` (and forwards `active_result` from the desktop GUI MCP bridge) so stateless post-simulation `measure(source="simulated_stock", ...)` caliper queries and `QuerySimulationMetrics` projections work interactively after `simulate`, retiring duplicated prober loops from `sim_parity.rs`.
+- **Modular Extraction (`crates/chip-mcp/src/executor/inspect_measure.rs`):**
+  - Extracts CAD inspection, entity/stock/layout measurement, and new read-only inspection handlers out of `project_cad.rs`, keeping every `chip-mcp` module well below `2,000` LOC.
+- **Readout Parity & Three New Read-Only Core Tools (`+3` -> `56` Core / `65` GUI Tools, zero write-gate requirement):**
+  - Extends `cad_inspect` (`include_topology`, `expansion_seed_face`), `measure` (single/pair face/edge/vertex/sketch/mesh-point, `source="simulated_stock"` point/ray/tabs/groove/rotary-U-zones, and `source="layout_clearances"`), `setup_inspect`, and `generate` (`ToolpathSummaryReport` parity).
+  - Adds **`toolpath_inspect`** (`ProjectQuery::InspectToolpath`), **`sketch_inspect`** (`ProjectQuery::InspectSketch`), and **`tools_inspect`** (`ProjectQuery::InspectToolProfile` with `probe_dz_mm[]`).

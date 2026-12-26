@@ -285,3 +285,17 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
   - Emits structured `cleared_carryover_setup_ids` on `setup remove --json` and `invalidated_op_ids` on `op suppress|unsuppress|duplicate|remove|reorder --json` directly from `CommandOutcome` (matching `op edit --json`).
 - **New `chipcutter setup rename` Subcommand (`crates/chip-cli/src/commands/setup/{args.rs, crud.rs}`):**
   - Closes the CLI setup-rename parity gap (`chipcutter setup rename <project> --setup <id|index> --name <title> [--output <path>] [--json]`), enforcing the exact same trimmed non-blank `CommandError::EmptyName` rejection and clean-operation hash preservation as desktop GUI and MCP, synchronized with CLI reference docs (`cli_docs_parity`) and the `chipcutter-cli` Agent Skill (`cli_skill_parity`).
+
+---
+
+## Command-Driven CLI Measurement & Inspection Parity (`p54-m3`, `p54-m10`)
+
+- **Modular `commands/sketch/` Split & Prober Retirement:** Splits `crates/chip-cli/src/commands/sketch.rs` into focused submodules (`mod.rs`, `args.rs`, `inspect.rs`, `author.rs`, `import.rs`, every file `< 2,000` LOC) and retires all duplicated simulated-stock ray/tab/rotary-U probers from `validate_sim_build.rs` in favor of `ProjectSession::query(ProjectQuery::ProbeSimulatedStock)`.
+- **Extended & New CLI Measurement Subcommands (100% Backed by `ProjectSession::query`):**
+  - `chipcutter inspect <file> [--topology] [--seed-face <id>] [--json]` — emits full `CadModelInspectionReport` including per-face outward normals, inner loops, periodic seam closure, and topology expansion preview.
+  - `chipcutter measure <project> ...` — extended for single planar face, edge, vertex, sketch entity, mesh point, `--simulated-stock` (`--point`, `--ray`, `--verify-tabs`, `--groove`, `--rotary-u-zones`, `--backend`, `--initial-stock-from-part`), and `--setup-clearances`.
+  - `chipcutter setup inspect <project> [--setup <sel>] [--json]` — delegates to `ProjectQuery::InspectSetup`.
+  - `chipcutter op inspect-toolpath <project> --setup <sel> --op <sel> [--clearances] [--json]` *(NEW)* — delegates to `ProjectQuery::InspectToolpath`.
+  - `chipcutter sketch inspect <project> --sketch <id> [--measure-pair <a,b>] [--setup <sel>] [--json]` — delegates to `ProjectQuery::InspectSketch`.
+  - `chipcutter tools inspect <tool_id> [--probe-dz <mm>...] [--json]` *(NEW/extended)* — delegates to `ProjectQuery::InspectToolProfile`.
+  - Synchronized with `docs/cli-reference.{html,md}` (`cli_docs_parity`) and `skills/chipcutter-cli/` (`cli_skill_parity`), preserving `size_of::<Cli>() <= 64`, `size_of::<Commands>() <= 32`, and the Windows `768 KiB` stack guard while ratcheting `chip-cli`'s `let mut proj` ceiling from `66 -> 51`.

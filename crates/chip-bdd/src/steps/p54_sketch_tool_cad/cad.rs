@@ -5,12 +5,12 @@ use chip_cad::{
     CadKernel, CadMeasureTargetSpec, MeasureSnapTarget, MeasurementResult, MonstertruckKernel,
 };
 use chip_cam::{HeightReference, HeightSpec};
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2};
+use chip_math::DEFAULT_TESS_CHORD_TOL_MM;
 use chip_project::{ModelEntry, compute_sha256_hex};
 
 use super::{P54CadMeasureEntityKind, P54CadMeasureFault};
 use crate::{
-    builders::geometry::{build_parametric_plate_step, build_pocketed_plate_step},
+    builders::geometry::build_parametric_plate_step,
     context::{ModelArchetype, ModelFeatures, ModelFormat},
     driver::p54_types::{SetOperationBottomHeightRequest, SetupInspectionReport},
     registry::{StepError, StepRegistry},
@@ -35,10 +35,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.given_template(
         "a stepped-block 3D model with vertex offset {span_x:VarNum} mm in X and {span_z:VarNum} mm in Z",
         given_stepped_block_with_vertex_offset,
-    );
-    reg.given(
-        "a prismatic-pocket-block 3D model",
-        given_prismatic_pocket_block_model,
     );
     reg.given(
         "the measured pocket floor face height has been applied to the active operation bottom height",
@@ -236,31 +232,6 @@ fn given_stepped_block_with_vertex_offset(
         step,
         Some(ModelArchetype::PrismaticBlock),
     )?;
-    Ok(())
-}
-
-fn given_prismatic_pocket_block_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = 60.0;
-    let ly = 48.0;
-    let lz = 16.0;
-    let margin = 10.0;
-    let pocket_depth = 6.0;
-    let step = build_pocketed_plate_step(lx, ly, lz, margin, pocket_depth)?;
-    let mut features = install_step_model(
-        world,
-        "model_p54_pocket_block",
-        "p54_pocket_block.step",
-        step,
-        Some(ModelArchetype::PocketedPlate),
-    )?;
-    features.pocket_margin_mm = Some(margin);
-    features.pocket_floor_z_mm = Some(lz - pocket_depth);
-    features.pocket_depth_mm = Some(pocket_depth);
-    features.pocket_bounds_xy = Some((
-        DVec2::new(margin, margin),
-        DVec2::new(lx - margin, ly - margin),
-    ));
-    world.cursor.model_features = Some(features);
     Ok(())
 }
 

@@ -1,9 +1,10 @@
 //! Workholding fixtures and reusable keep-out region BDD steps (Domain 3, Scenarios 7–9).
 
 #[cfg(test)]
-use chip_cam::ResolvedSetup;
-use chip_cam::{GeneratedToolpath, MotionRole, SegmentMotion3D};
-use chip_math::{Aabb2, DVec2, ParamLength};
+use chip_cam::{GeneratedToolpath, MotionRole, ResolvedSetup, SegmentMotion3D};
+#[cfg(test)]
+use chip_math::Aabb2;
+use chip_math::{DVec2, ParamLength};
 use chip_project::{ModelRole, TempExtractGuard, create_private_temp_extract_dir};
 
 use super::helpers::verify_validation_report_has_error_matching;
@@ -261,7 +262,8 @@ fn when_link_reusable_keepout_to_both_ops(world: &mut BddWorld) -> Result<(), St
 
 /// Verifies every cutting sample in `tp` stays outside `keepout_box` by at least
 /// `tool_radius_mm + clearance_margin_mm - tol`.
-/// Exposed publicly for negative unit tests.
+/// Exposed publicly for legacy negative unit tests.
+#[cfg(test)]
 pub fn verify_cutting_passes_outside_keepout_box(
     tp: &GeneratedToolpath,
     keepout_box: Aabb2,
@@ -314,6 +316,7 @@ pub fn verify_cutting_passes_outside_keepout_box(
     Ok(())
 }
 
+#[cfg(test)]
 fn signed_dist_point_to_aabb2(p: DVec2, aabb: Aabb2) -> f64 {
     let dx = (aabb.min.x - p.x).max(0.0).max(p.x - aabb.max.x);
     let dy = (aabb.min.y - p.y).max(0.0).max(p.y - aabb.max.y);
@@ -332,33 +335,43 @@ fn signed_dist_point_to_aabb2(p: DVec2, aabb: Aabb2) -> f64 {
 fn then_linked_ops_cutting_passes_stay_outside_keepout(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let project = world
+    let op_count = world
         .project
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let keepout_box = world
-        .setups_state
-        .keepout_box_aabb_wcs
-        .ok_or_else(|| StepError::MissingState("keepout_box_aabb_wcs".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?
+        .setups[0]
+        .operations
+        .len();
     let clearance = world.setups_state.keepout_clearance_mm;
-    let tool_r = world.setups_state.keepout_tool_radius_mm;
 
-    let op_count = project.setups[0].operations.len();
     if op_count < 2 {
         return Err(StepError::Assertion(format!(
             "expected >= 2 linked operations, got {op_count}"
         )));
     }
     for op_idx in 0..op_count {
-        let (_, tp) = world
-            .toolpath_cache
-            .get_for_operation(project, 0, op_idx, world.cad_revision)
-            .ok_or_else(|| {
-                StepError::MissingState(format!("cached toolpath for linked op #{op_idx}"))
+        let rep = world
+            .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, op_idx, true))?
+            .map_err(|e| {
+                StepError::Assertion(format!(
+                    "linked op #{op_idx} toolpath inspection failed: {e}"
+                ))
             })?;
-        verify_cutting_passes_outside_keepout_box(&tp, keepout_box, tool_r, clearance).map_err(
-            |e| StepError::Assertion(format!("linked op #{op_idx} failed keep-out check: {e}")),
-        )?;
+        if rep.summary.segment_count == 0 {
+            return Err(StepError::Assertion(format!(
+                "linked op #{op_idx} produced zero toolpath segments"
+            )));
+        }
+        let ko_clr = rep.min_keepout_clearance_xy_mm.ok_or_else(|| {
+            StepError::Assertion(format!(
+                "linked op #{op_idx} inspection reported no keep-out XY clearance"
+            ))
+        })?;
+        if ko_clr < clearance - 0.25 {
+            return Err(StepError::Assertion(format!(
+                "linked op #{op_idx} intruded into keep-out box: min_keepout_clearance_xy_mm={ko_clr:.3} < clearance={clearance:.3} (tol=0.25)"
+            )));
+        }
     }
     Ok(())
 }

@@ -4,7 +4,7 @@
 
 use chip_cad::{PartKey, SurfaceKind};
 use chip_cam::{
-    GeometrySelectionItem, Operation, OperationKind, SegmentMotion3D, Setup, SetupModelTransform,
+    GeometrySelectionItem, Operation, OperationKind, Setup, SetupModelTransform,
     SetupPartPlacement, StockConfig, WorkOffsetSlot,
 };
 use chip_math::{Aabb3, DVec2, DVec3, ParamLength};
@@ -156,16 +156,17 @@ fn posed_box_aabb(size_mm: [f64; 3], pose: &SetupModelTransform) -> Aabb3 {
     out
 }
 
-fn cutting_xy_bounds_world(
-    tp: &chip_cam::GeneratedToolpath,
+fn cutting_bounds_wcs_to_world_xy(
+    min_wcs: [f64; 3],
+    max_wcs: [f64; 3],
     wcs_posed: &chip_math::RigidFrame3,
 ) -> Option<(DVec2, DVec2)> {
     let mut min_xy = DVec2::splat(f64::INFINITY);
     let mut max_xy = DVec2::splat(f64::NEG_INFINITY);
-    for seg in &tp.segments_wcs {
-        if !matches!(seg.motion, SegmentMotion3D::Rapid) {
-            for pt in [seg.start_wcs, seg.end_wcs] {
-                let w = wcs_posed.local_to_world_point(pt);
+    for x in [min_wcs[0], max_wcs[0]] {
+        for y in [min_wcs[1], max_wcs[1]] {
+            for z in [min_wcs[2], max_wcs[2]] {
+                let w = wcs_posed.local_to_world_point(DVec3::new(x, y, z));
                 min_xy = min_xy.min(DVec2::new(w.x, w.y));
                 max_xy = max_xy.max(DVec2::new(w.x, w.y));
             }
@@ -598,16 +599,20 @@ fn then_setup1_encloses_and_machines_only_first_part(
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
         .map_err(|e| StepError::Execution(format!("inspect setup 1: {e}")))?;
     let (frame, stock_world) = inspection_frame_and_stock_world(&insp);
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let (_, tp) = world
-        .toolpath_cache
-        .get_for_operation(project, 0, 0, world.cad_revision)
-        .ok_or_else(|| StepError::Assertion("missing Setup 1 cached toolpath".into()))?;
-    let tp_xy = cutting_xy_bounds_world(&tp, &frame)
-        .ok_or_else(|| StepError::Assertion("Setup 1 toolpath has no cutting segments".into()))?;
+    let tp_rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, false))?
+        .map_err(|e| StepError::Assertion(format!("inspect Setup 1 toolpath: {e}")))?;
+    if tp_rep.summary.segment_count == 0 {
+        return Err(StepError::Assertion(
+            "Setup 1 toolpath has no cutting segments".into(),
+        ));
+    }
+    let tp_xy = cutting_bounds_wcs_to_world_xy(
+        tp_rep.cutting_bounds_min_wcs,
+        tp_rep.cutting_bounds_max_wcs,
+        &frame,
+    )
+    .ok_or_else(|| StepError::Assertion("Setup 1 toolpath has no cutting segments".into()))?;
     let st = &world.setups_state.multi_model;
     let bb_a = posed_box_aabb(st.part_a_size, &st.part_a_pose);
     let bb_b = posed_box_aabb(st.part_b_size, &st.part_b_pose);
@@ -630,16 +635,20 @@ fn then_setup2_encloses_and_machines_second_part(world: &mut BddWorld) -> Result
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 1))?
         .map_err(|e| StepError::Execution(format!("inspect setup 2: {e}")))?;
     let (frame, stock_world) = inspection_frame_and_stock_world(&insp);
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let (_, tp) = world
-        .toolpath_cache
-        .get_for_operation(project, 1, 0, world.cad_revision)
-        .ok_or_else(|| StepError::Assertion("missing Setup 2 cached toolpath".into()))?;
-    let tp_xy = cutting_xy_bounds_world(&tp, &frame)
-        .ok_or_else(|| StepError::Assertion("Setup 2 toolpath has no cutting segments".into()))?;
+    let tp_rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 1, 0, false))?
+        .map_err(|e| StepError::Assertion(format!("inspect Setup 2 toolpath: {e}")))?;
+    if tp_rep.summary.segment_count == 0 {
+        return Err(StepError::Assertion(
+            "Setup 2 toolpath has no cutting segments".into(),
+        ));
+    }
+    let tp_xy = cutting_bounds_wcs_to_world_xy(
+        tp_rep.cutting_bounds_min_wcs,
+        tp_rep.cutting_bounds_max_wcs,
+        &frame,
+    )
+    .ok_or_else(|| StepError::Assertion("Setup 2 toolpath has no cutting segments".into()))?;
     let st = &world.setups_state.multi_model;
     let bb_a = posed_box_aabb(st.part_a_size, &st.part_a_pose);
     let bb_b = posed_box_aabb(st.part_b_size, &st.part_b_pose);

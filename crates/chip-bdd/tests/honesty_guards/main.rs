@@ -1,12 +1,12 @@
-//! Mechanical BDD Honesty & Clarity Static Guardrails (`16` automated checks).
+//! Mechanical BDD Honesty & Clarity Static Guardrails (`18` automated checks).
 //!
 //! Enforces `behavior/RULES.md` across `behavior/**/*.feature`, `crates/chip-bdd/src/`,
 //! `crates/chip-bdd/tests/`, `StepRegistry`, `AGENTS.md`, and `specs/12-behavior-testing.md` on
-//! every `cargo test --locked -p chip-bdd` run so Wave 2 milestones (`p48-m2`–`p48-m5`) can only
-//! burn down per-domain allowlists to `0` and can NEVER introduce regressions.
+//! every `cargo test --locked -p chip-bdd` run at `0` allowlists.
 
 mod driver_fanout;
 mod gherkin_clarity;
+mod harness_bypass_ratchet;
 
 use std::{
     collections::BTreeMap,

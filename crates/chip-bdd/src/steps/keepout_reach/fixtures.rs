@@ -1,8 +1,10 @@
-//! Domain-specific clearance helpers for fixture/keep-out avoidance BDD scenarios.
+//! Domain-specific clearance helpers for fixture/keep-out avoidance negative unit tests.
 
+#[cfg(test)]
 use chip_cam::{GeneratedToolpath, SegmentMotion3D};
 
 /// Counts non-rapid segments that sample within `min_clearance_mm` of rectangle `[rx0, ry0, rx1, ry1]`.
+#[cfg(test)]
 pub(super) fn count_cutting_samples_within_rect_clearance(
     tp: &GeneratedToolpath,
     rect: [f64; 4],

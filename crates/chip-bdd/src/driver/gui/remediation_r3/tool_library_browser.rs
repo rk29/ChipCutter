@@ -426,12 +426,19 @@ pub(super) fn drive_tool_library_duplicate_selected(
 }
 
 fn tl_edit_preset_coolant_and_opt_load(ui: &mut UiDriver<'_>) -> Result<bool, StepError> {
-    if !ui.has_text_containing("Coolant Override")
-        || !ui.has_text_containing("Adaptive Optimal Load")
-    {
-        scroll_tl_detail(ui, 3, -200.0, "scroll_tl_opt_load")?;
+    for _ in 0..6 {
+        if ui.has_text_containing("Coolant Override") {
+            break;
+        }
+        scroll_tl_detail(ui, 1, -110.0, "scroll_tl_coolant")?;
     }
     let cool_ov = ui.select_row_combo_containing("Coolant Override", "Mist")?;
+    for _ in 0..6 {
+        if ui.has_text_containing("Adaptive Optimal Load") && ui.has_text_containing("Enable") {
+            break;
+        }
+        scroll_tl_detail(ui, 1, -110.0, "scroll_tl_opt_load")?;
+    }
     let opt_load = ui.click_exact("Enable")?;
     Ok(cool_ov && opt_load)
 }

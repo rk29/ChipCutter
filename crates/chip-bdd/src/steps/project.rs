@@ -7,10 +7,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use chip_cad::{CadKernel, MonstertruckKernel, TopologyGraph};
-use chip_cam::{
-    FixtureBody, FixtureKind, Operation, OperationKind, Setup, WorkOffsetSlot,
-    resolve_setup_fixtures,
-};
+use chip_cam::{FixtureBody, FixtureKind, Operation, OperationKind, Setup, WorkOffsetSlot};
 use chip_demos::{SampleBuildContext, SampleId};
 use chip_machines::{
     builtin_machine_definitions, clone_machine_definition, resolve_machine_definition,
@@ -23,9 +20,10 @@ use chip_post::{
 #[cfg(test)]
 use chip_project::{BundleError, ProjectIoError};
 use chip_project::{
-    DiagnosticSeverity, ModelEntry, ModelRole, ProjectDocument, ProjectValidationReport,
-    TempExtractGuard, compute_sha256_hex, create_private_temp_extract_dir, is_builtin_asset_uri,
-    is_builtin_sample_uri, load_primary_cad_for_project,
+    DiagnosticSeverity, ModelEntry, ModelRole, ProjectDocument, ProjectQuery, ProjectSession,
+    ProjectValidationReport, QueryContext, QueryOutcome, TempExtractGuard, compute_sha256_hex,
+    create_private_temp_extract_dir, is_builtin_asset_uri, is_builtin_sample_uri,
+    load_primary_cad_for_project,
 };
 use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::default_starter_tool_library;
@@ -1372,27 +1370,27 @@ fn then_reloaded_project_restores_part_and_fixture_geometry(
         }
     }
 
-    // Also verify every Setup ImportedModel fixture resolves cleanly against restored fixture docs.
-    for setup in &reloaded.setups {
-        let rs = setup
-            .resolve_with_sketches(&part_doc, &reloaded.sketches, reloaded.display_units)
-            .map_err(|e| StepError::Assertion(format!("resolve setup '{}': {e}", setup.name)))?;
-        let resolved_fixtures = resolve_setup_fixtures(setup, &rs, reloaded.display_units, |mid| {
-            fixture_docs.get(mid)
-        })
-        .map_err(|e| {
-            StepError::Assertion(format!("resolve fixtures for setup '{}': {e}", setup.name))
-        })?;
+    // Also verify every Setup ImportedModel fixture resolves cleanly via `ProjectQuery::InspectSetup`.
+    let session = ProjectSession::new(reloaded.clone());
+    let qctx = QueryContext::empty().with_primary_cad(&part_doc);
+    for (setup_idx, setup) in reloaded.setups.iter().enumerate() {
+        let outcome = session
+            .query(ProjectQuery::InspectSetup { setup_idx }, &qctx)
+            .map_err(|e| StepError::Assertion(format!("inspect setup '{}': {e}", setup.name)))?;
+        let QueryOutcome::SetupInspection(insp) = outcome else {
+            return Err(StepError::Assertion(
+                "unexpected query outcome for InspectSetup".to_string(),
+            ));
+        };
         let imported_count = setup
             .fixtures
             .iter()
             .filter(|f| f.enabled && matches!(f.kind, FixtureKind::ImportedModel { .. }))
             .count();
-        if imported_count == 0 || resolved_fixtures.len() < imported_count {
+        if imported_count == 0 || insp.enabled_fixture_count < imported_count {
             return Err(StepError::Assertion(format!(
                 "setup '{}' expected >= {imported_count} resolved imported fixture(s), got {}",
-                setup.name,
-                resolved_fixtures.len()
+                setup.name, insp.enabled_fixture_count
             )));
         }
     }
@@ -1420,41 +1418,40 @@ pub(crate) fn then_project_validation_succeeds_with_zero_errors(
 fn then_every_setup_operation_produces_valid_toolpath(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let setup_idx = world.active_setup_idx;
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
-    let active_ops: Vec<(usize, &Operation)> = setup
-        .operations
-        .iter()
-        .enumerate()
-        .filter(|(_, op)| !op.suppressed)
-        .collect();
+    let active_ops: Vec<(usize, String, String)> = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let setup = project
+            .setups
+            .get(setup_idx)
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+        setup
+            .operations
+            .iter()
+            .enumerate()
+            .filter(|(_, op)| !op.suppressed)
+            .map(|(idx, op)| (idx, op.name.clone(), op.id.clone()))
+            .collect()
+    };
     if active_ops.is_empty() {
         return Err(StepError::Assertion(
             "expected at least one non-suppressed operation in setup".to_string(),
         ));
     }
-    for (op_idx, op) in active_ops {
-        let Some((_, tp)) =
-            world
-                .toolpath_cache
-                .get_for_operation(project, setup_idx, op_idx, world.cad_revision)
-        else {
+    for (op_idx, op_name, op_id) in active_ops {
+        let rep = world
+            .query_with_driver(|drv, env| drv.query_toolpath_summary(env, setup_idx, Some(op_idx)))?
+            .map_err(|e| {
+                StepError::Assertion(format!(
+                    "operation '{op_name}' ({op_id}) did not produce a valid toolpath: {e}"
+                ))
+            })?;
+        if rep.operations.first().is_none_or(|o| o.segment_count == 0) {
             return Err(StepError::Assertion(format!(
-                "operation '{}' ({}) did not produce a cached toolpath",
-                op.name, op.id
-            )));
-        };
-        if tp.segments_wcs.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "operation '{}' ({}) produced an empty toolpath",
-                op.name, op.id
+                "operation '{op_name}' ({op_id}) produced an empty toolpath"
             )));
         }
     }

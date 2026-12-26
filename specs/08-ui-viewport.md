@@ -327,3 +327,18 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
 2. **Setup Inspector Blank-Name Rejection & Unified Undo/Redo (`panels/setup_inspector/mod.rs`, `app/mod.rs`):**
    - Routes Setup Name edits through `ProjectCommand::RenameSetup`, rejecting empty or whitespace-only titles with an inline error banner (`"Setup name must not be empty"`) while keeping the existing title and clean operation statuses intact.
    - Routes `perform_undo`, `perform_redo`, and `undo_headless` directly through `tab.doc_session.undo()` / `redo()`, preserving live Undo history when headless read-only scene queries re-sync an unchanged document.
+
+---
+
+## Command-Driven Desktop Measurement Tools, HUD Parity, & Entity Inspector Extraction (`p54-m2`, `p54-m10`)
+
+1. **Extracted Entity & Surface Topology Inspector (`panels/entity_inspector.rs`):**
+   - Extracted out of `app/pane_behavior.rs` and backed by `ProjectQuery::InspectCadModel { include_topology: true, .. }` + `ProjectQuery::MeasureCad`, surfacing per-face surface kind, outward normal badge, area, inner hole loops, periodic seam closure, topology expansion preview, single-entity WCS measurement, and the `"Extracted 2.5D Features"` breakdown for imported STL/OBJ/3MF meshes (`<= 1.0 px` layout stability, zero exotic Unicode glyphs).
+2. **All Six Desktop Measurement Cards & Viewport Overlays:**
+   - **Simulated Stock Caliper (`viewport/stock_caliper_overlay.rs`, `app/viewport_controller/measure_controller.rs`):** Adds post-simulation point/ray/tab/groove/rotary-U caliper readouts backed by `ProjectQuery::ProbeSimulatedStock`, and migrates `"Set Op Bottom Z"` onto `ProjectCommand::SetOperationBottomHeightWcs` (ratcheting `chip-gui` `legacy_doc_and_history_mut` from `106 -> 105` with atomic Undo).
+   - **Simulation HUD Single-Setup Volume Parity (`panels/simulation/ui.rs`):** Displays Removed and Remaining stock volumes directly on single-setup runs alongside cycle time and error metrology via `ProjectQuery::QuerySimulationMetrics`, and forwards `active_result` into the embedded GUI MCP bridge.
+   - **Operation Toolpath Inspector & Diagnostics Summary (`panels/operation_inspector/toolpath_inspector_card.rs`, `panels/diagnostics.rs`):** Renders spatial/rotary envelopes, Z-levels, stepdowns/stepover/cusp, entry modes, tab ramp alignment, clearances, climb share, and corner slowdowns via `ProjectQuery::InspectToolpath` / `InspectToolpathSummary`.
+   - **Setup Resolved Summary & Layout Clearances (`panels/setup_inspector/{resolved_summary_card.rs, clearances_card.rs}`):** Displays resolved WCS/stock/pin readouts (`InspectSetup`) and part/pattern/sheet gaps, stock border margins, and vise/parallels/V-block/clamp/1-2-3/dowel seating readouts (`MeasureSetupClearances`).
+   - **Sketch Dimension Inspector (`panels/sketch_inspector/dimension_inspector_card.rs`):** Displays per-entity evaluated dimensions, bolt-circle/text diagnostics, regions/islands, open chains, face-anchored 3D plane, and entity-pair distance via `ProjectQuery::InspectSketch`.
+   - **Tool Library Axial `dZ` Crosshair Caliper (`panels/tool_library/mod.rs`):** Interactive `dZ` slider/input showing live `R(dZ)` / `Dia(dZ)` and `ProfileZone` classification alongside the holder step table via `ProjectQuery::InspectToolProfile`.
+   - **Headless Multi-Model Cache Revision Parity (`app/mod.rs`):** `install_headless_multimodel_scene` pins the composed Setup `LoadedModelState` and `composed_setup_cache` entry revision to `cad_revision` so `tab.effective_cad_arc()` aligns identically with `tab.toolpath_cache` across multi-model and patterned setups.

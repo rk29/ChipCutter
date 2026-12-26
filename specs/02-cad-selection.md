@@ -157,3 +157,13 @@ Each 3D B-Rep geometry reference (including `SketchAnchor::PlanarFace` anchors, 
    - **Exact Silhouette Fallback (`crates/chip-cam/src/selection/brep.rs`):** Falls back to `doc.faces` filtered by `body_id` in `try_extract_exact_brep_outer_silhouette` when `doc.bodies` is empty so prismatic STL meshes preserve exact circular arcs in outer silhouettes.
 3. **Single Vertical-Face Feature Extraction (`crates/chip-cam/src/selection/vertical_wall.rs`, `p52-m2`):**
    - Extends `ExtractedFeature25D` with `VerticalWall` (planar vertical walls, convex/concave vertical cylindrical walls, and vertical extruded NURBS walls) using the unchanged `GeometrySelectionItem::PlanarFace` schema, orienting `wall_curve_wcs` with air on the left (`start_outward_normal_xy`) and inferring exact selection Top/Bottom Z heights.
+
+---
+
+## Extended CAD Entity & Surface Topology Inspection and Measurement (`crates/chip-cad/src/{inspect_report.rs, measurement.rs}`, `p54-m1`)
+
+1. **Canonical CAD Model & Surface Topology Report (`ProjectQuery::InspectCadModel` -> `CadModelInspectionReport`):**
+   - Surfaces unit detection/applied labels, exact AABB/size/Z-range, per-body AABBs, face counts by `SurfaceKind` (`plane`, `cylinder` internal/external, `cone`, `torus`, `nurbs`), edge counts by `CurveKind` (`line`, `circle_arc`, `ellipse_arc`, `nurbs`), welded vertex count, coaxial hole summaries, and watertight/manifold/signed-volume mesh diagnostics.
+   - When `include_topology: true`, attaches per-face `FaceTopologyDetail` (surface kind, area `mm²`, outward normal check, inner hole loop count, periodic surface seam closure) and optional `TopologyExpansionPreview` seeded from `expansion_seed_face` (coplanar faces, coaxial hole faces, tangent edge chains, pocket walls). Rejects unknown seed faces with `QueryError::FaceNotFound`.
+2. **Unified Single-or-Pair CAD Entity Measurement (`ProjectQuery::MeasureCad` -> `CadMeasurementReport`):**
+   - Resolves `CadMeasureTargetSpec::{Face, Bore, Edge, Vertex, SketchEntity, MeshPoint}` in Setup WCS into exact `f64` `MeasureSnapTarget`s across GUI, CLI, and MCP—returning single-entity dimensions (planar face Z/area/normal, linear edge length, circular edge radius/diameter/center, vertex WCS coordinates) or pair measurements (3D/XY distance, `ΔX`/`ΔY`/`ΔZ`, perpendicular gap, acute/supplementary dihedral angle, bore pitch, minimum wall thickness, and `suggested_bottom_z_wcs`). Rejects invalid targets cleanly via `QueryError::{FaceNotFound, EdgeNotFound, EntityNotFound, IncompatibleMeasurePair}`.

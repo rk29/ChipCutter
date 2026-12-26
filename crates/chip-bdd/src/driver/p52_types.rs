@@ -1,9 +1,12 @@
 //! Driver-neutral request, observation, metrology, and scenario-state DTOs for Phase 52 (`p52-m5`).
 
 use chip_cad::{CadDocument, SurfaceKind};
+#[cfg(test)]
 use chip_cam::{GeneratedToolpath, MotionRole, SegmentMotion3D};
 use chip_gcode::{ParseDiagnosticKind, ParseSeverity};
-use chip_math::{Aabb2, Aabb3, DVec2, MM_PER_INCH};
+#[cfg(test)]
+use chip_math::DVec2;
+use chip_math::{Aabb2, Aabb3, MM_PER_INCH};
 use chip_post::{PostOutputFile, PostProfile};
 
 use crate::{
@@ -574,6 +577,7 @@ pub fn verify_backplot_reports_arc_warning(
 }
 
 /// Verifies the first plunge of a vertical-face open pocket enters in free air outside `stock_aabb`.
+#[cfg(test)]
 pub fn verify_vertical_pocket_free_air_entry(
     tp: &GeneratedToolpath,
     stock_aabb: Aabb3,
@@ -789,6 +793,7 @@ pub fn verify_stl_operation_non_empty_cutting_toolpath(
 
 /// Verifies a patterned drill-bore toolpath drills matching holes across 2 patterned instances
 /// separated by `expected_pitch_x_mm` along X within `tol_mm`.
+#[cfg(test)]
 pub fn verify_patterned_drill_hole_spacing(
     tp: &GeneratedToolpath,
     expected_pitch_x_mm: f64,

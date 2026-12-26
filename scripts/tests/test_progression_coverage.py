@@ -936,13 +936,23 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
             231: "p53-m3",
             232: "p53-m4",
             233: "p53-m5",
+            234: "p54-m1",
+            235: "p54-m2",
+            236: "p54-m3",
+            237: "p54-m4",
+            238: "p54-m5",
+            239: "p54-m6",
+            240: "p54-m7",
+            241: "p54-m8",
+            242: "p54-m9",
+            243: "p54-m10",
             145: "M145",
-            234: "M234",
+            244: "M244",
         }
         for ms_num, label in expected.items():
             self.assertEqual(up.fmt_ms_id(ms_num), label)
 
-        # Verify inline JS fmtMs matches Python fmt_ms_id for every milestone 145..234
+        # Verify inline JS fmtMs matches Python fmt_ms_id for every milestone 145..244
         m = re.search(r"const fmtMs = m => \{([\s\S]*?)\n\s*\};", self.html_text)
         self.assertIsNotNone(m, "Expected inline `const fmtMs = m => { ... };` in docs/progression.html")
         assert m is not None
@@ -963,6 +973,8 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
             "m >= 214 && m <= 219",
             "m >= 220 && m <= 223",
             "m >= 224 && m <= 228",
+            "m >= 229 && m <= 233",
+            "m >= 234 && m <= 243",
             "m >= 229 && m <= 233",
         ):
             self.assertIn(phrase, js_body)
@@ -1324,7 +1336,14 @@ class TestDynamicRecommendationsAndBacklog(unittest.TestCase):
             text=True,
             check=False,
         )
-        expected_tag = cov_ledger["latest"]["git_tag"]
+        expected_tag = cov_ledger["latest"].get("git_tag")
+        if not expected_tag:
+            tagged = [
+                h["label"]
+                for h in cov_ledger.get("history", [])
+                if isinstance(h.get("label"), str) and h["label"].startswith("v")
+            ]
+            expected_tag = tagged[-1] if tagged else "v0.53.0"
         expected_next_phase = int(expected_tag.lstrip("v").split(".")[1]) + 1
         self.assertEqual(proc_ok.returncode, 0, msg=proc_ok.stderr)
         self.assertIn("PASS: Progression recommendations verified", proc_ok.stdout)

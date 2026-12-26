@@ -1,14 +1,13 @@
 //! Shared world/driver/toolpath helpers and re-exports of canonical builders from
 //! [`crate::builders`] reused across ChipCutter BDD step modules.
 
-use std::sync::Arc;
-
 use chip_cad::{CadDocument, CadKernel, MonstertruckKernel};
-use chip_cam::{
-    FixedBoxXyAlign, FixedBoxZAlign, GeneratedToolpath, GeometrySelectionItem, MotionRole,
-    SegmentMotion3D, StockConfig, ToolpathSegment3D,
-};
-use chip_math::{Aabb2, DEFAULT_TESS_CHORD_TOL_MM, DVec2, ParamLength};
+use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, GeometrySelectionItem, StockConfig};
+#[cfg(test)]
+use chip_cam::{GeneratedToolpath, MotionRole, SegmentMotion3D, ToolpathSegment3D};
+#[cfg(test)]
+use chip_math::{Aabb2, DVec2};
+use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, ParamLength};
 use chip_project::{ProjectDocument, ToolpathCache};
 use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
 
@@ -25,38 +24,7 @@ use crate::{
     world::BddWorld,
 };
 
-// ── World, Driver & Toolpath Inspection Helpers ──────────────────────────────────────────────────
-
-/// Retrieves the cached [`GeneratedToolpath`] for `(setup_idx, op_idx)` on `world`.
-pub fn cached_toolpath(
-    world: &BddWorld,
-    setup_idx: usize,
-    op_idx: usize,
-    label: &str,
-) -> Result<Arc<GeneratedToolpath>, StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    world
-        .toolpath_cache
-        .get_for_operation(project, setup_idx, op_idx, world.cad_revision)
-        .map(|(_, tp)| tp)
-        .ok_or_else(|| StepError::MissingState(format!("cached toolpath '{label}'")))
-}
-
-/// Retrieves the cached [`GeneratedToolpath`] for `op_idx` on `world.active_setup_idx`.
-pub fn active_op_toolpath(
-    world: &BddWorld,
-    op_idx: usize,
-) -> Result<Arc<GeneratedToolpath>, StepError> {
-    cached_toolpath(
-        world,
-        world.active_setup_idx,
-        op_idx,
-        &format!("op {op_idx}"),
-    )
-}
+// ── World & Driver Helpers ───────────────────────────────────────────────────────────────────────
 
 /// Runs [`crate::driver::BddDriver::generate_project`] against `world`'s active project,
 /// CAD document, primary model bytes, and toolpath cache, marking the driver exercised.
@@ -161,6 +129,7 @@ where
 }
 
 /// Returns the [`MotionRole`] of a toolpath segment, or `None` for rapid moves.
+#[cfg(test)]
 #[must_use]
 pub fn seg_role(seg: &ToolpathSegment3D) -> Option<MotionRole> {
     match seg.motion {
@@ -170,6 +139,7 @@ pub fn seg_role(seg: &ToolpathSegment3D) -> Option<MotionRole> {
 }
 
 /// Returns `true` when `seg` is a cutting or finish-cutting move (`Cut | FinishCut`).
+#[cfg(test)]
 #[must_use]
 pub fn is_cut_or_finish_motion(seg: &ToolpathSegment3D) -> bool {
     matches!(seg_role(seg), Some(MotionRole::Cut | MotionRole::FinishCut))
@@ -177,6 +147,7 @@ pub fn is_cut_or_finish_motion(seg: &ToolpathSegment3D) -> bool {
 
 /// Computes the 2D XY bounding box and minimum Z across all cutting/finishing segments
 /// (`Cut | FinishCut`) of `tp`, sampling start, midpoint, and end of each segment.
+#[cfg(test)]
 #[must_use]
 pub fn cutting_xy_aabb(tp: &GeneratedToolpath) -> Option<(Aabb2, f64)> {
     let mut aabb = Aabb2::EMPTY;
@@ -196,6 +167,7 @@ pub fn cutting_xy_aabb(tp: &GeneratedToolpath) -> Option<(Aabb2, f64)> {
 }
 
 /// Computes total cutting path length (`Cut | FinishCut`) in millimeters of `tp`.
+#[cfg(test)]
 #[must_use]
 pub fn cutting_path_length_mm(tp: &GeneratedToolpath) -> f64 {
     tp.segments_wcs
@@ -203,23 +175,6 @@ pub fn cutting_path_length_mm(tp: &GeneratedToolpath) -> f64 {
         .filter(|seg| is_cut_or_finish_motion(seg))
         .map(|seg| seg.length_mm())
         .sum()
-}
-
-/// Returns the maximum absolute X or Y coordinate reached by any non-rapid segment in `tp`.
-#[must_use]
-pub fn max_non_rapid_xy(tp: &GeneratedToolpath) -> f64 {
-    tp.segments_wcs
-        .iter()
-        .filter(|s| !matches!(s.motion, SegmentMotion3D::Rapid))
-        .map(|s| {
-            s.start_wcs
-                .x
-                .abs()
-                .max(s.start_wcs.y.abs())
-                .max(s.end_wcs.x.abs())
-                .max(s.end_wcs.y.abs())
-        })
-        .fold(0.0_f64, f64::max)
 }
 
 /// Shorthand for a `GeometrySelectionItem::SketchLayerAll` referencing `sketch_id`.

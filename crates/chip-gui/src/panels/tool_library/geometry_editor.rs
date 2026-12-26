@@ -1098,15 +1098,15 @@ pub(super) fn show_tool_profile_caliper_controls(
         {
             *caliper_dz_mm = slider_val;
         }
-        ui.add_sized(
-            [72.0, 20.0],
-            egui::DragValue::new(caliper_dz_mm)
-                .speed(0.1)
-                .suffix(" mm")
-                .max_decimals(3),
-        )
-        .on_hover_text(
-            "Exact axial height dZ above cutter tip in mm (negative values report an error)",
+        let _ = drag_length_mm(
+            ui,
+            "tool_caliper_dz_compact",
+            caliper_dz_mm,
+            unit,
+            -100.0,
+            1_000.0,
+            0.1,
+            72.0,
         );
     });
 
@@ -1165,13 +1165,16 @@ pub(super) fn show_tool_profile_caliper_body(
         {
             *caliper_dz_mm = slider_val;
         }
-        ui.add(
-            egui::DragValue::new(caliper_dz_mm)
-                .speed(0.1)
-                .suffix(" mm")
-                .max_decimals(3),
-        )
-        .on_hover_text("Exact axial height dZ above cutter tip in mm (negative values report an error)");
+        let _ = drag_length_mm(
+            ui,
+            "tool_caliper_dz_full",
+            caliper_dz_mm,
+            unit,
+            -100.0,
+            1_000.0,
+            0.1,
+            TOOL_NUM_W,
+        );
     });
 
     match report {

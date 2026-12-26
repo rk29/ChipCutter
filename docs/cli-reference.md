@@ -10,7 +10,7 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 | Binary | `chipcutter` (`v0.53.0`) |
 | Top-Level Commands | 26 |
 | Total Commands & Subcommands | 138 (126 executable leaves) |
-| Documented Arguments & Flags | 1271 |
+| Documented Arguments & Flags | 1273 |
 
 ## Quick Reference
 
@@ -2791,6 +2791,8 @@ chipcutter measure [OPTIONS] <TARGET>
 | `--rotary-u-zone <ROTARY_U_ZONES>` | repeatable | — | Compare rotary stock radius and target deviation across axial interval `u_min,u_max` (repeatable, used with `--simulated-stock`) |
 | `--engine <ENGINE>` | value | — | Optional simulation engine override for `--simulated-stock` (`heightmap` or `tri-dexel`; auto-selected if omitted) |
 | `--resolution <RESOLUTION>` | value | Default: `standard` | Simulation resolution for `--simulated-stock` (`standard`, `fine`, `ultra`) |
+| `--backend <BACKEND>` | value | Default: `cpu` | Simulation compute backend for `--simulated-stock` (`cpu`, `gpu`, or `auto`) |
+| `--initial-stock-from-part` | flag | — | Initialize simulated stock directly from the target part solid (for secondary finishing/undercut passes) |
 | `--tolerance <TOLERANCE>` | value | Default: `0.05` | Tolerance band in millimeters for rotary U-zone pass ratio (used with `--simulated-stock --rotary-u-zone`) |
 | `--require-existing-sim` | flag | — | Require a pre-existing simulation result instead of running simulation on-demand (returns `unsimulated-setup`) |
 | `--units <UNITS>` | value | Default: `mm` | Display units for human-readable output (`mm` or `in`) |

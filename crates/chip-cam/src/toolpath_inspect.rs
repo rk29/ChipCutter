@@ -1036,12 +1036,19 @@ fn compute_clearances(ctx: &ToolpathInspectContext<'_>, tool_radius_mm: f64) -> 
 
         for seg in &ctx.toolpath.segments_wcs {
             let is_rapid = matches!(seg.motion, SegmentMotion3D::Rapid);
-            let samples = sample_segment_points(seg, 6);
+            let sample_count = if is_rapid {
+                ((seg.length_mm() / 0.5).ceil() as usize).clamp(2, 48)
+            } else {
+                6
+            };
+            let samples = sample_segment_points(seg, sample_count);
             for fix in ctx.fixtures {
                 let fb = fix.aabb_wcs;
                 if !fb.is_valid() {
                     continue;
                 }
+                let rapid_inflate =
+                    (tool_radius_mm + fix.clearance_margin_mm - 1e-3).max(tool_radius_mm);
                 for &p in &samples {
                     let dx = (fb.min.x - p.x).max(0.0).max(p.x - fb.max.x);
                     let dy = (fb.min.y - p.y).max(0.0).max(p.y - fb.max.y);
@@ -1055,12 +1062,12 @@ fn compute_clearances(ctx: &ToolpathInspectContext<'_>, tool_radius_mm: f64) -> 
                         }
                         min_3d = min_3d.min(d_3d);
                         min_z = min_z.min(dz);
-                    } else if p.x >= fb.min.x - tool_radius_mm
-                        && p.x <= fb.max.x + tool_radius_mm
-                        && p.y >= fb.min.y - tool_radius_mm
-                        && p.y <= fb.max.y + tool_radius_mm
+                    } else if !fix.is_spoilboard
+                        && dx.hypot(dy) <= rapid_inflate + 1e-3
+                        && let Some(local_top_z) =
+                            local_fixture_top_z_within_xy(DVec2::new(p.x, p.y), fix, rapid_inflate)
                     {
-                        min_rapid_z_clr = min_rapid_z_clr.min(p.z - fb.max.z);
+                        min_rapid_z_clr = min_rapid_z_clr.min(p.z - local_top_z);
                     }
                 }
             }
@@ -1193,6 +1200,56 @@ fn min_distance_to_region_set_2d(region: &crate::RegionSet2D, p: DVec2) -> f64 {
         }
     }
     if best.is_finite() { best } else { 0.0 }
+}
+
+/// Returns the maximum Z coordinate among all triangles of `fix` whose XY projection comes within
+/// `radius_xy` of `p` (returns `None` when `p` is outside the local fixture footprint).
+fn local_fixture_top_z_within_xy(
+    p: DVec2,
+    fix: &ResolvedFixtureSolid,
+    radius_xy: f64,
+) -> Option<f64> {
+    let verts = &fix.mesh_wcs.vertices;
+    let mut max_z: Option<f64> = None;
+    for tri in &fix.mesh_wcs.triangles {
+        let v0 = verts[tri.indices[0] as usize];
+        let v1 = verts[tri.indices[1] as usize];
+        let v2 = verts[tri.indices[2] as usize];
+        let a = DVec2::new(v0.x, v0.y);
+        let b = DVec2::new(v1.x, v1.y);
+        let c = DVec2::new(v2.x, v2.y);
+        let d_xy = if point_in_triangle_2d(p, a, b, c) {
+            0.0
+        } else {
+            dist_point_segment_2d(p, a, b)
+                .min(dist_point_segment_2d(p, b, c))
+                .min(dist_point_segment_2d(p, c, a))
+        };
+        if d_xy <= radius_xy {
+            let tri_top_z = v0.z.max(v1.z).max(v2.z);
+            max_z = Some(max_z.map_or(tri_top_z, |cur| cur.max(tri_top_z)));
+        }
+    }
+    max_z
+}
+
+fn point_in_triangle_2d(p: DVec2, a: DVec2, b: DVec2, c: DVec2) -> bool {
+    let c1 = (b - a).perp_dot(p - a);
+    let c2 = (c - b).perp_dot(p - b);
+    let c3 = (a - c).perp_dot(p - c);
+    let has_neg = (c1 < -1e-9) || (c2 < -1e-9) || (c3 < -1e-9);
+    let has_pos = (c1 > 1e-9) || (c2 > 1e-9) || (c3 > 1e-9);
+    !(has_neg && has_pos)
+}
+
+fn dist_point_segment_2d(p: DVec2, a: DVec2, b: DVec2) -> f64 {
+    let ab = b - a;
+    let len2 = ab.length_squared();
+    if len2 <= 1e-18 {
+        return p.distance(a);
+    }
+    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
 }
 
 #[cfg(test)]

@@ -162,3 +162,18 @@ During simulation (and automatically during `chipcutter simulate` / `chipcutter 
    - Replaces the legacy flattened `holder_nut_radius_mm` approximation and removes the oriented Tri-Dexel `stickout + 40 mm` height cap with exact 3-zone collet-nut / `1.25×` upper cone / semi-infinite upper holder body clearance checks and full `max_assembly_radius_mm()` bounding, verified by CPU-vs-GPU upper-holder parity integration tests (`crates/chip-stock/tests/holder_envelope_parity.rs`) and 4-driver BDD scenarios.
 2. **All-11-Variant Backplot Header Reconstruction & Unified Machine Limit Checks (`chip-cl`, `chip-gcode`, `chip-project::backplot`, `p50-m2`, `p50-m4`, `p50-m5`):**
    - Reconstructs all **11** `CutterGeometry` variants (including `ThreadMill`, `LollipopEndmill`, `SlotMill`, and `DovetailCutter`) from `chip-cl::header_schema` comments without Lollipop-as-FlatEndmill misclassification or inch `25.4×` double-scaling, delegates `BackplotToolBinding::Spec::into_tool` to `CutterGeometry::default_for_kind`, and delegates machine travel/spindle/feed limit checks to `chip-machines::MachineDefinition`.
+
+---
+
+## Interactive Simulated Stock Caliper & Unified Metrology Projection (`crates/chip-stock/src/caliper.rs`, `crates/chip-sim/src/{stock_caliper.rs, metrics_report.rs}`, `p54-m1`)
+
+1. **Canonical Simulation Metrology Report (`ProjectQuery::QuerySimulationMetrics` -> `SimulationMetricsReport`):**
+   - Projects any completed `SetupSimulationResult` into a single `Serialize`/`Deserialize` report surfacing initial/starting/remaining/removed stock volumes, cycle times (cut/rapid/dwell/tool-change), diagnostic issue counts, optional `StockErrorReport` (excess/gouge/holding-stub volumes, RMS/MAE/signed-bias/P95/P99, in-tolerance surface %, max gouge/excess WCS coordinates), optional `SurfaceFinishReport`, and optional cumulative `MultiSetupSimulationMetrics` across ordered setups—closing the single-setup Removed/Remaining volume parity gap in the GUI Simulation HUD.
+2. **Stateless Post-Simulation Stock Caliper (`ProjectQuery::ProbeSimulatedStock` -> `StockCaliperReport`):**
+   - Supports five typed `StockCaliperProbe` modes identically across `HeightfieldStock`, `TriDexelStock`, and `CylindricalStock` (CPU and GPU-readback stocks):
+     - `Point { point_wcs }`: top stock surface Z (or rotary radius), remaining thickness, cut depth, and target deviation.
+     - `Ray { origin_wcs, dir_wcs }`: arbitrary 3D multi-span ray returning all solid entry/exit intervals (`StockRaySpan`) and internal undercut air cavities (`StockAirCavity`, `max_cavity_height_mm`), rejecting zero-length or non-finite directions via `QueryError::InvalidProbeGeometry`.
+     - `VerifyTabs`: holding-tab bridge height above adjacent through-cut kerfs and kerf bottom clearance across active operations (`TabVerificationReport`).
+     - `GrooveSection { start_xy_wcs, end_xy_wcs, z_ref_wcs }`: cross-section groove top width, bottom width, and depth (`StockGrooveSectionReport`).
+     - `RotaryUZones { zones, tolerance_mm }`: per-zone remaining min/max/mean radius and target-deviation metrology along rotary axial `[u_min, u_max]` intervals (`RotaryUZonesReport`).
+   - Retires all three legacy duplicated prober stacks in `chip-cli`, `chip-mcp`, and `chip-bdd` (locked permanently at `0` duplicates by `command_encapsulation_guard.rs`).

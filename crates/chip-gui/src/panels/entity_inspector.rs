@@ -307,6 +307,71 @@ pub fn show_cad_topology_report_sections(
                             });
                         }
                     });
+                    if rep.mesh_summary.is_some() {
+                        let (horiz_planar, vert_planar) =
+                            rep.faces_topology
+                                .as_ref()
+                                .map_or((0usize, 0usize), |list| {
+                                    let mut h = 0usize;
+                                    let mut v = 0usize;
+                                    for f in list {
+                                        if f.surface_kind == "plane" {
+                                            if f.normal_or_axis[2].abs() >= 0.99 {
+                                                h += 1;
+                                            } else if f.normal_or_axis[2].abs() <= 0.01 {
+                                                v += 1;
+                                            }
+                                        }
+                                    }
+                                    (h, v)
+                                });
+                        let hole_dias: Vec<f64> = rep
+                            .logical_coaxial_holes
+                            .iter()
+                            .map(|h| h.diameter_mm)
+                            .collect();
+                        ui.add_space(6.0);
+                        ui.strong("Extracted 2.5D Features");
+                        ui.add_space(2.0);
+                        egui::Grid::new("mesh_extracted_features_grid")
+                            .num_columns(2)
+                            .spacing([12.0, 4.0])
+                            .show(ui, |ui| {
+                                ui.label("Planar Faces:");
+                                ui.monospace(format!(
+                                    "{} ({horiz_planar} horiz, {vert_planar} vert)",
+                                    rep.planar_face_count
+                                ));
+                                ui.end_row();
+
+                                ui.label("Internal Holes:");
+                                let hole_text = if hole_dias.is_empty() {
+                                    format!("{}", rep.internal_cylindrical_face_count)
+                                } else {
+                                    let list = hole_dias
+                                        .iter()
+                                        .take(4)
+                                        .map(|d| fmt(*d))
+                                        .collect::<Vec<_>>()
+                                        .join(", ");
+                                    let suffix = if hole_dias.len() > 4 { ", ..." } else { "" };
+                                    format!("{} (D: {list}{suffix})", hole_dias.len())
+                                };
+                                ui.monospace(hole_text);
+                                ui.end_row();
+
+                                ui.label("External Bosses:");
+                                ui.monospace(format!("{}", rep.external_cylindrical_face_count));
+                                ui.end_row();
+
+                                ui.label("Selectable Edges:");
+                                ui.monospace(format!(
+                                    "{} ({} lines, {} arcs)",
+                                    rep.edge_count, rep.line_edge_count, rep.circle_arc_edge_count
+                                ));
+                                ui.end_row();
+                            });
+                    }
                 },
             );
 

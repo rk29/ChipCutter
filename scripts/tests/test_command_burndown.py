@@ -165,10 +165,10 @@ class TestHistoricalReleasesAndGuardParity(unittest.TestCase):
         ceilings = _parse_guard_ceilings(guard_path)
         self.assertEqual(set(ceilings.keys()), {"chip-gui", "chip-cli", "chip-mcp"})
 
-        v53_surfs, _ = cb.measure_ref(REPO_ROOT, "v0.53.0")
+        head_surfs, _ = cb.measure_worktree(REPO_ROOT)
         crate_to_surface = {"chip-gui": "gui", "chip-cli": "cli", "chip-mcp": "mcp"}
         for crate_name, surf in crate_to_surface.items():
-            bd = v53_surfs[surf]["breakdown"]
+            bd = head_surfs[surf]["breakdown"]
             expected = ceilings[crate_name]
             with self.subTest(crate=crate_name):
                 self.assertEqual(bd["legacy_doc_mut"], expected["legacy_doc_mut"])
@@ -178,7 +178,7 @@ class TestHistoricalReleasesAndGuardParity(unittest.TestCase):
                 self.assertEqual(bd["mut_project_doc"], expected["mut_project_doc"])
                 self.assertEqual(bd["let_mut_proj"], expected["let_mut_proj"])
                 self.assertEqual(bd["locked_lifecycle_helpers"], 0)
-                self.assertEqual(v53_surfs[surf]["direct_sites"], sum(expected.values()))
+                self.assertEqual(head_surfs[surf]["direct_sites"], sum(expected.values()))
 
     def test_tagged_ref_has_no_duplicate_head_point_while_ahead_head_appends_unreleased(self) -> None:
         at_tag = cb.build_command_burndown(REPO_ROOT, ref="v0.53.0", scan_working_tree=False)

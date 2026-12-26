@@ -199,7 +199,7 @@ pub fn verify_background_generation_completed(
                 op.id
             )));
         };
-        if tp.segments_wcs.is_empty() {
+        if tp.stats.linear_move_count + tp.stats.arc_move_count + tp.stats.drill_cycle_count == 0 {
             return Err(StepError::Assertion(format!(
                 "operation '{}' generated zero toolpath segments",
                 op.id
@@ -325,7 +325,8 @@ pub fn verify_background_cancel_clean(
             )));
         }
         if let Some((_, tp)) = cache.get_for_operation(project, setup_idx, o_idx, cad_revision)
-            && tp.segments_wcs.is_empty()
+            && tp.stats.linear_move_count + tp.stats.arc_move_count + tp.stats.drill_cycle_count
+                == 0
         {
             return Err(StepError::Assertion(format!(
                 "cancellation left an empty/partial toolpath cached for '{}'",
@@ -391,7 +392,9 @@ fn snapshot_cached_op(
     Ok(CachedOpSnapshot {
         op_id: op.id.clone(),
         hash,
-        segment_count: tp.segments_wcs.len(),
+        segment_count: tp.stats.linear_move_count
+            + tp.stats.arc_move_count
+            + tp.stats.drill_cycle_count,
         cutting_distance_mm: tp.stats.cutting_distance_mm,
         toolpath: tp,
     })

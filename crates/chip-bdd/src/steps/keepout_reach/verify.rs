@@ -1,10 +1,13 @@
 //! Public assertion verification helpers and negative self-tests for fixture and
 //! keep-out avoidance behavioral checks.
 
-use chip_cam::{GeneratedToolpath, SegmentMotion3D, ToolpathInspectionReport};
+use chip_cam::ToolpathInspectionReport;
+#[cfg(test)]
+use chip_cam::{GeneratedToolpath, SegmentMotion3D};
 
 use crate::registry::StepError;
 
+#[cfg(test)]
 use super::fixtures::count_cutting_samples_within_rect_clearance;
 
 #[cfg(test)]
@@ -78,7 +81,8 @@ pub fn verify_unblocked_cuts_remain_report(
 }
 
 /// Verifies no cutting segments enter the inflated keep-out rectangle `[rx0, ry0, rx1, ry1]`.
-/// Retained for `keepout_rotary.rs` (owned by `p54-m7`) and unit tests.
+/// Retained strictly for legacy negative unit tests.
+#[cfg(test)]
 pub fn verify_no_cuts_inside_keepout_rect(
     label: &str,
     tp: &GeneratedToolpath,
@@ -96,7 +100,8 @@ pub fn verify_no_cuts_inside_keepout_rect(
 
 /// Verifies a rotary toolpath stays outside the axial band `(-excluded_half_x, +excluded_half_x)`,
 /// cuts both sides, and only crosses the band via rapid moves at `Z >= safe_retract_z_min`.
-/// Retained for `keepout_rotary.rs` (owned by `p54-m7`) and unit tests.
+/// Retained strictly for legacy negative unit tests.
+#[cfg(test)]
 pub fn verify_rotary_axial_keepout_band(
     label: &str,
     tp: &GeneratedToolpath,

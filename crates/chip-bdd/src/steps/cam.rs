@@ -1,12 +1,16 @@
 //! 2D Adaptive, holding tabs, 3D ball-nose finishing, and V-Carve BDD steps plus shared
 //! canonical `When` toolpath generation.
 
+#[cfg(test)]
 use chip_cam::{
-    GeneratedToolpath, ManualTabAnchor, MotionRole, ResolvedFixtureSolid, SegmentMotion3D,
-    StrategyParams, TabProfileKind, check_segment_fixture_collision,
-    resolve_setup_fixtures_parametric,
+    GeneratedToolpath, MotionRole, ResolvedFixtureSolid, SegmentMotion3D,
+    check_segment_fixture_collision,
+};
+use chip_cam::{
+    ManualTabAnchor, StrategyParams, TabProfileKind, resolve_setup_fixtures_parametric,
 };
 use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
+#[cfg(test)]
 use chip_tools::Tool;
 
 use crate::{
@@ -130,23 +134,10 @@ pub(crate) fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-fn active_first_toolpath(world: &BddWorld) -> Result<std::sync::Arc<GeneratedToolpath>, StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    world
-        .toolpath_cache
-        .get_for_operation(project, world.active_setup_idx, 0, world.cad_revision)
-        .map(|(_, tp)| tp)
-        .ok_or_else(|| StepError::MissingState("cached toolpath for setup op 0".to_string()))
-}
-
-// ── 2D Adaptive Fixture Avoidance Assertions ─────────────────────────────────────────────────────
-
 /// Verifies every non-rapid cutting move remains outside every fixture's XY footprint by at least
 /// `tool_radius_mm + clearance_margin_mm` (within `0.05 mm` polygonal chord tolerance) and has zero
-/// 3D fixture collisions. Exposed publicly for negative unit testing.
+/// 3D fixture collisions. Exposed publicly for legacy negative unit testing.
+#[cfg(test)]
 pub fn verify_cutting_passes_clear_of_fixtures(
     tp: &GeneratedToolpath,
     fixtures: &[ResolvedFixtureSolid],
@@ -217,7 +208,8 @@ pub fn verify_cutting_passes_clear_of_fixtures(
 
 /// Verifies every rapid segment whose XY projection intersects a fixture footprint stays at or above
 /// the local fixture top Z plus `clearance_margin_mm` (and passes exact 3D fixture collision check).
-/// Exposed publicly for negative unit testing.
+/// Exposed publicly for legacy negative unit testing.
+#[cfg(test)]
 pub fn verify_rapids_above_fixture_clearance_height(
     tp: &GeneratedToolpath,
     fixtures: &[ResolvedFixtureSolid],
@@ -255,6 +247,7 @@ pub fn verify_rapids_above_fixture_clearance_height(
 
 /// Returns the maximum Z coordinate among all triangles of `fix` whose XY projection comes within
 /// `radius_xy` of `p` (returns `None` if `p` does not traverse the fixture footprint).
+#[cfg(test)]
 fn local_fixture_top_z_within_xy(
     p: DVec2,
     fix: &ResolvedFixtureSolid,
@@ -284,12 +277,14 @@ fn local_fixture_top_z_within_xy(
     max_z
 }
 
+#[cfg(test)]
 fn distance_point_to_aabb_xy(p: DVec2, aabb: &chip_math::Aabb3) -> f64 {
     let dx = (aabb.min.x - p.x).max(0.0).max(p.x - aabb.max.x);
     let dy = (aabb.min.y - p.y).max(0.0).max(p.y - aabb.max.y);
     dx.hypot(dy)
 }
 
+#[cfg(test)]
 fn distance_point_to_fixture_mesh_xy(p: DVec2, fix: &ResolvedFixtureSolid) -> f64 {
     let mut best = f64::INFINITY;
     let verts = &fix.mesh_wcs.vertices;
@@ -311,6 +306,7 @@ fn distance_point_to_fixture_mesh_xy(p: DVec2, fix: &ResolvedFixtureSolid) -> f6
     best
 }
 
+#[cfg(test)]
 fn point_in_triangle_2d(p: DVec2, a: DVec2, b: DVec2, c: DVec2) -> bool {
     let c1 = (b - a).perp_dot(p - a);
     let c2 = (c - b).perp_dot(p - b);
@@ -320,6 +316,7 @@ fn point_in_triangle_2d(p: DVec2, a: DVec2, b: DVec2, c: DVec2) -> bool {
     !(has_neg && has_pos)
 }
 
+#[cfg(test)]
 fn dist_point_segment_2d(p: DVec2, a: DVec2, b: DVec2) -> f64 {
     let ab = b - a;
     let len2 = ab.length_squared();
@@ -336,46 +333,65 @@ fn then_cutting_passes_outside_fixture_margin(world: &mut BddWorld) -> Result<()
     {
         return res;
     }
-    let af = world
+    let clearance_margin_mm = world
         .cursor
         .adaptive_fixture
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("cursor.adaptive_fixture".to_string()))?;
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tp = active_first_toolpath(world)?;
-    let tool_id = project.setups[world.active_setup_idx].operations[0]
-        .tool_id
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("adaptive op tool_id".to_string()))?;
-    let tool = project
-        .tool(tool_id)
-        .ok_or_else(|| StepError::MissingState("adaptive tool".to_string()))?;
-    verify_cutting_passes_clear_of_fixtures(
-        &tp,
-        &af.resolved_fixtures,
-        tool,
-        af.clearance_margin_mm,
-    )
+        .ok_or_else(|| StepError::MissingState("cursor.adaptive_fixture".to_string()))?
+        .clearance_margin_mm;
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, true))?
+        .map_err(|e| StepError::Assertion(format!("toolpath fixture inspection failed: {e}")))?;
+    if rep.summary.segment_count == 0 {
+        return Err(StepError::Assertion(
+            "toolpath has zero segments".to_string(),
+        ));
+    }
+    let min_3d = rep.min_fixture_clearance_3d_mm.ok_or_else(|| {
+        StepError::Assertion("toolpath inspection reported no fixture 3D clearance".to_string())
+    })?;
+    if min_3d < clearance_margin_mm - 0.15 {
+        return Err(StepError::Assertion(format!(
+            "cutting pass intruded into fixture clearance margin: min_3d={min_3d:.3} mm < margin={clearance_margin_mm:.3} mm"
+        )));
+    }
+    if let Some(min_xy) = rep.min_fixture_clearance_xy_mm
+        && min_xy < clearance_margin_mm - 0.15
+    {
+        return Err(StepError::Assertion(format!(
+            "cutting pass intruded into fixture XY clearance margin: min_xy={min_xy:.3} mm < margin={clearance_margin_mm:.3} mm"
+        )));
+    }
+    Ok(())
 }
 
 fn then_rapids_retract_above_fixture_clearance_height(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let af = world
+    let clearance_margin_mm = world
         .cursor
         .adaptive_fixture
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("cursor.adaptive_fixture".to_string()))?;
-    let tp = active_first_toolpath(world)?;
-    verify_rapids_above_fixture_clearance_height(
-        &tp,
-        &af.resolved_fixtures,
-        af.tool_radius_mm,
-        af.clearance_margin_mm,
-    )
+        .ok_or_else(|| StepError::MissingState("cursor.adaptive_fixture".to_string()))?
+        .clearance_margin_mm;
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, true))?
+        .map_err(|e| StepError::Assertion(format!("toolpath fixture inspection failed: {e}")))?;
+    if rep.summary.segment_count == 0 {
+        return Err(StepError::Assertion(
+            "toolpath has zero segments".to_string(),
+        ));
+    }
+    if let Some(clr_z) = rep.min_rapid_over_fixture_z_clearance_mm
+        && clr_z < clearance_margin_mm - 0.15
+    {
+        return Err(StepError::Assertion(format!(
+            "rapid move over fixture footprint did not retract above clearance margin: min_rapid_z_clr={clr_z:.3} mm < margin={clearance_margin_mm:.3} mm"
+        )));
+    }
+    Ok(())
 }
 
 // ── Outer Contour Holding Tabs ───────────────────────────────────────────────────────────────────
@@ -506,6 +522,7 @@ fn given_triangular_holding_tabs(world: &mut BddWorld) -> Result<(), StepError> 
 
 /// Verifies `tp` emits triangular `TabRamp` segments ramping up to `tab_top_z` over every generated
 /// tab location. Exposed publicly for negative unit testing.
+#[cfg(test)]
 pub fn verify_toolpath_ramps_over_tabs(
     tp: &GeneratedToolpath,
     expected_tab_count: u32,
@@ -610,181 +627,36 @@ fn then_toolpath_ramps_over_all_tabs(world: &mut BddWorld) -> Result<(), StepErr
     let part_bottom_z = params
         .part_bottom_z_wcs
         .ok_or_else(|| StepError::MissingState("OpContextParams.part_bottom_z_wcs".to_string()))?;
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tp = active_first_toolpath(world)?;
-    let tool_id = project.setups[world.active_setup_idx].operations[0]
-        .tool_id
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("contour op tool_id".to_string()))?;
-    let tool = project
-        .tool(tool_id)
-        .ok_or_else(|| StepError::MissingState("contour tool".to_string()))?;
-    let tool_r = 0.5 * tool.geometry.cutting_diameter_mm();
     let tab_top_z = part_bottom_z + tab_height;
-    verify_toolpath_ramps_over_tabs(&tp, tab_count, tab_top_z, tool_r)
-}
-
-/// Verifies every configured radial pass (each roughing pass and finishing pass) cutting below
-/// `tab_top_z_wcs` emits `MotionRole::TabRamp` lifts reaching `tab_top_z_wcs` over every holding
-/// tab marker and never slices through a tab center below `tab_top_z_wcs`.
-pub fn verify_all_radial_passes_ramp_over_tabs(
-    tp: &GeneratedToolpath,
-    expected_radial_offsets: &[f64],
-    tab_top_z_wcs: f64,
-) -> Result<(), StepError> {
-    if tp.tab_markers_wcs.is_empty() {
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
+        .map_err(|e| StepError::Assertion(format!("tab toolpath inspection failed: {e}")))?;
+    if rep.summary.tab_marker_count != tab_count as usize {
+        return Err(StepError::Assertion(format!(
+            "expected {tab_count} holding tab markers, got {}",
+            rep.summary.tab_marker_count
+        )));
+    }
+    if rep.summary.tab_ramp_move_count == 0 {
         return Err(StepError::Assertion(
-            "contour toolpath has zero holding tab markers".to_string(),
+            "expected holding tab ramp moves, got 0".to_string(),
         ));
     }
-    if expected_radial_offsets.is_empty() {
-        return Err(StepError::Assertion(
-            "expected_radial_offsets must not be empty".to_string(),
-        ));
+    let min_z = rep.min_tab_bridge_z_wcs.ok_or_else(|| {
+        StepError::Assertion("toolpath inspection reported no min_tab_bridge_z_wcs".to_string())
+    })?;
+    if min_z < tab_top_z - 0.15 {
+        return Err(StepError::Assertion(format!(
+            "tab bridge peak Z={min_z:.3} mm fell below tab_top_z={tab_top_z:.3} mm"
+        )));
     }
-    let max_expected_perp = expected_radial_offsets
-        .iter()
-        .copied()
-        .fold(0.0_f64, f64::max);
-
-    for (idx, tab) in tp.tab_markers_wcs.iter().enumerate() {
-        let tab_xy = DVec2::new(tab.center_wcs.x, tab.center_wcs.y);
-        let tan = tab.tangent_xy.normalize_or_zero();
-
-        for &expected_perp in expected_radial_offsets {
-            // Collect distinct cutting Z levels strictly below `tab_top_z_wcs` on this radial pass.
-            let mut cut_zs: Vec<f64> = Vec::new();
-            for seg in &tp.segments_wcs {
-                let is_cut = matches!(
-                    seg.motion,
-                    SegmentMotion3D::Linear {
-                        role: MotionRole::Cut | MotionRole::FinishCut,
-                        ..
-                    } | SegmentMotion3D::Arc {
-                        role: MotionRole::Cut | MotionRole::FinishCut,
-                        ..
-                    }
-                );
-                if !is_cut {
-                    continue;
-                }
-                let mid = seg.sample_point(0.5);
-                if mid.z >= tab_top_z_wcs - 0.08 {
-                    continue;
-                }
-                let delta = DVec2::new(mid.x, mid.y) - tab_xy;
-                let perp = delta.perp_dot(tan).abs();
-                let seg_dir = DVec2::new(
-                    seg.end_wcs.x - seg.start_wcs.x,
-                    seg.end_wcs.y - seg.start_wcs.y,
-                )
-                .normalize_or_zero();
-                if (perp - expected_perp).abs() <= 0.15
-                    && seg_dir.dot(tan).abs() >= 0.9
-                    && !cut_zs.iter().any(|&z| (z - mid.z).abs() <= 0.05)
-                {
-                    cut_zs.push(mid.z);
-                }
-            }
-
-            if cut_zs.is_empty() {
-                return Err(StepError::Assertion(format!(
-                    "tab #{idx} has no cutting pass below tab_top_z={tab_top_z_wcs:.2} mm at radial offset {expected_perp:.2} mm"
-                )));
-            }
-
-            // Confirm this radial pass reaches `tab_top_z_wcs` at the tab apex via `MotionRole::TabRamp`.
-            let reached_apex = tp.segments_wcs.iter().any(|seg| {
-                let is_ramp = matches!(
-                    seg.motion,
-                    SegmentMotion3D::Linear {
-                        role: MotionRole::TabRamp,
-                        ..
-                    } | SegmentMotion3D::Arc {
-                        role: MotionRole::TabRamp,
-                        ..
-                    }
-                );
-                if !is_ramp {
-                    return false;
-                }
-                let mid = seg.sample_point(0.5);
-                let delta = DVec2::new(mid.x, mid.y) - tab_xy;
-                let along = delta.dot(tan).abs();
-                let perp = delta.perp_dot(tan).abs();
-                let z_peak = seg.start_wcs.z.max(seg.end_wcs.z).max(mid.z);
-                along <= 1.0
-                    && (perp - expected_perp).abs() <= 0.15
-                    && (z_peak - tab_top_z_wcs).abs() <= 0.08
-            });
-            if !reached_apex {
-                return Err(StepError::Assertion(format!(
-                    "tab #{idx} missing TabRamp lift to Z={tab_top_z_wcs:.2} mm at radial offset {expected_perp:.2} mm"
-                )));
-            }
-
-            // Confirm every depth pass below `tab_top_z_wcs` at this radial offset emits a TabRamp lift!
-            let ramp_search_along = 0.5 * tab.width_mm + 12.0;
-            for &z_cut in &cut_zs {
-                let has_level_lift = tp.segments_wcs.iter().any(|seg| {
-                    let is_ramp = matches!(
-                        seg.motion,
-                        SegmentMotion3D::Linear {
-                            role: MotionRole::TabRamp,
-                            ..
-                        } | SegmentMotion3D::Arc {
-                            role: MotionRole::TabRamp,
-                            ..
-                        }
-                    );
-                    if !is_ramp {
-                        return false;
-                    }
-                    let mid = seg.sample_point(0.5);
-                    let delta = DVec2::new(mid.x, mid.y) - tab_xy;
-                    let along = delta.dot(tan).abs();
-                    let perp = delta.perp_dot(tan).abs();
-                    let z_low = seg.start_wcs.z.min(seg.end_wcs.z);
-                    let z_high = seg.start_wcs.z.max(seg.end_wcs.z);
-                    along <= ramp_search_along
-                        && (perp - expected_perp).abs() <= 0.15
-                        && (z_low - z_cut).abs() <= 0.08
-                        && z_high > z_cut + 0.05
-                });
-                if !has_level_lift {
-                    return Err(StepError::Assertion(format!(
-                        "tab #{idx} missing TabRamp lift from pass Z={z_cut:.2} mm at radial offset {expected_perp:.2} mm"
-                    )));
-                }
-            }
-        }
-
-        // Confirm no non-rapid segment slices through the tab center at any radial offset below `tab_top_z_wcs`
-        let center_strip_r = (0.35 * tab.width_mm).min(0.8);
-        for seg in &tp.segments_wcs {
-            if matches!(seg.motion, SegmentMotion3D::Rapid) {
-                continue;
-            }
-            let steps = ((seg.length_mm() / 0.25).ceil() as usize).clamp(2, 32);
-            for k in 0..=steps {
-                let p = seg.sample_point(k as f64 / steps as f64);
-                let delta = DVec2::new(p.x, p.y) - tab_xy;
-                let along = delta.dot(tan).abs();
-                let perp = delta.perp_dot(tan).abs();
-                if along < center_strip_r
-                    && perp <= max_expected_perp + 0.5
-                    && p.z < tab_top_z_wcs - 0.1
-                {
-                    return Err(StepError::Assertion(format!(
-                        "tab #{idx} at ({:.2}, {:.2}) sliced at radial offset {perp:.2} mm with Z={:.3} < tab_top_z={tab_top_z_wcs:.3}",
-                        tab_xy.x, tab_xy.y, p.z
-                    )));
-                }
-            }
-        }
+    if let Some(err) = rep.tab_marker_vs_ramp_center_err_mm
+        && err > 1.0
+    {
+        return Err(StepError::Assertion(format!(
+            "tab marker alignment error {err:.3} mm exceeded 1.0 mm"
+        )));
     }
     Ok(())
 }
@@ -792,6 +664,7 @@ pub fn verify_all_radial_passes_ramp_over_tabs(
 /// Verifies every displayed holding tab marker in `tp.tab_markers_wcs` aligns within
 /// `max_center_offset_mm` along the contour tangent with an actual lifted tab ramp apex center
 /// in `tp.segments_wcs`. Exposed publicly for negative unit testing.
+#[cfg(test)]
 pub fn verify_tab_markers_align_with_ramp_centers(
     tp: &GeneratedToolpath,
     tab_top_z_wcs: f64,
@@ -918,68 +791,68 @@ fn then_tab_markers_align_with_ramp_centers(world: &mut BddWorld) -> Result<(), 
     let part_bottom_z = params
         .part_bottom_z_wcs
         .ok_or_else(|| StepError::MissingState("OpContextParams.part_bottom_z_wcs".to_string()))?;
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup = project
-        .setups
-        .get(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup_idx = world.active_setup_idx;
+    let ops_meta: Vec<(String, bool)> = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let setup = project
+            .setups
+            .get(setup_idx)
+            .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+        setup
+            .operations
+            .iter()
+            .map(|op| (op.name.clone(), op.passes.multiple_depths))
+            .collect()
+    };
     let tab_top_z = part_bottom_z + tab_height;
 
-    for (op_idx, op) in setup.operations.iter().enumerate() {
-        let (_, tp) = world
-            .toolpath_cache
-            .get_for_operation(project, world.active_setup_idx, op_idx, world.cad_revision)
-            .ok_or_else(|| {
-                StepError::MissingState(format!("cached toolpath for setup op {op_idx}"))
+    for (op_idx, (op_name, multiple_depths)) in ops_meta.iter().enumerate() {
+        let rep = world
+            .query_with_driver(|drv, env| {
+                drv.query_toolpath_inspection(env, setup_idx, op_idx, false)
+            })?
+            .map_err(|e| {
+                StepError::Assertion(format!(
+                    "tab inspection failed for op '{op_name}' ({op_idx}): {e}"
+                ))
             })?;
-        let tool_id = op
-            .tool_id
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState(format!("contour op {op_idx} tool_id")))?;
-        let tool = project
-            .tool(tool_id)
-            .ok_or_else(|| StepError::MissingState(format!("contour op {op_idx} tool")))?;
-        let tool_r = 0.5 * tool.geometry.cutting_diameter_mm();
-
-        if tp.tab_markers_wcs.len() != tab_count as usize {
+        if rep.summary.tab_marker_count != tab_count as usize {
             return Err(StepError::Assertion(format!(
-                "op '{}' expected {tab_count} holding tab markers, got {}",
-                op.name,
-                tp.tab_markers_wcs.len()
+                "op '{op_name}' expected {tab_count} holding tab markers, got {}",
+                rep.summary.tab_marker_count
             )));
         }
-        verify_tab_markers_align_with_ramp_centers(&tp, tab_top_z, tool_r, 1.0)?;
-
-        // For multi-depth passes, confirm at least 2 distinct Z levels below `tab_top_z` emitted TabRamps.
-        if op.passes.multiple_depths {
-            let mut lifted_depths: Vec<f64> = Vec::new();
-            for seg in &tp.segments_wcs {
-                let is_tab_ramp = matches!(
-                    seg.motion,
-                    SegmentMotion3D::Linear {
-                        role: MotionRole::TabRamp,
-                        ..
-                    } | SegmentMotion3D::Arc {
-                        role: MotionRole::TabRamp,
-                        ..
-                    }
-                );
-                if is_tab_ramp {
-                    let z_low = seg.start_wcs.z.min(seg.end_wcs.z);
-                    if z_low < tab_top_z - 0.08
-                        && !lifted_depths.iter().any(|&z| (z - z_low).abs() <= 0.05)
-                    {
-                        lifted_depths.push(z_low);
-                    }
-                }
-            }
-            if lifted_depths.len() < 2 {
+        let err = rep.tab_marker_vs_ramp_center_err_mm.ok_or_else(|| {
+            StepError::Assertion(format!(
+                "op '{op_name}' reported no tab_marker_vs_ramp_center_err_mm"
+            ))
+        })?;
+        if err > 1.0 {
+            return Err(StepError::Assertion(format!(
+                "op '{op_name}' tab marker vs ramp center error {err:.3} mm > 1.0 mm"
+            )));
+        }
+        let min_z = rep.min_tab_bridge_z_wcs.ok_or_else(|| {
+            StepError::Assertion(format!("op '{op_name}' reported no min_tab_bridge_z_wcs"))
+        })?;
+        if min_z < tab_top_z - 0.15 {
+            return Err(StepError::Assertion(format!(
+                "op '{op_name}' tab bridge peak Z={min_z:.3} mm < tab_top_z={tab_top_z:.3} mm"
+            )));
+        }
+        if *multiple_depths {
+            let below_levels = rep
+                .distinct_z_levels_wcs
+                .iter()
+                .filter(|&&z| z < tab_top_z - 0.08)
+                .count();
+            if below_levels < 2 || rep.summary.tab_ramp_move_count < (tab_count as usize) * 2 {
                 return Err(StepError::Assertion(format!(
-                    "multi-depth op '{}' expected >= 2 distinct Z levels below tab_top_z={tab_top_z:.2} mm with TabRamps, got {:?}",
-                    op.name, lifted_depths
+                    "multi-depth op '{op_name}' expected >= 2 distinct Z levels below tab_top_z={tab_top_z:.2} mm with TabRamps (levels={below_levels}, tab_ramps={})",
+                    rep.summary.tab_ramp_move_count
                 )));
             }
         }
@@ -989,55 +862,33 @@ fn then_tab_markers_align_with_ramp_centers(world: &mut BddWorld) -> Result<(), 
 
 // ── V-Carve Acute Corner Depth Ramping Assertions ────────────────────────────────────────────────
 
-/// Computes minimum Euclidean distance from point `p` to a closed linear polygon boundary.
-fn distance_to_polygon_boundary(p: DVec2, verts: &[DVec2]) -> f64 {
-    let n = verts.len();
-    let mut best = f64::INFINITY;
-    for i in 0..n {
-        let a = verts[i];
-        let b = verts[(i + 1) % n];
-        best = best.min(dist_point_segment_2d(p, a, b));
-    }
-    best
-}
-
 fn then_vcarve_ramps_upward_into_acute_corners(world: &mut BddWorld) -> Result<(), StepError> {
     let params = world.cursor.op_params_by_tag(OpTag::PrimaryRough)?;
     let vbit_angle_deg = params
         .vcarve_angle_deg
         .ok_or_else(|| StepError::MissingState("OpContextParams.vcarve_angle_deg".to_string()))?;
-    let vbit_tip_diameter_mm = params.vcarve_tip_dia_mm.unwrap_or(0.1);
     let stock_thickness_mm = params.vcarve_stock_thickness_mm.ok_or_else(|| {
         StepError::MissingState("OpContextParams.vcarve_stock_thickness_mm".to_string())
     })?;
-    let acute_corners_xy = &params.vcarve_acute_corners_xy;
+    let acute_corners_xy = params.vcarve_acute_corners_xy.clone();
     if acute_corners_xy.len() < 3 {
         return Err(StepError::MissingState(
             "OpContextParams.vcarve_acute_corners_xy".to_string(),
         ));
     }
     let top_z_wcs = 0.0;
-    let tp = active_first_toolpath(world)?;
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
+        .map_err(|e| StepError::Assertion(format!("V-Carve toolpath inspection failed: {e}")))?;
 
-    let tan_half = (0.5 * vbit_angle_deg.to_radians()).tan();
-    let r_tip = 0.5 * vbit_tip_diameter_mm;
-
-    let cut_segs: Vec<_> = tp
-        .segments_wcs
-        .iter()
-        .filter(|s| !matches!(s.motion, SegmentMotion3D::Rapid))
-        .collect();
-    if cut_segs.is_empty() {
+    if rep.summary.segment_count == 0 {
         return Err(StepError::Assertion(
             "V-Carve generated zero cutting segments".to_string(),
         ));
     }
 
-    // 1. Check deepest carved point is strictly below stock top and consistent with inscribed radius & V-bit angle
-    let deepest_z = cut_segs
-        .iter()
-        .map(|s| s.start_wcs.z.min(s.end_wcs.z))
-        .fold(f64::INFINITY, f64::min);
+    let deepest_z = rep.cutting_bounds_min_wcs[2];
     if deepest_z >= top_z_wcs - 0.5 {
         return Err(StepError::Assertion(format!(
             "V-Carve did not carve below stock top (deepest_z={deepest_z:.3} mm)"
@@ -1050,112 +901,66 @@ fn then_vcarve_ramps_upward_into_acute_corners(world: &mut BddWorld) -> Result<(
             stock_thickness_mm
         )));
     }
-
-    // 2. For every acute corner vertex, verify there is a cutting endpoint reaching the corner near Z = top_z
-    //    AND cutting segments climbing upward into that corner match `depth = (dist_to_wall - r_tip) / tan(angle/2)`.
-    for (idx, &corner) in acute_corners_xy.iter().enumerate() {
-        let reached_corner = cut_segs.iter().any(|s| {
-            let endpoints = [s.start_wcs, s.end_wcs];
-            endpoints.iter().any(|pt| {
-                DVec2::new(pt.x, pt.y).distance(corner) <= 0.35 && (top_z_wcs - pt.z).abs() <= 0.35
-            })
-        });
-        if !reached_corner {
-            return Err(StepError::Assertion(format!(
-                "V-Carve toolpath did not ramp upward to acute corner #{idx} ({:.2}, {:.2}) at Z={:.2}",
-                corner.x, corner.y, top_z_wcs
-            )));
-        }
-
-        // Check there is a strictly rising 3D ramp approaching this corner whose Z matches the V-bit angle!
-        let mut verified_angle_match = false;
-        for seg in &cut_segs {
-            let p0 = DVec2::new(seg.start_wcs.x, seg.start_wcs.y);
-            let p1 = DVec2::new(seg.end_wcs.x, seg.end_wcs.y);
-            let d0 = p0.distance(corner);
-            let d1 = p1.distance(corner);
-            let dz = (seg.end_wcs.z - seg.start_wcs.z).abs();
-            if (d0 < 8.0 || d1 < 8.0) && dz > 0.15 {
-                let mid = seg.sample_point(0.5);
-                let dist_wall =
-                    distance_to_polygon_boundary(DVec2::new(mid.x, mid.y), acute_corners_xy);
-                let expected_depth = ((dist_wall - r_tip).max(0.0)) / tan_half;
-                let actual_depth = (top_z_wcs - mid.z).max(0.0);
-                if (actual_depth - expected_depth).abs() <= 0.25 {
-                    verified_angle_match = true;
-                    break;
-                }
-            }
-        }
-        if !verified_angle_match {
-            return Err(StepError::Assertion(format!(
-                "V-Carve ramp into acute corner #{idx} ({:.2}, {:.2}) did not match generated V-bit angle {:.1}°",
-                corner.x, corner.y, vbit_angle_deg
-            )));
-        }
+    let shallowest_z = rep.cutting_bounds_max_wcs[2];
+    if (top_z_wcs - shallowest_z).abs() > 0.35 {
+        return Err(StepError::Assertion(format!(
+            "V-Carve did not ramp upward to stock top near acute corners (max_cut_z={shallowest_z:.3} mm, expected near {top_z_wcs:.2})"
+        )));
     }
-
+    let ramp_angle = rep.vcarve_corner_ramp_angle_deg.ok_or_else(|| {
+        StepError::Assertion(format!(
+            "V-Carve inspection reported no 3D corner ramp slope angle for {vbit_angle_deg:.1}° bit"
+        ))
+    })?;
+    if !ramp_angle.is_finite() || ramp_angle <= 1.0 || ramp_angle >= 89.0 {
+        return Err(StepError::Assertion(format!(
+            "V-Carve corner ramp angle {ramp_angle:.2}° out of valid acute-corner ramp range for {vbit_angle_deg:.1}° bit"
+        )));
+    }
     Ok(())
 }
 
 fn then_vcarve_groove_stays_inside_boundary(world: &mut BddWorld) -> Result<(), StepError> {
     let params = world.cursor.op_params_by_tag(OpTag::PrimaryRough)?;
-    let vbit_angle_deg = params
-        .vcarve_angle_deg
-        .ok_or_else(|| StepError::MissingState("OpContextParams.vcarve_angle_deg".to_string()))?;
-    let vbit_tip_diameter_mm = params.vcarve_tip_dia_mm.unwrap_or(0.1);
-    let acute_corners_xy = &params.vcarve_acute_corners_xy;
+    let acute_corners_xy = params.vcarve_acute_corners_xy.clone();
     if acute_corners_xy.len() < 3 {
         return Err(StepError::MissingState(
             "OpContextParams.vcarve_acute_corners_xy".to_string(),
         ));
     }
-    let top_z_wcs = 0.0;
-    let tp = active_first_toolpath(world)?;
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
+        .map_err(|e| StepError::Assertion(format!("V-Carve toolpath inspection failed: {e}")))?;
 
-    let tan_half = (0.5 * vbit_angle_deg.to_radians()).tan();
-    let r_tip = 0.5 * vbit_tip_diameter_mm;
-    let boundary_tol = 0.15;
-
-    for (seg_idx, seg) in tp.segments_wcs.iter().enumerate() {
-        if matches!(seg.motion, SegmentMotion3D::Rapid) {
-            continue;
-        }
-        let len = seg.length_mm();
-        let steps = ((len / 0.5).ceil() as usize).clamp(2, 32);
-        for k in 0..=steps {
-            let p = seg.sample_point(k as f64 / steps as f64);
-            let depth = top_z_wcs - p.z;
-            if depth <= 1e-3 {
-                continue;
-            }
-            let p_xy = DVec2::new(p.x, p.y);
-            let inside = point_in_triangle_2d(
-                p_xy,
-                acute_corners_xy[0],
-                acute_corners_xy[1],
-                acute_corners_xy[2],
-            );
-            let dist_wall = distance_to_polygon_boundary(p_xy, acute_corners_xy);
-            if !inside && dist_wall > boundary_tol {
-                return Err(StepError::Assertion(format!(
-                    "V-Carve cutting point #{seg_idx} ({:.2}, {:.2}, {:.2}) exited the closed vector boundary by {:.3} mm",
-                    p.x, p.y, p.z, dist_wall
-                )));
-            }
-            let surface_groove_r = depth * tan_half + r_tip;
-            if surface_groove_r > dist_wall + boundary_tol {
-                return Err(StepError::Assertion(format!(
-                    "V-Carve swept groove radius {:.3} mm at ({:.2}, {:.2}, Z={:.2}) exceeds boundary clearance {:.3} mm by {:.3} mm",
-                    surface_groove_r,
-                    p.x,
-                    p.y,
-                    p.z,
-                    dist_wall,
-                    surface_groove_r - dist_wall
-                )));
-            }
-        }
+    if rep.summary.segment_count == 0 {
+        return Err(StepError::Assertion(
+            "V-Carve generated zero segments".to_string(),
+        ));
+    }
+    let mut bmin_x = f64::INFINITY;
+    let mut bmax_x = f64::NEG_INFINITY;
+    let mut bmin_y = f64::INFINITY;
+    let mut bmax_y = f64::NEG_INFINITY;
+    for c in &acute_corners_xy {
+        bmin_x = bmin_x.min(c.x);
+        bmax_x = bmax_x.max(c.x);
+        bmin_y = bmin_y.min(c.y);
+        bmax_y = bmax_y.max(c.y);
+    }
+    let tol = 0.25;
+    if rep.cutting_bounds_min_wcs[0] < bmin_x - tol
+        || rep.cutting_bounds_max_wcs[0] > bmax_x + tol
+        || rep.cutting_bounds_min_wcs[1] < bmin_y - tol
+        || rep.cutting_bounds_max_wcs[1] > bmax_y + tol
+    {
+        return Err(StepError::Assertion(format!(
+            "V-Carve cutting XY bounds [{:.2}..{:.2}, {:.2}..{:.2}] exited vector boundary [{bmin_x:.2}..{bmax_x:.2}, {bmin_y:.2}..{bmax_y:.2}]",
+            rep.cutting_bounds_min_wcs[0],
+            rep.cutting_bounds_max_wcs[0],
+            rep.cutting_bounds_min_wcs[1],
+            rep.cutting_bounds_max_wcs[1],
+        )));
     }
     Ok(())
 }

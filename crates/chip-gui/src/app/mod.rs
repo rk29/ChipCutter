@@ -807,10 +807,14 @@ impl ChipCutterApp {
             tab.assets.bump_revision_above(cad_revision);
             let picker = Arc::new(CadPicker::build(&cad_doc));
             let topo = Arc::new(TopologyGraph::build(&cad_doc));
+            let primary_entry = project.primary_part_model();
+            let applied_transform =
+                primary_entry.map_or(chip_cad::ModelTransform::IDENTITY, |m| m.transform);
+            let applied_unit_override = primary_entry.and_then(|m| m.unit_override);
             let state = LoadedModelState {
                 raw_doc: Arc::clone(&cad_doc),
-                applied_transform: chip_cad::ModelTransform::IDENTITY,
-                applied_unit_override: None,
+                applied_transform,
+                applied_unit_override,
                 doc: cad_doc,
                 picker,
                 topo,
@@ -861,10 +865,14 @@ impl ChipCutterApp {
                 let doc_arc = Arc::new(doc.clone());
                 let picker = Arc::new(CadPicker::build(&doc_arc));
                 let topo = Arc::new(TopologyGraph::build(&doc_arc));
+                let entry = project.models.iter().find(|m| m.id == *model_id);
+                let applied_transform =
+                    entry.map_or(chip_cad::ModelTransform::IDENTITY, |m| m.transform);
+                let applied_unit_override = entry.and_then(|m| m.unit_override);
                 let state = LoadedModelState {
                     raw_doc: Arc::clone(&doc_arc),
-                    applied_transform: chip_cad::ModelTransform::IDENTITY,
-                    applied_unit_override: None,
+                    applied_transform,
+                    applied_unit_override,
                     doc: doc_arc,
                     picker,
                     topo,
@@ -891,6 +899,22 @@ impl ChipCutterApp {
                 tab.doc_session.doc(),
                 tab.selection.active_setup_idx,
             );
+            // Pin composed CAD & cache entry revision to `cad_revision` (matching
+            // `install_headless_scene`) so `tab.effective_cad_arc()` aligns with
+            // `tab.toolpath_cache` keyed by `cad_revision`.
+            if let Some(model) = tab.assets.model.as_mut() {
+                model.revision = cad_revision;
+            }
+            if let Some(setup_id) = tab
+                .doc_session
+                .doc()
+                .setups
+                .get(tab.selection.active_setup_idx)
+                .map(|s| s.id.clone())
+                && let Some(cached) = tab.assets.composed_setup_cache.get_mut(&setup_id)
+            {
+                cached.revision = cad_revision;
+            }
             let docs_map = tab.assets.part_cad_docs(tab.doc_session.doc());
             tab.sim_panel
                 .set_part_cads((!docs_map.is_empty()).then_some(docs_map.clone()));

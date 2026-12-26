@@ -1262,22 +1262,21 @@ fn then_gpu_volumetric_matches_cpu_for_single_shaped_cutter(
     world: &mut BddWorld,
     cutter: ShapedCutterProfile,
 ) -> Result<(), StepError> {
-    let project = world
+    let setup_idx = world.active_setup_idx;
+    let op_count = world
         .project
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup = project
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?
         .setups
-        .get(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+        .get(setup_idx)
+        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?
+        .operations
+        .len();
     let mut generated_non_empty = 0usize;
-    for op_idx in 0..setup.operations.len() {
-        if let Some((_, tp)) = world.toolpath_cache.get_for_operation(
-            project,
-            world.active_setup_idx,
-            op_idx,
-            world.cad_revision,
-        ) && !tp.segments_wcs.is_empty()
+    for op_idx in 0..op_count {
+        if let Ok(rep) = world.query_with_driver(|drv, env| {
+            drv.query_toolpath_summary(env, setup_idx, Some(op_idx))
+        })? && rep.operations.iter().any(|o| o.segment_count > 0)
         {
             generated_non_empty += 1;
         }

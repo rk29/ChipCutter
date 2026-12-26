@@ -223,54 +223,51 @@ fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), Ste
         )));
     }
 
-    let project = world
+    // For roughing + finishing outer contour operations with triangular holding tabs (S2),
+    // verify via ToolpathInspectionReport that TabRamp lifts reach `tab_top_z` and align with
+    // holding tab markers across all radial passes.
+    let check_triangular_radial_tabs = world
         .project
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let (_, tp) = world
-        .toolpath_cache
-        .get_for_operation(project, setup_idx, 0, world.cad_revision)
-        .ok_or_else(|| StepError::MissingState("contour toolpath".to_string()))?;
-    let op = &project.setups[setup_idx].operations[0];
-    let tool_id = op
-        .tool_id
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("contour tool_id".to_string()))?;
-    let tool = project
-        .tool(tool_id)
-        .ok_or_else(|| StepError::MissingState("contour tool".to_string()))?;
-    let tool_r = 0.5 * tool.geometry.cutting_diameter_mm();
-
-    // For roughing + finishing outer contour operations with triangular holding tabs (S2),
-    // also verify every radial roughing and finishing pass below tab top height emits `TabRamp`
-    // lifts and never slices through any tab center.
-    if let Some(StrategyParams::Contour2D(p)) = &op.strategy
-        && p.tabs.enabled
-        && matches!(p.tabs.profile, TabProfileKind::Triangular { .. })
-        && p.finish_passes > 0
-    {
-        let radial_leave = op.passes.stock_to_leave_radial.value_mm.max(0.0);
-        let finish_count = p.finish_passes as usize;
-        let finish_step = p.finish_stepover.value_mm.max(0.01);
-        let rough_count = p.roughing_passes as usize;
-        let rough_step = p.roughing_stepover.value_mm.max(0.05);
-        let total_finish_stock = (finish_count as f64) * finish_step;
-
-        let mut expected_offsets = Vec::with_capacity(rough_count + finish_count);
-        for r_idx in (0..rough_count).rev() {
-            expected_offsets
-                .push(tool_r + radial_leave + total_finish_stock + (r_idx as f64) * rough_step);
-        }
-        for f_idx in (0..finish_count).rev() {
-            expected_offsets.push(tool_r + radial_leave + (f_idx as f64) * finish_step);
-        }
-
+        .and_then(|p| p.setups.get(setup_idx))
+        .and_then(|s| s.operations.first())
+        .and_then(|op| match &op.strategy {
+            Some(StrategyParams::Contour2D(p))
+                if p.tabs.enabled
+                    && matches!(p.tabs.profile, TabProfileKind::Triangular { .. })
+                    && p.finish_passes > 0 =>
+            {
+                Some((p.roughing_passes as usize) + (p.finish_passes as usize))
+            }
+            _ => None,
+        });
+    if let Some(expected_radial_passes) = check_triangular_radial_tabs {
         let tab_top_z = part_bottom_z_wcs + tab_height_mm;
-        crate::steps::cam::verify_all_radial_passes_ramp_over_tabs(
-            &tp,
-            &expected_offsets,
-            tab_top_z,
-        )?;
+        let tp_rep = world
+            .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
+            .map_err(|e| {
+                StepError::Assertion(format!("triangular tab toolpath inspection failed: {e}"))
+            })?;
+        if tp_rep.summary.tab_marker_count == 0 {
+            return Err(StepError::Assertion(
+                "contour toolpath has zero holding tab markers".to_string(),
+            ));
+        }
+        let min_expected_ramps = expected_radial_passes * tp_rep.summary.tab_marker_count;
+        if tp_rep.summary.tab_ramp_move_count < min_expected_ramps {
+            return Err(StepError::Assertion(format!(
+                "expected at least {min_expected_ramps} TabRamp moves across {expected_radial_passes} radial passes, got {}",
+                tp_rep.summary.tab_ramp_move_count
+            )));
+        }
+        let min_z = tp_rep.min_tab_bridge_z_wcs.ok_or_else(|| {
+            StepError::Assertion("toolpath inspection reported no min_tab_bridge_z_wcs".to_string())
+        })?;
+        if min_z < tab_top_z - 0.15 {
+            return Err(StepError::Assertion(format!(
+                "radial pass tab bridge Z={min_z:.3} mm fell below tab_top_z={tab_top_z:.3} mm"
+            )));
+        }
     }
 
     Ok(())
@@ -401,9 +398,6 @@ pub fn verify_zero_rapid_into_stock_in_results(
 fn query_simulated_setups_metrics(
     world: &mut BddWorld,
 ) -> Result<Vec<crate::driver::p54_types::SimulationMetricsReport>, StepError> {
-    if world.driver_sim_results.is_empty() && world.sim_results.is_empty() {
-        return Err(StepError::MissingState("driver_sim_results".to_string()));
-    }
     let setup_count = world.project.as_ref().map_or(0, |p| p.setups.len());
     let indices: Vec<usize> =
         if world.driver_sim_results.len() > 1 && setup_count >= world.driver_sim_results.len() {

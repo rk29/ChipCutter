@@ -18,10 +18,6 @@ use crate::{
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // `keepout_reach/verify.rs` is owned by `p54-m6` in Wave 4; retain a zero-cost
-    // function-pointer reference so `chip-bdd` compiles with `-D dead-code` in isolation.
-    let _legacy_ref: fn(&str, &chip_cam::GeneratedToolpath, f64, f64) -> Result<(), StepError> =
-        super::verify::verify_rotary_axial_keepout_band;
     // K5
     reg.then_param(
         "the {op:RotaryKeepoutOpKind} passes machine both sides of the axial keep-out band with safe radial retracts",

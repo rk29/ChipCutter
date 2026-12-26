@@ -346,7 +346,9 @@ pub fn verify_background_carryover_and_rest_completed(
                     op.id
                 )));
             };
-            if tp.segments_wcs.is_empty() {
+            if tp.stats.linear_move_count + tp.stats.arc_move_count + tp.stats.drill_cycle_count
+                == 0
+            {
                 return Err(StepError::Assertion(format!(
                     "setup #{s_idx} op '{}' generated 0 segments",
                     op.id

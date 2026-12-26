@@ -2,15 +2,17 @@
 //! CAD face avoid region, and specialty Fusion 360 cutter import steps
 //! (`behavior/cam/cam_tools_and_cad_edge_coverage.feature`).
 
+#[cfg(test)]
 use std::collections::BTreeSet;
 
 use chip_cad::{CurveKind, SurfaceKind};
 use chip_cam::{
-    FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, GeneratedToolpath, GeometrySelectionItem,
-    HeightReference, HeightSpec, MotionRole, Operation, OperationKind, SegmentMotion3D,
-    SharedAvoidRegion, SlotUndercutMode, StockConfig, StrategyParams, UndercutEntryMode,
-    WcsOriginMode,
+    FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, GeometrySelectionItem, HeightReference,
+    HeightSpec, Operation, OperationKind, SharedAvoidRegion, SlotUndercutMode, StockConfig,
+    StrategyParams, UndercutEntryMode, WcsOriginMode,
 };
+#[cfg(test)]
+use chip_cam::{GeneratedToolpath, MotionRole, SegmentMotion3D};
 use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, ParamLength};
 use chip_project::ProjectDocument;
 use chip_sketch::{
@@ -338,6 +340,7 @@ fn given_blind_slot_with_verified_entry_bore(world: &mut BddWorld) -> Result<(),
 /// Verifies a blind T-slot undercut plunges/retracts strictly at `bore_center_xy` and cuts >= 2
 /// distinct axial Z levels and >= 3 distinct lateral Y offsets.
 #[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_blind_slot_entry_bore_and_multipass(
     tp: &GeneratedToolpath,
     bore_center_xy: DVec2,
@@ -714,6 +717,7 @@ fn given_explicit_deburr_bore_and_open_chain(world: &mut BddWorld) -> Result<(),
 /// Verifies explicit 3D deburr traces both a circular bore rim near `bore_center_xy` and a straight
 /// perimeter open chain with multiple passes.
 #[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_explicit_deburr_bore_and_open_chain(
     tp: &GeneratedToolpath,
     bore_center_xy: DVec2,
@@ -920,6 +924,7 @@ fn given_two_separated_pocket_cavities_across_clamp(world: &mut BddWorld) -> Res
 /// Verifies that rapid transit crossing X=0 between the left and right cavities lifts strictly
 /// above `clamp_top_z_wcs`.
 #[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_rapid_fixture_routing_lifted_over_clamp(
     tp: &GeneratedToolpath,
     clamp_top_z_wcs: f64,
@@ -1071,6 +1076,7 @@ fn given_cad_face_avoid_region_on_boss(world: &mut BddWorld) -> Result<(), StepE
 /// Verifies 3D parallel finishing passes generate cutting motion outside the boss avoid footprint
 /// and never cut inside the interior of the protected boss XY region.
 #[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_parallel_3d_clears_cad_face_avoid_region(
     tp: &GeneratedToolpath,
     boss_min_xy: DVec2,

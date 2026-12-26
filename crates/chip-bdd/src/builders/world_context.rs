@@ -657,7 +657,8 @@ fn build_rotary_stock_and_wcs(
     match stock_preset {
         ContextStockPreset::Indexed90CarryoverBox => {
             let part_y = features.map_or(20.0, |f| f.size_mm.y.max(4.0));
-            let (xy_margin, op1_top, op1_bot) = world
+            let mut xy_margin_override: Option<f64> = None;
+            let (mut xy_margin, op1_top, op1_bot) = world
                 .project
                 .as_ref()
                 .and_then(|p| p.setups.first())
@@ -674,6 +675,26 @@ fn build_rotary_stock_and_wcs(
                     ),
                     _ => (3.0, 2.0, 3.0),
                 });
+            if xy_margin < 1.0 {
+                let m = world.rng.f64_step("two_sided_xy_margin_mm", 2.0, 4.0, 0.5);
+                xy_margin = m;
+                xy_margin_override = Some(m);
+            }
+            if let Some(m) = xy_margin_override
+                && let Some(op1) = world.project.as_mut().and_then(|p| p.setups.first_mut())
+                && let StockConfig::RelativeBox {
+                    side_pos_x,
+                    side_neg_x,
+                    side_pos_y,
+                    side_neg_y,
+                    ..
+                } = &mut op1.stock
+            {
+                *side_pos_x = ParamLength::from_mm(m);
+                *side_neg_x = ParamLength::from_mm(m);
+                *side_pos_y = ParamLength::from_mm(m);
+                *side_neg_y = ParamLength::from_mm(m);
+            }
             // In Setup 2 (rotated +90 deg about X: +Z = model +Y, +Y = model -Z, +X = model +X):
             // - X margins remain `xy_margin`
             // - +Y side is model -Z (`op1_bot`), -Y side is model +Z (`op1_top`)
