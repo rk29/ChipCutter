@@ -395,6 +395,16 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+5,550 Rust SLOC (+29 #[test] + +13 BDD -> 2,914 distinct tests: 1,509 #[test] + 1,405 Active BDD), "
         "96/96 Python tests (+6), 0 new Rust deps, template-aware reuse 614/2,269 (27.06%, 3.10x across 7,040 inv, 447 templates), avg_fn_cx 4.25 (-0.02), max prod file 2,385 (+/-0), p95 1,820 (-16), 0 files >2.5k"
     ),
+    "v0.54.0": (
+        "Phase 54 (p54-m1\u2013p54-m10): Command-Driven User-Facing Measurement Tools & Zero-Bypass BDD Harness \u2014 "
+        "added typed ProjectSession::query across 10 serde-serializable ProjectQuery variants (crates/chip-project/src/query/) plus ProjectCommand::SetOperationBottomHeightWcs with atomic Undo & Rest invalidation backed by pure UI-agnostic measurement kernels across chip-stock, chip-sim, chip-cad, chip-sketch, chip-tools, and chip-cam (p54-m1), "
+        "shipped full GUI/CLI/MCP readout parity and all 6 shop-floor measurement tools (Interactive Simulated Stock Caliper, Toolpath Geometry/Kinematics/Clearance Inspector, Setup Layout Clearances, Sketch Dimension Inspector, Cutter/Taper/Holder axial dZ Caliper, and Extended CAD Entity & Surface Topology Inspector), split sketch.rs (2,385 LOC), extracted inspect_measure.rs & entity_inspector.rs, added per-setup sim_results caching in McpSessionState (56 core / 65 GUI MCP tools), retired all duplicated stock probers, and added the Command Architecture Burndown chart (p54-m2\u2013p54-m4), "
+        "migrated 100% of internal-peeking geometric/simulation BDD Then handlers onto real 4-driver BddDriver::query_* calls, retired sim_plan.probe_rays & in_process_verify_tabs, published illustrated Tutorials 36\u201338 (39 total in docs_samples_parity), tightened command_encapsulation_guard.rs (4/4 PASS: 0 duplicated probers, GUI legacy_doc_and_history_mut 106 -> 105, CLI let mut proj 66 -> 51), locked zero harness bypasses in harness_bypass_ratchet.rs (18/18 honesty_guards at 0 allowlists; 8/8 p54_negative_tests), drove Command Architecture Burndown from 678 -> 478 direct sites (668 cmd/query-routed = 58.3%), "
+        "and promoted all 54 incoming Phase 54 scenarios across 7 new .feature files (0 edits to 143 existing) to 1,459 Active BDD scenarios across 150 features (4,146/4,146 per seed = 12,438/12,438 over 3 seeds; 1,157 IP, 941 CLI, 1,190 GUI, 858 MCP; 0 NYS, 0 @ignore, 0 @disabled) (p54-m5\u2013p54-m10); "
+        "verified live 4-backend LLVM 23.1.8 (rustc 1.101.0) coverage at tagged v0.54.0 via single-pass NON_CODE_RELEASE_BUMP gate (Core 18: 80.29% L [168,533/209,896, +5,669 cov] / 60.49% B [+0.19pp, 27,255/45,058]; All 20: 80.35% L [177,684/221,125] / 60.35% B [+0.18pp, 27,969/46,344]; 14/20 >= 80.0%, 5/5 proofs, 0 double-counting, 21 history); "
+        "+30,567 Rust SLOC (+61 #[test] + +54 BDD -> 3,029 distinct tests: 1,570 #[test] + 1,459 Active BDD), "
+        "104/104 Python tests (+8), 0 new Rust deps, template-aware reuse 647/2,423 (26.70%, 3.04x across 7,375 inv, 550 templates), avg_fn_cx 4.26 (+0.01), max prod file 2,269 (-116), p95 1,755 (-65), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -515,15 +525,16 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "c9da153": [231],  # p53-m3
     "d6fcfca": [232],  # p53-m4
     "0b70e73": [233],  # p53-m5
-    "1113287": [234],  # p54-m1
-    "d044cce": [235],  # p54-m2
-    "f7bf118": [236],  # p54-m3
-    "54310fe": [237],  # p54-m4
-    "fcc5c40": [238],  # p54-m5
-    "05aa9a0": [239],  # p54-m6
-    "35e9e6f": [240],  # p54-m7
-    "6e08c67": [241],  # p54-m8
-    "f1f02eb": [242],  # p54-m9
+    "ae1ff22": [234],  # p54-m1
+    "2069b8d": [235],  # p54-m2
+    "49b3ea5": [236],  # p54-m3
+    "cefb9c1": [237],  # p54-m4
+    "e823f9d": [238],  # p54-m5
+    "04ecbdd": [239],  # p54-m6
+    "4e66a89": [240],  # p54-m7
+    "e158eda": [241],  # p54-m8
+    "f0d1f9a": [242],  # p54-m9
+    "9d16ccc": [243],  # p54-m10
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -675,6 +686,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798194874,
         "label": "Phase 53 \u00b7 v0.53.0 Command-Core Foundation",
         "detail": "p53-m1\u2013p53-m5: ProjectSession & 10 serde ProjectCommand setup/op lifecycle commands in chip-project privately owning ProjectDocument + UndoHistory, parallel GUI/CLI/MCP adoption (+ chipcutter setup rename), closing all 5 audited v0.52.0 cross-surface divergences, pub(crate) lock on all 8 migrated lifecycle helpers + zero-slack command_encapsulation_guard ratchet, GUI ToolpathCache & headless Undo parity fixes, data-driven progression recommendations, @tag release-note escaping, & Rust 1.101 Clippy clean; +13 BDD (+1 .feature -> 1,405 Active across 143 features; 3,932/3,932 per seed = 11,796/11,796 over 3 seeds on v0.53.0; 0 NYS, 0 @ignore, 17/17 honesty_guards, 8/8 p53_negative_tests); live 4-backend LLVM 23.1.8 (rustc 1.101.0) at v0.53.0: Core 18 80.61% L (+0.05pp) / 60.30% B (+0.06pp), All 20 80.66% L (+0.05pp) / 60.17% B (+0.06pp) (14/20 >= 80%, 5/5 proofs, 0 double-counting, 19 history); +5,550 SLOC, 2,914 tests (+42) + 96 Py (+6), reuse 614/2,269 (27.06%, 3.10x, 447 templates), Cx 4.25 (-0.02), max 2,385, p95 1,820 (-16), 0 >2.5k, 0 new deps",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798270277,
+        "label": "Phase 54 \u00b7 v0.54.0 Measurement Tools & Zero-Bypass BDD",
+        "detail": "p54-m1\u2013p54-m10: Typed ProjectSession::query (10 serde ProjectQuery variants) + ProjectCommand::SetOperationBottomHeightWcs, 6 shop-floor measurement tools & full GUI/CLI/MCP parity (Simulated Stock Caliper, Toolpath Inspector, Setup Layout Clearances, Sketch Dimension Inspector, Cutter/Holder Axial dZ Caliper, Extended CAD Topology), 0 duplicated stock probers, sketch.rs split + inspect_measure.rs/entity_inspector.rs extractions, 56 core / 65 GUI MCP tools, Tutorials 36\u201338 (39 total), Command Architecture Burndown 678 -> 478 direct / 668 cmd-routed (58.3%), 100% BDD geometric/sim Then migration & harness_bypass_ratchet.rs (18/18 honesty_guards at 0 allowlists, 4/4 encapsulation guard, 8/8 p54_negative_tests); +54 BDD (+7 .feature, 0 edits to 143 existing -> 1,459 Active across 150 features; 4,146/4,146 per seed = 12,438/12,438 over 3 seeds; 0 NYS, 0 @ignore); live 4-backend LLVM 23.1.8 at v0.54.0: Core 18 80.29% L (+5,669 cov) / 60.49% B (+0.19pp), All 20 80.35% L / 60.35% B (+0.18pp) (14/20 >= 80%, 5/5 proofs, 0 double-counting, 21 history); +30,567 SLOC, 3,029 tests (+115) + 104 Py (+8), reuse 647/2,423 (26.70%, 3.04x, 550 templates), Cx 4.26 (+0.01), max prod 2,269 (-116), p95 1,755 (-65), 0 >2.5k, 0 new deps",
         "kind": "milestone",
     },
 ]
