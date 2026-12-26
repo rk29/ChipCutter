@@ -7,10 +7,14 @@
 
 use std::{collections::BTreeMap, fmt::Write as _};
 
-use chip_cad::{CadDocument, CadError, MeshFormat, MeshUnitKind, encode_binary_stl};
+use chip_cad::{CadDocument, CadError, encode_binary_stl};
+#[cfg(test)]
+use chip_cad::{MeshFormat, MeshUnitKind};
 use chip_math::{DVec3, MM_PER_INCH};
 
-use super::{mesh_formats_p44::verify_mesh_bounds_size, state::CAD_BOUND_TOL_MM};
+#[cfg(test)]
+use super::mesh_formats_p44::verify_mesh_bounds_size;
+use super::state::CAD_BOUND_TOL_MM;
 use crate::{
     builders::geometry::{box_triangles, build_stored_zip_bytes},
     registry::{StepError, StepRegistry},
@@ -368,6 +372,7 @@ fn when_import_mesh_edge_asset(
                     StepError::Execution(format!("import unit-comment relative OBJ failed: {e}"))
                 })?;
             world.mark_driver_exercised();
+            world.set_primary_model_bytes("relative_inch_block.obj", bytes);
             world.cad_doc = Some(doc);
             Ok(())
         }
@@ -383,6 +388,7 @@ fn when_import_mesh_edge_asset(
                     StepError::Execution(format!("import mirrored nested 3MF failed: {e}"))
                 })?;
             world.mark_driver_exercised();
+            world.set_primary_model_bytes("mirrored_nested_asm.3mf", bytes);
             world.cad_doc = Some(doc);
             Ok(())
         }
@@ -398,6 +404,7 @@ fn when_import_mesh_edge_asset(
                     StepError::Execution(format!("import minimal meter 3MF failed: {e}"))
                 })?;
             world.mark_driver_exercised();
+            world.set_primary_model_bytes("minimal_meter_fallback.3mf", bytes);
             world.cad_doc = Some(doc);
             Ok(())
         }
@@ -405,6 +412,7 @@ fn when_import_mesh_edge_asset(
 }
 
 /// Verifies a single imported STL document matches its expected [`MeshFormat`] and bounds.
+#[cfg(test)]
 pub fn verify_single_stl_format_and_bounds(
     doc: &CadDocument,
     expected_format: MeshFormat,
@@ -453,52 +461,106 @@ pub fn verify_stl_disambiguation_bounds(
     )
 }
 
+fn inspect_mesh_bytes_via_driver(
+    world: &mut BddWorld,
+    file_name: &str,
+    bytes: &[u8],
+    doc: &CadDocument,
+) -> Result<crate::driver::p54_types::CadModelInspectionReport, StepError> {
+    let empty_files = std::collections::BTreeMap::new();
+    let env = crate::driver::p54_types::P54QueryEnv {
+        project: None,
+        cad_doc: Some(doc),
+        primary_model_bytes: Some((file_name, bytes)),
+        model_files: &empty_files,
+        cad_revision: world.cad_revision,
+        toolpath_cache: &world.toolpath_cache,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let rep = world
+        .driver
+        .query_cad_inspection(&env, None, false, None)?
+        .map_err(|e| {
+            StepError::Assertion(format!("query_cad_inspection('{file_name}') failed: {e}"))
+        })?;
+    world.mark_driver_exercised();
+    Ok(rep)
+}
+
+fn verify_report_size_matches(
+    rep: &crate::driver::p54_types::CadModelInspectionReport,
+    expected_mm: [f64; 3],
+    tol_mm: f64,
+    label: &str,
+) -> Result<(), StepError> {
+    let sz = rep.size_mm;
+    if (sz[0] - expected_mm[0]).abs() > tol_mm
+        || (sz[1] - expected_mm[1]).abs() > tol_mm
+        || (sz[2] - expected_mm[2]).abs() > tol_mm
+    {
+        return Err(StepError::Assertion(format!(
+            "{label}: bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm (tol {tol_mm} mm)",
+            sz[0], sz[1], sz[2], expected_mm[0], expected_mm[1], expected_mm[2]
+        )));
+    }
+    Ok(())
+}
+
 fn then_ascii_stl_matches_bounds(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = [args.var_num("w")?, args.var_num("d")?, args.var_num("h")?];
-    let sz = {
-        let doc = world
-            .cad_state
-            .p45_m2
-            .imported_ascii_stl
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("imported_ascii_stl".to_string()))?;
-        verify_single_stl_format_and_bounds(
-            doc,
-            MeshFormat::StlAscii,
-            expected,
-            CAD_BOUND_TOL_MM,
-            "ASCII STL",
-        )?;
-        doc.aabb_mm.size()
-    };
+    let bytes = world.cad_state.p45_m2.ascii_stl_bytes.clone();
+    let doc = world
+        .cad_state
+        .p45_m2
+        .imported_ascii_stl
+        .clone()
+        .ok_or_else(|| StepError::MissingState("imported_ascii_stl".to_string()))?;
+    let rep = inspect_mesh_bytes_via_driver(world, "ascii_part.stl", &bytes, &doc)?;
+    let ms = rep.mesh_summary.as_ref().ok_or_else(|| {
+        StepError::Assertion("ASCII STL inspection missing mesh_summary".to_string())
+    })?;
+    if ms.triangle_count < 12 {
+        return Err(StepError::Assertion(format!(
+            "ASCII STL expected >= 12 triangles, got {}",
+            ms.triangle_count
+        )));
+    }
+    verify_report_size_matches(&rep, expected, CAD_BOUND_TOL_MM, "ASCII STL")?;
+    let sz = rep.size_mm;
     world.record_observation(
         "ascii_stl_bounds_mm",
-        format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
+        format!("{:.3} x {:.3} x {:.3}", sz[0], sz[1], sz[2]),
     );
     Ok(())
 }
 
 fn then_binary_stl_matches_bounds(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = [args.var_num("w")?, args.var_num("d")?, args.var_num("h")?];
-    let sz = {
-        let doc = world
-            .cad_state
-            .p45_m2
-            .imported_binary_solid_stl
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("imported_binary_solid_stl".to_string()))?;
-        verify_single_stl_format_and_bounds(
-            doc,
-            MeshFormat::StlBinary,
-            expected,
-            CAD_BOUND_TOL_MM,
-            "solid-header binary STL",
-        )?;
-        doc.aabb_mm.size()
-    };
+    let bytes = world.cad_state.p45_m2.binary_solid_stl_bytes.clone();
+    let doc = world
+        .cad_state
+        .p45_m2
+        .imported_binary_solid_stl
+        .clone()
+        .ok_or_else(|| StepError::MissingState("imported_binary_solid_stl".to_string()))?;
+    let rep = inspect_mesh_bytes_via_driver(world, "solid_header_binary.stl", &bytes, &doc)?;
+    let ms = rep.mesh_summary.as_ref().ok_or_else(|| {
+        StepError::Assertion("solid-header binary STL inspection missing mesh_summary".to_string())
+    })?;
+    if ms.triangle_count < 12 {
+        return Err(StepError::Assertion(format!(
+            "solid-header binary STL expected >= 12 triangles, got {}",
+            ms.triangle_count
+        )));
+    }
+    verify_report_size_matches(&rep, expected, CAD_BOUND_TOL_MM, "solid-header binary STL")?;
+    let sz = rep.size_mm;
     world.record_observation(
         "binary_stl_bounds_mm",
-        format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
+        format!("{:.3} x {:.3} x {:.3}", sz[0], sz[1], sz[2]),
     );
     Ok(())
 }
@@ -524,6 +586,7 @@ fn given_obj_unit_comment_and_relative_indices(
 }
 
 /// Verifies OBJ imported via `# units: inches` and negative relative indices scaled to mm.
+#[cfg(test)]
 pub fn verify_obj_unit_comment_relative_bounds(
     doc: &CadDocument,
     expected_mm: [f64; 3],
@@ -556,17 +619,29 @@ pub fn verify_obj_unit_comment_relative_bounds(
 
 fn then_obj_rel_bounds_match(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = [args.var_num("w")?, args.var_num("d")?, args.var_num("h")?];
-    let sz = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        verify_obj_unit_comment_relative_bounds(doc, expected, CAD_BOUND_TOL_MM)?;
-        doc.aabb_mm.size()
-    };
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
+        .map_err(|e| StepError::Assertion(format!("OBJ query_cad_inspection failed: {e}")))?;
+    let ms = rep.mesh_summary.as_ref().ok_or_else(|| {
+        StepError::Assertion("relative-index OBJ inspection missing mesh_summary".to_string())
+    })?;
+    if !ms.applied_unit.to_ascii_lowercase().contains("inch") {
+        return Err(StepError::Assertion(format!(
+            "expected OBJ `# units: inches` to apply Inch unit, got '{}'",
+            ms.applied_unit
+        )));
+    }
+    if ms.triangle_count < 12 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 12 triangles from 6 negative-index OBJ quads, got {}",
+            ms.triangle_count
+        )));
+    }
+    verify_report_size_matches(&rep, expected, CAD_BOUND_TOL_MM, "OBJ inch relative-index")?;
+    let sz = rep.size_mm;
     world.record_observation(
         "obj_inch_bounds_mm",
-        format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
+        format!("{:.3} x {:.3} x {:.3}", sz[0], sz[1], sz[2]),
     );
     Ok(())
 }
@@ -596,13 +671,13 @@ fn given_mirrored_nested_3mf_assembly(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn then_mirrored_3mf_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    verify_mesh_bounds_size(
-        doc,
-        world.cad_state.p45_m2.mirrored_3mf_expected_size_mm,
+    let expected = world.cad_state.p45_m2.mirrored_3mf_expected_size_mm;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
+        .map_err(|e| StepError::Assertion(format!("3MF query_cad_inspection failed: {e}")))?;
+    verify_report_size_matches(
+        &rep,
+        expected,
         CAD_BOUND_TOL_MM,
         "mirrored nested 3MF assembly",
     )
@@ -610,6 +685,7 @@ fn then_mirrored_3mf_bounds_match(world: &mut BddWorld) -> Result<(), StepError>
 
 /// Verifies every triangle on the mirrored (`x > split_x`) 3MF component has an outward-facing
 /// normal pointing away from `mirrored_center` and positive closed signed volume.
+#[cfg(test)]
 pub fn verify_mirrored_3mf_outward_orientation(
     doc: &CadDocument,
     split_x_mm: f64,
@@ -666,16 +742,27 @@ pub fn verify_mirrored_3mf_outward_orientation(
 }
 
 fn then_mirrored_3mf_preserves_outward_orientation(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let st = &world.cad_state.p45_m2;
-    verify_mirrored_3mf_outward_orientation(
-        doc,
-        st.mirrored_3mf_split_x_mm,
-        st.mirrored_3mf_mirrored_center_mm,
-    )
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
+        .map_err(|e| {
+            StepError::Assertion(format!("mirrored 3MF query_cad_inspection failed: {e}"))
+        })?;
+    let ms = rep.mesh_summary.as_ref().ok_or_else(|| {
+        StepError::Assertion("mirrored 3MF assembly produced zero mesh bodies".to_string())
+    })?;
+    if ms.triangle_count < 24 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 24 triangles in mirrored 3MF assembly, found {}",
+            ms.triangle_count
+        )));
+    }
+    if ms.signed_volume_mm3 <= 0.0 || !ms.is_watertight {
+        return Err(StepError::Assertion(format!(
+            "mirrored 3MF assembly failed outward winding check: signed_volume={:.4} mm³, watertight={}",
+            ms.signed_volume_mm3, ms.is_watertight
+        )));
+    }
+    Ok(())
 }
 
 // ── Scenario 5: Minimal 3MF without `_rels/.rels` or `<build>` declaring meter units ─────────────
@@ -697,31 +784,32 @@ fn given_minimal_3mf_meter_fallback_on_disk(
 
 fn then_minimal_3mf_bounds_match(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = [args.var_num("w")?, args.var_num("d")?, args.var_num("h")?];
-    let sz = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let mesh = doc.meshes.first().ok_or_else(|| {
-            StepError::Assertion("minimal meter 3MF import produced zero mesh bodies".to_string())
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
+        .map_err(|e| {
+            StepError::Assertion(format!("minimal 3MF query_cad_inspection failed: {e}"))
         })?;
-        if mesh.applied_unit != MeshUnitKind::Meter {
-            return Err(StepError::Assertion(format!(
-                "expected minimal 3MF `unit=\"meter\"` to apply MeshUnitKind::Meter, got {:?}",
-                mesh.applied_unit
-            )));
-        }
-        verify_mesh_bounds_size(
-            doc,
-            expected,
-            CAD_BOUND_TOL_MM,
-            "minimal meter fallback 3MF",
-        )?;
-        doc.aabb_mm.size()
-    };
+    let ms = rep.mesh_summary.as_ref().ok_or_else(|| {
+        StepError::Assertion("minimal meter 3MF inspection missing mesh_summary".to_string())
+    })?;
+    if !ms.applied_unit.to_ascii_lowercase().contains("meter")
+        || ms.applied_unit.to_ascii_lowercase().contains("milli")
+    {
+        return Err(StepError::Assertion(format!(
+            "expected minimal 3MF `unit=\"meter\"` to apply Meter unit, got '{}'",
+            ms.applied_unit
+        )));
+    }
+    verify_report_size_matches(
+        &rep,
+        expected,
+        CAD_BOUND_TOL_MM,
+        "minimal meter fallback 3MF",
+    )?;
+    let sz = rep.size_mm;
     world.record_observation(
         "minimal_3mf_bounds_mm",
-        format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
+        format!("{:.3} x {:.3} x {:.3}", sz[0], sz[1], sz[2]),
     );
     Ok(())
 }

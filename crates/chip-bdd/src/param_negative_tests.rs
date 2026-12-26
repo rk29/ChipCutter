@@ -362,13 +362,45 @@ fn negative_status_bar_active_connections_rejects_mismatched_counts_and_bad_plur
 
 // ── 2. CriticalSimDiagnostic Template ────────────────────────────────────────────────────────────
 
+fn seed_synthetic_sim_world(id: &str, diagnostics: Vec<SimDiagnostic>) -> BddWorld {
+    let mut world = fresh_world(id);
+    let mut proj = ProjectDocument::new("Synthetic Sim");
+    let mut setup = Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54);
+    setup.stock = chip_cam::StockConfig::FixedBox {
+        width_x: chip_math::ParamLength::from_mm(40.0),
+        depth_y: chip_math::ParamLength::from_mm(30.0),
+        height_z: chip_math::ParamLength::from_mm(10.0),
+        xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+        z_align: chip_cam::FixedBoxZAlign::CenterZ,
+    };
+    let empty_doc = CadDocument::empty();
+    let resolved = match setup.resolve(&empty_doc, chip_math::DisplayUnit::Millimeter) {
+        Ok(r) => r,
+        Err(e) => panic!("resolve synthetic setup failed: {e}"),
+    };
+    let input = chip_sim::SetupSimulationInput::new(&empty_doc, &resolved, &[])
+        .with_resolution(chip_sim::SimResolution::Standard)
+        .with_engine(chip_sim::SimEngineKind::Heightmap)
+        .with_backend_choice(chip_sim::SimComputeBackendChoice::Cpu);
+    let mut sim = match chip_sim::run_setup_simulation(&input) {
+        Ok(r) => r,
+        Err(e) => panic!("synthetic empty sim failed: {e}"),
+    };
+    sim.diagnostics = diagnostics.clone();
+    proj.setups = vec![setup];
+    world.project = Some(proj);
+    world.cad_doc = Some(empty_doc);
+    world.sim_results.push(sim);
+    world.driver_sim_results.push(make_driver_sim(diagnostics));
+    world
+}
+
 #[test]
 fn negative_critical_sim_diagnostic_template_rejects_clean_and_wrong_kind_results() {
     let reg = build_default_registry();
 
     // Clean simulation (0 diagnostics) must fail all 4 CriticalSimDiagnostic variants.
-    let mut clean = fresh_world("neg/sim_clean");
-    clean.driver_sim_results.push(make_driver_sim(Vec::new()));
+    let mut clean = seed_synthetic_sim_world("neg/sim_clean", Vec::new());
     clean.simulation.clamp_strike_sim = Some(make_driver_sim(Vec::new()));
 
     for step in [
@@ -386,13 +418,13 @@ fn negative_critical_sim_diagnostic_template_rejects_clean_and_wrong_kind_result
 
     // Mismatched kind (RapidIntoStock reported when expecting TargetPartGouge / ToolHolderCollision
     // / FixtureCollision) and non-critical severity (Warning instead of CriticalError) must fail.
-    let mut mismatched = fresh_world("neg/sim_mismatch");
-    mismatched
-        .driver_sim_results
-        .push(make_driver_sim(vec![make_sim_diag(
-            SimIssueKind::RapidIntoStock,
-            SimSeverity::CriticalError,
-        )]));
+    let mut mismatched = seed_synthetic_sim_world(
+        "neg/sim_mismatch",
+        vec![
+            make_sim_diag(SimIssueKind::RapidIntoStock, SimSeverity::CriticalError),
+            make_sim_diag(SimIssueKind::FixtureCollision, SimSeverity::Warning),
+        ],
+    );
     mismatched.simulation.clamp_strike_sim = Some(make_driver_sim(vec![make_sim_diag(
         SimIssueKind::FixtureCollision,
         SimSeverity::Warning,

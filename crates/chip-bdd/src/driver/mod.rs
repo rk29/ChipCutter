@@ -21,6 +21,7 @@ pub mod p49_types;
 pub mod p50_types;
 pub mod p52_types;
 pub mod p53_types;
+pub mod p54_types;
 pub mod remediation_r1_types;
 pub mod remediation_r2_types;
 pub mod remediation_r3_types;
@@ -1758,6 +1759,126 @@ pub trait BddDriver {
         _req: p53_types::P53LifecycleRequest,
     ) -> Result<p53_types::P53LifecycleOutcome, StepError> {
         Err(not_applicable(self.kind(), "Phase 53 lifecycle workflow"))
+    }
+
+    // ── Phase 54 Unified Read-Only Query & Measured Bottom-Height Command Surface ──────────────
+
+    fn query_cad_inspection(
+        &mut self,
+        _env: &p54_types::P54QueryEnv<'_>,
+        _model_key: Option<&str>,
+        _include_topology: bool,
+        _expansion_seed_face: Option<u32>,
+    ) -> Result<Result<p54_types::CadModelInspectionReport, p54_types::QueryError>, StepError> {
+        Err(unsupported(self.kind(), "query_cad_inspection"))
+    }
+
+    fn query_cad_measure(
+        &mut self,
+        _env: &p54_types::P54QueryEnv<'_>,
+        _setup_idx: Option<usize>,
+        _target_a: p54_types::CadMeasureTargetSpec,
+        _target_b: Option<p54_types::CadMeasureTargetSpec>,
+    ) -> Result<Result<p54_types::CadMeasurementReport, p54_types::QueryError>, StepError> {
+        Err(unsupported(self.kind(), "query_cad_measure"))
+    }
+
+    fn query_setup_inspection(
+        &mut self,
+        _env: &p54_types::P54QueryEnv<'_>,
+        _setup_idx: usize,
+    ) -> Result<Result<p54_types::SetupInspectionReport, p54_types::QueryError>, StepError> {
+        Err(unsupported(self.kind(), "query_setup_inspection"))
+    }
+
+    fn query_toolpath_summary(
+        &mut self,
+        _env: &p54_types::P54QueryEnv<'_>,
+        _setup_idx: usize,
+        _op_idx: Option<usize>,
+    ) -> Result<Result<p54_types::SetupToolpathSummaryReport, p54_types::QueryError>, StepError>
+    {
+        Err(unsupported(self.kind(), "query_toolpath_summary"))
+    }
+
+    fn query_toolpath_inspection(
+        &mut self,
+        _env: &p54_types::P54QueryEnv<'_>,
+        _setup_idx: usize,
+        _op_idx: usize,
+        _include_clearances: bool,
+    ) -> Result<Result<p54_types::ToolpathInspectionReport, p54_types::QueryError>, StepError> {
+        Err(unsupported(self.kind(), "query_toolpath_inspection"))
+    }
+
+    fn query_simulation_metrics(
+        &mut self,
+        _env: &p54_types::P54QueryEnv<'_>,
+        _setup_idx: Option<usize>,
+        _include_multi_setup: bool,
+        _include_surface_finish: bool,
+    ) -> Result<Result<p54_types::SimulationMetricsReport, p54_types::QueryError>, StepError> {
+        Err(unsupported(self.kind(), "query_simulation_metrics"))
+    }
+
+    fn probe_simulated_stock(
+        &mut self,
+        _env: &p54_types::P54QueryEnv<'_>,
+        _setup_idx: usize,
+        _probe: p54_types::StockCaliperProbe,
+    ) -> Result<Result<p54_types::StockCaliperReport, p54_types::QueryError>, StepError> {
+        Err(unsupported(self.kind(), "probe_simulated_stock"))
+    }
+
+    fn query_setup_clearances(
+        &mut self,
+        _env: &p54_types::P54QueryEnv<'_>,
+        _setup_idx: usize,
+    ) -> Result<Result<p54_types::SetupClearanceReport, p54_types::QueryError>, StepError> {
+        Err(unsupported(self.kind(), "query_setup_clearances"))
+    }
+
+    fn query_sketch_inspection(
+        &mut self,
+        _env: &p54_types::P54QueryEnv<'_>,
+        _sketch_id: &str,
+        _measure_pair: Option<(usize, usize)>,
+        _setup_idx: Option<usize>,
+    ) -> Result<Result<p54_types::SketchInspectionReport, p54_types::QueryError>, StepError> {
+        Err(unsupported(self.kind(), "query_sketch_inspection"))
+    }
+
+    fn query_tool_profile(
+        &mut self,
+        _env: &p54_types::P54QueryEnv<'_>,
+        _tool_id: &str,
+        _probe_dz_mm: &[f64],
+    ) -> Result<Result<p54_types::ToolProfileReport, p54_types::QueryError>, StepError> {
+        Err(unsupported(self.kind(), "query_tool_profile"))
+    }
+
+    fn apply_measured_operation_bottom_height(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _cad_doc: Option<&CadDocument>,
+        _cad_revision: u64,
+        _cache: &ToolpathCache,
+        _req: p54_types::SetOperationBottomHeightRequest,
+    ) -> Result<Result<p54_types::CommandOutcome, p54_types::CommandError>, StepError> {
+        Err(unsupported(
+            self.kind(),
+            "apply_measured_operation_bottom_height",
+        ))
+    }
+
+    fn undo_measured_operation_bottom_height(
+        &mut self,
+        _project: &mut ProjectDocument,
+    ) -> Result<Option<String>, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "undo_measured_operation_bottom_height",
+        ))
     }
 
     /// Returns `true` iff this driver's state is eligible for pure-data `PrefixSnapshot` caching

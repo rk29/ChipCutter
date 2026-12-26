@@ -7,7 +7,7 @@ use chip_cad::CadDocument;
 use chip_machines::{MachineDefinition, export_machine_to_path};
 use chip_post::PostOutputFile;
 use chip_project::{ProjectDocument, ProjectValidationReport, ToolpathCache};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::{
     driver::{
@@ -180,30 +180,6 @@ impl McpDriver {
             if req.surface_finish {
                 obj.insert("surface_finish".to_string(), json!(true));
             }
-            if req.verify_tabs {
-                obj.insert("verify_tabs".to_string(), json!(true));
-            }
-            if !req.probe_rays.is_empty() {
-                let rays: Vec<Value> = req
-                    .probe_rays
-                    .iter()
-                    .map(|&(o, d)| {
-                        json!({
-                            "origin": [o.x, o.y, o.z],
-                            "dir": [d.x, d.y, d.z],
-                        })
-                    })
-                    .collect();
-                obj.insert("probe_rays".to_string(), json!(rays));
-            }
-            if !req.rotary_u_zones.is_empty() {
-                let zones: Vec<Value> = req
-                    .rotary_u_zones
-                    .iter()
-                    .map(|&(lo, hi)| json!({ "u_min_mm": lo, "u_max_mm": hi }))
-                    .collect();
-                obj.insert("rotary_u_zones".to_string(), json!(zones));
-            }
             if let Some(cl_ops) = req.cl_override {
                 let setup = &req.project.setups[req.setup_idx];
                 let mut ops_map = BTreeMap::new();
@@ -271,6 +247,7 @@ impl McpDriver {
                 ));
             }
         }
+        self.last_sim_session = Some(session);
         let mut converted = convert_sim_report(setup_rep);
         if let Some(ref stl_p) = stl_export_path {
             let stl_bytes = fs::read(stl_p).map_err(|e| {
@@ -316,6 +293,7 @@ impl McpDriver {
                 "MCP `simulate(all_setups=true)` missing `cumulative_error_report`".to_string(),
             ));
         }
+        self.last_sim_session = Some(session);
         Ok(parsed.setups.into_iter().map(convert_sim_report).collect())
     }
 

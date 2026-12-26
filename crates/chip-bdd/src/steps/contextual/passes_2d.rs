@@ -729,7 +729,6 @@ fn apply_automatic_seam_tabs(world: &mut BddWorld) -> Result<(), StepError> {
     params.tab_height_mm = Some(tab_height);
     params.part_bottom_z_wcs = Some(part_bottom_z_wcs);
     params.tool_radius_mm = Some(0.5 * tool_d);
-    world.cursor.sim_plan.verify_tabs = true;
     Ok(())
 }
 

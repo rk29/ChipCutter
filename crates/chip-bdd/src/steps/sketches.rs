@@ -1047,6 +1047,7 @@ pub(crate) fn when_import_dxf_with_inch_override(world: &mut BddWorld) -> Result
 }
 
 /// Verifies DXF report scale and exact sketch AABB match `[0..expected_w_mm] x [0..expected_h_mm]`.
+#[cfg(test)]
 pub fn verify_dxf_inch_dimensions(
     report: &DxfImportReport,
     expected_w_mm: f64,
@@ -1078,22 +1079,78 @@ pub fn verify_dxf_inch_dimensions(
     Ok(())
 }
 
+fn inspect_standalone_sketch_via_driver(
+    world: &mut BddWorld,
+    sketch: &SketchLayer,
+) -> Result<crate::driver::p54_types::SketchInspectionReport, StepError> {
+    let mut proj = ProjectDocument::new("Sketch Inspection");
+    proj.sketches.push(sketch.clone());
+    let empty_files = std::collections::BTreeMap::new();
+    let env = crate::driver::p54_types::P54QueryEnv {
+        project: Some(&proj),
+        cad_doc: None,
+        primary_model_bytes: None,
+        model_files: &empty_files,
+        cad_revision: world.cad_revision,
+        toolpath_cache: &world.toolpath_cache,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let rep = world
+        .driver
+        .query_sketch_inspection(&env, &sketch.id, None, None)?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "query_sketch_inspection('{}') failed: {e}",
+                sketch.id
+            ))
+        })?;
+    world.mark_driver_exercised();
+    Ok(rep)
+}
+
 fn then_dxf_dimensions_match_mm(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .sketches
-        .dxf_import
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sketches.dxf_import".to_string()))?;
-    let report = st
-        .report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("dxf_import.report".to_string()))?;
-    verify_dxf_inch_dimensions(
-        report,
-        st.outer_w_in * MM_PER_INCH,
-        st.outer_h_in * MM_PER_INCH,
-        VECTOR_IMPORT_TOL_MM,
-    )
+    let (unit_scale, expected_w_mm, expected_h_mm, sketch) = {
+        let st = world
+            .sketches
+            .dxf_import
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("sketches.dxf_import".to_string()))?;
+        let report = st
+            .report
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("dxf_import.report".to_string()))?;
+        (
+            report.unit_scale_to_mm,
+            st.outer_w_in * MM_PER_INCH,
+            st.outer_h_in * MM_PER_INCH,
+            report.sketch.clone(),
+        )
+    };
+    if (unit_scale - MM_PER_INCH).abs() > 1e-6 {
+        return Err(StepError::Assertion(format!(
+            "expected DXF unit_scale_to_mm == {MM_PER_INCH}, got {unit_scale}"
+        )));
+    }
+    let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
+    if !insp.has_geometry {
+        return Err(StepError::Assertion(
+            "imported DXF sketch has no geometry".to_string(),
+        ));
+    }
+    if insp.aabb_min_xy[0].abs() > VECTOR_IMPORT_TOL_MM
+        || insp.aabb_min_xy[1].abs() > VECTOR_IMPORT_TOL_MM
+        || (insp.aabb_max_xy[0] - expected_w_mm).abs() > VECTOR_IMPORT_TOL_MM
+        || (insp.aabb_max_xy[1] - expected_h_mm).abs() > VECTOR_IMPORT_TOL_MM
+    {
+        return Err(StepError::Assertion(format!(
+            "imported DXF bounds min={:?} max={:?} differ from expected [0..{expected_w_mm:.3}] x [0..{expected_h_mm:.3}]",
+            insp.aabb_min_xy, insp.aabb_max_xy
+        )));
+    }
+    Ok(())
 }
 
 fn then_dxf_non_printing_layer_omitted(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1243,73 +1300,85 @@ pub(crate) fn when_import_svg_with_dpi(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-/// Verifies SVG report canvas size and shape bounds match `(px * 25.4 / dpi)` with `+Y up` flip.
-pub fn verify_svg_dpi_and_orientation(
-    report: &SvgImportReport,
-    st: &SvgImportScenarioState,
-    tol_mm: f64,
-) -> Result<(), StepError> {
-    let px_to_mm = MM_PER_INCH / st.dpi;
-    let expected_canvas_w = st.canvas_w_px * px_to_mm;
-    let expected_canvas_h = st.canvas_h_px * px_to_mm;
-
-    if (report.canvas_size_mm.x - expected_canvas_w).abs() > tol_mm
-        || (report.canvas_size_mm.y - expected_canvas_h).abs() > tol_mm
+fn then_svg_dimensions_match_dpi(world: &mut BddWorld) -> Result<(), StepError> {
+    let (
+        canvas_size_mm,
+        dpi,
+        canvas_w_px,
+        canvas_h_px,
+        rect_x_px,
+        rect_y_px,
+        rect_w_px,
+        rect_h_px,
+        sketch,
+    ) = {
+        let st = world
+            .sketches
+            .svg_import
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("sketches.svg_import".to_string()))?;
+        let report = st
+            .report
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("svg_import.report".to_string()))?;
+        (
+            report.canvas_size_mm,
+            st.dpi,
+            st.canvas_w_px,
+            st.canvas_h_px,
+            st.rect_x_px,
+            st.rect_y_px,
+            st.rect_w_px,
+            st.rect_h_px,
+            report.sketch.clone(),
+        )
+    };
+    let px_to_mm = MM_PER_INCH / dpi;
+    let expected_canvas_w = canvas_w_px * px_to_mm;
+    let expected_canvas_h = canvas_h_px * px_to_mm;
+    if (canvas_size_mm.x - expected_canvas_w).abs() > VECTOR_IMPORT_TOL_MM
+        || (canvas_size_mm.y - expected_canvas_h).abs() > VECTOR_IMPORT_TOL_MM
     {
         return Err(StepError::Assertion(format!(
-            "SVG canvas_size_mm {:?} differs from expected ({expected_canvas_w:.3}, {expected_canvas_h:.3}) at {} DPI",
-            report.canvas_size_mm, st.dpi
+            "SVG canvas_size_mm {canvas_size_mm:?} differs from expected ({expected_canvas_w:.3}, {expected_canvas_h:.3}) at {dpi} DPI"
         )));
     }
-
-    let aabb = report.sketch.exact_aabb();
-    let expected_min_x = st.rect_x_px * px_to_mm;
-    let expected_max_x = (st.rect_x_px + st.rect_w_px) * px_to_mm;
-    let expected_min_y = (st.canvas_h_px - (st.rect_y_px + st.rect_h_px)) * px_to_mm;
-    let expected_max_y = (st.canvas_h_px - st.rect_y_px) * px_to_mm;
-
-    if (aabb.min.x - expected_min_x).abs() > tol_mm
-        || (aabb.max.x - expected_max_x).abs() > tol_mm
-        || (aabb.min.y - expected_min_y).abs() > tol_mm
-        || (aabb.max.y - expected_max_y).abs() > tol_mm
+    let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
+    let expected_min_x = rect_x_px * px_to_mm;
+    let expected_max_x = (rect_x_px + rect_w_px) * px_to_mm;
+    let expected_min_y = (canvas_h_px - (rect_y_px + rect_h_px)) * px_to_mm;
+    let expected_max_y = (canvas_h_px - rect_y_px) * px_to_mm;
+    if (insp.aabb_min_xy[0] - expected_min_x).abs() > VECTOR_IMPORT_TOL_MM
+        || (insp.aabb_max_xy[0] - expected_max_x).abs() > VECTOR_IMPORT_TOL_MM
+        || (insp.aabb_min_xy[1] - expected_min_y).abs() > VECTOR_IMPORT_TOL_MM
+        || (insp.aabb_max_xy[1] - expected_max_y).abs() > VECTOR_IMPORT_TOL_MM
     {
         return Err(StepError::Assertion(format!(
             "SVG shape bounds min={:?} max={:?} differ from expected X=[{expected_min_x:.3}..{expected_max_x:.3}] Y=[{expected_min_y:.3}..{expected_max_y:.3}]",
-            aabb.min, aabb.max
+            insp.aabb_min_xy, insp.aabb_max_xy
         )));
     }
     Ok(())
 }
 
-fn then_svg_dimensions_match_dpi(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .sketches
-        .svg_import
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sketches.svg_import".to_string()))?;
-    let report = st
-        .report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("svg_import.report".to_string()))?;
-    verify_svg_dpi_and_orientation(report, st, VECTOR_IMPORT_TOL_MM)
-}
-
 fn then_svg_upper_shape_flipped_y_up(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .sketches
-        .svg_import
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sketches.svg_import".to_string()))?;
-    let report = st
-        .report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("svg_import.report".to_string()))?;
-    let aabb = report.sketch.exact_aabb();
-    let mid_y_mm = 0.5 * report.canvas_size_mm.y;
-    if aabb.min.y <= mid_y_mm {
+    let (mid_y_mm, sketch) = {
+        let st = world
+            .sketches
+            .svg_import
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("sketches.svg_import".to_string()))?;
+        let report = st
+            .report
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("svg_import.report".to_string()))?;
+        (0.5 * report.canvas_size_mm.y, report.sketch.clone())
+    };
+    let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
+    if insp.aabb_min_xy[1] <= mid_y_mm {
         return Err(StepError::Assertion(format!(
             "SVG upper-quadrant shape was not flipped into +Y up machining orientation: min.y={:.3} <= canvas mid_y={mid_y_mm:.3}",
-            aabb.min.y
+            insp.aabb_min_xy[1]
         )));
     }
     Ok(())
@@ -1606,21 +1675,20 @@ fn then_single_line_produces_open_strokes_no_regions(
 }
 
 fn then_single_line_matches_height(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .sketches
-        .typography
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sketches.typography".to_string()))?;
-    let aabb = st
-        .single_line_strokes
-        .iter()
-        .fold(Aabb2::EMPTY, |acc, p| acc.union(&p.exact_aabb()));
-    let tol = (st.cap_height_mm * 0.12).max(0.8);
-    if (aabb.size().y - st.cap_height_mm).abs() > tol {
+    let (cap_height_mm, sketch) = {
+        let st = world
+            .sketches
+            .typography
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("sketches.typography".to_string()))?;
+        (st.cap_height_mm, st.sketch.clone())
+    };
+    let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
+    let tol = (cap_height_mm * 0.12).max(0.8);
+    if (insp.size_xy[1] - cap_height_mm).abs() > tol {
         return Err(StepError::Assertion(format!(
-            "single-line stroke height {:.3} mm differs from generated cap_height {:.3} mm (tol={tol:.3})",
-            aabb.size().y,
-            st.cap_height_mm
+            "single-line stroke height {:.3} mm differs from generated cap_height {cap_height_mm:.3} mm (tol={tol:.3})",
+            insp.size_xy[1],
         )));
     }
     Ok(())

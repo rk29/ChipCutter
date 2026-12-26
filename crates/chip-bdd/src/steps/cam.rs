@@ -458,7 +458,6 @@ pub(crate) fn attach_manual_holding_tabs(
     params.tab_count = Some(tab_count);
     params.tab_width_mm = Some(tab_width);
     params.tab_height_mm = Some(tab_height);
-    world.cursor.sim_plan.verify_tabs = true;
     Ok(())
 }
 

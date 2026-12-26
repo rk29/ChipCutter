@@ -11,7 +11,7 @@ use chip_cam::{
     PocketBoundaryMode, PocketPassOrder, PocketStrategyKind, Setup, SetupModelTransform,
     SetupPartPlacement, StockConfig, StrategyParams, WcsOriginMode, WorkOffsetSlot,
 };
-use chip_math::{DVec3, DisplayUnit, ParamLength};
+use chip_math::{DisplayUnit, ParamLength};
 use chip_project::{
     ModelEntry, ProjectDocument, apply_part_pattern, compose_setup_cad_document, compute_sha256_hex,
 };
@@ -27,9 +27,7 @@ use crate::{
     },
     driver::p52_types::{
         P52CoreOutcome, P52CoreRequest, P52ProbeSpec, verify_mesh_summary_closed_outer_silhouette,
-        verify_mesh_summary_external_boss_dia, verify_mesh_summary_internal_hole_dia,
-        verify_mesh_summary_min_horizontal_planes, verify_patterned_drill_hole_spacing,
-        verify_simulated_stock_probes, verify_stl_operation_non_empty_cutting_toolpath,
+        verify_mesh_summary_external_boss_dia, verify_patterned_drill_hole_spacing,
     },
     registry::{StepError, StepRegistry},
     steps::{
@@ -274,17 +272,33 @@ fn when_inspect_imported_model_feature_summary(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
+fn query_mesh_cad_inspection(
+    world: &mut BddWorld,
+) -> Result<crate::driver::p54_types::CadModelInspectionReport, StepError> {
+    world
+        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, true, None))?
+        .map_err(|e| StepError::Assertion(format!("STL query_cad_inspection failed: {e}")))
+}
+
 fn then_summary_reports_min_horizontal_planes(
     world: &mut BddWorld,
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let min_planes: usize = args.usize("min_planes")?;
-    let summary = world
-        .p52
-        .mesh_feature_summary
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mesh_feature_summary".to_string()))?;
-    verify_mesh_summary_min_horizontal_planes(summary, min_planes)
+    let rep = query_mesh_cad_inspection(world)?;
+    let horiz_planes = rep.faces_topology.as_ref().map_or(0, |faces| {
+        faces
+            .iter()
+            .filter(|f| f.surface_kind == "plane" && f.normal_or_axis[2].abs() >= 0.99)
+            .count()
+    });
+    if horiz_planes < min_planes {
+        return Err(StepError::Assertion(format!(
+            "expected at least {min_planes} horizontal planar faces in STL inspection report, got {horiz_planes} (total planar={})",
+            rep.planar_face_count
+        )));
+    }
+    Ok(())
 }
 
 fn then_summary_reports_internal_hole_dia(
@@ -292,12 +306,22 @@ fn then_summary_reports_internal_hole_dia(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let dia = args.var_num("dia")?;
-    let summary = world
-        .p52
-        .mesh_feature_summary
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mesh_feature_summary".to_string()))?;
-    verify_mesh_summary_internal_hole_dia(summary, dia, 0.05)
+    let rep = query_mesh_cad_inspection(world)?;
+    let matched = rep
+        .logical_coaxial_holes
+        .iter()
+        .any(|h| (h.diameter_mm - dia).abs() <= 0.05);
+    if !matched {
+        let diams: Vec<f64> = rep
+            .logical_coaxial_holes
+            .iter()
+            .map(|h| h.diameter_mm)
+            .collect();
+        return Err(StepError::Assertion(format!(
+            "expected internal cylindrical hole diameter {dia:.3} mm +/- 0.05 mm, got {diams:?}"
+        )));
+    }
+    Ok(())
 }
 
 fn then_summary_reports_external_boss_dia(
@@ -305,6 +329,12 @@ fn then_summary_reports_external_boss_dia(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let dia = args.var_num("dia")?;
+    let rep = query_mesh_cad_inspection(world)?;
+    if rep.external_cylindrical_face_count == 0 {
+        return Err(StepError::Assertion(
+            "expected at least one external cylindrical boss face in STL inspection report".into(),
+        ));
+    }
     let summary = world
         .p52
         .mesh_feature_summary
@@ -314,6 +344,13 @@ fn then_summary_reports_external_boss_dia(
 }
 
 fn then_summary_reports_closed_outer_silhouette(world: &mut BddWorld) -> Result<(), StepError> {
+    let rep = query_mesh_cad_inspection(world)?;
+    if rep.edge_count == 0 || rep.face_count == 0 {
+        return Err(StepError::Assertion(format!(
+            "expected closed outer silhouette with selectable edges, got face_count={}, edge_count={}",
+            rep.face_count, rep.edge_count
+        )));
+    }
     let summary = world
         .p52
         .mesh_feature_summary
@@ -582,10 +619,6 @@ fn given_stl_mesh_cam_operation(world: &mut BddWorld, args: &StepArgs) -> Result
     world.cursor.active_op_idx = Some(0);
     world.p52.mesh_cam_strategy = Some(strategy);
     world.p52.mesh_cam_op_id = Some(op_id);
-    world.cursor.sim_plan.probe_rays = probes
-        .iter()
-        .map(|p| (DVec3::new(p.x_wcs, p.y_wcs, p.z_start_wcs), DVec3::NEG_Z))
-        .collect();
     world.p52.mesh_cam_probes = probes;
     Ok(())
 }
@@ -594,38 +627,48 @@ fn then_stl_op_generates_non_empty_toolpath(
     world: &mut BddWorld,
     strategy: P52MeshCamStrategy,
 ) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup = project
-        .setups
-        .get(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    let op_id = world
-        .p52
-        .mesh_cam_op_id
-        .as_deref()
-        .or_else(|| setup.operations.first().map(|o| o.id.as_str()))
-        .ok_or_else(|| StepError::MissingState("mesh_cam_op_id".to_string()))?;
-    let op_idx = setup
-        .operations
-        .iter()
-        .position(|o| o.id == op_id)
-        .ok_or_else(|| StepError::MissingState(format!("operation '{op_id}'")))?;
-    let (_, tp) = world
-        .toolpath_cache
-        .get_for_operation(project, world.active_setup_idx, op_idx, world.cad_revision)
-        .ok_or_else(|| StepError::MissingState("cached STL 2.5D toolpath".to_string()))?;
-    verify_stl_operation_non_empty_cutting_toolpath(&tp, strategy)
+    let setup_idx = world.active_setup_idx;
+    let op_idx = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let setup = project
+            .setups
+            .get(setup_idx)
+            .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+        let op_id = world
+            .p52
+            .mesh_cam_op_id
+            .as_deref()
+            .or_else(|| setup.operations.first().map(|o| o.id.as_str()))
+            .ok_or_else(|| StepError::MissingState("mesh_cam_op_id".to_string()))?;
+        setup
+            .operations
+            .iter()
+            .position(|o| o.id == op_id)
+            .ok_or_else(|| StepError::MissingState(format!("operation '{op_id}'")))?
+    };
+    let summary = world
+        .query_with_driver(|drv, env| drv.query_toolpath_summary(env, setup_idx, Some(op_idx)))?
+        .map_err(|e| StepError::Assertion(format!("query STL toolpath summary failed: {e}")))?;
+    let op_sum = summary.operations.first().ok_or_else(|| {
+        StepError::Assertion("toolpath summary returned 0 operations".to_string())
+    })?;
+    let non_rapid = op_sum.segment_count.saturating_sub(op_sum.rapid_move_count);
+    if non_rapid == 0 || op_sum.cutting_distance_mm <= 1e-3 {
+        return Err(StepError::Assertion(format!(
+            "expected non-empty cutting toolpath for STL {strategy:?} operation, got {non_rapid} non-rapid segs ({:.4} mm)",
+            op_sum.cutting_distance_mm
+        )));
+    }
+    Ok(())
 }
 
 fn then_simulated_stock_matches_stl_feature(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    verify_simulated_stock_probes(sim, &world.p52.mesh_cam_probes)
+    let probes = world.p52.mesh_cam_probes.clone();
+    let _ = crate::steps::p52_vertical_pocket::probe_and_verify_p52_stock_probes(world, &probes)?;
+    Ok(())
 }
 
 fn given_pocket_selecting_detected_stl_convex_end_face(

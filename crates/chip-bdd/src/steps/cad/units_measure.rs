@@ -1,6 +1,8 @@
 //! BDD steps for `behavior/cad/step_units_and_face_measurement.feature`.
 
-use chip_cad::{CadDocument, MeasurementResult, StepUnitKind, SurfaceKind};
+#[cfg(test)]
+use chip_cad::CadDocument;
+use chip_cad::{MeasurementResult, StepUnitKind, SurfaceKind};
 use chip_math::MM_PER_INCH;
 
 use super::state::{DIHEDRAL_ANGLE_TOL_DEG, INCH_STEP_BOUND_TOL_MM, PARALLEL_GAP_TOL_MM};
@@ -38,6 +40,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
 // ════════════════════════════════════════════════════════════════════════════════════════════════
 
 /// Verifies an imported STEP document was recognized as inches and converted to expected mm bounds.
+#[cfg(test)]
 pub fn verify_imperial_inch_bounds(
     doc: &CadDocument,
     expected_mm: [f64; 3],
@@ -184,6 +187,7 @@ pub(super) fn when_import_imperial_step_model(world: &mut BddWorld) -> Result<()
         .driver
         .import_step("imperial_part.step", &step_bytes)?;
     world.mark_driver_exercised();
+    world.set_primary_model_bytes("imperial_part.step", step_bytes);
     world.cad_doc = Some(doc);
     Ok(())
 }
@@ -193,17 +197,31 @@ fn then_verify_imperial_inch_bounds(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected = [args.var_num("w")?, args.var_num("d")?, args.var_num("h")?];
-    let sz = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::Execution("missing imported CAD doc".to_string()))?;
-        verify_imperial_inch_bounds(doc, expected, INCH_STEP_BOUND_TOL_MM)?;
-        doc.aabb_mm.size()
-    };
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
+        .map_err(|e| {
+            StepError::Assertion(format!("imperial STEP query_cad_inspection failed: {e}"))
+        })?;
+    if rep.detected_unit != StepUnitKind::Inch {
+        return Err(StepError::Assertion(format!(
+            "expected StepUnitKind::Inch, got {:?}",
+            rep.detected_unit
+        )));
+    }
+    let sz = rep.size_mm;
+    for (ax, (actual, exp)) in ["X", "Y", "Z"]
+        .into_iter()
+        .zip(sz.into_iter().zip(expected))
+    {
+        if (actual - exp).abs() > INCH_STEP_BOUND_TOL_MM {
+            return Err(StepError::Assertion(format!(
+                "converted imperial {ax} bound {actual:.3} mm differs from expected {exp:.3} mm (tol {INCH_STEP_BOUND_TOL_MM} mm)"
+            )));
+        }
+    }
     world.record_observation(
         "imperial_step_bounds_mm",
-        format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
+        format!("{:.3} x {:.3} x {:.3}", sz[0], sz[1], sz[2]),
     );
     Ok(())
 }

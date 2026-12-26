@@ -8,7 +8,7 @@ use chip_cad::CadDocument;
 use chip_cam::resolve_setup_fixtures_parametric;
 use chip_cli::CliRunOutput;
 use chip_machines::MachineDefinition;
-use chip_math::{Aabb3, DVec2, DVec3};
+use chip_math::DVec3;
 use chip_post::PostOutputFile;
 use chip_project::{
     AllSetupsSimRequest, BundleError, ProjectDocument, ProjectIoError, ProjectValidationReport,
@@ -20,18 +20,17 @@ use chip_project::{
     validate_project_with_parts,
 };
 use chip_sim::{
-    Axis3, HeightfieldStock, SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice,
-    SimEngineKind, SimMeshOptions, SimOperationInput, SimResolution, SimStockColorMode,
-    SimStockMesh, SimulatedStock, TriDexelStock, chip_stock::tridexel::spans_contain_coord,
-    extract_tridexel_target_from_cad, run_setup_simulation, stock_shape_spec_from_cam,
+    SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice, SimEngineKind,
+    SimMeshOptions, SimOperationInput, SimResolution, SimStockColorMode, SimStockMesh,
+    TriDexelStock, extract_tridexel_target_from_cad, run_setup_simulation,
+    stock_shape_spec_from_cam,
 };
 
 use crate::{
     driver::{
         DriverBundleErrorKind, DriverBundleRoundtripOutcome, DriverPostRequest,
-        DriverProjectOpenOutcome, DriverRayProbeResult, DriverRaySpan, DriverSimResult,
-        DriverSimSetupRequest, DriverSmoothPreviewSummary, DriverTabCheck, DriverTabVerification,
-        DriverUnsafeBundleError, in_process::InProcessDriver,
+        DriverProjectOpenOutcome, DriverSimResult, DriverSimSetupRequest,
+        DriverSmoothPreviewSummary, DriverUnsafeBundleError, in_process::InProcessDriver,
     },
     registry::StepError,
 };
@@ -239,25 +238,6 @@ impl InProcessDriver {
         } else {
             None
         };
-        let ray_probes: Vec<DriverRayProbeResult> = req
-            .probe_rays
-            .iter()
-            .map(|&(origin, dir)| {
-                let d = dir.normalize_or_zero();
-                in_process_probe_ray(&sim.final_stock, origin, d)
-            })
-            .collect();
-        let tab_verification = if req.verify_tabs {
-            Some(in_process_verify_tabs(
-                req.project,
-                req.setup_idx,
-                req.cache,
-                req.cad_revision,
-                &sim,
-            ))
-        } else {
-            None
-        };
 
         let exported_stock_stl_bytes = if req.export_stock_stl {
             let mesh =
@@ -267,10 +247,11 @@ impl InProcessDriver {
             None
         };
 
+        if let Some(setup) = req.project.setups.get(req.setup_idx) {
+            self.p54_sim_results.insert(setup.id.clone(), sim.clone());
+        }
         let mut out = DriverSimResult::from_in_process(sim);
         out.smooth_preview = smooth_preview;
-        out.ray_probes = ray_probes;
-        out.tab_verification = tab_verification;
         out.exported_stock_stl_bytes = exported_stock_stl_bytes;
         Ok(out)
     }
@@ -307,6 +288,11 @@ impl InProcessDriver {
         })
         .map_err(|e| StepError::Execution(format!("simulate_all_setups failed: {e}")))?;
 
+        for (idx, sim) in sims.iter().enumerate() {
+            if let Some(setup) = project.setups.get(idx) {
+                self.p54_sim_results.insert(setup.id.clone(), sim.clone());
+            }
+        }
         Ok(sims
             .into_iter()
             .map(DriverSimResult::from_in_process)
@@ -471,305 +457,6 @@ fn in_process_smooth_preview(
         volume_after_mm3,
         volume_delta_mm3,
         metrology_invariant: volume_delta_mm3 <= 1e-9 && error_identical,
-    }
-}
-
-fn in_process_ray_spans_from_axis(
-    origin: DVec3,
-    dir: DVec3,
-    axis: Axis3,
-    raw_spans: &[(f64, f64)],
-) -> Vec<DriverRaySpan> {
-    let o_w = axis.get(origin);
-    let d_w = axis.get(dir);
-    if d_w.abs() <= 1e-12 {
-        return Vec::new();
-    }
-    let mut intervals: Vec<(f64, f64)> = Vec::with_capacity(raw_spans.len());
-    for &(lo, hi) in raw_spans {
-        let mut t0 = (lo - o_w) / d_w;
-        let mut t1 = (hi - o_w) / d_w;
-        if t0 > t1 {
-            std::mem::swap(&mut t0, &mut t1);
-        }
-        if t1 < 0.0 {
-            continue;
-        }
-        let t_enter = t0.max(0.0);
-        if t1 > t_enter + 1e-9 {
-            intervals.push((t_enter, t1));
-        }
-    }
-    intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
-    intervals
-        .into_iter()
-        .map(|(t_enter, t_exit)| {
-            let pe = origin + dir * t_enter;
-            let px = origin + dir * t_exit;
-            DriverRaySpan {
-                t_enter,
-                t_exit,
-                length_mm: t_exit - t_enter,
-                entry_wcs: [pe.x, pe.y, pe.z],
-                exit_wcs: [px.x, px.y, px.z],
-            }
-        })
-        .collect()
-}
-
-pub(crate) fn in_process_probe_ray(
-    stock: &SimulatedStock,
-    origin: DVec3,
-    dir: DVec3,
-) -> DriverRayProbeResult {
-    let spans = match stock {
-        SimulatedStock::TriDexel(td) => {
-            let aligned_axis = if dir.y.abs() <= 1e-6 && dir.z.abs() <= 1e-6 {
-                Some(Axis3::X)
-            } else if dir.x.abs() <= 1e-6 && dir.z.abs() <= 1e-6 {
-                Some(Axis3::Y)
-            } else if dir.x.abs() <= 1e-6 && dir.y.abs() <= 1e-6 {
-                Some(Axis3::Z)
-            } else {
-                None
-            };
-            if let Some(axis) = aligned_axis {
-                let u_ax = axis.u_axis();
-                let v_ax = axis.v_axis();
-                let iu = ((u_ax.get(origin) - u_ax.get(td.origin_wcs)) / td.pitch(u_ax)).floor()
-                    as isize;
-                let iv = ((v_ax.get(origin) - v_ax.get(td.origin_wcs)) / td.pitch(v_ax)).floor()
-                    as isize;
-                if iu >= 0
-                    && iv >= 0
-                    && (iu as usize) < td.dim(u_ax)
-                    && (iv as usize) < td.dim(v_ax)
-                {
-                    let raw: Vec<(f64, f64)> = td
-                        .plane(axis)
-                        .ray_spans(iu as usize, iv as usize)
-                        .iter()
-                        .map(|s| (s.min_mm, s.max_mm))
-                        .collect();
-                    in_process_ray_spans_from_axis(origin, dir, axis, &raw)
-                } else {
-                    Vec::new()
-                }
-            } else {
-                // Majority-vote fallback along oblique rays
-                let aabb = td.aabb_wcs();
-                if let Some((t0, t1)) = ray_aabb_interval(origin, dir, aabb) {
-                    let step = (td.mean_pitch_mm() * 0.25).max(0.02);
-                    let n = (((t1 - t0) / step).ceil() as usize).clamp(1, 200_000);
-                    let dt = (t1 - t0) / (n as f64);
-                    let mut out = Vec::new();
-                    let mut inside = false;
-                    let mut s0 = t0;
-                    for k in 0..=n {
-                        let t = t0 + (k as f64) * dt;
-                        let p = origin + dir * (t + 0.5 * dt);
-                        let solid = k < n && {
-                            let mut votes = 0u8;
-                            for ax in Axis3::ALL {
-                                let ua = ax.u_axis();
-                                let va = ax.v_axis();
-                                let iu = ((ua.get(p) - ua.get(td.origin_wcs)) / td.pitch(ua))
-                                    .floor() as isize;
-                                let iv = ((va.get(p) - va.get(td.origin_wcs)) / td.pitch(va))
-                                    .floor() as isize;
-                                if iu >= 0
-                                    && iv >= 0
-                                    && (iu as usize) < td.dim(ua)
-                                    && (iv as usize) < td.dim(va)
-                                    && spans_contain_coord(
-                                        &td.plane(ax).ray_spans(iu as usize, iv as usize),
-                                        ax.get(p),
-                                    )
-                                {
-                                    votes += 1;
-                                }
-                            }
-                            votes >= 2
-                        };
-                        if solid && !inside {
-                            s0 = t;
-                            inside = true;
-                        } else if !solid && inside {
-                            if t > s0 + 1e-9 {
-                                let pe = origin + dir * s0;
-                                let px = origin + dir * t;
-                                out.push(DriverRaySpan {
-                                    t_enter: s0,
-                                    t_exit: t,
-                                    length_mm: t - s0,
-                                    entry_wcs: [pe.x, pe.y, pe.z],
-                                    exit_wcs: [px.x, px.y, px.z],
-                                });
-                            }
-                            inside = false;
-                        }
-                    }
-                    out
-                } else {
-                    Vec::new()
-                }
-            }
-        }
-        SimulatedStock::Heightfield(hf) => in_process_probe_hf(hf, origin, dir),
-        SimulatedStock::Cylindrical(_) => Vec::new(),
-    };
-    DriverRayProbeResult {
-        origin_wcs: [origin.x, origin.y, origin.z],
-        dir_wcs: [dir.x, dir.y, dir.z],
-        hit: !spans.is_empty(),
-        span_count: spans.len(),
-        spans,
-    }
-}
-
-fn in_process_probe_hf(hf: &HeightfieldStock, origin: DVec3, dir: DVec3) -> Vec<DriverRaySpan> {
-    if dir.x.abs() <= 1e-6 && dir.y.abs() <= 1e-6 {
-        let Some(top_z) = hf.sample_stock_z(origin.x, origin.y) else {
-            return Vec::new();
-        };
-        if top_z <= hf.min_bottom_z_mm + 1e-9 {
-            return Vec::new();
-        }
-        return in_process_ray_spans_from_axis(
-            origin,
-            dir,
-            Axis3::Z,
-            &[(hf.min_bottom_z_mm, top_z)],
-        );
-    }
-    Vec::new()
-}
-
-fn ray_aabb_interval(origin: DVec3, dir: DVec3, aabb: Aabb3) -> Option<(f64, f64)> {
-    let mut tmin = 0.0_f64;
-    let mut tmax = f64::INFINITY;
-    for axis in 0..3 {
-        let (o, d, bmin, bmax) = match axis {
-            0 => (origin.x, dir.x, aabb.min.x, aabb.max.x),
-            1 => (origin.y, dir.y, aabb.min.y, aabb.max.y),
-            _ => (origin.z, dir.z, aabb.min.z, aabb.max.z),
-        };
-        if d.abs() <= 1e-12 {
-            if o < bmin || o > bmax {
-                return None;
-            }
-        } else {
-            let mut t1 = (bmin - o) / d;
-            let mut t2 = (bmax - o) / d;
-            if t1 > t2 {
-                std::mem::swap(&mut t1, &mut t2);
-            }
-            tmin = tmin.max(t1);
-            tmax = tmax.min(t2);
-            if tmin > tmax {
-                return None;
-            }
-        }
-    }
-    (tmax >= tmin && tmax >= 0.0).then_some((tmin, tmax))
-}
-
-pub(crate) fn in_process_verify_tabs(
-    proj_doc: &ProjectDocument,
-    setup_idx: usize,
-    cache: &ToolpathCache,
-    cad_revision: u64,
-    sim: &SetupSimulationResult,
-) -> DriverTabVerification {
-    let ready = collect_ready_setup_operations(proj_doc, setup_idx, cache, cad_revision);
-    let mut checks = Vec::new();
-    let mut intact_tabs = 0usize;
-    let mut failed_tabs = 0usize;
-    for item in ready {
-        if item.toolpath.tab_markers_wcs.is_empty() {
-            continue;
-        }
-        let tool_r = 0.5 * item.tool.geometry.cutting_diameter_mm().max(1e-6);
-        for (tab_idx, tab) in item.toolpath.tab_markers_wcs.iter().enumerate() {
-            let part_bottom_z = tab.center_wcs.z;
-            let min_bridge_z = part_bottom_z + (tab.height_mm * 0.45).max(0.35);
-            let center_xy = DVec2::new(tab.center_wcs.x, tab.center_wcs.y);
-            let tan = tab.tangent_xy.normalize_or_zero();
-            let shift = tan * (tab.width_mm + tool_r + 2.0);
-            let (kerf_pt, away_z) = if tab.is_shared_bridge {
-                let away_pos_z = sim
-                    .final_stock
-                    .sample_stock_z(center_xy.x + shift.x, center_xy.y + shift.y)
-                    .unwrap_or(part_bottom_z);
-                let away_neg_z = sim
-                    .final_stock
-                    .sample_stock_z(center_xy.x - shift.x, center_xy.y - shift.y)
-                    .unwrap_or(part_bottom_z);
-                (center_xy, away_pos_z.min(away_neg_z))
-            } else {
-                let n_left = DVec2::new(-tan.y, tan.x);
-                let n_right = -n_left;
-                let kerf_left = center_xy + n_left * tool_r;
-                let kerf_right = center_xy + n_right * tool_r;
-                let away_left_z = sim
-                    .final_stock
-                    .sample_stock_z(kerf_left.x + shift.x, kerf_left.y + shift.y)
-                    .unwrap_or(part_bottom_z);
-                let away_right_z = sim
-                    .final_stock
-                    .sample_stock_z(kerf_right.x + shift.x, kerf_right.y + shift.y)
-                    .unwrap_or(part_bottom_z);
-                if away_left_z <= away_right_z {
-                    (kerf_left, away_left_z)
-                } else {
-                    (kerf_right, away_right_z)
-                }
-            };
-            let bridge_z = sim
-                .final_stock
-                .sample_stock_z(kerf_pt.x, kerf_pt.y)
-                .unwrap_or(part_bottom_z);
-            let (intact, detail) = if bridge_z < min_bridge_z {
-                (
-                    false,
-                    Some(format!(
-                        "kerf Z={bridge_z:.3} < min_bridge_z={min_bridge_z:.3}"
-                    )),
-                )
-            } else if bridge_z <= away_z + 0.35 {
-                (
-                    false,
-                    Some(format!(
-                        "bridge Z={bridge_z:.3} not raised above adjacent kerf Z={away_z:.3}"
-                    )),
-                )
-            } else {
-                (true, None)
-            };
-            if intact {
-                intact_tabs += 1;
-            } else {
-                failed_tabs += 1;
-            }
-            checks.push(DriverTabCheck {
-                op_id: item.op.id.clone(),
-                op_name: item.op.name.clone(),
-                tab_index: tab_idx,
-                expected_min_bridge_z_wcs: min_bridge_z,
-                actual_bridge_z_wcs: bridge_z,
-                adjacent_kerf_z_wcs: away_z,
-                intact,
-                detail,
-            });
-        }
-    }
-    let total_tabs = checks.len();
-    DriverTabVerification {
-        total_tabs,
-        intact_tabs,
-        failed_tabs,
-        passed: failed_tabs == 0 && total_tabs > 0,
-        checks,
     }
 }
 

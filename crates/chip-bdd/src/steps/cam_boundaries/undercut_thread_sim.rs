@@ -15,7 +15,10 @@ use chip_tools::{CutterGeometry, SpindleDirection, default_starter_tool_library}
 use super::verify::{verify_diagnostics_report_issue, verify_lollipop_neck_clipping_and_open_air};
 use crate::{
     builders::world_context::apply_sim_plan_to_request,
-    driver::DriverSimSetupRequest,
+    driver::{
+        DriverSimSetupRequest,
+        p54_types::{StockCaliperProbe, StockCaliperReport},
+    },
     registry::{StepError, StepRegistry},
     steps::{
         common::{
@@ -97,14 +100,16 @@ fn then_lollipop_underside_deburr_removes_bevel(world: &mut BddWorld) -> Result<
             "expected >= 10 lollipop underside back-chamfer cut segments (tip Z < 9 mm), got {underside_cut_count}"
         )));
     }
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    if sim.removed_volume_mm3 <= 5.0 {
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
+    if metrics.removed_volume_mm3 <= 5.0 {
         return Err(StepError::Assertion(format!(
             "Lollipop underside back-chamfer expected removed bevel volume > 5 mm³, got {:.3}",
-            sim.removed_volume_mm3
+            metrics.removed_volume_mm3
         )));
     }
     Ok(())
@@ -161,46 +166,42 @@ fn then_lollipop_undercut_preserves_neck_clearance_and_open_air(
 pub(super) fn then_lollipop_undercut_carves_cavity_preserves_roof(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = &world.cam_boundaries;
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    if sim.removed_volume_mm3 <= 15.0 {
+    let wall_len_x = world.cam_boundaries.lollipop_wall_len_x_mm;
+    let lip_y = world.cam_boundaries.lollipop_lip_y_mm;
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
+    if metrics.removed_volume_mm3 <= 15.0 {
         return Err(StepError::Assertion(format!(
             "Undercut3D Lollipop must carve measurable undercut material (> 15 mm³), got {:.3}",
-            sim.removed_volume_mm3
+            metrics.removed_volume_mm3
         )));
     }
-    if let Some(full) = sim.full_result.as_ref() {
-        let td = full
-            .as_tridexel()
-            .ok_or_else(|| StepError::Assertion("expected volumetric stock result".to_string()))?;
-        let y_plane = td.y_plane();
-        let mid_x = 0.5 * st.lollipop_wall_len_x_mm;
-        let u_mid = ((mid_x - y_plane.origin_u_mm) / y_plane.du_mm)
-            .round()
-            .clamp(0.0, (y_plane.nu.saturating_sub(1)) as f64) as usize;
-        let v_z18 = ((18.0 - y_plane.origin_v_mm) / y_plane.dv_mm)
-            .round()
-            .clamp(0.0, (y_plane.nv.saturating_sub(1)) as f64) as usize;
-        let roof_spans = y_plane.ray_spans(u_mid, v_z18);
-        if roof_spans.len() != 1 || roof_spans[0].max_mm <= st.lollipop_lip_y_mm - 0.2 {
-            return Err(StepError::Assertion(format!(
-                "overhanging roof at Z=18 must stay intact out to Y={:.1}, got spans={roof_spans:?}",
-                st.lollipop_lip_y_mm
-            )));
-        }
-    } else {
-        let probe = sim.ray_probes.first().ok_or_else(|| {
-            StepError::Assertion("missing Y-axis overhanging roof ray probe result".to_string())
-        })?;
-        if probe.spans.len() != 1 || probe.spans[0].exit_wcs[1] <= st.lollipop_lip_y_mm - 0.2 {
-            return Err(StepError::Assertion(format!(
-                "overhanging roof at Z=18 must stay intact out to Y={:.1}, got probe={probe:?}",
-                st.lollipop_lip_y_mm
-            )));
-        }
+    let mid_x = 0.5 * wall_len_x;
+    let rep = world
+        .query_with_driver(|drv, env| {
+            drv.probe_simulated_stock(
+                env,
+                setup_idx,
+                StockCaliperProbe::Ray {
+                    origin_wcs: [mid_x, -100.0, 18.0],
+                    dir_wcs: [0.0, 1.0, 0.0],
+                },
+            )
+        })?
+        .map_err(|e| StepError::Assertion(format!("lollipop roof caliper ray failed: {e}")))?;
+    let StockCaliperReport::Ray(probe) = rep else {
+        return Err(StepError::Assertion(
+            "expected StockCaliperReport::Ray for lollipop roof probe".into(),
+        ));
+    };
+    if probe.spans.len() != 1 || probe.spans[0].exit_wcs[1] <= lip_y - 0.2 {
+        return Err(StepError::Assertion(format!(
+            "overhanging roof at Z=18 must stay intact out to Y={lip_y:.1}, got probe={probe:?}"
+        )));
     }
     Ok(())
 }
@@ -220,12 +221,15 @@ pub(super) fn then_pre_drilled_thread_mill_zero_flute_reach(
                 .find(|o| o.kind == OperationKind::ThreadMill)
                 .map(|o| o.id.as_str())
         })
-        .unwrap_or("op_tm_m9");
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    let bad_tm = sim.diagnostics.iter().any(|d| {
+        .unwrap_or("op_tm_m9")
+        .to_string();
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
+    let bad_tm = metrics.diagnostics.iter().any(|d| {
         d.op_id == tm_op_id
             && matches!(
                 d.kind,
@@ -235,7 +239,7 @@ pub(super) fn then_pre_drilled_thread_mill_zero_flute_reach(
     if bad_tm {
         return Err(StepError::Assertion(format!(
             "Thread mill within neck reach must not report gouge or flute-reach diagnostics: {:#?}",
-            sim.diagnostics
+            metrics.diagnostics
         )));
     }
     Ok(())

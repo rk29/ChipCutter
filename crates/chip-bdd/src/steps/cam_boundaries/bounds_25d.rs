@@ -8,6 +8,7 @@ use chip_cam::{MotionRole, SegmentMotion3D};
 use super::verify::verify_cut_x_span_within;
 use crate::{
     context::OpTag,
+    driver::p54_types::{StockCaliperProbe, StockCaliperReport},
     registry::{StepError, StepRegistry},
     steps::common::{cached_toolpath, seg_role},
     world::BddWorld,
@@ -116,6 +117,31 @@ fn then_facing_l_shape_toolpath_avoids_boss_and_quadrant(
     Ok(())
 }
 
+fn probe_top_z_at_xy(world: &mut BddWorld, x: f64, y: f64, label: &str) -> Result<f64, StepError> {
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| {
+            drv.probe_simulated_stock(
+                env,
+                setup_idx,
+                StockCaliperProbe::Ray {
+                    origin_wcs: [x, y, -100.0],
+                    dir_wcs: [0.0, 0.0, 1.0],
+                },
+            )
+        })?
+        .map_err(|e| StepError::Assertion(format!("{label} caliper probe failed: {e}")))?;
+    let StockCaliperReport::Ray(ray) = rep else {
+        return Err(StepError::Assertion(
+            "expected StockCaliperReport::Ray".into(),
+        ));
+    };
+    ray.spans
+        .first()
+        .map(|s| s.exit_wcs[2])
+        .ok_or_else(|| StepError::Assertion(format!("{label} missing from stock")))
+}
+
 fn then_facing_l_shape_sim_clears_deck(world: &mut BddWorld) -> Result<(), StepError> {
     let features = world.cursor.require_model_features()?;
     let arm = features
@@ -125,25 +151,14 @@ fn then_facing_l_shape_sim_clears_deck(world: &mut BddWorld) -> Result<(), StepE
         .deck_z_mm
         .ok_or_else(|| StepError::MissingState("ModelFeatures.deck_z_mm".to_string()))?;
 
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    let sample_probe_z = |idx: usize, label: &str| -> Result<f64, StepError> {
-        sim.ray_probes
-            .get(idx)
-            .and_then(|p| p.spans.first())
-            .map(|s| s.exit_wcs[2])
-            .ok_or_else(|| StepError::Assertion(format!("{label} missing from stock")))
-    };
     let boss_c = 0.5 * arm;
     let far = 1.6 * arm;
-    for (probe_idx, label, x, y) in [
-        (1usize, "lower-right arm", far, boss_c),
-        (2usize, "upper-left arm", boss_c, far),
-        (3usize, "lower-left corner", 5.0, 5.0),
+    for (label, x, y) in [
+        ("lower-right arm", far, boss_c),
+        ("upper-left arm", boss_c, far),
+        ("lower-left corner", 5.0, 5.0),
     ] {
-        let z_deck = sample_probe_z(probe_idx, label)?;
+        let z_deck = probe_top_z_at_xy(world, x, y, label)?;
         if (z_deck - deck_z).abs() > 0.15 {
             return Err(StepError::Assertion(format!(
                 "L-shape {label} ({x:.1}, {y:.1}) expected cleared to {deck_z:.2}, got {z_deck:.3}"
@@ -164,18 +179,8 @@ fn then_facing_l_shape_sim_leaves_boss_and_quadrant_untouched(
         .boss_top_z_mm
         .ok_or_else(|| StepError::MissingState("ModelFeatures.boss_top_z_mm".to_string()))?;
 
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    let sample_probe_z = |idx: usize, label: &str| -> Result<f64, StepError> {
-        sim.ray_probes
-            .get(idx)
-            .and_then(|p| p.spans.first())
-            .map(|s| s.exit_wcs[2])
-            .ok_or_else(|| StepError::Assertion(format!("{label} missing from stock")))
-    };
-    let z_boss = sample_probe_z(0, "boss center")?;
+    let boss_c = 0.5 * arm;
+    let z_boss = probe_top_z_at_xy(world, boss_c, boss_c, "boss center")?;
     if z_boss < boss_top_z - 0.1 {
         return Err(StepError::Assertion(format!(
             "Raised boss center gouged: expected >= {:.2}, got {z_boss:.3}",
@@ -183,7 +188,7 @@ fn then_facing_l_shape_sim_leaves_boss_and_quadrant_untouched(
         )));
     }
     let far = 1.6 * arm;
-    let z_missing = sample_probe_z(4, "missing quadrant probe")?;
+    let z_missing = probe_top_z_at_xy(world, far, far, "missing quadrant probe")?;
     if z_missing < boss_top_z - 0.1 {
         return Err(StepError::Assertion(format!(
             "Missing quadrant ({far:.1}, {far:.1}) must stay untouched at {boss_top_z:.2}, got {z_missing:.3}"

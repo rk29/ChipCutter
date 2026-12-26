@@ -620,24 +620,21 @@ fn then_removed_entity_absent_and_regions_remain(
 fn then_authored_primitives_contour_toolpath_non_empty(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let (_, tp) = world
-        .toolpath_cache
-        .get_for_operation(project, world.active_setup_idx, 0, world.cad_revision)
-        .ok_or_else(|| {
-            StepError::Assertion("2D contour toolpath missing from cache".to_string())
-        })?;
-    let cut_len: f64 = tp.segments_wcs.iter().map(|s| s.length_mm()).sum();
-    if tp.segments_wcs.is_empty() || cut_len <= 10.0 {
+    let setup_idx = world.active_setup_idx;
+    let summary = world
+        .query_with_driver(|drv, env| drv.query_toolpath_summary(env, setup_idx, Some(0)))?
+        .map_err(|e| StepError::Assertion(format!("2D contour toolpath summary failed: {e}")))?;
+    let op_sum = summary.operations.first().ok_or_else(|| {
+        StepError::Assertion("2D contour toolpath summary returned 0 operations".to_string())
+    })?;
+    let total_len = op_sum.cutting_distance_mm + op_sum.rapid_distance_mm;
+    if op_sum.segment_count == 0 || total_len <= 10.0 {
         return Err(StepError::Assertion(format!(
-            "expected non-trivial 2D contour cutting toolpath, got {} segments ({cut_len:.2} mm)",
-            tp.segments_wcs.len(),
+            "expected non-trivial 2D contour cutting toolpath, got {} segments ({total_len:.2} mm)",
+            op_sum.segment_count,
         )));
     }
-    world.record_observation("contour_cut_len_mm", format!("{cut_len:.2}"));
+    world.record_observation("contour_cut_len_mm", format!("{total_len:.2}"));
     Ok(())
 }
 

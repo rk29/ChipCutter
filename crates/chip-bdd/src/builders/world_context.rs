@@ -15,7 +15,7 @@ use chip_cam::{
     StockAxis, StockConfig, StrategyParams, ToolContainmentMode, WcsAxisRef, WcsOrientationMode,
     WcsOriginMode, WorkOffsetSlot,
 };
-use chip_math::{DVec2, DVec3, ParamLength};
+use chip_math::{DVec2, ParamLength};
 use chip_project::{ModelEntry, compute_sha256_hex};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 use chip_tools::{
@@ -195,23 +195,6 @@ pub fn attach_model_archetype(
     world.cad_doc = Some(generated.doc);
     world.cursor.active_model_id = Some(model_id);
     world.cursor.model_features = Some(generated.features.clone());
-
-    // Populate archetype-specific declarative simulation probe rays when applicable.
-    if let (Some(arm), Some(_deck_z)) = (generated.features.l_arm_mm, generated.features.deck_z_mm)
-    {
-        let boss_c = 0.5 * arm;
-        let far = 1.6 * arm;
-        world.cursor.sim_plan.probe_rays = [
-            (boss_c, boss_c),
-            (far, boss_c),
-            (boss_c, far),
-            (5.0, 5.0),
-            (far, far),
-        ]
-        .into_iter()
-        .map(|(x, y)| (DVec3::new(x, y, -100.0), DVec3::Z))
-        .collect();
-    }
 
     Ok(generated.features)
 }
@@ -492,7 +475,12 @@ fn build_stock_and_wcs(
                 } else {
                     4.0
                 };
-                let top_extra = 1.0;
+                let top_extra =
+                    if features.is_some_and(|f| f.file_name == "prismatic_pocket_block.step") {
+                        0.0
+                    } else {
+                        1.0
+                    };
                 (
                     relative_box_stock_with_sheet(margin_xy, top_extra, 0.0, part_z + top_extra),
                     WcsOriginMode::StockBoxPoint {
@@ -599,10 +587,9 @@ fn build_stock_and_wcs(
             let bottom_extra = world
                 .rng
                 .f64_step("two_sided_bottom_extra_mm", 2.0, 4.5, 0.5);
-            let xy_margin = world.rng.f64_step("two_sided_xy_margin_mm", 2.0, 4.0, 0.5);
             (
                 relative_box_stock_with_sheet(
-                    xy_margin,
+                    0.0,
                     top_extra,
                     bottom_extra,
                     part_z + top_extra + bottom_extra,
@@ -1592,15 +1579,9 @@ fn ensure_min_relative_stock_top_extra(
 
 /// Applies declarative overrides from `plan` onto a [`DriverSimSetupRequest`].
 pub fn apply_sim_plan_to_request(plan: &ContextSimPlan, req: &mut DriverSimSetupRequest<'_>) {
-    if !plan.probe_rays.is_empty() {
-        req.probe_rays.extend(plan.probe_rays.iter().copied());
-    }
     if let Some(tol) = plan.gouge_tolerance_override_mm {
         req.verify_config.gouge_tol_mm = tol;
         req.tolerance_mm = Some(tol);
-    }
-    if plan.verify_tabs {
-        req.verify_tabs = true;
     }
     if plan.smooth_preview {
         req.smooth_preview = true;

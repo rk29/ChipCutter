@@ -150,9 +150,7 @@ pub struct OpContextParams {
 /// simulation runners, eliminating ad-hoc cross-module flag peeking.
 #[derive(Debug, Clone, Default)]
 pub struct ContextSimPlan {
-    pub probe_rays: Vec<(DVec3, DVec3)>,
     pub gouge_tolerance_override_mm: Option<f64>,
-    pub verify_tabs: bool,
     pub smooth_preview: bool,
     pub surface_finish: bool,
     pub multi_setup: bool,

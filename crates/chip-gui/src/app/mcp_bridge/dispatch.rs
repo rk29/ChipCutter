@@ -78,11 +78,16 @@ impl ChipCutterApp {
         args: Value,
         reply_tx: Sender<GuiMcpResponse>,
     ) {
+        let is_simulate_query_only = name == "simulate"
+            && args
+                .get("query_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
         if self.session.prefs.mcp_read_only
-            && matches!(
+            && (matches!(
                 name,
-                "gui_undo_redo" | "gui_open_gcode_backplot" | "generate" | "simulate"
-            )
+                "gui_undo_redo" | "gui_open_gcode_backplot" | "generate"
+            ) || (name == "simulate" && !is_simulate_query_only))
         {
             let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(format!(
                 "Read-only mode: tool '{name}' modifies workspace or project state and is disabled while the desktop MCP server is in read-only mode. Disable Read-Only Mode in Application Settings -> MCP Server to enable modifying requests."
@@ -141,7 +146,7 @@ impl ChipCutterApp {
                 self.dispatch_mcp_generate(ctx, &args, reply_tx);
                 return;
             }
-            "simulate" => {
+            "simulate" if !is_simulate_query_only => {
                 self.dispatch_mcp_simulate(ctx, &args, reply_tx);
                 return;
             }
@@ -190,6 +195,7 @@ impl ChipCutterApp {
         };
 
         let mut assets = self.snapshot_mcp_cad_assets();
+        let mut sim_results = self.snapshot_mcp_sim_results();
         let before_cad_rev = assets.cad_revision;
         let before_fixture_keys: Vec<String> = assets.fixture_cads.keys().cloned().collect();
         let mut mcp_ctx = self.build_mcp_session_context();
@@ -198,10 +204,11 @@ impl ChipCutterApp {
             let Some(tab) = self.tab_manager.active_tab_mut() else {
                 return Ok(CallToolResult::error(NO_TAB_OPEN_MCP_ERROR));
             };
-            McpSessionExecutor::execute_tool_in_session(
+            McpSessionExecutor::execute_tool_in_session_with_sim(
                 &mut tab.doc_session,
                 &mut assets,
                 &mut tab.toolpath_cache,
+                &mut sim_results,
                 &mut mcp_ctx,
                 &mut self.mcp.temp_extract_guard,
                 name,

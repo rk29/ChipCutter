@@ -5,7 +5,9 @@ use chip_cam::{
     FixtureKind, GeometrySelectionItem, HeightReference, HeightSpec, MotionRole, Operation,
     OperationKind, PocketStrategyKind, StrategyParams, ToolpathBuilder,
 };
-use chip_math::{DVec2, DVec3, ParamLength};
+#[cfg(test)]
+use chip_math::DVec2;
+use chip_math::{DVec3, ParamLength};
 #[cfg(test)]
 use chip_sim::SetupSimulationResult;
 use chip_sim::{
@@ -13,7 +15,9 @@ use chip_sim::{
     SimVerificationConfig,
 };
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
-use chip_stock::{Axis3, SimMeshOptions, SimStockColorMode, StockErrorReport, TriDexelStock};
+#[cfg(test)]
+use chip_stock::{Axis3, TriDexelStock};
+use chip_stock::{SimMeshOptions, SimStockColorMode, StockErrorReport};
 
 use crate::{
     builders::{
@@ -179,12 +183,14 @@ pub fn verify_sim_has_no_diagnostic(
 // ── Rapid Crash & Target-Part Gouge Diagnostics ──────────────────────────────────────────────────
 
 pub(super) fn then_sim_reports_critical_rapid_crash(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
     verify_diagnostics_have(
-        &sim.diagnostics,
+        &metrics.diagnostics,
         SimIssueKind::RapidIntoStock,
         Some(SimSeverity::CriticalError),
     )
@@ -193,12 +199,14 @@ pub(super) fn then_sim_reports_critical_rapid_crash(world: &mut BddWorld) -> Res
 pub(super) fn then_sim_reports_critical_target_gouge(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
     verify_diagnostics_have(
-        &sim.diagnostics,
+        &metrics.diagnostics,
         SimIssueKind::TargetModelGouge,
         Some(SimSeverity::CriticalError),
     )
@@ -390,14 +398,14 @@ fn when_configure_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErr
 pub(super) fn then_clamp_sim_reports_critical_fixture_collision(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let sim = world
-        .simulation
-        .clamp_strike_sim
-        .as_ref()
-        .or_else(|| world.driver_sim_results.first())
-        .ok_or_else(|| StepError::MissingState("clamp_strike_sim".to_string()))?;
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
     verify_diagnostics_have(
-        &sim.diagnostics,
+        &metrics.diagnostics,
         SimIssueKind::FixtureCollision,
         Some(SimSeverity::CriticalError),
     )
@@ -408,12 +416,14 @@ pub(super) fn then_clamp_sim_reports_critical_fixture_collision(
 pub(super) fn then_sim_reports_critical_holder_collision(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
     verify_diagnostics_have(
-        &sim.diagnostics,
+        &metrics.diagnostics,
         SimIssueKind::HolderCollision,
         Some(SimSeverity::CriticalError),
     )
@@ -427,11 +437,17 @@ pub(super) fn then_sim_reports_flute_reach_diagnostic(
     {
         return res;
     }
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    verify_diagnostics_have(&sim.diagnostics, SimIssueKind::FluteLengthExceeded, None)
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
+    verify_diagnostics_have(
+        &metrics.diagnostics,
+        SimIssueKind::FluteLengthExceeded,
+        None,
+    )
 }
 
 // ── Volumetric 3D Overhanging Roof Preservation ──────────────────────────────────────────────────
@@ -472,17 +488,23 @@ pub(super) fn when_run_volumetric_stock_simulation(world: &mut BddWorld) -> Resu
 
     let sim = world.driver.simulate_setup(req)?;
     world.mark_driver_exercised();
-    if world.p49.groove_cutter.is_some() {
-        world.p49.groove_cpu_sim = Some(sim.clone_summary());
-    }
     world.simulation.p44_m4.cpu_volumetric_sim = Some(sim.clone_summary());
     world.driver_sim_results = vec![sim];
+    if world.p49.groove_cutter.is_some() {
+        world.p49.groove_cpu_sim = world
+            .driver_sim_results
+            .first()
+            .map(DriverSimResult::clone_summary);
+        let width = crate::steps::p49_tapered_cutters::probe_groove_top_width_via_driver(world)?;
+        world.p49.groove_cpu_measured_width_mm = Some(width);
+    }
     Ok(())
 }
 
 /// Verifies `td` contains removed material inside the undercut wing cavity while preserving
 /// an intact overhanging roof above it (`>= 2` Z-ray solid spans at the wing coordinates).
 /// Exposed publicly for negative unit tests.
+#[cfg(test)]
 pub fn verify_tridexel_preserves_overhanging_roof(
     td: &TriDexelStock,
     wing_sample_xy: &[DVec2],
@@ -523,19 +545,21 @@ pub fn verify_tridexel_preserves_overhanging_roof(
 }
 
 fn then_volumetric_sim_carves_undercut_cavity(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
     let min_vol = if world.cam_boundaries.lollipop_wall_len_x_mm > 0.0 {
         15.0
     } else {
         10.0
     };
-    if sim.removed_volume_mm3 <= min_vol {
+    if metrics.removed_volume_mm3 <= min_vol {
         return Err(StepError::Assertion(format!(
             "volumetric simulation removed negligible undercut material ({:.2} mm³ <= {min_vol:.1} mm³)",
-            sim.removed_volume_mm3
+            metrics.removed_volume_mm3
         )));
     }
     Ok(())
@@ -545,60 +569,68 @@ fn then_volumetric_sim_preserves_overhanging_roof(world: &mut BddWorld) -> Resul
     if let Some(res) = crate::steps::cam_boundaries::try_verify_lollipop_undercut_roof(world) {
         return res;
     }
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    let cavity_bottom = world.simulation.undercut_bottom_z_wcs;
-    let cavity_top = cavity_bottom + world.simulation.undercut_slot_height_mm;
-
-    if let Some(full) = sim.full_result.as_ref() {
-        let td = full.as_tridexel().ok_or_else(|| {
-            StepError::Assertion(
-                "volumetric simulation did not produce a volumetric 3D stock".to_string(),
-            )
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| {
+            StepError::Assertion(format!("volumetric query_simulation_metrics failed: {e}"))
         })?;
-        let wing_y = 0.25
-            * (world.simulation.undercut_throat_width_mm + world.simulation.undercut_slot_width_mm);
-        let sample_pts = vec![
-            DVec2::new(0.0, wing_y),
-            DVec2::new(0.0, -wing_y),
-            DVec2::new(-8.0, wing_y),
-            DVec2::new(8.0, -wing_y),
-        ];
-        return verify_tridexel_preserves_overhanging_roof(
-            td,
-            &sample_pts,
-            cavity_bottom,
-            cavity_top,
-        );
-    }
-
-    if sim.stock_kind != "tri_dexel" {
+    if metrics.stock_kind != "tri_dexel" {
         return Err(StepError::Assertion(format!(
             "volumetric simulation did not produce a TriDexel stock (got '{}')",
-            sim.stock_kind
+            metrics.stock_kind
         )));
     }
-    let verified_overhang_rays =
-        sim.ray_probes
+    let cavity_bottom = world.simulation.undercut_bottom_z_wcs;
+    let cavity_top = cavity_bottom + world.simulation.undercut_slot_height_mm;
+    let wing_y = 0.25
+        * (world.simulation.undercut_throat_width_mm + world.simulation.undercut_slot_width_mm);
+    let ray_origins = [
+        [0.0, wing_y, -100.0],
+        [0.0, -wing_y, -100.0],
+        [-8.0, wing_y, -100.0],
+        [8.0, -wing_y, -100.0],
+    ];
+    let mut verified_overhang_rays = 0usize;
+    let mut probed = Vec::with_capacity(ray_origins.len());
+    for origin_wcs in ray_origins {
+        let rep = world
+            .query_with_driver(|drv, env| {
+                drv.probe_simulated_stock(
+                    env,
+                    setup_idx,
+                    crate::driver::p54_types::StockCaliperProbe::Ray {
+                        origin_wcs,
+                        dir_wcs: [0.0, 0.0, 1.0],
+                    },
+                )
+            })?
+            .map_err(|e| StepError::Assertion(format!("undercut wing caliper ray failed: {e}")))?;
+        let crate::driver::p54_types::StockCaliperReport::Ray(probe) = rep else {
+            return Err(StepError::Assertion(
+                "expected StockCaliperReport::Ray".into(),
+            ));
+        };
+        let has_floor = probe
+            .spans
             .iter()
-            .filter(|probe| {
-                let has_floor = probe
-                    .spans
-                    .iter()
-                    .any(|s| s.exit_wcs[2] <= cavity_bottom + 1.0);
-                let has_roof = probe.spans.iter().any(|s| {
-                    s.entry_wcs[2] >= cavity_top - 1.0 && s.exit_wcs[2] > cavity_top + 0.5
-                });
-                probe.spans.len() >= 2 && has_floor && has_roof
-            })
-            .count();
+            .any(|s| s.exit_wcs[2] <= cavity_bottom + 1.0);
+        let has_roof = probe
+            .spans
+            .iter()
+            .any(|s| s.entry_wcs[2] >= cavity_top - 1.0 && s.exit_wcs[2] > cavity_top + 0.5);
+        if probe.spans.len() >= 2 && has_floor && has_roof {
+            verified_overhang_rays += 1;
+        }
+        probed.push(probe);
+    }
     if verified_overhang_rays == 0 {
         return Err(StepError::Assertion(format!(
             "volumetric stock did not preserve an overhanging roof above the undercut cavity at any of {} wing sample rays (cavity Z in [{cavity_bottom:.2}, {cavity_top:.2}]): {:?}",
-            sim.ray_probes.len(),
-            sim.ray_probes
+            probed.len(),
+            probed
         )));
     }
     Ok(())
@@ -656,6 +688,7 @@ fn when_run_valid_rotary_stock_sim(world: &mut BddWorld) -> Result<(), StepError
     world.mark_driver_exercised();
 
     world.project = Some(project);
+    world.driver_sim_results = vec![valid_sim.clone_summary()];
     world.simulation.rotary_valid_sim = Some(valid_sim);
     Ok(())
 }
@@ -733,47 +766,54 @@ fn when_run_chuck_intruding_rotary_sim(world: &mut BddWorld) -> Result<(), StepE
     let chuck_sim = world.driver.simulate_setup(chuck_req)?;
     world.mark_driver_exercised();
 
+    world.driver_sim_results = vec![chuck_sim.clone_summary()];
     world.simulation.rotary_chuck_sim = Some(chuck_sim);
     Ok(())
 }
 
 fn then_valid_rotary_sim_removes_material_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
-        .simulation
-        .rotary_valid_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_valid_sim".to_string()))?;
-    if !sim.is_cylindrical() {
+    if world.simulation.rotary_valid_sim.is_none() {
+        return Err(StepError::MissingState("rotary_valid_sim".to_string()));
+    }
+    let metrics = world
+        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!("query rotary simulation metrics failed: {e}"))
+        })?;
+    if metrics.stock_kind != "cylindrical" {
         return Err(StepError::Assertion(
             "4th-axis rotary simulation did not use rotary cylindrical stock".to_string(),
         ));
     }
-    if sim.removed_volume_mm3 <= 10.0
-        || sim.remaining_stock_volume_mm3 >= sim.initial_stock_volume_mm3 - 10.0
+    if metrics.removed_volume_mm3 <= 10.0
+        || metrics.remaining_stock_volume_mm3 >= metrics.initial_stock_volume_mm3 - 10.0
     {
         return Err(StepError::Assertion(format!(
             "valid rotary simulation removed negligible material: initial={:.1}, remaining={:.1}, removed={:.1} mm³",
-            sim.initial_stock_volume_mm3, sim.remaining_stock_volume_mm3, sim.removed_volume_mm3
+            metrics.initial_stock_volume_mm3,
+            metrics.remaining_stock_volume_mm3,
+            metrics.removed_volume_mm3
         )));
     }
-    verify_diagnostics_lack(&sim.diagnostics, SimIssueKind::HolderCollision)
+    verify_diagnostics_lack(&metrics.diagnostics, SimIssueKind::HolderCollision)
 }
 
 pub(super) fn then_rotary_chuck_sim_reports_critical_collision(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let sim = world
-        .simulation
-        .rotary_chuck_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_chuck_sim".to_string()))?;
-    if !sim.is_cylindrical() {
+    if world.simulation.rotary_chuck_sim.is_none() {
+        return Err(StepError::MissingState("rotary_chuck_sim".to_string()));
+    }
+    let metrics = world
+        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
+        .map_err(|e| StepError::Assertion(format!("query rotary chuck metrics failed: {e}")))?;
+    if metrics.stock_kind != "cylindrical" {
         return Err(StepError::Assertion(
             "rotary chuck test did not use rotary cylindrical stock".to_string(),
         ));
     }
     verify_diagnostics_have(
-        &sim.diagnostics,
+        &metrics.diagnostics,
         SimIssueKind::HolderCollision,
         Some(SimSeverity::CriticalError),
     )
@@ -844,33 +884,35 @@ pub fn verify_metrology_invariant(
     Ok(())
 }
 
-fn verify_driver_sim_finite_metrology(sim: &DriverSimResult) -> Result<(), StepError> {
-    if !sim.initial_stock_volume_mm3.is_finite()
-        || !sim.remaining_stock_volume_mm3.is_finite()
-        || !sim.removed_volume_mm3.is_finite()
+fn then_sim_reports_finite_metrology(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
+    let m = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
+    if !m.initial_stock_volume_mm3.is_finite()
+        || !m.remaining_stock_volume_mm3.is_finite()
+        || !m.removed_volume_mm3.is_finite()
     {
         return Err(StepError::Assertion(
             "simulation stock volume metrics contain non-finite values".to_string(),
         ));
     }
-    if sim.removed_volume_mm3 <= 10.0
-        || sim.remaining_stock_volume_mm3 <= 10.0
-        || sim.remaining_stock_volume_mm3 >= sim.initial_stock_volume_mm3
+    if m.removed_volume_mm3 <= 10.0
+        || m.remaining_stock_volume_mm3 <= 10.0
+        || m.remaining_stock_volume_mm3 >= m.initial_stock_volume_mm3
     {
         return Err(StepError::Assertion(format!(
             "inconsistent stock volume metrology: initial={:.2}, remaining={:.2}, removed={:.2}",
-            sim.initial_stock_volume_mm3, sim.remaining_stock_volume_mm3, sim.removed_volume_mm3
+            m.initial_stock_volume_mm3, m.remaining_stock_volume_mm3, m.removed_volume_mm3
         )));
     }
-    let rep = sim.error_report.as_ref().ok_or_else(|| {
-        StepError::Assertion("simulation result is missing StockErrorReport".to_string())
+    let rep = m.error_report.as_ref().ok_or_else(|| {
+        StepError::Assertion("simulation did not produce a StockErrorReport".to_string())
     })?;
-    if rep.sample_count == 0 {
-        return Err(StepError::Assertion(
-            "StockErrorReport has zero surface samples".to_string(),
-        ));
-    }
-    if !rep.rms_error_mm.is_finite()
+    if rep.sample_count == 0
+        || !rep.rms_error_mm.is_finite()
         || !rep.mean_abs_error_mm.is_finite()
         || !rep.max_excess_mm.is_finite()
         || !rep.max_gouge_mm.is_finite()
@@ -881,14 +923,6 @@ fn verify_driver_sim_finite_metrology(sim: &DriverSimResult) -> Result<(), StepE
         )));
     }
     Ok(())
-}
-
-fn then_sim_reports_finite_metrology(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    verify_driver_sim_finite_metrology(sim)
 }
 
 fn then_smooth_visual_preview_produces_mesh(world: &mut BddWorld) -> Result<(), StepError> {

@@ -342,34 +342,8 @@ pub(super) fn when_sim_offaxis_eccentric(world: &mut BddWorld) -> Result<(), Ste
         SimResolution::Standard,
         SimEngineKind::TriDexel,
         SimVerificationConfig::default(),
-        |req| {
-            req.probe_rays = vec![
-                (DVec3::new(34.0, 0.0, -25.0), DVec3::Z),
-                (DVec3::new(13.0, 0.0, -25.0), DVec3::Z),
-                (DVec3::new(55.0, 0.0, -25.0), DVec3::Z),
-            ];
-        },
+        |_req| {},
     )?;
-    let err_rep = sim.error_report.as_ref().ok_or_else(|| {
-        StepError::Assertion("eccentric Tri-Dexel missing error_report".to_string())
-    })?;
-    if sim.ray_probes.len() != 3 {
-        return Err(StepError::Assertion(format!(
-            "expected 3 underside ray probes, got {}",
-            sim.ray_probes.len()
-        )));
-    }
-    let st = world
-        .cam_rotary
-        .rotary_offaxis_reach
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("rotary_offaxis_reach".to_string()))?;
-    st.max_gouge_mm = err_rep.max_gouge_mm;
-    st.crankpin_underside_excess_mm = underside_excess_from_z_ray(&sim.ray_probes[0], 10.0, 7.5);
-    st.left_journal_underside_excess_mm =
-        underside_excess_from_z_ray(&sim.ray_probes[1], -10.0, 7.5);
-    st.right_journal_underside_excess_mm =
-        underside_excess_from_z_ray(&sim.ray_probes[2], -10.0, 7.5);
     world.driver_sim_results = vec![sim];
     Ok(())
 }
@@ -401,29 +375,51 @@ fn then_offaxis_eccentric_reaches_underside(world: &mut BddWorld) -> Result<(), 
 }
 
 fn then_offaxis_eccentric_sim_clean(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .rotary_offaxis_reach
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_offaxis_reach".to_string()))?;
-
-    if st.max_gouge_mm > 0.05 {
+    if world.cam_rotary.rotary_offaxis_reach.is_none() {
+        return Err(StepError::MissingState("rotary_offaxis_reach".to_string()));
+    }
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| {
+            StepError::Assertion(format!("eccentric query_simulation_metrics failed: {e}"))
+        })?;
+    let err_rep = metrics.error_report.as_ref().ok_or_else(|| {
+        StepError::Assertion("eccentric Tri-Dexel missing error_report".to_string())
+    })?;
+    let max_gouge_mm = err_rep.max_gouge_mm;
+    if max_gouge_mm > 0.05 {
         return Err(StepError::Assertion(format!(
-            "eccentric crankshaft max_gouge {:.4} mm exceeded 0.05 mm",
-            st.max_gouge_mm
+            "eccentric crankshaft max_gouge {max_gouge_mm:.4} mm exceeded 0.05 mm"
         )));
     }
-    for (label, excess) in [
-        ("crankpin underside", st.crankpin_underside_excess_mm),
-        (
-            "left journal underside",
-            st.left_journal_underside_excess_mm,
-        ),
-        (
-            "right journal underside",
-            st.right_journal_underside_excess_mm,
-        ),
+
+    for (label, origin_wcs, cz, r) in [
+        ("crankpin underside", [34.0, 0.0, -25.0], 10.0, 7.5),
+        ("left journal underside", [13.0, 0.0, -25.0], -10.0, 7.5),
+        ("right journal underside", [55.0, 0.0, -25.0], -10.0, 7.5),
     ] {
+        let rep = world
+            .query_with_driver(|drv, env| {
+                drv.probe_simulated_stock(
+                    env,
+                    setup_idx,
+                    crate::driver::p54_types::StockCaliperProbe::Ray {
+                        origin_wcs,
+                        dir_wcs: [0.0, 0.0, 1.0],
+                    },
+                )
+            })?
+            .map_err(|e| StepError::Assertion(format!("{label} caliper ray failed: {e}")))?;
+        let crate::driver::p54_types::StockCaliperReport::Ray(ray) = rep else {
+            return Err(StepError::Assertion(
+                "expected StockCaliperReport::Ray".into(),
+            ));
+        };
+        let probe = crate::driver::p54_types::stock_ray_report_to_driver_probe(&ray);
+        let excess = underside_excess_from_z_ray(&probe, cz, r);
         if excess > 0.10 {
             return Err(StepError::Assertion(format!(
                 "{label} excess {excess:.3} mm exceeded 0.10 mm"
@@ -1015,10 +1011,26 @@ pub fn verify_stubbed_shaft_metrology(
 }
 
 fn then_stubbed_shaft_metrology_separates_stub(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
+    let latest_td = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "stubbed shaft query_simulation_metrics failed: {e}"
+            ))
+        })?;
     let st = world
         .cam_rotary
         .stubbed_shaft_metrology
         .as_ref()
         .ok_or_else(|| StepError::MissingState("stubbed_shaft_metrology".to_string()))?;
-    verify_stubbed_shaft_metrology(st.stub_cyl_report.as_ref(), st.stub_td_report.as_ref())
+    verify_stubbed_shaft_metrology(
+        st.stub_cyl_report.as_ref(),
+        latest_td
+            .error_report
+            .as_ref()
+            .or(st.stub_td_report.as_ref()),
+    )
 }

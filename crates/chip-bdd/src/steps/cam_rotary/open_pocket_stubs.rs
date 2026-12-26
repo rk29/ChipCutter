@@ -10,7 +10,10 @@ use chip_math::DisplayUnit;
 
 use crate::{
     context::OpTag,
-    driver::DriverRayProbeResult,
+    driver::{
+        DriverRayProbeResult,
+        p54_types::{StockCaliperProbe, StockCaliperReport, stock_ray_report_to_driver_probe},
+    },
     registry::{StepError, StepRegistry},
     steps::common::{cached_toolpath, is_cut_or_finish_motion},
     world::BddWorld,
@@ -286,24 +289,53 @@ fn then_rotary_cuts_clear_chuck_and_tailstock_guards(
 fn then_simulated_rotary_stock_preserves_holding_stubs(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let features = world.cursor.require_model_features()?;
+    let features = world.cursor.require_model_features()?.clone();
     let [
-        _part_len_x,
+        part_len_x,
         part_w_y,
         part_h_z,
-        _stub_len_x,
+        stub_len_x,
         cross_margin_y,
         _top_cut_depth_z,
     ] = features
         .rotary_stub_bar_spec
         .ok_or_else(|| StepError::MissingState("ModelFeatures.rotary_stub_bar_spec".to_string()))?;
-    let full_stock_top_z = 0.5 * (part_w_y + 2.0 * cross_margin_y);
+    let stock_half_y = 0.5 * part_w_y + cross_margin_y;
+    let full_stock_top_z = stock_half_y;
     let machined_flat_z = 0.5 * part_h_z;
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    verify_rotary_holding_stub_probes(&sim.ray_probes, full_stock_top_z, machined_flat_z)
+    let stub_probe_x = 0.5 * part_len_x + 0.65 * stub_len_x;
+    let z_origin = -(stock_half_y + 5.0);
+
+    let ray_origins = [
+        [-stub_probe_x, 0.0, z_origin],
+        [stub_probe_x, 0.0, z_origin],
+        [0.0, 0.0, z_origin],
+        [0.0, -(stock_half_y - 1.0), z_origin],
+        [0.0, stock_half_y - 1.0, z_origin],
+    ];
+    let setup_idx = world.active_setup_idx;
+    let mut probes = Vec::with_capacity(ray_origins.len());
+    for origin_wcs in ray_origins {
+        let rep = world
+            .query_with_driver(|drv, env| {
+                drv.probe_simulated_stock(
+                    env,
+                    setup_idx,
+                    StockCaliperProbe::Ray {
+                        origin_wcs,
+                        dir_wcs: [0.0, 0.0, 1.0],
+                    },
+                )
+            })?
+            .map_err(|e| StepError::Assertion(format!("rotary stub caliper ray failed: {e}")))?;
+        let StockCaliperReport::Ray(ray) = rep else {
+            return Err(StepError::Assertion(
+                "expected StockCaliperReport::Ray".into(),
+            ));
+        };
+        probes.push(stock_ray_report_to_driver_probe(&ray));
+    }
+    verify_rotary_holding_stub_probes(&probes, full_stock_top_z, machined_flat_z)
 }
 
 fn probe_max_z(probe: &DriverRayProbeResult) -> Option<f64> {

@@ -8,7 +8,7 @@ use chip_cam::{
     PocketStrategyKind, RestMachiningConfig, RestMachiningMode, RetractPolicy, StrategyParams,
     WcsOriginMode,
 };
-use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength, approx_eq};
+use chip_math::{DVec2, DisplayUnit, ParamLength, approx_eq};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 
 use crate::{
@@ -223,7 +223,7 @@ fn apply_open_channel_strategy(
         .u_channel_spec
         .ok_or_else(|| StepError::MissingState("ModelFeatures.u_channel_spec".to_string()))?;
     let wall_h = total_z - floor_z;
-    let wall_t = outer_half_x - channel_half_x;
+    let _ = outer_half_x;
 
     let (floor_binding, stock_hx, stock_hy) = {
         let doc = world
@@ -305,31 +305,6 @@ fn apply_open_channel_strategy(
     params.stock_half_xy_mm = Some(DVec2::new(stock_hx, stock_hy));
     params.region_size_xy_mm = Some(DVec2::new(2.0 * channel_half_x, ly));
     params.pocket_depth_mm = Some(wall_h);
-
-    if world.cursor.sim_plan.probe_rays.is_empty() {
-        let half_ly = 0.5 * ly;
-        let stock_margin_y = (stock_hy - half_ly).max(1.0);
-        let open_y = half_ly + 0.5 * stock_margin_y;
-        let inner_x = (channel_half_x - tool_r - 1.0).max(2.0);
-        let wall_cx = outer_half_x - 0.5 * wall_t;
-        let z_origin = -(total_z + 5.0);
-        world.cursor.sim_plan.probe_rays = vec![
-            // 0..5: channel centerline & both open stock end margins (must be cleared to floor)
-            (DVec3::new(0.0, -open_y, z_origin), DVec3::Z),
-            (DVec3::new(0.0, -half_ly, z_origin), DVec3::Z),
-            (DVec3::new(0.0, 0.0, z_origin), DVec3::Z),
-            (DVec3::new(0.0, half_ly, z_origin), DVec3::Z),
-            (DVec3::new(0.0, open_y, z_origin), DVec3::Z),
-            // 5..9: near-wall open stock end margins (zero leftover corner/rim walls)
-            (DVec3::new(-inner_x, -open_y, z_origin), DVec3::Z),
-            (DVec3::new(inner_x, -open_y, z_origin), DVec3::Z),
-            (DVec3::new(-inner_x, open_y, z_origin), DVec3::Z),
-            (DVec3::new(inner_x, open_y, z_origin), DVec3::Z),
-            // 9..11: raised U-channel side wall crests (must remain unmachined at Z = 0)
-            (DVec3::new(-wall_cx, 0.0, z_origin), DVec3::Z),
-            (DVec3::new(wall_cx, 0.0, z_origin), DVec3::Z),
-        ];
-    }
 
     Ok(())
 }

@@ -10,7 +10,10 @@ use chip_math::DVec2;
 
 use crate::{
     context::OpTag,
-    driver::DriverRayProbeResult,
+    driver::{
+        DriverRayProbeResult,
+        p54_types::{StockCaliperProbe, StockCaliperReport, stock_ray_report_to_driver_probe},
+    },
     registry::{StepError, StepRegistry},
     steps::{
         cam_2d::facing_and_pocket::verify_rest_cuts_restricted_to_corners,
@@ -231,22 +234,75 @@ fn then_open_channel_strategy_enters_free_air_and_breaks_ends(
 fn then_simulated_stock_clears_u_channel_floor_without_rim_walls(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    let features = world.cursor.require_model_features()?.clone();
+    let [outer_half_x, channel_half_x, ly, _floor_z, total_z] = features
+        .u_channel_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.u_channel_spec".to_string()))?;
+    let wall_t = outer_half_x - channel_half_x;
     let params = [
         OpTag::OpenChannelContour,
         OpTag::OpenChannelZigZag,
         OpTag::OpenChannelAdaptive,
     ]
     .into_iter()
-    .find_map(|tag| world.cursor.op_params_by_tag(tag).ok())
+    .find_map(|tag| world.cursor.op_params_by_tag(tag).ok().cloned())
     .ok_or_else(|| StepError::MissingState("open-channel op params".to_string()))?;
     let wall_h = params
         .pocket_depth_mm
         .ok_or_else(|| StepError::MissingState("open-channel pocket_depth_mm".to_string()))?;
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    verify_u_channel_simulated_stock_probes(&sim.ray_probes, -wall_h)
+    let stock_hy = params
+        .stock_half_xy_mm
+        .ok_or_else(|| StepError::MissingState("open-channel stock_half_xy_mm".to_string()))?
+        .y;
+    let tool_r = params
+        .tool_radius_mm
+        .ok_or_else(|| StepError::MissingState("open-channel tool_radius_mm".to_string()))?;
+
+    let half_ly = 0.5 * ly;
+    let stock_margin_y = (stock_hy - half_ly).max(1.0);
+    let open_y = half_ly + 0.5 * stock_margin_y;
+    let inner_x = (channel_half_x - tool_r - 1.0).max(2.0);
+    let wall_cx = outer_half_x - 0.5 * wall_t;
+    let z_origin = -(total_z + 5.0);
+    let ray_origins = [
+        [0.0, -open_y, z_origin],
+        [0.0, -half_ly, z_origin],
+        [0.0, 0.0, z_origin],
+        [0.0, half_ly, z_origin],
+        [0.0, open_y, z_origin],
+        [-inner_x, -open_y, z_origin],
+        [inner_x, -open_y, z_origin],
+        [-inner_x, open_y, z_origin],
+        [inner_x, open_y, z_origin],
+        [-wall_cx, 0.0, z_origin],
+        [wall_cx, 0.0, z_origin],
+    ];
+
+    let setup_idx = world.active_setup_idx;
+    let mut probes = Vec::with_capacity(ray_origins.len());
+    for origin_wcs in ray_origins {
+        let rep = world
+            .query_with_driver(|drv, env| {
+                drv.probe_simulated_stock(
+                    env,
+                    setup_idx,
+                    StockCaliperProbe::Ray {
+                        origin_wcs,
+                        dir_wcs: [0.0, 0.0, 1.0],
+                    },
+                )
+            })?
+            .map_err(|e| {
+                StepError::Assertion(format!("U-channel stock caliper ray failed: {e}"))
+            })?;
+        let StockCaliperReport::Ray(ray) = rep else {
+            return Err(StepError::Assertion(
+                "expected StockCaliperReport::Ray".into(),
+            ));
+        };
+        probes.push(stock_ray_report_to_driver_probe(&ray));
+    }
+    verify_u_channel_simulated_stock_probes(&probes, -wall_h)
 }
 
 // ── Scenario 2: Zig-Zag Raster Angles & Perimeter Cleanup ────────────────────────────────────────

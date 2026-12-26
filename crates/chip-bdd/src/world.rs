@@ -156,6 +156,7 @@ pub struct BddWorld {
     pub p50: crate::driver::p50_types::P50BddState,
     pub p52: crate::driver::p52_types::P52BddState,
     pub p53: crate::driver::p53_types::P53LifecycleState,
+    pub p54: crate::driver::p54_types::P54MeasurementState,
 }
 
 impl BddWorld {
@@ -220,12 +221,43 @@ impl BddWorld {
             p50: Default::default(),
             p52: Default::default(),
             p53: Default::default(),
+            p54: Default::default(),
         }
     }
 
     /// Marks that a real driver action was exercised during this scenario execution.
     pub fn mark_driver_exercised(&mut self) {
         self.driver_invoked = true;
+    }
+
+    /// Executes a read-only Phase 54 driver query with clean split borrows across `self.driver`
+    /// and the rest of `BddWorld`, marking the driver exercised automatically.
+    pub fn query_with_driver<T>(
+        &mut self,
+        f: impl FnOnce(
+            &mut dyn BddDriver,
+            &crate::driver::p54_types::P54QueryEnv<'_>,
+        ) -> Result<T, StepError>,
+    ) -> Result<T, StepError> {
+        let env = crate::driver::p54_types::P54QueryEnv {
+            project: self.project.as_ref(),
+            cad_doc: self.cad_doc.as_ref(),
+            primary_model_bytes: self
+                .primary_model_bytes
+                .as_ref()
+                .map(|(n, b)| (n.as_str(), b.as_slice())),
+            model_files: &self.model_files,
+            cad_revision: self.cad_revision,
+            toolpath_cache: &self.toolpath_cache,
+            sim_results: &self.sim_results,
+            tool_library: None,
+            project_dir: None,
+            has_simulated_setup: !self.driver_sim_results.is_empty()
+                || !self.sim_results.is_empty(),
+        };
+        let out = f(self.driver.as_mut(), &env)?;
+        self.driver_invoked = true;
+        Ok(out)
     }
 
     /// Records a scenario variable assignment in [`Self::value_log`].

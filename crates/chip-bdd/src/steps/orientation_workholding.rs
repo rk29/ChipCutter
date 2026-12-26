@@ -820,27 +820,34 @@ pub(crate) fn verify_per_setup_model_pose_outcome(
 }
 
 fn then_two_setups_resolve_independent_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = world
+    let [lx, ly, lz] = world
         .orientation_workholding
         .model_pose_req
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("model_pose_req".to_string()))?;
-    let st = &world.orientation_workholding;
-    let [lx, ly, lz] = req.part_size_xyz_mm;
-    let s1_pose = st
+        .ok_or_else(|| StepError::MissingState("model_pose_req".to_string()))?
+        .part_size_xyz_mm;
+    let s1_pose = world
+        .orientation_workholding
         .setup1_pose_applied
         .ok_or_else(|| StepError::MissingState("setup1_pose_applied".to_string()))?;
-    let s2_pose = st
+    let s2_pose = world
+        .orientation_workholding
         .setup2_pose_applied
         .ok_or_else(|| StepError::MissingState("setup2_pose_applied".to_string()))?;
-    let s1_bounds = st
-        .setup1_model_aabb_size
-        .ok_or_else(|| StepError::MissingState("setup1_model_aabb_size".to_string()))?;
-    let s2_bounds = st
-        .setup2_model_aabb_size
-        .ok_or_else(|| StepError::MissingState("setup2_model_aabb_size".to_string()))?;
+    let s1_unchanged = world
+        .orientation_workholding
+        .setup1_pose_unchanged_after_s2_edit;
 
-    if !st.setup1_pose_unchanged_after_s2_edit {
+    let insp1 = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("Setup 1 query_setup_inspection failed: {e}")))?;
+    let insp2 = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 1))?
+        .map_err(|e| StepError::Assertion(format!("Setup 2 query_setup_inspection failed: {e}")))?;
+    let s1_bounds = insp1.model_size_mm;
+    let s2_bounds = insp2.model_size_mm;
+
+    if !s1_unchanged {
         return Err(StepError::Assertion(
             "editing Setup 2 model pose must not mutate Setup 1 model pose".to_string(),
         ));

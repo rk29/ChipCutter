@@ -19,6 +19,7 @@ mod p49_ops;
 mod p50_ops;
 mod p52_ops;
 mod p53_ops;
+mod p54_ops;
 mod parity_surface;
 mod remediation_r2;
 mod sim_post_bundle;
@@ -68,6 +69,8 @@ pub struct CliDriver {
     workspaces: TempWorkspacePool,
     pub(super) r2_seed_dir: Option<PathBuf>,
     pub(super) r2_seed_id: Option<String>,
+    cached_sim_metrics: BTreeMap<String, chip_sim::SimulationMetricsReport>,
+    cached_sim_meta: BTreeMap<String, json_dto::CliCachedSimMeta>,
 }
 
 impl CliDriver {
@@ -1404,7 +1407,182 @@ impl BddDriver for CliDriver {
         self.p53_execute_impl(project, model_files, req)
     }
 
+    fn query_cad_inspection(
+        &mut self,
+        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        model_key: Option<&str>,
+        include_topology: bool,
+        expansion_seed_face: Option<u32>,
+    ) -> Result<
+        Result<
+            crate::driver::p54_types::CadModelInspectionReport,
+            crate::driver::p54_types::QueryError,
+        >,
+        StepError,
+    > {
+        self.query_cad_inspection_impl(env, model_key, include_topology, expansion_seed_face)
+    }
+
+    fn query_cad_measure(
+        &mut self,
+        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        setup_idx: Option<usize>,
+        target_a: crate::driver::p54_types::CadMeasureTargetSpec,
+        target_b: Option<crate::driver::p54_types::CadMeasureTargetSpec>,
+    ) -> Result<
+        Result<
+            crate::driver::p54_types::CadMeasurementReport,
+            crate::driver::p54_types::QueryError,
+        >,
+        StepError,
+    > {
+        self.query_cad_measure_impl(env, setup_idx, target_a, target_b)
+    }
+
+    fn query_setup_inspection(
+        &mut self,
+        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        setup_idx: usize,
+    ) -> Result<
+        Result<
+            crate::driver::p54_types::SetupInspectionReport,
+            crate::driver::p54_types::QueryError,
+        >,
+        StepError,
+    > {
+        self.query_setup_inspection_impl(env, setup_idx)
+    }
+
+    fn query_toolpath_summary(
+        &mut self,
+        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        setup_idx: usize,
+        op_idx: Option<usize>,
+    ) -> Result<
+        Result<
+            crate::driver::p54_types::SetupToolpathSummaryReport,
+            crate::driver::p54_types::QueryError,
+        >,
+        StepError,
+    > {
+        self.query_toolpath_summary_impl(env, setup_idx, op_idx)
+    }
+
+    fn query_toolpath_inspection(
+        &mut self,
+        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        setup_idx: usize,
+        op_idx: usize,
+        include_clearances: bool,
+    ) -> Result<
+        Result<
+            crate::driver::p54_types::ToolpathInspectionReport,
+            crate::driver::p54_types::QueryError,
+        >,
+        StepError,
+    > {
+        self.query_toolpath_inspection_impl(env, setup_idx, op_idx, include_clearances)
+    }
+
+    fn query_simulation_metrics(
+        &mut self,
+        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        setup_idx: Option<usize>,
+        include_multi_setup: bool,
+        include_surface_finish: bool,
+    ) -> Result<
+        Result<
+            crate::driver::p54_types::SimulationMetricsReport,
+            crate::driver::p54_types::QueryError,
+        >,
+        StepError,
+    > {
+        self.query_simulation_metrics_impl(
+            env,
+            setup_idx,
+            include_multi_setup,
+            include_surface_finish,
+        )
+    }
+
+    fn probe_simulated_stock(
+        &mut self,
+        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        setup_idx: usize,
+        probe: crate::driver::p54_types::StockCaliperProbe,
+    ) -> Result<
+        Result<crate::driver::p54_types::StockCaliperReport, crate::driver::p54_types::QueryError>,
+        StepError,
+    > {
+        self.probe_simulated_stock_impl(env, setup_idx, probe)
+    }
+
+    fn query_setup_clearances(
+        &mut self,
+        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        setup_idx: usize,
+    ) -> Result<
+        Result<
+            crate::driver::p54_types::SetupClearanceReport,
+            crate::driver::p54_types::QueryError,
+        >,
+        StepError,
+    > {
+        self.query_setup_clearances_impl(env, setup_idx)
+    }
+
+    fn query_sketch_inspection(
+        &mut self,
+        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        sketch_id: &str,
+        measure_pair: Option<(usize, usize)>,
+        setup_idx: Option<usize>,
+    ) -> Result<
+        Result<
+            crate::driver::p54_types::SketchInspectionReport,
+            crate::driver::p54_types::QueryError,
+        >,
+        StepError,
+    > {
+        self.query_sketch_inspection_impl(env, sketch_id, measure_pair, setup_idx)
+    }
+
+    fn query_tool_profile(
+        &mut self,
+        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        tool_id: &str,
+        probe_dz_mm: &[f64],
+    ) -> Result<
+        Result<crate::driver::p54_types::ToolProfileReport, crate::driver::p54_types::QueryError>,
+        StepError,
+    > {
+        self.query_tool_profile_impl(env, tool_id, probe_dz_mm)
+    }
+
+    fn apply_measured_operation_bottom_height(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: Option<&CadDocument>,
+        cad_revision: u64,
+        cache: &ToolpathCache,
+        req: crate::driver::p54_types::SetOperationBottomHeightRequest,
+    ) -> Result<
+        Result<crate::driver::p54_types::CommandOutcome, crate::driver::p54_types::CommandError>,
+        StepError,
+    > {
+        self.apply_measured_operation_bottom_height_impl(project, cad_doc, cad_revision, cache, req)
+    }
+
+    fn undo_measured_operation_bottom_height(
+        &mut self,
+        project: &mut ProjectDocument,
+    ) -> Result<Option<String>, StepError> {
+        self.undo_measured_operation_bottom_height_impl(project)
+    }
+
     fn is_prefix_snapshot_eligible(&self) -> bool {
-        self.r2_seed_dir.is_none() && self.r2_seed_id.is_none()
+        self.r2_seed_dir.is_none()
+            && self.r2_seed_id.is_none()
+            && self.cached_sim_metrics.is_empty()
     }
 }

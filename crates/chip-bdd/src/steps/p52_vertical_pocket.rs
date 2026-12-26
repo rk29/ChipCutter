@@ -8,7 +8,7 @@ use chip_cam::{
     PocketBoundaryMode, PocketPassOrder, PocketStrategyKind, Setup, StockConfig, StrategyParams,
     WcsOriginMode, WorkOffsetSlot,
 };
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec3, DisplayUnit, ParamLength};
+use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, ParamLength};
 use chip_project::{ModelEntry, compute_sha256_hex};
 use chip_tools::{
     CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
@@ -20,9 +20,13 @@ use crate::{
         build_open_cylindrical_notch_step, build_rounded_end_bar_step,
         build_sloped_chamfer_block_step, build_vertical_step_block_step,
     },
-    driver::p52_types::{
-        P52ProbeSpec, verify_simulated_stock_probes,
-        verify_unsupported_pocket_face_orientation_error, verify_vertical_pocket_free_air_entry,
+    driver::{
+        p52_types::{
+            P52ProbeSpec, verify_simulated_stock_probes,
+            verify_unsupported_pocket_face_orientation_error,
+            verify_vertical_pocket_free_air_entry,
+        },
+        p54_types::{StockCaliperProbe, StockCaliperReport, stock_ray_report_to_driver_probe},
     },
     registry::{StepError, StepRegistry},
     steps::params::{P52VerticalWallOpKind, P52VerticalWallStrategy},
@@ -160,11 +164,53 @@ pub(crate) fn register_vertical_probes_on_sim_plan(
     world: &mut BddWorld,
     probes: Vec<P52ProbeSpec>,
 ) {
-    world.cursor.sim_plan.probe_rays = probes
-        .iter()
-        .map(|p| (DVec3::new(p.x_wcs, p.y_wcs, p.z_start_wcs), DVec3::NEG_Z))
-        .collect();
     world.p52.vertical_wall_probes = probes;
+}
+
+pub(crate) fn probe_and_verify_p52_stock_probes(
+    world: &mut BddWorld,
+    probes: &[P52ProbeSpec],
+) -> Result<f64, StepError> {
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
+
+    let mut ray_results = Vec::with_capacity(probes.len());
+    for spec in probes {
+        let rep = world
+            .query_with_driver(|drv, env| {
+                drv.probe_simulated_stock(
+                    env,
+                    setup_idx,
+                    StockCaliperProbe::Ray {
+                        origin_wcs: [spec.x_wcs, spec.y_wcs, spec.z_start_wcs],
+                        dir_wcs: [0.0, 0.0, -1.0],
+                    },
+                )
+            })?
+            .map_err(|e| {
+                StepError::Assertion(format!("stock caliper ray '{}' failed: {e}", spec.label))
+            })?;
+        let StockCaliperReport::Ray(ray) = rep else {
+            return Err(StepError::Assertion(
+                "expected StockCaliperReport::Ray from probe_simulated_stock".into(),
+            ));
+        };
+        ray_results.push(stock_ray_report_to_driver_probe(&ray));
+    }
+
+    let mut synthetic_sim = world
+        .driver_sim_results
+        .first()
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?
+        .clone_summary();
+    synthetic_sim.removed_volume_mm3 = metrics.removed_volume_mm3;
+    synthetic_sim.ray_probes = ray_results;
+    verify_simulated_stock_probes(&synthetic_sim, probes)?;
+    Ok(metrics.removed_volume_mm3)
 }
 
 fn given_vertical_step_block_model(world: &mut BddWorld) -> Result<(), StepError> {
@@ -731,35 +777,28 @@ fn then_stock_removes_overhang_margin(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let overhang = args.var_num("overhang")?;
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let probes = world.p52.vertical_wall_probes.clone();
+    let removed_vol = probe_and_verify_p52_stock_probes(world, &probes)?;
     // Expected removed margin volume >= 50% of (overhang * 40 * 10) mm^3.
     let min_expected_vol = overhang * 40.0 * 10.0 * 0.5;
-    if sim.removed_volume_mm3 < min_expected_vol {
+    if removed_vol < min_expected_vol {
         return Err(StepError::Assertion(format!(
-            "removed volume {:.1} mm^3 is below expected overhang margin removal >= {:.1} mm^3 (overhang={overhang:.2} mm)",
-            sim.removed_volume_mm3, min_expected_vol
+            "removed volume {removed_vol:.1} mm^3 is below expected overhang margin removal >= {min_expected_vol:.1} mm^3 (overhang={overhang:.2} mm)"
         )));
     }
-    verify_simulated_stock_probes(sim, &world.p52.vertical_wall_probes)
+    Ok(())
 }
 
 fn then_stock_removes_bar_end_corners_zero_cusps(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    verify_simulated_stock_probes(sim, &world.p52.vertical_wall_probes)
+    let probes = world.p52.vertical_wall_probes.clone();
+    let _ = probe_and_verify_p52_stock_probes(world, &probes)?;
+    Ok(())
 }
 
 fn then_stock_clears_concave_notch_cavity(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    verify_simulated_stock_probes(sim, &world.p52.vertical_wall_probes)
+    let probes = world.p52.vertical_wall_probes.clone();
+    let _ = probe_and_verify_p52_stock_probes(world, &probes)?;
+    Ok(())
 }
 
 fn then_gen_fails_unsupported_pocket_face_orientation(

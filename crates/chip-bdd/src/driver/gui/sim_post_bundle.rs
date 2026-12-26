@@ -16,13 +16,10 @@ use chip_sim::{SimComputeBackendChoice, SimResolution};
 use crate::{
     driver::{
         DriverBundleErrorKind, DriverBundleRoundtripOutcome, DriverKind, DriverPostRequest,
-        DriverProjectOpenOutcome, DriverRayProbeResult, DriverSimResult, DriverSimSetupRequest,
+        DriverProjectOpenOutcome, DriverSimResult, DriverSimSetupRequest,
         DriverSmoothPreviewSummary, DriverUnsafeBundleError,
         gui::{GuiDriver, GuiWorkerPermit, HEADLESS_GUI_TIMEOUT},
-        in_process::{
-            encode_sim_stock_mesh_stl, in_process_count_non_flat_quads, in_process_probe_ray,
-            in_process_verify_tabs,
-        },
+        in_process::{encode_sim_stock_mesh_stl, in_process_count_non_flat_quads},
         not_applicable,
     },
     registry::StepError,
@@ -120,7 +117,11 @@ impl GuiDriver {
             let material = self.app.project().effective_workpiece_material();
             sim.surface_finish_report =
                 Some(sim.evaluate_surface_finish(&sim.final_stock, &material, None));
+            self.app
+                .sim_panel_mut()
+                .install_headless_result(req.setup_idx, std::sync::Arc::new(sim.clone()));
         }
+        self.has_live_sim_state = true;
 
         let tol_mm = req.tolerance_mm.unwrap_or(req.verify_config.gouge_tol_mm);
         let smooth_preview = if req.smooth_preview {
@@ -153,27 +154,6 @@ impl GuiDriver {
             None
         };
 
-        let ray_probes: Vec<DriverRayProbeResult> = req
-            .probe_rays
-            .iter()
-            .map(|&(origin, dir)| {
-                let d = dir.normalize_or_zero();
-                in_process_probe_ray(&sim.final_stock, origin, d)
-            })
-            .collect();
-
-        let tab_verification = if req.verify_tabs {
-            Some(in_process_verify_tabs(
-                self.app.project(),
-                req.setup_idx,
-                self.app.toolpath_cache(),
-                req.cad_revision,
-                &sim,
-            ))
-        } else {
-            None
-        };
-
         let exported_stock_stl_bytes = if req.export_stock_stl {
             let mesh = self
                 .app
@@ -186,8 +166,6 @@ impl GuiDriver {
 
         let mut out = DriverSimResult::from_in_process(sim);
         out.smooth_preview = smooth_preview;
-        out.ray_probes = ray_probes;
-        out.tab_verification = tab_verification;
         out.exported_stock_stl_bytes = exported_stock_stl_bytes;
         Ok(out)
     }
@@ -224,6 +202,7 @@ impl GuiDriver {
             .app
             .simulate_all_setups_and_wait_headless(&self.ctx, HEADLESS_GUI_TIMEOUT)
             .map_err(|e| StepError::Execution(format!("GUI simulate_all_setups failed: {e}")))?;
+        self.has_live_sim_state = true;
 
         Ok(sims
             .into_iter()

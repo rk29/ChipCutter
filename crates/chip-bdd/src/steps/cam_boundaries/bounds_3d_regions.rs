@@ -344,23 +344,19 @@ fn then_collapsed_model_bounding_box_produces_no_passes(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let (s_idx, o_idx) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     if world.cam_2d.last_gen_errors.is_empty() {
         return Err(StepError::Assertion(
             "collapsed ModelBoundingBox toolpath generation must not silently succeed with invalid passes"
                 .to_string(),
         ));
     }
-    if world
-        .toolpath_cache
-        .get_for_operation(project, s_idx, o_idx, world.cad_revision)
-        .is_some()
+    let summary_res =
+        world.query_with_driver(|drv, env| drv.query_toolpath_summary(env, s_idx, Some(o_idx)))?;
+    if let Ok(summary) = summary_res
+        && summary.operations.iter().any(|op| op.segment_count > 0)
     {
         return Err(StepError::Assertion(
-            "collapsed ModelBoundingBox must not cache invalid cutting passes".to_string(),
+            "collapsed ModelBoundingBox must not produce valid cutting passes".to_string(),
         ));
     }
     Ok(())

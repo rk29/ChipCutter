@@ -100,10 +100,18 @@ pub(super) struct RotaryZoneMetricsCliJson {
 pub(super) struct SimBackendCliJson {
     #[serde(default)]
     pub(super) is_gpu: bool,
+    #[serde(default)]
+    pub(super) name: String,
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct SetupSimReportCliJson {
+    #[serde(default)]
+    pub(super) setup_id: String,
+    #[serde(default)]
+    pub(super) setup_name: String,
+    #[serde(default)]
+    pub(super) engine: Option<SimEngineKind>,
     #[serde(default)]
     pub(super) carried_over_from_setup: Option<String>,
     #[serde(default)]
@@ -117,6 +125,12 @@ pub(super) struct SetupSimReportCliJson {
     pub(super) removed_volume_mm3: f64,
     #[serde(default)]
     pub(super) total_time_sec: f64,
+    #[serde(default)]
+    pub(super) cutting_time_sec: f64,
+    #[serde(default)]
+    pub(super) rapid_time_sec: f64,
+    #[serde(default)]
+    pub(super) tool_change_time_sec: f64,
     pub(super) critical_error_count: usize,
     pub(super) warning_count: usize,
     #[serde(default)]
@@ -874,5 +888,129 @@ pub(super) fn synthetic_json_error() -> FusionImportError {
     match serde_json::from_str::<serde_json::Value>("{") {
         Err(err) => FusionImportError::Json(err),
         Ok(_) => FusionImportError::MissingJsonInArchive,
+    }
+}
+
+// ── Phase 54 CLI JSON Wrappers & Cached Sim Metadata ─────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CliCachedSimMeta {
+    pub engine: chip_sim::SimEngineKind,
+    pub resolution: chip_sim::SimResolution,
+    pub backend: chip_sim::SimComputeBackendChoice,
+    pub initial_stock_from_part: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct CliErrJson {
+    #[serde(default)]
+    pub error_code: String,
+    #[serde(default)]
+    pub error: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct CliCadInspectWrapper {
+    pub cad_report: crate::driver::p54_types::CadModelInspectionReport,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct CliMeasureReportWrapper {
+    pub report: crate::driver::p54_types::CadMeasurementReport,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct CliSetupInspectWrapper {
+    pub inspection: Option<crate::driver::p54_types::SetupInspectionReport>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct CliSketchInspectWrapper {
+    pub inspection: crate::driver::p54_types::SketchInspectionReport,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct CliToolInspectWrapper {
+    pub profile: crate::driver::p54_types::ToolProfileReport,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct CliStockProbeWrapper {
+    pub probe: crate::driver::p54_types::StockCaliperReport,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct ClBundleOpJson {
+    pub setup_id: String,
+    pub setup_name: String,
+    pub op_id: String,
+    pub op_name: String,
+    pub op_kind: String,
+    pub toolpath: chip_cam::GeneratedToolpath,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct ClBundleSetupJson {
+    pub setup_id: String,
+    pub setup_name: String,
+    pub operation_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct ClBundleJson {
+    pub schema_version: u32,
+    pub project_name: String,
+    pub setups: Vec<ClBundleSetupJson>,
+    pub operations: std::collections::BTreeMap<String, ClBundleOpJson>,
+}
+
+pub(super) fn cli_setup_report_to_metrics(
+    r: &SetupSimReportCliJson,
+) -> crate::driver::p54_types::SimulationMetricsReport {
+    let mut issue_counts = chip_sim::SimDiagnosticCounts::default();
+    for d in &r.diagnostics {
+        match d.severity {
+            chip_sim::SimSeverity::CriticalError => issue_counts.critical_errors += 1,
+            chip_sim::SimSeverity::Warning => issue_counts.warnings += 1,
+        }
+        issue_counts.total += 1;
+    }
+    issue_counts.critical_errors = issue_counts.critical_errors.max(r.critical_error_count);
+    issue_counts.warnings = issue_counts.warnings.max(r.warning_count);
+    issue_counts.total = issue_counts
+        .total
+        .max(r.critical_error_count + r.warning_count);
+    crate::driver::p54_types::SimulationMetricsReport {
+        setup_id: r.setup_id.clone(),
+        setup_name: r.setup_name.clone(),
+        engine: r.engine.unwrap_or(chip_sim::SimEngineKind::Heightmap),
+        backend: chip_stock::ActiveSimBackendInfo {
+            is_gpu: r.backend.is_gpu,
+            adapter_name: r.backend.name.clone(),
+            ..Default::default()
+        },
+        stock_kind: r.stock_kind.clone(),
+        carried_over_from_setup: r.carried_over_from_setup.clone(),
+        passed: r.critical_error_count == 0,
+        initial_stock_volume_mm3: r.initial_stock_volume_mm3,
+        starting_stock_volume_mm3: r
+            .starting_stock_volume_mm3
+            .unwrap_or(r.initial_stock_volume_mm3),
+        remaining_stock_volume_mm3: r.remaining_stock_volume_mm3,
+        removed_volume_mm3: r.removed_volume_mm3,
+        total_time_sec: r.total_time_sec,
+        cutting_time_sec: r.cutting_time_sec,
+        rapid_time_sec: r.rapid_time_sec,
+        dwell_time_sec: 0.0,
+        tool_change_time_sec: r.tool_change_time_sec,
+        total_distance_mm: 0.0,
+        critical_error_count: r.critical_error_count,
+        warning_count: r.warning_count,
+        diagnostic_count: r.diagnostics.len(),
+        issue_counts,
+        diagnostics: r.diagnostics.clone(),
+        error_report: r.error_report.clone(),
+        surface_finish_report: r.surface_finish_report.clone(),
+        multi_setup: None,
     }
 }

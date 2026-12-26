@@ -182,23 +182,9 @@ impl CliDriver {
         if req.surface_finish {
             owned_args.push("--surface-finish".to_string());
         }
-        if req.verify_tabs {
-            owned_args.push("--verify-tabs".to_string());
-        }
-        for &(origin, dir_v) in &req.probe_rays {
-            owned_args.push("--probe-ray".to_string());
-            owned_args.push(format!(
-                "{},{},{},{},{},{}",
-                origin.x, origin.y, origin.z, dir_v.x, dir_v.y, dir_v.z
-            ));
-        }
         if (req.verify_config.gouge_tol_mm - 0.05).abs() > 1e-6 {
             owned_args.push("--gouge-tol".to_string());
             owned_args.push(req.verify_config.gouge_tol_mm.to_string());
-        }
-        for &(u_min, u_max) in &req.rotary_u_zones {
-            owned_args.push("--rotary-u-zone".to_string());
-            owned_args.push(format!("{u_min},{u_max}"));
         }
         if let Some(cl_ops) = req.cl_override {
             let setup = &req.project.setups[req.setup_idx];
@@ -288,6 +274,15 @@ impl CliDriver {
                 ));
             }
         }
+        self.record_cli_sim_report(
+            &setup_rep,
+            super::json_dto::CliCachedSimMeta {
+                engine: req.engine,
+                resolution: req.resolution,
+                backend: req.backend_choice,
+                initial_stock_from_part: req.initial_stock_from_part,
+            },
+        );
         let mut converted = convert_sim_report(setup_rep);
         if let Some(ref stl_p) = stl_export_path {
             let stl_bytes = fs::read(stl_p).map_err(|e| {
@@ -363,6 +358,17 @@ impl CliDriver {
             )));
         }
 
+        for rep in &parsed.setups {
+            self.record_cli_sim_report(
+                rep,
+                super::json_dto::CliCachedSimMeta {
+                    engine: chip_sim::SimEngineKind::TriDexel,
+                    resolution: chip_sim::SimResolution::Standard,
+                    backend: chip_sim::SimComputeBackendChoice::Cpu,
+                    initial_stock_from_part: false,
+                },
+            );
+        }
         Ok(parsed.setups.into_iter().map(convert_sim_report).collect())
     }
 

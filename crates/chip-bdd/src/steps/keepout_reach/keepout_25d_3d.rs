@@ -359,14 +359,16 @@ fn given_3d_dome_with_pedestal_clamp(world: &mut BddWorld) -> Result<(), StepErr
 
 fn then_removed_volume_at_least(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let min_vol = args.usize("min_vol")? as f64;
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    if sim.removed_volume_mm3 < min_vol {
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
+    if metrics.removed_volume_mm3 < min_vol {
         return Err(StepError::Assertion(format!(
             "removed {:.1} mm³ < expected minimum {min_vol:.1} mm³",
-            sim.removed_volume_mm3
+            metrics.removed_volume_mm3
         )));
     }
     Ok(())

@@ -699,6 +699,7 @@ pub fn verify_unsupported_pocket_face_orientation_error(
 }
 
 /// Verifies the inspected STL model feature summary reports at least `min_planes` horizontal planes.
+#[cfg(test)]
 pub fn verify_mesh_summary_min_horizontal_planes(
     summary: &P52MeshFeatureSummaryObs,
     min_planes: usize,
@@ -714,6 +715,7 @@ pub fn verify_mesh_summary_min_horizontal_planes(
 
 /// Verifies the inspected STL model feature summary reports an internal cylindrical hole matching
 /// `expected_dia_mm` within `tol_mm`.
+#[cfg(test)]
 pub fn verify_mesh_summary_internal_hole_dia(
     summary: &P52MeshFeatureSummaryObs,
     expected_dia_mm: f64,
@@ -766,6 +768,7 @@ pub fn verify_mesh_summary_closed_outer_silhouette(
 }
 
 /// Verifies the STL 2.5D CAM operation produced a non-empty cutting toolpath.
+#[cfg(test)]
 pub fn verify_stl_operation_non_empty_cutting_toolpath(
     tp: &GeneratedToolpath,
     strategy: P52MeshCamStrategy,

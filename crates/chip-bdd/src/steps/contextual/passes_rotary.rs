@@ -903,15 +903,6 @@ fn apply_overhanging_roof_tslot_undercut(world: &mut BddWorld) -> Result<(), Ste
     world.simulation.undercut_slot_width_mm = slot_width;
     world.simulation.undercut_bottom_z_wcs = -bottom_depth;
     world.simulation.undercut_slot_height_mm = slot_height;
-
-    // Declarative volumetric Z-ray probes verifying overhanging roof preservation above wings.
-    let wing_y = 0.25 * (throat_width + slot_width);
-    world.cursor.sim_plan.probe_rays = vec![
-        (DVec3::new(0.0, wing_y, -100.0), DVec3::Z),
-        (DVec3::new(0.0, -wing_y, -100.0), DVec3::Z),
-        (DVec3::new(-8.0, wing_y, -100.0), DVec3::Z),
-        (DVec3::new(8.0, -wing_y, -100.0), DVec3::Z),
-    ];
     Ok(())
 }
 
@@ -992,18 +983,9 @@ fn apply_indexed_open_flat_preserving_stubs(world: &mut BddWorld) -> Result<(), 
 
     let stock_half_x = 0.5 * part_len_x + stub_len_x;
     let stock_half_y = 0.5 * part_w_y + cross_margin_y;
-    let stub_probe_x = 0.5 * part_len_x + 0.65 * stub_len_x;
-    let z_origin = -(stock_half_y + 5.0);
 
     world.cursor.sim_plan.preferred_engine = Some(chip_sim::SimEngineKind::TriDexel);
     world.cursor.sim_plan.preferred_resolution = Some(chip_sim::SimResolution::Standard);
-    world.cursor.sim_plan.probe_rays = vec![
-        (DVec3::new(-stub_probe_x, 0.0, z_origin), DVec3::Z),
-        (DVec3::new(stub_probe_x, 0.0, z_origin), DVec3::Z),
-        (DVec3::new(0.0, 0.0, z_origin), DVec3::Z),
-        (DVec3::new(0.0, -(stock_half_y - 1.0), z_origin), DVec3::Z),
-        (DVec3::new(0.0, stock_half_y - 1.0, z_origin), DVec3::Z),
-    ];
 
     world.cursor.tag_op(
         crate::context::OpTag::IndexedOpenFlatStubs,

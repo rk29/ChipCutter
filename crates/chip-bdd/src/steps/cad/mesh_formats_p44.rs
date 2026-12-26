@@ -468,37 +468,98 @@ pub fn verify_mesh_bounds_size(
     Ok(())
 }
 
+fn inspect_p44_mesh_via_driver(
+    world: &mut BddWorld,
+    file_name: &str,
+    bytes: &[u8],
+    doc: &CadDocument,
+) -> Result<crate::driver::p54_types::CadModelInspectionReport, StepError> {
+    let empty_files = std::collections::BTreeMap::new();
+    let env = crate::driver::p54_types::P54QueryEnv {
+        project: None,
+        cad_doc: Some(doc),
+        primary_model_bytes: Some((file_name, bytes)),
+        model_files: &empty_files,
+        cad_revision: world.cad_revision,
+        toolpath_cache: &world.toolpath_cache,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let rep = world
+        .driver
+        .query_cad_inspection(&env, None, false, None)?
+        .map_err(|e| {
+            StepError::Assertion(format!("query_cad_inspection('{file_name}') failed: {e}"))
+        })?;
+    world.mark_driver_exercised();
+    Ok(rep)
+}
+
+fn verify_p44_report_bounds_size(
+    rep: &crate::driver::p54_types::CadModelInspectionReport,
+    expected_size: [f64; 3],
+    tol_mm: f64,
+    label: &str,
+) -> Result<(), StepError> {
+    let sz = rep.size_mm;
+    if (sz[0] - expected_size[0]).abs() > tol_mm
+        || (sz[1] - expected_size[1]).abs() > tol_mm
+        || (sz[2] - expected_size[2]).abs() > tol_mm
+    {
+        return Err(StepError::Assertion(format!(
+            "{label}: bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm (tol {tol_mm} mm)",
+            sz[0], sz[1], sz[2], expected_size[0], expected_size[1], expected_size[2]
+        )));
+    }
+    Ok(())
+}
+
 fn then_imported_extended_mesh_preserves_bounds(
     world: &mut BddWorld,
     kind: ExtendedMeshAssetKind,
 ) -> Result<(), StepError> {
-    let st = &world.cad_state.p44_m4;
     match kind {
         ExtendedMeshAssetKind::ThreeMfNativeUnits => {
-            let inch_doc = st
+            let inch_bytes = world.cad_state.p44_m4.inch_3mf_bytes.clone();
+            let inch_exp = world.cad_state.p44_m4.inch_3mf_expected_mm;
+            let inch_doc = world
+                .cad_state
+                .p44_m4
                 .imported_inch_3mf
-                .as_ref()
+                .clone()
                 .ok_or_else(|| StepError::MissingState("imported_inch_3mf".to_string()))?;
-            verify_mesh_bounds_size(
-                inch_doc,
-                st.inch_3mf_expected_mm,
-                CAD_BOUND_TOL_MM,
-                "3MF inch",
-            )?;
-            let cm_doc = st
+            let inch_rep =
+                inspect_p44_mesh_via_driver(world, "native_inch.3mf", &inch_bytes, &inch_doc)?;
+            verify_p44_report_bounds_size(&inch_rep, inch_exp, CAD_BOUND_TOL_MM, "3MF inch")?;
+
+            let cm_bytes = world.cad_state.p44_m4.cm_3mf_bytes.clone();
+            let cm_exp = world.cad_state.p44_m4.cm_3mf_expected_mm;
+            let cm_doc = world
+                .cad_state
+                .p44_m4
                 .imported_cm_3mf
-                .as_ref()
+                .clone()
                 .ok_or_else(|| StepError::MissingState("imported_cm_3mf".to_string()))?;
-            verify_mesh_bounds_size(cm_doc, st.cm_3mf_expected_mm, CAD_BOUND_TOL_MM, "3MF cm")
+            let cm_rep = inspect_p44_mesh_via_driver(world, "native_cm.3mf", &cm_bytes, &cm_doc)?;
+            verify_p44_report_bounds_size(&cm_rep, cm_exp, CAD_BOUND_TOL_MM, "3MF cm")
         }
         ExtendedMeshAssetKind::ThreeMfMultiObject => {
-            let multi_doc = st
+            let bytes = world.cad_state.p44_m4.multi_3mf_bytes.clone();
+            let exp_min = world.cad_state.p44_m4.multi_3mf_expected_min;
+            let exp_max = world.cad_state.p44_m4.multi_3mf_expected_max;
+            let multi_doc = world
+                .cad_state
+                .p44_m4
                 .imported_multi_3mf
-                .as_ref()
+                .clone()
                 .ok_or_else(|| StepError::MissingState("imported_multi_3mf".to_string()))?;
-            let expected_asm_size = st.multi_3mf_expected_max - st.multi_3mf_expected_min;
-            verify_mesh_bounds_size(
-                multi_doc,
+            let rep =
+                inspect_p44_mesh_via_driver(world, "multi_object_asm.3mf", &bytes, &multi_doc)?;
+            let expected_asm_size = exp_max - exp_min;
+            verify_p44_report_bounds_size(
+                &rep,
                 [
                     expected_asm_size.x,
                     expected_asm_size.y,
@@ -507,35 +568,30 @@ fn then_imported_extended_mesh_preserves_bounds(
                 CAD_BOUND_TOL_MM,
                 "3MF multi-object assembly",
             )?;
-            let max_err = (multi_doc.aabb_mm.max - st.multi_3mf_expected_max).abs();
+            let max_err = (DVec3::from_array(rep.aabb_max_mm) - exp_max).abs();
             if max_err.x > CAD_BOUND_TOL_MM
                 || max_err.y > CAD_BOUND_TOL_MM
                 || max_err.z > CAD_BOUND_TOL_MM
             {
                 return Err(StepError::Assertion(format!(
                     "3MF multi-object assembly max corner {:?} differs from translated target {:?}",
-                    multi_doc.aabb_mm.max, st.multi_3mf_expected_max
+                    rep.aabb_max_mm, exp_max
                 )));
             }
             Ok(())
         }
         ExtendedMeshAssetKind::ObjNgonMesh => {
-            let obj_doc = st
+            let bytes = world.cad_state.p44_m4.ngon_obj_bytes.clone();
+            let exp_sz = world.cad_state.p44_m4.ngon_obj_expected_size;
+            let obj_doc = world
+                .cad_state
+                .p44_m4
                 .imported_ngon_obj
-                .as_ref()
+                .clone()
                 .ok_or_else(|| StepError::MissingState("imported_ngon_obj".to_string()))?;
-            verify_mesh_bounds_size(
-                obj_doc,
-                st.ngon_obj_expected_size,
-                CAD_BOUND_TOL_MM,
-                "OBJ n-gon mesh",
-            )?;
-            // 2 pentagons (3 tris each = 6) + 5 quads (2 tris each = 10) = 16 triangles expected from fan triangulation!
-            let tri_count = obj_doc
-                .meshes
-                .iter()
-                .map(|m| m.triangles.len())
-                .sum::<usize>();
+            let rep = inspect_p44_mesh_via_driver(world, "pentagon_prism.obj", &bytes, &obj_doc)?;
+            verify_p44_report_bounds_size(&rep, exp_sz, CAD_BOUND_TOL_MM, "OBJ n-gon mesh")?;
+            let tri_count = rep.mesh_summary.as_ref().map_or(0, |ms| ms.triangle_count);
             if tri_count < 16 {
                 return Err(StepError::Assertion(format!(
                     "OBJ n-gon fan triangulation expected >= 16 triangles for pentagonal prism, got {tri_count}"
@@ -693,12 +749,18 @@ fn then_reimported_binary_stl_preserves_bounds(world: &mut BddWorld) -> Result<(
         .cad_state
         .p44_m4
         .reimported_stock_stl_doc
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("reimported_stock_stl_doc".to_string()))?;
+    let stl_bytes = world
+        .driver_sim_results
+        .first()
+        .and_then(|s| s.exported_stock_stl_bytes.clone())
+        .ok_or_else(|| StepError::MissingState("exported_stock_stl_bytes".to_string()))?;
+    let rep = inspect_p44_mesh_via_driver(world, "exported_stock.stl", &stl_bytes, &doc)?;
     let exp_sz = expected.size();
     // Allow small heightfield discretization tolerance (~0.4 mm) for simulated stock mesh bounds.
-    verify_mesh_bounds_size(
-        doc,
+    verify_p44_report_bounds_size(
+        &rep,
         [exp_sz.x, exp_sz.y, exp_sz.z],
         0.5,
         "re-imported binary STL remaining stock",

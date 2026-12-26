@@ -203,24 +203,47 @@ fn given_pure2d_multishape_disjoint(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
+fn sketch_inspection_to_p46_report(
+    rep: &crate::driver::p54_types::SketchInspectionReport,
+) -> P46SketchTransformReport {
+    let entity_centers = rep
+        .entities
+        .iter()
+        .map(|e| {
+            e.center_xy.unwrap_or([
+                0.5 * (e.aabb_min_xy[0] + e.aabb_max_xy[0]),
+                0.5 * (e.aabb_min_xy[1] + e.aabb_max_xy[1]),
+            ])
+        })
+        .collect();
+    let circle_radii = rep.entities.iter().filter_map(|e| e.radius_mm).collect();
+    P46SketchTransformReport {
+        sketch_id: rep.sketch_id.clone(),
+        entity_count: rep.entity_count,
+        region_count: rep.closed_region_count,
+        bbox_min_mm: rep.aabb_min_xy,
+        bbox_max_mm: rep.aabb_max_xy,
+        entity_centers,
+        circle_radii,
+    }
+}
+
+fn query_p46_sketch_report(
+    world: &mut BddWorld,
+    sketch_id: &str,
+) -> Result<P46SketchTransformReport, StepError> {
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, sketch_id, None, None))?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "query_sketch_inspection('{sketch_id}') failed: {e}"
+            ))
+        })?;
+    Ok(sketch_inspection_to_p46_report(&rep))
+}
+
 fn inspect_pre_sketch(world: &mut BddWorld) -> Result<P46SketchTransformReport, StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let pre = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::InspectSketch {
-            sketch_id: "sketch_1".into(),
-        },
-    )?;
-    let P46CoreOutcome::Sketch(rep) = pre else {
-        return Err(StepError::Execution(
-            "expected Sketch inspect outcome".into(),
-        ));
-    };
-    Ok(rep)
+    query_p46_sketch_report(world, "sketch_1")
 }
 
 fn when_scale_group_uniformly(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
@@ -346,14 +369,10 @@ fn then_verify_uniform_group_scale(world: &mut BddWorld, args: &StepArgs) -> Res
     let pre = world
         .p46
         .sketch_pre_report
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("pre sketch report".into()))?;
-    let post = world
-        .p46
-        .sketch_post_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("post sketch report".into()))?;
-    verify_uniform_group_scale(pre, post, scale)
+    let post = query_p46_sketch_report(world, "sketch_1")?;
+    verify_uniform_group_scale(&pre, &post, scale)
 }
 
 #[cfg(test)]
@@ -376,12 +395,13 @@ pub(crate) fn verify_min_regions_regenerated(
 
 fn then_verify_regions_regenerated(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let min_regions = args.usize("min_regions")?;
-    let post = world
+    let sketch_id = world
         .p46
         .sketch_post_report
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("post sketch report".into()))?;
-    verify_min_regions_regenerated(post, min_regions)
+        .map_or_else(|| "sketch_1".to_string(), |r| r.sketch_id.clone());
+    let post = query_p46_sketch_report(world, &sketch_id)?;
+    verify_min_regions_regenerated(&post, min_regions)
 }
 
 fn when_fit_single_axis(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
@@ -522,21 +542,14 @@ fn then_verify_single_axis_fit_dimension(
 ) -> Result<(), StepError> {
     let mode = args.param::<SketchFitMode>("fit_mode")?;
     let target = args.var_num("target")?;
-    let post = world
-        .p46
-        .sketch_post_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("post sketch report".into()))?;
-    verify_single_axis_fit_dimension(post, mode, target)
+    let post = query_p46_sketch_report(world, "sketch_1")?;
+    verify_single_axis_fit_dimension(&post, mode, target)
 }
 
 fn then_verify_fitted_drawing_aspect_ratio(world: &mut BddWorld) -> Result<(), StepError> {
-    let post = world
-        .p46
-        .sketch_post_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("post sketch report".into()))?;
-    verify_fitted_drawing_aspect_ratio(post, world.p46.sketch_aspect_ratio_pre)
+    let aspect = world.p46.sketch_aspect_ratio_pre;
+    let post = query_p46_sketch_report(world, "sketch_1")?;
+    verify_fitted_drawing_aspect_ratio(&post, aspect)
 }
 
 fn when_translate_layer(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
@@ -625,14 +638,10 @@ fn then_verify_layer_translated(world: &mut BddWorld, args: &StepArgs) -> Result
     let pre = world
         .p46
         .sketch_pre_report
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("pre sketch report".into()))?;
-    let post = world
-        .p46
-        .sketch_post_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("post sketch report".into()))?;
-    verify_layer_translated(pre, post, dx, dy)
+    let post = query_p46_sketch_report(world, "sketch_1")?;
+    verify_layer_translated(&pre, &post, dx, dy)
 }
 
 fn when_center_layer_at_origin(world: &mut BddWorld) -> Result<(), StepError> {
@@ -707,14 +716,10 @@ fn then_verify_layer_centered_at_origin(world: &mut BddWorld) -> Result<(), Step
     let pre = world
         .p46
         .sketch_pre_report
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("pre sketch report".into()))?;
-    let post = world
-        .p46
-        .sketch_post_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("post sketch report".into()))?;
-    verify_layer_centered_at_origin(pre, post)
+    let post = query_p46_sketch_report(world, "sketch_1")?;
+    verify_layer_centered_at_origin(&pre, &post)
 }
 
 fn when_rotate_layer(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
@@ -819,14 +824,10 @@ fn then_verify_layer_rotated(world: &mut BddWorld, args: &StepArgs) -> Result<()
     let pre = world
         .p46
         .sketch_pre_report
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("pre sketch report".into()))?;
-    let post = world
-        .p46
-        .sketch_post_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("post sketch report".into()))?;
-    verify_layer_rotated(pre, post, rot)
+    let post = query_p46_sketch_report(world, "sketch_1")?;
+    verify_layer_rotated(&pre, &post, rot)
 }
 
 fn given_multishape_svg_on_disk(world: &mut BddWorld) -> Result<(), StepError> {

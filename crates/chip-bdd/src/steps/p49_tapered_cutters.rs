@@ -29,7 +29,7 @@ use crate::{
     },
     context::{OpTag, SetupTag},
     driver::{
-        BackplotRunObservation, DriverBackplotRequest, DriverRayProbeResult, DriverSimResult,
+        BackplotRunObservation, DriverBackplotRequest, DriverSimResult,
         p49_types::{
             P49CoreOutcome, P49CoreRequest, P49ToolRejectOutcome, build_groove_metrology_tool,
             compute_tapered_boss_wall_max_gouge_mm, theoretical_groove_top_width_mm,
@@ -726,25 +726,32 @@ pub fn verify_tapered_ball_no_boss_wall_gouge(
 }
 
 fn then_3d_finishing_produces_positive_passes(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let (s_idx, o_idx) = world
         .cursor
         .op_tags
         .get(&OpTag::PrimaryFinish)
         .copied()
         .unwrap_or((world.active_setup_idx, 0));
-    let (_, tp) = world
-        .toolpath_cache
-        .get_for_operation(project, s_idx, o_idx, world.cad_revision)
-        .ok_or_else(|| StepError::MissingState("generated Parallel3D toolpath".to_string()))?;
+    let summary = world
+        .query_with_driver(|drv, env| drv.query_toolpath_summary(env, s_idx, Some(o_idx)))?
+        .map_err(|e| {
+            StepError::Assertion(format!("query Parallel3D toolpath summary failed: {e}"))
+        })?;
+    let op_sum = summary.operations.first().ok_or_else(|| {
+        StepError::Assertion("toolpath summary returned 0 operations".to_string())
+    })?;
     world.record_observation(
         "parallel_3d_cutting_distance_mm",
-        format!("{:.3}", tp.stats.cutting_distance_mm),
+        format!("{:.3}", op_sum.cutting_distance_mm),
     );
-    verify_3d_finishing_has_positive_passes(&tp)
+    let cutting_moves = op_sum.cut_move_count + op_sum.finish_cut_move_count;
+    if cutting_moves == 0 || op_sum.cutting_distance_mm <= 5.0 {
+        return Err(StepError::Assertion(format!(
+            "3D finishing produced insufficient cutting passes: {cutting_moves} moves, {:.3} mm",
+            op_sum.cutting_distance_mm
+        )));
+    }
+    Ok(())
 }
 
 fn then_no_tapered_ball_wall_gouge(world: &mut BddWorld) -> Result<(), StepError> {
@@ -993,19 +1000,15 @@ fn given_single_slot_tapered_engraving_pass(
         setup.operations.push(op);
     }
 
-    // Populate vertical -Z ray probes sweeping Y across the slot at x_mid for all 4 drivers.
     let mut probe_ys = Vec::new();
-    let mut probe_rays = Vec::new();
     let half_span = 1.4_f64;
     let step = 0.04_f64;
     let count = ((2.0 * half_span) / step).round() as usize;
     for i in 0..=count {
         let y = (y_center - half_span) + (i as f64) * step;
         probe_ys.push(y);
-        probe_rays.push((DVec3::new(x_mid, y, 5.0), DVec3::NEG_Z));
     }
 
-    world.cursor.sim_plan.probe_rays = probe_rays;
     world.cursor.sim_plan.preferred_resolution = Some(SimResolution::Fine);
     world.p49.groove_cutter = Some(cutter);
     world.p49.groove_cut_depth_mm = Some(cut_depth);
@@ -1015,12 +1018,15 @@ fn given_single_slot_tapered_engraving_pass(
     world.p49.groove_probe_ys_mm = probe_ys;
     world.p49.groove_cpu_sim = None;
     world.p49.groove_gpu_sim = None;
+    world.p49.groove_cpu_measured_width_mm = None;
+    world.p49.groove_gpu_measured_width_mm = None;
     Ok(())
 }
 
 /// Measures carved groove top width (`mm`) from vertical `-Z` ray probes across Y.
+#[cfg(test)]
 pub fn measure_groove_top_width_from_probes(
-    probes: &[DriverRayProbeResult],
+    probes: &[crate::driver::DriverRayProbeResult],
     probe_ys: &[f64],
     stock_top_z_mm: f64,
 ) -> Result<f64, StepError> {
@@ -1067,6 +1073,7 @@ pub fn measure_groove_top_width_from_probes(
     Ok((right_edge - left_edge).max(0.0))
 }
 
+#[cfg(test)]
 pub fn verify_groove_width_matches_theory(
     sim: &DriverSimResult,
     probe_ys: &[f64],
@@ -1085,42 +1092,62 @@ pub fn verify_groove_width_matches_theory(
     Ok((measured, expected))
 }
 
+pub(crate) fn probe_groove_top_width_via_driver(world: &mut BddWorld) -> Result<f64, StepError> {
+    let x_mid = world
+        .p49
+        .groove_slot_x_mid_mm
+        .ok_or_else(|| StepError::MissingState("p49.groove_slot_x_mid_mm".into()))?;
+    let y_center = world
+        .p49
+        .groove_slot_y_center_mm
+        .ok_or_else(|| StepError::MissingState("p49.groove_slot_y_center_mm".into()))?;
+    let z_ref = world.p49.groove_stock_top_z_mm.unwrap_or(0.0);
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| {
+            drv.probe_simulated_stock(
+                env,
+                setup_idx,
+                crate::driver::p54_types::StockCaliperProbe::GrooveSection {
+                    start_xy_wcs: [x_mid, y_center - 1.4],
+                    end_xy_wcs: [x_mid, y_center + 1.4],
+                    z_ref_wcs: z_ref,
+                },
+            )
+        })?
+        .map_err(|e| StepError::Assertion(format!("groove cross-section caliper failed: {e}")))?;
+    let crate::driver::p54_types::StockCaliperReport::GrooveSection(g) = rep else {
+        return Err(StepError::Assertion(
+            "expected StockCaliperReport::GrooveSection".into(),
+        ));
+    };
+    Ok(g.top_width_mm)
+}
+
 fn then_simulated_groove_width_matches_theoretical(
     world: &mut BddWorld,
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let cutter: TaperedGrooveCutter = args.param("cutter")?;
     let cut_depth = args.var_num("cut_depth")?;
-    let stock_top_z = world.p49.groove_stock_top_z_mm.unwrap_or(0.0);
-    let probe_ys = world.p49.groove_probe_ys_mm.clone();
-    let cpu_sim = world
+    let cpu_w = world
         .p49
-        .groove_cpu_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.groove_cpu_sim".to_string()))?;
-    let gpu_sim = world
-        .p49
-        .groove_gpu_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.groove_gpu_sim".to_string()))?;
+        .groove_cpu_measured_width_mm
+        .ok_or_else(|| StepError::MissingState("p49.groove_cpu_measured_width_mm".to_string()))?;
+    let gpu_w = match world.p49.groove_gpu_measured_width_mm {
+        Some(w) => w,
+        None => probe_groove_top_width_via_driver(world)?,
+    };
 
+    let expected_w = theoretical_groove_top_width_mm(cutter, cut_depth);
     let tol_mm = 0.24;
-    let (cpu_w, expected_w) = verify_groove_width_matches_theory(
-        cpu_sim,
-        &probe_ys,
-        stock_top_z,
-        cutter,
-        cut_depth,
-        tol_mm,
-    )?;
-    let (gpu_w, _) = verify_groove_width_matches_theory(
-        gpu_sim,
-        &probe_ys,
-        stock_top_z,
-        cutter,
-        cut_depth,
-        tol_mm,
-    )?;
+    for (label, measured) in [("CPU", cpu_w), ("GPU", gpu_w)] {
+        if !measured.is_finite() || (measured - expected_w).abs() > tol_mm {
+            return Err(StepError::Assertion(format!(
+                "{label} simulated groove top width {measured:.3} mm for {cutter:?} at depth {cut_depth:.3} mm disagrees with theoretical {expected_w:.3} mm (tol {tol_mm:.3} mm)"
+            )));
+        }
+    }
 
     world.record_observation("groove_theoretical_width_mm", format!("{expected_w:.4}"));
     world.record_observation("groove_cpu_width_mm", format!("{cpu_w:.4}"));
@@ -1162,21 +1189,33 @@ fn then_gpu_sim_matches_cpu_volume_parity(
     world: &mut BddWorld,
     sim_mode: TaperedSimMode,
 ) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
+    let gpu_m = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| {
+            StepError::Assertion(format!("GPU sim query_simulation_metrics failed: {e}"))
+        })?;
     let cpu = world
         .p49
         .groove_cpu_sim
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p49.groove_cpu_sim".to_string()))?;
-    let gpu = world
+    let mut gpu = world
         .p49
         .groove_gpu_sim
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.groove_gpu_sim".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("p49.groove_gpu_sim".to_string()))?
+        .clone_summary();
+    gpu.initial_stock_volume_mm3 = gpu_m.initial_stock_volume_mm3;
+    gpu.remaining_stock_volume_mm3 = gpu_m.remaining_stock_volume_mm3;
+    gpu.removed_volume_mm3 = gpu_m.removed_volume_mm3;
     let label = match sim_mode {
         TaperedSimMode::TopDown25d => "top-down-25d",
         TaperedSimMode::Volumetric3d => "volumetric-3d",
     };
-    let rel_diff = verify_gpu_vs_cpu_volume_parity(cpu, gpu, label)?;
+    let rel_diff = verify_gpu_vs_cpu_volume_parity(cpu, &gpu, label)?;
     world.record_observation("gpu_cpu_rel_volume_diff", format!("{rel_diff:.6}"));
     Ok(())
 }
@@ -1433,16 +1472,27 @@ pub fn verify_rotary_positive_removal_zero_critical(
 }
 
 fn then_rotary_sim_positive_removal_zero_critical(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
+    let gpu_m = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| {
+            StepError::Assertion(format!("rotary query_simulation_metrics failed: {e}"))
+        })?;
     let cpu = world
         .p49
         .rotary_cpu_sim
         .clone()
         .ok_or_else(|| StepError::MissingState("p49.rotary_cpu_sim".to_string()))?;
-    let gpu = world
+    let mut gpu = world
         .p49
         .rotary_gpu_sim
         .clone()
         .ok_or_else(|| StepError::MissingState("p49.rotary_gpu_sim".to_string()))?;
+    gpu.removed_volume_mm3 = gpu_m.removed_volume_mm3;
+    gpu.remaining_stock_volume_mm3 = gpu_m.remaining_stock_volume_mm3;
+    gpu.critical_error_count = gpu_m.critical_error_count;
     world.record_observation(
         "rotary_cpu_removed_mm3",
         format!("{:.3}", cpu.removed_volume_mm3),
@@ -1455,17 +1505,29 @@ fn then_rotary_sim_positive_removal_zero_critical(world: &mut BddWorld) -> Resul
 }
 
 fn then_gpu_rotary_matches_cpu_volume_parity(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
+    let gpu_m = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| {
+            StepError::Assertion(format!("rotary query_simulation_metrics failed: {e}"))
+        })?;
     let cpu = world
         .p49
         .rotary_cpu_sim
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p49.rotary_cpu_sim".to_string()))?;
-    let gpu = world
+    let mut gpu = world
         .p49
         .rotary_gpu_sim
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.rotary_gpu_sim".to_string()))?;
-    let rel_diff = verify_gpu_vs_cpu_volume_parity(cpu, gpu, "rotary-cylindrical")?;
+        .ok_or_else(|| StepError::MissingState("p49.rotary_gpu_sim".to_string()))?
+        .clone_summary();
+    gpu.initial_stock_volume_mm3 = gpu_m.initial_stock_volume_mm3;
+    gpu.remaining_stock_volume_mm3 = gpu_m.remaining_stock_volume_mm3;
+    gpu.removed_volume_mm3 = gpu_m.removed_volume_mm3;
+    let rel_diff = verify_gpu_vs_cpu_volume_parity(cpu, &gpu, "rotary-cylindrical")?;
     world.record_observation("rotary_gpu_cpu_rel_volume_diff", format!("{rel_diff:.6}"));
     Ok(())
 }

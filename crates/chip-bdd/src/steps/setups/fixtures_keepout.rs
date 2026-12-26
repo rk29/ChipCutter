@@ -1,6 +1,8 @@
 //! Workholding fixtures and reusable keep-out region BDD steps (Domain 3, Scenarios 7–9).
 
-use chip_cam::{GeneratedToolpath, MotionRole, ResolvedSetup, SegmentMotion3D};
+#[cfg(test)]
+use chip_cam::ResolvedSetup;
+use chip_cam::{GeneratedToolpath, MotionRole, SegmentMotion3D};
 use chip_math::{Aabb2, DVec2, ParamLength};
 use chip_project::{ModelRole, TempExtractGuard, create_private_temp_extract_dir};
 
@@ -113,6 +115,7 @@ fn when_add_workholding_fixtures_and_fixture_model(world: &mut BddWorld) -> Resu
 
 /// Verifies `after.model_aabb_wcs` and `after.stock.aabb_wcs()` are unaffected by fixtures.
 /// Exposed publicly for negative unit tests.
+#[cfg(test)]
 pub fn verify_part_bounds_unpolluted(
     before: &ResolvedSetup,
     after: &ResolvedSetup,
@@ -146,13 +149,36 @@ fn then_target_part_bounds_unpolluted_by_fixtures(world: &mut BddWorld) -> Resul
         .setups_state
         .baseline_resolved_setup
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("baseline_resolved_setup".to_string()))?;
-    let after = world
-        .setups_state
-        .resolved_setup
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("resolved_setup".to_string()))?;
-    verify_part_bounds_unpolluted(before, after)
+        .ok_or_else(|| StepError::MissingState("baseline_resolved_setup".to_string()))?
+        .clone();
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("fixture query_setup_inspection failed: {e}")))?;
+    let m_min_after = chip_math::DVec3::from_array(insp.model_aabb_min_wcs);
+    let m_max_after = chip_math::DVec3::from_array(insp.model_aabb_max_wcs);
+    let s_min_after = chip_math::DVec3::from_array(insp.stock_aabb_min_wcs);
+    let s_max_after = chip_math::DVec3::from_array(insp.stock_aabb_max_wcs);
+
+    let model_diff = (before.model_aabb_wcs.min - m_min_after)
+        .abs()
+        .max((before.model_aabb_wcs.max - m_max_after).abs())
+        .max_element();
+    if model_diff > 1e-4 {
+        return Err(StepError::Assertion(format!(
+            "target part bounds shifted by {model_diff:.6} mm after adding fixtures"
+        )));
+    }
+    let stock_before = before.stock.aabb_wcs();
+    let stock_diff = (stock_before.min - s_min_after)
+        .abs()
+        .max((stock_before.max - s_max_after).abs())
+        .max_element();
+    if stock_diff > 1e-4 {
+        return Err(StepError::Assertion(format!(
+            "stock bounds shifted by {stock_diff:.6} mm after adding fixtures"
+        )));
+    }
+    Ok(())
 }
 
 fn then_validation_recognizes_fixture_role_model(world: &mut BddWorld) -> Result<(), StepError> {

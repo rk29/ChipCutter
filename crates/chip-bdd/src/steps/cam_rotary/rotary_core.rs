@@ -384,10 +384,14 @@ fn then_rotary_2linear_centerline_locked(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn then_rotary_sim_removes_substantial_material(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| {
+            StepError::Assertion(format!("query rotary simulation metrics failed: {e}"))
+        })?;
     let min_vol_mm3 = if let Some(ref box_st) = world.cam_rotary.box_stock_single {
         if box_st.label == "Rotary4AxisSim" {
             25_000.0
@@ -401,10 +405,10 @@ fn then_rotary_sim_removes_substantial_material(world: &mut BddWorld) -> Result<
     } else {
         1_000.0
     };
-    if sim.removed_volume_mm3 <= min_vol_mm3 {
+    if metrics.removed_volume_mm3 <= min_vol_mm3 {
         return Err(StepError::Assertion(format!(
             "expected substantial rotary stock removal (> {min_vol_mm3:.0} mm³), got {:.1} mm³",
-            sim.removed_volume_mm3
+            metrics.removed_volume_mm3
         )));
     }
     Ok(())
@@ -463,14 +467,16 @@ fn then_wrapped_2d_pocket_span_and_radius(world: &mut BddWorld) -> Result<(), St
 }
 
 fn then_wrapped_2d_pocket_removes_stock(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("wrapped pocket sim".to_string()))?;
-    if sim.removed_volume_mm3 <= 300.0 {
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query wrapped pocket metrics failed: {e}")))?;
+    if metrics.removed_volume_mm3 <= 300.0 {
         return Err(StepError::Assertion(format!(
             "expected > 300 mm³ removed by wrapped pocket, got {:.1}",
-            sim.removed_volume_mm3
+            metrics.removed_volume_mm3
         )));
     }
     Ok(())

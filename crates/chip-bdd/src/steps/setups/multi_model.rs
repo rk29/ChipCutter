@@ -10,13 +10,13 @@ use chip_cam::{
 use chip_math::{Aabb3, DVec2, DVec3, ParamLength};
 use chip_project::{
     DiagnosticSeverity, ModelEntry, ProjectDocument, ProjectValidationReport, TempExtractGuard,
-    compose_setup_cad_document, compute_sha256_hex, create_private_temp_extract_dir,
+    compute_sha256_hex, create_private_temp_extract_dir,
 };
 use chip_sim::{SimDiagnostic, SimIssueKind, SimSeverity};
 
 use crate::{
     builders::{geometry::build_parametric_multi_body_step, tools::flat_endmill},
-    driver::{DriverBundleRoundtripOutcome, DriverGenerateRequest, load_part_cads_from_files},
+    driver::{DriverBundleRoundtripOutcome, DriverGenerateRequest},
     registry::{StepError, StepRegistry},
     steps::project::verify_project_roundtrip_deterministic,
     world::BddWorld,
@@ -338,33 +338,34 @@ pub fn verify_shared_stock_encloses_parts(
     Ok(())
 }
 
-fn resolved_stock_aabb_world(resolved: &chip_cam::ResolvedSetup) -> Aabb3 {
-    let wcs_posed = resolved.wcs_frame_posed();
-    let s_wcs = resolved.stock.aabb_wcs();
-    let mut out = Aabb3::EMPTY;
-    for x in [s_wcs.min.x, s_wcs.max.x] {
-        for y in [s_wcs.min.y, s_wcs.max.y] {
-            for z in [s_wcs.min.z, s_wcs.max.z] {
-                out.extend_point(wcs_posed.local_to_world_point(DVec3::new(x, y, z)));
+fn inspection_frame_and_stock_world(
+    insp: &crate::driver::p54_types::SetupInspectionReport,
+) -> (chip_math::RigidFrame3, Aabb3) {
+    let frame = chip_math::RigidFrame3 {
+        origin_mm: DVec3::from_array(insp.wcs_origin_world_mm),
+        x_axis: DVec3::from_array(insp.wcs_x_axis),
+        y_axis: DVec3::from_array(insp.wcs_y_axis),
+        z_axis: DVec3::from_array(insp.wcs_z_axis),
+    };
+    let smin = insp.stock_aabb_min_wcs;
+    let smax = insp.stock_aabb_max_wcs;
+    let mut stock_world = Aabb3::EMPTY;
+    for &x in &[smin[0], smax[0]] {
+        for &y in &[smin[1], smax[1]] {
+            for &z in &[smin[2], smax[2]] {
+                stock_world.extend_point(frame.local_to_world_point(DVec3::new(x, y, z)));
             }
         }
     }
-    out
+    (frame, stock_world)
 }
 
 fn then_shared_stock_encloses_included_parts(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("inspect setup 0: {e}")))?;
+    let (_, stock_world) = inspection_frame_and_stock_world(&insp);
     let st = &world.setups_state.multi_model;
-    let part_cads = load_part_cads_from_files(project, &world.model_files)?;
-    let composed = compose_setup_cad_document(project, 0, &part_cads)
-        .map_err(|e| StepError::Execution(format!("compose setup CAD: {e}")))?;
-    let resolved = project.setups[0]
-        .resolve_with_sketches(&composed.doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve setup: {e}")))?;
-    let stock_world = resolved_stock_aabb_world(&resolved);
     let bb_a = posed_box_aabb(st.part_a_size, &st.part_a_pose);
     let bb_b = posed_box_aabb(st.part_b_size, &st.part_b_pose);
     verify_shared_stock_encloses_parts(
@@ -593,24 +594,21 @@ pub fn verify_setup_encloses_only_included_part(
 fn then_setup1_encloses_and_machines_only_first_part(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("inspect setup 1: {e}")))?;
+    let (frame, stock_world) = inspection_frame_and_stock_world(&insp);
     let project = world
         .project
         .as_ref()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let st = &world.setups_state.multi_model;
-    let part_cads = load_part_cads_from_files(project, &world.model_files)?;
-    let composed = compose_setup_cad_document(project, 0, &part_cads)
-        .map_err(|e| StepError::Execution(format!("compose setup 1 CAD: {e}")))?;
-    let resolved = project.setups[0]
-        .resolve_with_sketches(&composed.doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve setup 1: {e}")))?;
-    let stock_world = resolved_stock_aabb_world(&resolved);
     let (_, tp) = world
         .toolpath_cache
         .get_for_operation(project, 0, 0, world.cad_revision)
         .ok_or_else(|| StepError::Assertion("missing Setup 1 cached toolpath".into()))?;
-    let tp_xy = cutting_xy_bounds_world(&tp, &resolved.wcs_frame_posed())
+    let tp_xy = cutting_xy_bounds_world(&tp, &frame)
         .ok_or_else(|| StepError::Assertion("Setup 1 toolpath has no cutting segments".into()))?;
+    let st = &world.setups_state.multi_model;
     let bb_a = posed_box_aabb(st.part_a_size, &st.part_a_pose);
     let bb_b = posed_box_aabb(st.part_b_size, &st.part_b_pose);
     verify_setup_encloses_only_included_part(
@@ -628,24 +626,21 @@ fn then_setup1_encloses_and_machines_only_first_part(
 }
 
 fn then_setup2_encloses_and_machines_second_part(world: &mut BddWorld) -> Result<(), StepError> {
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 1))?
+        .map_err(|e| StepError::Execution(format!("inspect setup 2: {e}")))?;
+    let (frame, stock_world) = inspection_frame_and_stock_world(&insp);
     let project = world
         .project
         .as_ref()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let st = &world.setups_state.multi_model;
-    let part_cads = load_part_cads_from_files(project, &world.model_files)?;
-    let composed = compose_setup_cad_document(project, 1, &part_cads)
-        .map_err(|e| StepError::Execution(format!("compose setup 2 CAD: {e}")))?;
-    let resolved = project.setups[1]
-        .resolve_with_sketches(&composed.doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve setup 2: {e}")))?;
-    let stock_world = resolved_stock_aabb_world(&resolved);
     let (_, tp) = world
         .toolpath_cache
         .get_for_operation(project, 1, 0, world.cad_revision)
         .ok_or_else(|| StepError::Assertion("missing Setup 2 cached toolpath".into()))?;
-    let tp_xy = cutting_xy_bounds_world(&tp, &resolved.wcs_frame_posed())
+    let tp_xy = cutting_xy_bounds_world(&tp, &frame)
         .ok_or_else(|| StepError::Assertion("Setup 2 toolpath has no cutting segments".into()))?;
+    let st = &world.setups_state.multi_model;
     let bb_a = posed_box_aabb(st.part_a_size, &st.part_a_pose);
     let bb_b = posed_box_aabb(st.part_b_size, &st.part_b_pose);
     verify_setup_encloses_only_included_part(

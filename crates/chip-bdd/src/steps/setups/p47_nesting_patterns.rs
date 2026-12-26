@@ -1558,7 +1558,6 @@ fn given_shared_holding_tabs_enabled(world: &mut BddWorld) -> Result<(), StepErr
         };
     }
     world.p47.shared_tabs_enabled = true;
-    world.cursor.sim_plan.verify_tabs = true;
     refresh_composed_cad_for_setup(world, setup_idx)?;
     Ok(())
 }
@@ -1647,11 +1646,35 @@ pub fn verify_shared_bridges_intact_in_sim(
 }
 
 fn then_verify_shared_bridges_intact_in_sim(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
+    let rep = world
+        .query_with_driver(|drv, env| {
+            drv.probe_simulated_stock(
+                env,
+                setup_idx,
+                crate::driver::p54_types::StockCaliperProbe::VerifyTabs,
+            )
+        })?
+        .map_err(|e| StepError::Assertion(format!("shared-tab caliper probe failed: {e}")))?;
+    let crate::driver::p54_types::StockCaliperReport::VerifyTabs(tv_rep) = rep else {
+        return Err(StepError::Assertion(
+            "expected StockCaliperReport::VerifyTabs".into(),
+        ));
+    };
+    let tv = crate::driver::p54_types::tab_verification_report_to_driver(&tv_rep);
+    let mut sim = world
         .driver_sim_results
         .last()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".into()))?;
-    verify_shared_bridges_intact_in_sim(sim, sim.tab_verification.as_ref())
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".into()))?
+        .clone_summary();
+    sim.critical_error_count = metrics.critical_error_count;
+    sim.diagnostics = metrics.diagnostics;
+    verify_shared_bridges_intact_in_sim(&sim, Some(&tv))
 }
 
 fn when_attempt_single_sheet_nest_fault(

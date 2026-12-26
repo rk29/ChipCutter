@@ -185,14 +185,16 @@ pub(super) fn run_rotary_surface_finish_sim(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn require_surface_finish_report(
-    world: &BddWorld,
-) -> Result<&chip_sim::SurfaceFinishReport, StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    sim.surface_finish_report.as_ref().ok_or_else(|| {
+fn query_surface_finish_report(
+    world: &mut BddWorld,
+) -> Result<chip_sim::SurfaceFinishReport, StepError> {
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, true)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
+    metrics.surface_finish_report.ok_or_else(|| {
         StepError::Assertion(
             "expected surface_finish_report to be populated when surface finish analysis is enabled"
                 .to_string(),
@@ -203,7 +205,7 @@ fn require_surface_finish_report(
 fn then_reports_finite_surface_speed_and_finish_metrics(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let rep = require_surface_finish_report(world)?;
+    let rep = query_surface_finish_report(world)?;
     if rep.analyzed_vertex_count == 0 {
         return Err(StepError::Assertion(
             "surface_finish_report analyzed 0 machined vertices".to_string(),
@@ -249,7 +251,7 @@ fn then_reports_finite_surface_speed_and_finish_metrics(
 }
 
 fn then_flags_low_speed_center_tip_rubbing(world: &mut BddWorld) -> Result<(), StepError> {
-    let rep = require_surface_finish_report(world)?;
+    let rep = query_surface_finish_report(world)?;
     let rub_threshold = 0.25 * rep.material_recommended_vc_range_m_min.0;
     if rep.rubbing_area_pct <= 0.0 {
         return Err(StepError::Assertion(format!(
@@ -275,7 +277,7 @@ fn then_flags_low_speed_center_tip_rubbing(world: &mut BddWorld) -> Result<(), S
 fn then_reports_combined_rotary_velocity_dwell_and_spikes(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let rep = require_surface_finish_report(world)?;
+    let rep = query_surface_finish_report(world)?;
     if rep.analyzed_vertex_count == 0 {
         return Err(StepError::Assertion(
             "rotary surface_finish_report analyzed 0 vertices".to_string(),

@@ -154,13 +154,15 @@ pub(super) fn when_run_gpu_volumetric_3d_sim(world: &mut BddWorld) -> Result<(),
     let gpu_sim = world.driver.simulate_setup(gpu_req)?;
     world.mark_driver_exercised();
 
+    world.driver_sim_results = vec![gpu_sim.clone_summary()];
+    world.simulation.p44_m4.cpu_volumetric_sim = Some(cpu_sim.clone_summary());
+    world.simulation.p44_m4.gpu_volumetric_sim = Some(gpu_sim.clone_summary());
     if world.p49.groove_cutter.is_some() {
         world.p49.groove_cpu_sim = Some(cpu_sim.clone_summary());
         world.p49.groove_gpu_sim = Some(gpu_sim.clone_summary());
+        let gpu_w = crate::steps::p49_tapered_cutters::probe_groove_top_width_via_driver(world)?;
+        world.p49.groove_gpu_measured_width_mm = Some(gpu_w);
     }
-    world.driver_sim_results = vec![gpu_sim.clone_summary()];
-    world.simulation.p44_m4.cpu_volumetric_sim = Some(cpu_sim);
-    world.simulation.p44_m4.gpu_volumetric_sim = Some(gpu_sim);
     Ok(())
 }
 
@@ -195,11 +197,16 @@ pub(super) fn when_run_top_down_25d_sim(world: &mut BddWorld) -> Result<(), Step
     let cpu_sim = world.driver.simulate_setup(req)?;
     world.mark_driver_exercised();
 
-    if world.p49.groove_cutter.is_some() {
-        world.p49.groove_cpu_sim = Some(cpu_sim.clone_summary());
-    }
     world.simulation.p44_m4.last_heightmap_setup_sim = Some(cpu_sim.clone_summary());
     world.driver_sim_results = vec![cpu_sim];
+    if world.p49.groove_cutter.is_some() {
+        world.p49.groove_cpu_sim = world
+            .driver_sim_results
+            .first()
+            .map(DriverSimResult::clone_summary);
+        let cpu_w = crate::steps::p49_tapered_cutters::probe_groove_top_width_via_driver(world)?;
+        world.p49.groove_cpu_measured_width_mm = Some(cpu_w);
+    }
     Ok(())
 }
 
@@ -234,11 +241,16 @@ pub(super) fn when_run_gpu_top_down_25d_sim(world: &mut BddWorld) -> Result<(), 
     let gpu_sim = world.driver.simulate_setup(gpu_req)?;
     world.mark_driver_exercised();
 
-    if world.p49.groove_cutter.is_some() {
-        world.p49.groove_gpu_sim = Some(gpu_sim.clone_summary());
-    }
     world.simulation.p44_m4.gpu_heightfield_sim = Some(gpu_sim.clone_summary());
     world.driver_sim_results = vec![gpu_sim];
+    if world.p49.groove_cutter.is_some() {
+        world.p49.groove_gpu_sim = world
+            .driver_sim_results
+            .first()
+            .map(DriverSimResult::clone_summary);
+        let gpu_w = crate::steps::p49_tapered_cutters::probe_groove_top_width_via_driver(world)?;
+        world.p49.groove_gpu_measured_width_mm = Some(gpu_w);
+    }
     Ok(())
 }
 

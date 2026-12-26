@@ -118,7 +118,7 @@ pub fn generate_for_project(
 
 /// Runs [`crate::driver::BddDriver::simulate_setup`] against `world`'s active project, CAD doc,
 /// primary model bytes, and toolpath cache, allowing the caller to customize optional request
-/// flags (`initial_stock_from_part`, `probe_rays`, `rotary_u_zones`, etc.).
+/// flags (`initial_stock_from_part`, `smooth_preview`, `surface_finish`, etc.).
 pub fn simulate_setup_for_world_with<F>(
     world: &mut BddWorld,
     setup_idx: usize,

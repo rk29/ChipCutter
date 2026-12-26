@@ -434,7 +434,7 @@ fn write_stock_mesh_stl(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn simulate_setup_from_part_solid(
+pub(crate) fn simulate_setup_from_part_solid(
     proj_doc: &ProjectDocument,
     setup_idx: usize,
     cad_doc: &CadDocument,

@@ -1,12 +1,20 @@
 //! Stock simulation & metrology BDD steps (shared `When` and canonical `Then` assertions).
 
-use chip_cam::{GeneratedToolpath, StrategyParams, TabProfileKind};
+#[cfg(test)]
+use chip_cam::GeneratedToolpath;
+use chip_cam::{StrategyParams, TabProfileKind};
+#[cfg(test)]
 use chip_math::DVec2;
-use chip_sim::{SetupSimulationResult, SimEngineKind, SimResolution, SimVerificationConfig};
+#[cfg(test)]
+use chip_sim::SetupSimulationResult;
+use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
 
 use crate::{
     context::OpTag,
-    driver::DriverSimSetupRequest,
+    driver::{
+        DriverSimSetupRequest,
+        p54_types::{StockCaliperProbe, StockCaliperReport},
+    },
     registry::{StepError, StepRegistry},
     steps::params::{
         SimCleanOutcome, SimDiagSeverity, SimDiagnosticKind, SimResolutionTier, SimScope,
@@ -114,6 +122,7 @@ fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepE
 /// Verifies uncut bridge material remains in `sim.final_stock` at every generated holding tab
 /// location in `tp.tab_markers_wcs` (strictly above `part_bottom_z_wcs`).
 /// Exposed publicly for negative unit testing.
+#[cfg(test)]
 pub fn verify_uncut_tab_bridges_in_stock(
     sim: &SetupSimulationResult,
     tp: &GeneratedToolpath,
@@ -190,19 +199,39 @@ fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), Ste
     let tab_height_mm = params
         .tab_height_mm
         .ok_or_else(|| StepError::MissingState("OpContextParams.tab_height_mm".to_string()))?;
+    let setup_idx = world.active_setup_idx;
+
+    let rep = world
+        .query_with_driver(|drv, env| {
+            drv.probe_simulated_stock(env, setup_idx, StockCaliperProbe::VerifyTabs)
+        })?
+        .map_err(|e| StepError::Assertion(format!("holding-tab stock caliper failed: {e}")))?;
+    let StockCaliperReport::VerifyTabs(tv) = rep else {
+        return Err(StepError::Assertion(
+            "expected StockCaliperReport::VerifyTabs".to_string(),
+        ));
+    };
+    if tv.total_tabs == 0 {
+        return Err(StepError::Assertion(
+            "tab verification reported 0 tabs".to_string(),
+        ));
+    }
+    if !tv.passed || tv.failed_tabs > 0 {
+        return Err(StepError::Assertion(format!(
+            "tab verification failed ({}/{} intact): {:?}",
+            tv.intact_tabs, tv.total_tabs, tv.checks
+        )));
+    }
+
     let project = world
         .project
         .as_ref()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let driver_sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
     let (_, tp) = world
         .toolpath_cache
-        .get_for_operation(project, world.active_setup_idx, 0, world.cad_revision)
+        .get_for_operation(project, setup_idx, 0, world.cad_revision)
         .ok_or_else(|| StepError::MissingState("contour toolpath".to_string()))?;
-    let op = &project.setups[world.active_setup_idx].operations[0];
+    let op = &project.setups[setup_idx].operations[0];
     let tool_id = op
         .tool_id
         .as_ref()
@@ -211,30 +240,6 @@ fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), Ste
         .tool(tool_id)
         .ok_or_else(|| StepError::MissingState("contour tool".to_string()))?;
     let tool_r = 0.5 * tool.geometry.cutting_diameter_mm();
-
-    if let Some(full_sim) = driver_sim
-        .full_result
-        .as_ref()
-        .or_else(|| world.sim_results.first())
-    {
-        verify_uncut_tab_bridges_in_stock(full_sim, &tp, part_bottom_z_wcs, tab_height_mm, tool_r)?;
-    } else if let Some(tv) = &driver_sim.tab_verification {
-        if tv.total_tabs == 0 {
-            return Err(StepError::Assertion(
-                "tab verification reported 0 tabs".to_string(),
-            ));
-        }
-        if !tv.passed || tv.failed_tabs > 0 {
-            return Err(StepError::Assertion(format!(
-                "tab verification failed ({}/{} intact): {:?}",
-                tv.intact_tabs, tv.total_tabs, tv.checks
-            )));
-        }
-    } else {
-        return Err(StepError::MissingState(
-            "sim_results or driver tab_verification".to_string(),
-        ));
-    }
 
     // For roughing + finishing outer contour operations with triangular holding tabs (S2),
     // also verify every radial roughing and finishing pass below tab top height emits `TabRamp`
@@ -313,21 +318,18 @@ fn then_max_simulated_gouge_within_tolerance(world: &mut BddWorld) -> Result<(),
         .ok_or_else(|| {
             StepError::MissingState("ContextSimPlan.gouge_tolerance_override_mm".to_string())
         })?;
-    let report = world
-        .driver_sim_results
-        .first()
-        .and_then(|r| r.error_report.as_ref())
-        .or_else(|| {
-            world
-                .sim_results
-                .first()
-                .and_then(|s| s.error_report.as_ref())
-        });
-    verify_error_report_gouge_within_tolerance(report, gouge_tol)
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
+    verify_error_report_gouge_within_tolerance(metrics.error_report.as_ref(), gouge_tol)
 }
 
 /// Verifies every simulation result in `sims` contains zero `CriticalError` diagnostics.
 /// Exposed publicly for negative unit tests.
+#[cfg(test)]
 pub fn verify_zero_critical_diagnostics_in_results(
     sims: &[crate::driver::DriverSimResult],
     label: &str,
@@ -356,6 +358,7 @@ pub fn verify_zero_critical_diagnostics_in_results(
 
 /// Verifies every simulation result in `sims` contains zero `FixtureCollision` diagnostics.
 /// Exposed publicly for negative unit tests.
+#[cfg(test)]
 pub fn verify_zero_fixture_collisions_in_results(
     sims: &[crate::driver::DriverSimResult],
     label: &str,
@@ -376,6 +379,7 @@ pub fn verify_zero_fixture_collisions_in_results(
 
 /// Verifies every simulation result in `sims` contains zero `RapidIntoStock` diagnostics.
 /// Exposed publicly for negative unit tests.
+#[cfg(test)]
 pub fn verify_zero_rapid_into_stock_in_results(
     sims: &[crate::driver::DriverSimResult],
     label: &str,
@@ -394,8 +398,55 @@ pub fn verify_zero_rapid_into_stock_in_results(
     Ok(())
 }
 
-fn verify_zero_critical_sim_diagnostics(world: &BddWorld, label: &str) -> Result<(), StepError> {
-    verify_zero_critical_diagnostics_in_results(&world.driver_sim_results, label)
+fn query_simulated_setups_metrics(
+    world: &mut BddWorld,
+) -> Result<Vec<crate::driver::p54_types::SimulationMetricsReport>, StepError> {
+    if world.driver_sim_results.is_empty() && world.sim_results.is_empty() {
+        return Err(StepError::MissingState("driver_sim_results".to_string()));
+    }
+    let setup_count = world.project.as_ref().map_or(0, |p| p.setups.len());
+    let indices: Vec<usize> =
+        if world.driver_sim_results.len() > 1 && setup_count >= world.driver_sim_results.len() {
+            (0..world.driver_sim_results.len()).collect()
+        } else {
+            vec![world.active_setup_idx]
+        };
+    let mut out = Vec::with_capacity(indices.len());
+    for idx in indices {
+        let m = world
+            .query_with_driver(|drv, env| {
+                drv.query_simulation_metrics(env, Some(idx), false, false)
+            })?
+            .map_err(|e| {
+                StepError::Assertion(format!("query simulation metrics setup #{idx} failed: {e}"))
+            })?;
+        out.push(m);
+    }
+    Ok(out)
+}
+
+fn verify_zero_critical_sim_diagnostics(
+    world: &mut BddWorld,
+    label: &str,
+) -> Result<(), StepError> {
+    let reports = query_simulated_setups_metrics(world)?;
+    for (idx, m) in reports.iter().enumerate() {
+        if m.critical_error_count > 0 {
+            let details: Vec<String> = m
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == chip_sim::SimSeverity::CriticalError)
+                .take(5)
+                .map(|d| format!("{:?}: {}", d.kind, d.message))
+                .collect();
+            return Err(StepError::Assertion(format!(
+                "{label} result[{idx}] reported {} critical diagnostic(s): {}",
+                m.critical_error_count,
+                details.join("; ")
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn then_stock_sim_reports_zero(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
@@ -412,7 +463,16 @@ fn then_stock_sim_reports_zero(world: &mut BddWorld, args: &StepArgs) -> Result<
         }
         SimCleanOutcome::FixtureCollisions => then_stock_sim_zero_fixture_collisions(world),
         SimCleanOutcome::RapidIntoStockCrashes => {
-            verify_zero_rapid_into_stock_in_results(&world.driver_sim_results, scope_label)
+            let reports = query_simulated_setups_metrics(world)?;
+            for (idx, m) in reports.iter().enumerate() {
+                if m.issue_counts.rapid_into_stock > 0 {
+                    return Err(StepError::Assertion(format!(
+                        "{scope_label} result[{idx}] reported {} rapid-into-stock diagnostic(s)",
+                        m.issue_counts.rapid_into_stock
+                    )));
+                }
+            }
+            Ok(())
         }
         SimCleanOutcome::ShankRubs => {
             crate::steps::cam_boundaries::then_volumetric_sim_reports_zero_shank_rubs(world)
@@ -429,7 +489,16 @@ fn then_stock_sim_reports_zero(world: &mut BddWorld, args: &StepArgs) -> Result<
 }
 
 fn then_stock_sim_zero_fixture_collisions(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_zero_fixture_collisions_in_results(&world.driver_sim_results, "stock simulation")
+    let reports = query_simulated_setups_metrics(world)?;
+    for (idx, m) in reports.iter().enumerate() {
+        if m.issue_counts.fixture_collision > 0 {
+            return Err(StepError::Assertion(format!(
+                "stock simulation result[{idx}] reported {} fixture collision diagnostic(s)",
+                m.issue_counts.fixture_collision
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn when_run_stock_simulation(world: &mut BddWorld, mode: StockSimMode) -> Result<(), StepError> {

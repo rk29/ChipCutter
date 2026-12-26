@@ -3,9 +3,11 @@
 
 use std::{fmt::Write as _, fs, path::Path};
 
+#[cfg(test)]
+use chip_cad::CadDocument;
 use chip_cad::{
-    CadDocument, CadError, FaceId, MeasureSnapTarget, MeasurementResult, MeshUnitKind,
-    ModelTransform, SurfaceKind, TopologyGraph, encode_binary_stl, group_coaxial_holes,
+    CadError, FaceId, MeasureSnapTarget, MeasurementResult, MeshUnitKind, ModelTransform,
+    SurfaceKind, TopologyGraph, encode_binary_stl, group_coaxial_holes,
 };
 #[cfg(test)]
 use chip_cam::OperationKind;
@@ -622,11 +624,18 @@ pub(super) fn when_import_triangle_mesh_inch_override(
         .import_mesh(&file_name, &bytes, Some(MeshUnitKind::Inch))?
         .map_err(|e| StepError::Execution(format!("triangle mesh import failed: {e}")))?;
     world.mark_driver_exercised();
+    let mut proj = chip_project::ProjectDocument::new("Inch Mesh Import");
+    let mut entry = chip_project::ModelEntry::new("mesh_1", &file_name, compute_sha256_hex(&bytes));
+    entry.unit_override = Some(MeshUnitKind::Inch);
+    proj.models.push(entry);
+    world.project = Some(proj);
+    world.set_primary_model_bytes(file_name, bytes);
     world.cad_doc = Some(doc);
     Ok(())
 }
 
 /// Verifies that `doc.aabb_mm` matches `[0..expected_size_mm]` within `tol_mm` and applied unit is Inch.
+#[cfg(test)]
 pub fn verify_mesh_inch_conversion_bounds(
     doc: &CadDocument,
     expected_size_mm: DVec3,
@@ -663,14 +672,31 @@ fn then_mesh_bounds_match_converted_mm(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected = DVec3::new(args.var_num("w")?, args.var_num("d")?, args.var_num("h")?);
-    let sz = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        verify_mesh_inch_conversion_bounds(doc, expected, CAD_BOUND_TOL_MM)?;
-        doc.aabb_mm.size()
-    };
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
+        .map_err(|e| StepError::Assertion(format!("mesh query_cad_inspection failed: {e}")))?;
+    let ms = rep.mesh_summary.as_ref().ok_or_else(|| {
+        StepError::Assertion("imported CadDocument contains no triangle mesh body".to_string())
+    })?;
+    if !ms.applied_unit.to_ascii_lowercase().contains("inch") {
+        return Err(StepError::Assertion(format!(
+            "expected applied_unit == Inch, got '{}'",
+            ms.applied_unit
+        )));
+    }
+    let min_v = DVec3::from_array(rep.aabb_min_mm);
+    let sz = DVec3::from_array(rep.size_mm);
+    let min_err = min_v.length();
+    let size_err = (sz - expected).abs();
+    if min_err > CAD_BOUND_TOL_MM
+        || size_err.x > CAD_BOUND_TOL_MM
+        || size_err.y > CAD_BOUND_TOL_MM
+        || size_err.z > CAD_BOUND_TOL_MM
+    {
+        return Err(StepError::Assertion(format!(
+            "imported mesh bounds min={min_v:?} size={sz:?} mm differ from expected [0,0,0] size={expected:?} mm (tol={CAD_BOUND_TOL_MM})"
+        )));
+    }
     world.record_observation(
         "inch_override_mesh_bounds_mm",
         format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
@@ -871,6 +897,20 @@ fn when_load_model_with_transform(world: &mut BddWorld, args: &StepArgs) -> Resu
         .map_err(|e| StepError::Execution(format!("transformed model load failed: {e}")))?;
     world.mark_driver_exercised();
 
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("transform_part.step")
+        .to_string();
+    if let Ok(raw_bytes) = fs::read(&path) {
+        let mut proj = chip_project::ProjectDocument::new("Transformed Model");
+        let mut entry =
+            chip_project::ModelEntry::new("xf_model", &file_name, compute_sha256_hex(&raw_bytes));
+        entry.transform = xf;
+        proj.models.push(entry);
+        world.project = Some(proj);
+        world.set_primary_model_bytes(file_name, raw_bytes);
+    }
     world.cad_doc = Some(doc);
     if let Some(st) = world.cad_state.model_transform.as_mut() {
         st.applied_transform = Some(xf);
@@ -927,19 +967,17 @@ fn then_model_bounds_reflect_transform(
     let expected_scale = args.var_num("scale")?;
     let expected_tx = args.var_num("tx")?;
     let expected_ty = args.var_num("ty")?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let st = world
-        .cad_state
-        .model_transform
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_state.model_transform".to_string()))?;
-    let xf = st
-        .applied_transform
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("applied_transform".to_string()))?;
+    let (size_mm, xf) = {
+        let st = world
+            .cad_state
+            .model_transform
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_state.model_transform".to_string()))?;
+        let xf = st
+            .applied_transform
+            .ok_or_else(|| StepError::MissingState("applied_transform".to_string()))?;
+        (st.size_mm, xf)
+    };
     if (xf.scale[0] - expected_scale).abs() > 1e-4
         || (xf.translate_mm[0] - expected_tx).abs() > 1e-4
         || (xf.translate_mm[1] - expected_ty).abs() > 1e-4
@@ -949,8 +987,17 @@ fn then_model_bounds_reflect_transform(
             xf.scale, xf.translate_mm
         )));
     }
-    let expected = expected_transformed_box_aabb(st.size_mm, xf);
-    verify_transformed_aabb_matches(doc.aabb_mm, expected, CAD_BOUND_TOL_MM)
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
+        .map_err(|e| {
+            StepError::Assertion(format!("transformed query_cad_inspection failed: {e}"))
+        })?;
+    let actual = Aabb3::new(
+        DVec3::from_array(rep.aabb_min_mm),
+        DVec3::from_array(rep.aabb_max_mm),
+    );
+    let expected = expected_transformed_box_aabb(size_mm, &xf);
+    verify_transformed_aabb_matches(actual, expected, CAD_BOUND_TOL_MM)
 }
 
 /// Verifies that the source file at `path` still matches `expected_sha256` and `expected_bytes`.

@@ -14,22 +14,19 @@ use chip_cad::{
 use chip_math::{DVec3, DisplayUnit, RigidFrame3};
 use chip_project::{
     AllSetupsSimRequest, ProjectDocument, ProjectQuery, ProjectSession, QueryContext, QueryError,
-    QueryOutcome, SetupClearanceReport, SetupSimRequest, ToolpathCache,
+    QueryOutcome, SetupClearanceReport, SetupSimRequest, ToolpathCache, compose_setup_cad_document,
     generate_project_blocking_with_parts, resolve_setup_kinematics, setup_requires_volumetric_sim,
     simulate_all_setups_with_parts, simulate_project_setup_with_parts,
 };
-use chip_sim::{
-    SimComputeBackendChoice, SimEngineKind, StockCaliperProbe, StockCaliperReport,
-    chip_stock::RotaryUZoneSpec,
-};
+use chip_sim::{SimEngineKind, StockCaliperProbe, StockCaliperReport, chip_stock::RotaryUZoneSpec};
 use clap::Args;
 use serde::Serialize;
 
 use crate::{
     commands::{
         author_util::{find_setup_index, find_sketch_index, print_json},
-        load_project_or_chipz, load_project_part_cads, load_setup_cad_doc, parse_sim_engine,
-        parse_sim_resolution,
+        load_project_or_chipz, load_project_part_cads, load_setup_cad_doc, parse_sim_backend,
+        parse_sim_engine, parse_sim_resolution,
     },
     io::CliExitCode,
 };
@@ -101,6 +98,12 @@ pub struct MeasureArgs {
     /// Simulation resolution for `--simulated-stock` (`standard`, `fine`, `ultra`).
     #[arg(long, default_value = "standard")]
     pub resolution: String,
+    /// Simulation compute backend for `--simulated-stock` (`cpu`, `gpu`, or `auto`).
+    #[arg(long, default_value = "cpu")]
+    pub backend: String,
+    /// Initialize simulated stock directly from the target part solid (for secondary finishing/undercut passes).
+    #[arg(long = "initial-stock-from-part")]
+    pub initial_stock_from_part: bool,
     /// Tolerance band in millimeters for rotary U-zone pass ratio (used with `--simulated-stock --rotary-u-zone`).
     #[arg(long, default_value_t = 0.05)]
     pub tolerance: f64,
@@ -1066,6 +1069,7 @@ fn run_simulated_stock_probe(args: MeasureArgs) -> Result<CliExitCode, Box<dyn s
             return Ok(CliExitCode::FAILURE);
         }
         let sim_res = parse_sim_resolution(&args.resolution);
+        let sim_backend = parse_sim_backend(&args.backend)?;
         let chosen_engine = match args.engine.as_deref() {
             Some(raw) => parse_sim_engine(raw)?,
             None => {
@@ -1079,13 +1083,25 @@ fn run_simulated_stock_probe(args: MeasureArgs) -> Result<CliExitCode, Box<dyn s
                 }
             }
         };
-        let sim = if doc.setups[setup_idx].carryover_from_setup_id.is_some() {
+        let sim = if args.initial_stock_from_part {
+            let composed = compose_setup_cad_document(&doc, setup_idx, &part_cads)?;
+            crate::commands::validate_sim_build::simulate_setup_from_part_solid(
+                &doc,
+                setup_idx,
+                &composed.doc,
+                proj_dir,
+                &cache,
+                sim_res,
+                sim_backend,
+                false,
+            )?
+        } else if doc.setups[setup_idx].carryover_from_setup_id.is_some() {
             let all = simulate_all_setups_with_parts(
                 &AllSetupsSimRequest {
                     project_dir: proj_dir,
                     resolution: sim_res,
                     engine: SimEngineKind::TriDexel,
-                    backend_choice: SimComputeBackendChoice::Cpu,
+                    backend_choice: sim_backend,
                     ..AllSetupsSimRequest::new(&doc, primary_cad, 1, &cache)
                 },
                 &part_cads,
@@ -1099,7 +1115,7 @@ fn run_simulated_stock_probe(args: MeasureArgs) -> Result<CliExitCode, Box<dyn s
                 kinematics: resolve_setup_kinematics(&doc, setup_idx, proj_dir),
                 resolution: sim_res,
                 engine: chosen_engine,
-                backend_choice: SimComputeBackendChoice::Cpu,
+                backend_choice: sim_backend,
                 ..SetupSimRequest::new(&doc, setup_idx, primary_cad, 1, &cache)
             };
             simulate_project_setup_with_parts(&req, &part_cads)?

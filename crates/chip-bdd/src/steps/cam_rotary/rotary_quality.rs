@@ -2,15 +2,17 @@
 //! stepped shaft radial top ceiling, chuck keep-out guard, over-360° wrap overlap warning,
 //! cusp-height finishing quality oracle, and per-operation metrology tolerance sweep.
 
+#[cfg(test)]
+use chip_cam::GeneratedToolpath;
 use chip_cam::{
-    BoxAnchor27, GeneratedToolpath, HeightReference, HeightSpec, Operation, OperationKind,
-    OperationRotaryMode, Rotary4AxisPattern, Rotary4AxisSimParams, RotaryAxialBoundaryConfig,
-    RotaryAxialBoundaryMode, RotaryAxisKind, RotaryDriveMode, RotaryPatternMode, RotaryTiltMode,
-    Setup, StockAxis, StockConfig, StrategyParams, WcsOriginMode, WorkOffsetSlot,
+    BoxAnchor27, HeightReference, HeightSpec, Operation, OperationKind, OperationRotaryMode,
+    Rotary4AxisPattern, Rotary4AxisSimParams, RotaryAxialBoundaryConfig, RotaryAxialBoundaryMode,
+    RotaryAxisKind, RotaryDriveMode, RotaryPatternMode, RotaryTiltMode, Setup, StockAxis,
+    StockConfig, StrategyParams, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_math::{DisplayUnit, ParamLength};
 use chip_project::ToolpathCache;
-use chip_sim::{SetupSimulationResult, SimEngineKind, SimResolution, SimVerificationConfig};
+use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
 
 use crate::{
     builders::{
@@ -18,12 +20,12 @@ use crate::{
         tools::{find_starter_ball_endmill, find_starter_flat_endmill},
         world_context::{active_op_mut, active_setup_mut},
     },
-    driver::{DriverSimResult, DriverSimSetupRequest},
+    driver::DriverSimSetupRequest,
     registry::{StepError, StepRegistry},
     steps::{
         common::{
-            cached_toolpath, generate_for_project, make_single_setup_project,
-            simulate_project_setup, sketch_layer_all,
+            generate_for_project, make_single_setup_project, simulate_project_setup,
+            sketch_layer_all,
         },
         params::{RotaryChuckEnd, RotaryChuckIntrusionMode},
     },
@@ -409,6 +411,7 @@ fn given_rotary_pocket_intruding_chuck(
 
 /// Verifies a wrapped-contour toolpath emitted a full-circumference (`360°`) overlap warning.
 /// Exposed publicly for negative unit testing.
+#[cfg(test)]
 pub fn verify_wrap_over_360_warning(tp: &GeneratedToolpath) -> Result<(), StepError> {
     if !tp.warnings.iter().any(|w| w.contains("360°")) {
         return Err(StepError::Assertion(format!(
@@ -420,91 +423,26 @@ pub fn verify_wrap_over_360_warning(tp: &GeneratedToolpath) -> Result<(), StepEr
 }
 
 pub(crate) fn then_wrap_over_360_warns(world: &mut BddWorld) -> Result<(), StepError> {
-    let tp = cached_toolpath(world, 0, 0, "wrap 360 toolpath")?;
-    verify_wrap_over_360_warning(&tp)
+    let summary = world
+        .query_with_driver(|drv, env| drv.query_toolpath_summary(env, 0, Some(0)))?
+        .map_err(|e| StepError::Assertion(format!("wrap 360 toolpath summary failed: {e}")))?;
+    let op_sum = summary.operations.first().ok_or_else(|| {
+        StepError::Assertion("wrap 360 toolpath summary returned 0 operations".to_string())
+    })?;
+    let has_warn = op_sum.warnings.iter().any(|w| {
+        let l = w.to_ascii_lowercase();
+        (l.contains("360") || l.contains("circumference")) && l.contains("overlap")
+    });
+    if !has_warn {
+        return Err(StepError::Assertion(format!(
+            "expected full-circumference (360°) overlap warning, got: {:?}",
+            op_sum.warnings
+        )));
+    }
+    Ok(())
 }
 
 // ── Rotary finishing with cusp-height control quality oracle ─────────────────────────────────────
-
-fn driver_sim_to_rotary_zone_metrics(
-    sim: &DriverSimResult,
-    u_filter: impl Fn(f64) -> bool,
-) -> Result<RotaryZoneQualityMetrics, StepError> {
-    if let Some(full) = sim.full_result.as_ref() {
-        return measure_cylindrical_zone(full, u_filter);
-    }
-    let zm = sim.rotary_zone_metrics.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing rotary_zone_metrics from CLI simulation".to_string())
-    })?;
-    let critical_summary = sim
-        .diagnostics
-        .iter()
-        .map(|d| format!("{:?}/{:?}: {}", d.severity, d.kind, d.message))
-        .collect::<Vec<_>>()
-        .join("; ");
-    Ok(RotaryZoneQualityMetrics {
-        critical_count: sim.critical_error_count,
-        critical_summary,
-        sample_count: zm.sample_count,
-        rms_mm: zm.rms_mm,
-        signed_bias_mm: zm.signed_bias_mm,
-        max_gouge_mm: zm.max_gouge_mm,
-        in_tol_pct: zm.in_tol_pct,
-    })
-}
-
-fn measure_cylindrical_zone(
-    sim: &SetupSimulationResult,
-    u_filter: impl Fn(f64) -> bool,
-) -> Result<RotaryZoneQualityMetrics, StepError> {
-    let cyl = sim
-        .as_cylindrical()
-        .ok_or_else(|| StepError::Assertion("expected cylindrical stock result".to_string()))?;
-    let mut sum_sq = 0.0_f64;
-    let mut sum_signed = 0.0_f64;
-    let mut max_gouge = 0.0_f64;
-    let mut in_tol = 0usize;
-    let mut total = 0usize;
-    for iu in 0..cyl.nu {
-        let u = cyl.u_min + (iu as f64 + 0.5) * cyl.du;
-        if !u_filter(u) {
-            continue;
-        }
-        for it in 0..cyl.ntheta {
-            let idx = iu * cyl.ntheta + it;
-            let rt = f64::from(cyl.r_target[idx]);
-            if rt < 0.0 {
-                continue;
-            }
-            let dev = f64::from(cyl.r_stock[idx]) - rt;
-            sum_sq += dev * dev;
-            sum_signed += dev;
-            if dev < 0.0 {
-                max_gouge = max_gouge.max(-dev);
-            }
-            if dev.abs() <= 0.05 {
-                in_tol += 1;
-            }
-            total += 1;
-        }
-    }
-    let denom = total.max(1) as f64;
-    let critical_summary = sim
-        .diagnostics
-        .iter()
-        .map(|d| format!("{:?}/{:?}: {}", d.severity, d.kind, d.message))
-        .collect::<Vec<_>>()
-        .join("; ");
-    Ok(RotaryZoneQualityMetrics {
-        critical_count: sim.critical_error_count(),
-        critical_summary,
-        sample_count: total,
-        rms_mm: (sum_sq / denom).sqrt(),
-        signed_bias_mm: sum_signed / denom,
-        max_gouge_mm: max_gouge,
-        in_tol_pct: 100.0 * (in_tol as f64) / denom,
-    })
-}
 
 pub(super) fn when_gen_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
@@ -591,8 +529,9 @@ pub(super) fn when_sim_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(),
         .as_ref()
         .ok_or_else(|| StepError::MissingState("proj_2lin".to_string()))?;
 
+    let empty_files = std::collections::BTreeMap::new();
     let model_4ax = Some(("helical_flute.stl", st.stl_4ax.as_slice()));
-    let mut req_4ax = DriverSimSetupRequest::new(
+    let req_4ax = DriverSimSetupRequest::new(
         proj_4ax,
         0,
         &st.doc_4ax,
@@ -603,14 +542,56 @@ pub(super) fn when_sim_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(),
         SimEngineKind::Heightmap,
         verify_cfg,
     );
-    req_4ax.rotary_u_zones = vec![(-27.5, 27.5)];
     let sim_4ax = world.driver.simulate_setup(req_4ax)?;
-    st.metrics_4ax = Some(driver_sim_to_rotary_zone_metrics(&sim_4ax, |u| {
-        (-27.5..=27.5).contains(&u)
-    })?);
+    let env_4ax = crate::driver::p54_types::P54QueryEnv {
+        project: Some(proj_4ax),
+        cad_doc: Some(&st.doc_4ax),
+        primary_model_bytes: model_4ax,
+        model_files: &empty_files,
+        cad_revision: 1,
+        toolpath_cache: &st.cache_4ax,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: true,
+    };
+    let z4_rep = world
+        .driver
+        .probe_simulated_stock(
+            &env_4ax,
+            0,
+            crate::driver::p54_types::StockCaliperProbe::RotaryUZones {
+                zones: vec![chip_stock::RotaryUZoneSpec {
+                    u_min_mm: -27.5,
+                    u_max_mm: 27.5,
+                }],
+                tolerance_mm: st.gouge_tol_mm,
+            },
+        )?
+        .map_err(|e| StepError::Assertion(format!("4ax rotary U-zone probe failed: {e}")))?;
+    let crate::driver::p54_types::StockCaliperReport::RotaryUZones(rz4) = z4_rep else {
+        return Err(StepError::Assertion(
+            "expected StockCaliperReport::RotaryUZones for 4ax".into(),
+        ));
+    };
+    let crit4 = sim_4ax
+        .diagnostics
+        .iter()
+        .map(|d| format!("{:?}/{:?}: {}", d.severity, d.kind, d.message))
+        .collect::<Vec<_>>()
+        .join("; ");
+    st.metrics_4ax = Some(RotaryZoneQualityMetrics {
+        critical_count: sim_4ax.critical_error_count,
+        critical_summary: crit4,
+        sample_count: rz4.sample_count,
+        rms_mm: rz4.rms_mm,
+        signed_bias_mm: rz4.signed_bias_mm,
+        max_gouge_mm: rz4.max_gouge_mm,
+        in_tol_pct: rz4.in_tol_pct,
+    });
 
     let model_2lin = Some(("rotary_shaft.stl", st.stl_2lin.as_slice()));
-    let mut req_2lin = DriverSimSetupRequest::new(
+    let req_2lin = DriverSimSetupRequest::new(
         proj_2lin,
         0,
         &st.doc_2lin,
@@ -621,12 +602,60 @@ pub(super) fn when_sim_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(),
         SimEngineKind::Heightmap,
         verify_cfg,
     );
-    req_2lin.rotary_u_zones = vec![(0.0, 5.0), (14.0, 26.0)];
     let sim_2lin = world.driver.simulate_setup(req_2lin)?;
+    let env_2lin = crate::driver::p54_types::P54QueryEnv {
+        project: Some(proj_2lin),
+        cad_doc: Some(&st.doc_2lin),
+        primary_model_bytes: model_2lin,
+        model_files: &empty_files,
+        cad_revision: 1,
+        toolpath_cache: &st.cache_2lin,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: true,
+    };
+    let z2_rep = world
+        .driver
+        .probe_simulated_stock(
+            &env_2lin,
+            0,
+            crate::driver::p54_types::StockCaliperProbe::RotaryUZones {
+                zones: vec![
+                    chip_stock::RotaryUZoneSpec {
+                        u_min_mm: 0.0,
+                        u_max_mm: 5.0,
+                    },
+                    chip_stock::RotaryUZoneSpec {
+                        u_min_mm: 14.0,
+                        u_max_mm: 26.0,
+                    },
+                ],
+                tolerance_mm: st.gouge_tol_mm,
+            },
+        )?
+        .map_err(|e| StepError::Assertion(format!("2lin rotary U-zone probe failed: {e}")))?;
+    let crate::driver::p54_types::StockCaliperReport::RotaryUZones(rz2) = z2_rep else {
+        return Err(StepError::Assertion(
+            "expected StockCaliperReport::RotaryUZones for 2lin".into(),
+        ));
+    };
+    let crit2 = sim_2lin
+        .diagnostics
+        .iter()
+        .map(|d| format!("{:?}/{:?}: {}", d.severity, d.kind, d.message))
+        .collect::<Vec<_>>()
+        .join("; ");
     world.mark_driver_exercised();
-    st.metrics_2lin = Some(driver_sim_to_rotary_zone_metrics(&sim_2lin, |u| {
-        (0.0..=5.0).contains(&u) || (14.0..=26.0).contains(&u)
-    })?);
+    st.metrics_2lin = Some(RotaryZoneQualityMetrics {
+        critical_count: sim_2lin.critical_error_count,
+        critical_summary: crit2,
+        sample_count: rz2.sample_count,
+        rms_mm: rz2.rms_mm,
+        signed_bias_mm: rz2.signed_bias_mm,
+        max_gouge_mm: rz2.max_gouge_mm,
+        in_tol_pct: rz2.in_tol_pct,
+    });
     world.driver_sim_results = vec![sim_4ax, sim_2lin];
     world.cam_rotary.rotary_cusp_quality = Some(st);
     Ok(())

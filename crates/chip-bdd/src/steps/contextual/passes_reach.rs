@@ -8,7 +8,7 @@ use chip_cam::{
     SlotUndercutPreset, StrategyParams, ThreadCutDirection, ThreadFormKind, ThreadHandedness,
     ThreadMillParams, Undercut3DParams, UndercutEntryMode, WcsOriginMode,
 };
-use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
+use chip_math::{DVec2, DisplayUnit, ParamLength};
 use chip_project::{ModelEntry, compute_sha256_hex};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 use chip_tools::{
@@ -119,10 +119,6 @@ fn apply_positive_neck_clearance(world: &mut BddWorld) -> Result<(), StepError> 
     world.cam_boundaries.lollipop_r_sphere_mm = r_sphere;
     world.cam_boundaries.lollipop_r_neck_mm = r_neck;
     world.cam_boundaries.lollipop_neck_clr_mm = neck_clr;
-
-    // Declarative volumetric probe ray verifying overhanging roof preservation at Z=18.
-    let mid_x = 0.5 * len_x;
-    world.cursor.sim_plan.probe_rays = vec![(DVec3::new(mid_x, -100.0, 18.0), DVec3::Y)];
     Ok(())
 }
 

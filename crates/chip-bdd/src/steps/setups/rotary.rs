@@ -1,8 +1,10 @@
 //! 4th-axis rotary setup configuration BDD steps (Domain 3, Scenarios 12 & 13).
 
+#[cfg(test)]
+use chip_cam::ResolvedRotaryConfig;
 use chip_cam::{
-    BoxAnchor27, Operation, OperationKind, ResolvedRotaryConfig, RotaryAxisKind, RotaryConfig,
-    RotaryDirection, RotaryDriveMode, StockConfig, WcsOriginMode,
+    BoxAnchor27, Operation, OperationKind, RotaryAxisKind, RotaryConfig, RotaryDirection,
+    RotaryDriveMode, StockConfig, WcsOriginMode,
 };
 use chip_math::{DVec3, ParamLength};
 
@@ -142,6 +144,7 @@ fn when_enable_rotary_setup(world: &mut BddWorld) -> Result<(), StepError> {
 
 /// Verifies `rot` matches generated rotary centerline, clearance radius, and chuck keep-out zone.
 /// Exposed publicly for negative unit tests.
+#[cfg(test)]
 pub fn verify_resolved_rotary_config(
     rot: &ResolvedRotaryConfig,
     exp: &RotaryExpectation,
@@ -200,21 +203,55 @@ pub fn verify_resolved_rotary_config(
 fn then_rotary_setup_establishes_centerline_clearance_and_chuck(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let resolved = world
-        .setups_state
-        .resolved_setup
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("resolved_setup".to_string()))?;
     let exp = world
         .setups_state
         .rotary_expected
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_expected".to_string()))?;
-    let rot = resolved
+        .ok_or_else(|| StepError::MissingState("rotary_expected".to_string()))?
+        .clone();
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("rotary query_setup_inspection failed: {e}")))?;
+    let rot = insp
         .rotary
         .as_ref()
-        .ok_or_else(|| StepError::Assertion("ResolvedSetup.rotary is None".to_string()))?;
-    verify_resolved_rotary_config(rot, exp)
+        .ok_or_else(|| StepError::Assertion("SetupInspectionReport.rotary is None".to_string()))?;
+    if rot.axis != exp.axis {
+        return Err(StepError::Assertion(format!(
+            "rotary axis mismatch: got {:?}, expected {:?}",
+            rot.axis, exp.axis
+        )));
+    }
+    let center = chip_math::DVec3::from_array(rot.center_wcs);
+    if (center - exp.expected_center_wcs).length() > 1e-4 {
+        return Err(StepError::Assertion(format!(
+            "rotary centerline {center:?} != expected {:?}",
+            exp.expected_center_wcs
+        )));
+    }
+    let expected_clr = rot.stock_outer_radius_mm + exp.clearance_radial_offset_mm;
+    if (rot.clearance_radius_mm - expected_clr).abs() > 1e-3
+        || rot.clearance_radius_mm <= rot.stock_outer_radius_mm
+    {
+        return Err(StepError::Assertion(format!(
+            "rotary clearance_radius_mm ({:.4}) != stock_outer_radius ({:.4}) + offset ({:.4})",
+            rot.clearance_radius_mm, rot.stock_outer_radius_mm, exp.clearance_radial_offset_mm
+        )));
+    }
+    if exp.chuck_end_positive {
+        if rot.chuck_guard_u_mm > rot.stock_u_max + 1e-3 {
+            return Err(StepError::Assertion(format!(
+                "positive-end chuck guard ({:.4}) exceeds stock_u_max ({:.4})",
+                rot.chuck_guard_u_mm, rot.stock_u_max
+            )));
+        }
+    } else if rot.chuck_guard_u_mm < rot.stock_u_min - 1e-3 {
+        return Err(StepError::Assertion(format!(
+            "negative-end chuck guard ({:.4}) below stock_u_min ({:.4})",
+            rot.chuck_guard_u_mm, rot.stock_u_min
+        )));
+    }
+    Ok(())
 }
 
 fn when_assign_rotary_op_to_3axis_setup(world: &mut BddWorld) -> Result<(), StepError> {

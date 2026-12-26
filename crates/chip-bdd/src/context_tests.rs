@@ -320,7 +320,6 @@ fn contextual_fixtures_faults_and_sim_plan_application() {
 
     // Verify ContextSimPlan transfers cleanly onto DriverSimSetupRequest.
     world.cursor.sim_plan.gouge_tolerance_override_mm = Some(0.025);
-    world.cursor.sim_plan.verify_tabs = true;
     world.cursor.sim_plan.smooth_preview = true;
     world.cursor.sim_plan.surface_finish = true;
     world.cursor.sim_plan.initial_stock_from_part = true;
@@ -347,7 +346,6 @@ fn contextual_fixtures_faults_and_sim_plan_application() {
     apply_sim_plan_to_request(&world.cursor.sim_plan, &mut req);
     assert_eq!(req.tolerance_mm, Some(0.025));
     assert!((req.verify_config.gouge_tol_mm - 0.025).abs() < 1e-9);
-    assert!(req.verify_tabs);
     assert!(req.smooth_preview);
     assert!(req.surface_finish);
     assert!(req.initial_stock_from_part);
@@ -1024,7 +1022,7 @@ fn pilot_contextual_params_enforce_kebab_case_and_resolve_with_implicit_init() {
         );
     }
 
-    // Verify rotary contextual composition + declarative ContextSimPlan surface_finish & probe_rays.
+    // Verify rotary contextual composition + declarative ContextSimPlan surface_finish.
     let mut world_rot = test_world("ctx::p40_m3_rotary_and_sim_plan", 0);
     for text in [
         "a lobed-rotary-shaft 3D model",
@@ -1066,9 +1064,8 @@ fn pilot_contextual_params_enforce_kebab_case_and_resolve_with_implicit_init() {
     }
     assert!(world_rot.cursor.sim_plan.surface_finish);
 
-    // Verify declarative probe_rays populated by overhanging-roof-tslot-undercut transfer onto
-    // DriverSimSetupRequest cleanly.
-    let mut world_tslot = test_world("ctx::p40_m3_tslot_probe_rays", 0);
+    // Verify overhanging-roof-tslot-undercut populates undercut geometry state cleanly.
+    let mut world_tslot = test_world("ctx::p40_m3_tslot_undercut", 0);
     for text in [
         "a pure-2d setup with deep-rectangular-box stock",
         "a slot-undercut operation with a slot-mill cutter",
@@ -1082,5 +1079,8 @@ fn pilot_contextual_params_enforce_kebab_case_and_resolve_with_implicit_init() {
             panic!("failed to invoke tslot Given `{text}`: {e}");
         }
     }
-    assert_eq!(world_tslot.cursor.sim_plan.probe_rays.len(), 4);
+    assert!(
+        world_tslot.simulation.undercut_slot_width_mm
+            > world_tslot.simulation.undercut_throat_width_mm
+    );
 }

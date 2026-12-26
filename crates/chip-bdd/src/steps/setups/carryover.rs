@@ -2,8 +2,9 @@
 
 use chip_math::{DVec3, DisplayUnit};
 
+#[cfg(test)]
+use crate::driver::DriverSimResult;
 use crate::{
-    driver::DriverSimResult,
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -58,26 +59,25 @@ pub(super) fn when_run_stock_simulation_across_all_setups(
 }
 
 fn then_setup2_begins_from_setup1_remaining_stock(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
+    let expected_src_name = world
         .project
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    if world.driver_sim_results.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 simulated setups, got {}",
-            world.driver_sim_results.len()
-        )));
-    }
-
-    let sim1 = &world.driver_sim_results[0];
-    let sim2 = &world.driver_sim_results[1];
-
-    let expected_src_name = project
-        .setups
-        .first()
-        .map(|s| s.name.as_str())
+        .and_then(|p| p.setups.first())
+        .map(|s| s.name.clone())
         .ok_or_else(|| StepError::MissingState("setup 1".to_string()))?;
-    if sim2.carried_over_from_setup.as_deref() != Some(expected_src_name) {
+
+    let sim1 = world
+        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!("Setup 1 query_simulation_metrics failed: {e}"))
+        })?;
+    let sim2 = world
+        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(1), false, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!("Setup 2 query_simulation_metrics failed: {e}"))
+        })?;
+
+    if sim2.carried_over_from_setup.as_deref() != Some(expected_src_name.as_str()) {
         return Err(StepError::Assertion(format!(
             "expected Setup 2 carried_over_from_setup == Some({expected_src_name:?}), got {:?}",
             sim2.carried_over_from_setup
@@ -105,15 +105,16 @@ fn then_setup2_begins_from_setup1_remaining_stock(world: &mut BddWorld) -> Resul
 
 fn then_setup2_preserves_cumulative_removal(world: &mut BddWorld) -> Result<(), StepError> {
     let part_size = world.cursor.require_model_features()?.size_mm;
-    if world.driver_sim_results.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 simulated setups, got {}",
-            world.driver_sim_results.len()
-        )));
-    }
-
-    let sim1 = &world.driver_sim_results[0];
-    let sim2 = &world.driver_sim_results[1];
+    let sim1 = world
+        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!("Setup 1 query_simulation_metrics failed: {e}"))
+        })?;
+    let sim2 = world
+        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(1), true, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!("Setup 2 query_simulation_metrics failed: {e}"))
+        })?;
 
     let raw_vol = sim1.initial_stock_volume_mm3;
     let s1_removed = raw_vol - sim1.remaining_stock_volume_mm3;
@@ -131,12 +132,11 @@ fn then_setup2_preserves_cumulative_removal(world: &mut BddWorld) -> Result<(), 
         )));
     }
 
-    if let Some(full) = sim2.full_result.as_ref()
-        && full.as_tridexel().is_none()
-    {
-        return Err(StepError::Assertion(
-            "Setup 2 did not produce TriDexelStock".to_string(),
-        ));
+    if sim2.stock_kind != "tri_dexel" {
+        return Err(StepError::Assertion(format!(
+            "Setup 2 did not produce TriDexelStock (got '{}')",
+            sim2.stock_kind
+        )));
     }
     let expected_vol_min = part_size.x * part_size.y * part_size.z * 0.90;
     if sim2.remaining_stock_volume_mm3 < expected_vol_min {
@@ -156,6 +156,7 @@ fn then_setup2_preserves_cumulative_removal(world: &mut BddWorld) -> Result<(), 
 
 /// Verifies Setup 2's WCS `+Z` axis is orthogonal (90° rotated) to Setup 1's WCS `+Z` axis and
 /// Setup 2 begins from Setup 1's remaining stock rather than an uncut raw blank.
+#[cfg(test)]
 pub fn verify_90_degree_indexed_carryover_start(
     sim1: &DriverSimResult,
     sim2: &DriverSimResult,
@@ -196,38 +197,58 @@ pub fn verify_90_degree_indexed_carryover_start(
 }
 
 fn then_setup2_begins_from_setup1_rotated_90_deg(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
+    let expected_src_name = world
         .project
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    if project.setups.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 setups for 90-degree carryover, got {}",
-            project.setups.len()
-        )));
-    }
-    if world.driver_sim_results.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 simulated setups, got {}",
-            world.driver_sim_results.len()
-        )));
-    }
-    let rs1 = project.setups[0]
-        .resolve_with_sketches(cad_doc, &project.sketches, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve setup 1: {e}")))?;
-    let rs2 = project.setups[1]
-        .resolve_with_sketches(cad_doc, &project.sketches, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve setup 2: {e}")))?;
+        .and_then(|p| p.setups.first())
+        .map(|s| s.name.clone())
+        .ok_or_else(|| StepError::MissingState("setup 1".to_string()))?;
 
-    verify_90_degree_indexed_carryover_start(
-        &world.driver_sim_results[0],
-        &world.driver_sim_results[1],
-        &project.setups[0].name,
-        rs1.frame.z_axis,
-        rs2.frame.z_axis,
-    )
+    let insp1 = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("inspect setup 1: {e}")))?;
+    let insp2 = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 1))?
+        .map_err(|e| StepError::Execution(format!("inspect setup 2: {e}")))?;
+    let m1 = world
+        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!("Setup 1 query_simulation_metrics failed: {e}"))
+        })?;
+    let m2 = world
+        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(1), false, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!("Setup 2 query_simulation_metrics failed: {e}"))
+        })?;
+
+    let z1 = DVec3::from_array(insp1.wcs_z_axis);
+    let z2 = DVec3::from_array(insp2.wcs_z_axis);
+    let z_dot = z1.normalize_or_zero().dot(z2.normalize_or_zero());
+    if z_dot.abs() > 1e-3 {
+        return Err(StepError::Assertion(format!(
+            "expected Setup 2 WCS Z-axis ({z2:?}) to be rotated 90° from Setup 1 Z-axis ({z1:?}), got |dot|={:.4}",
+            z_dot.abs()
+        )));
+    }
+    if m2.carried_over_from_setup.as_deref() != Some(expected_src_name.as_str()) {
+        return Err(StepError::Assertion(format!(
+            "expected Setup 2 carried_over_from_setup == Some({expected_src_name:?}), got {:?}",
+            m2.carried_over_from_setup
+        )));
+    }
+    let s2_t0_vol = m2.starting_stock_volume_mm3;
+    let s1_end_vol = m1.remaining_stock_volume_mm3;
+    let raw_vol = m1.initial_stock_volume_mm3;
+    if s2_t0_vol >= raw_vol - 1.0 {
+        return Err(StepError::Assertion(format!(
+            "Setup 2 started from uncut raw stock ({s2_t0_vol:.1} mm³ vs raw {raw_vol:.1} mm³)"
+        )));
+    }
+    let vol_tol = (raw_vol * 0.015).max(5.0);
+    if (s2_t0_vol - s1_end_vol).abs() > vol_tol {
+        return Err(StepError::Assertion(format!(
+            "Setup 2 t=0 stock volume ({s2_t0_vol:.1} mm³) does not match Setup 1 remaining stock ({s1_end_vol:.1} mm³, tol={vol_tol:.1})"
+        )));
+    }
+    Ok(())
 }

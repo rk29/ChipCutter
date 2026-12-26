@@ -901,52 +901,49 @@ fn then_probed_pin_wcs_places_pin_at_zero_for_datum(
     world: &mut BddWorld,
     datum: DowelPinZDatum,
 ) -> Result<(), StepError> {
-    let base = need(
+    let base_c = need(
         world.fixture_plate.baseline_resolved.as_ref(),
         "baseline_resolved",
-    )?;
-    let (label, active) = match datum {
-        DowelPinZDatum::Stock => (
-            "StockTop",
-            need(
-                world.fixture_plate.stock_top_datum.as_ref(),
-                "stock_top_datum",
-            )?,
-        ),
-        DowelPinZDatum::Plate => (
-            "PlateTop",
-            need(
-                world.fixture_plate.plate_top_datum.as_ref(),
-                "plate_top_datum",
-            )?,
-        ),
+    )?
+    .model_aabb_wcs
+    .center();
+    let label = match datum {
+        DowelPinZDatum::Stock => "StockTop",
+        DowelPinZDatum::Plate => "PlateTop",
     };
     let grid = need(world.fixture_plate.ref_pin_grid, "ref_pin_grid")?;
-
-    verify_probed_pin_at_wcs_zero(&active.datum).map_err(StepError::Assertion)?;
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| {
+            StepError::Assertion(format!("probed pin query_setup_inspection failed: {e}"))
+        })?;
+    let pin_datum = insp.probed_pin_datum.as_ref().ok_or_else(|| {
+        StepError::Assertion("SetupInspectionReport.probed_pin_datum is None".to_string())
+    })?;
+    verify_probed_pin_at_wcs_zero(pin_datum).map_err(StepError::Assertion)?;
 
     let project = need(world.project.as_ref(), "project")?;
     let pattern = active_plate_pattern(&project.setups[0]);
-    let pitch = active.datum.grid_pitch_mm;
+    let pitch = pin_datum.grid_pitch_mm;
     let pin_xy = grid_coord_to_xy_mm(DVec2::ZERO, pitch, pattern, grid);
     let shift = -pin_xy;
-    let base_c = base.model_aabb_wcs.center();
     let exp_xy = [base_c.x + shift.x, base_c.y + shift.y];
-    let c = active.resolved_setup.model_aabb_wcs.center();
-    assert_xy_near(&format!("{label} model center"), [c.x, c.y], exp_xy, 1e-3)?;
+    let cx = 0.5 * (insp.model_aabb_min_wcs[0] + insp.model_aabb_max_wcs[0]);
+    let cy = 0.5 * (insp.model_aabb_min_wcs[1] + insp.model_aabb_max_wcs[1]);
+    assert_xy_near(&format!("{label} model center"), [cx, cy], exp_xy, 1e-3)?;
     assert_xy_near(
         &format!("{label} part_center_from_pin"),
-        active.datum.part_center_from_pin_xy_mm,
+        pin_datum.part_center_from_pin_xy_mm,
         exp_xy,
         1e-3,
     )?;
     match datum {
         DowelPinZDatum::Stock => ensure(
-            active.resolved_setup.stock.aabb_wcs().max.z.abs() <= 1e-3,
+            insp.stock_aabb_max_wcs[2].abs() <= 1e-3,
             "StockTop must place stock max Z at 0",
         ),
         DowelPinZDatum::Plate => ensure(
-            active.resolved_setup.stock.aabb_wcs().min.z.abs() <= 1e-3,
+            insp.stock_aabb_min_wcs[2].abs() <= 1e-3,
             "PlateTop must place stock min Z at 0",
         ),
     }
@@ -992,33 +989,41 @@ fn then_posted_gcode_emits_shifted_toolpath_coords(world: &mut BddWorld) -> Resu
 fn then_setup_inspect_reports_exact_pin_to_origin_offset(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let center = need(
+    let emit_probe_datum_macro = need(
         world.fixture_plate.center_wcs_datum.as_ref(),
         "center_wcs_datum",
-    )?;
+    )?
+    .emit_probe_datum_macro;
     let grid = need(world.fixture_plate.ref_pin_grid, "ref_pin_grid")?;
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Assertion(format!("setup inspect query failed: {e}")))?;
+    let pin_datum = insp.probed_pin_datum.as_ref().ok_or_else(|| {
+        StepError::Assertion("SetupInspectionReport.probed_pin_datum is None".to_string())
+    })?;
     ensure(
-        !center.datum.wcs_anchored_to_pin && center.emit_probe_datum_macro,
+        !pin_datum.wcs_anchored_to_pin && emit_probe_datum_macro,
         "expected unanchored WCS with probe macro",
     )?;
 
     let project = need(world.project.as_ref(), "project")?;
     let pattern = active_plate_pattern(&project.setups[0]);
-    let pitch = center.datum.grid_pitch_mm;
+    let pitch = pin_datum.grid_pitch_mm;
     let pin_xy = grid_coord_to_xy_mm(DVec2::ZERO, pitch, pattern, grid);
     let exp_pin = [pin_xy.x, pin_xy.y];
-    let part_c = center.resolved_setup.model_aabb_wcs.center();
-    assert_xy_near("pin_xy_wcs_mm", center.datum.pin_xy_wcs_mm, exp_pin, 1e-3)?;
+    let part_cx = 0.5 * (insp.model_aabb_min_wcs[0] + insp.model_aabb_max_wcs[0]);
+    let part_cy = 0.5 * (insp.model_aabb_min_wcs[1] + insp.model_aabb_max_wcs[1]);
+    assert_xy_near("pin_xy_wcs_mm", pin_datum.pin_xy_wcs_mm, exp_pin, 1e-3)?;
     assert_xy_near(
         "wcs_origin_from_pin_xy_mm",
-        center.datum.wcs_origin_from_pin_xy_mm,
+        pin_datum.wcs_origin_from_pin_xy_mm,
         [-exp_pin[0], -exp_pin[1]],
         1e-3,
     )?;
     assert_xy_near(
         "part_center_from_pin_xy_mm",
-        center.datum.part_center_from_pin_xy_mm,
-        [part_c.x - exp_pin[0], part_c.y - exp_pin[1]],
+        pin_datum.part_center_from_pin_xy_mm,
+        [part_cx - exp_pin[0], part_cy - exp_pin[1]],
         1e-3,
     )
 }

@@ -120,6 +120,8 @@ pub struct P49BddState {
     pub groove_probe_ys_mm: Vec<f64>,
     pub groove_cpu_sim: Option<DriverSimResult>,
     pub groove_gpu_sim: Option<DriverSimResult>,
+    pub groove_cpu_measured_width_mm: Option<f64>,
+    pub groove_gpu_measured_width_mm: Option<f64>,
     pub backplot_gcode_text: Option<String>,
     pub backplot_obs: Option<BackplotRunObservation>,
     pub rotary_cpu_sim: Option<DriverSimResult>,

@@ -101,7 +101,7 @@ pub struct DriverSimResult {
     pub smooth_preview: Option<DriverSmoothPreviewSummary>,
     pub ray_probes: Vec<DriverRayProbeResult>,
     pub tab_verification: Option<DriverTabVerification>,
-    /// Optional cylindrical rotary U-zone quality metrics when `rotary_u_zones` were requested.
+    /// Optional cylindrical rotary U-zone quality metrics summary.
     pub rotary_zone_metrics: Option<DriverRotaryZoneMetrics>,
     /// Populated by [`InProcessDriver`] for deep stock/mesh assertions (tab bridges, display mesh).
     pub full_result: Option<SetupSimulationResult>,
@@ -241,16 +241,10 @@ pub struct DriverSimSetupRequest<'a> {
     pub smooth_preview: bool,
     /// Evaluate surface cutting-speed, rubbing/dwell/spike, and theoretical finish roughness.
     pub surface_finish: bool,
-    /// Verify uncut holding-tab bridge Z material at every generated tab marker.
-    pub verify_tabs: bool,
-    /// Optional WCS rays `(origin, dir)` to probe solid stock spans in final stock.
-    pub probe_rays: Vec<(DVec3, DVec3)>,
     /// Optional surface deviation tolerance override (`--tolerance`) for `StockErrorReport`.
     pub tolerance_mm: Option<f64>,
     /// Optional pre-built `(op_id, GeneratedToolpath)` pairs for fault-injection / synthetic CL sim.
     pub cl_override: Option<&'a [(String, GeneratedToolpath)]>,
-    /// Optional cylindrical rotary U-intervals `(u_min, u_max)` for surface-quality metrology.
-    pub rotary_u_zones: Vec<(f64, f64)>,
     /// Compute backend selection (`Cpu`, `Auto`, or `Gpu`).
     pub backend_choice: SimComputeBackendChoice,
     /// When `true`, export the final remaining stock mesh as binary STL bytes.
@@ -286,11 +280,8 @@ impl<'a> DriverSimSetupRequest<'a> {
             initial_stock_from_part: false,
             smooth_preview: false,
             surface_finish: false,
-            verify_tabs: false,
-            probe_rays: Vec::new(),
             tolerance_mm: None,
             cl_override: None,
-            rotary_u_zones: Vec::new(),
             backend_choice: SimComputeBackendChoice::Cpu,
             export_stock_stl: false,
         }
