@@ -296,7 +296,8 @@ pub(super) fn drive_op_tool_select_incompatible(
         let _ = ui.select_row_combo_containing("Active Cutter", "[Incompat]")?;
     }
     let _ = ui.settle(2, "tool_tab_incompat")?;
-    cap.incompatible_tool_warning_rendered = ui.has_text_containing("is not compatible with");
+    cap.incompatible_tool_warning_rendered = ui.has_text_containing("is not compatible with")
+        || ui.has_text_containing("is incompatible with");
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
 }

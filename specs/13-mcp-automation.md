@@ -302,3 +302,12 @@ sequenceDiagram
 - **Readout Parity & Three New Read-Only Core Tools (`+3` -> `56` Core / `65` GUI Tools, zero write-gate requirement):**
   - Extends `cad_inspect` (`include_topology`, `expansion_seed_face`), `measure` (single/pair face/edge/vertex/sketch/mesh-point, `source="simulated_stock"` point/ray/tabs/groove/rotary-U-zones, and `source="layout_clearances"`), `setup_inspect`, and `generate` (`ToolpathSummaryReport` parity).
   - Adds **`toolpath_inspect`** (`ProjectQuery::InspectToolpath`), **`sketch_inspect`** (`ProjectQuery::InspectSketch`), and **`tools_inspect`** (`ProjectQuery::InspectToolProfile` with `probe_dz_mm[]`).
+
+---
+
+## 19. Core CAM Editing Command Adoption & Executor Modularization (`56` Core / `65` GUI Tools, `p55-m4`, `p55-m5`)
+
+- **Command-Backed Setup, Keep-Out, Operation, & Advisor Tool Execution (`crates/chip-mcp/src/executor/{keepout_setup_config.rs, op_config_advisor.rs}`):**
+  - Extracts `keepout_setup_config.rs` (from `setups_workholding.rs`) and `op_config_advisor.rs` (from `ops_pipeline.rs`), keeping every `chip-mcp` executor module strictly below `1,750` LOC while migrating all `10` Core CAM Editing MCP handlers (`setup_set_wcs`, `setup_set_stock`, `setup_set_rotary`, `setup_manage` post/carryover/pin, `keepout_manage` create/edit/remove/suppress/reorder/promote/detach/link/apply-all, `op_add`, `op_edit`, `op_select`, `op_manage` tabs/materialize-preset, and `advisor_fix`) onto `ProjectSession::execute(ProjectCommand)`.
+  - Closes audited MCP parity gaps without changing MCP tool count or breaking existing schemas: transitive downstream carryover invalidation, `RelativeCylinder` and untouched `RelativeBox` offset preservation, automatic `stock_transform` sync, `Simultaneous4Axis` rotary mode, keep-out ID/margin/Rest-invalidation parity, `op_add` duplicate-ID rejection, `op_edit` tool compatibility & material preset matching, `advisor_fix` skipping suppressed operations while reporting `invalidated_op_ids`, and full Undo recording on every live GUI MCP mutation.
+- **Zero-Slack Encapsulation Ratchet:** Drops `chip-mcp` `legacy_doc_mut()` from `3 -> 1`, `&mut ProjectDocument` from `34 -> 26`, and total transitional sites from `38 -> 28` (`1`/`0`/`26`/`1`).

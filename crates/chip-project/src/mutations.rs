@@ -19,14 +19,6 @@ use crate::{
     wizards::{FixturePlateApplyReport, FixturePlateWorkflowPlan, FlipJigPlan, SoftJawPlan},
 };
 
-// Re-export absorbed keep-out helpers through Wave 2 so parallel GUI/CLI/MCP worktrees compile
-// independently (`p55-m5` flips all 8 helpers to `pub(crate)` and removes these re-exports).
-pub use crate::commands::keepout::{
-    create_and_link_shared_avoid, detach_shared_avoid_to_local, mark_shared_avoid_dependents_dirty,
-    move_avoid_region_to_slot_in_project, next_shared_avoid_id_and_name,
-    promote_local_avoid_to_shared, set_shared_avoid_for_all_setup_ops, toggle_shared_avoid_link,
-};
-
 /// Valid workholding fixture presets insertable into a Setup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuickFixturePreset {
@@ -159,7 +151,11 @@ pub(crate) fn invalidate_changed_rest_dependents_returning_ids(
 
 /// Marks any `FromPrecedingOperations` Rest Machining operation `Dirty` if its resolved upstream
 /// operation list changed compared to `before`.
-pub fn invalidate_changed_rest_dependents(setup: &mut Setup, before: &[(String, Vec<String>)]) {
+#[allow(dead_code)]
+pub(crate) fn invalidate_changed_rest_dependents(
+    setup: &mut Setup,
+    before: &[(String, Vec<String>)],
+) {
     let _ = invalidate_changed_rest_dependents_returning_ids(setup, before, None);
 }
 
@@ -209,7 +205,7 @@ pub(crate) fn mark_ops_dirty_with_rest_returning_ids(
 
 /// Marks `changed_op_indices` in `setup` as `Dirty`, plus any downstream
 /// `FromPrecedingOperations` Rest Machining operations whose upstream coverage includes them.
-pub fn mark_ops_dirty_with_rest(setup: &mut Setup, changed_op_indices: &[usize]) {
+pub(crate) fn mark_ops_dirty_with_rest(setup: &mut Setup, changed_op_indices: &[usize]) {
     let _ = mark_ops_dirty_with_rest_returning_ids(setup, changed_op_indices);
 }
 

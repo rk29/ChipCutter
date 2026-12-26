@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use chip_cad::CadDocument;
 use chip_math::DVec2;
 use chip_post::PostOutputFile;
-use chip_project::{ProjectDocument, ToolpathCache};
+use chip_project::{
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, ToolpathCache,
+};
 use chip_sim::SetupSimulationResult;
 
 use crate::{
@@ -157,6 +159,7 @@ pub struct BddWorld {
     pub p52: crate::driver::p52_types::P52BddState,
     pub p53: crate::driver::p53_types::P53LifecycleState,
     pub p54: crate::driver::p54_types::P54MeasurementState,
+    pub p55: crate::driver::p55_types::P55CommandState,
 }
 
 impl BddWorld {
@@ -222,7 +225,74 @@ impl BddWorld {
             p52: Default::default(),
             p53: Default::default(),
             p54: Default::default(),
+            p55: Default::default(),
         }
+    }
+
+    /// Installs a freshly constructed or driver-returned [`ProjectDocument`] into this world.
+    pub fn install_project(&mut self, project: ProjectDocument) {
+        self.project = Some(project);
+    }
+
+    /// Executes a typed [`ProjectCommand`] against `self.project` via [`ProjectSession::execute`].
+    pub fn execute_project_command(
+        &mut self,
+        cmd: ProjectCommand,
+    ) -> Result<CommandOutcome, StepError> {
+        let proj = self
+            .project
+            .take()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut session = ProjectSession::new(proj);
+        let res = session.execute(cmd);
+        self.project = Some(session.into_document());
+        res.map_err(|e| StepError::Execution(format!("ProjectSession::execute failed: {e}")))
+    }
+
+    /// Dispatches a Phase 53 lifecycle command through `self.driver` with clean split borrows.
+    pub fn dispatch_p53(
+        &mut self,
+        req: crate::driver::p53_types::P53LifecycleRequest,
+    ) -> Result<crate::driver::p53_types::P53LifecycleOutcome, StepError> {
+        let mut project = self
+            .project
+            .take()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let cad_doc = self.cad_doc.as_ref();
+        let res = self.driver.p53_execute(
+            &mut project,
+            &self.model_files,
+            cad_doc,
+            self.cad_revision,
+            &mut self.toolpath_cache,
+            req,
+        );
+        self.project = Some(project);
+        self.driver_invoked = true;
+        res
+    }
+
+    /// Dispatches a Phase 55 Core CAM editing command through `self.driver` with clean split borrows.
+    pub fn dispatch_p55(
+        &mut self,
+        req: crate::driver::p55_types::P55CommandRequest,
+    ) -> Result<crate::driver::p55_types::P55CommandOutcome, StepError> {
+        let mut project = self
+            .project
+            .take()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let cad_doc = self.cad_doc.as_ref();
+        let res = self.driver.p55_execute(
+            &mut project,
+            &self.model_files,
+            cad_doc,
+            self.cad_revision,
+            &mut self.toolpath_cache,
+            req,
+        );
+        self.project = Some(project);
+        self.driver_invoked = true;
+        res
     }
 
     /// Marks that a real driver action was exercised during this scenario execution.

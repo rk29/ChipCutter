@@ -662,6 +662,12 @@ fn append_configured_operation(
             }
         }
         CamOpKind::Contour2D => {
+            if has_3d_geometry && op.selections.is_empty() {
+                op.selections
+                    .push(GeometrySelectionItem::PartOuterSilhouettes {
+                        part_keys: Vec::new(),
+                    });
+            }
             op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
             op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
             op.passes.multiple_depths = false;

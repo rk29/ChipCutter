@@ -1,10 +1,11 @@
-//! Workspace-wide compile-time & static encapsulation ratchet guard (`p53-m5`).
+//! Workspace-wide compile-time & static encapsulation ratchet guard (`p53-m5`, tightened `p55-m5`).
 //!
-//! Enforces three permanent architectural invariants for ChipCutter's Command-Based Core
+//! Enforces permanent architectural invariants for ChipCutter's Command-Based Core
 //! Architecture (`ProjectSession` / `ProjectCommand`):
-//! 1. Zero references to the 8 `pub(crate)`-locked Setup & Operation Lifecycle helpers outside
+//! 1. Zero references to the 22 `pub(crate)`-locked Lifecycle & Core CAM helpers outside
 //!    `crates/chip-project/`.
 //! 2. Zero direct `.setups.push(`, `.setups.remove(`, `.operations.push(`, `.operations.remove(`,
+//!    `.avoid_regions.push(`, `.avoid_regions.remove(`, `.avoid_regions.insert(`,
 //!    or `.suppressed =` assignments in production front-end code (`chip-gui`, `chip-cli`,
 //!    `chip-mcp`), with a zero-stale allowlist strictly for verified non-lifecycle sites.
 //! 3. Strictly bounded, zero-slack ratcheting ceilings on transitional escape hatches
@@ -18,7 +19,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const LOCKED_LIFECYCLE_HELPERS: &[&str] = &[
+const LOCKED_COMMAND_HELPERS: &[&str] = &[
+    // Phase 53 — Setup & Operation Lifecycle (8)
     "add_setup_in_project",
     "duplicate_setup_in_project",
     "move_setup_to_slot_in_project",
@@ -27,6 +29,23 @@ const LOCKED_LIFECYCLE_HELPERS: &[&str] = &[
     "duplicate_operation_in_setup",
     "delete_operation_in_setup",
     "move_operation_to_slot",
+    // Phase 55 — D1 Setup Config (1)
+    "apply_setup_stock_transform",
+    // Phase 55 — D3 Keep-Out Regions (10)
+    "mark_shared_avoid_dependents_dirty",
+    "move_avoid_region_to_slot_in_project",
+    "promote_local_avoid_to_shared",
+    "create_and_link_shared_avoid",
+    "detach_shared_avoid_to_local",
+    "toggle_shared_avoid_link",
+    "set_shared_avoid_for_all_setup_ops",
+    "next_shared_avoid_id_and_name",
+    "avoid_region_mut",
+    "remove_avoid_region",
+    // Phase 55 — D2 Operation Config & Advisor (3)
+    "invalidate_changed_rest_dependents",
+    "materialize_derived_preset_for_op",
+    "mark_ops_dirty_with_rest",
 ];
 
 fn workspace_root() -> PathBuf {
@@ -210,7 +229,7 @@ fn locked_lifecycle_helpers_never_escape_chip_project() {
         let rel = rel_path(&root, &file);
         for (line_no, raw_line) in src.lines().enumerate() {
             let code = strip_line_comment(raw_line);
-            for &helper in LOCKED_LIFECYCLE_HELPERS {
+            for &helper in LOCKED_COMMAND_HELPERS {
                 if count_identifier_occurrences(code, helper) > 0 {
                     violations.push(format!(
                         "{rel}:{}: locked helper `{helper}` referenced outside `chip-project`",
@@ -231,25 +250,12 @@ fn locked_lifecycle_helpers_never_escape_chip_project() {
 #[test]
 fn frontends_have_zero_direct_lifecycle_mutations() {
     // Explicit zero-stale allowlist strictly for verified non-lifecycle sites:
-    // - Keep-out region suppression (not operation lifecycle)
     // - Temporary CLI `generate --op` filter suppression/restoration
-    const NON_LIFECYCLE_ALLOWLIST: &[(&str, usize, &str)] = &[
-        (
-            "crates/chip-gui/src/panels/browser/mod.rs",
-            1,
-            "keep-out region suppression toggle (not operation lifecycle)",
-        ),
-        (
-            "crates/chip-cli/src/commands/generate.rs",
-            2,
-            "temporary CLI generate --op filter suppression and restoration",
-        ),
-        (
-            "crates/chip-cli/src/commands/keepout.rs",
-            2,
-            "keep-out region suppression update (not operation lifecycle)",
-        ),
-    ];
+    const NON_LIFECYCLE_ALLOWLIST: &[(&str, usize, &str)] = &[(
+        "crates/chip-cli/src/commands/generate.rs",
+        2,
+        "temporary CLI generate --op filter suppression and restoration",
+    )];
 
     let root = workspace_root();
     let mut hits_by_file: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -272,6 +278,9 @@ fn frontends_have_zero_direct_lifecycle_mutations() {
                     ".setups.remove(",
                     ".operations.push(",
                     ".operations.remove(",
+                    ".avoid_regions.push(",
+                    ".avoid_regions.remove(",
+                    ".avoid_regions.insert(",
                 ] {
                     if code.contains(pat) {
                         matched = Some(pat);
@@ -372,33 +381,33 @@ fn measure_crate_escape_hatches(root: &Path, crate_name: &str) -> EscapeHatchCou
 
 #[test]
 fn transitional_escape_hatch_ceilings_never_regress() {
-    // Locked post-Phase-54 exact ceilings (zero slack). Subsequent migration phases must only
+    // Locked post-Phase-55 exact ceilings (zero slack). Subsequent migration phases must only
     // ratchet these ceilings monotonically toward `0`.
     let ceilings: &[(&str, EscapeHatchCounts)] = &[
         (
             "chip-gui",
             EscapeHatchCounts {
-                legacy_doc_mut: 32,
-                legacy_doc_and_history_mut: 105,
-                mut_project_document: 20,
+                legacy_doc_mut: 28,
+                legacy_doc_and_history_mut: 76,
+                mut_project_document: 19,
                 let_mut_proj: 3,
             },
         ),
         (
             "chip-cli",
             EscapeHatchCounts {
-                legacy_doc_mut: 2,
+                legacy_doc_mut: 0,
                 legacy_doc_and_history_mut: 0,
-                mut_project_document: 4,
-                let_mut_proj: 51,
+                mut_project_document: 3,
+                let_mut_proj: 39,
             },
         ),
         (
             "chip-mcp",
             EscapeHatchCounts {
-                legacy_doc_mut: 3,
+                legacy_doc_mut: 1,
                 legacy_doc_and_history_mut: 0,
-                mut_project_document: 34,
+                mut_project_document: 26,
                 let_mut_proj: 1,
             },
         ),

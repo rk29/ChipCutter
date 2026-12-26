@@ -286,19 +286,24 @@ impl HeadlessBrowserSession {
                         );
                     }
                     InspectorFocus::KeepOutRegion { region_idx } => {
+                        let mut doc_session = ProjectSession::from_parts(
+                            std::mem::replace(project, ProjectDocument::new("")),
+                            std::mem::take(&mut self.history),
+                        );
                         let _ = show_keepout_inspector(
                             ui,
                             KeepOutInspectorCtx {
-                                project,
+                                doc_session: &mut doc_session,
                                 region_idx,
                                 active_setup_idx: self.active_setup_idx,
-                                history: &mut self.history,
                                 eval_ctx: &eval_ctx,
                                 pick_mode: &mut self.pick_mode,
                                 editing_shared_avoid_id: &mut self.editing_avoid,
                                 focus: &mut self.focus,
                             },
                         );
+                        self.history = std::mem::take(doc_session.legacy_history_mut());
+                        *project = doc_session.into_document();
                     }
                     InspectorFocus::ProjectTool { tool_idx } => {
                         let _ = show_project_tool_inspector(
@@ -362,15 +367,18 @@ impl HeadlessBrowserSession {
                         let mut show_reach = false;
                         let mut auto_rot = true;
                         let mut open_tm = false;
+                        let mut doc_session = ProjectSession::from_parts(
+                            std::mem::replace(project, ProjectDocument::new("")),
+                            std::mem::take(&mut self.history),
+                        );
                         let _ = show_operation_inspector(
                             ui,
                             OperationInspectorCtx {
-                                project,
+                                doc_session: &mut doc_session,
                                 setup_idx,
                                 op_idx,
                                 global_tools: &self.global_tools,
                                 active_machine: None,
-                                history: &mut self.history,
                                 cad_doc: None,
                                 resolved_setup: None,
                                 surface_mesh: None,
@@ -390,6 +398,8 @@ impl HeadlessBrowserSession {
                                 sim_engine: chip_sim::SimEngineKind::Heightmap,
                             },
                         );
+                        self.history = std::mem::take(doc_session.legacy_history_mut());
+                        *project = doc_session.into_document();
                     }
                     InspectorFocus::CadEntity => {}
                 });

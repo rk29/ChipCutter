@@ -53,7 +53,7 @@ pub(super) fn when_run_stock_simulation_across_all_setups(
     )?;
     world.mark_driver_exercised();
 
-    world.project = Some(project);
+    world.install_project(project);
     world.driver_sim_results = sims;
     Ok(())
 }

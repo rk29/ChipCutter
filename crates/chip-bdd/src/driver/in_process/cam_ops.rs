@@ -8,8 +8,8 @@ use chip_cam::{
 };
 use chip_math::{ArcPolyline2D, DisplayUnit, ParamLength};
 use chip_project::{
-    ProjectDocument, generate_project_blocking, generate_project_blocking_with_parts,
-    mark_ops_dirty_with_rest,
+    ProjectCommand, ProjectDocument, ProjectSession, generate_project_blocking,
+    generate_project_blocking_with_parts,
 };
 use chip_sketch::{
     PointPatternSpec, RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer, SketchTextSpec,
@@ -123,16 +123,30 @@ impl InProcessDriver {
     ) -> Result<Vec<String>, StepError> {
         let setup = project
             .setups
-            .get_mut(setup_idx)
+            .get(setup_idx)
             .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
         let op_idx = setup
             .operations
             .iter()
             .position(|o| o.id == op_id)
             .ok_or_else(|| StepError::MissingState(format!("op '{op_id}'")))?;
-        setup.operations[op_idx].passes.max_stepdown = ParamLength::from_mm(stepdown_mm);
-        mark_ops_dirty_with_rest(setup, &[op_idx]);
-        let dirty_ids = setup
+        let mut updated = setup.operations[op_idx].clone();
+        updated.passes.max_stepdown = ParamLength::from_mm(stepdown_mm);
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let res = session.execute(ProjectCommand::UpdateOperationConfig {
+            setup_idx,
+            op_idx,
+            operation: Box::new(updated),
+            undo_label: Some("Edit Operation Stepdown".to_string()),
+            embed_tools: Vec::new(),
+        });
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        res.map_err(|e| StepError::Execution(format!("UpdateOperationConfig failed: {e}")))?;
+        let dirty_ids = project.setups[setup_idx]
             .operations
             .iter()
             .filter(|o| o.runtime_status == OperationStatus::Dirty)

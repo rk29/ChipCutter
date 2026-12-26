@@ -95,6 +95,7 @@ struct AdvisorFixReportJson {
     after_critical_count: usize,
     after_warning_count: usize,
     applied_fixes: Vec<AppliedFixRecordJson>,
+    invalidated_op_ids: Vec<String>,
     after_report: ProjectMachinabilityReport,
 }
 
@@ -310,6 +311,7 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
     )?;
 
     let mut applied_fixes = Vec::new();
+    let mut invalidated_op_ids = Vec::new();
     let apply_non_critical = args.all || args.op_filter.is_some();
 
     // Converge across up to 4 fix-and-reanalyze passes, applying at most one fix per operation per
@@ -351,9 +353,15 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
                         Ok(CommandOutcome::MachinabilityFixApplied {
                             applied: true,
                             fix_label,
+                            invalidated_op_ids: inv,
                             ..
                         }) => {
                             applied_in_pass += 1;
+                            for id in inv {
+                                if !invalidated_op_ids.contains(&id) {
+                                    invalidated_op_ids.push(id);
+                                }
+                            }
                             applied_fixes.push(AppliedFixRecordJson {
                                 setup_id: setup_rep.setup_id.clone(),
                                 setup_name: setup_rep.setup_name.clone(),
@@ -400,6 +408,7 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
         after_critical_count: after.critical_count,
         after_warning_count: after.warning_count,
         applied_fixes,
+        invalidated_op_ids,
         after_report: after,
     };
 

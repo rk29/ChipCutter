@@ -896,7 +896,7 @@ fn apply_overhanging_roof_tslot_undercut(world: &mut BddWorld) -> Result<(), Ste
     }));
     project.setups[0].operations.push(op);
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(doc);
     world.simulation.part_size_xyz_mm = [lx, ly, lz];
     world.simulation.undercut_throat_width_mm = throat_width;

@@ -1125,7 +1125,7 @@ pub fn run_op_select(args: OpSelectArgs) -> Result<CliExitCode, Box<dyn std::err
     }
 
     let mut session = ProjectSession::new(proj);
-    session.execute(ProjectCommand::SetOperationSelections {
+    let invalidated_op_ids = match session.execute(ProjectCommand::SetOperationSelections {
         setup_idx: si,
         op_idx: oi,
         target: SelectionTarget::Machining,
@@ -1135,7 +1135,12 @@ pub fn run_op_select(args: OpSelectArgs) -> Result<CliExitCode, Box<dyn std::err
             SelectionEditMode::Add
         },
         items: new_items,
-    })?;
+    })? {
+        CommandOutcome::OperationSelectionsUpdated {
+            invalidated_op_ids, ..
+        } => invalidated_op_ids,
+        _ => Vec::new(),
+    };
     let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
 
@@ -1147,6 +1152,7 @@ pub fn run_op_select(args: OpSelectArgs) -> Result<CliExitCode, Box<dyn std::err
             op_id: String,
             selection_count: usize,
             selections: Vec<String>,
+            invalidated_op_ids: Vec<String>,
             output_path: String,
         }
         print_json(&Resp {
@@ -1154,6 +1160,7 @@ pub fn run_op_select(args: OpSelectArgs) -> Result<CliExitCode, Box<dyn std::err
             op_id: op.id.clone(),
             selection_count: op.selections.len(),
             selections: op.selections.iter().map(|s| s.short_label()).collect(),
+            invalidated_op_ids,
             output_path: dest.display().to_string(),
         })?;
     } else {

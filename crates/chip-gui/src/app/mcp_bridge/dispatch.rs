@@ -5,7 +5,6 @@ use chip_mcp::{
     CallToolResult, LoadedCadAssets, McpError, McpSessionContext, McpSessionExecutor,
     ResourceContent, tool_requires_write,
 };
-use chip_project::mark_ops_dirty_with_rest;
 use crossbeam_channel::Sender;
 use serde_json::Value;
 
@@ -179,15 +178,21 @@ impl ChipCutterApp {
             }
         }
 
-        let is_session_command_tool = matches!(name, "op_add" | "op_manage")
-            || (name == "setup_manage"
-                && args.get("action").and_then(Value::as_str).is_some_and(|a| {
-                    matches!(
-                        a.trim(),
-                        "add" | "duplicate" | "remove" | "reorder" | "rename"
-                    )
-                }));
         let might_mutate = is_project_replacement || tool_requires_write(name, &args);
+        let is_session_command_tool = might_mutate
+            && matches!(
+                name,
+                "setup_manage"
+                    | "setup_set_stock"
+                    | "setup_set_wcs"
+                    | "setup_set_rotary"
+                    | "keepout_manage"
+                    | "op_add"
+                    | "op_edit"
+                    | "op_select"
+                    | "op_manage"
+                    | "advisor_fix"
+            );
         let before_snapshot = if might_mutate && !is_session_command_tool {
             self.tab_manager.active_tab().map(|t| t.project().clone())
         } else {
@@ -324,22 +329,19 @@ impl ChipCutterApp {
         }
         if matches!(
             tool_name,
-            "setup_set_wcs"
-                | "setup_set_stock"
-                | "setup_set_model_pose"
-                | "setup_set_rotary"
+            "setup_set_model_pose"
                 | "workholding_add"
                 | "workholding_remove"
                 | "workholding_wizard"
-                | "keepout_manage"
                 | "sketch_manage"
                 | "project_models"
                 | "project_swap_machine"
                 | "tools_manage"
         ) {
             for setup in &mut tab.legacy_doc_mut().setups {
-                let indices: Vec<usize> = (0..setup.operations.len()).collect();
-                mark_ops_dirty_with_rest(setup, &indices);
+                for op in &mut setup.operations {
+                    op.mark_dirty();
+                }
             }
         }
     }

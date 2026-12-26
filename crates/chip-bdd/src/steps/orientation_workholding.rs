@@ -196,7 +196,7 @@ fn setup_rotary_module_fixture_project_mode(
     };
     let (proj, cad_doc, stl_bytes) = build_rotary_fixture_project(&req, encroaching)?;
 
-    world.project = Some(proj);
+    world.install_project(proj);
     world.cad_doc = Some(cad_doc);
     world.set_primary_model_bytes("shaft.stl", stl_bytes);
     world.active_setup_idx = 0;
@@ -263,7 +263,7 @@ pub(crate) fn when_add_rotary_module_fixture_to_setup(
                 (rot.chuck_kind, rot.jaw_orientation, rot.include_tailstock)
             }
             _ => {
-                world.project = Some(project);
+                world.install_project(project);
                 return Err(StepError::Assertion(
                     "expected FixtureKind::RotaryModule after add_rotary_module_fixture"
                         .to_string(),
@@ -274,7 +274,7 @@ pub(crate) fn when_add_rotary_module_fixture_to_setup(
         inspect_rotary_fixture_geometry(&project.setups[0], cad_doc, project.display_units)?;
     world.mark_driver_exercised();
 
-    world.project = Some(project);
+    world.install_project(project);
     world
         .orientation_workholding
         .rotary_default_chuck_is_four_jaw = default_chuck_is_four_jaw;
@@ -385,7 +385,7 @@ pub(crate) fn setup_part_for_metric_plate_flip(world: &mut BddWorld) -> Result<(
         .ok_or_else(|| StepError::Execution("pick flip axis".to_string()))?;
 
     let (project, cad_doc, step_text, cfg) = build_smw_plate_flip_project([lx, ly, lz], flip_axis)?;
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(cad_doc);
     world.set_primary_model_bytes("part.step", step_text.into_bytes());
     world.active_setup_idx = 0;
@@ -477,7 +477,7 @@ pub(crate) fn when_run_modular_plate_flip_wizard_two_clamps(
 
     let (clamp_count, clamp_inward_dot) =
         inspect_plate_opposing_clamps(&project.setups[flip_out.setup1_idx])?;
-    world.project = Some(project);
+    world.install_project(project);
     world.orientation_workholding.smw_clamp_count = Some(clamp_count);
     world.orientation_workholding.smw_clamp_inward_dot = Some(clamp_inward_dot);
     Ok(())
@@ -623,7 +623,7 @@ pub(crate) fn setup_two_setup_shared_model_carryover(
     };
     let (project, cad_doc, step_text) = build_two_setup_model_pose_project(&req)?;
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(cad_doc);
     world.set_primary_model_bytes("part.step", step_text.into_bytes());
     world.active_setup_idx = 0;
@@ -682,7 +682,7 @@ fn when_orient_part_in_setup1_axis_angle(world: &mut BddWorld) -> Result<(), Ste
     world.mark_driver_exercised();
 
     let s1_pose = project.setups[0].model_transform;
-    world.project = Some(project);
+    world.install_project(project);
     world.orientation_workholding.setup1_pose_before_s2 = Some(s1_pose);
     Ok(())
 }
@@ -735,7 +735,7 @@ fn when_orient_part_in_setup2_euler(world: &mut BddWorld) -> Result<(), StepErro
     let s1_sz = rs1.model_aabb_wcs.size();
     let s2_sz = rs2.model_aabb_wcs.size();
 
-    world.project = Some(project);
+    world.install_project(project);
     world.orientation_workholding.setup1_pose_applied = Some(s1_pose_applied);
     world.orientation_workholding.setup2_pose_applied = Some(s2_pose_applied);
     world
@@ -779,7 +779,7 @@ fn when_invoke_undo_setup2_model_pose(world: &mut BddWorld) -> Result<(), StepEr
     let restored = undone
         && project.setups[1].model_transform.is_identity()
         && project.setups[0].model_transform == s1_pose_applied;
-    world.project = Some(project);
+    world.install_project(project);
     world.orientation_workholding.pose_restored_after_undo = Some(restored);
     Ok(())
 }
@@ -1010,7 +1010,7 @@ pub(crate) fn setup_ready_for_oriented_stock(world: &mut BddWorld) -> Result<(),
     };
     let (project, cad_doc, step_text, stock_xf) = build_oriented_stock_project(&req)?;
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(cad_doc);
     world.set_primary_model_bytes("part.step", step_text.into_bytes());
     world.active_setup_idx = 0;
@@ -1044,7 +1044,7 @@ fn when_rotate_and_translate_raw_stock(world: &mut BddWorld) -> Result<(), StepE
     world.mark_driver_exercised();
 
     let requires_volumetric_sim = project.setups[0].requires_volumetric_sim(&project.tools);
-    world.project = Some(project);
+    world.install_project(project);
     world
         .orientation_workholding
         .oriented_requires_volumetric_sim = Some(requires_volumetric_sim);

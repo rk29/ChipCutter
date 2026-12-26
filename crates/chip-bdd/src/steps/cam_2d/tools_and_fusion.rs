@@ -800,7 +800,7 @@ fn given_project_with_single_invalid_dimension_cutter(
     let invalid_names = vec![bad_tool.name.clone()];
     project.ensure_tool_embedded(&bad_tool);
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = None;
     world.cam_2d.invalid_tool_names = invalid_names;
     world.cam_2d.expected_validation_error =

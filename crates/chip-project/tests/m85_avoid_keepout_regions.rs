@@ -15,8 +15,8 @@ use chip_cam::{
 use chip_fixtures::sample_multi_feature_bracket_step;
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, ParamLength};
 use chip_project::{
-    ProjectDocument, ToolpathCache, compute_operation_input_hash, generate_project_blocking,
-    rebind_project_to_reloaded_cad, validate_project,
+    ProjectCommand, ProjectDocument, ProjectSession, ToolpathCache, compute_operation_input_hash,
+    generate_project_blocking, rebind_project_to_reloaded_cad, validate_project,
 };
 use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{CutterGeometry, Tool, ToolId, default_starter_tool_library};
@@ -236,7 +236,19 @@ fn shared_avoid_region_cross_setup_linking_suppress_toggle_and_remove_cleanup() 
         .iter()
         .map(|&s| compute_operation_input_hash(&project, s, 0, 1).unwrap())
         .collect();
-    project.avoid_region_mut("sh_center").unwrap().suppressed = true;
+    let mut session = ProjectSession::new(project);
+    session
+        .execute(ProjectCommand::UpdateSharedKeepOut {
+            region_id: "sh_center".to_string(),
+            name: None,
+            selections: None,
+            fixture_ids: None,
+            radial_clearance: None,
+            axial_clearance: None,
+            suppressed: Some(true),
+        })
+        .unwrap();
+    let mut project = session.into_document();
     for (s, before) in h_before.iter().enumerate() {
         assert_ne!(
             *before,
@@ -258,7 +270,13 @@ fn shared_avoid_region_cross_setup_linking_suppress_toggle_and_remove_cleanup() 
     assert!(count_cutting_samples_inside_rect(&tp_face2_sup, -5.0, -5.0, 5.0, 5.0) > 0);
 
     // Removing the shared avoid region prunes stale shared_region_ids cleanly across all setups
-    assert!(project.remove_avoid_region("sh_center"));
+    let mut session = ProjectSession::new(project);
+    session
+        .execute(ProjectCommand::RemoveSharedKeepOut {
+            region_id: "sh_center".to_string(),
+        })
+        .unwrap();
+    let project = session.into_document();
     assert_eq!(project.avoid_region_usage_count("sh_center"), 0);
     assert!(
         project.setups[0].operations[0]
@@ -354,7 +372,19 @@ fn cache_hash_invalidation_and_validation_and_step_reload_for_avoid_regions() {
     let h5 = compute_operation_input_hash(&project, 0, 0, 1).unwrap();
     assert_ne!(h4, h5);
 
-    project.avoid_region_mut("sh_1").unwrap().radial_clearance = Some(ParamLength::from_mm(1.5));
+    let mut session = ProjectSession::new(project);
+    session
+        .execute(ProjectCommand::UpdateSharedKeepOut {
+            region_id: "sh_1".to_string(),
+            name: None,
+            selections: None,
+            fixture_ids: None,
+            radial_clearance: Some(Some(ParamLength::from_mm(1.5))),
+            axial_clearance: None,
+            suppressed: None,
+        })
+        .unwrap();
+    let mut project = session.into_document();
     let h6 = compute_operation_input_hash(&project, 0, 0, 1).unwrap();
     assert_ne!(h5, h6);
 

@@ -91,7 +91,7 @@ pub(super) fn given_3d_part_model(world: &mut BddWorld) -> Result<(), StepError>
         ly,
         lz,
     )?;
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(doc);
     world.set_primary_model_bytes("bdd_stock_part.step", step_bytes);
     world.setups_state.part_size_xyz_mm = [lx, ly, lz];

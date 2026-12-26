@@ -59,12 +59,13 @@ pub(crate) fn mark_shared_avoid_dependents_dirty_returning_ids(
 }
 
 /// Marks every operation across all Setups referencing `shared_id` (plus downstream Rest ops) `Dirty`.
-pub fn mark_shared_avoid_dependents_dirty(project: &mut ProjectDocument, shared_id: &str) {
+#[allow(dead_code)]
+pub(crate) fn mark_shared_avoid_dependents_dirty(project: &mut ProjectDocument, shared_id: &str) {
     let _ = mark_shared_avoid_dependents_dirty_returning_ids(project, shared_id);
 }
 
 /// Moves `project.avoid_regions[from_idx]` to insertion slot `to_slot`.
-pub fn move_avoid_region_to_slot_in_project(
+pub(crate) fn move_avoid_region_to_slot_in_project(
     project: &mut ProjectDocument,
     from_idx: usize,
     to_slot: usize,
@@ -76,7 +77,7 @@ pub fn move_avoid_region_to_slot_in_project(
 }
 
 /// Generates a unique `SharedAvoidRegion` ID and default display name for `project`.
-pub fn next_shared_avoid_id_and_name(
+pub(crate) fn next_shared_avoid_id_and_name(
     project: &ProjectDocument,
     base_name: Option<&str>,
 ) -> (String, String) {
@@ -107,7 +108,8 @@ pub fn next_shared_avoid_id_and_name(
 /// Promotes `project.setups[setup_idx].operations[op_idx]`'s local `avoid.selections` and
 /// `avoid.fixture_ids` into a new named [`SharedAvoidRegion`], clears those promoted local fields,
 /// and links the operation to the new shared ID in one atomic Undo step.
-pub fn promote_local_avoid_to_shared(
+#[allow(dead_code)]
+pub(crate) fn promote_local_avoid_to_shared(
     project: &mut ProjectDocument,
     history: &mut UndoHistory,
     setup_idx: usize,
@@ -138,7 +140,8 @@ pub fn promote_local_avoid_to_shared(
 }
 
 /// Creates a new empty [`SharedAvoidRegion`], links it to `(setup_idx, op_idx)`, and records Undo.
-pub fn create_and_link_shared_avoid(
+#[allow(dead_code)]
+pub(crate) fn create_and_link_shared_avoid(
     project: &mut ProjectDocument,
     history: &mut UndoHistory,
     setup_idx: usize,
@@ -163,7 +166,8 @@ pub fn create_and_link_shared_avoid(
 
 /// Copies a linked [`SharedAvoidRegion`]'s selections & fixture IDs into `op.avoid` and unlinks `shared_id`
 /// in one atomic Undo step.
-pub fn detach_shared_avoid_to_local(
+#[allow(dead_code)]
+pub(crate) fn detach_shared_avoid_to_local(
     project: &mut ProjectDocument,
     history: &mut UndoHistory,
     setup_idx: usize,
@@ -195,7 +199,8 @@ pub fn detach_shared_avoid_to_local(
 
 /// Toggles whether `project.setups[setup_idx].operations[target_op_idx]` links `shared_id`,
 /// pushing an atomic Undo snapshot and marking affected + downstream Rest operations `Dirty`.
-pub fn toggle_shared_avoid_link(
+#[allow(dead_code)]
+pub(crate) fn toggle_shared_avoid_link(
     project: &mut ProjectDocument,
     history: &mut UndoHistory,
     setup_idx: usize,
@@ -229,7 +234,8 @@ pub fn toggle_shared_avoid_link(
 }
 
 /// Links or unlinks `shared_id` across every operation in `project.setups[setup_idx]`.
-pub fn set_shared_avoid_for_all_setup_ops(
+#[allow(dead_code)]
+pub(crate) fn set_shared_avoid_for_all_setup_ops(
     project: &mut ProjectDocument,
     history: &mut UndoHistory,
     setup_idx: usize,
@@ -425,7 +431,18 @@ pub(crate) fn handle_update_shared_keepout(
         });
     }
 
-    history.record_before_edit("Update Shared Keep-Out Region", None, doc);
+    let only_suppressed_changed = new_name.is_none()
+        && args.selections.is_none()
+        && args.fixture_ids.is_none()
+        && args.radial_clearance.is_none()
+        && args.axial_clearance.is_none()
+        && args.suppressed.is_some();
+    let undo_label = if only_suppressed_changed {
+        "Toggle Shared Keep-Out Suppress"
+    } else {
+        "Update Shared Keep-Out Region"
+    };
+    history.record_before_edit(undo_label, None, doc);
     let region = &mut doc.avoid_regions[region_idx];
     if let Some(n) = new_name {
         region.name = n;

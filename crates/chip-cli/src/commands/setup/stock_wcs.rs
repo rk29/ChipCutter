@@ -7,7 +7,7 @@ use chip_cam::{
     WorkOffsetSlot,
 };
 use chip_math::{EvalContext, ParamLength};
-use chip_project::{ProjectCommand, ProjectDocument, ProjectSession};
+use chip_project::{CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession};
 use serde::Serialize;
 
 use super::{
@@ -341,16 +341,40 @@ pub fn run_setup_set_stock(
     stock_xf.validate()?;
 
     let mut session = ProjectSession::new(proj);
-    session.execute(ProjectCommand::ConfigureSetupStock {
+    let mut invalidated_setup_ids = Vec::new();
+    let mut invalidated_op_ids = Vec::new();
+    if let CommandOutcome::SetupStockConfigured {
+        invalidated_setup_ids: sids,
+        invalidated_op_ids: oids,
+        ..
+    } = session.execute(ProjectCommand::ConfigureSetupStock {
         setup_idx: idx,
         stock: Some(stock),
         stock_transform: Some(stock_xf),
-    })?;
-    if let Some(carryover_from_setup_id) = carryover_update {
-        session.execute(ProjectCommand::SetSetupCarryover {
+    })? {
+        invalidated_setup_ids.extend(sids);
+        invalidated_op_ids.extend(oids);
+    }
+    if let Some(carryover_from_setup_id) = carryover_update
+        && let CommandOutcome::SetupCarryoverUpdated {
+            invalidated_setup_ids: sids,
+            invalidated_op_ids: oids,
+            ..
+        } = session.execute(ProjectCommand::SetSetupCarryover {
             setup_idx: idx,
             carryover_from_setup_id,
-        })?;
+        })?
+    {
+        for id in sids {
+            if !invalidated_setup_ids.contains(&id) {
+                invalidated_setup_ids.push(id);
+            }
+        }
+        for id in oids {
+            if !invalidated_op_ids.contains(&id) {
+                invalidated_op_ids.push(id);
+            }
+        }
     }
     let proj = session.into_document();
     let cad_doc = load_setup_cad_doc(&proj, idx, args.project.parent())?;
@@ -363,10 +387,14 @@ pub fn run_setup_set_stock(
         #[derive(Serialize)]
         struct Resp {
             output_path: String,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
             setup: SetupInspectJson,
         }
         print_json(&Resp {
             output_path: dest.display().to_string(),
+            invalidated_setup_ids,
+            invalidated_op_ids,
             setup: info,
         })?;
     } else {
@@ -727,13 +755,21 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
     }
 
     let mut session = ProjectSession::new(proj);
-    session.execute(ProjectCommand::ConfigureSetupWcs {
-        setup_idx: idx,
-        wcs_slot,
-        wcs: Some(Box::new(wcs)),
-        heights: None,
-        emit_probe_datum_macro: args.emit_probe_macro,
-    })?;
+    let (invalidated_setup_ids, invalidated_op_ids) =
+        match session.execute(ProjectCommand::ConfigureSetupWcs {
+            setup_idx: idx,
+            wcs_slot,
+            wcs: Some(Box::new(wcs)),
+            heights: None,
+            emit_probe_datum_macro: args.emit_probe_macro,
+        })? {
+            CommandOutcome::SetupWcsConfigured {
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } => (invalidated_setup_ids, invalidated_op_ids),
+            _ => (Vec::new(), Vec::new()),
+        };
     let proj = session.into_document();
     let resolved =
         proj.setups[idx].resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)?;
@@ -744,10 +780,14 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
         #[derive(Serialize)]
         struct Resp {
             output_path: String,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
             setup: SetupInspectJson,
         }
         print_json(&Resp {
             output_path: dest.display().to_string(),
+            invalidated_setup_ids,
+            invalidated_op_ids,
             setup: info,
         })?;
     } else {

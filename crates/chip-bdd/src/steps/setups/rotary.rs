@@ -7,6 +7,7 @@ use chip_cam::{
     RotaryDriveMode, StockConfig, WcsOriginMode,
 };
 use chip_math::{DVec3, ParamLength};
+use chip_project::{ProjectCommand, ProjectSession};
 
 use super::{helpers::verify_validation_report_has_error_matching, state::RotaryExpectation};
 use crate::{
@@ -50,7 +51,7 @@ pub(super) fn given_3d_part_inside_cylindrical_stock(
     project.setups[0].wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::VOLUMETRIC_CENTER,
     };
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(doc);
     world.set_primary_model_bytes("bdd_rotary_part.step", step_bytes);
     world.setups_state.part_size_xyz_mm = [lx, ly, lz];
@@ -86,7 +87,7 @@ fn when_enable_rotary_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let stock_dia = (ly.hypot(lz).max(lx.hypot(lz)) + 8.0).ceil();
     let stock_len = lx.max(ly) + 12.0;
 
-    let mut project = world
+    let project = world
         .project
         .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
@@ -99,14 +100,13 @@ fn when_enable_rotary_setup(world: &mut BddWorld) -> Result<(), StepError> {
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let setup = &mut project.setups[0];
-    setup.stock = StockConfig::FixedCylinder {
+    let stock = StockConfig::FixedCylinder {
         axis: axis.to_stock_axis(),
         diameter: ParamLength::from_mm(stock_dia),
         length: ParamLength::from_mm(stock_len),
         axial_top_offset: ParamLength::from_mm(4.0),
     };
-    setup.rotary = RotaryConfig {
+    let rotary = RotaryConfig {
         mode,
         axis,
         direction: RotaryDirection::RightHandCcw,
@@ -118,10 +118,25 @@ fn when_enable_rotary_setup(world: &mut BddWorld) -> Result<(), StepError> {
         chuck_diameter: ParamLength::from_mm(chuck_dia),
         unwind_mode: chip_cam::RotaryUnwindMode::ContinuousMultiTurn,
     };
+    let mut session = ProjectSession::new(project);
+    session
+        .execute(ProjectCommand::ConfigureSetupStock {
+            setup_idx: 0,
+            stock: Some(stock),
+            stock_transform: None,
+        })
+        .map_err(|e| StepError::Execution(format!("ConfigureSetupStock failed: {e}")))?;
+    session
+        .execute(ProjectCommand::ConfigureSetupRotary {
+            setup_idx: 0,
+            rotary,
+        })
+        .map_err(|e| StepError::Execution(format!("ConfigureSetupRotary failed: {e}")))?;
+    let project = session.into_document();
 
     let resolved = world.driver.resolve_setup(&project, 0, doc, model_ref)?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
 
     let expected_center = match axis {
         RotaryAxisKind::XAxis => DVec3::new(0.0, off_a, off_b),

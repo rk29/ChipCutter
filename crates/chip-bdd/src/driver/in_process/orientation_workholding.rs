@@ -7,8 +7,8 @@ use chip_cam::{
 };
 use chip_machines::{MachineDefinition, resolve_machine_definition_in};
 use chip_project::{
-    ProjectDocument, TempExtractGuard, add_rotary_module_fixture_in_setup,
-    create_private_temp_extract_dir,
+    ProjectCommand, ProjectDocument, ProjectSession, TempExtractGuard,
+    add_rotary_module_fixture_in_setup, create_private_temp_extract_dir,
 };
 
 use crate::{
@@ -90,7 +90,18 @@ impl InProcessDriver {
         _model_bytes: Option<(&str, &[u8])>,
         transform: StockTransform,
     ) -> Result<(), StepError> {
-        project.apply_setup_stock_transform(setup_idx, transform);
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let res = session.execute(ProjectCommand::ConfigureSetupStock {
+            setup_idx,
+            stock: None,
+            stock_transform: Some(transform),
+        });
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        res.map_err(|e| StepError::Execution(format!("ConfigureSetupStock failed: {e}")))?;
         Ok(())
     }
 

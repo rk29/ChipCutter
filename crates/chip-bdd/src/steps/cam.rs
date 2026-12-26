@@ -96,7 +96,7 @@ pub(crate) fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<
     })?;
     if !outcome.is_ok() {
         world.mark_driver_exercised();
-        world.project = Some(project);
+        world.install_project(project);
         return Err(StepError::Execution(format!(
             "toolpath generation errors: {:?}",
             outcome.errors
@@ -104,7 +104,7 @@ pub(crate) fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<
     }
     if outcome.generated.is_empty() {
         world.mark_driver_exercised();
-        world.project = Some(project);
+        world.install_project(project);
         return Err(StepError::Execution(
             "generate_project produced zero generated toolpaths".to_string(),
         ));
@@ -130,7 +130,7 @@ pub(crate) fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<
     }
 
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 

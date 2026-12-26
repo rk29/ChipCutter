@@ -24,11 +24,10 @@ use chip_cam::{
 use chip_math::{DVec3, DisplayUnit, Ray3, RigidFrame3};
 use chip_project::{
     CommandOutcome, JobDispatcher, ProjectCommand, ProjectDocument, ProjectSession,
-    QuickFixturePreset, ToolpathCache, UndoHistory, add_fixture_preset_in_setup,
-    create_and_link_shared_avoid, detach_shared_avoid_to_local, export_all_setups_to_dir,
+    QuickFixturePreset, ToolpathCache, add_fixture_preset_in_setup, export_all_setups_to_dir,
     is_flatpak_document_portal_path, move_fixture_to_slot_in_project,
-    move_sketch_to_slot_in_project, pick_pin_tool, promote_local_avoid_to_shared,
-    remove_plate_hardware, toggle_shared_avoid_link, update_plate_clamp, update_plate_dowel_pin,
+    move_sketch_to_slot_in_project, pick_pin_tool, remove_plate_hardware, update_plate_clamp,
+    update_plate_dowel_pin,
 };
 use chip_tools::default_starter_tool_library;
 
@@ -498,34 +497,60 @@ impl InProcessDriver {
         updated_clamp: FixturePlateClamp,
         remove_hardware_id: &str,
     ) -> Result<DriverKeepoutPlateMutationOutcome, StepError> {
-        let mut history = UndoHistory::default();
-        let promoted_shared_id = promote_local_avoid_to_shared(
-            project,
-            &mut history,
-            setup_idx,
-            op_idx,
-            Some("Promoted Shared Keepout"),
-        )
-        .ok_or_else(|| {
-            StepError::Execution("promote_local_avoid_to_shared returned None".to_string())
-        })?;
-        let created_shared_id = create_and_link_shared_avoid(
-            project,
-            &mut history,
-            setup_idx,
-            op_idx,
-            Some("Aux Shared Keepout"),
-        )
-        .ok_or_else(|| {
-            StepError::Execution("create_and_link_shared_avoid returned None".to_string())
-        })?;
-        let detached_ok = detach_shared_avoid_to_local(
-            project,
-            &mut history,
-            setup_idx,
-            op_idx,
-            &promoted_shared_id,
-        );
+        let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        let promoted_shared_id =
+            match session.execute(ProjectCommand::PromoteLocalKeepOutToShared {
+                setup_idx,
+                op_idx,
+                name: Some("Promoted Shared Keepout".to_string()),
+            }) {
+                Ok(CommandOutcome::LocalKeepOutPromotedToShared { region_id, .. }) => region_id,
+                Ok(other) => {
+                    *project = session.into_document();
+                    return Err(StepError::Execution(format!(
+                        "unexpected PromoteLocalKeepOutToShared outcome: {other:?}"
+                    )));
+                }
+                Err(e) => {
+                    *project = session.into_document();
+                    return Err(StepError::Execution(format!(
+                        "PromoteLocalKeepOutToShared failed: {e}"
+                    )));
+                }
+            };
+        let created_shared_id = match session.execute(ProjectCommand::AddSharedKeepOut {
+            id: None,
+            name: Some("Aux Shared Keepout".to_string()),
+            selections: Vec::new(),
+            fixture_ids: Vec::new(),
+            radial_clearance: None,
+            axial_clearance: None,
+            suppressed: false,
+            insert_at: None,
+            link_to_op: Some((setup_idx, op_idx)),
+        }) {
+            Ok(CommandOutcome::SharedKeepOutAdded { region_id, .. }) => region_id,
+            Ok(other) => {
+                *project = session.into_document();
+                return Err(StepError::Execution(format!(
+                    "unexpected AddSharedKeepOut outcome: {other:?}"
+                )));
+            }
+            Err(e) => {
+                *project = session.into_document();
+                return Err(StepError::Execution(format!(
+                    "AddSharedKeepOut failed: {e}"
+                )));
+            }
+        };
+        let detached_ok = session
+            .execute(ProjectCommand::DetachSharedKeepOutToLocal {
+                setup_idx,
+                op_idx,
+                region_id: promoted_shared_id.clone(),
+            })
+            .is_ok();
+        *project = session.into_document();
         let pin_updated =
             update_plate_dowel_pin(project, setup_idx, fixture_idx, 0, updated_pin, true);
         let clamp_updated =
@@ -566,25 +591,47 @@ impl InProcessDriver {
                 op_idx: adap_idx,
             });
         }
-        *project = scratch_session.into_document();
-        let toggled_off =
-            toggle_shared_avoid_link(project, &mut history, setup_idx, op_idx, &created_shared_id);
-        let toggled_on =
-            toggle_shared_avoid_link(project, &mut history, setup_idx, op_idx, &created_shared_id);
+        let toggled_off = scratch_session
+            .execute(ProjectCommand::SetOperationKeepOutLink {
+                setup_idx,
+                op_idx,
+                region_id: created_shared_id.clone(),
+                linked: false,
+            })
+            .is_ok();
+        let toggled_on = scratch_session
+            .execute(ProjectCommand::SetOperationKeepOutLink {
+                setup_idx,
+                op_idx,
+                region_id: created_shared_id.clone(),
+                linked: true,
+            })
+            .is_ok();
         if !toggled_off || !toggled_on {
+            *project = scratch_session.into_document();
             return Err(StepError::Execution(
-                "toggle_shared_avoid_link failed during keep-out mutation lifecycle".to_string(),
+                "SetOperationKeepOutLink failed during keep-out mutation lifecycle".to_string(),
             ));
         }
-        if let Some(tmp_shared) = create_and_link_shared_avoid(
-            project,
-            &mut history,
-            setup_idx,
-            op_idx,
-            Some("Scratch Shared Keepout"),
-        ) {
-            let _ = project.remove_avoid_region(&tmp_shared);
+        if let Ok(CommandOutcome::SharedKeepOutAdded {
+            region_id: tmp_shared,
+            ..
+        }) = scratch_session.execute(ProjectCommand::AddSharedKeepOut {
+            id: None,
+            name: Some("Scratch Shared Keepout".to_string()),
+            selections: Vec::new(),
+            fixture_ids: Vec::new(),
+            radial_clearance: None,
+            axial_clearance: None,
+            suppressed: false,
+            insert_at: None,
+            link_to_op: Some((setup_idx, op_idx)),
+        }) {
+            let _ = scratch_session.execute(ProjectCommand::RemoveSharedKeepOut {
+                region_id: tmp_shared,
+            });
         }
+        *project = scratch_session.into_document();
         if let Some(unused_tool) = starter
             .tools
             .iter()
@@ -656,17 +703,26 @@ impl InProcessDriver {
         setup_idx: usize,
         op_idx: usize,
     ) -> Result<String, StepError> {
-        let mut history = UndoHistory::default();
-        promote_local_avoid_to_shared(
-            project,
-            &mut history,
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let res = session.execute(ProjectCommand::PromoteLocalKeepOutToShared {
             setup_idx,
             op_idx,
-            Some("Promoted Shared Keepout"),
-        )
-        .ok_or_else(|| {
-            StepError::Execution("promote_local_avoid_to_shared returned None".to_string())
-        })
+            name: Some("Promoted Shared Keepout".to_string()),
+        });
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        match res {
+            Ok(CommandOutcome::LocalKeepOutPromotedToShared { region_id, .. }) => Ok(region_id),
+            Ok(other) => Err(StepError::Execution(format!(
+                "unexpected PromoteLocalKeepOutToShared outcome: {other:?}"
+            ))),
+            Err(e) => Err(StepError::Execution(format!(
+                "PromoteLocalKeepOutToShared failed: {e}"
+            ))),
+        }
     }
 
     pub(super) fn detach_shared_keepout_to_local_impl(
@@ -676,14 +732,18 @@ impl InProcessDriver {
         op_idx: usize,
         shared_id: &str,
     ) -> Result<bool, StepError> {
-        let mut history = UndoHistory::default();
-        Ok(detach_shared_avoid_to_local(
-            project,
-            &mut history,
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let res = session.execute(ProjectCommand::DetachSharedKeepOutToLocal {
             setup_idx,
             op_idx,
-            shared_id,
-        ))
+            region_id: shared_id.to_string(),
+        });
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        Ok(res.is_ok())
     }
 
     pub(super) fn update_fixture_plate_hardware_impl(

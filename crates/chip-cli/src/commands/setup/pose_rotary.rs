@@ -7,9 +7,9 @@ use chip_cam::{
 };
 use chip_math::{DVec3, EvalContext};
 use chip_project::{
-    AlignPartsReport, ArrangePartsOptions, ArrangePartsReport, PartAlignMode, ProjectCommand,
-    ProjectDocument, ProjectSession, SetupArrangeMode, ZGroundMode, align_setup_parts,
-    arrange_setup_parts, compose_setup_cad_document, load_project_part_cads,
+    AlignPartsReport, ArrangePartsOptions, ArrangePartsReport, CommandOutcome, PartAlignMode,
+    ProjectCommand, ProjectDocument, ProjectSession, SetupArrangeMode, ZGroundMode,
+    align_setup_parts, arrange_setup_parts, compose_setup_cad_document, load_project_part_cads,
     parse_part_key_selector,
 };
 use serde::Serialize;
@@ -141,10 +141,18 @@ pub fn run_setup_set_rotary(
     }
 
     let mut session = ProjectSession::new(proj);
-    session.execute(ProjectCommand::ConfigureSetupRotary {
-        setup_idx: idx,
-        rotary: rot,
-    })?;
+    let (invalidated_setup_ids, invalidated_op_ids) =
+        match session.execute(ProjectCommand::ConfigureSetupRotary {
+            setup_idx: idx,
+            rotary: rot,
+        })? {
+            CommandOutcome::SetupRotaryConfigured {
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } => (invalidated_setup_ids, invalidated_op_ids),
+            _ => (Vec::new(), Vec::new()),
+        };
     let proj = session.into_document();
     let cad_doc = load_setup_cad_doc(&proj, idx, args.project.parent())?;
     let resolved =
@@ -156,10 +164,14 @@ pub fn run_setup_set_rotary(
         #[derive(Serialize)]
         struct Resp {
             output_path: String,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
             setup: SetupInspectJson,
         }
         print_json(&Resp {
             output_path: dest.display().to_string(),
+            invalidated_setup_ids,
+            invalidated_op_ids,
             setup: info,
         })?;
     } else {
@@ -565,10 +577,18 @@ pub fn run_setup_set_target_bodies(
             .collect()
     };
     let mut session = ProjectSession::new(proj);
-    session.execute(ProjectCommand::SetSetupTargetBodies {
-        setup_idx: idx,
-        target_bodies,
-    })?;
+    let (invalidated_setup_ids, invalidated_op_ids) =
+        match session.execute(ProjectCommand::SetSetupTargetBodies {
+            setup_idx: idx,
+            target_bodies,
+        })? {
+            CommandOutcome::SetupTargetBodiesUpdated {
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } => (invalidated_setup_ids, invalidated_op_ids),
+            _ => (Vec::new(), Vec::new()),
+        };
     let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
 
@@ -577,11 +597,15 @@ pub fn run_setup_set_target_bodies(
         struct Resp {
             setup_id: String,
             target_bodies: Vec<u32>,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
             output_path: String,
         }
         print_json(&Resp {
             setup_id: proj.setups[idx].id.clone(),
             target_bodies: proj.setups[idx].target_bodies.iter().map(|b| b.0).collect(),
+            invalidated_setup_ids,
+            invalidated_op_ids,
             output_path: dest.display().to_string(),
         })?;
     } else {

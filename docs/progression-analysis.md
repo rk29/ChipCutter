@@ -6,7 +6,20 @@
 
 ---
 
-## 0. Latest Tagged Release Summary — `v0.54.0` (`be3a600` · Phase 54 `p54-m1`–`p54-m10` · Command-Driven Measurement Tools, 6 Inspection Workflows, & Zero-Bypass BDD Harness)
+## 0. Unreleased Milestone Convergence — Phase 55 (`p55-m1`–`p55-m5` · Core CAM Editing Commands, `pub(crate)` Encapsulation Lock, & 4-Driver Parity)
+
+| Metric | Phase 55 (`p55-m5`) | `Δ` vs `v0.54.0` (`be3a600`) | Notes |
+|---|---:|---:|---|
+| **Gherkin `.feature` Specs** | **`153` files · `1,497` Active scenarios** | **`+3` files · `+38` scenarios** | `615` expanded `Scenario Outline:` rows (`+21`), **`0` `@ignore`**, **`0` `@disabled`**, **`0` edits** to all `150` pre-existing `.feature` files |
+| **4-Driver BDD Parity (3 Seeds)** | **`4,290 / 4,290` per seed** (`12,870 / 12,870`) | **`+144` runs/seed** (`0` failed) | Live verified on AMD Radeon 780M RADV GPU (`rustc 1.101.0`): `1,195` IP · `974` CLI · `1,228` GUI · `893` MCP (`0` NYS, `0` `@ignore`); single-pass seed-0 LLVM coverage (`47.6%` cache hit / `42.6%–42.7%` `Given` reuse) + parallel `4t / prefix-partitioned` `--seed-offset 1 --seeds 2` (`1,332.31s` exec) |
+| **Command Architecture Burndown** | **`365` direct · `869` cmd/query (`70.4%`)** | **`-113` direct · `+201` cmd/query (`+12.1 pp`)** | `v0.52.0` (`791` direct / `0.0%`) → `v0.53.0` (`678` / `8.3%`) → `v0.54.0` (`478` / `58.3%`) → Phase 55 (`365` / `869` = **`70.4%`**): GUI `126 / 121` (`49.0%`), CLI `42 / 41` (`49.4%`, **`legacy_doc_mut == 0`**), MCP `28 / 48` (`63.2%`, **`legacy_doc_mut == 1`**), BDD Steps `169 / 659` (`79.6%`) |
+| **Ratchet & Honesty Guards** | **`4 / 4` encap · `18 / 18` honesty (`0` allowlists)** | **`+14` locked helpers (`22`)** | `command_encapsulation_guard.rs`: `22` locked `pub(crate)` helpers (`0` external refs), both keep-out `.suppressed =` allowlist entries deleted (only `cli/generate.rs` remains), direct `.avoid_regions.{push,remove,insert}(` forbidden, zero-slack GUI `28/76/19/3`, CLI `0/0/3/39`, MCP `1/0/26/1` ceilings; `4/4` `p55_negative_tests` |
+| **BDD Step Reuse & Step Graph** | **`669 / 2,504` (`26.72%`)** · `7,693` steps · **`3.07×`** | `+31` templates (`581`) · **`+0.02 pp`** | `581` parameterized templates matching `3,958 / 7,693` invocations (`51.4%`), `0` unused bindings/variants; exact Rust↔Python parity (`--check-step-stats-parity`) + refreshed [`bdd-step-graph.html`](./bdd-step-graph.html) (`1,146,405` bytes, `132` Rust step files, `--check` verified) |
+| **Live 4-Backend BDD Coverage (`Core 18` · LLVM `23.1.8`)** | **`80.25%` L · `60.57%` B** | **`+2,216` cov L · `+0.08 pp` B** | **`170,749 / 212,770` lines** & **`27,609 / 45,580` branches** (`All 20`: **`80.31%` L** [`179,900/223,999`] / **`60.43%` B** [`28,323/46,866`, `+0.08 pp`]); `14/20` crates `>= 80.0%`, `5/5` exact proofs (`0` double-counting), `22` history entries |
+
+---
+
+## 0a. Latest Tagged Release Summary — `v0.54.0` (`be3a600` · Phase 54 `p54-m1`–`p54-m10` · Command-Driven Measurement Tools, 6 Inspection Workflows, & Zero-Bypass BDD Harness)
 
 | Metric | `be3a600` (`v0.54.0`) | `Δ` vs `v0.53.0` (`5692ad1`) | Notes |
 |---|---:|---:|---|

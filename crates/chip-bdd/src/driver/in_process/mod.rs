@@ -14,6 +14,7 @@ pub(crate) mod p50_ops;
 mod p52_ops;
 mod p53_ops;
 mod p54_ops;
+mod p55_ops;
 mod sim_post_bundle;
 mod workholding;
 
@@ -61,6 +62,7 @@ pub struct InProcessDriver {
     pub(super) undo_history: UndoHistory,
     pub(super) p53_session: Option<chip_project::ProjectSession>,
     pub(super) p54_session: Option<chip_project::ProjectSession>,
+    pub(super) p55_session: Option<chip_project::ProjectSession>,
     pub(super) p54_sim_results: std::collections::BTreeMap<String, chip_sim::SetupSimulationResult>,
 }
 
@@ -1482,8 +1484,20 @@ impl BddDriver for InProcessDriver {
         self.undo_measured_operation_bottom_height_impl(project)
     }
 
+    fn p55_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        _model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+        _cad_doc: Option<&CadDocument>,
+        _cad_revision: u64,
+        _cache: &mut ToolpathCache,
+        req: crate::driver::p55_types::P55CommandRequest,
+    ) -> Result<crate::driver::p55_types::P55CommandOutcome, StepError> {
+        self.p55_execute_impl(project, req)
+    }
+
     fn is_prefix_snapshot_eligible(&self) -> bool {
-        self.p53_session.is_none() && self.p54_session.is_none()
+        self.p53_session.is_none() && self.p54_session.is_none() && self.p55_session.is_none()
     }
 
     fn snapshot_driver_state(&self) -> Option<crate::prefix_cache::DriverPrefixState> {

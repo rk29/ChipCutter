@@ -4,7 +4,6 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
   I want operation parameter edits, cutter assignments, geometry selection changes, manual holding tab placement, derived preset materialization, and safe machinability advisor fixes to enforce identical validation, rest machining invalidation, suppressed-operation protection, and Undo behavior across desktop, command-line, and automation interfaces
   So that machining edits stay synchronized across surfaces and never wipe unrelated out-of-date operations or leave stale rest-machining passes
 
-  @ignore
   Scenario: Editing a roughing operation parameter flags downstream rest operations out of date and preserves unrelated out-of-date operations
     Given a variable "stepdown" with an arbitrary value between 1.0 and 3.0
     And a prismatic-block 3D model
@@ -22,7 +21,6 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
     And the downstream rest machining operation is flagged out of date
     And the unrelated facing operation remains out of date
 
-  @ignore
   Scenario: Assigning a compatible cutter embeds the cutter, matches the workpiece material preset, and flags downstream rest operations out of date
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -37,7 +35,6 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
     And the roughing pocket operation is flagged out of date
     And the downstream rest machining operation is flagged out of date
 
-  @ignore
   Scenario: Replacing an operation machining selection flags the operation and downstream rest operations out of date
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -51,7 +48,6 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
     And the roughing pocket operation is flagged out of date
     And the downstream rest machining operation is flagged out of date
 
-  @ignore
   Scenario: Placing a manual holding tab on an outer contour flags the contour operation out of date
     Given a variable "tab_position" with an arbitrary value between 0.15 and 0.85
     And a prismatic-block 3D model
@@ -62,7 +58,6 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
     Then the contour operation contains 1 manual holding tab at normalized position $tab_position
     And the contour operation is flagged out of date
 
-  @ignore
   Scenario: Applying safe machinability advisor fixes updates active operations, flags downstream rest operations out of date, and skips suppressed operations
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -77,7 +72,6 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
     And the downstream rest machining operation is flagged out of date
     And the suppressed contour operation cutting parameters remain unchanged
 
-  @ignore
   Scenario: Saving an auto-derived material preset materializes a concrete preset on the embedded cutter and clears feed overrides
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -89,7 +83,6 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
     And the operation feed overrides are cleared
     And the operation is flagged out of date
 
-  @ignore
   Scenario Outline: Submitting an invalid <fault> operation configuration request leaves the operation unchanged and reports a specific error
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -106,7 +99,6 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
       | non-finite-feedrate-override |
       | blank-operation-name         |
 
-  @ignore
   Scenario: Undoing an operation stepdown update restores the previous maximum stepdown
     Given a variable "initial_stepdown" with an arbitrary value between 1.0 and 2.5
     And a variable "updated_stepdown" with an arbitrary value between 3.0 and 5.0

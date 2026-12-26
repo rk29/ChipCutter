@@ -213,7 +213,7 @@ fn given_single_invalid_project_validation_case(
         }
     };
     proj.setups[0].post_profile = "grbl".to_string();
-    world.project = Some(proj);
+    world.install_project(proj);
     world.cad_doc = Some(doc);
     world.set_primary_model_bytes(fname, bytes);
     world.active_setup_idx = 0;
@@ -347,7 +347,7 @@ fn given_populated_pure_2d_sheet_project(world: &mut BddWorld) -> Result<(), Ste
         project.setups[setup_idx].operations.push(op);
     }
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(CadDocument::empty());
     world.active_setup_idx = setup_idx;
     world.project_state.p45_m3.pure_2d_reorder = Some(Pure2DReorderObservation {
@@ -383,7 +383,7 @@ fn when_reorder_sketches_and_ops(world: &mut BddWorld) -> Result<(), StepError> 
         ];
     }
 
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -485,7 +485,7 @@ fn given_multi_setup_project_for_batch_export(world: &mut BddWorld) -> Result<()
     project.setups.push(setup2);
 
     world.cad_doc = Some(doc);
-    world.project = Some(project);
+    world.install_project(project);
     world.set_primary_model_bytes(file_name, bytes);
     world.active_setup_idx = 0;
     world.project_state.p45_m3.batch_export = None;
@@ -519,7 +519,7 @@ fn when_export_all_setups_gcode(world: &mut BddWorld) -> Result<(), StepError> {
         model_ref,
         &out_dir,
     );
-    world.project = Some(project);
+    world.install_project(project);
     let outcome = res?;
     world.mark_driver_exercised();
 
@@ -680,7 +680,7 @@ fn given_project_with_local_keepout_and_fixture_plate(
     }
 
     world.cad_doc = Some(doc);
-    world.project = Some(project);
+    world.install_project(project);
     world.set_primary_model_bytes(file_name, bytes);
     world.active_setup_idx = 0;
     world.project_state.p45_m3.keepout_plate_mutation = Some(KeepoutPlateMutationObservation {
@@ -731,7 +731,7 @@ fn when_promote_local_keepout_to_shared(world: &mut BddWorld) -> Result<(), Step
     let res = world
         .driver
         .promote_local_keepout_to_shared(&mut project, world.active_setup_idx, 0);
-    world.project = Some(project);
+    world.install_project(project);
     let promoted_shared_id = res?;
     world.mark_driver_exercised();
     if let Some(st) = world.project_state.p45_m3.keepout_plate_mutation.as_mut() {
@@ -763,7 +763,7 @@ fn when_detach_shared_keepout_to_local(world: &mut BddWorld) -> Result<(), StepE
         0,
         &shared_id,
     );
-    world.project = Some(project);
+    world.install_project(project);
     let detached_ok = res?;
     world.mark_driver_exercised();
     if let Some(st) = world.project_state.p45_m3.keepout_plate_mutation.as_mut() {
@@ -816,7 +816,7 @@ fn when_update_fixture_plate_hardware(world: &mut BddWorld) -> Result<(), StepEr
         updated_pin,
         updated_clamp,
     );
-    world.project = Some(project);
+    world.install_project(project);
     let (pin_updated, clamp_updated) = res?;
     world.mark_driver_exercised();
     if let Some(st) = world.project_state.p45_m3.keepout_plate_mutation.as_mut() {
@@ -849,7 +849,7 @@ fn when_remove_fixture_plate_stop_pin(world: &mut BddWorld) -> Result<(), StepEr
         fixture_idx,
         &remove_id,
     );
-    world.project = Some(project);
+    world.install_project(project);
     let hardware_removed = res?;
     world.mark_driver_exercised();
     if let Some(st) = world.project_state.p45_m3.keepout_plate_mutation.as_mut() {
@@ -927,7 +927,7 @@ pub fn verify_op_restores_local_keepout_selections(
         .ok_or_else(|| StepError::MissingState("keepout_plate_mutation.outcome".to_string()))?;
     if !outcome.detached_ok {
         return Err(StepError::Assertion(
-            "detach_shared_avoid_to_local did not report success".to_string(),
+            "detaching shared keep-out did not report success".to_string(),
         ));
     }
     let setup = project

@@ -124,25 +124,27 @@ fn dispatch_p53(
     world: &mut BddWorld,
     req: P53LifecycleRequest,
 ) -> Result<P53LifecycleOutcome, StepError> {
-    let mut project = world
-        .project
-        .take()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world.cad_doc.as_ref();
-    let res = world.driver.p53_execute(
-        &mut project,
-        &world.model_files,
-        cad_doc,
-        world.cad_revision,
-        &mut world.toolpath_cache,
-        req,
-    );
-    world.project = Some(project);
-    world.mark_driver_exercised();
-    res
+    world.dispatch_p53(req)
 }
 
 fn when_p53_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.p55.has_pending_undo {
+        match world.dispatch_p55(crate::driver::p55_types::P55CommandRequest::Undo)? {
+            crate::driver::p55_types::P55CommandOutcome::Undone { label } => {
+                world.record_observation(
+                    "undo_label",
+                    label.clone().unwrap_or_else(|| "<none>".to_string()),
+                );
+                world.p53.last_undo_label = label;
+                return Ok(());
+            }
+            other => {
+                return Err(StepError::Execution(format!(
+                    "unexpected p55 Undo outcome: {other:?}"
+                )));
+            }
+        }
+    }
     if world.p54.previous_op_bottom_height_mm.is_some() {
         let mut project = world
             .project
@@ -151,7 +153,7 @@ fn when_p53_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
         let res = world
             .driver
             .undo_measured_operation_bottom_height(&mut project);
-        world.project = Some(project);
+        world.install_project(project);
         world.mark_driver_exercised();
         let label = res?;
         world.record_observation(

@@ -243,7 +243,7 @@ fn given_25d_block_with_clamp_and_spoilboard(world: &mut BddWorld) -> Result<(),
     op_pkt.avoid.radial_clearance = ParamLength::from_mm(radial_clr);
     project.setups[0].operations.push(op_pkt);
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(cad_25d);
     world.set_primary_model_bytes("block.stl", box_bytes);
     world.set_active_setup(0);
@@ -344,7 +344,7 @@ fn given_3d_dome_with_pedestal_clamp(world: &mut BddWorld) -> Result<(), StepErr
     op_par.avoid.radial_clearance = ParamLength::from_mm(radial_clr);
     project.setups[0].operations.push(op_par);
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(cad_3d);
     world.set_primary_model_bytes("sculpted_dome.stl", dome_stl);
     world.set_active_setup(0);

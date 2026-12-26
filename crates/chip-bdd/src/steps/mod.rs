@@ -33,6 +33,7 @@ pub mod p54_quant_stats;
 pub mod p54_sketch_tool_cad;
 pub mod p54_stock_caliper;
 pub mod p54_toolpath_inspector;
+pub mod p55_command_parity;
 pub mod params;
 pub mod post;
 pub mod project;
@@ -97,5 +98,6 @@ pub fn build_default_registry() -> StepRegistry {
     p54_toolpath_inspector::register(&mut reg);
     p54_layout_clearances::register(&mut reg);
     p54_sketch_tool_cad::register(&mut reg);
+    p55_command_parity::register(&mut reg);
     reg
 }

@@ -494,7 +494,7 @@ pub fn run_keepout_edit(args: KeepoutEditArgs) -> Result<CliExitCode, Box<dyn st
     };
 
     let mut session = ProjectSession::new(proj);
-    session.execute(ProjectCommand::UpdateSharedKeepOut {
+    let invalidated_op_ids = match session.execute(ProjectCommand::UpdateSharedKeepOut {
         region_id: shared_id,
         name: args.name,
         selections,
@@ -502,7 +502,12 @@ pub fn run_keepout_edit(args: KeepoutEditArgs) -> Result<CliExitCode, Box<dyn st
         radial_clearance,
         axial_clearance,
         suppressed: args.suppressed,
-    })?;
+    })? {
+        CommandOutcome::SharedKeepOutUpdated {
+            invalidated_op_ids, ..
+        } => invalidated_op_ids,
+        _ => Vec::new(),
+    };
     let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
     let edited = &proj.avoid_regions[idx];
@@ -511,10 +516,12 @@ pub fn run_keepout_edit(args: KeepoutEditArgs) -> Result<CliExitCode, Box<dyn st
         #[derive(Serialize)]
         struct Resp<'a> {
             output_path: String,
+            invalidated_op_ids: Vec<String>,
             keepout: &'a SharedAvoidRegion,
         }
         print_json(&Resp {
             output_path: dest.display().to_string(),
+            invalidated_op_ids,
             keepout: edited,
         })?;
     } else {
@@ -541,7 +548,7 @@ pub fn run_keepout_remove(
         removed_id,
         removed_name,
         remaining_regions,
-        ..
+        invalidated_op_ids,
     } = session.execute(ProjectCommand::RemoveSharedKeepOut {
         region_id: target_id,
     })?
@@ -557,12 +564,14 @@ pub fn run_keepout_remove(
             removed_id: String,
             removed_name: String,
             remaining_keepouts: usize,
+            invalidated_op_ids: Vec<String>,
             output_path: String,
         }
         print_json(&Resp {
             removed_id,
             removed_name,
             remaining_keepouts: remaining_regions,
+            invalidated_op_ids,
             output_path: dest.display().to_string(),
         })?;
     } else {
@@ -587,13 +596,17 @@ pub fn run_keepout_link(
     let (si, oi) = find_op_indices(&proj, &args.op, args.setup.as_deref())?;
 
     let mut session = ProjectSession::new(proj);
-    let CommandOutcome::OperationKeepOutLinkUpdated { op_id, changed, .. } =
-        session.execute(ProjectCommand::SetOperationKeepOutLink {
-            setup_idx: si,
-            op_idx: oi,
-            region_id: shared_id.clone(),
-            linked: link,
-        })?
+    let CommandOutcome::OperationKeepOutLinkUpdated {
+        op_id,
+        changed,
+        invalidated_op_ids,
+        ..
+    } = session.execute(ProjectCommand::SetOperationKeepOutLink {
+        setup_idx: si,
+        op_idx: oi,
+        region_id: shared_id.clone(),
+        linked: link,
+    })?
     else {
         return Err("unexpected command outcome for SetOperationKeepOutLink".into());
     };
@@ -608,6 +621,7 @@ pub fn run_keepout_link(
             op_id: String,
             linked: bool,
             changed: bool,
+            invalidated_op_ids: Vec<String>,
             output_path: String,
         }
         print_json(&Resp {
@@ -616,6 +630,7 @@ pub fn run_keepout_link(
             op_id,
             linked: link,
             changed,
+            invalidated_op_ids,
             output_path: dest.display().to_string(),
         })?;
     } else {
@@ -668,12 +683,17 @@ pub fn run_keepout_apply_to_setup(
     });
 
     let mut session = ProjectSession::new(proj);
-    session.execute(ProjectCommand::SetSetupKeepOutForAllOps {
+    let invalidated_op_ids = match session.execute(ProjectCommand::SetSetupKeepOutForAllOps {
         setup_idx: si,
         region_id: applied_keepout_id.clone(),
         linked,
         avoid_all_fixtures: effective_avoid_all_fixtures,
-    })?;
+    })? {
+        CommandOutcome::SetupKeepOutAppliedToAllOps {
+            invalidated_op_ids, ..
+        } => invalidated_op_ids,
+        _ => Vec::new(),
+    };
     let proj = session.into_document();
 
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
@@ -691,6 +711,7 @@ pub fn run_keepout_apply_to_setup(
             #[serde(skip_serializing_if = "Option::is_none")]
             avoid_all_fixtures: Option<bool>,
             avoid_all_updated_ops: usize,
+            invalidated_op_ids: Vec<String>,
             output_path: String,
         }
         print_json(&Resp {
@@ -700,6 +721,7 @@ pub fn run_keepout_apply_to_setup(
             keepout_changed,
             avoid_all_fixtures: effective_avoid_all_fixtures,
             avoid_all_updated_ops,
+            invalidated_op_ids,
             output_path: dest.display().to_string(),
         })?;
     } else {

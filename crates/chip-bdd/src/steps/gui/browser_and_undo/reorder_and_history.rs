@@ -347,7 +347,10 @@ pub(super) fn when_reorder_within_sections(world: &mut BddWorld) -> Result<(), S
 
     // 4. Reorder Keep-Out Regions: move avoid_2 (idx 1) to front (slot 0) -> focus tracks avoid_2 to idx 0
     let mut av_focus = InspectorFocus::KeepOutRegion { region_idx: 1 };
-    let _ = move_avoid_region_to_slot(project, 1, 0, &mut av_focus);
+    let mut avoid_session =
+        ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+    let _ = move_avoid_region_to_slot(&mut avoid_session, 1, 0, &mut av_focus);
+    *project = avoid_session.into_document();
     obs.avoid_order_after = project.avoid_regions.iter().map(|a| a.id.clone()).collect();
     obs.expected_avoid_order = vec!["avoid_2".to_string(), "avoid_1".to_string()];
     obs.avoid_focus_after = Some(av_focus);

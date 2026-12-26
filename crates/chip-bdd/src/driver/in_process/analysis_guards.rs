@@ -24,7 +24,10 @@ use chip_post::{
     export_post_profile_to_path, import_post_profile_from_path_in, load_available_post_profiles_in,
     save_user_post_profile_in,
 };
-use chip_project::{ProjectDocument, ProjectMachinabilityReport, analyze_project_machinability};
+use chip_project::{
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectMachinabilityReport, ProjectSession,
+    analyze_project_machinability,
+};
 use chip_tools::{
     CutterGeometry, CuttingPreset, ProjectMaterialSelection, SurfaceSpeedPresetSpec, Tool, ToolId,
     ToolLibrary, compute_adaptive_thinning_feed, compute_radial_chip_thinning,
@@ -444,11 +447,29 @@ impl InProcessDriver {
         op_idx: usize,
         machine_max_rpm: Option<f64>,
     ) -> Result<String, StepError> {
-        project
-            .materialize_derived_preset_for_op(setup_idx, op_idx, machine_max_rpm)
-            .ok_or_else(|| {
-                StepError::Execution("materialize_derived_preset_for_op returned None".to_string())
-            })
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let res = session.execute(ProjectCommand::MaterializeOperationDerivedPreset {
+            setup_idx,
+            op_idx,
+            tool_fallback: None,
+            max_spindle_rpm: machine_max_rpm,
+        });
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        match res {
+            Ok(CommandOutcome::OperationDerivedPresetMaterialized { preset_id, .. }) => {
+                Ok(preset_id)
+            }
+            Ok(other) => Err(StepError::Execution(format!(
+                "unexpected outcome from MaterializeOperationDerivedPreset: {other:?}"
+            ))),
+            Err(e) => Err(StepError::Execution(format!(
+                "MaterializeOperationDerivedPreset failed: {e}"
+            ))),
+        }
     }
 
     pub(super) fn register_and_list_global_tools_impl(

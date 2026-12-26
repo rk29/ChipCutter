@@ -144,7 +144,7 @@ fn when_align_wcs_to_tilted_face_and_edge(world: &mut BddWorld) -> Result<(), St
 
     let resolved = world.driver.resolve_setup(&proj, 0, doc, model_ref)?;
     world.mark_driver_exercised();
-    world.project = Some(proj);
+    world.install_project(proj);
     world.setups_state.tilted_setup = Some(setup);
     world.setups_state.tilted_resolved = Some(resolved);
     Ok(())
@@ -356,7 +356,7 @@ fn when_resolve_pure2d_after_edit(world: &mut BddWorld) -> Result<(), StepError>
         .frame
         .world_to_local_point(sk_frame2.local_to_world_point(DVec3::new(moved.x, moved.y, 0.0)));
 
-    world.project = Some(proj2);
+    world.install_project(proj2);
     world.setups_state.pure2d_second_resolved = Some(rs2);
     world.setups_state.pure2d_second_hole_wcs = Some(hole2_wcs);
     Ok(())

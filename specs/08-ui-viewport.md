@@ -342,3 +342,16 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
    - **Sketch Dimension Inspector (`panels/sketch_inspector/dimension_inspector_card.rs`):** Displays per-entity evaluated dimensions, bolt-circle/text diagnostics, regions/islands, open chains, face-anchored 3D plane, and entity-pair distance via `ProjectQuery::InspectSketch`.
    - **Tool Library Axial `dZ` Crosshair Caliper (`panels/tool_library/mod.rs`):** Interactive `dZ` slider/input showing live `R(dZ)` / `Dia(dZ)` and `ProfileZone` classification alongside the holder step table via `ProjectQuery::InspectToolProfile`.
    - **Headless Multi-Model Cache Revision Parity (`app/mod.rs`):** `install_headless_multimodel_scene` pins the composed Setup `LoadedModelState` and `composed_setup_cache` entry revision to `cad_revision` so `tab.effective_cad_arc()` aligns identically with `tab.toolpath_cache` across multi-model and patterned setups.
+
+---
+
+## Core CAM Editing Command Routing Across GUI Inspectors, Viewport, & Embedded MCP Bridge (`p55-m2`, `p55-m5`)
+
+1. **Setup Inspector & 3D Viewport WCS Anchor (`panels/setup_inspector/`, `app/viewport_controller/`):**
+   - Routes Setup WCS, Stock (including `RelativeCylinder` and `stock_transform` sync), Rotary (`Indexed3Plus1`, `RotaryWrap`, `Simultaneous4Axis`), Post Profile, Carryover (with cycle rejection), Fixture Pin, and interactive 3D WCS-anchor clicks exclusively through `ProjectSession::execute`, reporting exact transitive carryover invalidation and atomic Undo/Redo.
+2. **Keep-Out Inspector & Project Browser (`panels/keepout_inspector.rs`, `panels/browser/`):**
+   - `KeepOutInspectorCtx` takes `doc_session: &mut ProjectSession` directly; every shared keep-out create, edit, delete, suppress toggle, drag-reorder, promote-local-to-shared, detach-shared-to-local, per-op link toggle, and setup-wide apply/clear routes through the `8` keep-out `ProjectCommand` variants, retiring both keep-out `.suppressed =` allowlist exceptions and direct `.avoid_regions` mutations.
+3. **Operation Inspector, Manual Holding Tabs, & Diagnostics Advisor (`panels/operation_inspector/`, `panels/diagnostics.rs`, `app/viewport_controller/`):**
+   - `OperationInspectorCtx` takes `doc_session: &mut ProjectSession` directly; parameter/strategy edits, tool assignment with material preset matching, derived-preset materialization, machining selection updates, interactive viewport manual holding-tab placement/editing, and Diagnostics `"Apply Fix"` actions all route through `ProjectSession::execute` with scoped Rest Machining invalidation and suppressed-op protection.
+4. **Trimmed Embedded MCP Bridge Fallback (`app/mcp_bridge/dispatch.rs`):**
+   - Removes `"setup_set_wcs"`, `"setup_set_stock"`, `"setup_set_rotary"`, and `"keepout_manage"` from `propagate_dirty_after_mcp_mutation` so live GUI MCP calls preserve exact scoped Keep-Out and Setup Carryover invalidation computed by `ProjectSession::execute`, replacing the last external `mark_ops_dirty_with_rest` call with per-operation dirtying on unmigrated legacy tools and ratcheting `chip-gui` escape hatches from `160 -> 126` (`28`/`76`/`19`/`3`).

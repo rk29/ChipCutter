@@ -451,7 +451,8 @@ impl ProjectDocument {
     /// Updates `self.setups[setup_idx].stock_transform` to `transform` and marks only that Setup's
     /// operations (plus any transitive downstream `carryover_from_setup_id` Setup dependents)
     /// `Dirty`, leaving unrelated Setups untouched.
-    pub fn apply_setup_stock_transform(
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn apply_setup_stock_transform(
         &mut self,
         setup_idx: usize,
         transform: StockTransform,
@@ -600,7 +601,7 @@ impl ProjectDocument {
     /// and `machine_max_rpm`, appends it with a unique ID onto the embedded tool's `presets`,
     /// assigns `op.preset_id` to the new concrete preset, marks the operation `Dirty`, and returns
     /// `Some(new_preset_id)`.
-    pub fn materialize_derived_preset_for_op(
+    pub(crate) fn materialize_derived_preset_for_op(
         &mut self,
         setup_idx: usize,
         op_idx: usize,
@@ -670,14 +671,16 @@ impl ProjectDocument {
     }
 
     /// Looks up a mutable project-level reusable [`SharedAvoidRegion`] by `id`.
-    pub fn avoid_region_mut(&mut self, id: &str) -> Option<&mut SharedAvoidRegion> {
+    #[allow(dead_code)]
+    pub(crate) fn avoid_region_mut(&mut self, id: &str) -> Option<&mut SharedAvoidRegion> {
         self.avoid_regions.iter_mut().find(|r| r.id == id)
     }
 
     /// Removes the [`SharedAvoidRegion`] with `id`, prunes all stale `shared_region_ids`
     /// references across every Setup/Operation, and marks affected operations (plus downstream
     /// Rest Machining dependents) `Dirty`.
-    pub fn remove_avoid_region(&mut self, id: &str) -> bool {
+    #[allow(dead_code)]
+    pub(crate) fn remove_avoid_region(&mut self, id: &str) -> bool {
         let before = self.avoid_regions.len();
         self.avoid_regions.retain(|r| r.id != id);
         let removed = self.avoid_regions.len() < before;

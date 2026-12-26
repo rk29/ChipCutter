@@ -97,8 +97,9 @@ fn validate_operation_payload(
     )?;
     validate_finite(op.passes.tolerance_mm, "passes.tolerance_mm")?;
 
-    // Validate primary cutter compatibility whenever resolved in `embed_tools` or `doc.tools`
-    if let Some(ref tid) = op.tool_id
+    // Validate primary cutter compatibility whenever the tool assignment or op kind changes
+    if (op.tool_id != existing.tool_id || op.kind != existing.kind)
+        && let Some(ref tid) = op.tool_id
         && let Some(tool) = embed_tools
             .iter()
             .chain(doc.tools.iter())
@@ -112,8 +113,9 @@ fn validate_operation_payload(
         });
     }
 
-    // Validate V-Carve flat clearing cutter compatibility whenever resolved
-    if let Some(ctid) = op.clearing_tool_id()
+    // Validate V-Carve flat clearing cutter compatibility whenever changed
+    if (op.clearing_tool_id() != existing.clearing_tool_id() || op.kind != existing.kind)
+        && let Some(ctid) = op.clearing_tool_id()
         && let Some(ctool) = embed_tools
             .iter()
             .chain(doc.tools.iter())

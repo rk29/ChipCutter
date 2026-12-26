@@ -918,6 +918,7 @@ pub(crate) fn tool_advisor_fix(
 
     let before = analyze_project_machinability(session.doc(), &machine, Some(assets.primary_cad()));
     let mut applied = Vec::new();
+    let mut invalidated_op_ids = Vec::new();
 
     for _pass in 0..4 {
         let cur =
@@ -957,8 +958,10 @@ pub(crate) fn tool_advisor_fix(
                                 op_id,
                                 fix_label,
                                 applied: true,
+                                invalidated_op_ids: inv,
                                 ..
                             }) => {
+                                merge_invalidated(&mut invalidated_op_ids, inv);
                                 applied.push(json!({
                                     "setup_id": setup_id,
                                     "op_id": op_id,
@@ -994,6 +997,7 @@ pub(crate) fn tool_advisor_fix(
         "before_warning_count": before.warning_count,
         "after_warning_count": after.warning_count,
         "applied_fixes": applied,
+        "invalidated_op_ids": invalidated_op_ids,
         "before_report": before,
         "after_report": after,
     }))

@@ -236,7 +236,7 @@ fn given_project_with_uncovered_target_material(world: &mut BddWorld) -> Result<
     };
     let (project, machine, cutter, initial_preset_id) = build_derived_mismatch_project(&req)?;
 
-    world.project = Some(project);
+    world.install_project(project);
     world.materials.manual_rpm_override = Some(manual_rpm_override);
     world.materials.expected_preset_id_after_undo = Some(initial_preset_id.clone());
     world.global_tools_derived_presets.mismatch_req = Some(req);
@@ -271,7 +271,7 @@ pub(crate) fn when_switch_project_to_uncovered_material(
         .driver
         .apply_workpiece_material_presets(&mut project, &uncovered_id, false)?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -337,7 +337,7 @@ pub(crate) fn when_apply_matching_presets_to_existing_ops(
     world.mark_driver_exercised();
 
     let applied_snapshot = project.clone();
-    world.project = Some(project);
+    world.install_project(project);
     world.materials.pre_apply_project = Some(pre_apply);
     world.global_tools_derived_presets.mismatch_updated_count = Some(updated_count);
     world.global_tools_derived_presets.mismatch_applied_project = Some(applied_snapshot);
@@ -650,7 +650,7 @@ fn given_project_with_presetless_cutter_for_material(
     };
     let (project, machine, cutter) = build_materialize_derived_preset_project(&req)?;
 
-    world.project = Some(project);
+    world.install_project(project);
     world.global_tools_derived_presets.materialize_req = Some(req);
     world.global_tools_derived_presets.materialize_machine = Some(machine);
     world.global_tools_derived_presets.materialize_cutter = Some(cutter);
@@ -676,7 +676,7 @@ fn when_materialize_derived_preset_onto_tool(world: &mut BddWorld) -> Result<(),
     )?;
     world.mark_driver_exercised();
 
-    world.project = Some(project);
+    world.install_project(project);
     world
         .global_tools_derived_presets
         .materialize_saved_preset_id = Some(saved_preset_id);
@@ -900,7 +900,7 @@ fn given_global_tool_library_with_custom_and_builtin_tools(
         .machine_id(req.source_machine_id.clone())
         .build();
 
-    world.project = Some(project);
+    world.install_project(project);
     world.global_tools_derived_presets.global_tools_temp_guard =
         Some(TempExtractGuard::new(cfg_dir.clone()));
     world.global_tools_derived_presets.global_tools_cfg_dir = Some(cfg_dir);
@@ -1016,7 +1016,7 @@ fn when_assign_non_preferred_global_cutters_on_active_machine(
     )?;
     world.mark_driver_exercised();
 
-    world.project = Some(project);
+    world.install_project(project);
     world
         .global_tools_derived_presets
         .global_tools_assigned_foreign_on_source = assigned_foreign;
@@ -1060,7 +1060,7 @@ fn when_switch_machine_and_assign_custom_global_cutter(
     )?;
     world.mark_driver_exercised();
 
-    world.project = Some(project);
+    world.install_project(project);
     world
         .global_tools_derived_presets
         .global_tools_assigned_custom_after_switch = assigned_after_switch;

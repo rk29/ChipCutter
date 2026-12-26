@@ -39,7 +39,7 @@ use crate::{
     driver::{
         DriverKind, DriverSimResult, p46_types::P46BddState, p47_types::P47BddState,
         p49_types::P49BddState, p50_types::P50BddState, p52_types::P52BddState,
-        p53_types::P53LifecycleState, p54_types::P54MeasurementState,
+        p53_types::P53LifecycleState, p54_types::P54MeasurementState, p55_types::P55CommandState,
     },
     gen_ctx::GenCtx,
     registry::{StepError, StepSpec},
@@ -269,6 +269,7 @@ pub struct PrefixSnapshot {
     pub p52: Box<P52BddState>,
     pub p53: Box<P53LifecycleState>,
     pub p54: Box<P54MeasurementState>,
+    pub p55: Box<P55CommandState>,
     pub driver_state: Option<DriverPrefixState>,
 }
 
@@ -344,6 +345,7 @@ impl PrefixSnapshot {
             p52: Box::new(world.p52.clone()),
             p53: Box::new(world.p53.clone()),
             p54: Box::new(world.p54.clone()),
+            p55: Box::new(world.p55.clone()),
             driver_state: world.driver.snapshot_driver_state(),
         }))
     }
@@ -430,6 +432,7 @@ impl PrefixSnapshot {
         world.p52 = (*self.p52).clone();
         world.p53 = (*self.p53).clone();
         world.p54 = (*self.p54).clone();
+        world.p55 = (*self.p55).clone();
 
         world.driver.restore_prefix_state(
             self.driver_state.as_ref(),

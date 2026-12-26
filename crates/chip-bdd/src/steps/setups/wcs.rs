@@ -5,6 +5,7 @@ use chip_cad::SelectionBinding;
 use chip_cam::ResolvedSetup;
 use chip_cam::{BoxAnchor27, StockConfig, WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode};
 use chip_math::{Aabb3, DVec3, ParamLength};
+use chip_project::{ProjectCommand, ProjectSession};
 
 use super::helpers::verify_validation_report_has_error_matching;
 use crate::{
@@ -69,7 +70,7 @@ pub(super) fn given_3d_part_in_raw_stock(world: &mut BddWorld) -> Result<(), Ste
         .resolve_with_sketches(&doc, &project.sketches, project.display_units)
         .map_err(|e| StepError::Execution(format!("baseline setup resolve: {e}")))?;
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(doc);
     world.set_primary_model_bytes("bdd_wcs_part.step", step_bytes);
     world.setups_state.part_size_xyz_mm = [lx, ly, lz];
@@ -89,7 +90,7 @@ fn when_anchor_wcs_to_stock_box_with_offset(world: &mut BddWorld) -> Result<(), 
     let off_y = world.rng.f64_step("wcs_offset_y_mm", -12.0, 12.0, 0.5);
     let off_z = world.rng.f64_step("wcs_offset_z_mm", -6.0, 6.0, 0.5);
 
-    let mut project = world
+    let project = world
         .project
         .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
@@ -102,24 +103,35 @@ fn when_anchor_wcs_to_stock_box_with_offset(world: &mut BddWorld) -> Result<(), 
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let setup = &mut project.setups[0];
-    setup.wcs.orientation = WcsOrientationMode::ModelOrientation {
+    let mut wcs = project.setups[0].wcs.clone();
+    wcs.orientation = WcsOrientationMode::ModelOrientation {
         flip_z: false,
         flip_x: false,
         clock_90: 0,
         extra_z_rot_deg: 0.0,
     };
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint { anchor };
-    setup.wcs.additional_offset_wcs = [
+    wcs.origin = WcsOriginMode::StockBoxPoint { anchor };
+    wcs.additional_offset_wcs = [
         ParamLength::from_mm(off_x),
         ParamLength::from_mm(off_y),
         ParamLength::from_mm(off_z),
     ];
+    let mut session = ProjectSession::new(project);
+    session
+        .execute(ProjectCommand::ConfigureSetupWcs {
+            setup_idx: 0,
+            wcs_slot: None,
+            wcs: Some(Box::new(wcs)),
+            heights: None,
+            emit_probe_datum_macro: None,
+        })
+        .map_err(|e| StepError::Execution(format!("ConfigureSetupWcs failed: {e}")))?;
+    let project = session.into_document();
 
     let resolved = world.driver.resolve_setup(&project, 0, doc, model_ref)?;
     world.mark_driver_exercised();
 
-    world.project = Some(project);
+    world.install_project(project);
     world.setups_state.wcs_anchor = Some(anchor);
     world.setups_state.wcs_extra_offset_mm = DVec3::new(off_x, off_y, off_z);
     world.setups_state.resolved_setup = Some(resolved);

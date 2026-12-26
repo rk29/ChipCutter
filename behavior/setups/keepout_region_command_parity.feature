@@ -4,7 +4,6 @@ Feature: Keep-Out Region Command Parity Across Surfaces
   I want creating, editing, suppressing, linking, setup-wide applying, promoting, detaching, and removing shared keep-out regions to enforce identical clearance validation, scoped rest machining invalidation, and Undo behavior across desktop, command-line, and automation interfaces
   So that workholding exclusion zones stay synchronized and never leave stale rest-machining passes or needlessly invalidate unrelated setups
 
-  @ignore
   Scenario: Creating a shared keep-out region with distinct radial and axial clearances registers both clearances across surfaces
     Given a variable "radial_clearance" with an arbitrary value between 1.5 and 5.0
     And a variable "axial_clearance" with an arbitrary value between 1.5 and 5.0 that is not equal to $radial_clearance
@@ -16,7 +15,6 @@ Feature: Keep-Out Region Command Parity Across Surfaces
     And the shared keep-out region has $radial_clearance mm radial clearance
     And the shared keep-out region has $axial_clearance mm axial clearance
 
-  @ignore
   Scenario Outline: Applying a <keepout_change> change to a linked shared keep-out flags linked and downstream rest operations out of date
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -39,7 +37,6 @@ Feature: Keep-Out Region Command Parity Across Surfaces
       | unlink-from-operation |
       | remove-shared-region  |
 
-  @ignore
   Scenario: Applying a shared keep-out region to all operations in a setup links every operation in that setup
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -50,7 +47,6 @@ Feature: Keep-Out Region Command Parity Across Surfaces
     Then every operation in the active setup links the shared keep-out region
     And every operation in the active setup is flagged out of date
 
-  @ignore
   Scenario: Promoting a local operation keep-out creates a linked shared keep-out region
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -61,7 +57,6 @@ Feature: Keep-Out Region Command Parity Across Surfaces
     And the contour operation links the promoted shared keep-out region
     And the contour operation has no remaining local keep-out geometry
 
-  @ignore
   Scenario: Detaching a linked shared keep-out copies its exclusion geometry into the operation local keep-out
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -72,7 +67,6 @@ Feature: Keep-Out Region Command Parity Across Surfaces
     And the contour operation no longer links the shared keep-out region
     And the contour operation holds the copied local keep-out geometry
 
-  @ignore
   Scenario Outline: Submitting an invalid <fault> shared keep-out request leaves project keep-out regions unchanged and reports a specific error
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -87,7 +81,6 @@ Feature: Keep-Out Region Command Parity Across Surfaces
       | unknown-keepout-id          |
       | negative-keepout-clearance  |
 
-  @ignore
   Scenario: Undoing removal of a shared keep-out region restores the region and its operation link
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock

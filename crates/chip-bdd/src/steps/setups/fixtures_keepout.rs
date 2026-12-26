@@ -108,7 +108,7 @@ fn when_add_workholding_fixtures_and_fixture_model(world: &mut BddWorld) -> Resu
         world.project_state.active_validation_dir = Some(dir);
     }
 
-    world.project = Some(project);
+    world.install_project(project);
     world.setups_state.fixture_model_id = Some(fix_model_id);
     world.setups_state.resolved_setup = Some(resolved);
     Ok(())
@@ -256,7 +256,7 @@ fn when_link_reusable_keepout_to_both_ops(world: &mut BddWorld) -> Result<(), St
         .driver
         .link_shared_keepout(&mut project, 0, &shared_id, &op_ids, model_ref)?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 

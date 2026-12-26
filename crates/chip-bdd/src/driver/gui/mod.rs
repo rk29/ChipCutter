@@ -23,6 +23,7 @@ mod p50_ops;
 mod p52_ops;
 mod p53_ops;
 mod p54_ops;
+mod p55_ops;
 pub(crate) mod remediation_r3;
 pub(crate) mod remediation_r4;
 mod sim_post_bundle;
@@ -1645,6 +1646,18 @@ impl BddDriver for GuiDriver {
         project: &mut ProjectDocument,
     ) -> Result<Option<String>, StepError> {
         self.undo_measured_operation_bottom_height_impl(project)
+    }
+
+    fn p55_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        _model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+        cad_doc: Option<&CadDocument>,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        req: crate::driver::p55_types::P55CommandRequest,
+    ) -> Result<crate::driver::p55_types::P55CommandOutcome, StepError> {
+        self.p55_execute_impl(project, cad_doc, cad_revision, cache, req)
     }
 
     fn is_prefix_snapshot_eligible(&self) -> bool {

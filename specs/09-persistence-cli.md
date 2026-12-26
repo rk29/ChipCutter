@@ -299,3 +299,12 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
   - `chipcutter sketch inspect <project> --sketch <id> [--measure-pair <a,b>] [--setup <sel>] [--json]` — delegates to `ProjectQuery::InspectSketch`.
   - `chipcutter tools inspect <tool_id> [--probe-dz <mm>...] [--json]` *(NEW/extended)* — delegates to `ProjectQuery::InspectToolProfile`.
   - Synchronized with `docs/cli-reference.{html,md}` (`cli_docs_parity`) and `skills/chipcutter-cli/` (`cli_skill_parity`), preserving `size_of::<Cli>() <= 64`, `size_of::<Commands>() <= 32`, and the Windows `768 KiB` stack guard while ratcheting `chip-cli`'s `let mut proj` ceiling from `66 -> 51`.
+
+---
+
+## Core CAM Editing Command Parity & Zero `legacy_doc_mut` (`p55-m3`, `p55-m5`)
+
+- **Command-Backed Setup, Keep-Out, Operation, & Advisor Subcommands (`crates/chip-cli/src/commands/{setup/, keepout.rs, op.rs, advisor.rs}`):**
+  - Routes `setup wcs|stock|rotary|post|carryover|pin`, `keepout create|edit|remove|suppress|unsuppress|reorder|link|unlink|apply-all|clear-all`, `op add|edit|select|tabs|materialize-preset`, and `advisor fix` exclusively through one-shot `ProjectSession::execute(ProjectCommand)` invocations—retiring the duplicate `mark_setup_and_carryover_dirty` helper in `setup/mod.rs`, retiring throwaway `UndoHistory::default()` instances, and retiring the CLI keep-out `.suppressed =` allowlist entry.
+  - Closes cross-surface defects: preserves `OperationStatus::Clean` on untouched operations during `op edit`, validates tool compatibility and material preset matching on tool edits, skips suppressed operations during `advisor fix`, enforces negative-margin/empty-selection/cycle/pin validation uniformly, and emits additive `invalidated_setup_ids` / `invalidated_op_ids` fields in `--json` responses directly from `CommandOutcome`.
+- **Zero-Slack Encapsulation Ratchet:** Drops `chip-cli` `legacy_doc_mut()` to **`0`**, `legacy_doc_and_history_mut()` to **`0`**, `&mut ProjectDocument` to **`3`**, and `let mut proj` to **`39`** (`42` total, down from `57`), leaving only `crates/chip-cli/src/commands/generate.rs` in `NON_LIFECYCLE_ALLOWLIST`.

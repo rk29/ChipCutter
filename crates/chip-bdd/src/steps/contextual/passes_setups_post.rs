@@ -187,7 +187,7 @@ fn setup_vblock_cylindrical_bar(world: &mut BddWorld) -> Result<(), StepError> {
     };
     setup.auto_avoid_fixtures_on_rapids = true;
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(doc);
     world.set_primary_model_bytes("vblock_bar.step", step_bytes);
     world.set_active_setup(0);
@@ -221,7 +221,7 @@ fn setup_vise_capacity_box(world: &mut BddWorld) -> Result<(), StepError> {
     };
     setup.auto_avoid_fixtures_on_rapids = true;
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(doc);
     world.set_primary_model_bytes("lpv_part.step", step_bytes);
     world.set_active_setup(0);
@@ -255,7 +255,7 @@ fn setup_oversized_vise_box(world: &mut BddWorld) -> Result<(), StepError> {
         anchor: BoxAnchor27::TOP_CENTER,
     };
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(doc);
     world.set_primary_model_bytes("lpv_oversize.step", step_bytes);
     world.set_active_setup(0);
@@ -288,7 +288,7 @@ fn setup_through_cut_box(world: &mut BddWorld) -> Result<(), StepError> {
     };
     setup.auto_avoid_fixtures_on_rapids = true;
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(doc);
     world.set_primary_model_bytes("parallels_part.step", step_bytes);
     world.set_active_setup(0);
@@ -323,7 +323,7 @@ fn setup_riser_block_box(world: &mut BddWorld) -> Result<(), StepError> {
     };
     setup.auto_avoid_fixtures_on_rapids = true;
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(doc);
     world.set_primary_model_bytes("block123_part.step", step_bytes);
     world.set_active_setup(0);
@@ -492,7 +492,7 @@ fn attach_bridge_toe_clamp_across_rapids(world: &mut BddWorld) -> Result<(), Ste
             model_ref,
             extra_model_files,
         );
-        world.project = Some(project);
+        world.install_project(project);
         let base_batch = base_batch?;
         world.mark_driver_exercised();
         if !base_batch.errors.is_empty() || base_batch.generated.is_empty() {

@@ -984,12 +984,12 @@ fn apply_contour_open_chain(world: &mut BddWorld, clip_to_stock: bool) -> Result
     world.cursor.active_sketch_idx = Some(project.sketches.len().saturating_sub(1));
 
     let op = active_op_mut(world)?;
-    op.selections.push(GeometrySelectionItem::SketchEntity {
+    op.selections = vec![GeometrySelectionItem::SketchEntity {
         sketch_id: sk_id,
         entity_id: "e_line".to_string(),
         reverse: false,
         side_flip: false,
-    });
+    }];
     if let StrategyParams::Contour2D(p) = op.strategy_mut() {
         p.compensation = ContourCompensation::CenterOff;
         p.open_chain_extension = ParamLength::from_mm(ext);
