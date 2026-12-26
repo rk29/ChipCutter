@@ -5,6 +5,9 @@
 //! Routes 100% through `world.open_desktop_session(...)` and `world.driver.p50_gui_execute(...)`
 //! (returns `NotApplicableToDriver` on non-GUI drivers, zero direct GUI state mutations).
 
+use chip_project::ProjectDocument;
+use chip_tools::{Tool, ToolProfileReport};
+
 use crate::{
     builders::gui_harness::verify_modal_stability_report,
     driver::p50_types::{
@@ -185,13 +188,57 @@ pub fn verify_2d_holder_schematic_parity(
     Ok(())
 }
 
+fn query_p50_gui_tool_profile(
+    world: &mut BddWorld,
+    tool: &Tool,
+    probe_dz_mm: &[f64],
+) -> Result<ToolProfileReport, StepError> {
+    let mut proj = ProjectDocument::new("GUI Holder Profile Audit");
+    proj.ensure_tool_embedded(tool);
+    let empty_files = std::collections::BTreeMap::new();
+    let env = crate::driver::p54_types::P54QueryEnv {
+        project: Some(&proj),
+        cad_doc: None,
+        primary_model_bytes: None,
+        model_files: &empty_files,
+        cad_revision: world.cad_revision,
+        toolpath_cache: &world.toolpath_cache,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let prof = world
+        .driver
+        .query_tool_profile(&env, &tool.id.0, probe_dz_mm)?
+        .map_err(|e| StepError::Assertion(format!("query_tool_profile failed: {e}")))?;
+    world.mark_driver_exercised();
+    Ok(prof)
+}
+
 fn then_3d_mesh_matches_canonical_holder_envelope(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .p50
-        .gui_tool_holder_parity
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.gui_tool_holder_parity".to_string()))?;
-    verify_3d_holder_mesh_parity(obs)
+    let (obs, tool_opt) = {
+        let obs = world
+            .p50
+            .gui_tool_holder_parity
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("p50.gui_tool_holder_parity".to_string()))?;
+        (obs.clone(), obs.selected_tool.clone())
+    };
+    if let Some(tool) = tool_opt.as_ref() {
+        let prof = query_p50_gui_tool_profile(world, tool, &[])?;
+        world.record_observation(
+            "gui_3d_holder.profile_steps",
+            prof.holder_steps.len().to_string(),
+        );
+        if prof.holder_steps.len() < 2 {
+            return Err(StepError::Assertion(format!(
+                "canonical holder profile expected >= 2 steps, got {}",
+                prof.holder_steps.len()
+            )));
+        }
+    }
+    verify_3d_holder_mesh_parity(&obs)
 }
 
 fn then_2d_schematic_renders_holder_at_stickout(
@@ -199,12 +246,29 @@ fn then_2d_schematic_renders_holder_at_stickout(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let stickout = args.var_num("stickout")?;
-    let obs = world
-        .p50
-        .gui_tool_holder_parity
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.gui_tool_holder_parity".to_string()))?;
-    verify_2d_holder_schematic_parity(obs, stickout)
+    let (obs, tool_opt) = {
+        let obs = world
+            .p50
+            .gui_tool_holder_parity
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("p50.gui_tool_holder_parity".to_string()))?;
+        (obs.clone(), obs.selected_tool.clone())
+    };
+    if let Some(tool) = tool_opt.as_ref() {
+        let prof = query_p50_gui_tool_profile(world, tool, &[stickout + 5.0])?;
+        world.record_observation(
+            "gui_2d_holder.profile_start_z_mm",
+            format!("{:.4}", prof.holder_start_z_mm),
+        );
+        if (prof.holder_start_z_mm - stickout).abs() > 0.01 || prof.holder_steps.len() < 2 {
+            return Err(StepError::Assertion(format!(
+                "canonical holder profile start Z {:.4} mm != expected stickout {stickout:.4} mm (steps={})",
+                prof.holder_start_z_mm,
+                prof.holder_steps.len()
+            )));
+        }
+    }
+    verify_2d_holder_schematic_parity(&obs, stickout)
 }
 
 // ── 2. Mirrored Patterned Part 3D Gizmo Pivot & Picker Bounds Parity ─────────────────────────────

@@ -11,7 +11,7 @@ use chip_project::{
     create_private_temp_extract_dir,
 };
 use chip_sketch::SketchEntity;
-use chip_tools::{FusionImportReport, ToolAssemblyEnvelope};
+use chip_tools::FusionImportReport;
 
 use crate::{
     builders::geometry::{build_parametric_plate_step, build_stored_zip_bytes},
@@ -533,44 +533,85 @@ fn then_authentic_legacy_versions_upgrade_losslessly(
 fn then_fusion_json_preserves_dimensions_presets_holder(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = &world.project_state.p44_m4;
-    let report = st
-        .fusion_json_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fusion_json_report".to_string()))?;
-    let tool = report.library.tools.first().ok_or_else(|| {
-        StepError::Assertion("plain JSON Fusion import produced 0 tools".to_string())
-    })?;
+    let (tool, exp_dia, exp_stickout, exp_rpm) = {
+        let st = &world.project_state.p44_m4;
+        let report = st
+            .fusion_json_report
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("fusion_json_report".to_string()))?;
+        let tool = report.library.tools.first().cloned().ok_or_else(|| {
+            StepError::Assertion("plain JSON Fusion import produced 0 tools".into())
+        })?;
+        (
+            tool,
+            st.fusion_json_expected_dia_mm,
+            st.fusion_json_expected_stickout_mm,
+            st.fusion_json_expected_rpm,
+        )
+    };
+    let mut proj = ProjectDocument::new("Fusion Tool Profile Caliper");
+    proj.ensure_tool_embedded(&tool);
+    let empty_files = std::collections::BTreeMap::new();
+    let env = crate::driver::p54_types::P54QueryEnv {
+        project: Some(&proj),
+        cad_doc: None,
+        primary_model_bytes: None,
+        model_files: &empty_files,
+        cad_revision: world.cad_revision,
+        toolpath_cache: &world.toolpath_cache,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let prof = world
+        .driver
+        .query_tool_profile(&env, &tool.id.0, &[exp_stickout + 5.0])?
+        .map_err(|e| StepError::Assertion(format!("query_tool_profile failed: {e}")))?;
+    world.mark_driver_exercised();
+    world.record_observation(
+        "fusion_json.dia_mm",
+        format!("{:.3}", prof.cutting_diameter_mm),
+    );
+    world.record_observation(
+        "fusion_json.stickout_mm",
+        format!("{:.3}", prof.stickout_length_mm),
+    );
+    world.record_observation(
+        "fusion_json.holder_steps",
+        prof.holder_steps.len().to_string(),
+    );
 
-    let actual_d = tool.geometry.cutting_diameter_mm();
-    if (actual_d - st.fusion_json_expected_dia_mm).abs() > 0.02 {
+    if (prof.cutting_diameter_mm - exp_dia).abs() > 0.02 {
         return Err(StepError::Assertion(format!(
-            "imported JSON tool diameter {actual_d:.3} mm differs from expected {:.3} mm",
-            st.fusion_json_expected_dia_mm
+            "imported JSON tool diameter {:.3} mm differs from expected {exp_dia:.3} mm",
+            prof.cutting_diameter_mm
         )));
     }
-    if (tool.stickout_length_mm - st.fusion_json_expected_stickout_mm).abs() > 0.05 {
+    if (prof.stickout_length_mm - exp_stickout).abs() > 0.05 {
         return Err(StepError::Assertion(format!(
-            "imported JSON tool holder stickout {:.3} mm differs from expected {:.3} mm",
-            tool.stickout_length_mm, st.fusion_json_expected_stickout_mm
+            "imported JSON tool holder stickout {:.3} mm differs from expected {exp_stickout:.3} mm",
+            prof.stickout_length_mm
         )));
     }
-    let env = ToolAssemblyEnvelope::from_tool(tool);
-    if env.holder_nut_radius_mm <= 0.5 * actual_d
-        || env.holder_body_radius_mm <= env.holder_nut_radius_mm
+    if prof.holder_nut_diameter_mm <= prof.cutting_diameter_mm
+        || prof.holder_body_diameter_mm <= prof.holder_nut_diameter_mm
+        || prof.holder_steps.is_empty()
     {
         return Err(StepError::Assertion(format!(
-            "imported JSON tool holder envelope invalid: nut_r={:.2}, body_r={:.2}",
-            env.holder_nut_radius_mm, env.holder_body_radius_mm
+            "imported JSON tool holder envelope invalid: nut_d={:.2}, body_d={:.2}, steps={}",
+            prof.holder_nut_diameter_mm,
+            prof.holder_body_diameter_mm,
+            prof.holder_steps.len()
         )));
     }
     let preset = tool.presets.first().ok_or_else(|| {
         StepError::Assertion("imported JSON tool missing cutting preset".to_string())
     })?;
-    if (preset.spindle_rpm - st.fusion_json_expected_rpm).abs() > 1.0 {
+    if (preset.spindle_rpm - exp_rpm).abs() > 1.0 {
         return Err(StepError::Assertion(format!(
-            "imported JSON preset RPM {:.1} differs from expected {:.1}",
-            preset.spindle_rpm, st.fusion_json_expected_rpm
+            "imported JSON preset RPM {:.1} differs from expected {exp_rpm:.1}",
+            preset.spindle_rpm
         )));
     }
     Ok(())

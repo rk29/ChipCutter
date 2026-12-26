@@ -743,23 +743,31 @@ pub fn verify_mirrored_3mf_outward_orientation(
 
 fn then_mirrored_3mf_preserves_outward_orientation(world: &mut BddWorld) -> Result<(), StepError> {
     let rep = world
-        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
+        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, true, None))?
         .map_err(|e| {
             StepError::Assertion(format!("mirrored 3MF query_cad_inspection failed: {e}"))
         })?;
     let ms = rep.mesh_summary.as_ref().ok_or_else(|| {
         StepError::Assertion("mirrored 3MF assembly produced zero mesh bodies".to_string())
     })?;
+    world.record_observation(
+        "mirrored_3mf.signed_volume_mm3",
+        format!("{:.3}", ms.signed_volume_mm3),
+    );
+    world.record_observation(
+        "mirrored_3mf.all_normals_outward",
+        rep.all_face_normals_outward.to_string(),
+    );
     if ms.triangle_count < 24 {
         return Err(StepError::Assertion(format!(
             "expected >= 24 triangles in mirrored 3MF assembly, found {}",
             ms.triangle_count
         )));
     }
-    if ms.signed_volume_mm3 <= 0.0 || !ms.is_watertight {
+    if ms.signed_volume_mm3 <= 0.0 || !ms.is_watertight || !rep.all_face_normals_outward {
         return Err(StepError::Assertion(format!(
-            "mirrored 3MF assembly failed outward winding check: signed_volume={:.4} mm³, watertight={}",
-            ms.signed_volume_mm3, ms.is_watertight
+            "mirrored 3MF assembly failed outward winding check: signed_volume={:.4} mm³, watertight={}, all_normals_outward={}",
+            ms.signed_volume_mm3, ms.is_watertight, rep.all_face_normals_outward
         )));
     }
     Ok(())

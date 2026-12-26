@@ -338,27 +338,6 @@ fn when_author_sketch_primitive(
     author_single_primitive(world, primitive)
 }
 
-/// Verifies a sketch layer evaluates the exact expected closed region count and hole count.
-pub fn verify_sketch_regions_and_holes(
-    sk: &SketchLayer,
-    expected_regions: usize,
-    expected_holes: usize,
-) -> Result<(), StepError> {
-    let actual_regions = sk.regions.len();
-    let actual_holes: usize = sk
-        .entities
-        .iter()
-        .map(|e| e.entity.evaluate_holes().len())
-        .sum();
-    if actual_regions != expected_regions || actual_holes != expected_holes {
-        return Err(StepError::Assertion(format!(
-            "sketch '{}' evaluated {actual_regions} closed region(s) and {actual_holes} hole(s), expected {expected_regions} and {expected_holes}",
-            sk.id
-        )));
-    }
-    Ok(())
-}
-
 fn then_sketch_evaluates_regions_and_holes(
     world: &mut BddWorld,
     args: &StepArgs,
@@ -370,25 +349,25 @@ fn then_sketch_evaluates_regions_and_holes(
         .sketches
         .p44_m4
         .primitives_sketch_id
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("primitives_sketch_id".to_string()))?;
-    let (regions_count, verify_res) = {
-        let project = world
-            .project
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let sk = project
-            .sketches
-            .iter()
-            .find(|s| &s.id == sketch_id)
-            .ok_or_else(|| StepError::MissingState(format!("sketch '{sketch_id}'")))?;
-        (
-            sk.regions.len(),
-            verify_sketch_regions_and_holes(sk, expected_regions, expected_holes),
-        )
-    };
-    world.record_observation("sketch_regions", regions_count.to_string());
-    verify_res
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "query_sketch_inspection('{sketch_id}') failed: {e}"
+            ))
+        })?;
+    let actual_regions = rep.closed_region_count;
+    let actual_holes: usize = rep.entities.iter().map(|e| e.hole_centers_xy.len()).sum();
+    world.record_observation("sketch_regions", actual_regions.to_string());
+    world.record_observation("sketch_holes", actual_holes.to_string());
+    if actual_regions != expected_regions || actual_holes != expected_holes {
+        return Err(StepError::Assertion(format!(
+            "sketch '{sketch_id}' evaluated {actual_regions} closed region(s) and {actual_holes} hole(s), expected {expected_regions} and {expected_holes}"
+        )));
+    }
+    Ok(())
 }
 
 fn given_authored_all_four_sketch_primitives(world: &mut BddWorld) -> Result<(), StepError> {
@@ -535,9 +514,28 @@ fn then_linear_hole_grid_shifted_by_delta(
 ) -> Result<(), StepError> {
     let dx = args.var_num("dx")?;
     let dy = args.var_num("dy")?;
+    let sketch_id = world
+        .sketches
+        .p44_m4
+        .primitives_sketch_id
+        .clone()
+        .ok_or_else(|| StepError::MissingState("primitives_sketch_id".to_string()))?;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "query_sketch_inspection('{sketch_id}') failed: {e}"
+            ))
+        })?;
+    let after: Vec<DVec2> = rep
+        .entities
+        .iter()
+        .flat_map(|e| e.hole_centers_xy.iter().map(|&p| DVec2::from_array(p)))
+        .collect();
+    world.record_observation("sketch.shifted_hole_count", after.len().to_string());
     verify_linear_hole_grid_shifted(
         &world.sketches.p44_m4.grid_holes_before_move,
-        &world.sketches.p44_m4.grid_holes_after_move,
+        &after,
         dx,
         dy,
     )
@@ -570,51 +568,45 @@ fn when_remove_active_sketch_entity(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-/// Verifies `removed_id` is absent from `sk` and `expected_regions` closed regions remain.
-pub fn verify_removed_entity_and_remaining_regions(
-    sk: &SketchLayer,
-    removed_id: &str,
-    expected_regions: usize,
-) -> Result<(), StepError> {
-    if sk.entities.iter().any(|e| e.id == removed_id) {
-        return Err(StepError::Assertion(format!(
-            "removed entity '{removed_id}' still present in sketch '{}'",
-            sk.id
-        )));
-    }
-    if sk.regions.len() != expected_regions {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_regions} remaining closed regions after removal, got {}",
-            sk.regions.len()
-        )));
-    }
-    Ok(())
-}
-
 fn then_removed_entity_absent_and_regions_remain(
     world: &mut BddWorld,
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected_regions = args.usize("regions")?;
-    let st = &world.sketches.p44_m4;
-    let sketch_id = st
-        .primitives_sketch_id
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("primitives_sketch_id".to_string()))?;
-    let removed_id = st
-        .removed_entity_id
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("removed_entity_id".to_string()))?;
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let sk = project
-        .sketches
-        .iter()
-        .find(|s| &s.id == sketch_id)
-        .ok_or_else(|| StepError::MissingState(format!("sketch '{sketch_id}'")))?;
-    verify_removed_entity_and_remaining_regions(sk, removed_id, expected_regions)
+    let (sketch_id, removed_id) = {
+        let st = &world.sketches.p44_m4;
+        (
+            st.primitives_sketch_id
+                .clone()
+                .ok_or_else(|| StepError::MissingState("primitives_sketch_id".to_string()))?,
+            st.removed_entity_id
+                .clone()
+                .ok_or_else(|| StepError::MissingState("removed_entity_id".to_string()))?,
+        )
+    };
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "query_sketch_inspection('{sketch_id}') failed: {e}"
+            ))
+        })?;
+    world.record_observation(
+        "sketch.remaining_regions",
+        rep.closed_region_count.to_string(),
+    );
+    if rep.entities.iter().any(|e| e.id == removed_id) {
+        return Err(StepError::Assertion(format!(
+            "removed entity '{removed_id}' still present in sketch '{sketch_id}'"
+        )));
+    }
+    if rep.closed_region_count != expected_regions {
+        return Err(StepError::Assertion(format!(
+            "expected {expected_regions} remaining closed regions after removal, got {}",
+            rep.closed_region_count
+        )));
+    }
+    Ok(())
 }
 
 fn then_authored_primitives_contour_toolpath_non_empty(
@@ -820,46 +812,68 @@ fn polylines_aabb(polys: &[ArcPolyline2D]) -> Aabb2 {
 fn then_custom_font_typography_aligned_rotated_spaced(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = &world.sketches.p44_m4;
-    if st.custom_font_strokes.is_empty() {
+    let (sketch_id, base) = {
+        let proj = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let sid = proj
+            .sketches
+            .first()
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState("typography sketch".to_string()))?;
+        let base = world
+            .sketches
+            .p44_m4
+            .baseline_unrotated_aabb
+            .ok_or_else(|| StepError::MissingState("baseline_unrotated_aabb".to_string()))?;
+        (sid, base)
+    };
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "query_sketch_inspection('{sketch_id}') failed: {e}"
+            ))
+        })?;
+    world.record_observation("custom_font.regions", rep.closed_region_count.to_string());
+    world.record_observation("custom_font.y_span_mm", format!("{:.3}", rep.size_xy[1]));
+    if !rep.has_geometry {
         return Err(StepError::Assertion(
-            "custom font outline typography produced zero polylines".to_string(),
+            "custom font outline typography produced zero geometry".to_string(),
         ));
     }
-    if !st.custom_font_strokes.iter().all(|p| p.closed) {
-        return Err(StepError::Assertion(
-            "custom font outline typography produced non-closed glyph contours".to_string(),
-        ));
-    }
-    if st.custom_font_region_count < 3 {
+    if rep.open_chain_count != 0 {
         return Err(StepError::Assertion(format!(
-            "expected >= 3 closed regions for 'CAM' custom font glyphs, got {}",
-            st.custom_font_region_count
+            "custom font outline typography produced {} non-closed open chain(s)",
+            rep.open_chain_count
         )));
     }
-    let custom = st
-        .custom_font_aabb
-        .ok_or_else(|| StepError::MissingState("custom_font_aabb".to_string()))?;
-    let base = st
-        .baseline_unrotated_aabb
-        .ok_or_else(|| StepError::MissingState("baseline_unrotated_aabb".to_string()))?;
-    if !custom.is_valid() || !base.is_valid() {
+    if rep.closed_region_count < 3 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 3 closed regions for 'CAM' custom font glyphs, got {}",
+            rep.closed_region_count
+        )));
+    }
+    if !base.is_valid() {
         return Err(StepError::Assertion(
-            "invalid bounding box on custom font typography".to_string(),
+            "invalid baseline bounding box on custom font typography".to_string(),
         ));
     }
-    let custom_center = custom.center();
+    let custom_center = DVec2::new(
+        0.5 * (rep.aabb_min_xy[0] + rep.aabb_max_xy[0]),
+        0.5 * (rep.aabb_min_xy[1] + rep.aabb_max_xy[1]),
+    );
     if custom_center.length() > 3.5 {
         return Err(StepError::Assertion(format!(
             "Center/Middle aligned custom font centroid {custom_center:?} is not centered near (0, 0)"
         )));
     }
     let base_sz = base.size();
-    let custom_sz = custom.size();
-    if custom_sz.y <= base_sz.y + 1.0 {
+    if rep.size_xy[1] <= base_sz.y + 1.0 {
         return Err(StepError::Assertion(format!(
             "rotated custom font Y span ({:.2} mm) did not expand over unrotated baseline ({:.2} mm)",
-            custom_sz.y, base_sz.y
+            rep.size_xy[1], base_sz.y
         )));
     }
     Ok(())
@@ -1033,13 +1047,13 @@ fn then_complex_dxf_resolves_closed_profiles(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let min_regions = args.usize("min_regions")?;
-    let dxf = world
-        .sketches
-        .p44_m4
-        .complex_dxf_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("complex_dxf_report".to_string()))?;
-    verify_imported_vector_min_regions("complex DXF", dxf.sketch.regions.len(), min_regions)
+    let rep = world
+        .query_with_driver(|drv, env| {
+            drv.query_sketch_inspection(env, "sk_complex_dxf", None, None)
+        })?
+        .map_err(|e| StepError::Assertion(format!("complex DXF sketch inspection failed: {e}")))?;
+    world.record_observation("complex_dxf.regions", rep.closed_region_count.to_string());
+    verify_imported_vector_min_regions("complex DXF", rep.closed_region_count, min_regions)
 }
 
 fn then_complex_svg_resolves_closed_profiles(
@@ -1047,11 +1061,59 @@ fn then_complex_svg_resolves_closed_profiles(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let min_regions = args.usize("min_regions")?;
-    let svg = world
-        .sketches
-        .p44_m4
-        .complex_svg_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("complex_svg_report".to_string()))?;
-    verify_imported_vector_min_regions("complex SVG", svg.sketch.regions.len(), min_regions)
+    let rep = world
+        .query_with_driver(|drv, env| {
+            drv.query_sketch_inspection(env, "sk_complex_svg", None, None)
+        })?
+        .map_err(|e| StepError::Assertion(format!("complex SVG sketch inspection failed: {e}")))?;
+    world.record_observation("complex_svg.regions", rep.closed_region_count.to_string());
+    verify_imported_vector_min_regions("complex SVG", rep.closed_region_count, min_regions)
+}
+
+#[cfg(test)]
+pub use tests::{verify_removed_entity_and_remaining_regions, verify_sketch_regions_and_holes};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub fn verify_sketch_regions_and_holes(
+        sk: &SketchLayer,
+        expected_regions: usize,
+        expected_holes: usize,
+    ) -> Result<(), StepError> {
+        let actual_regions = sk.regions.len();
+        let actual_holes: usize = sk
+            .entities
+            .iter()
+            .map(|e| e.entity.evaluate_holes().len())
+            .sum();
+        if actual_regions != expected_regions || actual_holes != expected_holes {
+            return Err(StepError::Assertion(format!(
+                "sketch '{}' evaluated {actual_regions} closed region(s) and {actual_holes} hole(s), expected {expected_regions} and {expected_holes}",
+                sk.id
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn verify_removed_entity_and_remaining_regions(
+        sk: &SketchLayer,
+        removed_id: &str,
+        expected_regions: usize,
+    ) -> Result<(), StepError> {
+        if sk.entities.iter().any(|e| e.id == removed_id) {
+            return Err(StepError::Assertion(format!(
+                "removed entity '{removed_id}' still present in sketch '{}'",
+                sk.id
+            )));
+        }
+        if sk.regions.len() != expected_regions {
+            return Err(StepError::Assertion(format!(
+                "expected {expected_regions} remaining closed regions after removal, got {}",
+                sk.regions.len()
+            )));
+        }
+        Ok(())
+    }
 }

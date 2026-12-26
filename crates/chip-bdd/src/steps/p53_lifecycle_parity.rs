@@ -143,6 +143,24 @@ fn dispatch_p53(
 }
 
 fn when_p53_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.p54.previous_op_bottom_height_mm.is_some() {
+        let mut project = world
+            .project
+            .take()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let res = world
+            .driver
+            .undo_measured_operation_bottom_height(&mut project);
+        world.project = Some(project);
+        world.mark_driver_exercised();
+        let label = res?;
+        world.record_observation(
+            "undo_label",
+            label.clone().unwrap_or_else(|| "<none>".to_string()),
+        );
+        world.p53.last_undo_label = label;
+        return Ok(());
+    }
     match dispatch_p53(world, P53LifecycleRequest::Undo)? {
         P53LifecycleOutcome::Undone { label } => {
             world.record_observation(

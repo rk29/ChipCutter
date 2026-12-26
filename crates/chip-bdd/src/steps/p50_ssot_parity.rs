@@ -1611,6 +1611,7 @@ fn when_add_default_cutter(world: &mut BddWorld, args: &StepArgs) -> Result<(), 
 }
 
 /// Verifies `tool` has cutter kind matching `expected`. Exposed publicly for negative unit testing.
+#[allow(dead_code)]
 pub fn verify_added_tool_cutter_kind(
     tool: &Tool,
     expected: P50DefaultCutter,
@@ -1627,6 +1628,7 @@ pub fn verify_added_tool_cutter_kind(
 
 /// Verifies `tool` cutting diameter matches `expected_dia_mm` within `0.01 mm`.
 /// Exposed publicly for negative unit testing.
+#[allow(dead_code)]
 pub fn verify_added_tool_diameter(tool: &Tool, expected_dia_mm: f64) -> Result<(), StepError> {
     let actual = tool.geometry.cutting_diameter_mm();
     if !actual.is_finite() || (actual - expected_dia_mm).abs() > 0.01 {
@@ -1645,6 +1647,7 @@ pub fn verify_tool_validates_cleanly(tool: &Tool) -> Result<(), StepError> {
 
 /// Verifies `tool` is a `BullNoseEndmill` whose `corner_radius_mm` is strictly `< 0.5 * micro_dia_mm`.
 /// Exposed publicly for negative unit testing.
+#[allow(dead_code)]
 pub fn verify_micro_bull_nose_corner_radius(
     tool: &Tool,
     micro_dia_mm: f64,
@@ -1673,22 +1676,45 @@ fn then_added_tool_has_cutter_kind(
     world: &mut BddWorld,
     cutter: P50DefaultCutter,
 ) -> Result<(), StepError> {
-    let tool = world
+    let tid = world
         .p50
         .added_default_tool
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.added_default_tool".to_string()))?;
-    verify_added_tool_cutter_kind(tool, cutter)
+        .map(|t| t.id.0.clone())
+        .ok_or_else(|| StepError::MissingState("p50.added_default_tool".into()))?;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_tool_profile(env, &tid, &[]))?
+        .map_err(|e| StepError::Assertion(format!("query_tool_profile('{tid}') failed: {e}")))?;
+    world.record_observation("p50.tool_kind", rep.cutter_kind.label());
+    if rep.cutter_kind != cutter.to_cutter_kind() {
+        return Err(StepError::Assertion(format!(
+            "expected cutter kind '{}', got '{}'",
+            cutter.to_cutter_kind().label(),
+            rep.cutter_kind.label()
+        )));
+    }
+    Ok(())
 }
 
 fn then_added_tool_has_diameter(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let dia = args.var_num("dia")?;
-    let tool = world
+    let tid = world
         .p50
         .added_default_tool
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.added_default_tool".to_string()))?;
-    verify_added_tool_diameter(tool, dia)
+        .map(|t| t.id.0.clone())
+        .ok_or_else(|| StepError::MissingState("p50.added_default_tool".into()))?;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_tool_profile(env, &tid, &[]))?
+        .map_err(|e| StepError::Assertion(format!("query_tool_profile('{tid}') failed: {e}")))?;
+    world.record_observation("p50.tool_dia_mm", format!("{:.4}", rep.cutting_diameter_mm));
+    if !rep.cutting_diameter_mm.is_finite() || (rep.cutting_diameter_mm - dia).abs() > 0.01 {
+        return Err(StepError::Assertion(format!(
+            "added tool diameter {:.4} mm deviates from expected {dia:.4} mm (> 0.01 mm)",
+            rep.cutting_diameter_mm
+        )));
+    }
+    Ok(())
 }
 
 fn then_tool_validation_accepts_added_tool(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1705,12 +1731,29 @@ fn then_added_micro_bull_nose_corner_radius_valid(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let micro_dia = args.var_num("micro_dia")?;
-    let tool = world
+    let tid = world
         .p50
         .added_default_tool
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.added_default_tool".to_string()))?;
-    verify_micro_bull_nose_corner_radius(tool, micro_dia)
+        .map(|t| t.id.0.clone())
+        .ok_or_else(|| StepError::MissingState("p50.added_default_tool".into()))?;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_tool_profile(env, &tid, &[]))?
+        .map_err(|e| StepError::Assertion(format!("query_tool_profile('{tid}') failed: {e}")))?;
+    let cr = rep.corner_radius_mm.ok_or_else(|| {
+        StepError::Assertion(format!(
+            "expected BullNoseEndmill corner_radius_mm, got {}",
+            rep.cutter_kind.label()
+        ))
+    })?;
+    world.record_observation("p50.micro_bull_corner_r_mm", format!("{cr:.4}"));
+    if !cr.is_finite() || cr <= 0.0 || cr >= 0.5 * micro_dia {
+        return Err(StepError::Assertion(format!(
+            "micro bull-nose corner radius {cr:.4} mm must be strictly in (0, {:.4}) mm",
+            0.5 * micro_dia
+        )));
+    }
+    Ok(())
 }
 
 fn given_setup_containing_stepover_strategy(
@@ -2290,6 +2333,7 @@ fn when_duplicate_block123_fixture(world: &mut BddWorld) -> Result<(), StepError
 }
 
 /// Verifies the setup contains exactly 2 `SetupBlock123` fixtures. Exposed publicly for negative tests.
+#[allow(dead_code)]
 pub fn verify_two_block123_fixtures(obs: &P50Block123DupObs) -> Result<(), StepError> {
     if obs.block123_count != 2 {
         return Err(StepError::Assertion(format!(
@@ -2313,21 +2357,42 @@ pub fn verify_block123_duplicate_offset_clear(obs: &P50Block123DupObs) -> Result
 }
 
 fn then_setup_contains_two_block123_fixtures(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .p50
-        .block123_dup_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.block123_dup_obs".to_string()))?;
-    verify_two_block123_fixtures(obs)
+    let setup_idx = world.active_setup_idx;
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
+        .map_err(|e| StepError::Assertion(format!("query_setup_clearances failed: {e}")))?;
+    world.record_observation(
+        "p50.block123_count",
+        clr.block123_readouts.len().to_string(),
+    );
+    if clr.block123_readouts.len() != 2 {
+        return Err(StepError::Assertion(format!(
+            "expected exactly 2 setup-blocks-1-2-3 fixtures, found {}",
+            clr.block123_readouts.len()
+        )));
+    }
+    Ok(())
 }
 
 fn then_duplicated_block123_offset_clear_by_10mm(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
+    let clr = world
+        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
+        .map_err(|e| StepError::Assertion(format!("query_setup_clearances failed: {e}")))?;
     let obs = world
         .p50
         .block123_dup_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.block123_dup_obs".to_string()))?;
-    verify_block123_duplicate_offset_clear(obs)
+        .clone()
+        .ok_or_else(|| StepError::MissingState("p50.block123_dup_obs".into()))?;
+    let fix_gap = clr.min_fixture_to_fixture_gap_mm.unwrap_or(0.0);
+    world.record_observation("p50.block123_fixture_gap_mm", format!("{fix_gap:.3}"));
+    if clr.block123_readouts.len() != 2 || fix_gap < 9.9 {
+        return Err(StepError::Assertion(format!(
+            "duplicated 1-2-3 block fixture gap {fix_gap:.3} mm < 10.0 mm (count={})",
+            clr.block123_readouts.len()
+        )));
+    }
+    verify_block123_duplicate_offset_clear(&obs)
 }
 
 fn given_3axis_setup_with_modular_plate(world: &mut BddWorld) -> Result<(), StepError> {

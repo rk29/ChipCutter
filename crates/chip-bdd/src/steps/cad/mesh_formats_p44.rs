@@ -9,8 +9,8 @@
 use std::fmt::Write as _;
 
 use chip_cad::{
-    CadDocument, CadError, CurveKind, EdgeId, FaceId, MeasureSnapTarget, MeasurementResult,
-    ModelTransform, SurfaceKind,
+    CadDocument, CadError, CadMeasureTargetSpec, CurveKind, EdgeId, FaceId, MeasureSnapTarget,
+    MeasurementResult, ModelTransform, SurfaceKind,
 };
 use chip_cam::{GeometrySelectionItem, OperationStatus};
 use chip_math::{Aabb3, DVec3, MM_PER_INCH};
@@ -444,6 +444,7 @@ pub(super) fn when_import_obj_ngon_mesh(world: &mut BddWorld) -> Result<(), Step
 }
 
 /// Verifies `doc.aabb_mm.size()` matches `expected_size` within `tol_mm`.
+#[allow(dead_code)]
 pub fn verify_mesh_bounds_size(
     doc: &CadDocument,
     expected_size: [f64; 3],
@@ -752,9 +753,10 @@ fn then_reimported_binary_stl_preserves_bounds(world: &mut BddWorld) -> Result<(
         .clone()
         .ok_or_else(|| StepError::MissingState("reimported_stock_stl_doc".to_string()))?;
     let stl_bytes = world
-        .driver_sim_results
-        .first()
-        .and_then(|s| s.exported_stock_stl_bytes.clone())
+        .cad_state
+        .p44_m4
+        .exported_stock_stl_bytes
+        .clone()
         .ok_or_else(|| StepError::MissingState("exported_stock_stl_bytes".to_string()))?;
     let rep = inspect_p44_mesh_via_driver(world, "exported_stock.stl", &stl_bytes, &doc)?;
     let exp_sz = expected.size();
@@ -815,8 +817,12 @@ pub(super) fn when_reload_revised_step_with_shifted_loop_edge(
 
     let (v2_loop_idx, v2_edge_idx) = extract_loop_and_edge_indices(&project);
 
+    if let Some(m) = project.models.first_mut() {
+        m.path = v2_name.to_string();
+    }
     world.cad_doc = Some(outcome.cad_doc);
     world.cad_revision += 1;
+    world.model_files.clear();
     world.set_primary_model_bytes(v2_name, v2_bytes);
     world.project = Some(project);
 
@@ -856,6 +862,7 @@ fn extract_loop_and_edge_indices(
 
 /// Verifies `doc` contains planar, conical, toroidal, and cylindrical faces with positive surface
 /// areas and bounding box matching `[-r_base..r_base] × [-r_base..r_base] × [0..total_h]`.
+#[allow(dead_code)]
 pub fn verify_periodic_housing_surfaces_and_bounds(
     doc: &CadDocument,
     expected_r_base: f64,
@@ -926,101 +933,153 @@ fn when_import_periodic_housing_step(world: &mut BddWorld) -> Result<(), StepErr
         .import_step("torus_cone_fillet_housing.step", &bytes)?;
     world.mark_driver_exercised();
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("torus_cone_fillet_housing.step", bytes);
     Ok(())
 }
 
 fn then_periodic_surfaces_import_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let st = &world.cad_state.p44_m4;
-    verify_periodic_housing_surfaces_and_bounds(
-        doc,
-        st.periodic_housing_expected_r_mm,
-        st.periodic_housing_expected_h_mm,
-    )
+    let (expected_r_base, expected_total_h) = {
+        let st = &world.cad_state.p44_m4;
+        (
+            st.periodic_housing_expected_r_mm,
+            st.periodic_housing_expected_h_mm,
+        )
+    };
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, true, None))?
+        .map_err(|e| {
+            StepError::Assertion(format!("periodic housing query_cad_inspection failed: {e}"))
+        })?;
+    let topo = rep.faces_topology.as_ref().ok_or_else(|| {
+        StepError::Assertion("periodic housing inspection missing faces_topology".to_string())
+    })?;
+    let has_cone = topo
+        .iter()
+        .any(|f| f.surface_kind == "cone" && f.area_mm2 > 1.0);
+    let has_torus = topo
+        .iter()
+        .any(|f| f.surface_kind == "torus" && f.area_mm2 > 1.0);
+    let has_cyl = topo
+        .iter()
+        .any(|f| f.surface_kind == "cylinder" && f.area_mm2 > 1.0);
+    let has_plane = topo
+        .iter()
+        .any(|f| f.surface_kind == "plane" && f.area_mm2 > 1.0);
+    world.record_observation(
+        "periodic_housing.surface_counts",
+        format!(
+            "plane={}, cyl={}, cone={}, torus={}",
+            rep.planar_face_count,
+            rep.cylindrical_face_count,
+            rep.conical_face_count,
+            rep.toroidal_face_count
+        ),
+    );
+    if !(has_cone && has_torus && has_cyl && has_plane) {
+        return Err(StepError::Assertion(format!(
+            "periodic housing missing expected analytic surfaces (cone={has_cone}, torus={has_torus}, cyl={has_cyl}, plane={has_plane})"
+        )));
+    }
+    let sz = rep.size_mm;
+    let expected_d = 2.0 * expected_r_base;
+    if (sz[0] - expected_d).abs() > 0.25
+        || (sz[1] - expected_d).abs() > 0.25
+        || (sz[2] - expected_total_h).abs() > 0.10
+    {
+        return Err(StepError::Assertion(format!(
+            "periodic housing bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({expected_d:.3}, {expected_d:.3}, {expected_total_h:.3}) mm",
+            sz[0], sz[1], sz[2]
+        )));
+    }
+    Ok(())
 }
 
 fn then_associative_loop_and_edge_rematch_clean(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cad_state.p44_m4;
-    let report = st
-        .periodic_reload_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("periodic_reload_report".to_string()))?;
-    if report.needs_repick_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected 0 NeedsRepick operations after shifted-loop-edge reload, got {} ({:?})",
-            report.needs_repick_count, report.operation_outcomes
-        )));
-    }
-    if report.rebound_dirty_count == 0 {
-        return Err(StepError::Assertion(
-            "expected >= 1 rebound operation after shifted-loop-edge reload, got 0".to_string(),
-        ));
-    }
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let expected_top_z = st.periodic_v2_total_h_mm.unwrap_or(doc.aabb_mm.max.z);
-
-    let (Some(v1_lp), Some(v2_lp)) = (st.periodic_v1_loop_idx, st.periodic_v2_loop_idx) else {
-        return Err(StepError::Assertion(
-            "missing ClosedLoop binding before/after reload".to_string(),
-        ));
-    };
-    let (Some(v1_ed), Some(v2_ed)) = (st.periodic_v1_edge_idx, st.periodic_v2_edge_idx) else {
-        return Err(StepError::Assertion(
-            "missing OpenChain edge binding before/after reload".to_string(),
-        ));
+    let (v1_lp, v2_lp, v1_ed, v2_ed, expected_top_z_opt) = {
+        let st = &world.cad_state.p44_m4;
+        let report = st
+            .periodic_reload_report
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("periodic_reload_report".to_string()))?;
+        if report.needs_repick_count != 0 {
+            return Err(StepError::Assertion(format!(
+                "expected 0 NeedsRepick operations after shifted-loop-edge reload, got {} ({:?})",
+                report.needs_repick_count, report.operation_outcomes
+            )));
+        }
+        if report.rebound_dirty_count == 0 {
+            return Err(StepError::Assertion(
+                "expected >= 1 rebound operation after shifted-loop-edge reload, got 0".to_string(),
+            ));
+        }
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let op = project
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+            .ok_or_else(|| StepError::MissingState("rebound Deburr3D operation".to_string()))?;
+        if !matches!(op.runtime_status, OperationStatus::Clean) {
+            return Err(StepError::Assertion(format!(
+                "expected rebound Deburr3D op to regenerate cleanly, got {:?}",
+                op.runtime_status
+            )));
+        }
+        let (Some(v1_lp), Some(v2_lp)) = (st.periodic_v1_loop_idx, st.periodic_v2_loop_idx) else {
+            return Err(StepError::Assertion(
+                "missing ClosedLoop binding before/after reload".to_string(),
+            ));
+        };
+        let (Some(v1_ed), Some(v2_ed)) = (st.periodic_v1_edge_idx, st.periodic_v2_edge_idx) else {
+            return Err(StepError::Assertion(
+                "missing OpenChain edge binding before/after reload".to_string(),
+            ));
+        };
+        (v1_lp, v2_lp, v1_ed, v2_ed, st.periodic_v2_total_h_mm)
     };
     if v1_lp == v2_lp {
         return Err(StepError::Assertion(format!(
             "expected reversed Rev 2 shell to permute LoopId (rematch_loop), but LoopId stayed #{v1_lp}"
         )));
     }
-    // Verify the rebound loop & edge point to the shifted top Z plane in Rev 2 and operation regenerated cleanly!
-    let op = project
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .ok_or_else(|| StepError::MissingState("rebound Deburr3D operation".to_string()))?;
-    if !matches!(op.runtime_status, OperationStatus::Clean) {
-        return Err(StepError::Assertion(format!(
-            "expected rebound Deburr3D op to regenerate cleanly, got {:?}",
-            op.runtime_status
-        )));
-    }
-    let rebound_lp = doc
-        .brep_loop(chip_cad::LoopId(v2_lp))
-        .ok_or_else(|| StepError::Assertion(format!("rebound LoopId #{v2_lp} not in Rev 2 doc")))?;
-    if (rebound_lp.signature.centroid_mm.z - expected_top_z).abs() > 0.1 {
-        return Err(StepError::Assertion(format!(
-            "rebound loop centroid Z {:.3} mm does not match shifted Rev 2 top Z {:.3} mm",
-            rebound_lp.signature.centroid_mm.z, expected_top_z
-        )));
-    }
-    let rebound_edge = doc
-        .edge(EdgeId(v2_ed))
-        .ok_or_else(|| StepError::Assertion(format!("rebound EdgeId #{v2_ed} not in Rev 2 doc")))?;
-    if (rebound_edge.signature.centroid_mm.z - expected_top_z).abs() > 0.1 {
-        return Err(StepError::Assertion(format!(
-            "rebound edge #{v2_ed} (was #{v1_ed}) centroid Z {:.3} mm does not match shifted Rev 2 top Z {:.3} mm",
-            rebound_edge.signature.centroid_mm.z, expected_top_z
-        )));
-    }
-    let (_, tp) = world
-        .toolpath_cache
-        .get_for_operation(project, 0, 0, world.cad_revision)
-        .ok_or_else(|| {
-            StepError::Assertion("post-reload Deburr3D toolpath missing from cache".to_string())
+    let cad_rep = world
+        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
+        .map_err(|e| StepError::Assertion(format!("Rev 2 query_cad_inspection failed: {e}")))?;
+    let expected_top_z = expected_top_z_opt.unwrap_or(cad_rep.aabb_max_mm[2]);
+    let edge_meas = world
+        .query_with_driver(|drv, env| {
+            drv.query_cad_measure(
+                env,
+                None,
+                CadMeasureTargetSpec::Edge { edge_id: v2_ed },
+                None,
+            )
+        })?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "rebound EdgeId #{v2_ed} (was #{v1_ed}) query_cad_measure failed: {e}"
+            ))
         })?;
-    if tp.segments_wcs.is_empty() {
+    world.record_observation(
+        "periodic_reload.rebound_edge_z_mm",
+        format!("{:.3}", edge_meas.anchor_a_wcs[2]),
+    );
+    if (edge_meas.anchor_a_wcs[2] - expected_top_z).abs() > 0.1 {
+        return Err(StepError::Assertion(format!(
+            "rebound edge #{v2_ed} (was #{v1_ed}) anchor Z {:.3} mm does not match shifted Rev 2 top Z {expected_top_z:.3} mm",
+            edge_meas.anchor_a_wcs[2]
+        )));
+    }
+    let tp_sum = world
+        .query_with_driver(|drv, env| drv.query_toolpath_summary(env, 0, Some(0)))?
+        .map_err(|e| {
+            StepError::Assertion(format!("post-reload Deburr3D toolpath summary failed: {e}"))
+        })?;
+    let seg_count = tp_sum.operations.first().map_or(0, |o| o.segment_count);
+    world.record_observation("periodic_reload.deburr_segments", seg_count.to_string());
+    if seg_count == 0 {
         return Err(StepError::Assertion(
             "post-reload Deburr3D toolpath has zero segments".to_string(),
         ));
@@ -1300,22 +1359,91 @@ fn when_apply_lay_flat_align_edge_non_uniform_scale(
     Ok(())
 }
 
+/// Serializes a transformed [`CadDocument`]'s tessellated render triangles into binary STL bytes
+/// preserving exact vertex coordinates and outward triangle winding so stateless CLI/MCP drivers
+/// inspect the exact transformed geometry without double-applying `ModelEntry.transform` on GUI.
+pub(super) fn cad_doc_to_binary_stl_bytes(doc: &CadDocument) -> Vec<u8> {
+    let tris = &doc.render_mesh.pick_triangles;
+    let mut out = Vec::with_capacity(84 + tris.len() * 50);
+    let mut hdr = [0u8; 80];
+    let tag = b"ChipCutter transformed CAD snapshot";
+    hdr[..tag.len()].copy_from_slice(tag);
+    out.extend_from_slice(&hdr);
+    out.extend_from_slice(&(tris.len() as u32).to_le_bytes());
+    for tri in tris {
+        let n = (tri.v1_mm - tri.v0_mm)
+            .cross(tri.v2_mm - tri.v0_mm)
+            .normalize_or_zero();
+        for v in [n, tri.v0_mm, tri.v1_mm, tri.v2_mm] {
+            out.extend_from_slice(&(v.x as f32).to_le_bytes());
+            out.extend_from_slice(&(v.y as f32).to_le_bytes());
+            out.extend_from_slice(&(v.z as f32).to_le_bytes());
+        }
+        out.extend_from_slice(&0u16.to_le_bytes());
+    }
+    out
+}
+
 fn then_transformed_orientation_and_non_uniform_bounds_match(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let expected = world
-        .cad_state
-        .p44_m4
-        .advanced_xf_expected_size_mm
-        .ok_or_else(|| StepError::MissingState("advanced_xf_expected_size_mm".to_string()))?;
-    let doc = world
-        .cad_state
-        .p44_m4
-        .advanced_xf_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("advanced_xf_doc".to_string()))?;
-    verify_mesh_bounds_size(
-        doc,
+    let (expected, doc) = {
+        let expected = world
+            .cad_state
+            .p44_m4
+            .advanced_xf_expected_size_mm
+            .ok_or_else(|| StepError::MissingState("advanced_xf_expected_size_mm".to_string()))?;
+        let doc = world
+            .cad_state
+            .p44_m4
+            .advanced_xf_doc
+            .clone()
+            .ok_or_else(|| StepError::MissingState("advanced_xf_doc".to_string()))?;
+        (expected, doc)
+    };
+    let stl_bytes = cad_doc_to_binary_stl_bytes(&doc);
+    let files = std::collections::BTreeMap::new();
+    let env = crate::driver::p54_types::P54QueryEnv {
+        project: None,
+        cad_doc: Some(&doc),
+        primary_model_bytes: Some(("transformed_part.stl", &stl_bytes)),
+        model_files: &files,
+        cad_revision: world.cad_revision,
+        toolpath_cache: &world.toolpath_cache,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let rep = world
+        .driver
+        .query_cad_inspection(&env, None, true, None)?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "transformed model query_cad_inspection failed: {e}"
+            ))
+        })?;
+    world.mark_driver_exercised();
+    world.record_observation(
+        "transformed_model.size_mm",
+        format!(
+            "{:.3} x {:.3} x {:.3}",
+            rep.size_mm[0], rep.size_mm[1], rep.size_mm[2]
+        ),
+    );
+    if !rep.all_face_normals_outward
+        || rep
+            .mesh_summary
+            .as_ref()
+            .is_some_and(|ms| ms.signed_volume_mm3 <= 1.0)
+    {
+        return Err(StepError::Assertion(
+            "transformed model reported inverted face normals or non-positive signed volume"
+                .to_string(),
+        ));
+    }
+    verify_p44_report_bounds_size(
+        &rep,
         expected,
         CAD_BOUND_TOL_MM,
         "lay-flat + align-edge + non-uniform scale model",

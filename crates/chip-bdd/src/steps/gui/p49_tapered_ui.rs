@@ -4,7 +4,8 @@
 //! Routes 100% through `world.open_desktop_session(...)` and `world.driver.p49_gui_execute(...)`
 //! (returns `NotApplicableToDriver` on non-GUI drivers, zero direct GUI state mutations).
 
-use chip_tools::CutterGeometry;
+use chip_project::ProjectDocument;
+use chip_tools::{CutterGeometry, CutterKind, Tool, ToolProfileReport};
 
 use crate::{
     builders::gui_harness::verify_modal_stability_report,
@@ -152,17 +153,65 @@ pub fn verify_tool_library_taper_and_upper_dia(
     Ok(())
 }
 
+fn query_gui_tool_profile(
+    world: &mut BddWorld,
+    tool: &Tool,
+) -> Result<ToolProfileReport, StepError> {
+    let mut proj = ProjectDocument::new("GUI Tool Profile Audit");
+    proj.ensure_tool_embedded(tool);
+    let empty_files = std::collections::BTreeMap::new();
+    let env = crate::driver::p54_types::P54QueryEnv {
+        project: Some(&proj),
+        cad_doc: None,
+        primary_model_bytes: None,
+        model_files: &empty_files,
+        cad_revision: world.cad_revision,
+        toolpath_cache: &world.toolpath_cache,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let prof = world
+        .driver
+        .query_tool_profile(&env, &tool.id.0, &[])?
+        .map_err(|e| StepError::Assertion(format!("query_tool_profile failed: {e}")))?;
+    world.mark_driver_exercised();
+    Ok(prof)
+}
+
 fn then_tool_library_displays_taper_and_upper_dia(
     world: &mut BddWorld,
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let taper_deg = args.var_num("taper_deg")?;
-    let obs = world
-        .p49
-        .gui_tool_lib_taper
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.gui_tool_lib_taper".to_string()))?;
-    verify_tool_library_taper_and_upper_dia(obs, taper_deg)
+    let (obs, selected_tool) = {
+        let obs = world
+            .p49
+            .gui_tool_lib_taper
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("p49.gui_tool_lib_taper".to_string()))?;
+        (obs.clone(), obs.selected_tool.clone())
+    };
+    if let Some(tool) = selected_tool.as_ref() {
+        let prof = query_gui_tool_profile(world, tool)?;
+        world.record_observation(
+            "gui_tool_lib.profile_upper_dia_mm",
+            format!("{:.4}", prof.upper_diameter_mm),
+        );
+        if prof.cutter_kind != CutterKind::TaperedBallEndmill
+            || prof
+                .taper_half_angle_deg
+                .is_none_or(|a| (a - taper_deg).abs() > 0.1)
+            || prof.upper_diameter_mm <= prof.tip_diameter_mm.unwrap_or(0.0)
+        {
+            return Err(StepError::Assertion(format!(
+                "Tool Library canonical profile mismatch: kind={:?}, taper={:?}, upper={:.4}",
+                prof.cutter_kind, prof.taper_half_angle_deg, prof.upper_diameter_mm
+            )));
+        }
+    }
+    verify_tool_library_taper_and_upper_dia(&obs, taper_deg)
 }
 
 fn when_set_engraving_angle_in_tool_library(
@@ -368,12 +417,37 @@ fn then_backplot_displays_tapered_ball_override(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let taper_deg = args.var_num("taper_deg")?;
-    let obs = world
-        .p49
-        .gui_backplot_override
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.gui_backplot_override".to_string()))?;
-    verify_backplot_tapered_ball_override(obs, taper_deg)
+    let (obs, tool_opt) = {
+        let obs = world
+            .p49
+            .gui_backplot_override
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("p49.gui_backplot_override".to_string()))?;
+        let t = obs
+            .override_tool
+            .as_ref()
+            .or(obs.effective_tool.as_ref())
+            .cloned();
+        (obs.clone(), t)
+    };
+    if let Some(tool) = tool_opt.as_ref() {
+        let prof = query_gui_tool_profile(world, tool)?;
+        world.record_observation(
+            "gui_backplot.profile_taper_deg",
+            format!("{:?}", prof.taper_half_angle_deg),
+        );
+        if prof.cutter_kind != CutterKind::TaperedBallEndmill
+            || prof
+                .taper_half_angle_deg
+                .is_none_or(|a| (a - taper_deg).abs() > 0.1)
+        {
+            return Err(StepError::Assertion(format!(
+                "Backplot override canonical profile mismatch: kind={:?}, taper={:?}",
+                prof.cutter_kind, prof.taper_half_angle_deg
+            )));
+        }
+    }
+    verify_backplot_tapered_ball_override(&obs, taper_deg)
 }
 
 fn then_backplot_inspector_stays_within_1px_drift(world: &mut BddWorld) -> Result<(), StepError> {

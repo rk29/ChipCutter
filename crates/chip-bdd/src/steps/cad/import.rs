@@ -225,6 +225,7 @@ fn when_import_step_model_into_project(world: &mut BddWorld) -> Result<(), StepE
 
 /// Verifies `doc.aabb_mm` vertical bounds `[min.z, max.z]` match `[expected_z_min, expected_z_max]`
 /// within `tol_mm`. Exposed publicly for negative unit testing.
+#[allow(dead_code)]
 pub fn verify_step_vertical_bounds(
     doc: &CadDocument,
     expected_z_min: f64,
@@ -255,6 +256,7 @@ pub fn verify_step_vertical_bounds(
 
 /// Verifies every expected cylindrical bore & counterbore is recognized as a closed coaxial cylinder
 /// and that no tessellated surface vertex strays outside `[0..lx] x [0..ly] x [z_base..z_base+lz]`.
+#[allow(dead_code)]
 pub fn verify_step_bores_and_no_stray_artifacts(
     doc: &CadDocument,
     state: &StepIntegrityState,
@@ -335,6 +337,7 @@ pub fn verify_step_bores_and_no_stray_artifacts(
 
 /// Checks that cylindrical wall tessellation around `(cx, cy)` of radius `r` covers all 4 angular
 /// quadrants (proving closed 360° bore closure without missing half-cylinder arcs).
+#[allow(dead_code)]
 fn verify_bore_wall_360_coverage(
     doc: &CadDocument,
     cx: f64,
@@ -377,32 +380,105 @@ fn verify_bore_wall_360_coverage(
 }
 
 fn then_imported_bbox_matches_vertical_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let st = world
-        .step_integrity
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("step_integrity".to_string()))?;
-    verify_step_vertical_bounds(
-        doc,
-        st.z_base_mm,
-        st.z_base_mm + st.height_z_mm,
-        STEP_Z_BOUND_TOL_MM,
-    )
+    let (expected_z_min, expected_z_max) = {
+        let st = world
+            .step_integrity
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("step_integrity".to_string()))?;
+        (st.z_base_mm, st.z_base_mm + st.height_z_mm)
+    };
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
+        .map_err(|e| StepError::Assertion(format!("STEP query_cad_inspection failed: {e}")))?;
+    world.record_observation(
+        "step_import.z_range_mm",
+        format!("[{:.5}, {:.5}]", rep.z_range_mm[0], rep.z_range_mm[1]),
+    );
+    let min_err = (rep.z_range_mm[0] - expected_z_min).abs();
+    let max_err = (rep.z_range_mm[1] - expected_z_max).abs();
+    if min_err > STEP_Z_BOUND_TOL_MM || max_err > STEP_Z_BOUND_TOL_MM {
+        return Err(StepError::Assertion(format!(
+            "imported Z bounds [{:.5}, {:.5}] differ from generated [{expected_z_min:.5}, {expected_z_max:.5}] (errs {min_err:.5}/{max_err:.5} mm > tol {STEP_Z_BOUND_TOL_MM:.5} mm)",
+            rep.z_range_mm[0], rep.z_range_mm[1]
+        )));
+    }
+    Ok(())
 }
 
 fn then_cylindrical_bores_and_counterbores_clean(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
     let st = world
         .step_integrity
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("step_integrity".to_string()))?;
-    verify_step_bores_and_no_stray_artifacts(doc, st, STEP_STRAY_BOUND_TOL_MM)
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, true, None))?
+        .map_err(|e| {
+            StepError::Assertion(format!("STEP topology query_cad_inspection failed: {e}"))
+        })?;
+    world.record_observation(
+        "step_import.logical_holes",
+        rep.logical_coaxial_holes.len().to_string(),
+    );
+    world.record_observation(
+        "step_import.all_normals_outward",
+        rep.all_face_normals_outward.to_string(),
+    );
+    let z_min = st.z_base_mm;
+    let z_max = st.z_base_mm + st.height_z_mm;
+    if rep.aabb_min_mm[0] < -STEP_STRAY_BOUND_TOL_MM
+        || rep.aabb_max_mm[0] > st.length_x_mm + STEP_STRAY_BOUND_TOL_MM
+        || rep.aabb_min_mm[1] < -STEP_STRAY_BOUND_TOL_MM
+        || rep.aabb_max_mm[1] > st.width_y_mm + STEP_STRAY_BOUND_TOL_MM
+        || rep.aabb_min_mm[2] < z_min - STEP_STRAY_BOUND_TOL_MM
+        || rep.aabb_max_mm[2] > z_max + STEP_STRAY_BOUND_TOL_MM
+    {
+        return Err(StepError::Assertion(format!(
+            "imported STEP bounds {:?}..{:?} extend outside generated part bounds [0..{:.2}] x [0..{:.2}] x [{z_min:.2}..{z_max:.2}]",
+            rep.aabb_min_mm, rep.aabb_max_mm, st.length_x_mm, st.width_y_mm
+        )));
+    }
+    if !rep.all_face_normals_outward {
+        return Err(StepError::Assertion(
+            "imported STEP model reported non-outward face normals".to_string(),
+        ));
+    }
+    for &(cx, cy, r) in &st.through_holes {
+        let matched = rep.logical_coaxial_holes.iter().any(|h| {
+            let d_xy = DVec2::new(h.axis_origin_mm[0] - cx, h.axis_origin_mm[1] - cy).length();
+            d_xy <= 0.15 && (h.radius_mm - r).abs() <= 0.05 && !h.face_ids.is_empty()
+        });
+        if !matched {
+            return Err(StepError::Assertion(format!(
+                "missing closed cylindrical through-hole at ({cx:.2}, {cy:.2}) R={r:.2} mm"
+            )));
+        }
+    }
+    for &(cx, cy, r_cb, r_pilot, _cb_depth) in &st.counterbores {
+        let matched_cb = rep.logical_coaxial_holes.iter().any(|h| {
+            let d_xy = DVec2::new(h.axis_origin_mm[0] - cx, h.axis_origin_mm[1] - cy).length();
+            d_xy <= 0.15 && (h.radius_mm - r_cb).abs() <= 0.05 && !h.face_ids.is_empty()
+        });
+        let matched_pilot = rep.logical_coaxial_holes.iter().any(|h| {
+            let d_xy = DVec2::new(h.axis_origin_mm[0] - cx, h.axis_origin_mm[1] - cy).length();
+            d_xy <= 0.15 && (h.radius_mm - r_pilot).abs() <= 0.05 && !h.face_ids.is_empty()
+        });
+        if !matched_cb || !matched_pilot {
+            return Err(StepError::Assertion(format!(
+                "missing closed counterbore at ({cx:.2}, {cy:.2}) cb_R={r_cb:.2}/pilot_R={r_pilot:.2} (matched_cb={matched_cb}, matched_pilot={matched_pilot})"
+            )));
+        }
+    }
+    if let Some(topo) = &rep.faces_topology {
+        for f in topo {
+            if f.is_periodic_surface && !f.periodic_seam_closed {
+                return Err(StepError::Assertion(format!(
+                    "cylindrical bore face #{} has open periodic seam",
+                    f.face_id
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 // ── Associative CAD reload rebinding ─────────────────────────────────────────────────────────────
@@ -588,8 +664,12 @@ fn when_reload_revised_step_with_moved_bore(world: &mut BddWorld) -> Result<(), 
     )?;
     world.mark_driver_exercised();
 
+    if let Some(m) = project.models.first_mut() {
+        m.path = "bdd_reload_v2.step".to_string();
+    }
     world.project = Some(project);
     world.cad_doc = Some(outcome.cad_doc);
+    world.model_files.clear();
     world.set_primary_model_bytes("bdd_reload_v2.step", step_v2.into_bytes());
     world.cad_revision = world.cad_revision.saturating_add(1);
     if let Some(slot) = world.reload_rebind.as_mut() {
@@ -599,93 +679,96 @@ fn when_reload_revised_step_with_moved_bore(world: &mut BddWorld) -> Result<(), 
 }
 
 fn then_hole_op_rebound_to_moved_bore(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc_v2 = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let st = world
-        .reload_rebind
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reload_rebind".to_string()))?;
-    let report = st
-        .reload_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reload_report".to_string()))?;
+    let (rebound_face_id, target_xy, target_r) = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let st = world
+            .reload_rebind
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("reload_rebind".to_string()))?;
+        let report = st
+            .reload_report
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("reload_report".to_string()))?;
 
-    if report.needs_repick_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected zero NeedsRepick outcomes on moved bore within range, got {} ({:?})",
-            report.needs_repick_count, report.operation_outcomes
-        )));
-    }
-    let rebound_outcome = report.operation_outcomes.iter().any(
-        |o| matches!(o, OperationReloadOutcome::ReboundDirty { op_id, .. } if op_id == &st.op_id),
-    );
-    if !rebound_outcome {
-        return Err(StepError::Assertion(format!(
-            "reload report did not record ReboundDirty for '{}': {:?}",
-            st.op_id, report.operation_outcomes
-        )));
-    }
-
-    let op = project
-        .setups
-        .first()
-        .and_then(|s| s.operations.iter().find(|o| o.id == st.op_id))
-        .ok_or_else(|| StepError::MissingState(format!("operation '{}'", st.op_id)))?;
-
-    let binding = op
-        .selections
-        .iter()
-        .find_map(|sel| match sel {
-            GeometrySelectionItem::CylindricalHole { binding } => Some(binding),
-            _ => None,
-        })
-        .ok_or_else(|| {
-            StepError::Assertion("hole operation lost its CylindricalHole selection".to_string())
-        })?;
-
-    let rebound_face = doc_v2.face(FaceId(binding.last_index)).ok_or_else(|| {
-        StepError::Assertion(format!(
-            "rebound FaceId({}) does not exist in revised STEP model",
-            binding.last_index
-        ))
-    })?;
-
-    let (axis_origin_mm, radius_mm) = match rebound_face.surface {
-        SurfaceKind::Cylinder {
-            axis_origin_mm,
-            radius_mm,
-            ..
-        } => (axis_origin_mm, radius_mm),
-        other => {
+        if report.needs_repick_count != 0 {
             return Err(StepError::Assertion(format!(
-                "rebound face is not a cylinder: {other:?}"
+                "expected zero NeedsRepick outcomes on moved bore within range, got {} ({:?})",
+                report.needs_repick_count, report.operation_outcomes
             )));
         }
+        let rebound_outcome = report.operation_outcomes.iter().any(
+            |o| matches!(o, OperationReloadOutcome::ReboundDirty { op_id, .. } if op_id == &st.op_id),
+        );
+        if !rebound_outcome {
+            return Err(StepError::Assertion(format!(
+                "reload report did not record ReboundDirty for '{}': {:?}",
+                st.op_id, report.operation_outcomes
+            )));
+        }
+
+        let op = project
+            .setups
+            .first()
+            .and_then(|s| s.operations.iter().find(|o| o.id == st.op_id))
+            .ok_or_else(|| StepError::MissingState(format!("operation '{}'", st.op_id)))?;
+        let binding = op
+            .selections
+            .iter()
+            .find_map(|sel| match sel {
+                GeometrySelectionItem::CylindricalHole { binding } => Some(binding),
+                _ => None,
+            })
+            .ok_or_else(|| {
+                StepError::Assertion(
+                    "hole operation lost its CylindricalHole selection".to_string(),
+                )
+            })?;
+        (
+            binding.last_index,
+            st.target_bore_new_xy,
+            st.target_bore_radius_mm,
+        )
     };
 
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
+        .map_err(|e| {
+            StepError::Assertion(format!("reloaded STEP query_cad_inspection failed: {e}"))
+        })?;
+    let hole = rep
+        .logical_coaxial_holes
+        .iter()
+        .find(|h| h.face_ids.contains(&rebound_face_id))
+        .ok_or_else(|| {
+            StepError::Assertion(format!(
+                "rebound FaceId({rebound_face_id}) does not match any cylindrical bore in revised STEP model"
+            ))
+        })?;
+    world.record_observation(
+        "reload.rebound_bore_xy",
+        format!(
+            "({:.3}, {:.3}) R={:.3}",
+            hole.axis_origin_mm[0], hole.axis_origin_mm[1], hole.radius_mm
+        ),
+    );
     let err_xy = DVec2::new(
-        axis_origin_mm.x - st.target_bore_new_xy.x,
-        axis_origin_mm.y - st.target_bore_new_xy.y,
+        hole.axis_origin_mm[0] - target_xy.x,
+        hole.axis_origin_mm[1] - target_xy.y,
     )
     .length();
-    if err_xy > 0.05 || (radius_mm - st.target_bore_radius_mm).abs() > 0.05 {
+    if err_xy > 0.05 || (hole.radius_mm - target_r).abs() > 0.05 {
         return Err(StepError::Assertion(format!(
-            "rebound bore center ({:.3}, {:.3}) R={:.3} does not match moved bore ({:.3}, {:.3}) R={:.3}",
-            axis_origin_mm.x,
-            axis_origin_mm.y,
-            radius_mm,
-            st.target_bore_new_xy.x,
-            st.target_bore_new_xy.y,
-            st.target_bore_radius_mm
+            "rebound bore center ({:.3}, {:.3}) R={:.3} does not match moved bore ({:.3}, {:.3}) R={target_r:.3}",
+            hole.axis_origin_mm[0],
+            hole.axis_origin_mm[1],
+            hole.radius_mm,
+            target_xy.x,
+            target_xy.y
         )));
     }
-
     Ok(())
 }
 

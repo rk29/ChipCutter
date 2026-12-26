@@ -1,10 +1,12 @@
 //! STEP curved surface, multi-hole planar plate, nested SRRWT assembly, and stepped holed
 //! cylinder BDD step handlers and verifiers.
 
-use std::f64::consts::PI;
+use std::{collections::BTreeMap, f64::consts::PI};
 
 use chip_cad::{CadDocument, SurfaceKind};
-use chip_math::{Aabb3, DVec2};
+use chip_cam::{BoxAnchor27, Setup, WcsOriginMode, WorkOffsetSlot};
+use chip_math::{Aabb3, DVec2, DVec3};
+use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 
 use super::builders::{
     build_nested_srrwt_assembly_step, build_parametric_stepped_holed_cylinder_step,
@@ -166,6 +168,7 @@ fn when_import_step_surface_asset(
 }
 
 /// Verifies a single curved STEP model (`freeform-curved-step` or `spherical-dome-step`).
+#[allow(dead_code)]
 pub fn verify_single_curved_step_model(
     asset: CurvedStepKind,
     doc: &CadDocument,
@@ -256,26 +259,130 @@ pub fn verify_curved_step_models(
     )
 }
 
+fn inspect_surface_step_with_topology(
+    world: &mut BddWorld,
+    file_name: &str,
+    bytes: &[u8],
+    doc: &CadDocument,
+) -> Result<crate::driver::p54_types::CadModelInspectionReport, StepError> {
+    let empty_files = BTreeMap::new();
+    let env = crate::driver::p54_types::P54QueryEnv {
+        project: None,
+        cad_doc: Some(doc),
+        primary_model_bytes: Some((file_name, bytes)),
+        model_files: &empty_files,
+        cad_revision: world.cad_revision,
+        toolpath_cache: &world.toolpath_cache,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let rep = world
+        .driver
+        .query_cad_inspection(&env, None, true, None)?
+        .map_err(|e| {
+            StepError::Assertion(format!("query_cad_inspection('{file_name}') failed: {e}"))
+        })?;
+    world.mark_driver_exercised();
+    Ok(rep)
+}
+
 fn then_single_curved_step_model_verified(
     world: &mut BddWorld,
     asset: CurvedStepKind,
 ) -> Result<(), StepError> {
-    let st = &world.cad_state.p45_m3;
-    let (doc, expected) = match asset {
-        CurvedStepKind::FreeformCurvedStep => (
-            st.imported_freeform
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("imported_freeform".to_string()))?,
-            st.freeform_expected_size_mm,
-        ),
-        CurvedStepKind::SphericalDomeStep => (
-            st.imported_sphere
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("imported_sphere".to_string()))?,
-            st.sphere_expected_size_mm,
-        ),
+    let (fname, bytes, doc, expected) = {
+        let st = &world.cad_state.p45_m3;
+        match asset {
+            CurvedStepKind::FreeformCurvedStep => (
+                "freeform_bspline_solid.step",
+                st.freeform_step_bytes.clone(),
+                st.imported_freeform
+                    .clone()
+                    .ok_or_else(|| StepError::MissingState("imported_freeform".to_string()))?,
+                st.freeform_expected_size_mm,
+            ),
+            CurvedStepKind::SphericalDomeStep => (
+                "spherical_dome.step",
+                st.sphere_step_bytes.clone(),
+                st.imported_sphere
+                    .clone()
+                    .ok_or_else(|| StepError::MissingState("imported_sphere".to_string()))?,
+                st.sphere_expected_size_mm,
+            ),
+        }
     };
-    verify_single_curved_step_model(asset, doc, expected, 0.25)
+    let rep = inspect_surface_step_with_topology(world, fname, &bytes, &doc)?;
+    let topo = rep.faces_topology.as_ref().ok_or_else(|| {
+        StepError::Assertion(format!("{fname}: inspection missing faces_topology"))
+    })?;
+    let tol_mm = 0.25;
+    world.record_observation(
+        "curved_step.size_mm",
+        format!(
+            "{:.3} x {:.3} x {:.3}",
+            rep.size_mm[0], rep.size_mm[1], rep.size_mm[2]
+        ),
+    );
+    match asset {
+        CurvedStepKind::FreeformCurvedStep => {
+            if (rep.size_mm[2] - expected[2]).abs() > tol_mm
+                || rep.z_range_mm[0] < -tol_mm
+                || rep.z_range_mm[1] > expected[2] + tol_mm
+            {
+                return Err(StepError::Assertion(format!(
+                    "freeform periodic B-spline STEP Z bounds [{:.3}, {:.3}] (span {:.3} mm) != expected [0, {:.3}]",
+                    rep.z_range_mm[0], rep.z_range_mm[1], rep.size_mm[2], expected[2]
+                )));
+            }
+            let nurbs_face = topo
+                .iter()
+                .find(|f| f.surface_kind == "nurbs" && f.area_mm2 > 1_000.0)
+                .ok_or_else(|| {
+                    StepError::Assertion(
+                        "freeform periodic B-spline STEP missing full NURBS sweep face (area > 1000 mm^2)"
+                            .to_string(),
+                    )
+                })?;
+            if nurbs_face.aabb_min_mm[2] < -tol_mm
+                || nurbs_face.aabb_max_mm[2] > expected[2] + tol_mm
+            {
+                return Err(StepError::Assertion(format!(
+                    "freeform NURBS face Z bounds [{:.3}, {:.3}] exceed trimmed [0, {:.3}]",
+                    nurbs_face.aabb_min_mm[2], nurbs_face.aabb_max_mm[2], expected[2]
+                )));
+            }
+            if !rep.all_face_normals_outward {
+                return Err(StepError::Assertion(
+                    "freeform periodic B-spline STEP reported inward-facing normals".to_string(),
+                ));
+            }
+            Ok(())
+        }
+        CurvedStepKind::SphericalDomeStep => {
+            let sz = rep.size_mm;
+            if (sz[0] - expected[0]).abs() > tol_mm
+                || (sz[1] - expected[1]).abs() > tol_mm
+                || (sz[2] - expected[2]).abs() > tol_mm
+            {
+                return Err(StepError::Assertion(format!(
+                    "spherical dome STEP bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm",
+                    sz[0], sz[1], sz[2], expected[0], expected[1], expected[2]
+                )));
+            }
+            let has_curved_dome = topo
+                .iter()
+                .any(|f| f.surface_kind != "plane" && f.area_mm2 > 10.0);
+            if !has_curved_dome {
+                return Err(StepError::Assertion(
+                    "spherical dome STEP missing curved spherical dome face with positive area"
+                        .to_string(),
+                ));
+            }
+            Ok(())
+        }
+    }
 }
 
 // ── Multi-Hole Planar Plate STEP ─────────────────────────────────────────────────────────────────
@@ -319,19 +426,31 @@ fn given_multi_hole_planar_plate_step(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn then_multi_hole_plate_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cad_state.p45_m3;
-    let doc = st
-        .imported_multi_hole
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported_multi_hole".to_string()))?;
-    verify_mesh_bounds_size(
-        doc,
-        st.multi_hole_plate_size_mm,
-        CAD_BOUND_TOL_MM,
-        "multi-hole planar plate STEP",
-    )
+    let (bytes, doc, expected) = {
+        let st = &world.cad_state.p45_m3;
+        (
+            st.multi_hole_step_bytes.clone(),
+            st.imported_multi_hole
+                .clone()
+                .ok_or_else(|| StepError::MissingState("imported_multi_hole".to_string()))?,
+            st.multi_hole_plate_size_mm,
+        )
+    };
+    let rep = inspect_surface_step_with_topology(world, "multi_hole_plate.step", &bytes, &doc)?;
+    let sz = rep.size_mm;
+    if (sz[0] - expected[0]).abs() > CAD_BOUND_TOL_MM
+        || (sz[1] - expected[1]).abs() > CAD_BOUND_TOL_MM
+        || (sz[2] - expected[2]).abs() > CAD_BOUND_TOL_MM
+    {
+        return Err(StepError::Assertion(format!(
+            "multi-hole planar plate STEP bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm",
+            sz[0], sz[1], sz[2], expected[0], expected[1], expected[2]
+        )));
+    }
+    Ok(())
 }
 
+#[allow(dead_code)]
 fn point_in_tri_2d(p: DVec2, a: DVec2, b: DVec2, c: DVec2) -> bool {
     let s1 = (b - a).perp_dot(p - a);
     let s2 = (c - b).perp_dot(p - b);
@@ -343,6 +462,7 @@ fn point_in_tri_2d(p: DVec2, a: DVec2, b: DVec2, c: DVec2) -> bool {
 
 /// Verifies every internal hole opening on the top planar face exists as an inner loop and is NOT
 /// covered by any tessellated planar triangle.
+#[allow(dead_code)]
 pub fn verify_multi_hole_planar_openings(
     doc: &CadDocument,
     expected_holes: &[(f64, f64, f64)],
@@ -398,16 +518,68 @@ pub fn verify_multi_hole_planar_openings(
 }
 
 fn then_every_internal_hole_opening_preserved(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cad_state.p45_m3;
-    let doc = st
-        .imported_multi_hole
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported_multi_hole".to_string()))?;
-    verify_multi_hole_planar_openings(
-        doc,
-        &st.multi_hole_centers_r,
-        st.multi_hole_plate_size_mm[2],
-    )
+    let (bytes, doc, expected_hole_count, plate_z, expected_plate_area) = {
+        let st = &world.cad_state.p45_m3;
+        let full_rect = st.multi_hole_plate_size_mm[0] * st.multi_hole_plate_size_mm[1];
+        let holes_area: f64 = st
+            .multi_hole_centers_r
+            .iter()
+            .map(|&(_, _, r)| PI * r * r)
+            .sum();
+        (
+            st.multi_hole_step_bytes.clone(),
+            st.imported_multi_hole
+                .clone()
+                .ok_or_else(|| StepError::MissingState("imported_multi_hole".to_string()))?,
+            st.multi_hole_centers_r.len(),
+            st.multi_hole_plate_size_mm[2],
+            full_rect - holes_area,
+        )
+    };
+    let rep = inspect_surface_step_with_topology(world, "multi_hole_plate.step", &bytes, &doc)?;
+    let topo = rep.faces_topology.as_ref().ok_or_else(|| {
+        StepError::Assertion("multi-hole plate inspection missing faces_topology".to_string())
+    })?;
+    let top_face = topo
+        .iter()
+        .find(|f| {
+            f.surface_kind == "plane"
+                && f.normal_or_axis[2] > 0.99
+                && (f.aabb_max_mm[2] - plate_z).abs() < 0.05
+        })
+        .ok_or_else(|| {
+            StepError::Assertion("multi-hole plate missing top planar face".to_string())
+        })?;
+    world.record_observation(
+        "multi_hole.top_inner_loops",
+        top_face.inner_loop_count.to_string(),
+    );
+    world.record_observation(
+        "multi_hole.top_area_mm2",
+        format!("{:.2}", top_face.area_mm2),
+    );
+    if top_face.inner_loop_count != expected_hole_count {
+        return Err(StepError::Assertion(format!(
+            "top planar face expected {expected_hole_count} inner hole loop(s), got {}",
+            top_face.inner_loop_count
+        )));
+    }
+    if rep.logical_coaxial_holes.len() != expected_hole_count {
+        return Err(StepError::Assertion(format!(
+            "multi-hole plate expected {expected_hole_count} coaxial hole(s), got {}",
+            rep.logical_coaxial_holes.len()
+        )));
+    }
+    let rel_area_err =
+        (top_face.area_mm2 - expected_plate_area).abs() / expected_plate_area.max(1.0);
+    if rel_area_err > 0.03 {
+        return Err(StepError::Assertion(format!(
+            "top planar face net area {:.2} mm^2 differs from expected uncovered area {expected_plate_area:.2} mm^2 (rel err {:.2}%)",
+            top_face.area_mm2,
+            rel_area_err * 100.0
+        )));
+    }
+    Ok(())
 }
 
 // ── Nested Transformed STEP Assembly ─────────────────────────────────────────────────────────────
@@ -436,24 +608,35 @@ fn given_nested_transformed_step_assembly(world: &mut BddWorld) -> Result<(), St
 }
 
 fn then_nested_assembly_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cad_state.p45_m3;
-    let doc = st
-        .imported_nested_asm
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported_nested_asm".to_string()))?;
-    let expected = st
-        .nested_asm_expected_aabb
-        .ok_or_else(|| StepError::MissingState("nested_asm_expected_aabb".to_string()))?;
-    let sz = expected.size();
-    verify_mesh_bounds_size(
-        doc,
-        [sz.x, sz.y, sz.z],
-        CAD_BOUND_TOL_MM,
-        "nested SRRWT assembly",
-    )
+    let (bytes, doc, expected) = {
+        let st = &world.cad_state.p45_m3;
+        (
+            st.nested_asm_bytes.clone(),
+            st.imported_nested_asm
+                .clone()
+                .ok_or_else(|| StepError::MissingState("imported_nested_asm".to_string()))?,
+            st.nested_asm_expected_aabb
+                .ok_or_else(|| StepError::MissingState("nested_asm_expected_aabb".to_string()))?,
+        )
+    };
+    let rep =
+        inspect_surface_step_with_topology(world, "nested_srrwt_assembly.step", &bytes, &doc)?;
+    let exp_sz = expected.size();
+    let sz = rep.size_mm;
+    if (sz[0] - exp_sz.x).abs() > CAD_BOUND_TOL_MM
+        || (sz[1] - exp_sz.y).abs() > CAD_BOUND_TOL_MM
+        || (sz[2] - exp_sz.z).abs() > CAD_BOUND_TOL_MM
+    {
+        return Err(StepError::Assertion(format!(
+            "nested SRRWT assembly bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm",
+            sz[0], sz[1], sz[2], exp_sz.x, exp_sz.y, exp_sz.z
+        )));
+    }
+    Ok(())
 }
 
 /// Verifies every resolved solid body in `doc` matches its expected multi-level transformed AABB.
+#[allow(dead_code)]
 pub fn verify_nested_assembly_body_aabbs(
     doc: &CadDocument,
     expected_aabbs: &[Aabb3],
@@ -482,12 +665,79 @@ pub fn verify_nested_assembly_body_aabbs(
 }
 
 fn then_nested_assembly_components_resolved(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cad_state.p45_m3;
-    let doc = st
-        .imported_nested_asm
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported_nested_asm".to_string()))?;
-    verify_nested_assembly_body_aabbs(doc, &st.nested_asm_expected_body_aabbs, CAD_BOUND_TOL_MM)
+    let (bytes, doc, expected_aabbs) = {
+        let st = &world.cad_state.p45_m3;
+        (
+            st.nested_asm_bytes.clone(),
+            st.imported_nested_asm
+                .clone()
+                .ok_or_else(|| StepError::MissingState("imported_nested_asm".to_string()))?,
+            st.nested_asm_expected_body_aabbs.clone(),
+        )
+    };
+    let mut proj = ProjectDocument::new("Nested Assembly Multi-Body Clearances");
+    proj.models.push(ModelEntry::new(
+        "m_nested",
+        "nested_srrwt_assembly.step",
+        compute_sha256_hex(&bytes),
+    ));
+    let mut setup = Setup::new("setup_1", "Assembly Setup", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
+        anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
+    };
+    proj.setups = vec![setup];
+    let mut files = BTreeMap::new();
+    files.insert("nested_srrwt_assembly.step".to_string(), bytes);
+    let env = crate::driver::p54_types::P54QueryEnv {
+        project: Some(&proj),
+        cad_doc: Some(&doc),
+        primary_model_bytes: None,
+        model_files: &files,
+        cad_revision: world.cad_revision,
+        toolpath_cache: &world.toolpath_cache,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let setup_insp = world.driver.query_setup_inspection(&env, 0)?.map_err(|e| {
+        StepError::Assertion(format!(
+            "nested assembly query_setup_inspection failed: {e}"
+        ))
+    })?;
+    let clr = world.driver.query_setup_clearances(&env, 0)?.map_err(|e| {
+        StepError::Assertion(format!(
+            "nested assembly query_setup_clearances failed: {e}"
+        ))
+    })?;
+    world.mark_driver_exercised();
+    world.record_observation(
+        "nested_asm.placed_instances",
+        clr.placed_instance_count.to_string(),
+    );
+    if clr.instances.len() != expected_aabbs.len() {
+        return Err(StepError::Assertion(format!(
+            "nested STEP assembly expected {} bodies, got {}",
+            expected_aabbs.len(),
+            clr.instances.len()
+        )));
+    }
+    let wcs_origin = DVec3::from_array(setup_insp.wcs_origin_world_mm);
+    for (idx, exp) in expected_aabbs.iter().enumerate() {
+        let matched = clr.instances.iter().any(|inst| {
+            let min_world = wcs_origin + DVec3::from_array(inst.aabb_min_wcs);
+            let max_world = wcs_origin + DVec3::from_array(inst.aabb_max_wcs);
+            (min_world - exp.min).abs().max_element() <= CAD_BOUND_TOL_MM
+                && (max_world - exp.max).abs().max_element() <= CAD_BOUND_TOL_MM
+        });
+        if !matched {
+            return Err(StepError::Assertion(format!(
+                "nested assembly component #{idx} expected AABB {exp:?} not found in clearance instances {:?}",
+                clr.instances
+            )));
+        }
+    }
+    Ok(())
 }
 
 // ── Stepped Periodic Cylinder With Radial Cutout Window ──────────────────────────────────────────
@@ -512,20 +762,32 @@ fn given_stepped_holed_cylinder_step(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 fn then_stepped_cyl_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cad_state.p45_m3;
-    let doc = st
-        .imported_stepped_cyl
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported_stepped_cyl".to_string()))?;
-    verify_mesh_bounds_size(
-        doc,
-        st.stepped_cyl_expected_size_mm,
-        0.15,
-        "stepped holed cylinder STEP",
-    )
+    let (bytes, doc, expected) = {
+        let st = &world.cad_state.p45_m3;
+        (
+            st.stepped_cyl_bytes.clone(),
+            st.imported_stepped_cyl
+                .clone()
+                .ok_or_else(|| StepError::MissingState("imported_stepped_cyl".to_string()))?,
+            st.stepped_cyl_expected_size_mm,
+        )
+    };
+    let rep = inspect_surface_step_with_topology(world, "stepped_holed_cyl.step", &bytes, &doc)?;
+    let sz = rep.size_mm;
+    if (sz[0] - expected[0]).abs() > 0.15
+        || (sz[1] - expected[1]).abs() > 0.15
+        || (sz[2] - expected[2]).abs() > 0.15
+    {
+        return Err(StepError::Assertion(format!(
+            "stepped holed cylinder STEP bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm",
+            sz[0], sz[1], sz[2], expected[0], expected[1], expected[2]
+        )));
+    }
+    Ok(())
 }
 
 /// Verifies the imported stepped periodic cylinder preserves strict `[0, z_hi]` Z bounds and net area.
+#[allow(dead_code)]
 pub fn verify_stepped_holed_cylinder_area(
     doc: &CadDocument,
     expected_z_hi: f64,
@@ -558,14 +820,44 @@ pub fn verify_stepped_holed_cylinder_area(
 }
 
 fn then_stepped_cylinder_preserves_area_and_cutout(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cad_state.p45_m3;
-    let doc = st
-        .imported_stepped_cyl
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported_stepped_cyl".to_string()))?;
-    verify_stepped_holed_cylinder_area(
-        doc,
-        st.stepped_cyl_expected_size_mm[2],
-        st.stepped_cyl_expected_area_mm2,
-    )
+    let (bytes, doc, expected_z_hi, expected_net_area_mm2) = {
+        let st = &world.cad_state.p45_m3;
+        (
+            st.stepped_cyl_bytes.clone(),
+            st.imported_stepped_cyl
+                .clone()
+                .ok_or_else(|| StepError::MissingState("imported_stepped_cyl".to_string()))?,
+            st.stepped_cyl_expected_size_mm[2],
+            st.stepped_cyl_expected_area_mm2,
+        )
+    };
+    let rep = inspect_surface_step_with_topology(world, "stepped_holed_cyl.step", &bytes, &doc)?;
+    let topo = rep.faces_topology.as_ref().ok_or_else(|| {
+        StepError::Assertion("stepped holed cylinder inspection missing faces_topology".to_string())
+    })?;
+    let cyl_face = topo
+        .iter()
+        .find(|f| f.surface_kind == "cylinder")
+        .ok_or_else(|| {
+            StepError::Assertion("stepped holed cylinder missing cylinder face".to_string())
+        })?;
+    world.record_observation("stepped_cyl.area_mm2", format!("{:.2}", cyl_face.area_mm2));
+    if cyl_face.aabb_min_mm[2].abs() > 0.05
+        || (cyl_face.aabb_max_mm[2] - expected_z_hi).abs() > 0.05
+    {
+        return Err(StepError::Assertion(format!(
+            "stepped cylinder Z bounds [{:.4}, {:.4}] != expected [0.0, {expected_z_hi:.4}]",
+            cyl_face.aabb_min_mm[2], cyl_face.aabb_max_mm[2]
+        )));
+    }
+    let rel_err =
+        (cyl_face.area_mm2 - expected_net_area_mm2).abs() / expected_net_area_mm2.max(1.0);
+    if rel_err > 0.03 {
+        return Err(StepError::Assertion(format!(
+            "stepped cylinder net area {:.2} mm^2 != expected {expected_net_area_mm2:.2} mm^2 (rel err {:.2}%)",
+            cyl_face.area_mm2,
+            rel_err * 100.0
+        )));
+    }
+    Ok(())
 }

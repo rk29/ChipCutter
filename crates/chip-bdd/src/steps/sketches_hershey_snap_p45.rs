@@ -250,6 +250,7 @@ fn when_place_hershey_lowercase_digits_punct(
 
 /// Verifies a single Hershey font produced open single-pass strokes covering lowercase, digits,
 /// and punctuation at the expected cap height with zero filled outline regions.
+#[allow(dead_code)]
 pub fn verify_single_hershey_font_open_strokes(
     obs: &HersheyFontObservation,
     expected_cap_height_mm: f64,
@@ -321,13 +322,47 @@ fn then_single_hershey_font_produces_open_strokes(
 ) -> Result<(), StepError> {
     let font = args.param::<HersheyFontChoice>("font")?;
     let expected_h = args.var_num("height")?;
-    let obs = world
-        .sketches
-        .p45_m2
-        .hershey_observations
-        .get(&font)
-        .ok_or_else(|| StepError::MissingState(format!("Hershey observation for {font:?}")))?;
-    verify_single_hershey_font_open_strokes(obs, expected_h)
+    let sketch_id = world
+        .project
+        .as_ref()
+        .and_then(|p| p.sketches.first())
+        .map(|s| s.id.clone())
+        .ok_or_else(|| StepError::MissingState("Hershey sketch".to_string()))?;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
+        .map_err(|e| StepError::Assertion(format!("Hershey sketch inspection failed: {e}")))?;
+    world.record_observation("hershey.open_chains", rep.open_chain_count.to_string());
+    world.record_observation("hershey.max_y_mm", format!("{:.3}", rep.aabb_max_xy[1]));
+    if rep.closed_region_count != 0 {
+        return Err(StepError::Assertion(format!(
+            "Hershey {font:?} single-line font unexpectedly produced {} filled outline region(s)",
+            rep.closed_region_count
+        )));
+    }
+    if rep.open_chain_count < 50 {
+        return Err(StepError::Assertion(format!(
+            "Hershey {font:?} single-line font produced only {} open strokes (expected >= 50)",
+            rep.open_chain_count
+        )));
+    }
+    if !rep.has_geometry {
+        return Err(StepError::Assertion(format!(
+            "Hershey {font:?} produced no sketch geometry"
+        )));
+    }
+    if (rep.aabb_max_xy[1] - expected_h).abs() > 0.25 * expected_h {
+        return Err(StepError::Assertion(format!(
+            "Hershey {font:?} cap height max.y={:.3} mm differs from expected {expected_h:.3} mm",
+            rep.aabb_max_xy[1]
+        )));
+    }
+    if rep.aabb_min_xy[1] >= -0.05 * expected_h {
+        return Err(StepError::Assertion(format!(
+            "Hershey {font:?} missing lowercase descenders (min.y={:.3} mm)",
+            rep.aabb_min_xy[1]
+        )));
+    }
+    Ok(())
 }
 
 // ── Scenario 2: Mirrored multi-line single-line engraving signage ────────────────────────────────
@@ -387,6 +422,7 @@ fn when_place_mirrored_multiline_hershey(
 
 /// Verifies `obs` spans multiple vertical lines and is horizontally mirrored (`x -> -x`) relative
 /// to the unmirrored reference with matching bounding width.
+#[allow(dead_code)]
 pub fn verify_mirrored_multiline_hershey(
     obs: &MirroredMultilineObservation,
 ) -> Result<(), StepError> {
@@ -440,19 +476,72 @@ fn then_mirrored_multiline_strokes_verified(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected_h = args.var_num("height")?;
-    let obs = world
-        .sketches
-        .p45_m2
-        .mirrored_multiline
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mirrored_multiline observation".to_string()))?;
-    if (obs.cap_height_mm - expected_h).abs() > 1e-3 {
+    let (sketch_id, line_spacing_factor, u_bb) = {
+        let obs = world
+            .sketches
+            .p45_m2
+            .mirrored_multiline
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("mirrored_multiline observation".to_string()))?;
+        let sid = world
+            .project
+            .as_ref()
+            .and_then(|p| p.sketches.first())
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState("mirrored Hershey sketch".to_string()))?;
+        (
+            sid,
+            obs.line_spacing_factor,
+            polylines_aabb(&obs.unmirrored_reference_strokes),
+        )
+    };
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
+        .map_err(|e| {
+            StepError::Assertion(format!("mirrored Hershey sketch inspection failed: {e}"))
+        })?;
+    world.record_observation("mirrored.open_chains", rep.open_chain_count.to_string());
+    world.record_observation("mirrored.y_span_mm", format!("{:.3}", rep.size_xy[1]));
+    if rep.closed_region_count != 0 || rep.open_chain_count == 0 {
         return Err(StepError::Assertion(format!(
-            "mirrored Hershey height {:.3} mm != expected {expected_h:.3} mm",
-            obs.cap_height_mm
+            "mirrored multi-line Hershey expected open strokes with 0 closed regions, got {} open / {} closed",
+            rep.open_chain_count, rep.closed_region_count
         )));
     }
-    verify_mirrored_multiline_hershey(obs)
+    let has_mirrored_multiline = rep.entities.iter().any(|e| {
+        e.text_mode.as_deref() == Some("single_line_stroke")
+            && e.text_mirror_x == Some(true)
+            && e.text_line_count.unwrap_or(0) >= 2
+    });
+    if !has_mirrored_multiline {
+        return Err(StepError::Assertion(
+            "inspected sketch did not report a mirrored multi-line single_line_stroke text entity"
+                .to_string(),
+        ));
+    }
+    let expected_min_h = expected_h * (1.0 + 0.85 * line_spacing_factor);
+    if rep.size_xy[1] < expected_min_h {
+        return Err(StepError::Assertion(format!(
+            "mirrored multi-line Y span {:.3} mm is too small for 2 stacked lines (expected >= {expected_min_h:.3} mm)",
+            rep.size_xy[1]
+        )));
+    }
+    if (rep.size_xy[0] - u_bb.size().x).abs() > 0.1 {
+        return Err(StepError::Assertion(format!(
+            "mirrored bounding width {:.3} mm differs from unmirrored width {:.3} mm",
+            rep.size_xy[0],
+            u_bb.size().x
+        )));
+    }
+    let min_x_err = (rep.aabb_min_xy[0] - (-u_bb.max.x)).abs();
+    let max_x_err = (rep.aabb_max_xy[0] - (-u_bb.min.x)).abs();
+    if min_x_err > 0.1 || max_x_err > 0.1 {
+        return Err(StepError::Assertion(format!(
+            "mirrored X range [{:.3}, {:.3}] is not the horizontal mirror of [{:.3}, {:.3}]",
+            rep.aabb_min_xy[0], rep.aabb_max_xy[0], u_bb.min.x, u_bb.max.x
+        )));
+    }
+    Ok(())
 }
 
 // ── Scenario 3: Interactive 2D sketch snapping (`IP` + `GUI`; `CLI`/`MCP` -> N/A) ────────────────

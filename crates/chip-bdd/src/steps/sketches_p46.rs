@@ -928,12 +928,20 @@ fn then_verify_imported_transformed_sketch(
 ) -> Result<(), StepError> {
     let scale = args.var_num("scale")?;
     let rot = args.var_num("angle")?;
-    let post = world
+    let sketch_id = world
         .p46
         .sketch_post_report
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("post sketch report".into()))?;
-    verify_imported_transformed_sketch(post, scale, rot)
+        .map(|r| r.sketch_id.clone())
+        .or_else(|| {
+            world
+                .project
+                .as_ref()
+                .and_then(|p| p.sketches.last().map(|s| s.id.clone()))
+        })
+        .ok_or_else(|| StepError::MissingState("imported sketch_id".into()))?;
+    let post = query_p46_sketch_report(world, &sketch_id)?;
+    verify_imported_transformed_sketch(&post, scale, rot)
 }
 
 fn when_attempt_invalid_scale(
@@ -1007,20 +1015,7 @@ pub(crate) fn verify_invalid_scale_rejected(
 }
 
 fn then_verify_invalid_scale_rejected(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let post = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::InspectSketch {
-            sketch_id: "sketch_1".into(),
-        },
-    )?;
-    let P46CoreOutcome::Sketch(post_rep) = post else {
-        return Err(StepError::Execution("expected Sketch outcome".into()));
-    };
+    let post_rep = query_p46_sketch_report(world, "sketch_1")?;
     let pre_rep = world
         .p46
         .sketch_pre_report

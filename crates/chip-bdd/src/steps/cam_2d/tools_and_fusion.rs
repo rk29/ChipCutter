@@ -5,7 +5,7 @@
 use chip_math::{DisplayUnit, METERS_PER_FOOT, MM_PER_INCH};
 use chip_project::{DiagnosticSeverity, ProjectDocument, ProjectValidationReport};
 use chip_tools::{
-    ChipThinningHint, CoolantMode, CutterGeometry, CuttingPreset, FusionImportError,
+    ChipThinningHint, CoolantMode, CutterGeometry, CutterKind, CuttingPreset, FusionImportError,
     FusionImportReport, chipload_from_feed, feed_from_chipload, rpm_from_surface_speed,
     surface_speed_from_rpm,
 };
@@ -443,62 +443,110 @@ fn then_fusion_cutters_and_presets_converted(
 ) -> Result<(), StepError> {
     let expected_tools = args.usize("tools")?;
     let expected_presets = args.usize("presets")?;
-    let st = &world.cam_2d;
-    let rep = st
-        .fusion_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fusion_report".to_string()))?;
+    let (
+        imported_tool_count,
+        imported_preset_count,
+        tools,
+        exp_flat_d,
+        exp_flat_rpm,
+        exp_flat_fz,
+        exp_ball_d_in,
+        exp_ball_sfm,
+        exp_chamfer_ang,
+        exp_drill_d,
+        exp_tm_pitch,
+    ) = {
+        let st = &world.cam_2d;
+        let rep = st
+            .fusion_report
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("fusion_report".to_string()))?;
+        (
+            rep.imported_tool_count,
+            rep.imported_preset_count,
+            rep.library.tools.clone(),
+            st.fusion_metric_flat_d_mm,
+            st.fusion_metric_flat_rpm,
+            st.fusion_metric_flat_fz,
+            st.fusion_inch_ball_d_in,
+            st.fusion_inch_ball_sfm,
+            st.fusion_chamfer_angle_deg,
+            st.fusion_drill_d_mm,
+            st.fusion_thread_pitch_mm,
+        )
+    };
 
-    if rep.imported_tool_count != expected_tools {
+    if imported_tool_count != expected_tools {
         return Err(StepError::Assertion(format!(
-            "expected {expected_tools} supported Fusion tools, got {}",
-            rep.imported_tool_count
+            "expected {expected_tools} supported Fusion tools, got {imported_tool_count}"
         )));
     }
-    if rep.imported_preset_count != expected_presets {
+    if imported_preset_count != expected_presets {
         return Err(StepError::Assertion(format!(
-            "expected {expected_presets} imported presets, got {}",
-            rep.imported_preset_count
+            "expected {expected_presets} imported presets, got {imported_preset_count}"
         )));
     }
 
-    let flat = rep
-        .library
-        .tools
+    let mut proj = ProjectDocument::new("Fusion Library Profile Audit");
+    for t in &tools {
+        proj.ensure_tool_embedded(t);
+    }
+    let empty_files = std::collections::BTreeMap::new();
+    let mut profiles = Vec::with_capacity(tools.len());
+    for t in &tools {
+        let env = crate::driver::p54_types::P54QueryEnv {
+            project: Some(&proj),
+            cad_doc: None,
+            primary_model_bytes: None,
+            model_files: &empty_files,
+            cad_revision: world.cad_revision,
+            toolpath_cache: &world.toolpath_cache,
+            sim_results: &[],
+            tool_library: None,
+            project_dir: None,
+            has_simulated_setup: false,
+        };
+        let prof = world
+            .driver
+            .query_tool_profile(&env, &t.id.0, &[])?
+            .map_err(|e| {
+                StepError::Assertion(format!("query_tool_profile('{}') failed: {e}", t.id.0))
+            })?;
+        world.mark_driver_exercised();
+        profiles.push((t, prof));
+    }
+
+    let (flat, flat_prof) = profiles
         .iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
+        .find(|(_, p)| p.cutter_kind == CutterKind::FlatEndmill)
         .ok_or_else(|| StepError::Assertion("missing imported FlatEndmill".to_string()))?;
-    if (flat.geometry.cutting_diameter_mm() - st.fusion_metric_flat_d_mm).abs() > 1e-6 {
+    if (flat_prof.cutting_diameter_mm - exp_flat_d).abs() > 1e-6 {
         return Err(StepError::Assertion(format!(
-            "imported flat diameter {:.4} != expected {:.4}",
-            flat.geometry.cutting_diameter_mm(),
-            st.fusion_metric_flat_d_mm
+            "imported flat diameter {:.4} != expected {exp_flat_d:.4}",
+            flat_prof.cutting_diameter_mm
         )));
     }
     let flat_preset = flat
         .presets
         .first()
         .ok_or_else(|| StepError::Assertion("missing flat preset".to_string()))?;
-    let expected_vf = feed_from_chipload(st.fusion_metric_flat_rpm, 3, st.fusion_metric_flat_fz);
+    let expected_vf = feed_from_chipload(exp_flat_rpm, 3, exp_flat_fz);
     if (flat_preset.cutting_feed_mm_min - expected_vf).abs() > 1e-2 {
         return Err(StepError::Assertion(format!(
-            "imported flat preset feed {:.2} != expected {:.2}",
-            flat_preset.cutting_feed_mm_min, expected_vf
+            "imported flat preset feed {:.2} != expected {expected_vf:.2}",
+            flat_preset.cutting_feed_mm_min
         )));
     }
 
-    let ball = rep
-        .library
-        .tools
+    let (ball, ball_prof) = profiles
         .iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. }))
+        .find(|(_, p)| p.cutter_kind == CutterKind::BallEndmill)
         .ok_or_else(|| StepError::Assertion("missing imported BallEndmill".to_string()))?;
-    let expected_ball_mm = st.fusion_inch_ball_d_in * MM_PER_INCH;
-    if (ball.geometry.cutting_diameter_mm() - expected_ball_mm).abs() > 1e-4 {
+    let expected_ball_mm = exp_ball_d_in * MM_PER_INCH;
+    if (ball_prof.cutting_diameter_mm - expected_ball_mm).abs() > 1e-4 {
         return Err(StepError::Assertion(format!(
-            "imported inch ball diameter {:.4} mm != expected {:.4} mm",
-            ball.geometry.cutting_diameter_mm(),
-            expected_ball_mm
+            "imported inch ball diameter {:.4} mm != expected {expected_ball_mm:.4} mm",
+            ball_prof.cutting_diameter_mm
         )));
     }
     if ball.native_unit != DisplayUnit::Inch {
@@ -511,53 +559,43 @@ fn then_fusion_cutters_and_presets_converted(
         .presets
         .first()
         .ok_or_else(|| StepError::Assertion("missing ball preset".to_string()))?;
-    let expected_vc_m_min = st.fusion_inch_ball_sfm * METERS_PER_FOOT;
+    let expected_vc_m_min = exp_ball_sfm * METERS_PER_FOOT;
     if (ball_preset.surface_speed_m_min - expected_vc_m_min).abs() > 1e-3 {
         return Err(StepError::Assertion(format!(
-            "imported inch SFM converted to {:.3} m/min != expected {:.3} m/min",
-            ball_preset.surface_speed_m_min, expected_vc_m_min
+            "imported inch SFM converted to {:.3} m/min != expected {expected_vc_m_min:.3} m/min",
+            ball_preset.surface_speed_m_min
         )));
     }
 
-    let has_chamfer = rep.library.tools.iter().any(|t| {
-        matches!(
-            t.geometry,
-            CutterGeometry::ChamferMill {
-                included_angle_deg,
-                ..
-            } if (included_angle_deg - st.fusion_chamfer_angle_deg).abs() < 1e-3
-        )
+    let has_chamfer = profiles.iter().any(|(_, p)| {
+        p.cutter_kind == CutterKind::ChamferMill
+            && p.included_angle_deg
+                .is_some_and(|a| (a - exp_chamfer_ang).abs() < 1e-3)
     });
     if !has_chamfer {
         return Err(StepError::Assertion(
             "missing imported ChamferMill with expected angle".to_string(),
         ));
     }
-    let has_drill = rep.library.tools.iter().any(|t| {
-        matches!(
-            t.geometry,
-            CutterGeometry::TwistDrill { diameter_mm, .. }
-                if (diameter_mm - st.fusion_drill_d_mm).abs() < 1e-4
-        )
+    let has_drill = profiles.iter().any(|(_, p)| {
+        p.cutter_kind == CutterKind::TwistDrill
+            && (p.cutting_diameter_mm - exp_drill_d).abs() < 1e-4
     });
     if !has_drill {
         return Err(StepError::Assertion(
             "missing imported TwistDrill with expected diameter".to_string(),
         ));
     }
-    let has_tm = rep.library.tools.iter().any(|t| {
-        matches!(
-            t.geometry,
-            CutterGeometry::ThreadMill { pitch_mm, .. }
-                if (pitch_mm - st.fusion_thread_pitch_mm).abs() < 1e-4
-        )
+    let has_tm = profiles.iter().any(|(t, p)| {
+        p.cutter_kind == CutterKind::ThreadMill
+            && matches!(t.geometry, CutterGeometry::ThreadMill { pitch_mm, .. } if (pitch_mm - exp_tm_pitch).abs() < 1e-4)
     });
     if !has_tm {
         return Err(StepError::Assertion(
             "missing imported ThreadMill with expected pitch".to_string(),
         ));
     }
-
+    world.record_observation("fusion.verified_profiles", profiles.len().to_string());
     Ok(())
 }
 

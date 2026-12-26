@@ -16,7 +16,7 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::{
         cad::{
-            mesh_formats_p44::verify_mesh_bounds_size,
+            mesh_formats_p44::{cad_doc_to_binary_stl_bytes, verify_mesh_bounds_size},
             state::{CAD_BOUND_TOL_MM, CAD_MEASURE_TOL_MM},
         },
         params::{ExtendedCadMeasureMetric, ModelTransformAction, ReloadWarningChange},
@@ -363,6 +363,7 @@ fn when_apply_model_transform_action(
 
 /// Verifies outward surface orientation (positive divergence-theorem signed volume AND outward
 /// planar normals) on a transformed or mirrored [`CadDocument`].
+#[allow(dead_code)]
 pub fn verify_mirrored_outward_orientation(doc: &CadDocument) -> Result<(), StepError> {
     if doc.render_mesh.pick_triangles.is_empty() {
         return Err(StepError::Assertion(
@@ -404,6 +405,7 @@ pub fn verify_mirrored_outward_orientation(doc: &CadDocument) -> Result<(), Step
 }
 
 /// Verifies a single [`ModelTransformAction`] transformed document's bounds and outward orientation.
+#[allow(dead_code)]
 pub fn verify_single_model_transform_action(
     action: ModelTransformAction,
     doc: &CadDocument,
@@ -454,24 +456,87 @@ fn then_single_model_transform_verified(
     world: &mut BddWorld,
     action: ModelTransformAction,
 ) -> Result<(), StepError> {
-    let orig_size = world
-        .cad_state
-        .model_transform
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_state.model_transform".to_string()))?
-        .size_mm;
-    let st = &world.cad_state.p45_m3;
-    let doc = match action {
-        ModelTransformAction::ConvertYUpToZUp => st
-            .yup_transformed_doc
+    let (orig_size, doc) = {
+        let mt = world
+            .cad_state
+            .model_transform
             .as_ref()
-            .ok_or_else(|| StepError::MissingState("yup_transformed_doc".to_string()))?,
-        ModelTransformAction::MirrorAcrossYzPlane => st
-            .mirrored_transformed_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("mirrored_transformed_doc".to_string()))?,
+            .ok_or_else(|| StepError::MissingState("cad_state.model_transform".to_string()))?;
+        let st = &world.cad_state.p45_m3;
+        let doc = match action {
+            ModelTransformAction::ConvertYUpToZUp => st
+                .yup_transformed_doc
+                .clone()
+                .ok_or_else(|| StepError::MissingState("yup_transformed_doc".to_string()))?,
+            ModelTransformAction::MirrorAcrossYzPlane => st
+                .mirrored_transformed_doc
+                .clone()
+                .ok_or_else(|| StepError::MissingState("mirrored_transformed_doc".to_string()))?,
+        };
+        (mt.size_mm, doc)
     };
-    verify_single_model_transform_action(action, doc, orig_size, CAD_BOUND_TOL_MM)
+    let stl_bytes = cad_doc_to_binary_stl_bytes(&doc);
+    let files = std::collections::BTreeMap::new();
+    let env = crate::driver::p54_types::P54QueryEnv {
+        project: None,
+        cad_doc: Some(&doc),
+        primary_model_bytes: Some(("transformed_model.stl", &stl_bytes)),
+        model_files: &files,
+        cad_revision: world.cad_revision,
+        toolpath_cache: &world.toolpath_cache,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let rep = world
+        .driver
+        .query_cad_inspection(&env, None, true, None)?
+        .map_err(|e| StepError::Assertion(format!("transform query_cad_inspection failed: {e}")))?;
+    world.mark_driver_exercised();
+    let [lx, ly, lz] = orig_size;
+    let expected = match action {
+        ModelTransformAction::ConvertYUpToZUp => [lx, lz, ly],
+        ModelTransformAction::MirrorAcrossYzPlane => [lx, ly, lz],
+    };
+    let sz = rep.size_mm;
+    world.record_observation(
+        "model_transform.size_mm",
+        format!("{:.3} x {:.3} x {:.3}", sz[0], sz[1], sz[2]),
+    );
+    world.record_observation(
+        "model_transform.all_normals_outward",
+        rep.all_face_normals_outward.to_string(),
+    );
+    if (sz[0] - expected[0]).abs() > CAD_BOUND_TOL_MM
+        || (sz[1] - expected[1]).abs() > CAD_BOUND_TOL_MM
+        || (sz[2] - expected[2]).abs() > CAD_BOUND_TOL_MM
+    {
+        return Err(StepError::Assertion(format!(
+            "{action:?} bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm",
+            sz[0], sz[1], sz[2], expected[0], expected[1], expected[2]
+        )));
+    }
+    if matches!(action, ModelTransformAction::MirrorAcrossYzPlane)
+        && ((rep.aabb_min_mm[0] + lx).abs() > CAD_BOUND_TOL_MM
+            || rep.aabb_max_mm[0].abs() > CAD_BOUND_TOL_MM)
+    {
+        return Err(StepError::Assertion(format!(
+            "mirrored X bounds [{:.3}, {:.3}] != expected [{:.3}, 0.000]",
+            rep.aabb_min_mm[0], rep.aabb_max_mm[0], -lx
+        )));
+    }
+    if !rep.all_face_normals_outward
+        || rep
+            .mesh_summary
+            .as_ref()
+            .is_some_and(|ms| ms.signed_volume_mm3 <= 1.0)
+    {
+        return Err(StepError::Assertion(format!(
+            "{action:?} transformed model reported inverted face normals"
+        )));
+    }
+    Ok(())
 }
 
 // ── Missing Edge Loop & Ambiguous Face Rematch Reload Warnings ───────────────────────────────────

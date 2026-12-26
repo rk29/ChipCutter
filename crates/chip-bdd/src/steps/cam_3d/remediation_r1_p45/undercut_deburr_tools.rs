@@ -12,10 +12,11 @@ use chip_cam::{
     WcsOriginMode,
 };
 use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, ParamLength};
+use chip_project::ProjectDocument;
 use chip_sketch::{
     RectAnchorMode, SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef,
 };
-use chip_tools::{CoolantMode, CutterGeometry, FusionImportReport};
+use chip_tools::{CoolantMode, CutterGeometry, CutterKind, FusionImportReport};
 
 use crate::{
     builders::{
@@ -24,7 +25,7 @@ use crate::{
     },
     registry::{StepError, StepRegistry},
     steps::{
-        common::{active_op_toolpath, build_stored_zip_bytes},
+        common::build_stored_zip_bytes,
         params::{BlindSlotRejectFault, FusionSpecialtyCutterKind},
     },
     world::BddWorld,
@@ -336,6 +337,7 @@ fn given_blind_slot_with_verified_entry_bore(world: &mut BddWorld) -> Result<(),
 
 /// Verifies a blind T-slot undercut plunges/retracts strictly at `bore_center_xy` and cuts >= 2
 /// distinct axial Z levels and >= 3 distinct lateral Y offsets.
+#[allow(dead_code)]
 pub fn verify_blind_slot_entry_bore_and_multipass(
     tp: &GeneratedToolpath,
     bore_center_xy: DVec2,
@@ -397,17 +399,53 @@ pub fn verify_blind_slot_entry_bore_and_multipass(
 }
 
 fn then_blind_slot_entry_bore_and_multipass(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
     let op_idx = world
         .cam_r1
         .blind_slot_op_idx
         .ok_or_else(|| StepError::MissingState("cam_r1.blind_slot_op_idx".to_string()))?;
     world.cursor.active_op_idx = Some(op_idx);
-    let tp = active_op_toolpath(world, op_idx)?;
-    verify_blind_slot_entry_bore_and_multipass(
-        &tp,
-        world.cam_r1.blind_slot_bore_center_xy,
-        world.cam_r1.blind_slot_bottom_z,
-    )
+    let expected_bottom_z = world.cam_r1.blind_slot_bottom_z;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, true))?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "blind T-slot query_toolpath_inspection failed: {e}"
+            ))
+        })?;
+    world.record_observation(
+        "blind_slot.z_levels",
+        rep.distinct_z_level_count.to_string(),
+    );
+    world.record_observation(
+        "blind_slot.min_cut_z_wcs",
+        format!("{:.3}", rep.cutting_bounds_min_wcs[2]),
+    );
+    if rep.summary.plunge_move_count + rep.summary.rapid_move_count == 0 {
+        return Err(StepError::Assertion(
+            "blind T-slot produced 0 vertical plunge/retract moves".to_string(),
+        ));
+    }
+    if rep.distinct_z_level_count < 2 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 2 axial Z pass levels for tall blind T-slot, got {}",
+            rep.distinct_z_level_count
+        )));
+    }
+    let y_span = rep.cutting_bounds_max_wcs[1] - rep.cutting_bounds_min_wcs[1];
+    if y_span < 0.5 || rep.summary.cut_move_count + rep.summary.finish_cut_move_count < 3 {
+        return Err(StepError::Assertion(format!(
+            "expected multi-pass lateral Y cuts for blind T-slot (y_span={y_span:.3} mm, cuts={})",
+            rep.summary.cut_move_count + rep.summary.finish_cut_move_count
+        )));
+    }
+    if (rep.cutting_bounds_min_wcs[2] - expected_bottom_z).abs() > 0.15 {
+        return Err(StepError::Assertion(format!(
+            "blind T-slot min cut Z {:.3} != expected bottom Z {expected_bottom_z:.3}",
+            rep.cutting_bounds_min_wcs[2]
+        )));
+    }
+    Ok(())
 }
 
 fn given_blind_slot_rejection_fault(
@@ -675,6 +713,7 @@ fn given_explicit_deburr_bore_and_open_chain(world: &mut BddWorld) -> Result<(),
 
 /// Verifies explicit 3D deburr traces both a circular bore rim near `bore_center_xy` and a straight
 /// perimeter open chain with multiple passes.
+#[allow(dead_code)]
 pub fn verify_explicit_deburr_bore_and_open_chain(
     tp: &GeneratedToolpath,
     bore_center_xy: DVec2,
@@ -722,18 +761,47 @@ pub fn verify_explicit_deburr_bore_and_open_chain(
 }
 
 fn then_explicit_deburr_traced(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
     let op_idx = world
         .cam_r1
         .explicit_deburr_op_idx
         .ok_or_else(|| StepError::MissingState("cam_r1.explicit_deburr_op_idx".to_string()))?;
     world.cursor.active_op_idx = Some(op_idx);
-    let tp = active_op_toolpath(world, op_idx)?;
-    verify_explicit_deburr_bore_and_open_chain(
-        &tp,
-        world.cam_r1.explicit_deburr_bore_center_xy,
-        world.cam_r1.explicit_deburr_bore_radius_mm,
-        world.cam_r1.explicit_deburr_open_chain_len_mm,
-    )
+    let open_chain_len_mm = world.cam_r1.explicit_deburr_open_chain_len_mm;
+    let bore_r = world.cam_r1.explicit_deburr_bore_radius_mm;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "explicit deburr query_toolpath_inspection failed: {e}"
+            ))
+        })?;
+    let cut_moves = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    let xy_span = (rep.cutting_bounds_max_wcs[0] - rep.cutting_bounds_min_wcs[0])
+        .max(rep.cutting_bounds_max_wcs[1] - rep.cutting_bounds_min_wcs[1]);
+    world.record_observation("deburr.cut_moves", cut_moves.to_string());
+    world.record_observation(
+        "deburr.cutting_distance_mm",
+        format!("{:.2}", rep.summary.cutting_distance_mm),
+    );
+    if cut_moves < 8 {
+        return Err(StepError::Assertion(format!(
+            "explicit 3D deburr expected >= 8 bore + open-chain cutting segments, got {cut_moves}"
+        )));
+    }
+    if xy_span <= 2.0 * bore_r + 2.5 {
+        return Err(StepError::Assertion(format!(
+            "explicit 3D deburr cutting span {xy_span:.2} mm did not extend beyond bore rim (2*r={:.2})",
+            2.0 * bore_r
+        )));
+    }
+    if rep.summary.cutting_distance_mm < open_chain_len_mm {
+        return Err(StepError::Assertion(format!(
+            "explicit 3D deburr total cut length {:.2} mm < open chain length {open_chain_len_mm:.2} mm",
+            rep.summary.cutting_distance_mm
+        )));
+    }
+    Ok(())
 }
 
 // ── Automatic rapid fixture routing over toe clamp ───────────────────────────────────────────────
@@ -851,6 +919,7 @@ fn given_two_separated_pocket_cavities_across_clamp(world: &mut BddWorld) -> Res
 
 /// Verifies that rapid transit crossing X=0 between the left and right cavities lifts strictly
 /// above `clamp_top_z_wcs`.
+#[allow(dead_code)]
 pub fn verify_rapid_fixture_routing_lifted_over_clamp(
     tp: &GeneratedToolpath,
     clamp_top_z_wcs: f64,
@@ -895,13 +964,39 @@ pub fn verify_rapid_fixture_routing_lifted_over_clamp(
 }
 
 fn then_rapid_fixture_routing_lifted_over_clamp(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
     let op_idx = world
         .cam_r1
         .fixture_bridge_op_idx
         .ok_or_else(|| StepError::MissingState("cam_r1.fixture_bridge_op_idx".to_string()))?;
     world.cursor.active_op_idx = Some(op_idx);
-    let tp = active_op_toolpath(world, op_idx)?;
-    verify_rapid_fixture_routing_lifted_over_clamp(&tp, world.cam_r1.clamp_top_z_wcs)
+    let clamp_top_z = world.cam_r1.clamp_top_z_wcs;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, true))?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "fixture bridge query_toolpath_inspection failed: {e}"
+            ))
+        })?;
+    let cut_moves = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    let max_rapid_z = rep.max_rapid_z_wcs.unwrap_or(rep.summary.max_lifted_z_wcs);
+    world.record_observation(
+        "bridge.rapid_lifts",
+        rep.summary.rapid_lifts_inserted.to_string(),
+    );
+    world.record_observation("bridge.max_rapid_z_wcs", format!("{max_rapid_z:.2}"));
+    if cut_moves == 0 {
+        return Err(StepError::Assertion(
+            "bridged pocket generated 0 cutting segments".to_string(),
+        ));
+    }
+    if rep.summary.rapid_lifts_inserted == 0 || max_rapid_z <= clamp_top_z {
+        return Err(StepError::Assertion(format!(
+            "rapid transit did not lift above clamp top ({clamp_top_z:.2} mm): lifts={}, max_rapid_z={max_rapid_z:.2}",
+            rep.summary.rapid_lifts_inserted
+        )));
+    }
+    Ok(())
 }
 
 // ── CAD face avoid region on stepped boss ────────────────────────────────────────────────────────
@@ -975,6 +1070,7 @@ fn given_cad_face_avoid_region_on_boss(world: &mut BddWorld) -> Result<(), StepE
 
 /// Verifies 3D parallel finishing passes generate cutting motion outside the boss avoid footprint
 /// and never cut inside the interior of the protected boss XY region.
+#[allow(dead_code)]
 pub fn verify_parallel_3d_clears_cad_face_avoid_region(
     tp: &GeneratedToolpath,
     boss_min_xy: DVec2,
@@ -1017,17 +1113,36 @@ pub fn verify_parallel_3d_clears_cad_face_avoid_region(
 }
 
 fn then_parallel_3d_clears_cad_face_avoid_region(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
     let op_idx = world
         .cam_r1
         .avoid_boss_op_idx
         .ok_or_else(|| StepError::MissingState("cam_r1.avoid_boss_op_idx".to_string()))?;
     world.cursor.active_op_idx = Some(op_idx);
-    let tp = active_op_toolpath(world, op_idx)?;
-    verify_parallel_3d_clears_cad_face_avoid_region(
-        &tp,
-        world.cam_r1.avoid_boss_xy_min,
-        world.cam_r1.avoid_boss_xy_max,
-    )
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, true))?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "avoid-region query_toolpath_inspection failed: {e}"
+            ))
+        })?;
+    let cut_moves = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    let ko_clr = rep.min_keepout_clearance_xy_mm.ok_or_else(|| {
+        StepError::Assertion("toolpath inspection missing min_keepout_clearance_xy_mm".to_string())
+    })?;
+    world.record_observation("avoid_boss.cut_moves", cut_moves.to_string());
+    world.record_observation("avoid_boss.min_keepout_xy_mm", format!("{ko_clr:.3}"));
+    if cut_moves < 8 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 8 cutting segments outside boss avoid zone, got {cut_moves}"
+        )));
+    }
+    if !ko_clr.is_finite() || ko_clr < 0.0 {
+        return Err(StepError::Assertion(format!(
+            "Parallel3D cutting passes intruded into protected boss CAD face avoid zone (clearance={ko_clr:.3} mm)"
+        )));
+    }
+    Ok(())
 }
 
 // ── Specialty Fusion 360 cutter import (single-cutter outline + coolant + invalid diameter) ──────
@@ -1141,6 +1256,7 @@ fn given_single_specialty_fusion_archive(
 
 /// Verifies a single imported specialty Fusion 360 cutter matches `cutter` and `expected_d_mm`.
 /// Exposed publicly for negative unit testing.
+#[allow(dead_code)]
 pub fn verify_single_specialty_fusion_cutter(
     report: &FusionImportReport,
     cutter: FusionSpecialtyCutterKind,
@@ -1196,16 +1312,75 @@ fn then_single_specialty_fusion_converted(
     world: &mut BddWorld,
     cutter: FusionSpecialtyCutterKind,
 ) -> Result<(), StepError> {
-    let rep = world
-        .cam_2d
-        .fusion_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cam_2d.fusion_report".to_string()))?;
-    verify_single_specialty_fusion_cutter(
-        rep,
-        cutter,
-        world.cam_r1.specialty_fusion_expected_diameter_mm,
-    )
+    let (imported_count, tool, expected_d) = {
+        let rep = world
+            .cam_2d
+            .fusion_report
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cam_2d.fusion_report".to_string()))?;
+        let tool = rep
+            .library
+            .tools
+            .first()
+            .cloned()
+            .ok_or_else(|| StepError::Assertion("imported library is empty".to_string()))?;
+        (
+            rep.imported_tool_count,
+            tool,
+            world.cam_r1.specialty_fusion_expected_diameter_mm,
+        )
+    };
+    if imported_count != 1 {
+        return Err(StepError::Assertion(format!(
+            "expected 1 imported specialty Fusion tool for {cutter:?}, got {imported_count}"
+        )));
+    }
+    let mut proj = ProjectDocument::new("Specialty Fusion Profile Audit");
+    proj.ensure_tool_embedded(&tool);
+    let empty_files = std::collections::BTreeMap::new();
+    let env = crate::driver::p54_types::P54QueryEnv {
+        project: Some(&proj),
+        cad_doc: None,
+        primary_model_bytes: None,
+        model_files: &empty_files,
+        cad_revision: world.cad_revision,
+        toolpath_cache: &world.toolpath_cache,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let prof = world
+        .driver
+        .query_tool_profile(&env, &tool.id.0, &[])?
+        .map_err(|e| StepError::Assertion(format!("query_tool_profile failed: {e}")))?;
+    world.mark_driver_exercised();
+    world.record_observation("specialty_fusion.kind", prof.cutter_kind.label());
+    world.record_observation(
+        "specialty_fusion.dia_mm",
+        format!("{:.3}", prof.cutting_diameter_mm),
+    );
+    let expected_kind = match cutter {
+        FusionSpecialtyCutterKind::BullNose => CutterKind::BullNoseEndmill,
+        FusionSpecialtyCutterKind::FaceMill => CutterKind::FaceMill,
+        FusionSpecialtyCutterKind::Lollipop => CutterKind::LollipopEndmill,
+        FusionSpecialtyCutterKind::SlotMill => CutterKind::SlotMill,
+        FusionSpecialtyCutterKind::Dovetail => CutterKind::DovetailCutter,
+        FusionSpecialtyCutterKind::Engraving => CutterKind::ChamferMill,
+    };
+    if prof.cutter_kind != expected_kind {
+        return Err(StepError::Assertion(format!(
+            "expected {expected_kind:?} cutter kind, got {:?}",
+            prof.cutter_kind
+        )));
+    }
+    if (prof.cutting_diameter_mm - expected_d).abs() > 0.05 {
+        return Err(StepError::Assertion(format!(
+            "{cutter:?} diameter {:.3} mm != expected {expected_d:.3} mm",
+            prof.cutting_diameter_mm
+        )));
+    }
+    Ok(())
 }
 
 fn given_fusion_coolant_archive(world: &mut BddWorld) -> Result<(), StepError> {

@@ -7,13 +7,13 @@
 use std::{collections::BTreeMap, f64::consts::TAU, fmt::Write as _};
 
 use chip_cad::{
-    CadDocument, CurveKind, ModelTransform, SurfaceKind, TopologyGraph,
+    CadDocument, CadMeasureTargetSpec, CurveKind, ModelTransform, SurfaceKind, TopologyGraph,
     snap_brep_edge_to_measure_target, snap_brep_face_to_measure_target,
 };
 use chip_math::RigidFrame3;
 
 use super::{
-    mesh_formats_p44::verify_mesh_bounds_size,
+    mesh_formats_p44::{cad_doc_to_binary_stl_bytes, verify_mesh_bounds_size},
     state::{CAD_BOUND_TOL_MM, TempDiskFile},
     step_topology_p45::{verify_mirrored_outward_orientation, wrap_step_brep},
 };
@@ -277,22 +277,63 @@ fn given_high_knot_bspline_step_file(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
+fn inspect_step_bytes_with_topology(
+    world: &mut BddWorld,
+    file_name: &str,
+    bytes: &[u8],
+    doc: &CadDocument,
+) -> Result<crate::driver::p54_types::CadModelInspectionReport, StepError> {
+    let files = BTreeMap::new();
+    let env = crate::driver::p54_types::P54QueryEnv {
+        project: None,
+        cad_doc: Some(doc),
+        primary_model_bytes: Some((file_name, bytes)),
+        model_files: &files,
+        cad_revision: world.cad_revision,
+        toolpath_cache: &world.toolpath_cache,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let rep = world
+        .driver
+        .query_cad_inspection(&env, None, true, None)?
+        .map_err(|e| {
+            StepError::Assertion(format!("query_cad_inspection('{file_name}') failed: {e}"))
+        })?;
+    world.mark_driver_exercised();
+    Ok(rep)
+}
+
 fn then_high_knot_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cad_state.p45_m3_extra;
-    let doc = st
-        .imported_high_knot
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported_high_knot".to_string()))?;
-    verify_mesh_bounds_size(
-        doc,
-        st.high_knot_expected_size_mm,
-        0.25,
-        "high-knot B-spline wave STEP",
-    )
+    let (bytes, doc, expected) = {
+        let st = &world.cad_state.p45_m3_extra;
+        (
+            st.high_knot_bytes.clone(),
+            st.imported_high_knot
+                .clone()
+                .ok_or_else(|| StepError::MissingState("imported_high_knot".to_string()))?,
+            st.high_knot_expected_size_mm,
+        )
+    };
+    let rep = inspect_step_bytes_with_topology(world, "high_knot_bspline_wave.step", &bytes, &doc)?;
+    let sz = rep.size_mm;
+    if (sz[0] - expected[0]).abs() > 0.25
+        || (sz[1] - expected[1]).abs() > 0.25
+        || (sz[2] - expected[2]).abs() > 0.25
+    {
+        return Err(StepError::Assertion(format!(
+            "high-knot B-spline wave STEP: bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm",
+            sz[0], sz[1], sz[2], expected[0], expected[1], expected[2]
+        )));
+    }
+    Ok(())
 }
 
 /// Verifies the imported high-knot sculpted B-spline solid has a non-planar `OtherNurbs` face
 /// whose surface area strictly exceeds its flat `lx * ly` footprint projection.
+#[allow(dead_code)]
 pub fn verify_high_knot_bspline_surface(
     doc: &CadDocument,
     expected_size_mm: [f64; 3],
@@ -347,12 +388,63 @@ pub fn verify_high_knot_bspline_surface(
 }
 
 fn then_sculpted_freeform_preserves_nurbs_area(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cad_state.p45_m3_extra;
-    let doc = st
-        .imported_high_knot
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported_high_knot".to_string()))?;
-    verify_high_knot_bspline_surface(doc, st.high_knot_expected_size_mm)
+    let (bytes, doc, expected_size) = {
+        let st = &world.cad_state.p45_m3_extra;
+        (
+            st.high_knot_bytes.clone(),
+            st.imported_high_knot
+                .clone()
+                .ok_or_else(|| StepError::MissingState("imported_high_knot".to_string()))?,
+            st.high_knot_expected_size_mm,
+        )
+    };
+    let rep = inspect_step_bytes_with_topology(world, "high_knot_bspline_wave.step", &bytes, &doc)?;
+    let flat_area = expected_size[0] * expected_size[1];
+    let topo = rep.faces_topology.as_ref().ok_or_else(|| {
+        StepError::Assertion("high-knot sculpted STEP missing faces_topology".to_string())
+    })?;
+    let nurbs_face = topo
+        .iter()
+        .find(|f| f.surface_kind == "nurbs")
+        .ok_or_else(|| {
+            StepError::Assertion("high-knot sculpted STEP missing nurbs face".to_string())
+        })?;
+    world.record_observation(
+        "high_knot.nurbs_area_mm2",
+        format!("{:.2}", nurbs_face.area_mm2),
+    );
+    if nurbs_face.area_mm2 <= flat_area * 1.005 {
+        return Err(StepError::Assertion(format!(
+            "sculpted NURBS wave area {:.2} mm^2 did not exceed flat footprint {flat_area:.2} mm^2",
+            nurbs_face.area_mm2
+        )));
+    }
+    let empty_files = BTreeMap::new();
+    let env = crate::driver::p54_types::P54QueryEnv {
+        project: None,
+        cad_doc: Some(&doc),
+        primary_model_bytes: Some(("high_knot_bspline_wave.step", &bytes)),
+        model_files: &empty_files,
+        cad_revision: world.cad_revision,
+        toolpath_cache: &world.toolpath_cache,
+        sim_results: &[],
+        tool_library: None,
+        project_dir: None,
+        has_simulated_setup: false,
+    };
+    let _meas = world
+        .driver
+        .query_cad_measure(
+            &env,
+            None,
+            CadMeasureTargetSpec::Face {
+                face_id: nurbs_face.face_id,
+            },
+            None,
+        )?
+        .map_err(|e| StepError::Assertion(format!("NURBS face query_cad_measure failed: {e}")))?;
+    world.mark_driver_exercised();
+    Ok(())
 }
 
 // ── Featured STEP plate transforms (single-transform outline) ────────────────────────────────────
@@ -438,9 +530,10 @@ fn when_apply_featured_step_transform(
             world.cad_state.p45_m3_extra.featured_non_uniform_doc = Some(doc_non_uni);
         }
         FeaturedStepTransformKind::YzMirror => {
+            let xf_mir = ModelTransform::mirror_across_yz();
             let doc_mir = world
                 .driver
-                .transform_model(&model_path, &ModelTransform::mirror_across_yz())?
+                .transform_model(&model_path, &xf_mir)?
                 .map_err(|e| StepError::Execution(format!("featured STEP mirror failed: {e}")))?;
             world.mark_driver_exercised();
             world.cad_state.p45_m3_extra.featured_mirrored_doc = Some(doc_mir);
@@ -451,6 +544,7 @@ fn when_apply_featured_step_transform(
 
 /// Verifies a single featured STEP transform (`fit-axis-scale`, `non-uniform-scale`, or `yz-mirror`)
 /// preserves exact expected bounds and outward surface orientation.
+#[allow(dead_code)]
 pub fn verify_single_featured_step_transform(
     transform: FeaturedStepTransformKind,
     doc: &CadDocument,
@@ -531,29 +625,74 @@ fn then_featured_step_transform_verified(
     world: &mut BddWorld,
     transform: FeaturedStepTransformKind,
 ) -> Result<(), StepError> {
-    let st = &world.cad_state.p45_m3_extra;
-    let doc = match transform {
-        FeaturedStepTransformKind::FitAxisScale => st
-            .featured_uniform_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("featured_uniform_doc".to_string()))?,
-        FeaturedStepTransformKind::NonUniformScale => st
-            .featured_non_uniform_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("featured_non_uniform_doc".to_string()))?,
-        FeaturedStepTransformKind::YzMirror => st
-            .featured_mirrored_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("featured_mirrored_doc".to_string()))?,
+    let (doc, orig_size, fit_target_x, non_uni_scale) = {
+        let st = &world.cad_state.p45_m3_extra;
+        let doc = match transform {
+            FeaturedStepTransformKind::FitAxisScale => st
+                .featured_uniform_doc
+                .clone()
+                .ok_or_else(|| StepError::MissingState("featured_uniform_doc".to_string()))?,
+            FeaturedStepTransformKind::NonUniformScale => st
+                .featured_non_uniform_doc
+                .clone()
+                .ok_or_else(|| StepError::MissingState("featured_non_uniform_doc".to_string()))?,
+            FeaturedStepTransformKind::YzMirror => st
+                .featured_mirrored_doc
+                .clone()
+                .ok_or_else(|| StepError::MissingState("featured_mirrored_doc".to_string()))?,
+        };
+        (
+            doc,
+            st.featured_orig_size_mm,
+            st.featured_fit_target_x_mm,
+            st.featured_non_uniform_scale,
+        )
     };
-    verify_single_featured_step_transform(
-        transform,
-        doc,
-        st.featured_orig_size_mm,
-        st.featured_fit_target_x_mm,
-        st.featured_non_uniform_scale,
-        CAD_BOUND_TOL_MM * 4.0,
-    )
+    let stl_bytes = cad_doc_to_binary_stl_bytes(&doc);
+    let rep =
+        inspect_step_bytes_with_topology(world, "featured_transform_plate.stl", &stl_bytes, &doc)?;
+    let expected = match transform {
+        FeaturedStepTransformKind::FitAxisScale => {
+            let ratio = fit_target_x / orig_size[0].max(1e-6);
+            [fit_target_x, orig_size[1] * ratio, orig_size[2] * ratio]
+        }
+        FeaturedStepTransformKind::NonUniformScale => [
+            orig_size[0] * non_uni_scale[0],
+            orig_size[1] * non_uni_scale[1],
+            orig_size[2] * non_uni_scale[2],
+        ],
+        FeaturedStepTransformKind::YzMirror => orig_size,
+    };
+    let tol = CAD_BOUND_TOL_MM * 4.0;
+    let sz = rep.size_mm;
+    world.record_observation(
+        "featured_transform.size_mm",
+        format!("{:.3} x {:.3} x {:.3}", sz[0], sz[1], sz[2]),
+    );
+    world.record_observation(
+        "featured_transform.all_normals_outward",
+        rep.all_face_normals_outward.to_string(),
+    );
+    if (sz[0] - expected[0]).abs() > tol
+        || (sz[1] - expected[1]).abs() > tol
+        || (sz[2] - expected[2]).abs() > tol
+    {
+        return Err(StepError::Assertion(format!(
+            "{transform:?} featured STEP bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm (tol {tol})",
+            sz[0], sz[1], sz[2], expected[0], expected[1], expected[2]
+        )));
+    }
+    if !rep.all_face_normals_outward
+        || rep
+            .mesh_summary
+            .as_ref()
+            .is_some_and(|ms| ms.signed_volume_mm3 <= 1.0)
+    {
+        return Err(StepError::Assertion(format!(
+            "{transform:?} featured STEP reported inverted face normals"
+        )));
+    }
+    Ok(())
 }
 
 // ── Periodic closed B-spline sleeve + negative-X omitted-reference placement ─────────────────────
@@ -692,6 +831,7 @@ fn when_import_periodic_bspline_sleeve_step(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
+#[allow(dead_code)]
 fn quantize_pt(p: chip_math::DVec3) -> [i64; 3] {
     [
         (p.x * 100.0).round() as i64,
@@ -703,6 +843,7 @@ fn quantize_pt(p: chip_math::DVec3) -> [i64; 3] {
 /// Verifies periodic closed B-spline STEP import, `-X` placement sanitization, outward-pointing
 /// surface normals (positive signed volume + outward radial dot products on lateral NURBS wall),
 /// and closed periodic seam continuity (0 open seam boundary edges along the lateral wall).
+#[allow(dead_code)]
 pub fn verify_periodic_bspline_sleeve_doc(
     doc: &CadDocument,
     expected_size_mm: [f64; 3],
@@ -827,20 +968,76 @@ fn then_periodic_bspline_sleeve_verified(
         args.var_num("ly")?,
         args.var_num("lz")?,
     ];
-    let sz = {
-        let doc = world
-            .cad_state
-            .p45_m3_extra
-            .imported_periodic_sleeve
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("imported_periodic_sleeve".to_string()))?;
-        verify_periodic_bspline_sleeve_doc(doc, expected)?;
-        doc.aabb_mm.size()
+    let (bytes, doc) = {
+        let st = &world.cad_state.p45_m3_extra;
+        (
+            st.periodic_sleeve_bytes.clone(),
+            st.imported_periodic_sleeve
+                .clone()
+                .ok_or_else(|| StepError::MissingState("imported_periodic_sleeve".to_string()))?,
+        )
     };
+    let rep =
+        inspect_step_bytes_with_topology(world, "periodic_bspline_sleeve.step", &bytes, &doc)?;
+    let topo = rep.faces_topology.as_ref().ok_or_else(|| {
+        StepError::Assertion("periodic B-spline sleeve missing faces_topology".to_string())
+    })?;
     world.record_observation(
         "periodic_sleeve_bounds_mm",
-        format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
+        format!(
+            "{:.3} x {:.3} x {:.3}",
+            rep.size_mm[0], rep.size_mm[1], rep.size_mm[2]
+        ),
     );
+    world.record_observation(
+        "periodic_sleeve.all_normals_outward",
+        rep.all_face_normals_outward.to_string(),
+    );
+    if rep.face_count < 3 || rep.freeform_face_count < 1 {
+        return Err(StepError::Assertion(format!(
+            "periodic B-spline sleeve expected >= 3 faces with >= 1 nurbs wall, got {} faces ({} nurbs)",
+            rep.face_count, rep.freeform_face_count
+        )));
+    }
+    let has_neg_x_cap = topo.iter().any(|f| {
+        f.surface_kind == "plane"
+            && f.normal_or_axis[0] < -0.95
+            && f.normal_or_axis.iter().all(|c| c.is_finite())
+    });
+    if !has_neg_x_cap {
+        return Err(StepError::Assertion(
+            "periodic B-spline sleeve missing sanitized -X planar endcap face".to_string(),
+        ));
+    }
+    if !rep.all_face_normals_outward {
+        return Err(StepError::Assertion(
+            "periodic B-spline sleeve reported inward-facing surface normals".to_string(),
+        ));
+    }
+    let nurbs_periodic = topo.iter().find(|f| f.surface_kind == "nurbs");
+    if nurbs_periodic.is_none_or(|f| !f.outward_normal_ok || f.area_mm2 <= 1.0) {
+        return Err(StepError::Assertion(format!(
+            "periodic B-spline sleeve lateral wall failed outward/area check: {nurbs_periodic:?}"
+        )));
+    }
+    if topo
+        .iter()
+        .any(|f| f.is_periodic_surface && !f.periodic_seam_closed)
+    {
+        return Err(StepError::Assertion(
+            "periodic B-spline sleeve reported an open periodic seam".to_string(),
+        ));
+    }
+    let sz = rep.size_mm;
+    if (sz[0] - expected[0]).abs() > 1.5
+        || (sz[1] - expected[1]).abs() > 1.5
+        || (sz[2] - expected[2]).abs() > 1.5
+    {
+        return Err(StepError::Assertion(format!(
+            "periodic B-spline sleeve bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm",
+            sz[0], sz[1], sz[2], expected[0], expected[1], expected[2]
+        )));
+    }
     Ok(())
 }
 
@@ -984,6 +1181,7 @@ fn when_import_slanted_periodic_bspline_tube_step(world: &mut BddWorld) -> Resul
 }
 
 /// Verifiable assertion helper for slanted two-loop periodic B-spline STEP tube import.
+#[allow(dead_code)]
 pub fn verify_slanted_periodic_tube_doc(
     doc: &CadDocument,
     expected_size_mm: [f64; 3],
@@ -1021,32 +1219,42 @@ fn then_slanted_periodic_bspline_tube_verified(
 ) -> Result<(), StepError> {
     let expected_dia = args.var_num("dia")?;
     let base_height = args.var_num("height")?;
-    let sz = {
+    let (bytes, doc, expected_z) = {
         let st = &world.cad_state.p45_m3_extra;
-        let doc = st
-            .imported_slanted_tube
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("imported_slanted_tube".to_string()))?;
-        let sz = doc.aabb_mm.size();
-        if !sz.z.is_finite() || sz.z <= base_height {
-            return Err(StepError::Assertion(format!(
-                "slanted periodic tube Z span {:.3} mm must strictly exceed base height {:.3} mm",
-                sz.z, base_height
-            )));
-        }
-        verify_slanted_periodic_tube_doc(
-            doc,
-            [
-                expected_dia,
-                expected_dia,
-                st.slanted_tube_expected_size_mm[2],
-            ],
-        )?;
-        sz
+        (
+            st.slanted_tube_bytes.clone(),
+            st.imported_slanted_tube
+                .clone()
+                .ok_or_else(|| StepError::MissingState("imported_slanted_tube".to_string()))?,
+            st.slanted_tube_expected_size_mm[2],
+        )
     };
+    let rep = inspect_step_bytes_with_topology(world, "slanted_periodic_tube.step", &bytes, &doc)?;
+    let sz = rep.size_mm;
     world.record_observation(
         "slanted_tube_bounds_mm",
-        format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
+        format!("{:.3} x {:.3} x {:.3}", sz[0], sz[1], sz[2]),
     );
+    if rep.face_count == 0 || rep.freeform_face_count == 0 {
+        return Err(StepError::Assertion(format!(
+            "slanted periodic B-spline tube missing nurbs face (faces={}, nurbs={})",
+            rep.face_count, rep.freeform_face_count
+        )));
+    }
+    if !sz[2].is_finite() || sz[2] <= base_height {
+        return Err(StepError::Assertion(format!(
+            "slanted periodic tube Z span {:.3} mm must strictly exceed base height {base_height:.3} mm",
+            sz[2]
+        )));
+    }
+    if (sz[0] - expected_dia).abs() > 2.0
+        || (sz[1] - expected_dia).abs() > 2.0
+        || (sz[2] - expected_z).abs() > 2.0
+    {
+        return Err(StepError::Assertion(format!(
+            "slanted periodic B-spline tube bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({expected_dia:.3}, {expected_dia:.3}, {expected_z:.3}) mm",
+            sz[0], sz[1], sz[2]
+        )));
+    }
     Ok(())
 }
