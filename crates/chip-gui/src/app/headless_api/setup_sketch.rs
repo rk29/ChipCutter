@@ -6,10 +6,7 @@ use chip_cam::{
     StrategyParams, WcsConfig, extract_selection_features_with_sketches,
 };
 use chip_math::{ArcPolyline2D, ParamLength};
-use chip_project::{
-    CommandError, CommandOutcome, ProjectCommand, mark_ops_dirty_with_rest,
-    mark_sketch_dependent_ops_dirty,
-};
+use chip_project::{CommandError, CommandOutcome, ProjectCommand, mark_sketch_dependent_ops_dirty};
 use chip_sketch::{
     PointPatternSpec, SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer,
     SketchTextSpec, validate_ttf_font_bytes,
@@ -45,15 +42,25 @@ impl ChipCutterApp {
     }
 
     /// Updates `stock` on `self.project.setups[setup_idx]` with atomic Undo and invalidates
-    /// dependent operation/preview caches.
+    /// dependent operation/carryover/preview caches.
     pub fn set_setup_stock_headless(
         &mut self,
         setup_idx: usize,
         stock: StockConfig,
     ) -> Result<(), String> {
-        self.mutate_setup_with_undo(setup_idx, "Set Setup Stock", |setup| {
-            setup.stock = stock;
+        self.validate_setup_idx(setup_idx)?;
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.execute_command(ProjectCommand::ConfigureSetupStock {
+            setup_idx,
+            stock: Some(stock),
+            stock_transform: None,
         })
+        .map_err(|e| e.to_string())?;
+        self.invalidate_headless_preview_caches();
+        Ok(())
     }
 
     /// Updates `stock_transform` on `self.project.setups[setup_idx]` with atomic Undo, invalidates
@@ -63,44 +70,62 @@ impl ChipCutterApp {
         setup_idx: usize,
         stock_transform: chip_cam::StockTransform,
     ) -> Result<(), String> {
-        stock_transform.validate().map_err(|e| e.to_string())?;
+        self.validate_setup_idx(setup_idx)?;
         let tab = self
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        if setup_idx >= tab.project().setups.len() {
-            return Err(format!("invalid setup index {setup_idx}"));
-        }
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit("Set Setup Stock Transform", None, project);
-        project.apply_setup_stock_transform(setup_idx, stock_transform);
+        tab.execute_command(ProjectCommand::ConfigureSetupStock {
+            setup_idx,
+            stock: None,
+            stock_transform: Some(stock_transform),
+        })
+        .map_err(|e| e.to_string())?;
         self.invalidate_headless_preview_caches();
         self.sync_viewport_scene_state();
         Ok(())
     }
 
     /// Updates `wcs` on `self.project.setups[setup_idx]` with atomic Undo and invalidates
-    /// dependent operation/preview caches.
+    /// dependent operation/carryover/preview caches.
     pub fn set_setup_wcs_headless(
         &mut self,
         setup_idx: usize,
         wcs: WcsConfig,
     ) -> Result<(), String> {
-        self.mutate_setup_with_undo(setup_idx, "Set Setup WCS", |setup| {
-            setup.wcs = wcs;
+        self.validate_setup_idx(setup_idx)?;
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.execute_command(ProjectCommand::ConfigureSetupWcs {
+            setup_idx,
+            wcs_slot: None,
+            wcs: Some(Box::new(wcs)),
+            heights: None,
+            emit_probe_datum_macro: None,
         })
+        .map_err(|e| e.to_string())?;
+        self.invalidate_headless_preview_caches();
+        Ok(())
     }
 
     /// Updates `rotary` configuration on `self.project.setups[setup_idx]` with atomic Undo and
-    /// invalidates dependent operation/preview caches.
+    /// invalidates dependent operation/carryover/preview caches.
     pub fn set_setup_rotary_headless(
         &mut self,
         setup_idx: usize,
         rotary: RotaryConfig,
     ) -> Result<(), String> {
-        self.mutate_setup_with_undo(setup_idx, "Set Setup Rotary Config", |setup| {
-            setup.rotary = rotary;
-        })
+        self.validate_setup_idx(setup_idx)?;
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.execute_command(ProjectCommand::ConfigureSetupRotary { setup_idx, rotary })
+            .map_err(|e| e.to_string())?;
+        self.invalidate_headless_preview_caches();
+        Ok(())
     }
 
     /// Appends a configured [`Setup`] to the project, returning its index.
@@ -131,10 +156,23 @@ impl ChipCutterApp {
         reference: HeightReference,
         offset_mm: f64,
     ) -> Result<(), String> {
-        self.mutate_setup_with_undo(setup_idx, "Edit Setup Clearance Height", |setup| {
-            setup.heights.clearance.reference = reference;
-            setup.heights.clearance.offset = ParamLength::from_mm(offset_mm);
+        let mut heights = self.setup_checked(setup_idx)?.heights.clone();
+        heights.clearance.reference = reference;
+        heights.clearance.offset = ParamLength::from_mm(offset_mm);
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.execute_command(ProjectCommand::ConfigureSetupWcs {
+            setup_idx,
+            wcs_slot: None,
+            wcs: None,
+            heights: Some(heights),
+            emit_probe_datum_macro: None,
         })
+        .map_err(|e| e.to_string())?;
+        self.invalidate_headless_preview_caches();
+        Ok(())
     }
 
     /// Replaces `fixtures` on `self.project.setups[setup_idx]` with atomic Undo.
@@ -163,10 +201,22 @@ impl ChipCutterApp {
     pub fn add_shared_avoid_region_headless(&mut self, region: SharedAvoidRegion) -> usize {
         let idx = {
             let tab = self.ensure_active_tab_mut();
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit("Add Shared Keep-Out", None, project);
-            project.avoid_regions.push(region);
-            project.avoid_regions.len().saturating_sub(1)
+            let id = (!region.id.trim().is_empty()).then_some(region.id);
+            let name = (!region.name.trim().is_empty()).then_some(region.name);
+            match tab.execute_command(ProjectCommand::AddSharedKeepOut {
+                id,
+                name,
+                selections: region.selections,
+                fixture_ids: region.fixture_ids,
+                radial_clearance: region.radial_clearance,
+                axial_clearance: region.axial_clearance,
+                suppressed: region.suppressed,
+                insert_at: None,
+                link_to_op: None,
+            }) {
+                Ok(CommandOutcome::SharedKeepOutAdded { region_idx, .. }) => region_idx,
+                _ => tab.project().avoid_regions.len().saturating_sub(1),
+            }
         };
         self.invalidate_headless_scene_caches();
         idx
@@ -184,15 +234,22 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        if region_idx >= tab.project().avoid_regions.len() {
-            return Err(format!("invalid shared keep-out region index {region_idx}"));
-        }
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit("Edit Keep-Out Clearances", None, project);
-        if let Some(reg) = project.avoid_regions.get_mut(region_idx) {
-            reg.radial_clearance = radial_mm.map(ParamLength::from_mm);
-            reg.axial_clearance = axial_mm.map(ParamLength::from_mm);
-        }
+        let region_id = tab
+            .project()
+            .avoid_regions
+            .get(region_idx)
+            .map(|r| r.id.clone())
+            .ok_or_else(|| format!("invalid shared keep-out region index {region_idx}"))?;
+        tab.execute_command(ProjectCommand::UpdateSharedKeepOut {
+            region_id,
+            name: None,
+            selections: None,
+            fixture_ids: None,
+            radial_clearance: Some(radial_mm.map(ParamLength::from_mm)),
+            axial_clearance: Some(axial_mm.map(ParamLength::from_mm)),
+            suppressed: None,
+        })
+        .map_err(|e| e.to_string())?;
         self.invalidate_headless_preview_caches();
         Ok(())
     }
@@ -202,7 +259,7 @@ impl ChipCutterApp {
     pub fn add_operation_with_config_headless(
         &mut self,
         setup_idx: usize,
-        op: Operation,
+        mut op: Operation,
     ) -> Result<usize, String> {
         self.validate_setup_idx(setup_idx)?;
         let idx = {
@@ -210,23 +267,46 @@ impl ChipCutterApp {
                 .tab_manager
                 .active_tab_mut()
                 .ok_or_else(|| "no active project tab".to_string())?;
+            let explicit_id = (!op.id.trim().is_empty()).then(|| op.id.clone());
             let name = (!op.name.trim().is_empty()).then(|| op.name.clone());
             let out = tab
                 .doc_session
                 .execute(ProjectCommand::AddOperation {
                     setup_idx,
                     kind: op.kind,
-                    adaptive_2d: false,
+                    adaptive_2d: op.is_adaptive_2d(),
                     name,
                     tool_library: None,
-                    explicit_id: None,
+                    explicit_id,
                     tool_id: None,
                 })
                 .map_err(|e| e.to_string())?;
-            let CommandOutcome::OperationAdded { op_idx, .. } = out else {
+            let CommandOutcome::OperationAdded { op_idx, op_id, .. } = out else {
                 return Err("unexpected AddOperation outcome".to_string());
             };
-            tab.legacy_doc_mut().setups[setup_idx].operations[op_idx] = op;
+            if op.id.trim().is_empty() {
+                op.id = op_id;
+            }
+            if op.name.trim().is_empty() {
+                op.name = tab.project().setups[setup_idx].operations[op_idx]
+                    .name
+                    .clone();
+            }
+            let embed_tools: Vec<_> = [op.tool_id.as_ref(), op.clearing_tool_id()]
+                .into_iter()
+                .flatten()
+                .filter(|tid| tab.project().tool(tid).is_none())
+                .filter_map(|tid| self.global_tools.tool(tid).cloned())
+                .collect();
+            tab.doc_session
+                .execute(ProjectCommand::UpdateOperationConfig {
+                    setup_idx,
+                    op_idx,
+                    operation: Box::new(op),
+                    undo_label: None,
+                    embed_tools,
+                })
+                .map_err(|e| e.to_string())?;
             op_idx
         };
         self.invalidate_headless_preview_caches();
@@ -241,19 +321,9 @@ impl ChipCutterApp {
         op_idx: usize,
         stepover_mm: f64,
     ) -> Result<(), String> {
-        let _ = self.setup_op_checked(setup_idx, op_idx)?;
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit("Edit 3D Stepover", None, project);
-        let setup = project
-            .setups
-            .get_mut(setup_idx)
-            .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
-        let op = &mut setup.operations[op_idx];
-        match op.strategy_mut() {
+        let (_, op) = self.setup_op_checked(setup_idx, op_idx)?;
+        let mut draft = op.clone();
+        match draft.strategy_mut() {
             StrategyParams::Parallel3D(p) => {
                 p.use_cusp_height = false;
                 p.stepover = ParamLength::from_mm(stepover_mm);
@@ -264,7 +334,18 @@ impl ChipCutterApp {
                 ));
             }
         }
-        mark_ops_dirty_with_rest(setup, &[op_idx]);
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.execute_command(ProjectCommand::UpdateOperationConfig {
+            setup_idx,
+            op_idx,
+            operation: Box::new(draft),
+            undo_label: Some("Edit 3D Stepover".to_string()),
+            embed_tools: Vec::new(),
+        })
+        .map_err(|e| e.to_string())?;
         self.invalidate_headless_preview_caches();
         Ok(())
     }
@@ -345,15 +426,17 @@ impl ChipCutterApp {
                 .tab_manager
                 .active_tab_mut()
                 .ok_or_else(|| "no active project tab".to_string())?;
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit("Edit Operation Stepdown", None, project);
-            let setup = project
-                .setups
-                .get_mut(setup_idx)
-                .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
-            setup.operations[op_idx].passes.max_stepdown = ParamLength::from_mm(stepdown_mm);
-            mark_ops_dirty_with_rest(setup, &[op_idx]);
-            setup
+            let mut draft = tab.project().setups[setup_idx].operations[op_idx].clone();
+            draft.passes.max_stepdown = ParamLength::from_mm(stepdown_mm);
+            tab.execute_command(ProjectCommand::UpdateOperationConfig {
+                setup_idx,
+                op_idx,
+                operation: Box::new(draft),
+                undo_label: Some("Edit Operation Stepdown".to_string()),
+                embed_tools: Vec::new(),
+            })
+            .map_err(|e| e.to_string())?;
+            tab.project().setups[setup_idx]
                 .operations
                 .iter()
                 .filter(|o| o.runtime_status == OperationStatus::Dirty)

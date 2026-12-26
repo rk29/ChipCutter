@@ -5,8 +5,8 @@
 pub use chip_project::remap_index_after_slot_move;
 use chip_project::{
     CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession,
-    move_avoid_region_to_slot_in_project, move_fixture_to_slot_in_project,
-    move_sketch_entity_to_slot_in_project, move_sketch_to_slot_in_project,
+    move_fixture_to_slot_in_project, move_sketch_entity_to_slot_in_project,
+    move_sketch_to_slot_in_project,
 };
 use egui::{CursorIcon, Id, Pos2, Rect, Stroke};
 
@@ -167,15 +167,22 @@ pub fn move_sketch_entity_to_slot(
     Some(dst_idx)
 }
 
-/// Moves `project.avoid_regions[from_idx]` to insertion slot `to_slot`, updating
-/// `InspectorFocus::KeepOutRegion` cleanly.
+/// Moves `doc_session.doc().avoid_regions[from_idx]` to insertion slot `to_slot`, recording an
+/// atomic Undo snapshot and updating `InspectorFocus::KeepOutRegion` cleanly.
 pub fn move_avoid_region_to_slot(
-    project: &mut ProjectDocument,
+    doc_session: &mut ProjectSession,
     from_idx: usize,
     to_slot: usize,
     focus: &mut InspectorFocus,
 ) -> Option<usize> {
-    let dst_idx = move_avoid_region_to_slot_in_project(project, from_idx, to_slot)?;
+    let Ok(CommandOutcome::SharedKeepOutReordered {
+        to_idx: dst_idx,
+        changed: true,
+        ..
+    }) = doc_session.execute(ProjectCommand::ReorderSharedKeepOut { from_idx, to_slot })
+    else {
+        return None;
+    };
     if let InspectorFocus::KeepOutRegion { region_idx } = focus {
         *region_idx = remap_index_after_slot_move(*region_idx, from_idx, dst_idx);
     }

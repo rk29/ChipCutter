@@ -11,10 +11,10 @@ use chip_cam::{
     SetupBlock123Spec, VBlockSpec, VisePreset,
 };
 use chip_project::{
-    FlipJigConfig, FlipJigPlan, ModelEntry, SoftJawConfig, SoftJawPlan,
+    FlipJigConfig, FlipJigPlan, ModelEntry, ProjectCommand, SoftJawConfig, SoftJawPlan,
     add_block123_fixture_in_setup, add_parallels_fixture_in_setup,
     add_rotary_module_fixture_in_setup, add_vblock_fixture_in_setup, add_vise_preset_in_setup,
-    mark_ops_dirty_with_rest, resolve_model_path,
+    resolve_model_path,
 };
 
 use crate::app::ChipCutterApp;
@@ -215,18 +215,34 @@ impl ChipCutterApp {
         Ok(())
     }
 
-    /// Adds a project-level [`SharedAvoidRegion`] with atomic Undo.
+    /// Adds (or updates) a project-level [`SharedAvoidRegion`] with atomic Undo.
     #[cfg(test)]
     pub fn add_shared_keepout_headless(&mut self, region: SharedAvoidRegion) {
         let tab = self.ensure_active_tab_mut();
-        {
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit("Add Shared Keep-Out Region", None, project);
-            if let Some(existing) = project.avoid_regions.iter_mut().find(|r| r.id == region.id) {
-                *existing = region;
-            } else {
-                project.avoid_regions.push(region);
-            }
+        if tab.project().avoid_region(&region.id).is_some() {
+            let _ = tab.execute_command(ProjectCommand::UpdateSharedKeepOut {
+                region_id: region.id,
+                name: (!region.name.trim().is_empty()).then_some(region.name),
+                selections: Some(region.selections),
+                fixture_ids: Some(region.fixture_ids),
+                radial_clearance: Some(region.radial_clearance),
+                axial_clearance: Some(region.axial_clearance),
+                suppressed: Some(region.suppressed),
+            });
+        } else {
+            let id = (!region.id.trim().is_empty()).then_some(region.id);
+            let name = (!region.name.trim().is_empty()).then_some(region.name);
+            let _ = tab.execute_command(ProjectCommand::AddSharedKeepOut {
+                id,
+                name,
+                selections: region.selections,
+                fixture_ids: region.fixture_ids,
+                radial_clearance: region.radial_clearance,
+                axial_clearance: region.axial_clearance,
+                suppressed: region.suppressed,
+                insert_at: None,
+                link_to_op: None,
+            });
         }
         self.invalidate_headless_scene_caches();
     }
@@ -239,41 +255,17 @@ impl ChipCutterApp {
         op_idx: usize,
         region_id: &str,
     ) -> Result<(), String> {
-        {
-            let tab = self
-                .tab_manager
-                .active_tab()
-                .ok_or_else(|| "no active project tab".to_string())?;
-            if !tab
-                .project()
-                .avoid_regions
-                .iter()
-                .any(|r| r.id == region_id)
-            {
-                return Err(format!("unknown shared keep-out region '{region_id}'"));
-            }
-        }
-        let (_, op) = self.setup_op_checked(setup_idx, op_idx)?;
-        if op.avoid.shared_region_ids.iter().any(|id| id == region_id) {
-            return Ok(());
-        }
         let tab = self
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        {
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit("Link Shared Keep-Out Region", None, project);
-            let setup = project
-                .setups
-                .get_mut(setup_idx)
-                .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
-            setup.operations[op_idx]
-                .avoid
-                .shared_region_ids
-                .push(region_id.to_string());
-            mark_ops_dirty_with_rest(setup, &[op_idx]);
-        }
+        tab.execute_command(ProjectCommand::SetOperationKeepOutLink {
+            setup_idx,
+            op_idx,
+            region_id: region_id.to_string(),
+            linked: true,
+        })
+        .map_err(|e| e.to_string())?;
         self.invalidate_headless_scene_caches();
         Ok(())
     }

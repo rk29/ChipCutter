@@ -1,11 +1,6 @@
 use chip_cam::{DEFAULT_AVOID_CLEARANCE_MM, GeometrySelectionItem, Operation, SharedAvoidRegion};
 use chip_math::EvalContext;
 use chip_project::ProjectDocument;
-pub use chip_project::{
-    create_and_link_shared_avoid, detach_shared_avoid_to_local, mark_ops_dirty_with_rest,
-    mark_shared_avoid_dependents_dirty, next_shared_avoid_id_and_name,
-    promote_local_avoid_to_shared, set_shared_avoid_for_all_setup_ops, toggle_shared_avoid_link,
-};
 use chip_sketch::SketchLayer;
 
 use crate::{
@@ -131,20 +126,37 @@ pub(crate) fn edit_shared_avoid_region_body(
                         "Region Name"
                     },
                     |ui| {
+                        let edit_id = cfg.id_salt.with(("name_edit", &sr.id));
+                        let draft_id = cfg.id_salt.with(("name_draft", &sr.id));
+                        let had_focus = ui.ctx().memory(|m| m.has_focus(edit_id));
+                        let mut name_draft = if had_focus {
+                            ui.ctx()
+                                .data_mut(|d| d.get_temp::<String>(draft_id))
+                                .unwrap_or_else(|| sr.name.clone())
+                        } else {
+                            sr.name.clone()
+                        };
                         let resp = ui.add(
-                            egui::TextEdit::singleline(&mut sr.name).desired_width(COMBO_COL_WIDTH),
+                            egui::TextEdit::singleline(&mut name_draft)
+                                .id(edit_id)
+                                .desired_width(COMBO_COL_WIDTH),
                         );
+                        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
                         let enter = (resp.has_focus() || resp.lost_focus())
                             && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        if (resp.lost_focus() || enter) && sr.name != pre_name {
-                            let trimmed = sr.name.trim().to_string();
+                        if resp.lost_focus() && esc {
+                            name_draft = pre_name.to_string();
+                        } else if (resp.lost_focus() || enter) && name_draft != pre_name {
+                            let trimmed = name_draft.trim().to_string();
                             if trimmed.is_empty() {
-                                sr.name = pre_name.to_string();
+                                name_draft = pre_name.to_string();
                             } else {
-                                sr.name = trimmed;
+                                sr.name = trimmed.clone();
+                                name_draft = trimmed;
                                 *mutated = Some("Rename Shared Keep-Out Region");
                             }
                         }
+                        ui.ctx().data_mut(|d| d.insert_temp(draft_id, name_draft));
                     },
                 );
 

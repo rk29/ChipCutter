@@ -10,13 +10,13 @@ use chip_cad::{
 };
 use chip_cam::{
     CamError, MachinabilityFix, ReachAnalysisResult, analyze_machinability_reach,
-    apply_machinability_fix, compute_reach_cache_key,
+    compute_reach_cache_key,
 };
 use chip_machines::{MachineDefinition, builtin_generic_machine};
 use chip_math::{DVec3, Ray3, RigidFrame3};
 use chip_project::{
-    ProjectMachinabilityReport, ProjectValidationReport, analyze_project_machinability,
-    mark_ops_dirty_with_rest, validate_project_with_machine,
+    CommandOutcome, ProjectCommand, ProjectMachinabilityReport, ProjectValidationReport,
+    analyze_project_machinability, validate_project_with_machine,
     validate_project_with_machine_and_parts,
 };
 use chip_tools::Tool;
@@ -277,16 +277,20 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        let pre_doc = tab.project().clone();
-        {
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            if !apply_machinability_fix(&mut project.setups[setup_idx].operations[op_idx], fix) {
-                return Err(format!(
-                    "machinability fix '{fix_desc}' was not applicable to operation '{op_name}'"
-                ));
-            }
-            history.record_before_edit("Apply Safe Machinability Fix", None, &pre_doc);
-            mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
+        let outcome = tab
+            .execute_command(ProjectCommand::ApplyMachinabilityFix {
+                setup_idx,
+                op_idx,
+                fix: fix.clone(),
+            })
+            .map_err(|e| e.to_string())?;
+        if !matches!(
+            outcome,
+            CommandOutcome::MachinabilityFixApplied { applied: true, .. }
+        ) {
+            return Err(format!(
+                "machinability fix '{fix_desc}' was not applicable to operation '{op_name}'"
+            ));
         }
         tab.logs
             .push(format!("Applied safe fix to '{op_name}': {fix_desc}."));

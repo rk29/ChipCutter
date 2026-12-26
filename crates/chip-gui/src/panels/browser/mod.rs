@@ -9,7 +9,7 @@ mod tools_section;
 mod tree_widget;
 
 use chip_cad::CadDocument;
-use chip_cam::{OperationStatus, ResolvedSetup, SharedAvoidRegion};
+use chip_cam::{OperationStatus, ResolvedSetup};
 use chip_machines::MachineDefinition;
 use chip_project::{
     CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, ToolpathCache,
@@ -20,10 +20,6 @@ use egui::Id;
 use crate::{
     panels::{
         InspectorFocus, OperationTab, SetupTab, ViewportPickMode,
-        operation_inspector::avoid_card::{
-            mark_shared_avoid_dependents_dirty, next_shared_avoid_id_and_name,
-            set_shared_avoid_for_all_setup_ops,
-        },
         sketch_inspector::mark_sketch_dependent_ops_dirty,
     },
     theme::ThemeTokens,
@@ -637,92 +633,6 @@ pub fn show_cam_browser_with_machinability(
             emitted_action = Some(BrowserAction::InvalidateFrameCache);
         }
 
-        if pending.avoid_add {
-            history.record_before_edit("Add Shared Keep-Out Region", None, project);
-            let (id, name) = next_shared_avoid_id_and_name(project, None);
-            project
-                .avoid_regions
-                .push(SharedAvoidRegion::new(id.clone(), name.clone()));
-            let new_idx = project.avoid_regions.len() - 1;
-            *focus = InspectorFocus::KeepOutRegion {
-                region_idx: new_idx,
-            };
-            *editing_shared_avoid_id = Some(id);
-            *pick_mode = ViewportPickMode::InspectEntity;
-            set_node_open(
-                ui,
-                node_id_for(tree_scope, &TreeNodeKey::AvoidRegionsFolder),
-                true,
-            );
-            emitted_action = Some(BrowserAction::Log(format!(
-                "Created shared keep-out region '{name}'."
-            )));
-        }
-        if let Some(r_idx) = pending.avoid_toggle_suppress
-            && r_idx < project.avoid_regions.len()
-        {
-            history.record_before_edit("Toggle Shared Keep-Out Suppress", None, project);
-            let rid = project.avoid_regions[r_idx].id.clone();
-            project.avoid_regions[r_idx].suppressed = !project.avoid_regions[r_idx].suppressed;
-            mark_shared_avoid_dependents_dirty(project, &rid);
-            emitted_action = Some(BrowserAction::InvalidateFrameCache);
-        }
-        if let Some(rid) = pending.avoid_apply_to_active_setup
-            && set_shared_avoid_for_all_setup_ops(project, history, *active_setup_idx, &rid, true)
-        {
-            emitted_action = Some(BrowserAction::Log(format!(
-                "Applied keep-out region '{rid}' to all operations in active Setup."
-            )));
-        }
-        if let Some(r_idx) = pending.avoid_duplicate
-            && r_idx < project.avoid_regions.len()
-        {
-            history.record_before_edit("Duplicate Shared Keep-Out Region", None, project);
-            let mut dup = project.avoid_regions[r_idx].clone();
-            let copy_name = format!("{} (Copy)", dup.name);
-            let (new_id, new_name) = next_shared_avoid_id_and_name(project, Some(&copy_name));
-            dup.id = new_id.clone();
-            dup.name = new_name.clone();
-            let dst = r_idx + 1;
-            project.avoid_regions.insert(dst, dup);
-            *focus = InspectorFocus::KeepOutRegion { region_idx: dst };
-            *editing_shared_avoid_id = Some(new_id);
-            emitted_action = Some(BrowserAction::Log(format!(
-                "Duplicated shared keep-out region as '{new_name}'."
-            )));
-        }
-        if let Some((from_r, to_slot)) = pending.avoid_move_slot
-            && from_r < project.avoid_regions.len()
-            && to_slot != from_r
-            && to_slot != from_r + 1
-        {
-            history.record_before_edit("Reorder Shared Keep-Out Region", None, project);
-            let _ = move_avoid_region_to_slot(project, from_r, to_slot, focus);
-        }
-        if let Some(del_id) = pending.avoid_delete {
-            history.record_before_edit("Delete Shared Keep-Out Region", None, project);
-            mark_shared_avoid_dependents_dirty(project, &del_id);
-            if project.remove_avoid_region(&del_id) {
-                if editing_shared_avoid_id.as_deref() == Some(del_id.as_str()) {
-                    *editing_shared_avoid_id = None;
-                }
-                if let InspectorFocus::KeepOutRegion { region_idx } = *focus {
-                    *focus = if !project.avoid_regions.is_empty() {
-                        InspectorFocus::KeepOutRegion {
-                            region_idx: region_idx.min(project.avoid_regions.len() - 1),
-                        }
-                    } else {
-                        InspectorFocus::Setup {
-                            setup_idx: *active_setup_idx,
-                        }
-                    };
-                }
-                emitted_action = Some(BrowserAction::Log(format!(
-                    "Deleted shared keep-out region '{del_id}' and unlinked referencing operations."
-                )));
-            }
-        }
-
         if let Some(new_tool) = pending.add_tool {
             history.record_before_edit("Add Project Tool", None, project);
             let label = new_tool.summary_label();
@@ -883,6 +793,130 @@ pub fn show_cam_browser_with_machinability(
         };
     }
 
+    if pending.avoid_add
+        && let Ok(CommandOutcome::SharedKeepOutAdded {
+            region_idx,
+            region_id,
+            name,
+            ..
+        }) = doc_session.execute(ProjectCommand::AddSharedKeepOut {
+            id: None,
+            name: None,
+            selections: Vec::new(),
+            fixture_ids: Vec::new(),
+            radial_clearance: None,
+            axial_clearance: None,
+            suppressed: false,
+            insert_at: None,
+            link_to_op: None,
+        })
+    {
+        *focus = InspectorFocus::KeepOutRegion { region_idx };
+        *editing_shared_avoid_id = Some(region_id);
+        *pick_mode = ViewportPickMode::InspectEntity;
+        set_node_open(
+            ui,
+            node_id_for(tree_scope, &TreeNodeKey::AvoidRegionsFolder),
+            true,
+        );
+        emitted_action = Some(BrowserAction::Log(format!(
+            "Created shared keep-out region '{name}'."
+        )));
+    }
+    if let Some(r_idx) = pending.avoid_toggle_suppress
+        && let Some(sr) = doc_session.doc().avoid_regions.get(r_idx)
+    {
+        let rid = sr.id.clone();
+        let next_suppressed = !sr.suppressed;
+        if doc_session
+            .execute(ProjectCommand::UpdateSharedKeepOut {
+                region_id: rid,
+                name: None,
+                selections: None,
+                fixture_ids: None,
+                radial_clearance: None,
+                axial_clearance: None,
+                suppressed: Some(next_suppressed),
+            })
+            .is_ok()
+        {
+            emitted_action = Some(BrowserAction::InvalidateFrameCache);
+        }
+    }
+    if let Some(rid) = pending.avoid_apply_to_active_setup
+        && matches!(
+            doc_session.execute(ProjectCommand::SetSetupKeepOutForAllOps {
+                setup_idx: *active_setup_idx,
+                region_id: Some(rid.clone()),
+                linked: true,
+                avoid_all_fixtures: None,
+            }),
+            Ok(CommandOutcome::SetupKeepOutAppliedToAllOps {
+                changed_op_count,
+                ..
+            }) if changed_op_count > 0
+        )
+    {
+        emitted_action = Some(BrowserAction::Log(format!(
+            "Applied keep-out region '{rid}' to all operations in active Setup."
+        )));
+    }
+    if let Some(r_idx) = pending.avoid_duplicate
+        && let Some(src) = doc_session.doc().avoid_regions.get(r_idx).cloned()
+    {
+        let copy_name = format!("{} (Copy)", src.name);
+        if let Ok(CommandOutcome::SharedKeepOutAdded {
+            region_idx,
+            region_id,
+            name,
+            ..
+        }) = doc_session.execute(ProjectCommand::AddSharedKeepOut {
+            id: None,
+            name: Some(copy_name),
+            selections: src.selections,
+            fixture_ids: src.fixture_ids,
+            radial_clearance: src.radial_clearance,
+            axial_clearance: src.axial_clearance,
+            suppressed: src.suppressed,
+            insert_at: Some(r_idx + 1),
+            link_to_op: None,
+        }) {
+            *focus = InspectorFocus::KeepOutRegion { region_idx };
+            *editing_shared_avoid_id = Some(region_id);
+            emitted_action = Some(BrowserAction::Log(format!(
+                "Duplicated shared keep-out region as '{name}'."
+            )));
+        }
+    }
+    if let Some((from_r, to_slot)) = pending.avoid_move_slot {
+        let _ = move_avoid_region_to_slot(doc_session, from_r, to_slot, focus);
+    }
+    if let Some(del_id) = pending.avoid_delete
+        && let Ok(CommandOutcome::SharedKeepOutRemoved {
+            remaining_regions, ..
+        }) = doc_session.execute(ProjectCommand::RemoveSharedKeepOut {
+            region_id: del_id.clone(),
+        })
+    {
+        if editing_shared_avoid_id.as_deref() == Some(del_id.as_str()) {
+            *editing_shared_avoid_id = None;
+        }
+        if let InspectorFocus::KeepOutRegion { region_idx } = *focus {
+            *focus = if remaining_regions > 0 {
+                InspectorFocus::KeepOutRegion {
+                    region_idx: region_idx.min(remaining_regions - 1),
+                }
+            } else {
+                InspectorFocus::Setup {
+                    setup_idx: *active_setup_idx,
+                }
+            };
+        }
+        emitted_action = Some(BrowserAction::Log(format!(
+            "Deleted shared keep-out region '{del_id}' and unlinked referencing operations."
+        )));
+    }
+
     if let Some((s_idx, o_idx)) = pending.op_toggle_suppress
         && let Some(op) = doc_session
             .doc()
@@ -933,15 +967,50 @@ fn apply_inline_rename_commit(
             Err(err) => Some(BrowserAction::Log(format!("Rename Setup rejected: {err}"))),
         };
     }
+    if let TreeNodeKey::Operation { setup_idx, op_idx } = *key
+        && let Some(op) = doc_session
+            .doc()
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx))
+            .cloned()
+    {
+        let mut updated = op;
+        updated.name = new_name;
+        return match doc_session.execute(ProjectCommand::UpdateOperationConfig {
+            setup_idx,
+            op_idx,
+            operation: Box::new(updated),
+            undo_label: Some("Rename Operation".to_string()),
+            embed_tools: Vec::new(),
+        }) {
+            Ok(_) => None,
+            Err(err) => Some(BrowserAction::Log(format!(
+                "Rename Operation rejected: {err}"
+            ))),
+        };
+    }
+    if let TreeNodeKey::AvoidRegion(r_idx) = *key
+        && let Some(sr) = doc_session.doc().avoid_regions.get(r_idx)
+    {
+        let rid = sr.id.clone();
+        return match doc_session.execute(ProjectCommand::UpdateSharedKeepOut {
+            region_id: rid,
+            name: Some(new_name),
+            selections: None,
+            fixture_ids: None,
+            radial_clearance: None,
+            axial_clearance: None,
+            suppressed: None,
+        }) {
+            Ok(_) => None,
+            Err(err) => Some(BrowserAction::Log(format!(
+                "Rename Keep-Out Region rejected: {err}"
+            ))),
+        };
+    }
     let (project, history) = doc_session.legacy_doc_and_history_mut();
     match *key {
-        TreeNodeKey::Operation { setup_idx, op_idx }
-            if setup_idx < project.setups.len()
-                && op_idx < project.setups[setup_idx].operations.len() =>
-        {
-            history.record_before_edit("Rename Operation", None, project);
-            project.setups[setup_idx].operations[op_idx].name = new_name;
-        }
         TreeNodeKey::Sketch(sk_idx) if sk_idx < project.sketches.len() => {
             history.record_before_edit("Rename Sketch", None, project);
             project.sketches[sk_idx].name = new_name;
@@ -954,10 +1023,6 @@ fn apply_inline_rename_commit(
         {
             history.record_before_edit("Rename Sketch Entity", None, project);
             project.sketches[sketch_idx].entities[entity_idx].name = new_name;
-        }
-        TreeNodeKey::AvoidRegion(r_idx) if r_idx < project.avoid_regions.len() => {
-            history.record_before_edit("Rename Shared Keep-Out Region", None, project);
-            project.avoid_regions[r_idx].name = new_name;
         }
         TreeNodeKey::Fixture {
             setup_idx,

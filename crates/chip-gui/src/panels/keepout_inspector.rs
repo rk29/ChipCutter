@@ -3,30 +3,27 @@
 
 use chip_cam::SharedAvoidRegion;
 use chip_math::EvalContext;
-use chip_project::{ProjectDocument, UndoHistory};
+use chip_project::{CommandOutcome, ProjectCommand, ProjectSession};
 
 use crate::{
     panels::{
         InspectorFocus, ViewportPickMode,
         operation_inspector::avoid_card::{
             SharedAvoidEditorCfg, SharedAvoidFixtureGroup, edit_shared_avoid_region_body,
-            mark_shared_avoid_dependents_dirty, set_shared_avoid_for_all_setup_ops,
-            toggle_shared_avoid_link,
         },
     },
     theme::ThemeTokens,
     widgets::{
-        active_pick_banner, empty_inspector_notice, inspector_scroll_area, section_card,
-        static_card,
+        BannerKind, active_pick_banner, empty_inspector_notice, inline_banner,
+        inspector_scroll_area, section_card, static_card,
     },
 };
 
 /// Context passed into [`show_keepout_inspector`].
 pub struct KeepOutInspectorCtx<'a> {
-    pub project: &'a mut ProjectDocument,
+    pub doc_session: &'a mut ProjectSession,
     pub region_idx: usize,
     pub active_setup_idx: usize,
-    pub history: &'a mut UndoHistory,
     pub eval_ctx: &'a EvalContext,
     pub pick_mode: &'a mut ViewportPickMode,
     pub editing_shared_avoid_id: &'a mut Option<String>,
@@ -63,28 +60,32 @@ pub fn show_keepout_inspector(
     ctx: KeepOutInspectorCtx<'_>,
 ) -> Option<KeepOutInspectorAction> {
     let KeepOutInspectorCtx {
-        project,
+        doc_session,
         region_idx,
         active_setup_idx,
-        history,
         eval_ctx,
         pick_mode,
         editing_shared_avoid_id,
         focus,
     } = ctx;
 
-    if region_idx >= project.avoid_regions.len() {
+    if region_idx >= doc_session.doc().avoid_regions.len() {
         empty_inspector_notice(ui, "No Keep-Out Region selected.");
         return None;
     }
 
     let tok = ThemeTokens::from_ui(ui);
+    let project = doc_session.doc();
     let region_id = project.avoid_regions[region_idx].id.clone();
     let usage_count = project.avoid_region_usage_count(&region_id);
     *editing_shared_avoid_id = Some(region_id.clone());
 
-    // Capture lightweight snapshot of only this region (never cloning the whole document on idle frames!)
+    let err_id = ui.make_persistent_id(("keepout_cmd_err", &region_id));
+    let mut cmd_err = ui.ctx().data_mut(|d| d.get_temp::<String>(err_id));
+
+    // Edit a lightweight draft of only this region (never cloning the whole document!)
     let pre_region: SharedAvoidRegion = project.avoid_regions[region_idx].clone();
+    let mut draft_region = pre_region.clone();
     let mut mutated_label: Option<&'static str> = None;
     let mut deferred: Option<DeferredKeepOutAction> = None;
     let mut emitted: Option<KeepOutInspectorAction> = None;
@@ -159,6 +160,10 @@ pub fn show_keepout_inspector(
                 }
             });
         });
+        if let Some(err_msg) = &cmd_err {
+            ui.add_space(4.0);
+            inline_banner(ui, BannerKind::Error, err_msg);
+        }
     });
 
     inspector_scroll_area(ui, ("keepout_inspector_scroll", region_idx), |ui| {
@@ -177,10 +182,9 @@ pub fn show_keepout_inspector(
             })
             .collect();
         let sketches = &project.sketches;
-        let sr = &mut project.avoid_regions[region_idx];
         if let Some(lbl) = edit_shared_avoid_region_body(
             ui,
-            sr,
+            &mut draft_region,
             &pre_region.name,
             SharedAvoidEditorCfg {
                 id_salt: ui.make_persistent_id(("keepout_shared_edit", region_idx)),
@@ -268,55 +272,125 @@ pub fn show_keepout_inspector(
         );
     });
 
-    // Commit atomic Undo + dependent dirty propagation for direct region edits
-    if let Some(undo_lbl) = mutated_label {
-        let updated = project.avoid_regions[region_idx].clone();
-        project.avoid_regions[region_idx] = pre_region;
-        history.record_before_edit(undo_lbl, None, project);
-        project.avoid_regions[region_idx] = updated;
-        mark_shared_avoid_dependents_dirty(project, &region_id);
-        emitted = Some(KeepOutInspectorAction::InvalidateFrameCache);
+    // Commit atomic Undo + dependent Rest dirty propagation through `ProjectSession::execute`
+    if mutated_label.is_some() {
+        match doc_session.execute(ProjectCommand::UpdateSharedKeepOut {
+            region_id: region_id.clone(),
+            name: (draft_region.name != pre_region.name).then_some(draft_region.name),
+            selections: (draft_region.selections != pre_region.selections)
+                .then_some(draft_region.selections),
+            fixture_ids: (draft_region.fixture_ids != pre_region.fixture_ids)
+                .then_some(draft_region.fixture_ids),
+            radial_clearance: (draft_region.radial_clearance != pre_region.radial_clearance)
+                .then_some(draft_region.radial_clearance),
+            axial_clearance: (draft_region.axial_clearance != pre_region.axial_clearance)
+                .then_some(draft_region.axial_clearance),
+            suppressed: (draft_region.suppressed != pre_region.suppressed)
+                .then_some(draft_region.suppressed),
+        }) {
+            Ok(_) => {
+                cmd_err = None;
+                emitted = Some(KeepOutInspectorAction::InvalidateFrameCache);
+            }
+            Err(err) => {
+                cmd_err = Some(err.to_string());
+                ui.ctx().request_repaint();
+            }
+        }
     }
 
-    // Apply deferred cross-operation mutations cleanly
+    // Apply deferred cross-operation mutations cleanly through `ProjectSession::execute`
     if let Some(act) = deferred {
         match act {
             DeferredKeepOutAction::ToggleOpLink { setup_idx, op_idx } => {
-                if toggle_shared_avoid_link(project, history, setup_idx, op_idx, &region_id) {
-                    emitted = Some(KeepOutInspectorAction::InvalidateFrameCache);
+                let currently_linked = doc_session
+                    .doc()
+                    .setups
+                    .get(setup_idx)
+                    .and_then(|s| s.operations.get(op_idx))
+                    .is_some_and(|op| op.avoid.shared_region_ids.iter().any(|id| id == &region_id));
+                match doc_session.execute(ProjectCommand::SetOperationKeepOutLink {
+                    setup_idx,
+                    op_idx,
+                    region_id: region_id.clone(),
+                    linked: !currently_linked,
+                }) {
+                    Ok(CommandOutcome::OperationKeepOutLinkUpdated { changed: true, .. }) => {
+                        cmd_err = None;
+                        emitted = Some(KeepOutInspectorAction::InvalidateFrameCache);
+                    }
+                    Ok(_) => cmd_err = None,
+                    Err(err) => {
+                        cmd_err = Some(err.to_string());
+                        ui.ctx().request_repaint();
+                    }
                 }
             }
             DeferredKeepOutAction::SetAllSetupOps { setup_idx, link } => {
-                if set_shared_avoid_for_all_setup_ops(project, history, setup_idx, &region_id, link)
-                {
-                    emitted = Some(KeepOutInspectorAction::InvalidateFrameCache);
+                match doc_session.execute(ProjectCommand::SetSetupKeepOutForAllOps {
+                    setup_idx,
+                    region_id: Some(region_id.clone()),
+                    linked: link,
+                    avoid_all_fixtures: None,
+                }) {
+                    Ok(CommandOutcome::SetupKeepOutAppliedToAllOps {
+                        changed_op_count, ..
+                    }) if changed_op_count > 0 => {
+                        cmd_err = None;
+                        emitted = Some(KeepOutInspectorAction::InvalidateFrameCache);
+                    }
+                    Ok(_) => cmd_err = None,
+                    Err(err) => {
+                        cmd_err = Some(err.to_string());
+                        ui.ctx().request_repaint();
+                    }
                 }
             }
             DeferredKeepOutAction::DeleteRegion => {
-                history.record_before_edit("Delete Shared Keep-Out Region", None, project);
-                mark_shared_avoid_dependents_dirty(project, &region_id);
-                let deleted_name = project.avoid_regions[region_idx].name.clone();
-                if project.remove_avoid_region(&region_id) {
-                    *editing_shared_avoid_id = None;
-                    if matches!(*pick_mode, ViewportPickMode::PickKeepOutGeometry { .. }) {
-                        *pick_mode = ViewportPickMode::InspectEntity;
+                match doc_session.execute(ProjectCommand::RemoveSharedKeepOut {
+                    region_id: region_id.clone(),
+                }) {
+                    Ok(CommandOutcome::SharedKeepOutRemoved {
+                        removed_name,
+                        remaining_regions,
+                        ..
+                    }) => {
+                        cmd_err = None;
+                        *editing_shared_avoid_id = None;
+                        if matches!(*pick_mode, ViewportPickMode::PickKeepOutGeometry { .. }) {
+                            *pick_mode = ViewportPickMode::InspectEntity;
+                        }
+                        *focus = if remaining_regions > 0 {
+                            InspectorFocus::KeepOutRegion {
+                                region_idx: region_idx.min(remaining_regions - 1),
+                            }
+                        } else {
+                            InspectorFocus::Setup {
+                                setup_idx: active_setup_idx
+                                    .min(doc_session.doc().setups.len().saturating_sub(1)),
+                            }
+                        };
+                        emitted = Some(KeepOutInspectorAction::Log(format!(
+                            "Deleted shared keep-out region '{removed_name}' and unlinked referencing operations."
+                        )));
                     }
-                    *focus = if !project.avoid_regions.is_empty() {
-                        InspectorFocus::KeepOutRegion {
-                            region_idx: region_idx.min(project.avoid_regions.len() - 1),
-                        }
-                    } else {
-                        InspectorFocus::Setup {
-                            setup_idx: active_setup_idx.min(project.setups.len().saturating_sub(1)),
-                        }
-                    };
-                    emitted = Some(KeepOutInspectorAction::Log(format!(
-                        "Deleted shared keep-out region '{deleted_name}' and unlinked referencing operations."
-                    )));
+                    Ok(_) => cmd_err = None,
+                    Err(err) => {
+                        cmd_err = Some(err.to_string());
+                        ui.ctx().request_repaint();
+                    }
                 }
             }
         }
     }
+
+    ui.ctx().data_mut(|d| {
+        if let Some(err) = cmd_err {
+            d.insert_temp(err_id, err);
+        } else {
+            d.remove::<String>(err_id);
+        }
+    });
 
     emitted
 }

@@ -953,9 +953,11 @@ fn operation_inspector_tool_tab_and_deburr3d_card_support_tapered_ball() {
     let mut open_tool_manager = false;
     let mut open_project_material = false;
     let mut materialize_derived_preset = false;
+    let mut pending_assign_tool = None;
     let mut show_reach_heatmap = false;
     let mut applied_fix = None;
     let mut mutated_label = None;
+    let mut op_draft = project.setups[0].operations[0].clone();
 
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -971,7 +973,8 @@ fn operation_inspector_tool_tab_and_deburr3d_card_support_tapered_ball() {
                 show_tool_tab(
                     ui,
                     ToolTabCtx {
-                        project: &mut project,
+                        project: &project,
+                        op: &mut op_draft,
                         setup_idx: 0,
                         op_idx: 0,
                         global_tools: &global_tools,
@@ -981,6 +984,7 @@ fn operation_inspector_tool_tab_and_deburr3d_card_support_tapered_ball() {
                         open_tool_manager: &mut open_tool_manager,
                         open_project_material: &mut open_project_material,
                         materialize_derived_preset: &mut materialize_derived_preset,
+                        pending_assign_tool: &mut pending_assign_tool,
                         machinability_report: None,
                         machine_name: "Carvera Air",
                         show_reach_heatmap: &mut show_reach_heatmap,
@@ -1002,7 +1006,8 @@ fn operation_inspector_tool_tab_and_deburr3d_card_support_tapered_ball() {
                 show_tool_tab(
                     ui,
                     ToolTabCtx {
-                        project: &mut project,
+                        project: &project,
+                        op: &mut op_draft,
                         setup_idx: 0,
                         op_idx: 0,
                         global_tools: &global_tools,
@@ -1012,6 +1017,7 @@ fn operation_inspector_tool_tab_and_deburr3d_card_support_tapered_ball() {
                         open_tool_manager: &mut open_tool_manager,
                         open_project_material: &mut open_project_material,
                         materialize_derived_preset: &mut materialize_derived_preset,
+                        pending_assign_tool: &mut pending_assign_tool,
                         machinability_report: None,
                         machine_name: "Carvera Air",
                         show_reach_heatmap: &mut show_reach_heatmap,

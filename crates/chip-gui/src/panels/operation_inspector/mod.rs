@@ -14,28 +14,24 @@ use chip_cad::CadDocument;
 use chip_cam::{
     BoundaryPreviewOverlay, ExtractedSelectionSummary, MachinabilityFix, OperationStatus,
     ResolvedHeights, ResolvedSetup, SharedAvoidRegion, SurfaceMesh3D, ToolOperationClass,
-    apply_machinability_fix, cutter_supports_operation,
+    cutter_supports_operation,
 };
 use chip_machines::MachineDefinition;
 use chip_math::{DVec3, EvalContext};
-use chip_project::{ProjectDocument, UndoHistory};
+use chip_project::{CommandOutcome, ProjectCommand, ProjectSession};
 use chip_tools::{
-    AUTO_MATERIAL_PRESET_ID, PresetMatchQuality, ToolLibrary, evaluate_preset_match,
+    AUTO_MATERIAL_PRESET_ID, PresetMatchQuality, Tool, ToolLibrary, evaluate_preset_match,
     match_best_preset_with_quality,
 };
 
-use self::avoid_card::{
-    AvoidCardAction, AvoidCardSetupView, create_and_link_shared_avoid,
-    detach_shared_avoid_to_local, mark_ops_dirty_with_rest, mark_shared_avoid_dependents_dirty,
-    promote_local_avoid_to_shared, set_shared_avoid_for_all_setup_ops, toggle_shared_avoid_link,
-};
+use self::avoid_card::{AvoidCardAction, AvoidCardSetupView};
 use crate::{
     panels::{
         GeometryPickTarget, OperationTab, ViewportPickMode, browser::default_pick_mode_for_op,
     },
     theme::ThemeTokens,
     widgets::{
-        BannerKind, IconKind, callout_banner, empty_inspector_notice, inline_icon,
+        BannerKind, IconKind, callout_banner, empty_inspector_notice, inline_banner, inline_icon,
         inspector_scroll_area, inspector_tab_bar, static_card,
     },
 };
@@ -52,12 +48,11 @@ pub enum OperationInspectorAction {
 
 /// Context passed to [`show_operation_inspector`].
 pub struct OperationInspectorCtx<'a> {
-    pub project: &'a mut ProjectDocument,
+    pub doc_session: &'a mut ProjectSession,
     pub setup_idx: usize,
     pub op_idx: usize,
     pub global_tools: &'a ToolLibrary,
     pub active_machine: Option<&'a MachineDefinition>,
-    pub history: &'a mut UndoHistory,
     pub cad_doc: Option<&'a CadDocument>,
     pub resolved_setup: Option<&'a ResolvedSetup>,
     pub surface_mesh: Option<&'a SurfaceMesh3D>,
@@ -104,12 +99,11 @@ pub fn show_operation_inspector_with_reports(
     toolpath_inspection: Option<&Result<chip_cam::ToolpathInspectionReport, String>>,
 ) -> Option<OperationInspectorAction> {
     let OperationInspectorCtx {
-        project,
+        doc_session,
         setup_idx,
         op_idx,
         global_tools,
         active_machine,
-        history,
         cad_doc,
         resolved_setup,
         surface_mesh,
@@ -129,31 +123,49 @@ pub fn show_operation_inspector_with_reports(
         sim_engine,
     } = ctx;
 
-    if setup_idx >= project.setups.len() || op_idx >= project.setups[setup_idx].operations.len() {
+    if setup_idx >= doc_session.doc().setups.len()
+        || op_idx >= doc_session.doc().setups[setup_idx].operations.len()
+    {
         empty_inspector_notice(ui, "No Operation selected.");
         return None;
     }
 
+    let project = doc_session.doc();
     let display_unit = project.display_units;
-    // Snapshot only the single active Operation (and the actively edited SharedAvoidRegion, if any)
-    // so idle 60 FPS frames perform zero `ProjectDocument` clones!
+    // Draft only the single active Operation (and shared avoid regions only on the Geometry tab)
+    // so idle 60 FPS frames perform zero `ProjectDocument` clones and never bypass `ProjectSession`!
     let pre_op = project.setups[setup_idx].operations[op_idx].clone();
-    let pre_shared: Option<(usize, SharedAvoidRegion)> = editing_shared_avoid_id
-        .as_deref()
-        .and_then(|eid| project.avoid_regions.iter().position(|r| r.id == eid))
-        .map(|idx| (idx, project.avoid_regions[idx].clone()));
-    let pre_tools_len = project.tools.len();
+    let mut op_draft = pre_op.clone();
+    let mut shared_avoid_draft: Vec<SharedAvoidRegion> = if *tab == OperationTab::Geometry {
+        project.avoid_regions.clone()
+    } else {
+        Vec::new()
+    };
+    let name_edit_id = ui.make_persistent_id(("op_name_edit", setup_idx, op_idx, &pre_op.id));
+    let name_draft_id = ui.make_persistent_id(("op_name_draft", setup_idx, op_idx, &pre_op.id));
+    let cmd_err_id = ui.make_persistent_id(("op_cmd_err", setup_idx, op_idx, &pre_op.id));
+    let name_had_focus = ui.ctx().memory(|m| m.has_focus(name_edit_id));
+    let mut name_draft = if name_had_focus {
+        ui.ctx()
+            .data_mut(|d| d.get_temp::<String>(name_draft_id))
+            .unwrap_or_else(|| pre_op.name.clone())
+    } else {
+        pre_op.name.clone()
+    };
+    let mut cmd_err = ui.ctx().data_mut(|d| d.get_temp::<String>(cmd_err_id));
+
     let mut mutated_label: Option<&'static str> = None;
     let mut shared_mutated_label: Option<(&'static str, String)> = None;
     let mut deferred_avoid_action: Option<AvoidCardAction> = None;
     let mut applied_machinability_fix: Option<MachinabilityFix> = None;
+    let mut pending_assign_tool: Option<Tool> = None;
     let mut switch_to_tool_tab = false;
     let mut create_sketch_requested = false;
     let mut open_project_material_requested = false;
     let mut materialize_derived_preset_requested = false;
 
-    let op_kind = project.setups[setup_idx].operations[op_idx].kind;
-    let op_is_adaptive = project.setups[setup_idx].operations[op_idx].is_adaptive_2d();
+    let op_kind = op_draft.kind;
+    let op_is_adaptive = op_draft.is_adaptive_2d();
     let tok = ThemeTokens::from_ui(ui);
     static_card(ui, None, |ui| {
         ui.horizontal(|ui| {
@@ -164,20 +176,33 @@ pub fn show_operation_inspector_with_reports(
                 15.0,
             );
             ui.strong(op_kind.label());
-            let name_ref = &mut project.setups[setup_idx].operations[op_idx].name;
             let resp = ui
                 .add(
-                    egui::TextEdit::singleline(name_ref)
+                    egui::TextEdit::singleline(&mut name_draft)
+                        .id(name_edit_id)
                         .desired_width(ui.available_width().max(80.0)),
                 )
                 .on_hover_text(
                     "Operation display name shown in the CAM Browser and posted G-code comments",
                 );
-            if resp.lost_focus() && project.setups[setup_idx].operations[op_idx].name != pre_op.name
+            if resp.changed() {
+                cmd_err = None;
+            }
+            let esc_pressed = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if resp.lost_focus() && esc_pressed {
+                name_draft = pre_op.name.clone();
+            } else if (resp.lost_focus() || (resp.has_focus() && enter_pressed))
+                && name_draft != pre_op.name
             {
+                op_draft.name = name_draft.clone();
                 mutated_label = Some("Rename Operation");
             }
         });
+        if let Some(err_msg) = &cmd_err {
+            ui.add_space(4.0);
+            inline_banner(ui, BannerKind::Error, err_msg);
+        }
         ui.add_space(4.0);
         ui.separator();
         ui.add_space(2.0);
@@ -202,10 +227,7 @@ pub fn show_operation_inspector_with_reports(
         }
     });
 
-    if let OperationStatus::NeedsRepick { message } = project.setups[setup_idx].operations[op_idx]
-        .runtime_status
-        .clone()
-    {
+    if let OperationStatus::NeedsRepick { message } = op_draft.runtime_status.clone() {
         callout_banner(
             ui,
             BannerKind::Warn,
@@ -220,9 +242,7 @@ pub fn show_operation_inspector_with_reports(
                 )
                 .clicked()
             {
-                project.setups[setup_idx].operations[op_idx]
-                    .selections
-                    .clear();
+                op_draft.selections.clear();
                 *tab = OperationTab::Geometry;
                 *pick_mode = default_pick_mode_for_op(
                     setup_idx,
@@ -241,7 +261,7 @@ pub fn show_operation_inspector_with_reports(
         .map(|rs| rs.eval_context(display_unit))
         .unwrap_or_else(|| EvalContext::new(display_unit));
 
-    if let Some(tool) = project.setups[setup_idx].operations[op_idx]
+    if let Some(tool) = op_draft
         .tool_id
         .as_ref()
         .and_then(|tid| project.tool(tid).or_else(|| global_tools.tool(tid)))
@@ -266,7 +286,7 @@ pub fn show_operation_inspector_with_reports(
     };
 
     let resolved_heights = resolved_setup.and_then(|rs| {
-        let mut h_eval = project.setups[setup_idx].operations[op_idx].heights.clone();
+        let mut h_eval = op_draft.heights.clone();
         h_eval.reevaluate(&eval_ctx);
         ResolvedHeights::resolve(
             &h_eval,
@@ -316,6 +336,7 @@ pub fn show_operation_inspector_with_reports(
                     ui,
                     tool_tab::ToolTabCtx {
                         project,
+                        op: &mut op_draft,
                         setup_idx,
                         op_idx,
                         global_tools,
@@ -325,6 +346,7 @@ pub fn show_operation_inspector_with_reports(
                         open_tool_manager,
                         open_project_material: &mut open_project_material_requested,
                         materialize_derived_preset: &mut materialize_derived_preset_requested,
+                        pending_assign_tool: &mut pending_assign_tool,
                         machinability_report,
                         machine_name,
                         show_reach_heatmap,
@@ -334,7 +356,7 @@ pub fn show_operation_inspector_with_reports(
                     },
                 ),
                 OperationTab::Geometry => {
-                    let active_tool = project.setups[setup_idx].operations[op_idx]
+                    let active_tool = op_draft
                         .tool_id
                         .as_ref()
                         .and_then(|tid| project.tool(tid).or_else(|| global_tools.tool(tid)))
@@ -343,8 +365,8 @@ pub fn show_operation_inspector_with_reports(
                     geometry_tab::show_geometry_tab(
                         ui,
                         geometry_tab::GeometryTabCtx {
-                            op: &mut project.setups[setup_idx].operations[op_idx],
-                            shared_avoid_regions: &mut project.avoid_regions,
+                            op: &mut op_draft,
+                            shared_avoid_regions: &mut shared_avoid_draft,
                             avoid_setup_view: &avoid_setup_view,
                             sketches: &project.sketches,
                             setup_idx,
@@ -371,7 +393,7 @@ pub fn show_operation_inspector_with_reports(
                 OperationTab::Heights => heights_tab::show_heights_tab(
                     ui,
                     heights_tab::HeightsTabCtx {
-                        op: &mut project.setups[setup_idx].operations[op_idx],
+                        op: &mut op_draft,
                         setup_idx,
                         op_idx,
                         display_unit,
@@ -390,42 +412,35 @@ pub fn show_operation_inspector_with_reports(
                         .filter(|o| !o.suppressed)
                         .map(|o| (o.id.clone(), o.name.clone()))
                         .collect();
-                    let assigned_tool_geom = project.setups[setup_idx].operations[op_idx]
+                    let assigned_tool_geom = op_draft
                         .tool_id
                         .as_ref()
                         .and_then(|tid| project.tool(tid).or_else(|| global_tools.tool(tid)))
                         .map(|t| t.geometry.clone());
                     let proj_mat = project.effective_workpiece_material();
                     let active_machine_max_rpm = active_machine.map(|m| m.spindle.max_rpm);
-                    let tool_feed_preview = project.setups[setup_idx].operations[op_idx]
+                    let tool_feed_preview = op_draft
                         .tool_id
                         .as_ref()
                         .and_then(|tid| project.tool(tid).or_else(|| global_tools.tool(tid)))
                         .map(|t| {
-                            let eff = project.setups[setup_idx].operations[op_idx]
-                                .effective_cutting_params_with_material(
-                                    t,
-                                    &proj_mat,
-                                    active_machine_max_rpm,
-                                );
+                            let eff = op_draft.effective_cutting_params_with_material(
+                                t,
+                                &proj_mat,
+                                active_machine_max_rpm,
+                            );
                             (t.geometry.cutting_diameter_mm(), eff.cutting_feed_mm_min)
                         });
                     let resolved_thread_depth_mm = resolved_heights
                         .as_ref()
                         .map(|rh| {
-                            let axial_stock = project.setups[setup_idx].operations[op_idx]
-                                .passes
-                                .stock_to_leave_axial
-                                .value_mm;
+                            let axial_stock = op_draft.passes.stock_to_leave_axial.value_mm;
                             rh.top_z_wcs - (rh.bottom_z_wcs + axial_stock)
                         })
                         .or_else(|| {
                             extracted.and_then(|res| {
                                 res.ok().map(|sum| {
-                                    let axial_stock = project.setups[setup_idx].operations[op_idx]
-                                        .passes
-                                        .stock_to_leave_axial
-                                        .value_mm;
+                                    let axial_stock = op_draft.passes.stock_to_leave_axial.value_mm;
                                     sum.inferred_top_z_wcs
                                         - (sum.inferred_bottom_z_wcs + axial_stock)
                                 })
@@ -497,7 +512,7 @@ pub fn show_operation_inspector_with_reports(
                     passes_tab::show_passes_tab(
                         ui,
                         passes_tab::PassesTabCtx {
-                            op: &mut project.setups[setup_idx].operations[op_idx],
+                            op: &mut op_draft,
                             has_3d_model: cad_doc.is_some_and(CadDocument::has_3d_geometry),
                             preceding_ops: &preceding_ops,
                             clearing_tool_candidates: &clearing_tool_candidates,
@@ -525,7 +540,7 @@ pub fn show_operation_inspector_with_reports(
                 }
                 OperationTab::Linking => linking_tab::show_linking_tab(
                     ui,
-                    &mut project.setups[setup_idx].operations[op_idx],
+                    &mut op_draft,
                     setup_idx,
                     op_idx,
                     &eval_ctx,
@@ -557,80 +572,150 @@ pub fn show_operation_inspector_with_reports(
         },
     );
 
-    if let Some(fix) = applied_machinability_fix
-        && apply_machinability_fix(&mut project.setups[setup_idx].operations[op_idx], &fix)
-    {
-        mutated_label = Some("Apply Safe Machinability Fix");
-    }
     if switch_to_tool_tab {
         *tab = OperationTab::Tool;
     }
 
-    if materialize_derived_preset_requested {
-        history.record_before_edit("Save Derived Material Preset", None, project);
-        let maybe_embed = project.setups[setup_idx].operations[op_idx]
+    if let Some(tool) = pending_assign_tool {
+        match doc_session.execute(ProjectCommand::AssignOperationTool {
+            setup_idx,
+            op_idx,
+            tool,
+            preset_id: None,
+            clear_feed_overrides: true,
+        }) {
+            Ok(_) => cmd_err = None,
+            Err(err) => {
+                cmd_err = Some(err.to_string());
+                ui.ctx().request_repaint();
+            }
+        }
+    } else if materialize_derived_preset_requested {
+        let tool_fallback = doc_session.doc().setups[setup_idx].operations[op_idx]
             .tool_id
             .as_ref()
-            .filter(|tid| project.tool(tid).is_none())
+            .filter(|tid| doc_session.doc().tool(tid).is_none())
             .and_then(|tid| global_tools.tool(tid))
             .cloned();
-        if let Some(gt) = maybe_embed {
-            project.ensure_tool_embedded(&gt);
+        let max_spindle_rpm = active_machine.map(|m| m.spindle.max_rpm);
+        match doc_session.execute(ProjectCommand::MaterializeOperationDerivedPreset {
+            setup_idx,
+            op_idx,
+            tool_fallback,
+            max_spindle_rpm,
+        }) {
+            Ok(_) => cmd_err = None,
+            Err(err) => {
+                cmd_err = Some(err.to_string());
+                ui.ctx().request_repaint();
+            }
         }
-        let max_rpm = active_machine.map(|m| m.spindle.max_rpm);
-        if project
-            .materialize_derived_preset_for_op(setup_idx, op_idx, max_rpm)
-            .is_some()
-        {
-            project.setups[setup_idx].operations[op_idx]
-                .feed_overrides
-                .clear_all();
-            mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
+    } else if let Some(fix) = applied_machinability_fix {
+        match doc_session.execute(ProjectCommand::ApplyMachinabilityFix {
+            setup_idx,
+            op_idx,
+            fix,
+        }) {
+            Ok(_) => cmd_err = None,
+            Err(err) => {
+                cmd_err = Some(err.to_string());
+                ui.ctx().request_repaint();
+            }
         }
     } else if let Some(action) = mutated_label {
-        let maybe_embed = project.setups[setup_idx].operations[op_idx]
+        let embed_tools: Vec<Tool> = op_draft
             .clearing_tool_id()
-            .filter(|ctid| project.tool(ctid).is_none())
+            .filter(|ctid| doc_session.doc().tool(ctid).is_none())
             .and_then(|ctid| global_tools.tool(ctid))
-            .cloned();
-        if let Some(gt) = maybe_embed {
-            project.ensure_tool_embedded(&gt);
+            .cloned()
+            .into_iter()
+            .collect();
+        match doc_session.execute(ProjectCommand::UpdateOperationConfig {
+            setup_idx,
+            op_idx,
+            operation: Box::new(op_draft),
+            undo_label: Some(action.to_string()),
+            embed_tools,
+        }) {
+            Ok(_) => {
+                cmd_err = None;
+                name_draft = doc_session.doc().setups[setup_idx].operations[op_idx]
+                    .name
+                    .clone();
+            }
+            Err(err) => {
+                name_draft = doc_session.doc().setups[setup_idx].operations[op_idx]
+                    .name
+                    .clone();
+                cmd_err = Some(err.to_string());
+                ui.ctx().request_repaint();
+            }
         }
-        let mut pre_doc = project.clone();
-        pre_doc.tools.truncate(pre_tools_len);
-        pre_doc.setups[setup_idx].operations[op_idx] = pre_op;
-        if let Some((s_idx, prev_sr)) = pre_shared.as_ref()
-            && *s_idx < pre_doc.avoid_regions.len()
-        {
-            pre_doc.avoid_regions[*s_idx] = prev_sr.clone();
+    } else if let Some((_action, shared_id)) = shared_mutated_label
+        && let Some(draft_sr) = shared_avoid_draft.iter().find(|r| r.id == shared_id)
+        && let Some(prev_sr) = doc_session.doc().avoid_region(&shared_id)
+    {
+        match doc_session.execute(ProjectCommand::UpdateSharedKeepOut {
+            region_id: shared_id,
+            name: (draft_sr.name != prev_sr.name).then(|| draft_sr.name.clone()),
+            selections: (draft_sr.selections != prev_sr.selections)
+                .then(|| draft_sr.selections.clone()),
+            fixture_ids: (draft_sr.fixture_ids != prev_sr.fixture_ids)
+                .then(|| draft_sr.fixture_ids.clone()),
+            radial_clearance: (draft_sr.radial_clearance != prev_sr.radial_clearance)
+                .then(|| draft_sr.radial_clearance.clone()),
+            axial_clearance: (draft_sr.axial_clearance != prev_sr.axial_clearance)
+                .then(|| draft_sr.axial_clearance.clone()),
+            suppressed: (draft_sr.suppressed != prev_sr.suppressed).then_some(draft_sr.suppressed),
+        }) {
+            Ok(_) => cmd_err = None,
+            Err(err) => {
+                cmd_err = Some(err.to_string());
+                ui.ctx().request_repaint();
+            }
         }
-        history.record_before_edit(action, None, &pre_doc);
-        mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
-    } else if let Some((action, shared_id)) = shared_mutated_label {
-        let mut pre_doc = project.clone();
-        if let Some((s_idx, prev_sr)) = pre_shared
-            && s_idx < pre_doc.avoid_regions.len()
-        {
-            pre_doc.avoid_regions[s_idx] = prev_sr;
-        }
-        history.record_before_edit(action, None, &pre_doc);
-        mark_shared_avoid_dependents_dirty(project, &shared_id);
     }
 
     if let Some(avoid_act) = deferred_avoid_action {
         match avoid_act {
             AvoidCardAction::PromoteLocalToShared { name } => {
-                let _ =
-                    promote_local_avoid_to_shared(project, history, setup_idx, op_idx, Some(&name));
+                let req_name = (!name.trim().is_empty()).then_some(name);
+                match doc_session.execute(ProjectCommand::PromoteLocalKeepOutToShared {
+                    setup_idx,
+                    op_idx,
+                    name: req_name,
+                }) {
+                    Ok(_) => cmd_err = None,
+                    Err(err) => {
+                        cmd_err = Some(err.to_string());
+                        ui.ctx().request_repaint();
+                    }
+                }
             }
             AvoidCardAction::CreateNewShared => {
-                if let Some(new_id) =
-                    create_and_link_shared_avoid(project, history, setup_idx, op_idx, None)
-                {
-                    *editing_shared_avoid_id = Some(new_id);
-                    *pick_target = GeometryPickTarget::AvoidKeepOut;
-                    if *pick_mode == ViewportPickMode::InspectEntity {
-                        *pick_mode = ViewportPickMode::OpPlanarFaces { setup_idx, op_idx };
+                match doc_session.execute(ProjectCommand::AddSharedKeepOut {
+                    id: None,
+                    name: None,
+                    selections: Vec::new(),
+                    fixture_ids: Vec::new(),
+                    radial_clearance: None,
+                    axial_clearance: None,
+                    suppressed: false,
+                    insert_at: None,
+                    link_to_op: Some((setup_idx, op_idx)),
+                }) {
+                    Ok(CommandOutcome::SharedKeepOutAdded { region_id, .. }) => {
+                        cmd_err = None;
+                        *editing_shared_avoid_id = Some(region_id);
+                        *pick_target = GeometryPickTarget::AvoidKeepOut;
+                        if *pick_mode == ViewportPickMode::InspectEntity {
+                            *pick_mode = ViewportPickMode::OpPlanarFaces { setup_idx, op_idx };
+                        }
+                    }
+                    Ok(_) => cmd_err = None,
+                    Err(err) => {
+                        cmd_err = Some(err.to_string());
+                        ui.ctx().request_repaint();
                     }
                 }
             }
@@ -638,40 +723,84 @@ pub fn show_operation_inspector_with_reports(
                 target_op_idx,
                 shared_id,
             } => {
-                let _ = toggle_shared_avoid_link(
-                    project,
-                    history,
+                let currently_linked = doc_session
+                    .doc()
+                    .setups
+                    .get(setup_idx)
+                    .and_then(|s| s.operations.get(target_op_idx))
+                    .is_some_and(|op| op.avoid.shared_region_ids.contains(&shared_id));
+                match doc_session.execute(ProjectCommand::SetOperationKeepOutLink {
                     setup_idx,
-                    target_op_idx,
-                    &shared_id,
-                );
-                if target_op_idx == op_idx
-                    && editing_shared_avoid_id.as_deref() == Some(shared_id.as_str())
-                    && !project.setups[setup_idx].operations[op_idx]
-                        .avoid
-                        .shared_region_ids
-                        .contains(&shared_id)
-                {
-                    *editing_shared_avoid_id = None;
+                    op_idx: target_op_idx,
+                    region_id: shared_id.clone(),
+                    linked: !currently_linked,
+                }) {
+                    Ok(_) => {
+                        cmd_err = None;
+                        if target_op_idx == op_idx
+                            && editing_shared_avoid_id.as_deref() == Some(shared_id.as_str())
+                            && !doc_session.doc().setups[setup_idx].operations[op_idx]
+                                .avoid
+                                .shared_region_ids
+                                .contains(&shared_id)
+                        {
+                            *editing_shared_avoid_id = None;
+                        }
+                    }
+                    Err(err) => {
+                        cmd_err = Some(err.to_string());
+                        ui.ctx().request_repaint();
+                    }
                 }
             }
             AvoidCardAction::SetLinkForAllSetupOps { shared_id, link } => {
-                let _ = set_shared_avoid_for_all_setup_ops(
-                    project, history, setup_idx, &shared_id, link,
-                );
-                if !link && editing_shared_avoid_id.as_deref() == Some(shared_id.as_str()) {
-                    *editing_shared_avoid_id = None;
+                match doc_session.execute(ProjectCommand::SetSetupKeepOutForAllOps {
+                    setup_idx,
+                    region_id: Some(shared_id.clone()),
+                    linked: link,
+                    avoid_all_fixtures: None,
+                }) {
+                    Ok(_) => {
+                        cmd_err = None;
+                        if !link && editing_shared_avoid_id.as_deref() == Some(shared_id.as_str()) {
+                            *editing_shared_avoid_id = None;
+                        }
+                    }
+                    Err(err) => {
+                        cmd_err = Some(err.to_string());
+                        ui.ctx().request_repaint();
+                    }
                 }
             }
             AvoidCardAction::DetachToLocal { shared_id } => {
-                let _ =
-                    detach_shared_avoid_to_local(project, history, setup_idx, op_idx, &shared_id);
-                if editing_shared_avoid_id.as_deref() == Some(shared_id.as_str()) {
-                    *editing_shared_avoid_id = None;
+                match doc_session.execute(ProjectCommand::DetachSharedKeepOutToLocal {
+                    setup_idx,
+                    op_idx,
+                    region_id: shared_id.clone(),
+                }) {
+                    Ok(_) => {
+                        cmd_err = None;
+                        if editing_shared_avoid_id.as_deref() == Some(shared_id.as_str()) {
+                            *editing_shared_avoid_id = None;
+                        }
+                    }
+                    Err(err) => {
+                        cmd_err = Some(err.to_string());
+                        ui.ctx().request_repaint();
+                    }
                 }
             }
         }
     }
+
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(name_draft_id, name_draft);
+        if let Some(err) = cmd_err {
+            d.insert_temp(cmd_err_id, err);
+        } else {
+            d.remove::<String>(cmd_err_id);
+        }
+    });
 
     if open_project_material_requested {
         Some(OperationInspectorAction::OpenProjectMaterial)
@@ -682,6 +811,8 @@ pub fn show_operation_inspector_with_reports(
     }
 }
 
+#[cfg(test)]
+mod op_config_command_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

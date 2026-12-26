@@ -640,6 +640,10 @@ fn p47_m5_contour2d_shared_tabs_and_outer_silhouettes_ui_compute_and_viewport_st
                         auto_rot: &mut bool,
                         open_tl: &mut bool,
                         events: Vec<egui::Event>| {
+        let mut doc_session = chip_project::ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(history),
+        );
         let mut out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -654,12 +658,11 @@ fn p47_m5_contour2d_shared_tabs_and_outer_silhouettes_ui_compute_and_viewport_st
                     let _ = show_operation_inspector(
                         ui,
                         OperationInspectorCtx {
-                            project,
+                            doc_session: &mut doc_session,
                             setup_idx: 0,
                             op_idx: 0,
                             global_tools: &global_tools,
                             active_machine: None,
-                            history,
                             cad_doc: Some(&composed_doc),
                             resolved_setup: Some(&resolved),
                             surface_mesh: None,
@@ -682,6 +685,8 @@ fn p47_m5_contour2d_shared_tabs_and_outer_silhouettes_ui_compute_and_viewport_st
                 });
             },
         );
+        *history = std::mem::take(doc_session.legacy_history_mut());
+        *project = doc_session.into_document();
         out.textures_delta.clear();
         collect_text_entries(&out.shapes)
     };

@@ -1,4 +1,4 @@
-use chip_project::{ProjectDocument, UndoHistory};
+use chip_project::{ProjectCommand, ProjectDocument, UndoHistory};
 
 use crate::{
     app::{ChipCutterApp, tabs::PendingCloseKind},
@@ -482,10 +482,15 @@ impl ChipCutterApp {
                 && tab.selection.active_setup_idx < tab.project().setups.len()
             {
                 let s_idx = tab.selection.active_setup_idx;
-                let (project, history) = tab.legacy_doc_and_history_mut();
-                history.record_before_edit("Change Post Profile", None, project);
-                project.setups[s_idx].post_profile = new_pid;
-                tab.gcode_panel.invalidate_preview();
+                if tab
+                    .execute_command(ProjectCommand::SetSetupPostProfile {
+                        setup_idx: s_idx,
+                        post_profile: new_pid,
+                    })
+                    .is_ok()
+                {
+                    tab.gcode_panel.invalidate_preview();
+                }
             }
             if post_actions.profiles_modified {
                 tab.gcode_panel.refresh_profiles(proj_dir.as_deref());

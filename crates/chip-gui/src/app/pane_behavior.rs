@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use chip_cad::PickFilter;
-use chip_cam::{WcsOriginMode, apply_machinability_fix};
-use chip_project::{ProjectQuery, QueryContext, QueryOutcome};
+use chip_cam::WcsOriginMode;
+use chip_project::{CommandOutcome, ProjectCommand, ProjectQuery, QueryContext, QueryOutcome};
 
 use crate::{
     app::{ChipCutterApp, viewport_controller::SketchAuthorInteractionInput},
@@ -22,8 +22,7 @@ use crate::{
         keepout_inspector::{KeepOutInspectorAction, KeepOutInspectorCtx, show_keepout_inspector},
         model_inspector::{ModelInspectorCtx, show_model_inspector},
         operation_inspector::{
-            OperationInspectorAction, OperationInspectorCtx, avoid_card::mark_ops_dirty_with_rest,
-            show_operation_inspector_with_reports,
+            OperationInspectorAction, OperationInspectorCtx, show_operation_inspector_with_reports,
         },
         project_properties::{ProjectPropertiesCtx, show_project_inspector},
         project_tool_inspector::{
@@ -529,17 +528,19 @@ impl PaneBehavior<'_> {
                         active_anc,
                     )
                 {
-                    let (project, history) = tab.legacy_doc_and_history_mut();
-                    history.record_before_edit(
-                        format!("Set WCS Origin to {}", new_anchor.label()),
-                        None,
-                        project,
-                    );
-                    project.setups[setup_idx].wcs.origin = if is_stock {
+                    let mut next_wcs = tab.project().setups[setup_idx].wcs.clone();
+                    next_wcs.origin = if is_stock {
                         WcsOriginMode::StockBoxPoint { anchor: new_anchor }
                     } else {
                         WcsOriginMode::ModelBoxPoint { anchor: new_anchor }
                     };
+                    let _ = tab.execute_command(ProjectCommand::ConfigureSetupWcs {
+                        setup_idx,
+                        wcs_slot: None,
+                        wcs: Some(Box::new(next_wcs)),
+                        heights: None,
+                        emit_probe_datum_macro: None,
+                    });
                 }
             }
         }
@@ -1278,16 +1279,14 @@ impl PaneBehavior<'_> {
                             }
                         };
                         let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
-                        let (project, history) = tab.doc_session.legacy_doc_and_history_mut();
                         show_operation_inspector_with_reports(
                             ui,
                             OperationInspectorCtx {
-                                project,
+                                doc_session: &mut tab.doc_session,
                                 setup_idx,
                                 op_idx,
                                 global_tools: &self.app.global_tools,
                                 active_machine: active_machine.as_ref(),
-                                history,
                                 cad_doc: cad_ref,
                                 resolved_setup: eff_resolved.as_deref(),
                                 surface_mesh: tab.workers.boundary_preview_cache.cached_surface(),
@@ -1402,14 +1401,12 @@ impl PaneBehavior<'_> {
                     let eval_ctx = self.app.tab_manager.tabs[tab_idx].eval_context();
                     let act = {
                         let tab = &mut self.app.tab_manager.tabs[tab_idx];
-                        let (project, history) = tab.doc_session.legacy_doc_and_history_mut();
                         show_keepout_inspector(
                             ui,
                             KeepOutInspectorCtx {
-                                project,
+                                doc_session: &mut tab.doc_session,
                                 region_idx,
                                 active_setup_idx: tab.selection.active_setup_idx,
-                                history,
                                 eval_ctx: &eval_ctx,
                                 pick_mode: &mut tab.selection.pick_mode,
                                 editing_shared_avoid_id: &mut tab.selection.editing_shared_avoid_id,
@@ -1917,25 +1914,14 @@ impl PaneBehavior<'_> {
                     {
                         let op_name = setup.operations[op_idx].name.clone();
                         let fix_desc = fix.label();
-                        let pre_doc = tab.project().clone();
-                        let applied = {
-                            let (project, history) = tab.legacy_doc_and_history_mut();
-                            if apply_machinability_fix(
-                                &mut project.setups[setup_idx].operations[op_idx],
-                                &fix,
-                            ) {
-                                history.record_before_edit(
-                                    "Apply Safe Machinability Fix",
-                                    None,
-                                    &pre_doc,
-                                );
-                                mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
-                                true
-                            } else {
-                                false
-                            }
-                        };
-                        if applied {
+                        if matches!(
+                            tab.execute_command(ProjectCommand::ApplyMachinabilityFix {
+                                setup_idx,
+                                op_idx,
+                                fix,
+                            }),
+                            Ok(CommandOutcome::MachinabilityFixApplied { applied: true, .. })
+                        ) {
                             tab.logs
                                 .push(format!("Applied safe fix to '{op_name}': {fix_desc}."));
                             tab.workers.cached_frame_geo = None;

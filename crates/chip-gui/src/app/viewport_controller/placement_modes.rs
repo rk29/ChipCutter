@@ -3,6 +3,7 @@ use chip_cam::{
     TabPlacementMode, TabProfileKind, extract_selection_features_with_sketches,
 };
 use chip_math::{DVec2, DVec3, Ray3};
+use chip_project::ProjectCommand;
 
 use crate::{
     app::ChipCutterApp,
@@ -123,39 +124,43 @@ impl ChipCutterApp {
             let world_pt = rs
                 .frame
                 .local_to_world_point(DVec3::new(pt_xy.x, pt_xy.y, z_wcs));
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit("Add Manual Holding Tab", None, project);
-            let op_mut = &mut project.setups[setup_idx].operations[op_idx];
-            if let StrategyParams::Contour2D(p) = op_mut.strategy_mut() {
-                p.tabs.enabled = true;
-                p.tabs.placement = TabPlacementMode::Manual;
-                p.tabs.manual_anchors.push(ManualTabAnchor {
-                    contour_index,
-                    s_norm,
-                    world_point_mm: world_pt,
-                });
-            }
-            op_mut.mark_dirty();
+            let mut next_anchors =
+                match tab.project().setups[setup_idx].operations[op_idx].resolved_strategy() {
+                    StrategyParams::Contour2D(p) => p.tabs.manual_anchors.clone(),
+                    _ => return,
+                };
+            next_anchors.push(ManualTabAnchor {
+                contour_index,
+                s_norm,
+                world_point_mm: world_pt,
+            });
+            let _ = tab.execute_command(ProjectCommand::SetOperationHoldingTabs {
+                setup_idx,
+                op_idx,
+                enabled: Some(true),
+                placement: Some(TabPlacementMode::Manual),
+                manual_anchors: Some(next_anchors),
+                undo_label: Some("Add Manual Holding Tab".to_string()),
+            });
         } else if right_click {
-            let pre_op = tab.project().setups[setup_idx].operations[op_idx].clone();
-            let mut removed = false;
+            let mut next_anchors =
+                match tab.project().setups[setup_idx].operations[op_idx].resolved_strategy() {
+                    StrategyParams::Contour2D(p) => p.tabs.manual_anchors.clone(),
+                    _ => return,
+                };
+            if let Some(pos) = next_anchors
+                .iter()
+                .position(|a| a.contour_index == contour_index && (a.s_norm - s_norm).abs() <= 0.06)
             {
-                let op_mut = &mut tab.legacy_doc_mut().setups[setup_idx].operations[op_idx];
-                if let StrategyParams::Contour2D(p) = op_mut.strategy_mut()
-                    && let Some(pos) = p.tabs.manual_anchors.iter().position(|a| {
-                        a.contour_index == contour_index && (a.s_norm - s_norm).abs() <= 0.06
-                    })
-                {
-                    p.tabs.manual_anchors.remove(pos);
-                    removed = true;
-                }
-            }
-            if removed {
-                let mut pre_doc = tab.project().clone();
-                pre_doc.setups[setup_idx].operations[op_idx] = pre_op;
-                let (project, history) = tab.legacy_doc_and_history_mut();
-                history.record_before_edit("Remove Manual Holding Tab", None, &pre_doc);
-                project.setups[setup_idx].operations[op_idx].mark_dirty();
+                next_anchors.remove(pos);
+                let _ = tab.execute_command(ProjectCommand::SetOperationHoldingTabs {
+                    setup_idx,
+                    op_idx,
+                    enabled: None,
+                    placement: None,
+                    manual_anchors: Some(next_anchors),
+                    undo_label: Some("Remove Manual Holding Tab".to_string()),
+                });
             }
         }
     }

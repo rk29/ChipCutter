@@ -8,18 +8,14 @@ use chip_cam::{
     resolve_sketch_world_frame_with_doc,
 };
 use chip_math::{DMat3, DMat4, DQuat, DVec2, DVec3, ParamLength, Ray3};
+use chip_project::{ProjectCommand, SelectionEditMode, SelectionTarget};
 use chip_sketch::{
     FaceSketchOriginMode, SketchAnchor, SketchLayer, SketchPickHit, pick_sketch_layer_2d,
 };
 
 use crate::{
     app::{ChipCutterApp, tabs::ProjectTab},
-    panels::{
-        AlignEdgeTarget, GeometryPickTarget, InspectorFocus, ViewportPickMode,
-        operation_inspector::avoid_card::{
-            mark_ops_dirty_with_rest, mark_shared_avoid_dependents_dirty,
-        },
-    },
+    panels::{AlignEdgeTarget, GeometryPickTarget, InspectorFocus, ViewportPickMode},
 };
 
 #[derive(Default)]
@@ -250,27 +246,32 @@ impl ProjectTab {
         &mut self,
         setup_idx: usize,
         op_idx: usize,
-        undo_label: &str,
+        _undo_label: &str,
         new_item: GeometrySelectionItem,
         toggle_match: Option<F>,
     ) where
         F: Fn(&GeometrySelectionItem) -> bool,
     {
         if let Some(eid) = self.selection.editing_shared_avoid_id.clone()
-            && self.project().avoid_region(&eid).is_some()
+            && let Some(sr) = self.project().avoid_region(&eid)
         {
-            let (project, history) = self.legacy_doc_and_history_mut();
-            history.record_before_edit(format!("{undo_label} (Shared Avoid)"), None, project);
-            if let Some(sr) = project.avoid_region_mut(&eid) {
-                if let Some(pred) = toggle_match
-                    && let Some(pos) = sr.selections.iter().position(pred)
-                {
-                    sr.selections.remove(pos);
-                } else {
-                    sr.selections.push(new_item);
-                }
+            let mut next_sels = sr.selections.clone();
+            if let Some(pred) = toggle_match
+                && let Some(pos) = next_sels.iter().position(pred)
+            {
+                next_sels.remove(pos);
+            } else {
+                next_sels.push(new_item);
             }
-            mark_shared_avoid_dependents_dirty(project, &eid);
+            let _ = self.execute_command(ProjectCommand::UpdateSharedKeepOut {
+                region_id: eid,
+                name: None,
+                selections: Some(next_sels),
+                fixture_ids: None,
+                radial_clearance: None,
+                axial_clearance: None,
+                suppressed: None,
+            });
             return;
         }
 
@@ -280,38 +281,34 @@ impl ProjectTab {
             return;
         }
 
-        if self.selection.geometry_pick_target == GeometryPickTarget::AvoidKeepOut {
-            let (project, history) = self.legacy_doc_and_history_mut();
-            history.record_before_edit(format!("{undo_label} (Avoid)"), None, project);
-            let sels = &mut project.setups[setup_idx].operations[op_idx]
-                .avoid
-                .selections;
-            if let Some(pred) = toggle_match
-                && let Some(pos) = sels.iter().position(pred)
-            {
-                sels.remove(pos);
-            } else {
-                sels.push(new_item);
-            }
-            mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
-            return;
-        }
-
-        let (project, history) = self.legacy_doc_and_history_mut();
-        history.record_before_edit(undo_label, None, project);
-        let op_mut = &mut project.setups[setup_idx].operations[op_idx];
-        if matches!(op_mut.runtime_status, OperationStatus::NeedsRepick { .. }) {
-            op_mut.selections.clear();
-        }
-        let sels = &mut op_mut.selections;
-        if let Some(pred) = toggle_match
-            && let Some(pos) = sels.iter().position(pred)
-        {
-            sels.remove(pos);
+        let target = if self.selection.geometry_pick_target == GeometryPickTarget::AvoidKeepOut {
+            SelectionTarget::LocalAvoid
         } else {
-            sels.push(new_item);
-        }
-        mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
+            SelectionTarget::Machining
+        };
+        let op = &self.project().setups[setup_idx].operations[op_idx];
+        let clears_stale_repick = target == SelectionTarget::Machining
+            && matches!(op.runtime_status, OperationStatus::NeedsRepick { .. });
+        let cur_sels = match target {
+            SelectionTarget::Machining => &op.selections,
+            SelectionTarget::LocalAvoid => &op.avoid.selections,
+        };
+        let (mode, items) = if clears_stale_repick {
+            (SelectionEditMode::Add, vec![new_item])
+        } else if let Some(pred) = toggle_match
+            && let Some(existing) = cur_sels.iter().find(|s| pred(s)).cloned()
+        {
+            (SelectionEditMode::Remove, vec![existing])
+        } else {
+            (SelectionEditMode::Add, vec![new_item])
+        };
+        let _ = self.execute_command(ProjectCommand::SetOperationSelections {
+            setup_idx,
+            op_idx,
+            target,
+            mode,
+            items,
+        });
     }
 
     /// Toggles `new_item` directly inside `project.avoid_regions[region_idx]` with atomic Undo
@@ -319,32 +316,31 @@ impl ProjectTab {
     fn apply_keepout_region_pick_toggle<F>(
         &mut self,
         region_idx: usize,
-        undo_label: &str,
+        _undo_label: &str,
         new_item: GeometrySelectionItem,
         toggle_match: F,
     ) where
         F: Fn(&GeometrySelectionItem) -> bool,
     {
-        let Some(rid) = self
-            .project()
-            .avoid_regions
-            .get(region_idx)
-            .map(|r| r.id.clone())
-        else {
+        let Some(sr) = self.project().avoid_regions.get(region_idx) else {
             return;
         };
-        {
-            let (project, history) = self.legacy_doc_and_history_mut();
-            history.record_before_edit(format!("{undo_label} (Shared Avoid)"), None, project);
-            if let Some(sr) = project.avoid_regions.get_mut(region_idx) {
-                if let Some(pos) = sr.selections.iter().position(toggle_match) {
-                    sr.selections.remove(pos);
-                } else {
-                    sr.selections.push(new_item);
-                }
-            }
-            mark_shared_avoid_dependents_dirty(project, &rid);
+        let rid = sr.id.clone();
+        let mut next_sels = sr.selections.clone();
+        if let Some(pos) = next_sels.iter().position(toggle_match) {
+            next_sels.remove(pos);
+        } else {
+            next_sels.push(new_item);
         }
+        let _ = self.execute_command(ProjectCommand::UpdateSharedKeepOut {
+            region_id: rid,
+            name: None,
+            selections: Some(next_sels),
+            fixture_ids: None,
+            radial_clearance: None,
+            axial_clearance: None,
+            suppressed: None,
+        });
         self.workers.cached_frame_geo = None;
     }
 
@@ -586,13 +582,19 @@ impl ProjectTab {
                         }
                     };
                     if let Some(z_axis_ref) = axis_opt {
-                        let (project, history) = self.legacy_doc_and_history_mut();
-                        history.record_before_edit("Pick Setup WCS Z Axis", None, project);
+                        let mut next_wcs = self.project().setups[setup_idx].wcs.clone();
                         if let WcsOrientationMode::SelectZAndX { z_ref, .. } =
-                            &mut project.setups[setup_idx].wcs.orientation
+                            &mut next_wcs.orientation
                         {
                             *z_ref = z_axis_ref;
                         }
+                        let _ = self.execute_command(ProjectCommand::ConfigureSetupWcs {
+                            setup_idx,
+                            wcs_slot: None,
+                            wcs: Some(Box::new(next_wcs)),
+                            heights: None,
+                            emit_probe_datum_macro: None,
+                        });
                         self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     }
                 }
@@ -608,13 +610,19 @@ impl ProjectTab {
                         }
                     };
                     if let Some(x_axis_ref) = axis_opt {
-                        let (project, history) = self.legacy_doc_and_history_mut();
-                        history.record_before_edit("Pick Setup WCS X Axis", None, project);
+                        let mut next_wcs = self.project().setups[setup_idx].wcs.clone();
                         if let WcsOrientationMode::SelectZAndX { x_ref, .. } =
-                            &mut project.setups[setup_idx].wcs.orientation
+                            &mut next_wcs.orientation
                         {
                             *x_ref = Some(x_axis_ref);
                         }
+                        let _ = self.execute_command(ProjectCommand::ConfigureSetupWcs {
+                            setup_idx,
+                            wcs_slot: None,
+                            wcs: Some(Box::new(next_wcs)),
+                            heights: None,
+                            emit_probe_datum_macro: None,
+                        });
                         self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     }
                 }
@@ -624,13 +632,19 @@ impl ProjectTab {
                     && setup_idx < self.project().setups.len()
                     && let Some(bind) = self.bind_picked_face(fid)
                 {
-                    let (project, history) = self.legacy_doc_and_history_mut();
-                    history.record_before_edit("Pick Setup WCS XY Plane", None, project);
+                    let mut next_wcs = self.project().setups[setup_idx].wcs.clone();
                     if let WcsOrientationMode::SelectXYPlane { face_ref, .. } =
-                        &mut project.setups[setup_idx].wcs.orientation
+                        &mut next_wcs.orientation
                     {
                         *face_ref = bind;
                     }
+                    let _ = self.execute_command(ProjectCommand::ConfigureSetupWcs {
+                        setup_idx,
+                        wcs_slot: None,
+                        wcs: Some(Box::new(next_wcs)),
+                        heights: None,
+                        emit_probe_datum_macro: None,
+                    });
                     self.selection.pick_mode = ViewportPickMode::InspectEntity;
                 }
             }
@@ -643,20 +657,19 @@ impl ProjectTab {
                         PickTarget::Face(_) => None,
                     };
                     if let Some(bind) = edge_opt {
-                        let (project, history) = self.legacy_doc_and_history_mut();
-                        history.record_before_edit(
-                            "Pick Setup WCS XY Plane +X Edge",
-                            None,
-                            project,
-                        );
+                        let mut next_wcs = self.project().setups[setup_idx].wcs.clone();
                         if let WcsOrientationMode::SelectXYPlane { x_edge_ref, .. } =
-                            &mut project.setups[setup_idx].wcs.orientation
+                            &mut next_wcs.orientation
                         {
                             *x_edge_ref = Some(bind);
                         }
-                        for op in &mut project.setups[setup_idx].operations {
-                            op.mark_dirty();
-                        }
+                        let _ = self.execute_command(ProjectCommand::ConfigureSetupWcs {
+                            setup_idx,
+                            wcs_slot: None,
+                            wcs: Some(Box::new(next_wcs)),
+                            heights: None,
+                            emit_probe_datum_macro: None,
+                        });
                         self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     }
                 }
@@ -696,10 +709,15 @@ impl ProjectTab {
                         }
                     };
                     if let Some(feature) = feat_opt {
-                        let (project, history) = self.legacy_doc_and_history_mut();
-                        history.record_before_edit("Pick WCS Origin Feature", None, project);
-                        project.setups[setup_idx].wcs.origin =
-                            WcsOriginMode::SelectedCadFeature { feature };
+                        let mut next_wcs = self.project().setups[setup_idx].wcs.clone();
+                        next_wcs.origin = WcsOriginMode::SelectedCadFeature { feature };
+                        let _ = self.execute_command(ProjectCommand::ConfigureSetupWcs {
+                            setup_idx,
+                            wcs_slot: None,
+                            wcs: Some(Box::new(next_wcs)),
+                            heights: None,
+                            emit_probe_datum_macro: None,
+                        });
                         self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     }
                 }
@@ -1378,10 +1396,15 @@ impl ProjectTab {
         if next_xf.validate().is_err() {
             return post;
         }
+        if self
+            .execute_command(ProjectCommand::ConfigureSetupStock {
+                setup_idx,
+                stock: None,
+                stock_transform: Some(next_xf),
+            })
+            .is_err()
         {
-            let (project, history) = self.legacy_doc_and_history_mut();
-            history.record_before_edit("Align Stock +Z to Face", None, project);
-            project.apply_setup_stock_transform(setup_idx, next_xf);
+            return post;
         }
         self.selection.pick_mode = ViewportPickMode::InspectEntity;
         self.workers.cached_frame_geo = None;
@@ -1439,12 +1462,15 @@ impl ProjectTab {
         let sin_a = stock_axis_wcs.cross(proj_u).dot(stock_z_wcs);
         let cos_a = stock_axis_wcs.dot(proj_u);
         let angle_deg = sin_a.atan2(cos_a).to_degrees();
-        if let Ok(next_xf) = old_xf.rotated_axis_angle_deg(stock_z_wcs, angle_deg) {
-            {
-                let (project, history) = self.legacy_doc_and_history_mut();
-                history.record_before_edit("Align Stock Edge", None, project);
-                project.apply_setup_stock_transform(setup_idx, next_xf);
-            }
+        if let Ok(next_xf) = old_xf.rotated_axis_angle_deg(stock_z_wcs, angle_deg)
+            && self
+                .execute_command(ProjectCommand::ConfigureSetupStock {
+                    setup_idx,
+                    stock: None,
+                    stock_transform: Some(next_xf),
+                })
+                .is_ok()
+        {
             self.selection.pick_mode = ViewportPickMode::InspectEntity;
             self.workers.cached_frame_geo = None;
             post.sync_viewport = true;

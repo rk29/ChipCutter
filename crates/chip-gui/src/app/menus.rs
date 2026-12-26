@@ -890,10 +890,15 @@ impl ChipCutterApp {
                             && !is_sel
                         {
                             let s_idx = tab.selection.active_setup_idx;
-                            let (project, history) = tab.legacy_doc_and_history_mut();
-                            history.record_before_edit("Change Post Profile", None, project);
-                            project.setups[s_idx].post_profile = pid;
-                            tab.gcode_panel.invalidate_preview();
+                            if tab
+                                .execute_command(ProjectCommand::SetSetupPostProfile {
+                                    setup_idx: s_idx,
+                                    post_profile: pid,
+                                })
+                                .is_ok()
+                            {
+                                tab.gcode_panel.invalidate_preview();
+                            }
                             ui.close();
                         }
                     }

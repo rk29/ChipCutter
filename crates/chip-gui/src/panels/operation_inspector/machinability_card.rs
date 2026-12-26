@@ -659,6 +659,10 @@ mod tests {
                              events: Vec<egui::Event>|
          -> Vec<(String, egui::Rect)> {
             time += 0.25;
+            let mut doc_session = chip_project::ProjectSession::from_parts(
+                std::mem::replace(proj, ProjectDocument::new("")),
+                std::mem::take(history),
+            );
             let mut out = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -674,12 +678,11 @@ mod tests {
                         let _ = show_operation_inspector(
                             ui,
                             OperationInspectorCtx {
-                                project: proj,
+                                doc_session: &mut doc_session,
                                 setup_idx: 0,
                                 op_idx: 0,
                                 global_tools: &tools,
                                 active_machine: Some(&machine),
-                                history,
                                 cad_doc: None,
                                 resolved_setup: Some(&rs),
                                 surface_mesh: None,
@@ -702,6 +705,8 @@ mod tests {
                     });
                 },
             );
+            *history = std::mem::take(doc_session.legacy_history_mut());
+            *proj = doc_session.into_document();
             out.textures_delta.clear();
             collect_texts_and_rects(&out.shapes)
         };
@@ -806,7 +811,7 @@ mod tests {
 
         let ctx = egui::Context::default();
         apply_theme(&ctx, AppTheme::Light);
-        let mut history = UndoHistory::new(16);
+        let history = UndoHistory::new(16);
         let mut tab = OperationTab::Passes;
         let mut pick_mode = ViewportPickMode::InspectEntity;
         let mut pick_target = GeometryPickTarget::CuttingArea;
@@ -817,6 +822,7 @@ mod tests {
         let mut auto_rotate = true;
         let mut open_tool_manager = false;
 
+        let mut doc_session = chip_project::ProjectSession::from_parts(proj, history);
         let mut out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -830,12 +836,11 @@ mod tests {
                     let _ = show_operation_inspector(
                         ui,
                         OperationInspectorCtx {
-                            project: &mut proj,
+                            doc_session: &mut doc_session,
                             setup_idx: 0,
                             op_idx: 0,
                             global_tools: &tools,
                             active_machine: Some(&machine),
-                            history: &mut history,
                             cad_doc: None,
                             resolved_setup: Some(&rs),
                             surface_mesh: None,

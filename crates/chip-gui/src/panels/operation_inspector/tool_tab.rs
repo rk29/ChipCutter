@@ -1,12 +1,12 @@
-use chip_cam::{MachinabilityFix, OperationMachinabilityReport};
+use chip_cam::{MachinabilityFix, Operation, OperationMachinabilityReport};
 use chip_machines::MachineDefinition;
 use chip_math::DisplayUnit;
 use chip_project::ProjectDocument;
 use chip_tools::{
     AUTO_MATERIAL_PRESET_ID, CoolantMode, CutterGeometry, CuttingPreset, PresetMatchQuality,
     SPINDLE_RPM_RANGE, Tool, ToolLibrary, chipload_from_feed, compute_radial_chip_thinning,
-    evaluate_preset_match, feed_from_chipload, is_auto_material_preset_id,
-    match_best_preset_with_quality, rpm_from_surface_speed, surface_speed_from_rpm,
+    evaluate_preset_match, feed_from_chipload, is_auto_material_preset_id, rpm_from_surface_speed,
+    surface_speed_from_rpm,
 };
 
 use super::machinability_card::{MachinabilityCardCtx, show_machinability_card};
@@ -20,7 +20,8 @@ use crate::{
 };
 
 pub struct ToolTabCtx<'a> {
-    pub project: &'a mut ProjectDocument,
+    pub project: &'a ProjectDocument,
+    pub op: &'a mut Operation,
     pub setup_idx: usize,
     pub op_idx: usize,
     pub global_tools: &'a ToolLibrary,
@@ -30,6 +31,7 @@ pub struct ToolTabCtx<'a> {
     pub open_tool_manager: &'a mut bool,
     pub open_project_material: &'a mut bool,
     pub materialize_derived_preset: &'a mut bool,
+    pub pending_assign_tool: &'a mut Option<Tool>,
     pub machinability_report: Option<&'a OperationMachinabilityReport>,
     pub machine_name: &'a str,
     pub show_reach_heatmap: &'a mut bool,
@@ -41,6 +43,7 @@ pub struct ToolTabCtx<'a> {
 pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
     let ToolTabCtx {
         project,
+        op,
         setup_idx,
         op_idx,
         global_tools,
@@ -50,6 +53,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
         open_tool_manager,
         open_project_material,
         materialize_derived_preset,
+        pending_assign_tool,
         machinability_report,
         machine_name,
         show_reach_heatmap,
@@ -58,7 +62,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
         mutated_label,
     } = ctx;
 
-    let op_kind = project.setups[setup_idx].operations[op_idx].kind;
+    let op_kind = op.kind;
     let tok = ThemeTokens::from_ui(ui);
     let preferred_ids = active_machine
         .map(MachineDefinition::preferred_tool_ids)
@@ -94,7 +98,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
             });
             ui.add_space(4.0);
 
-            let cur_tid = project.setups[setup_idx].operations[op_idx].tool_id.clone();
+            let cur_tid = op.tool_id.clone();
             let mut selected_candidate: Option<Tool> = None;
 
             inspector_grid(ui, ("tool_select_grid", setup_idx, op_idx), |ui| {
@@ -319,31 +323,10 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                 );
 
                 if let Some(chosen) = selected_candidate.take() {
-                    let material = project.effective_workpiece_material();
-                    let matched_preset_id = match match_best_preset_with_quality(&chosen, &material)
-                    {
-                        Some(res)
-                            if matches!(
-                                res.quality,
-                                PresetMatchQuality::Exact | PresetMatchQuality::FamilyFallback
-                            ) =>
-                        {
-                            Some(res.preset.id.clone())
-                        }
-                        _ => Some(AUTO_MATERIAL_PRESET_ID.to_string()),
-                    };
-                    project.ensure_tool_embedded(&chosen);
-                    let op = &mut project.setups[setup_idx].operations[op_idx];
-                    op.tool_id = Some(chosen.id.clone());
-                    op.preset_id = matched_preset_id;
-                    op.feed_overrides.clear_all();
-                    *mutated_label = Some("Assign Tool to Operation");
+                    *pending_assign_tool = Some(chosen);
                 }
 
-                let active_tool_opt = project.setups[setup_idx].operations[op_idx]
-                    .tool_id
-                    .as_ref()
-                    .and_then(|id| project.tool(id).cloned());
+                let active_tool_opt = op.tool_id.as_ref().and_then(|id| project.tool(id).cloned());
 
                 if let Some(ref active_tool) = active_tool_opt {
                     match active_tool.geometry {
@@ -400,9 +383,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                         _ => {}
                     }
 
-                    let raw_pid = project.setups[setup_idx].operations[op_idx]
-                        .preset_id
-                        .clone();
+                    let raw_pid = op.preset_id.clone();
                     let is_auto_selected = is_auto_material_preset_id(raw_pid.as_deref())
                         || (raw_pid.is_none() && active_tool.presets.is_empty());
                     let active_authored: Option<&CuttingPreset> = if is_auto_selected {
@@ -462,8 +443,6 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                         .clicked()
                                         && !is_auto_selected
                                     {
-                                        let op =
-                                            &mut project.setups[setup_idx].operations[op_idx];
                                         op.preset_id =
                                             Some(AUTO_MATERIAL_PRESET_ID.to_string());
                                         op.feed_overrides.clear_all();
@@ -500,8 +479,6 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                                 .clicked()
                                                 && !is_p
                                             {
-                                                let op = &mut project.setups[setup_idx]
-                                                    .operations[op_idx];
                                                 op.preset_id = Some(p.id.clone());
                                                 op.feed_overrides.clear_all();
                                                 *mutated_label = Some("Change Material Preset");
@@ -532,8 +509,6 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                                 .clicked()
                                                 && !is_p
                                             {
-                                                let op = &mut project.setups[setup_idx]
-                                                    .operations[op_idx];
                                                 op.preset_id = Some(p.id.clone());
                                                 op.feed_overrides.clear_all();
                                                 *mutated_label = Some("Change Material Preset");
@@ -609,7 +584,6 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                     ))
                                     .clicked()
                             {
-                                let op = &mut project.setups[setup_idx].operations[op_idx];
                                 op.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
                                 op.feed_overrides.clear_all();
                                 *mutated_label = Some("Use Derived Material Preset");
@@ -637,7 +611,6 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                         |ui| {
                             ui.checkbox(lock_chipload, "Lock Chipload")
                                 .on_hover_text("Keep chipload per tooth constant by scaling feedrate automatically when RPM or Surface Speed changes");
-                            let op = &mut project.setups[setup_idx].operations[op_idx];
                             if !op.feed_overrides.is_all_inherited()
                                 && ui
                                     .small_button("Reset")
@@ -654,10 +627,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                 }
             });
 
-            let active_check = project.setups[setup_idx].operations[op_idx]
-                .tool_id
-                .as_ref()
-                .and_then(|id| project.tool(id));
+            let active_check = op.tool_id.as_ref().and_then(|id| project.tool(id));
             match active_check {
                 None => {
                     ui.add_space(4.0);
@@ -684,16 +654,11 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
         },
     );
 
-    let Some(active_tool) = project.setups[setup_idx].operations[op_idx]
-        .tool_id
-        .as_ref()
-        .and_then(|id| project.tool(id).cloned())
-    else {
+    let Some(active_tool) = op.tool_id.as_ref().and_then(|id| project.tool(id).cloned()) else {
         return;
     };
 
     let proj_mat = project.effective_workpiece_material();
-    let op = &mut project.setups[setup_idx].operations[op_idx];
     let eff =
         op.effective_cutting_params_with_material(&active_tool, &proj_mat, active_machine_max_rpm);
     let preset_baseline = {

@@ -13,12 +13,11 @@ use chip_post::{
     export_post_profile_to_path, import_post_profile_from_path_in, load_available_post_profiles_in,
     save_user_post_profile_in,
 };
-use chip_project::mark_ops_dirty_with_rest;
+use chip_project::{CommandOutcome, ProjectCommand};
 use chip_tools::{
-    AUTO_MATERIAL_PRESET_ID, ChipThinningHint, CuttingPreset, FusionImportError,
-    FusionImportReport, PresetMatchQuality, ProjectMaterialSelection, SurfaceSpeedPresetSpec, Tool,
-    ToolId, compute_adaptive_thinning_feed, compute_radial_chip_thinning,
-    match_best_preset_for_material, match_best_preset_with_quality, resolve_workpiece_material,
+    ChipThinningHint, CuttingPreset, FusionImportError, FusionImportReport,
+    ProjectMaterialSelection, SurfaceSpeedPresetSpec, Tool, ToolId, compute_adaptive_thinning_feed,
+    compute_radial_chip_thinning, match_best_preset_for_material, resolve_workpiece_material,
 };
 
 use crate::app::ChipCutterApp;
@@ -495,35 +494,14 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        if tab
-            .project()
-            .setups
-            .get(setup_idx)
-            .and_then(|s| s.operations.get(op_idx))
-            .is_none()
-        {
-            return Err(format!("operation ({setup_idx}, {op_idx}) out of bounds"));
-        }
-
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit("Assign Operation Tool", None, project);
-        project.ensure_tool_embedded(&tool);
-        let proj_mat = project.effective_workpiece_material();
-        let next_preset_id = match match_best_preset_with_quality(&tool, &proj_mat) {
-            Some(m) if m.quality != PresetMatchQuality::Mismatch => m.preset.id.clone(),
-            _ => AUTO_MATERIAL_PRESET_ID.to_string(),
-        };
-        if let Some(op) = project
-            .setups
-            .get_mut(setup_idx)
-            .and_then(|s| s.operations.get_mut(op_idx))
-        {
-            op.tool_id = Some(tool.id.clone());
-            op.preset_id = Some(next_preset_id);
-        }
-        if let Some(setup) = project.setups.get_mut(setup_idx) {
-            mark_ops_dirty_with_rest(setup, &[op_idx]);
-        }
+        tab.execute_command(ProjectCommand::AssignOperationTool {
+            setup_idx,
+            op_idx,
+            tool,
+            preset_id: None,
+            clear_feed_overrides: false,
+        })
+        .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -537,28 +515,28 @@ impl ChipCutterApp {
     ) -> Option<String> {
         let max_rpm = self.active_machine().map(|m| m.spindle.max_rpm);
         let tab = self.tab_manager.active_tab_mut()?;
-        tab.project()
+        let tool_fallback = tab
+            .project()
             .setups
             .get(setup_idx)
-            .and_then(|s| s.operations.get(op_idx))?;
-
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit("Save Derived Material Preset", None, project);
-        let maybe_embed = project.setups[setup_idx].operations[op_idx]
+            .and_then(|s| s.operations.get(op_idx))?
             .tool_id
             .as_ref()
-            .filter(|tid| project.tool(tid).is_none())
+            .filter(|tid| tab.project().tool(tid).is_none())
             .and_then(|tid| self.global_tools.tool(tid))
             .cloned();
-        if let Some(gt) = maybe_embed {
-            project.ensure_tool_embedded(&gt);
+
+        match tab.execute_command(ProjectCommand::MaterializeOperationDerivedPreset {
+            setup_idx,
+            op_idx,
+            tool_fallback,
+            max_spindle_rpm: max_rpm,
+        }) {
+            Ok(CommandOutcome::OperationDerivedPresetMaterialized { preset_id, .. }) => {
+                Some(preset_id)
+            }
+            _ => None,
         }
-        let new_id = project.materialize_derived_preset_for_op(setup_idx, op_idx, max_rpm)?;
-        project.setups[setup_idx].operations[op_idx]
-            .feed_overrides
-            .clear_all();
-        mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
-        Some(new_id)
     }
 
     /// Confirms a pending `machine_tool_swap` modal switch while keeping existing global tools

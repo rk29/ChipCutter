@@ -11,8 +11,7 @@ use chip_cam::{
 use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
     BatchExportSummary, CommandOutcome, GenerationProgressSnapshot, ProjectCommand, ToolpathCache,
-    collect_ready_setup_operations, create_and_link_shared_avoid, detach_shared_avoid_to_local,
-    export_all_setups_to_dir, move_sketch_to_slot_in_project, promote_local_avoid_to_shared,
+    collect_ready_setup_operations, export_all_setups_to_dir, move_sketch_to_slot_in_project,
     remove_plate_hardware, resolve_setup_kinematics, setup_requires_volumetric_sim,
     update_plate_clamp, update_plate_dowel_pin,
 };
@@ -992,25 +991,42 @@ impl ChipCutterApp {
                 .tab_manager
                 .active_tab_mut()
                 .ok_or_else(|| "no active project tab".to_string())?;
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            let promoted_id = promote_local_avoid_to_shared(
-                project,
-                history,
-                setup_idx,
-                op_idx,
-                Some("Promoted Shared Keepout"),
-            )
-            .ok_or_else(|| "promote_local_avoid_to_shared returned None".to_string())?;
-            let created_id = create_and_link_shared_avoid(
-                project,
-                history,
-                setup_idx,
-                op_idx,
-                Some("Aux Shared Keepout"),
-            )
-            .ok_or_else(|| "create_and_link_shared_avoid returned None".to_string())?;
-            let detached_ok =
-                detach_shared_avoid_to_local(project, history, setup_idx, op_idx, &promoted_id);
+            let promoted_id = match tab
+                .execute_command(ProjectCommand::PromoteLocalKeepOutToShared {
+                    setup_idx,
+                    op_idx,
+                    name: Some("Promoted Shared Keepout".to_string()),
+                })
+                .map_err(|e| e.to_string())?
+            {
+                CommandOutcome::LocalKeepOutPromotedToShared { region_id, .. } => region_id,
+                _ => return Err("unexpected PromoteLocalKeepOutToShared outcome".to_string()),
+            };
+            let created_id = match tab
+                .execute_command(ProjectCommand::AddSharedKeepOut {
+                    id: None,
+                    name: Some("Aux Shared Keepout".to_string()),
+                    selections: Vec::new(),
+                    fixture_ids: Vec::new(),
+                    radial_clearance: None,
+                    axial_clearance: None,
+                    suppressed: false,
+                    insert_at: None,
+                    link_to_op: Some((setup_idx, op_idx)),
+                })
+                .map_err(|e| e.to_string())?
+            {
+                CommandOutcome::SharedKeepOutAdded { region_id, .. } => region_id,
+                _ => return Err("unexpected AddSharedKeepOut outcome".to_string()),
+            };
+            let detached_ok = tab
+                .execute_command(ProjectCommand::DetachSharedKeepOutToLocal {
+                    setup_idx,
+                    op_idx,
+                    region_id: promoted_id.clone(),
+                })
+                .is_ok();
+            let (project, _history) = tab.legacy_doc_and_history_mut();
             let pin_updated =
                 update_plate_dowel_pin(project, setup_idx, fixture_idx, 0, updated_pin, true);
             let clamp_updated =

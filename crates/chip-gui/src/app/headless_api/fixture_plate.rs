@@ -6,8 +6,8 @@ use chip_cam::{
     WcsOriginMode,
 };
 use chip_project::{
-    FixturePlateApplyReport, FixturePlateWorkflowConfig, add_fixture_plate_in_setup,
-    add_plate_clamp, add_plate_dowel_pin,
+    FixturePlateApplyReport, FixturePlateWorkflowConfig, ProjectCommand,
+    add_fixture_plate_in_setup, add_plate_clamp, add_plate_dowel_pin,
 };
 
 use crate::{app::ChipCutterApp, panels::InspectorFocus};
@@ -117,32 +117,26 @@ impl ChipCutterApp {
         emit_probe_datum_macro: bool,
     ) -> Result<(), String> {
         let setup = self.setup_checked(setup_idx)?;
-        let fixture = setup
-            .fixtures
-            .iter()
-            .find(|f| f.id == fixture_id)
-            .ok_or_else(|| format!("fixture '{fixture_id}' not found on setup {setup_idx}"))?;
-        let FixtureKind::FixturePlate { pins, .. } = &fixture.kind else {
-            return Err(format!("fixture '{fixture_id}' is not a FixturePlate"));
+        let mut next_wcs = setup.wcs.clone();
+        next_wcs.origin = WcsOriginMode::FixtureDatumPin {
+            fixture_id: fixture_id.to_string(),
+            pin_id: pin_id.to_string(),
+            z_datum,
         };
-        if !pins.iter().any(|p| p.id == pin_id) {
-            return Err(format!(
-                "dowel pin '{pin_id}' not found on fixture plate '{fixture_id}'"
-            ));
-        }
-
-        self.mutate_setup_with_undo(
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.execute_command(ProjectCommand::ConfigureSetupWcs {
             setup_idx,
-            "Set WCS Origin to Fixture Datum Pin",
-            |setup_mut| {
-                setup_mut.wcs.origin = WcsOriginMode::FixtureDatumPin {
-                    fixture_id: fixture_id.to_string(),
-                    pin_id: pin_id.to_string(),
-                    z_datum,
-                };
-                setup_mut.emit_probe_datum_macro = emit_probe_datum_macro;
-            },
-        )
+            wcs_slot: None,
+            wcs: Some(Box::new(next_wcs)),
+            heights: None,
+            emit_probe_datum_macro: Some(emit_probe_datum_macro),
+        })
+        .map_err(|e| e.to_string())?;
+        self.invalidate_headless_preview_caches();
+        Ok(())
     }
 
     /// Toggles `emit_probe_datum_macro` on `self.project.setups[setup_idx]` with atomic Undo
@@ -158,15 +152,14 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        {
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit("Toggle Emit Probe Datum Macro", None, project);
-            let setup_mut = project
-                .setups
-                .get_mut(setup_idx)
-                .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
-            setup_mut.emit_probe_datum_macro = emit_probe_datum_macro;
-        }
+        tab.execute_command(ProjectCommand::ConfigureSetupWcs {
+            setup_idx,
+            wcs_slot: None,
+            wcs: None,
+            heights: None,
+            emit_probe_datum_macro: Some(emit_probe_datum_macro),
+        })
+        .map_err(|e| e.to_string())?;
         tab.gcode_panel.invalidate_preview();
         Ok(())
     }

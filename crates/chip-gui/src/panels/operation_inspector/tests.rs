@@ -7,10 +7,25 @@ use chip_cam::{
     StrategyParams, WorkOffsetSlot,
 };
 use chip_math::{Aabb3, DVec3, DisplayUnit, ParamLength};
-use chip_project::{ProjectDocument, UndoHistory};
+use chip_project::{ProjectDocument, ProjectSession, UndoHistory};
 use chip_tools::{ToolLibrary, default_starter_tool_library};
 
 use super::*;
+
+fn with_temp_session<R>(
+    proj: &mut ProjectDocument,
+    hist: &mut UndoHistory,
+    f: impl FnOnce(&mut ProjectSession) -> R,
+) -> R {
+    let mut sess = ProjectSession::from_parts(
+        std::mem::replace(proj, ProjectDocument::new("")),
+        std::mem::take(hist),
+    );
+    let out = f(&mut sess);
+    *hist = std::mem::take(sess.legacy_history_mut());
+    *proj = sess.into_document();
+    out
+}
 
 fn collect_shape_texts(shapes: &[egui::epaint::ClippedShape], out: &mut Vec<String>) {
     fn visit(shape: &egui::Shape, out: &mut Vec<String>) {
@@ -90,47 +105,48 @@ fn render_inspector_texts(
     let mut auto_rotate_indexed_op = true;
     let mut open_tool_manager = false;
 
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(420.0, 1400.0),
-            )),
-            ..Default::default()
-        },
-        |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                show_operation_inspector(
-                    ui,
-                    OperationInspectorCtx {
-                        project,
-                        setup_idx: 0,
-                        op_idx: 0,
-                        global_tools: tools,
-                        active_machine: None,
-                        history: &mut history,
-                        cad_doc: None,
-                        resolved_setup: Some(resolved_setup),
-                        surface_mesh: None,
-                        boundary_preview: None,
-                        selected_face_normal_wcs: None,
-                        extracted: None,
-                        tab: &mut cur_tab,
-                        pick_mode: &mut pick_mode,
-                        pick_target: &mut pick_target,
-                        editing_shared_avoid_id: &mut editing_shared_avoid_id,
-                        lock_chipload: &mut lock_chipload,
-                        show_z_planes: &mut show_z_planes,
-                        show_reach_heatmap: &mut show_reach_heatmap,
-                        force_expand_machinability: false,
-                        auto_rotate_indexed_op: &mut auto_rotate_indexed_op,
-                        open_tool_manager: &mut open_tool_manager,
-                        sim_engine: chip_sim::SimEngineKind::TriDexel,
-                    },
-                );
-            });
-        },
-    );
+    let mut out = with_temp_session(project, &mut history, |doc_session| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(420.0, 1400.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    show_operation_inspector(
+                        ui,
+                        OperationInspectorCtx {
+                            doc_session,
+                            setup_idx: 0,
+                            op_idx: 0,
+                            global_tools: tools,
+                            active_machine: None,
+                            cad_doc: None,
+                            resolved_setup: Some(resolved_setup),
+                            surface_mesh: None,
+                            boundary_preview: None,
+                            selected_face_normal_wcs: None,
+                            extracted: None,
+                            tab: &mut cur_tab,
+                            pick_mode: &mut pick_mode,
+                            pick_target: &mut pick_target,
+                            editing_shared_avoid_id: &mut editing_shared_avoid_id,
+                            lock_chipload: &mut lock_chipload,
+                            show_z_planes: &mut show_z_planes,
+                            show_reach_heatmap: &mut show_reach_heatmap,
+                            force_expand_machinability: false,
+                            auto_rotate_indexed_op: &mut auto_rotate_indexed_op,
+                            open_tool_manager: &mut open_tool_manager,
+                            sim_engine: chip_sim::SimEngineKind::TriDexel,
+                        },
+                    );
+                });
+            },
+        )
+    });
     out.textures_delta.clear();
     let mut texts = Vec::new();
     collect_shape_texts(&out.shapes, &mut texts);
@@ -348,90 +364,92 @@ fn geometry_tab_mutation_records_undo_and_marks_operation_dirty() {
 
     // First frame: initialize layout, then probe exact screen center of the "0–180°" preset chip
     let mut chip_pos: Option<egui::Pos2> = None;
-    let mut init_out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(420.0, 900.0),
-            )),
-            ..Default::default()
-        },
-        |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                show_operation_inspector(
-                    ui,
-                    OperationInspectorCtx {
-                        project: &mut proj,
-                        setup_idx: 0,
-                        op_idx: 0,
-                        global_tools: &tools,
-                        active_machine: None,
-                        history: &mut history,
-                        cad_doc: None,
-                        resolved_setup: Some(&rs_rot),
-                        surface_mesh: None,
-                        boundary_preview: None,
-                        selected_face_normal_wcs: None,
-                        extracted: None,
-                        tab: &mut tab,
-                        pick_mode: &mut pick_mode,
-                        pick_target: &mut pick_target,
-                        editing_shared_avoid_id: &mut editing_shared_avoid_id,
-                        lock_chipload: &mut lock_chipload,
-                        show_z_planes: &mut show_z_planes,
-                        show_reach_heatmap: &mut show_reach_heatmap,
-                        force_expand_machinability: false,
-                        auto_rotate_indexed_op: &mut auto_rotate_indexed_op,
-                        open_tool_manager: &mut open_tool_manager,
-                        sim_engine: chip_sim::SimEngineKind::TriDexel,
-                    },
-                );
-            });
-        },
-    );
+    let mut init_out = with_temp_session(&mut proj, &mut history, |doc_session| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(420.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    show_operation_inspector(
+                        ui,
+                        OperationInspectorCtx {
+                            doc_session,
+                            setup_idx: 0,
+                            op_idx: 0,
+                            global_tools: &tools,
+                            active_machine: None,
+                            cad_doc: None,
+                            resolved_setup: Some(&rs_rot),
+                            surface_mesh: None,
+                            boundary_preview: None,
+                            selected_face_normal_wcs: None,
+                            extracted: None,
+                            tab: &mut tab,
+                            pick_mode: &mut pick_mode,
+                            pick_target: &mut pick_target,
+                            editing_shared_avoid_id: &mut editing_shared_avoid_id,
+                            lock_chipload: &mut lock_chipload,
+                            show_z_planes: &mut show_z_planes,
+                            show_reach_heatmap: &mut show_reach_heatmap,
+                            force_expand_machinability: false,
+                            auto_rotate_indexed_op: &mut auto_rotate_indexed_op,
+                            open_tool_manager: &mut open_tool_manager,
+                            sim_engine: chip_sim::SimEngineKind::TriDexel,
+                        },
+                    );
+                });
+            },
+        )
+    });
     init_out.textures_delta.clear();
     // Locate "0–180°" text position in painted shapes
-    let mut probe = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(420.0, 900.0),
-            )),
-            ..Default::default()
-        },
-        |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                show_operation_inspector(
-                    ui,
-                    OperationInspectorCtx {
-                        project: &mut proj,
-                        setup_idx: 0,
-                        op_idx: 0,
-                        global_tools: &tools,
-                        active_machine: None,
-                        history: &mut history,
-                        cad_doc: None,
-                        resolved_setup: Some(&rs_rot),
-                        surface_mesh: None,
-                        boundary_preview: None,
-                        selected_face_normal_wcs: None,
-                        extracted: None,
-                        tab: &mut tab,
-                        pick_mode: &mut pick_mode,
-                        pick_target: &mut pick_target,
-                        editing_shared_avoid_id: &mut editing_shared_avoid_id,
-                        lock_chipload: &mut lock_chipload,
-                        show_z_planes: &mut show_z_planes,
-                        show_reach_heatmap: &mut show_reach_heatmap,
-                        force_expand_machinability: false,
-                        auto_rotate_indexed_op: &mut auto_rotate_indexed_op,
-                        open_tool_manager: &mut open_tool_manager,
-                        sim_engine: chip_sim::SimEngineKind::TriDexel,
-                    },
-                );
-            });
-        },
-    );
+    let mut probe = with_temp_session(&mut proj, &mut history, |doc_session| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(420.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    show_operation_inspector(
+                        ui,
+                        OperationInspectorCtx {
+                            doc_session,
+                            setup_idx: 0,
+                            op_idx: 0,
+                            global_tools: &tools,
+                            active_machine: None,
+                            cad_doc: None,
+                            resolved_setup: Some(&rs_rot),
+                            surface_mesh: None,
+                            boundary_preview: None,
+                            selected_face_normal_wcs: None,
+                            extracted: None,
+                            tab: &mut tab,
+                            pick_mode: &mut pick_mode,
+                            pick_target: &mut pick_target,
+                            editing_shared_avoid_id: &mut editing_shared_avoid_id,
+                            lock_chipload: &mut lock_chipload,
+                            show_z_planes: &mut show_z_planes,
+                            show_reach_heatmap: &mut show_reach_heatmap,
+                            force_expand_machinability: false,
+                            auto_rotate_indexed_op: &mut auto_rotate_indexed_op,
+                            open_tool_manager: &mut open_tool_manager,
+                            sim_engine: chip_sim::SimEngineKind::TriDexel,
+                        },
+                    );
+                });
+            },
+        )
+    });
     probe.textures_delta.clear();
     fn find_text_center(shape: &egui::Shape, needle: &str) -> Option<egui::Pos2> {
         match shape {
@@ -473,37 +491,38 @@ fn geometry_tab_mutation_records_undo_and_marks_operation_dirty() {
         ],
         ..Default::default()
     };
-    let mut click_out = ctx.run_ui(click_input, |ui| {
-        egui::CentralPanel::default().show(ui, |ui| {
-            show_operation_inspector(
-                ui,
-                OperationInspectorCtx {
-                    project: &mut proj,
-                    setup_idx: 0,
-                    op_idx: 0,
-                    global_tools: &tools,
-                    active_machine: None,
-                    history: &mut history,
-                    cad_doc: None,
-                    resolved_setup: Some(&rs_rot),
-                    surface_mesh: None,
-                    boundary_preview: None,
-                    selected_face_normal_wcs: None,
-                    extracted: None,
-                    tab: &mut tab,
-                    pick_mode: &mut pick_mode,
-                    pick_target: &mut pick_target,
-                    editing_shared_avoid_id: &mut editing_shared_avoid_id,
-                    lock_chipload: &mut lock_chipload,
-                    show_z_planes: &mut show_z_planes,
-                    show_reach_heatmap: &mut show_reach_heatmap,
-                    force_expand_machinability: false,
-                    auto_rotate_indexed_op: &mut auto_rotate_indexed_op,
-                    open_tool_manager: &mut open_tool_manager,
-                    sim_engine: chip_sim::SimEngineKind::TriDexel,
-                },
-            );
-        });
+    let mut click_out = with_temp_session(&mut proj, &mut history, |doc_session| {
+        ctx.run_ui(click_input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                show_operation_inspector(
+                    ui,
+                    OperationInspectorCtx {
+                        doc_session,
+                        setup_idx: 0,
+                        op_idx: 0,
+                        global_tools: &tools,
+                        active_machine: None,
+                        cad_doc: None,
+                        resolved_setup: Some(&rs_rot),
+                        surface_mesh: None,
+                        boundary_preview: None,
+                        selected_face_normal_wcs: None,
+                        extracted: None,
+                        tab: &mut tab,
+                        pick_mode: &mut pick_mode,
+                        pick_target: &mut pick_target,
+                        editing_shared_avoid_id: &mut editing_shared_avoid_id,
+                        lock_chipload: &mut lock_chipload,
+                        show_z_planes: &mut show_z_planes,
+                        show_reach_heatmap: &mut show_reach_heatmap,
+                        force_expand_machinability: false,
+                        auto_rotate_indexed_op: &mut auto_rotate_indexed_op,
+                        open_tool_manager: &mut open_tool_manager,
+                        sim_engine: chip_sim::SimEngineKind::TriDexel,
+                    },
+                );
+            });
+        })
     });
     click_out.textures_delta.clear();
 
@@ -621,48 +640,49 @@ fn m84_model_bounds_inputs_sketch_auto_expand_quick_select_and_indexed_toggle() 
         Option<OperationInspectorAction>,
     ) {
         let mut action = None;
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(440.0, 1200.0),
-                )),
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    action = show_operation_inspector(
-                        ui,
-                        OperationInspectorCtx {
-                            project: proj,
-                            setup_idx: 0,
-                            op_idx: 0,
-                            global_tools: &tools,
-                            active_machine: None,
-                            history,
-                            cad_doc: None,
-                            resolved_setup: Some(&rs_rot),
-                            surface_mesh: None,
-                            boundary_preview: None,
-                            selected_face_normal_wcs: None,
-                            extracted: None,
-                            tab: &mut tab,
-                            pick_mode: &mut pick_mode,
-                            pick_target: &mut pick_target,
-                            editing_shared_avoid_id: &mut editing_shared_avoid_id,
-                            lock_chipload: &mut lock_chipload,
-                            show_z_planes: &mut show_z_planes,
-                            show_reach_heatmap: &mut false,
-                            force_expand_machinability: false,
-                            auto_rotate_indexed_op: &mut auto_rotate,
-                            open_tool_manager: &mut open_tool_manager,
-                            sim_engine: chip_sim::SimEngineKind::TriDexel,
-                        },
-                    );
-                });
-            },
-        );
+        let mut out = with_temp_session(proj, history, |doc_session| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(440.0, 1200.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        action = show_operation_inspector(
+                            ui,
+                            OperationInspectorCtx {
+                                doc_session,
+                                setup_idx: 0,
+                                op_idx: 0,
+                                global_tools: &tools,
+                                active_machine: None,
+                                cad_doc: None,
+                                resolved_setup: Some(&rs_rot),
+                                surface_mesh: None,
+                                boundary_preview: None,
+                                selected_face_normal_wcs: None,
+                                extracted: None,
+                                tab: &mut tab,
+                                pick_mode: &mut pick_mode,
+                                pick_target: &mut pick_target,
+                                editing_shared_avoid_id: &mut editing_shared_avoid_id,
+                                lock_chipload: &mut lock_chipload,
+                                show_z_planes: &mut show_z_planes,
+                                show_reach_heatmap: &mut false,
+                                force_expand_machinability: false,
+                                auto_rotate_indexed_op: &mut auto_rotate,
+                                open_tool_manager: &mut open_tool_manager,
+                                sim_engine: chip_sim::SimEngineKind::TriDexel,
+                            },
+                        );
+                    });
+                },
+            )
+        });
         out.textures_delta.clear();
         (out.shapes, action)
     };
@@ -877,48 +897,49 @@ fn m86_avoid_keepout_ui_shared_regions_fixtures_pick_target_and_undo() {
                       editing_shared_avoid_id: &mut Option<String>,
                       events: Vec<egui::Event>|
      -> Vec<egui::epaint::ClippedShape> {
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(460.0, 1800.0),
-                )),
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    show_operation_inspector(
-                        ui,
-                        OperationInspectorCtx {
-                            project: proj,
-                            setup_idx: 0,
-                            op_idx,
-                            global_tools: &tools,
-                            active_machine: None,
-                            history,
-                            cad_doc: None,
-                            resolved_setup: Some(&rs_box),
-                            surface_mesh: None,
-                            boundary_preview: None,
-                            selected_face_normal_wcs: None,
-                            extracted: None,
-                            tab: &mut tab,
-                            pick_mode,
-                            pick_target,
-                            editing_shared_avoid_id,
-                            lock_chipload: &mut lock_chipload,
-                            show_z_planes: &mut show_z_planes,
-                            show_reach_heatmap: &mut false,
-                            force_expand_machinability: false,
-                            auto_rotate_indexed_op: &mut auto_rotate,
-                            open_tool_manager: &mut open_tool_manager,
-                            sim_engine: chip_sim::SimEngineKind::TriDexel,
-                        },
-                    );
-                });
-            },
-        );
+        let mut out = with_temp_session(proj, history, |doc_session| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(460.0, 1800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        show_operation_inspector(
+                            ui,
+                            OperationInspectorCtx {
+                                doc_session,
+                                setup_idx: 0,
+                                op_idx,
+                                global_tools: &tools,
+                                active_machine: None,
+                                cad_doc: None,
+                                resolved_setup: Some(&rs_box),
+                                surface_mesh: None,
+                                boundary_preview: None,
+                                selected_face_normal_wcs: None,
+                                extracted: None,
+                                tab: &mut tab,
+                                pick_mode,
+                                pick_target,
+                                editing_shared_avoid_id,
+                                lock_chipload: &mut lock_chipload,
+                                show_z_planes: &mut show_z_planes,
+                                show_reach_heatmap: &mut false,
+                                force_expand_machinability: false,
+                                auto_rotate_indexed_op: &mut auto_rotate,
+                                open_tool_manager: &mut open_tool_manager,
+                                sim_engine: chip_sim::SimEngineKind::TriDexel,
+                            },
+                        );
+                    });
+                },
+            )
+        });
         out.textures_delta.clear();
         out.shapes
     };
@@ -1078,13 +1099,18 @@ fn m86_avoid_keepout_ui_shared_regions_fixtures_pick_target_and_undo() {
     );
 
     // 5. Link shared region on Op 2 as well, then enter Edit mode on Op 1 and verify banner!
-    assert!(avoid_card::toggle_shared_avoid_link(
-        &mut proj,
-        &mut history,
-        0,
-        1,
-        &promoted_id
-    ));
+    with_temp_session(&mut proj, &mut history, |doc_session| {
+        assert!(
+            doc_session
+                .execute(ProjectCommand::SetOperationKeepOutLink {
+                    setup_idx: 0,
+                    op_idx: 1,
+                    region_id: promoted_id.clone(),
+                    linked: true,
+                })
+                .is_ok()
+        );
+    });
     assert_eq!(proj.avoid_region_usage_count(&promoted_id), 2);
     assert_eq!(
         proj.setups[0].operations[1].runtime_status,
@@ -1160,13 +1186,17 @@ fn m86_avoid_keepout_ui_shared_regions_fixtures_pick_target_and_undo() {
     assert!(editing_shared_avoid_id.is_none());
 
     // 7. Detach to Local on Op 2 copies selections & fixtures and unlinks shared ID
-    assert!(avoid_card::detach_shared_avoid_to_local(
-        &mut proj,
-        &mut history,
-        0,
-        1,
-        &promoted_id
-    ));
+    with_temp_session(&mut proj, &mut history, |doc_session| {
+        assert!(
+            doc_session
+                .execute(ProjectCommand::DetachSharedKeepOutToLocal {
+                    setup_idx: 0,
+                    op_idx: 1,
+                    region_id: promoted_id.clone(),
+                })
+                .is_ok()
+        );
+    });
     assert!(
         proj.setups[0].operations[1]
             .avoid
@@ -1240,10 +1270,16 @@ fn m86_avoid_keepout_ui_shared_regions_fixtures_pick_target_and_undo() {
         "CAM Browser must display Keep-Out Regions (1) and usage count; got:\n{b_joined}"
     );
 
-    // Verify safe delete via ProjectDocument::remove_avoid_region cleans Op 1's shared link
-    let mut proj = browser_session.into_document();
+    // Verify safe delete via ProjectCommand::RemoveSharedKeepOut cleans Op 1's shared link
+    assert!(
+        browser_session
+            .execute(ProjectCommand::RemoveSharedKeepOut {
+                region_id: promoted_id.clone(),
+            })
+            .is_ok()
+    );
+    let proj = browser_session.into_document();
     let _unused = SharedAvoidRegion::new("tmp", "Tmp");
-    assert!(proj.remove_avoid_region(&promoted_id));
     assert!(proj.avoid_regions.is_empty());
     assert!(
         proj.setups[0].operations[0]
@@ -1395,49 +1431,50 @@ fn run_inspector_frame(
     let mut show_reach_heatmap = false;
     let mut auto_rotate_indexed_op = true;
     let mut open_tool_manager = false;
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(480.0, 2200.0),
-            )),
-            time: Some(*time),
-            events,
-            ..Default::default()
-        },
-        |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                show_operation_inspector(
-                    ui,
-                    OperationInspectorCtx {
-                        project: proj,
-                        setup_idx: 0,
-                        op_idx: 0,
-                        global_tools: tools,
-                        active_machine: None,
-                        history,
-                        cad_doc: None,
-                        resolved_setup: Some(rs),
-                        surface_mesh: None,
-                        boundary_preview: None,
-                        selected_face_normal_wcs: None,
-                        extracted: None,
-                        tab: &mut cur_tab,
-                        pick_mode: &mut pick_mode,
-                        pick_target: &mut pick_target,
-                        editing_shared_avoid_id: &mut editing_shared_avoid_id,
-                        lock_chipload: &mut lock_chipload,
-                        show_z_planes: &mut show_z_planes,
-                        show_reach_heatmap: &mut show_reach_heatmap,
-                        force_expand_machinability: false,
-                        auto_rotate_indexed_op: &mut auto_rotate_indexed_op,
-                        open_tool_manager: &mut open_tool_manager,
-                        sim_engine: chip_sim::SimEngineKind::TriDexel,
-                    },
-                );
-            });
-        },
-    );
+    let mut out = with_temp_session(proj, history, |doc_session| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480.0, 2200.0),
+                )),
+                time: Some(*time),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    show_operation_inspector(
+                        ui,
+                        OperationInspectorCtx {
+                            doc_session,
+                            setup_idx: 0,
+                            op_idx: 0,
+                            global_tools: tools,
+                            active_machine: None,
+                            cad_doc: None,
+                            resolved_setup: Some(rs),
+                            surface_mesh: None,
+                            boundary_preview: None,
+                            selected_face_normal_wcs: None,
+                            extracted: None,
+                            tab: &mut cur_tab,
+                            pick_mode: &mut pick_mode,
+                            pick_target: &mut pick_target,
+                            editing_shared_avoid_id: &mut editing_shared_avoid_id,
+                            lock_chipload: &mut lock_chipload,
+                            show_z_planes: &mut show_z_planes,
+                            show_reach_heatmap: &mut show_reach_heatmap,
+                            force_expand_machinability: false,
+                            auto_rotate_indexed_op: &mut auto_rotate_indexed_op,
+                            open_tool_manager: &mut open_tool_manager,
+                            sim_engine: chip_sim::SimEngineKind::TriDexel,
+                        },
+                    );
+                });
+            },
+        )
+    });
     out.textures_delta.clear();
     collect_text_rects(&out.shapes)
 }
@@ -2146,7 +2183,11 @@ fn m87_passes_tab_missing_strategy_params_and_undo() {
         let mut proj = ProjectDocument::new("m87_vcarve");
         proj.tools = tools.tools.clone();
         let mut op = Operation::new("op_vc", "V-Carve", OperationKind::VCarve);
-        op.tool_id = Some(flat_id.clone());
+        op.tool_id = tools
+            .tools
+            .iter()
+            .find(|t| OperationKind::VCarve.is_compatible_with_tool(t))
+            .map(|t| t.id.clone());
         if let StrategyParams::VCarve(p) = op.strategy_mut() {
             p.flat_depth = Some(ParamLength::from_mm(3.0));
             p.clearing_tool_id = Some(flat_id.clone());

@@ -1,14 +1,11 @@
 use chip_cad::{MeasureSnapTarget, SurfaceKind};
-use chip_cam::apply_machinability_fix;
+use chip_project::{CommandOutcome, ProjectCommand};
 
 use crate::{
     app::ChipCutterApp,
     panels::{
         InspectorFocus, ViewportPickMode,
-        operation_inspector::{
-            avoid_card::mark_ops_dirty_with_rest,
-            machinability_card::evaluate_operation_machinability,
-        },
+        operation_inspector::machinability_card::evaluate_operation_machinability,
     },
 };
 
@@ -297,14 +294,16 @@ impl ChipCutterApp {
                     let Some(fix) = fix_opt else {
                         break;
                     };
-                    let project = tab.legacy_doc_mut();
-                    if !apply_machinability_fix(
-                        &mut project.setups[setup_idx].operations[op_idx],
-                        &fix,
+                    if !matches!(
+                        tab.execute_command(ProjectCommand::ApplyMachinabilityFix {
+                            setup_idx,
+                            op_idx,
+                            fix,
+                        }),
+                        Ok(CommandOutcome::MachinabilityFixApplied { applied: true, .. })
                     ) {
                         break;
                     }
-                    mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
                 }
                 tab.workers.cached_frame_geo = None;
             }
@@ -375,10 +374,15 @@ impl ChipCutterApp {
             }
             if let Some(post_id) = &capture.post_profile {
                 let active_s = tab.selection.active_setup_idx;
-                if let Some(setup) = tab.legacy_doc_mut().setups.get_mut(active_s)
+                if let Some(setup) = tab.project().setups.get(active_s)
                     && !setup.post_profile.eq_ignore_ascii_case(post_id)
+                    && tab
+                        .execute_command(ProjectCommand::SetSetupPostProfile {
+                            setup_idx: active_s,
+                            post_profile: post_id.clone(),
+                        })
+                        .is_ok()
                 {
-                    setup.post_profile = post_id.clone();
                     tab.gcode_panel.invalidate_preview();
                     needs_resim = tab.sim_panel.active_result.is_some();
                 }

@@ -215,6 +215,7 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
     let edit_id = ui.make_persistent_id(("setup_name_edit", setup_idx, &setup_id));
     let draft_id = ui.make_persistent_id(("setup_name_draft", setup_idx, &setup_id));
     let err_id = ui.make_persistent_id(("setup_name_err", setup_idx, &setup_id));
+    let d1_err_id = ui.make_persistent_id(("setup_d1_err", setup_idx, &setup_id));
     let had_focus = ui.ctx().memory(|m| m.has_focus(edit_id));
     let mut name_draft = if had_focus {
         ui.ctx()
@@ -224,7 +225,9 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
         current_name.clone()
     };
     let mut name_err = ui.ctx().data_mut(|d| d.get_temp::<String>(err_id));
+    let mut d1_err = ui.ctx().data_mut(|d| d.get_temp::<String>(d1_err_id));
     let mut pending_rename: Option<String> = None;
+    let mut pending_d1_cmds: Vec<ProjectCommand> = Vec::new();
 
     // Query Part A3 Resolved Setup Summary & Tool B3 Setup Layout Clearances through
     // `ProjectSession::query` before taking transitional mutable borrow, memoized per setup
@@ -340,6 +343,10 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                 );
             });
             if let Some(err_msg) = &name_err {
+                ui.add_space(4.0);
+                inline_banner(ui, BannerKind::Error, err_msg);
+            }
+            if let Some(err_msg) = &d1_err {
                 ui.add_space(4.0);
                 inline_banner(ui, BannerKind::Error, err_msg);
             }
@@ -886,28 +893,120 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                 }
             }
         } else if let Some(action) = mutated_label {
-            let post_only = action == "Change Post Profile";
-            let pose_or_stock_changed = project.setups[setup_idx].model_transform
-                != pre_setup.model_transform
-                || project.setups[setup_idx].stock_transform != pre_setup.stock_transform;
-            let placements_changed =
-                project.setups[setup_idx].part_placements != pre_setup.part_placements;
-            if placements_changed {
-                result.part_placements_changed = true;
+            let cur = &project.setups[setup_idx];
+            let stock_changed = cur.stock != pre_setup.stock;
+            let stock_transform_changed = cur.stock_transform != pre_setup.stock_transform;
+            let wcs_slot_changed = cur.wcs_slot != pre_setup.wcs_slot;
+            let wcs_changed = cur.wcs != pre_setup.wcs;
+            let heights_changed = cur.heights != pre_setup.heights;
+            let emit_probe_changed = cur.emit_probe_datum_macro != pre_setup.emit_probe_datum_macro;
+            let rotary_changed = cur.rotary != pre_setup.rotary;
+            let post_changed = cur.post_profile != pre_setup.post_profile;
+            let target_bodies_changed = cur.target_bodies != pre_setup.target_bodies;
+            let carryover_changed =
+                cur.carryover_from_setup_id != pre_setup.carryover_from_setup_id;
+
+            let fixtures_non_rotary_sync = if cur.fixtures == pre_setup.fixtures {
+                false
+            } else if rotary_changed {
+                let mut expected = cur.clone();
+                expected.fixtures = pre_setup.fixtures.clone();
+                expected.sync_rotary_fixtures_from_rotary();
+                cur.fixtures != expected.fixtures
+            } else {
+                true
+            };
+            let model_pose_changed = cur.model_transform != pre_setup.model_transform;
+            let placements_changed = cur.part_placements != pre_setup.part_placements;
+            let d4_d5_changed = model_pose_changed
+                || placements_changed
+                || cur.part_patterns != pre_setup.part_patterns
+                || cur.sheet_nest != pre_setup.sheet_nest
+                || cur.auto_avoid_fixtures_on_rapids != pre_setup.auto_avoid_fixtures_on_rapids
+                || fixtures_non_rotary_sync;
+
+            let any_d1_changed = stock_changed
+                || stock_transform_changed
+                || wcs_slot_changed
+                || wcs_changed
+                || heights_changed
+                || emit_probe_changed
+                || rotary_changed
+                || post_changed
+                || target_bodies_changed
+                || carryover_changed;
+
+            if !d4_d5_changed && any_d1_changed {
+                if stock_changed || stock_transform_changed {
+                    pending_d1_cmds.push(ProjectCommand::ConfigureSetupStock {
+                        setup_idx,
+                        stock: stock_changed.then(|| cur.stock.clone()),
+                        stock_transform: stock_transform_changed.then_some(cur.stock_transform),
+                    });
+                }
+                if wcs_slot_changed || wcs_changed || heights_changed || emit_probe_changed {
+                    pending_d1_cmds.push(ProjectCommand::ConfigureSetupWcs {
+                        setup_idx,
+                        wcs_slot: wcs_slot_changed.then_some(cur.wcs_slot),
+                        wcs: wcs_changed.then(|| Box::new(cur.wcs.clone())),
+                        heights: heights_changed.then(|| cur.heights.clone()),
+                        emit_probe_datum_macro: emit_probe_changed
+                            .then_some(cur.emit_probe_datum_macro),
+                    });
+                }
+                if rotary_changed {
+                    pending_d1_cmds.push(ProjectCommand::ConfigureSetupRotary {
+                        setup_idx,
+                        rotary: cur.rotary.clone(),
+                    });
+                }
+                if post_changed {
+                    pending_d1_cmds.push(ProjectCommand::SetSetupPostProfile {
+                        setup_idx,
+                        post_profile: cur.post_profile.clone(),
+                    });
+                }
+                if target_bodies_changed {
+                    pending_d1_cmds.push(ProjectCommand::SetSetupTargetBodies {
+                        setup_idx,
+                        target_bodies: cur.target_bodies.clone(),
+                    });
+                }
+                if carryover_changed {
+                    pending_d1_cmds.push(ProjectCommand::SetSetupCarryover {
+                        setup_idx,
+                        carryover_from_setup_id: cur.carryover_from_setup_id.clone(),
+                    });
+                }
+                pre_setup.restore_into(&mut project.setups[setup_idx]);
+            } else {
+                let post_only = action == "Change Post Profile";
+                if placements_changed {
+                    result.part_placements_changed = true;
+                }
+                let mut pre_doc = project.clone();
+                pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
+                history.record_before_edit(action, None, &pre_doc);
+                if !post_only {
+                    project.mark_setup_and_carryover_dependents_dirty(setup_idx);
+                    if model_pose_changed {
+                        let mt = project.setups[setup_idx].model_transform;
+                        project.apply_setup_model_transform(setup_idx, mt);
+                    }
+                }
             }
-            let mut pre_doc = project.clone();
-            pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
-            history.record_before_edit(action, None, &pre_doc);
-            if !post_only {
-                for op in &mut project.setups[setup_idx].operations {
-                    op.mark_dirty();
-                }
-                if pose_or_stock_changed {
-                    let mt = project.setups[setup_idx].model_transform;
-                    let st = project.setups[setup_idx].stock_transform;
-                    project.apply_setup_model_transform(setup_idx, mt);
-                    project.apply_setup_stock_transform(setup_idx, st);
-                }
+        }
+    }
+
+    for cmd in pending_d1_cmds {
+        match doc_session.execute(cmd) {
+            Ok(_) => {
+                d1_err = None;
+            }
+            Err(err) => {
+                d1_err = Some(err.to_string());
+                ui.ctx().request_repaint();
+                break;
             }
         }
     }
@@ -941,6 +1040,11 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
             d.insert_temp(err_id, err);
         } else {
             d.remove::<String>(err_id);
+        }
+        if let Some(err) = d1_err {
+            d.insert_temp(d1_err_id, err);
+        } else {
+            d.remove::<String>(d1_err_id);
         }
     });
 
@@ -1206,5 +1310,7 @@ pub(super) fn show_27pt_xy_matrix(ui: &mut egui::Ui, anchor: &mut BoxAnchor27) -
     changed
 }
 
+#[cfg(test)]
+mod setup_config_command_tests;
 #[cfg(test)]
 mod tests;

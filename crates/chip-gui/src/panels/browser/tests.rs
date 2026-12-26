@@ -1,7 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::*;
-use chip_cam::{FixtureBody, Operation, OperationKind, RestMachiningMode, Setup, WorkOffsetSlot};
+use chip_cam::{
+    FixtureBody, Operation, OperationKind, RestMachiningMode, Setup, SharedAvoidRegion,
+    WorkOffsetSlot,
+};
 use chip_math::{EvalContext, ParamLength};
 use chip_project::{CommandOutcome, ModelEntry, ProjectCommand, ProjectSession};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
@@ -256,14 +259,12 @@ impl BrowserTestHarness {
                         );
                     }
                     InspectorFocus::KeepOutRegion { region_idx } => {
-                        let (project, history) = self.doc_session.legacy_doc_and_history_mut();
                         let _ = show_keepout_inspector(
                             ui,
                             KeepOutInspectorCtx {
-                                project,
+                                doc_session: &mut self.doc_session,
                                 region_idx,
                                 active_setup_idx: self.active_setup_idx,
-                                history,
                                 eval_ctx: &eval_ctx,
                                 pick_mode: &mut self.pick_mode,
                                 editing_shared_avoid_id: &mut self.editing_avoid,
@@ -327,16 +328,14 @@ impl BrowserTestHarness {
                         let mut show_reach = false;
                         let mut auto_rot = true;
                         let mut open_tm = false;
-                        let (project, history) = self.doc_session.legacy_doc_and_history_mut();
                         let _ = show_operation_inspector(
                             ui,
                             OperationInspectorCtx {
-                                project,
+                                doc_session: &mut self.doc_session,
                                 setup_idx,
                                 op_idx,
                                 global_tools: &self.global_tools,
                                 active_machine: None,
-                                history,
                                 cad_doc: None,
                                 resolved_setup: None,
                                 surface_mesh: None,

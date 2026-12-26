@@ -87,7 +87,8 @@ impl ChipCutterApp {
     }
 
     /// Validates `setup_idx`, records an atomic Undo snapshot labeled `label`, mutates the setup,
-    /// marks every operation in that setup dirty, and invalidates preview caches.
+    /// marks every operation in that setup (and downstream carryover setups) dirty, and
+    /// invalidates preview caches. Restricted to unmigrated D4/D5 setup helpers.
     pub(super) fn mutate_setup_with_undo<F>(
         &mut self,
         setup_idx: usize,
@@ -109,9 +110,7 @@ impl ChipCutterApp {
             .get_mut(setup_idx)
             .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
         f(setup);
-        for op in &mut setup.operations {
-            op.mark_dirty();
-        }
+        project.mark_setup_and_carryover_dependents_dirty(setup_idx);
         self.invalidate_headless_preview_caches();
         Ok(())
     }

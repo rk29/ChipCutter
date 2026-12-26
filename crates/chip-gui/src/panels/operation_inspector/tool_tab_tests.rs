@@ -45,6 +45,10 @@ fn tool_tab_shows_readonly_project_material_pill_and_automatch_on_tool_switch() 
         let mut open_tool_manager = false;
         let mut action = None;
 
+        let mut doc_session = ProjectSession::from_parts(
+            std::mem::replace(proj, ProjectDocument::new("")),
+            std::mem::take(history),
+        );
         let mut out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -60,12 +64,11 @@ fn tool_tab_shows_readonly_project_material_pill_and_automatch_on_tool_switch() 
                     action = show_operation_inspector(
                         ui,
                         OperationInspectorCtx {
-                            project: proj,
+                            doc_session: &mut doc_session,
                             setup_idx: 0,
                             op_idx: 0,
                             global_tools: &carvera_lib,
                             active_machine: None,
-                            history,
                             cad_doc: None,
                             resolved_setup: Some(&rs),
                             surface_mesh: None,
@@ -88,6 +91,8 @@ fn tool_tab_shows_readonly_project_material_pill_and_automatch_on_tool_switch() 
                 });
             },
         );
+        *history = std::mem::take(doc_session.legacy_history_mut());
+        *proj = doc_session.into_document();
         out.textures_delta.clear();
         fn visit_rects(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
             match shape {
@@ -217,6 +222,10 @@ fn m127_operation_inspector_material_presets_badges_inline_actions_and_global_gr
         let mut auto_rotate_indexed_op = true;
         let mut open_tool_manager = false;
 
+        let mut doc_session = ProjectSession::from_parts(
+            std::mem::replace(proj, ProjectDocument::new("")),
+            std::mem::take(history),
+        );
         let mut out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -232,12 +241,11 @@ fn m127_operation_inspector_material_presets_badges_inline_actions_and_global_gr
                     let _ = show_operation_inspector(
                         ui,
                         OperationInspectorCtx {
-                            project: proj,
+                            doc_session: &mut doc_session,
                             setup_idx: 0,
                             op_idx: 0,
                             global_tools: &global_lib,
                             active_machine: Some(&carvera),
-                            history,
                             cad_doc: None,
                             resolved_setup: Some(&rs),
                             surface_mesh: None,
@@ -260,6 +268,8 @@ fn m127_operation_inspector_material_presets_badges_inline_actions_and_global_gr
                 });
             },
         );
+        *history = std::mem::take(doc_session.legacy_history_mut());
+        *proj = doc_session.into_document();
         out.textures_delta.clear();
         fn visit_rects(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
             match shape {
