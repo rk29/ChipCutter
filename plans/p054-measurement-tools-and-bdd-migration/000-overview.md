@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 54 — Command-Driven User-Facing Measurement Tools & BDD Harness Migration (Planned — p54-m1–p54-m10)
+# Phase 54 — Command-Driven User-Facing Measurement Tools & BDD Harness Migration (Shipped — v0.54.0, p54-m1–p54-m10)
 
 Delivers ChipCutter's complete suite of **user-facing measurement and inspection tools** across desktop GUI, headless CLI, and MCP automation—built strictly on a typed, `Serialize`/`Deserialize` **Command & Query Core Boundary** on `ProjectSession`—while migrating **100%** of the `282` internal-peeking geometric and simulation BDD `Then` handlers (`238` unique scenarios across `143` existing `.feature` files) onto real user-accessible mechanisms with **zero new external Rust crates** and **zero breaking `.chip.toml` schema changes**. Builds directly on `v0.53.0` (`af195ce1`) and consolidates three former backlog initiatives atomically moved out of [`BACKLOG.md`](../../BACKLOG.md) in this planning baseline:
 

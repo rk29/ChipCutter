@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.54.0" date="2026-12-26">
+      <description>
+        <p>Measurement tools, architecture, &amp; behavioral verification release completing Phase 54 Command-Driven User-Facing Measurement Tools &amp; BDD Harness Migration (p54-m1–p54-m10):</p>
+        <ul>
+          <li>Added the typed read-only ProjectSession::query core boundary (10 serde-serializable ProjectQuery variants across crates/chip-project/src/query/) plus ProjectCommand::SetOperationBottomHeightWcs with atomic Undo and Rest Machining invalidation, backed by pure UI-agnostic measurement kernels across chip-stock, chip-sim, chip-cad, chip-sketch, chip-tools, and chip-cam.</li>
+          <li>Shipped all 6 user-facing measurement tools and GUI/CLI/MCP readout parity across every product surface: Interactive Simulated Stock Caliper (Point, Ray, VerifyTabs, GrooveSection, RotaryUZones across Heightfield, Tri-Dexel, and Cylindrical stocks), Toolpath Geometry/Kinematics/Clearance Inspector (op inspect-toolpath / toolpath_inspect), Setup Layout Clearances &amp; Fixture Seating Inspector, 2D Sketch Dimension &amp; Entity Inspector (sketch_inspect), Cutter/Taper/Holder axial dZ Profile Caliper (tools inspect / tools_inspect), and Extended CAD Entity &amp; Surface Topology Inspector—while retiring all duplicated simulated-stock probers across front-ends and adding per-setup sim_results caching on McpSessionState (56 core / 65 GUI MCP tools).</li>
+          <li>Migrated 100% of internal-peeking geometric and simulation BDD Then handlers onto real BddDriver queries across all 4 drivers (InProcess, CLI, GUI, MCP), retired sim_plan.probe_rays and in_process_verify_tabs, locked zero internal-peeking BDD verifiers permanently behind harness_bypass_ratchet.rs (18/18 honesty_guards at 0 allowlists), tightened command_encapsulation_guard.rs (0 duplicated stock probers; chip-gui legacy_doc_and_history_mut 106 to 105; chip-cli let mut proj 66 to 51; Command Architecture Burndown at 58.3% routed), and published illustrated Tutorials 36–38 (39 illustrated tutorials total).</li>
+          <li>Promoted all 54 incoming measurement-tool and quantitative-metrology BDD scenarios across 7 new .feature files with zero edits to all 143 pre-existing .feature files (1,459 Active scenarios across 150 features; 4,146/4,146 per seed / 12,438/12,438 over 3 seeds; 0 @ignore, 0 @disabled, 0 unsupported; 0 new external Rust crates; 0 .rs files over 2,500 LOC).</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.53.0" date="2026-12-25">
       <description>
         <p>Architecture &amp; cross-surface parity release completing Phase 53 Command-Based Core Architecture Foundation: ProjectSession &amp; Setup/Operation Lifecycle (p53-m1–p53-m5):</p>
