@@ -1,16 +1,15 @@
 //! Setup rotary kinematics, post profile, model pose, and target body authoring.
 
-use chip_cad::{BodyId, FaceId, SurfaceKind};
+use chip_cad::BodyId;
 use chip_cam::{
-    RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryUnwindMode, SetupModelTransform,
-    SetupPartPlacement,
+    RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryUnwindMode, SetupPartPlacement,
 };
-use chip_math::{DVec3, EvalContext};
+use chip_math::EvalContext;
 use chip_project::{
-    AlignPartsReport, ArrangePartsOptions, ArrangePartsReport, CommandOutcome, PartAlignMode,
-    ProjectCommand, ProjectDocument, ProjectSession, SetupArrangeMode, ZGroundMode,
-    align_setup_parts, arrange_setup_parts, compose_setup_cad_document, load_project_part_cads,
-    parse_part_key_selector,
+    AlignPartsReport, ArrangePartsOptions, ArrangePartsReport, CommandOutcome, LayFlatTarget,
+    ModelPosePatch, PartAlignMode, PartPosePatch, ProjectCommand, ProjectDocument, ProjectSession,
+    QueryContext, SetupArrangeMode, ZGroundMode, compose_setup_cad_document,
+    load_project_part_cads, parse_part_key_selector,
 };
 use serde::Serialize;
 
@@ -227,76 +226,56 @@ pub fn run_setup_set_post(
 pub fn run_setup_set_model_pose(
     args: SetupSetModelPoseArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, args.setup.as_deref())?;
     let cad_doc = load_setup_cad_doc(&proj, idx, args.project.parent())?;
 
     if args.rot_axis.is_some() != args.rot_angle.is_some() {
         return Err("--rot-axis and --rot-angle must be specified together".into());
     }
+    let rot_axis = args
+        .rot_axis
+        .as_deref()
+        .map(|raw| parse_vec3_csv(raw, "--rot-axis").map(|v| [v.x, v.y, v.z]))
+        .transpose()?;
 
-    let target_bodies = proj.setups[idx].target_bodies.clone();
-    let mut pose = if args.reset {
-        SetupModelTransform::IDENTITY
-    } else {
-        proj.setups[idx].model_transform
+    let patch = ModelPosePatch {
+        reset: args.reset,
+        y_up_to_z_up: args.y_up_to_z_up,
+        rot_axis,
+        rot_angle_deg: args.rot_angle,
+        rot_x_deg: args.rot_x,
+        rot_y_deg: args.rot_y,
+        rot_z_deg: args.rot_z,
+        translate_x_mm: args.move_x,
+        translate_y_mm: args.move_y,
+        translate_z_mm: args.move_z,
+        center_xy: args.center_xy,
+        drop_z0: args.drop_z0,
+        align_top_z0: args.align_top_z0,
     };
 
-    if args.y_up_to_z_up {
-        let cur_aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
-        let pivot = if cur_aabb.is_valid() {
-            cur_aabb.center()
-        } else {
-            DVec3::ZERO
-        };
-        pose = pose.rotated_axis_angle_deg(DVec3::X, 90.0, pivot)?;
-    }
+    let qctx = QueryContext::empty().with_primary_cad(&cad_doc);
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SetupModelPoseUpdated {
+        transform: pose,
+        invalidated_setup_ids,
+        invalidated_op_ids,
+        ..
+    } = session.execute_with_context(
+        ProjectCommand::SetSetupModelPose {
+            setup_idx: idx,
+            transform: None,
+            patch: Some(patch),
+            undo_label: Some("CLI Set Setup Model Pose".to_string()),
+        },
+        &qctx,
+    )?
+    else {
+        return Err("unexpected command outcome for SetSetupModelPose".into());
+    };
+    let proj = session.into_document();
 
-    if let (Some(axis_raw), Some(angle_deg)) = (&args.rot_axis, args.rot_angle) {
-        let axis = parse_vec3_csv(axis_raw, "--rot-axis")?;
-        let cur_aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
-        let pivot = if cur_aabb.is_valid() {
-            cur_aabb.center()
-        } else {
-            DVec3::ZERO
-        };
-        pose = pose.rotated_axis_angle_deg(axis, angle_deg, pivot)?;
-    }
-
-    if let Some(rx) = args.rot_x {
-        pose.rotate_deg[0] = rx;
-    }
-    if let Some(ry) = args.rot_y {
-        pose.rotate_deg[1] = ry;
-    }
-    if let Some(rz) = args.rot_z {
-        pose.rotate_deg[2] = rz;
-    }
-    if let Some(tx) = args.move_x {
-        pose.translate_mm[0] = tx;
-    }
-    if let Some(ty) = args.move_y {
-        pose.translate_mm[1] = ty;
-    }
-    if let Some(tz) = args.move_z {
-        pose.translate_mm[2] = tz;
-    }
-    pose.validate()?;
-
-    if args.center_xy {
-        let aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
-        pose = pose.centered_xy_for_aabb(aabb);
-    }
-    if args.drop_z0 {
-        let aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
-        pose = pose.dropped_bottom_to_z0_for_aabb(aabb);
-    } else if args.align_top_z0 {
-        let aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
-        pose = pose.aligned_top_to_z0_for_aabb(aabb);
-    }
-    pose.validate()?;
-
-    proj.apply_setup_model_transform(idx, pose);
     let resolved =
         proj.setups[idx].resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)?;
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
@@ -306,10 +285,14 @@ pub fn run_setup_set_model_pose(
         #[derive(Serialize)]
         struct Resp {
             output_path: String,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
             setup: SetupInspectJson,
         }
         print_json(&Resp {
             output_path: dest.display().to_string(),
+            invalidated_setup_ids,
+            invalidated_op_ids,
             setup: info,
         })?;
     } else {
@@ -335,183 +318,88 @@ pub fn run_setup_set_model_pose(
 pub fn run_setup_set_part_pose(
     args: SetupSetPartPoseArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, args.setup.as_deref())?;
     if args.rot_axis.is_some() != args.rot_angle.is_some() {
         return Err("--rot-axis and --rot-angle must be specified together".into());
     }
 
     let sel = parse_part_key_selector(&args.part)?;
-    let model_id = sel.model_id;
-    let body_index = sel.body_index;
-    let instance_id = sel.instance_id;
-    let part_model = proj
-        .models
-        .iter()
-        .find(|m| m.role.is_part() && m.id == model_id)
-        .ok_or_else(|| format!("part model '{model_id}' not found in project"))?
-        .clone();
+    let rot_axis = args
+        .rot_axis
+        .as_deref()
+        .map(|raw| parse_vec3_csv(raw, "--rot-axis").map(|v| [v.x, v.y, v.z]))
+        .transpose()?;
+    let rot_csv = args
+        .rotate
+        .as_deref()
+        .map(|raw| parse_vec3_csv(raw, "--rotate"))
+        .transpose()?;
+    let tr_csv = args
+        .translate
+        .as_deref()
+        .map(|raw| parse_vec3_csv(raw, "--translate"))
+        .transpose()?;
+
+    let included = if args.include {
+        Some(true)
+    } else if args.exclude {
+        Some(false)
+    } else {
+        None
+    };
+
+    let patch = PartPosePatch {
+        reset: args.reset,
+        lay_flat_face: args
+            .lay_flat_face
+            .map(|face_id| LayFlatTarget::FaceId { face_id }),
+        y_up_to_z_up: args.y_up_to_z_up,
+        rot_axis,
+        rot_angle_deg: args.rot_angle,
+        rot_x_deg: args.rot_x.or_else(|| rot_csv.map(|v| v.x)),
+        rot_y_deg: args.rot_y.or_else(|| rot_csv.map(|v| v.y)),
+        rot_z_deg: args.rot_z.or_else(|| rot_csv.map(|v| v.z)),
+        translate_x_mm: args.move_x.or_else(|| tr_csv.map(|v| v.x)),
+        translate_y_mm: args.move_y.or_else(|| tr_csv.map(|v| v.y)),
+        translate_z_mm: args.move_z.or_else(|| tr_csv.map(|v| v.z)),
+        center_xy: args.center_xy,
+        drop_z0: args.drop_z0,
+        align_top_z0: args.align_top_z0,
+    };
 
     let part_cads = load_project_part_cads(&proj, args.project.parent())?;
-    let part_doc = part_cads
-        .get(&part_model.id)
-        .ok_or_else(|| format!("loaded CAD document missing for part model '{model_id}'"))?;
-
-    if let Some(bi) = body_index
-        && part_doc.body_display_name(BodyId(bi)).is_none()
-    {
-        return Err(format!(
-            "body index {bi} not found in model '{}' (has {} solid body/bodies)",
-            model_id,
-            part_doc.bodies.len()
-        )
-        .into());
-    }
-
-    // Seed explicit part_placements cleanly so sibling parts/bodies are preserved.
-    let expand_mid = body_index.map(|_| model_id.as_str());
-    proj.seed_setup_part_placements(idx, &part_cads, expand_mid);
-
-    let existing = if let Some(found) = proj.setups[idx]
-        .part_placements
-        .iter()
-        .find(|p| p.matches_full_key(&model_id, body_index, instance_id.as_deref()))
-        .cloned()
-    {
-        found
-    } else if let Some(ref inst) = instance_id {
-        return Err(format!(
-            "part instance '{model_id}#{inst}' not found in setup '{}'",
-            proj.setups[idx].id
-        )
-        .into());
-    } else {
-        match body_index {
-            Some(bi) => SetupPartPlacement::for_body(
-                model_id.clone(),
-                bi,
-                part_doc
-                    .body_display_name(BodyId(bi))
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string),
-            ),
-            None => SetupPartPlacement::new(model_id.clone()),
-        }
-    };
-
-    let mut included = existing.included;
-    if args.include {
-        included = true;
-    } else if args.exclude {
-        included = false;
-    }
-
-    let mirror_x = args
-        .mirror_x
-        .unwrap_or(if args.reset { false } else { existing.mirror_x });
-    let mirror_y = args
-        .mirror_y
-        .unwrap_or(if args.reset { false } else { existing.mirror_y });
-
-    let body_filter: Vec<BodyId> = body_index.map(BodyId).into_iter().collect();
-    let mut pose = if args.reset {
-        SetupModelTransform::IDENTITY
-    } else {
-        existing.transform
-    };
-
-    if let Some(face_id) = args.lay_flat_face {
-        let face = part_doc
-            .face(FaceId(face_id))
-            .ok_or_else(|| format!("face ID {face_id} not found in model '{model_id}'"))?;
-        let SurfaceKind::Plane { normal, .. } = face.surface else {
-            return Err(format!("face ID {face_id} in model '{model_id}' is not planar").into());
-        };
-        let posed_normal = pose.transform_dir(normal);
-        let cur_aabb = pose.posed_aabb_for_doc_mirrored(part_doc, &body_filter, mirror_x, mirror_y);
-        let pivot = if cur_aabb.is_valid() {
-            cur_aabb.center()
-        } else {
-            DVec3::ZERO
-        };
-        pose = pose.laid_flat_normal_to_neg_z(posed_normal, pivot);
-    }
-
-    if args.y_up_to_z_up {
-        let cur_aabb = pose.posed_aabb_for_doc_mirrored(part_doc, &body_filter, mirror_x, mirror_y);
-        let pivot = if cur_aabb.is_valid() {
-            cur_aabb.center()
-        } else {
-            DVec3::ZERO
-        };
-        pose = pose.rotated_axis_angle_deg(DVec3::X, 90.0, pivot)?;
-    }
-
-    if let (Some(axis_raw), Some(angle_deg)) = (&args.rot_axis, args.rot_angle) {
-        let axis = parse_vec3_csv(axis_raw, "--rot-axis")?;
-        let cur_aabb = pose.posed_aabb_for_doc_mirrored(part_doc, &body_filter, mirror_x, mirror_y);
-        let pivot = if cur_aabb.is_valid() {
-            cur_aabb.center()
-        } else {
-            DVec3::ZERO
-        };
-        pose = pose.rotated_axis_angle_deg(axis, angle_deg, pivot)?;
-    }
-
-    if let Some(ref rot_csv) = args.rotate {
-        let r = parse_vec3_csv(rot_csv, "--rotate")?;
-        pose.rotate_deg = [r.x, r.y, r.z];
-    }
-    if let Some(rx) = args.rot_x {
-        pose.rotate_deg[0] = rx;
-    }
-    if let Some(ry) = args.rot_y {
-        pose.rotate_deg[1] = ry;
-    }
-    if let Some(rz) = args.rot_z {
-        pose.rotate_deg[2] = rz;
-    }
-
-    if let Some(ref tr_csv) = args.translate {
-        let t = parse_vec3_csv(tr_csv, "--translate")?;
-        pose.translate_mm = [t.x, t.y, t.z];
-    }
-    if let Some(tx) = args.move_x {
-        pose.translate_mm[0] = tx;
-    }
-    if let Some(ty) = args.move_y {
-        pose.translate_mm[1] = ty;
-    }
-    if let Some(tz) = args.move_z {
-        pose.translate_mm[2] = tz;
-    }
-    pose.validate()?;
-
-    if args.center_xy {
-        let aabb = pose.posed_aabb_for_doc_mirrored(part_doc, &body_filter, mirror_x, mirror_y);
-        pose = pose.centered_xy_for_aabb(aabb);
-    }
-    if args.drop_z0 {
-        let aabb = pose.posed_aabb_for_doc_mirrored(part_doc, &body_filter, mirror_x, mirror_y);
-        pose = pose.dropped_bottom_to_z0_for_aabb(aabb);
-    } else if args.align_top_z0 {
-        let aabb = pose.posed_aabb_for_doc_mirrored(part_doc, &body_filter, mirror_x, mirror_y);
-        pose = pose.aligned_top_to_z0_for_aabb(aabb);
-    }
-    pose.validate()?;
-
-    let updated_placement = SetupPartPlacement {
-        model_id: model_id.clone(),
-        body_index,
-        body_name_hint: existing.body_name_hint,
-        instance_id,
-        pattern_id: existing.pattern_id,
-        included,
-        transform: pose,
+    let qctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SetupPartPlacementUpdated {
+        placement: updated_placement,
         mirror_x,
         mirror_y,
+        included,
+        invalidated_setup_ids,
+        invalidated_op_ids,
+        ..
+    } = session.execute_with_context(
+        ProjectCommand::SetSetupPartPlacement {
+            setup_idx: idx,
+            model_id: sel.model_id,
+            body_index: sel.body_index,
+            instance_id: sel.instance_id,
+            transform: None,
+            patch: Some(patch),
+            mirror_x: args.mirror_x,
+            mirror_y: args.mirror_y,
+            included,
+            z_ground: None,
+            undo_label: Some("CLI Set Setup Part Placement".to_string()),
+        },
+        &qctx,
+    )?
+    else {
+        return Err("unexpected command outcome for SetSetupPartPlacement".into());
     };
-    proj.apply_setup_part_placement(idx, updated_placement.clone());
+    let proj = session.into_document();
+    let pose = updated_placement.transform;
 
     let composed = compose_setup_cad_document(&proj, idx, &part_cads)?;
     let resolved = proj.setups[idx].resolve_with_sketches(
@@ -526,11 +414,15 @@ pub fn run_setup_set_part_pose(
         #[derive(Serialize)]
         struct Resp {
             output_path: String,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
             part: SetupPartPlacement,
             setup: SetupInspectJson,
         }
         print_json(&Resp {
             output_path: dest.display().to_string(),
+            invalidated_setup_ids,
+            invalidated_op_ids,
             part: updated_placement,
             setup: info,
         })?;
@@ -627,7 +519,7 @@ pub fn run_setup_set_target_bodies(
 pub fn run_setup_arrange_parts(
     args: SetupArrangePartsArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, args.setup.as_deref())?;
 
     let mode = match args
@@ -681,7 +573,24 @@ pub fn run_setup_arrange_parts(
         ground_z,
         part_selectors: args.parts,
     };
-    let report = arrange_setup_parts(&mut proj, idx, &part_cads, &options)?;
+    let qctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SetupPartsArranged {
+        report,
+        invalidated_setup_ids,
+        invalidated_op_ids,
+        ..
+    } = session.execute_with_context(
+        ProjectCommand::ArrangeSetupParts {
+            setup_idx: idx,
+            options,
+        },
+        &qctx,
+    )?
+    else {
+        return Err("unexpected command outcome for ArrangeSetupParts".into());
+    };
+    let proj = session.into_document();
 
     let composed = compose_setup_cad_document(&proj, idx, &part_cads)?;
     let resolved = proj.setups[idx].resolve_with_sketches(
@@ -696,11 +605,15 @@ pub fn run_setup_arrange_parts(
         #[derive(Serialize)]
         struct Resp {
             output_path: String,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
             report: ArrangePartsReport,
             setup: SetupInspectJson,
         }
         print_json(&Resp {
             output_path: dest.display().to_string(),
+            invalidated_setup_ids,
+            invalidated_op_ids,
             report,
             setup: info,
         })?;
@@ -720,7 +633,7 @@ pub fn run_setup_arrange_parts(
 pub fn run_setup_align_parts(
     args: SetupAlignPartsArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, args.setup.as_deref())?;
 
     let mode = match args
@@ -743,14 +656,26 @@ pub fn run_setup_align_parts(
     };
 
     let part_cads = load_project_part_cads(&proj, args.project.parent())?;
-    let report = align_setup_parts(
-        &mut proj,
-        idx,
-        &part_cads,
-        mode,
-        &args.parts,
-        args.reference.as_deref(),
-    )?;
+    let qctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SetupPartsAligned {
+        report,
+        invalidated_setup_ids,
+        invalidated_op_ids,
+        ..
+    } = session.execute_with_context(
+        ProjectCommand::AlignSetupParts {
+            setup_idx: idx,
+            mode,
+            part_keys: args.parts,
+            reference_part: args.reference,
+        },
+        &qctx,
+    )?
+    else {
+        return Err("unexpected command outcome for AlignSetupParts".into());
+    };
+    let proj = session.into_document();
 
     let composed = compose_setup_cad_document(&proj, idx, &part_cads)?;
     let resolved = proj.setups[idx].resolve_with_sketches(
@@ -765,11 +690,15 @@ pub fn run_setup_align_parts(
         #[derive(Serialize)]
         struct Resp {
             output_path: String,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
             report: AlignPartsReport,
             setup: SetupInspectJson,
         }
         print_json(&Resp {
             output_path: dest.display().to_string(),
+            invalidated_setup_ids,
+            invalidated_op_ids,
             report,
             setup: info,
         })?;

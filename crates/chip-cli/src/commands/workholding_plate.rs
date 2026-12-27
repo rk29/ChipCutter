@@ -14,9 +14,8 @@ use chip_cam::{
 };
 use chip_math::{EvalContext, ParamLength};
 use chip_project::{
-    FixturePlateWorkflowConfig, FlipAxis, FlipJigPinCount, ProjectDocument, add_plate_clamp,
-    add_plate_dowel_pin, apply_fixture_plate_workflow_plan, build_fixture_plate_workflow,
-    next_unique_setup_id_with_base, next_work_offset_slot,
+    CommandOutcome, FixturePlateWorkflowConfig, FlipAxis, FlipJigPinCount, ProjectCommand,
+    ProjectDocument, ProjectQuery, ProjectSession, QueryContext, QueryOutcome,
 };
 use clap::Args;
 use serde::Serialize;
@@ -26,7 +25,7 @@ use crate::io::CliExitCode;
 use super::{
     author_util::{find_setup_index, print_json, save_project_to_dest},
     load_setup_cad_doc,
-    workholding::{next_fixture_id, parse_z_ref, validate_and_save_fixture},
+    workholding::{execute_add_fixture_and_save, parse_z_ref},
 };
 
 #[derive(Debug, Args)]
@@ -515,14 +514,13 @@ fn validate_plate_slots_for_fixture(fixture: &FixtureBody) -> Vec<FixturePlateSl
 pub fn run_workholding_add_plate(
     args: AddPlateArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
     let preset = parse_plate_preset(&args.preset)?;
     let z_ref = parse_z_ref(&args.z_ref)?;
 
-    let id = next_fixture_id(&proj.setups[s_idx], "plate");
     let name = args.name.unwrap_or_else(|| preset.short_name().to_string());
-    let mut fixture = FixtureBody::default_fixture_plate(id.clone(), name.clone(), preset);
+    let mut fixture = FixtureBody::default_fixture_plate(String::new(), name, preset);
     fixture.clearance_margin = ParamLength::from_mm(args.clearance);
 
     if let FixtureKind::FixturePlate {
@@ -568,8 +566,8 @@ pub fn run_workholding_add_plate(
         }
     }
 
-    let added = validate_and_save_fixture(
-        &mut proj,
+    let added = execute_add_fixture_and_save(
+        proj,
         &args.project,
         args.output,
         s_idx,
@@ -581,7 +579,11 @@ pub fn run_workholding_add_plate(
     if args.json {
         print_json(&added)?;
     } else {
-        crate::cli_println!("Added FixturePlate '{id}' ({name}) to setup #{s_idx}.");
+        crate::cli_println!(
+            "Added FixturePlate '{}' ({}) to setup #{s_idx}.",
+            added.fixture_id,
+            added.fixture_name
+        );
     }
     Ok(CliExitCode::SUCCESS)
 }
@@ -590,7 +592,7 @@ pub fn run_workholding_add_plate(
 pub fn run_workholding_add_pin(
     args: AddPinArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
     let f_idx = find_fixture_plate_index(&proj.setups[s_idx], &args.fixture)?;
     let grid = parse_grid_coord(&args.grid)?;
@@ -634,15 +636,26 @@ pub fn run_workholding_add_pin(
         protrusion,
         args.reference_datum,
     );
-    let pin_idx = add_plate_dowel_pin(&mut proj, s_idx, f_idx, pin, args.snap)
-        .ok_or("failed to add dowel pin to fixture plate")?;
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::PlateDowelPinAdded {
+        setup_id,
+        fixture_id,
+        pin_idx,
+        invalidated_setup_ids,
+        invalidated_op_ids,
+        ..
+    } = session.execute(ProjectCommand::AddPlateDowelPin {
+        setup_idx: s_idx,
+        fixture_idx: f_idx,
+        pin,
+        snap_to_nearest_valid: args.snap,
+    })?
+    else {
+        return Err("unexpected command outcome for AddPlateDowelPin".into());
+    };
+    let proj = session.into_document();
 
-    let fixture_id = proj.setups[s_idx].fixtures[f_idx].id.clone();
     let slot_issues = validate_plate_slots_for_fixture(&proj.setups[s_idx].fixtures[f_idx]);
-    if let Some(err_issue) = slot_issues.iter().find(|i| i.is_error()) {
-        return Err(format!("invalid plate pin placement: {}", err_issue.message).into());
-    }
-
     let added_pin = match &proj.setups[s_idx].fixtures[f_idx].kind {
         FixtureKind::FixturePlate { pins, .. } => pins[pin_idx].clone(),
         _ => return Err("fixture plate disappeared unexpectedly".into()),
@@ -663,11 +676,13 @@ pub fn run_workholding_add_pin(
             protrusion_mm: f64,
             is_reference_datum: bool,
             slot_issues: Vec<FixturePlateSlotIssue>,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
             output_path: String,
         }
         print_json(&AddPinResp {
             setup_index: s_idx,
-            setup_id: proj.setups[s_idx].id.clone(),
+            setup_id,
             fixture_id,
             pin_id: added_pin.id,
             pin_name: added_pin.name,
@@ -676,6 +691,8 @@ pub fn run_workholding_add_pin(
             protrusion_mm: added_pin.protrusion.value_mm,
             is_reference_datum: added_pin.is_reference_datum,
             slot_issues,
+            invalidated_setup_ids,
+            invalidated_op_ids,
             output_path: dest.display().to_string(),
         })?;
     } else {
@@ -698,7 +715,7 @@ pub fn run_workholding_add_pin(
 pub fn run_workholding_add_plate_clamp(
     args: AddPlateClampArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
     let f_idx = find_fixture_plate_index(&proj.setups[s_idx], &args.fixture)?;
     let grid = parse_grid_coord(&args.grid)?;
@@ -739,15 +756,26 @@ pub fn run_workholding_add_plate_clamp(
         clamp.nose_overhang = ParamLength::from_mm(nose);
     }
 
-    let clamp_idx = add_plate_clamp(&mut proj, s_idx, f_idx, clamp, args.snap)
-        .ok_or("failed to add bolt-down clamp to fixture plate")?;
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::PlateClampAdded {
+        setup_id,
+        fixture_id,
+        clamp_idx,
+        invalidated_setup_ids,
+        invalidated_op_ids,
+        ..
+    } = session.execute(ProjectCommand::AddPlateClamp {
+        setup_idx: s_idx,
+        fixture_idx: f_idx,
+        clamp,
+        snap_to_nearest_valid: args.snap,
+    })?
+    else {
+        return Err("unexpected command outcome for AddPlateClamp".into());
+    };
+    let proj = session.into_document();
 
-    let fixture_id = proj.setups[s_idx].fixtures[f_idx].id.clone();
     let slot_issues = validate_plate_slots_for_fixture(&proj.setups[s_idx].fixtures[f_idx]);
-    if let Some(err_issue) = slot_issues.iter().find(|i| i.is_error()) {
-        return Err(format!("invalid plate clamp placement: {}", err_issue.message).into());
-    }
-
     let added_clamp = match &proj.setups[s_idx].fixtures[f_idx].kind {
         FixtureKind::FixturePlate { clamps, .. } => clamps[clamp_idx].clone(),
         _ => return Err("fixture plate disappeared unexpectedly".into()),
@@ -770,11 +798,13 @@ pub fn run_workholding_add_plate_clamp(
             strap_mm: [f64; 3],
             nose_overhang_mm: f64,
             slot_issues: Vec<FixturePlateSlotIssue>,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
             output_path: String,
         }
         print_json(&AddPlateClampResp {
             setup_index: s_idx,
-            setup_id: proj.setups[s_idx].id.clone(),
+            setup_id,
             fixture_id,
             clamp_id: added_clamp.id,
             clamp_name: added_clamp.name,
@@ -789,6 +819,8 @@ pub fn run_workholding_add_plate_clamp(
             ],
             nose_overhang_mm: added_clamp.nose_overhang.value_mm,
             slot_issues,
+            invalidated_setup_ids,
+            invalidated_op_ids,
             output_path: dest.display().to_string(),
         })?;
     } else {
@@ -830,7 +862,7 @@ fn parse_pin_count_arg(count: usize) -> Result<FlipJigPinCount, String> {
 pub fn run_workholding_plate_flip_wizard(
     args: PlateFlipWizardArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
     let preset = parse_plate_preset(&args.preset)?;
     let flip_axis = parse_flip_axis_arg(&args.flip_axis)?;
@@ -880,59 +912,85 @@ pub fn run_workholding_plate_flip_wizard(
     if let Some(v) = args.emit_probe_macro {
         cfg.emit_probe_datum_macro = v;
     }
-    cfg.vise_prep_setup_id = Some(next_unique_setup_id_with_base(
-        &proj,
-        "setup_0_vise_dowel_prep",
-    ));
+    cfg.vise_prep_setup_id = None;
     cfg.vise_prep_wcs_slot = WorkOffsetSlot::G54;
-    cfg.setup2_id = Some(next_unique_setup_id_with_base(&proj, "setup_2_plate_flip"));
-    cfg.setup2_wcs_slot = next_work_offset_slot(&proj);
+    cfg.setup2_id = None;
+    cfg.setup2_wcs_slot = WorkOffsetSlot::G55;
+
+    let orig_stock = proj.setups[s_idx].stock.clone();
+    let pin_hole_diameter_mm = cfg.pin_diameter_mm + cfg.pin_fit_clearance_mm;
+    let probed_pin_wcs = cfg.anchor_wcs_to_reference_pin;
+    let z_datum = cfg.z_datum;
+    let emit_probe_macro = cfg.emit_probe_datum_macro;
 
     let cad_doc = load_setup_cad_doc(&proj, s_idx, args.project.parent())?;
-    let plan = build_fixture_plate_workflow(
-        &cad_doc,
-        &proj.setups[s_idx],
-        &proj.sketches,
-        &proj.tools,
-        proj.display_units,
-        &cfg,
-    )?;
-
-    let grid_pitch_mm = plan.grid_pitch_mm;
-    let hole_pattern = plan.hole_pattern;
-    let pin_hole_diameter_mm = plan.pin_hole_diameter_mm;
-    let pin_spacing_mm = plan.pin_spacing_mm;
-    let pin_grid_coords: Vec<[i32; 2]> = plan
-        .pin_grid_coords
-        .iter()
-        .map(|c| [c.col, c.row])
-        .collect();
-    let setup2_pin_grid_coords: Vec<[i32; 2]> = plan
-        .setup2_pin_grid_coords
-        .iter()
-        .map(|c| [c.col, c.row])
-        .collect();
-    let clamp_grid_coords: Vec<[i32; 2]> = plan
-        .clamp_grid_coords
-        .iter()
-        .map(|c| [c.col, c.row])
-        .collect();
-    let setup2_clamp_grid_coords: Vec<[i32; 2]> = plan
-        .setup2_clamp_grid_coords
-        .iter()
-        .map(|c| [c.col, c.row])
-        .collect();
-    let min_pin_part_clearance_mm = plan.min_pin_part_clearance_mm;
-    let min_clamp_part_clearance_mm = if plan.min_clamp_part_clearance_mm.is_finite() {
-        Some(plan.min_clamp_part_clearance_mm)
-    } else {
-        None
+    let qctx = QueryContext::empty().with_primary_cad(&cad_doc);
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::FixturePlateWizardApplied {
+        report,
+        grid_pitch_mm,
+        pin_spacing_mm,
+        max_flip_alignment_error_mm,
+        pin_grid_coords,
+        setup2_pin_grid_coords,
+        clamp_grid_coords,
+        invalidated_setup_ids,
+        ..
+    } = session.execute_with_context(
+        ProjectCommand::ApplyFixturePlateWizard {
+            setup_idx: s_idx,
+            config: Box::new(cfg),
+        },
+        &qctx,
+    )?
+    else {
+        return Err("unexpected command outcome for ApplyFixturePlateWizard".into());
     };
-    let max_flip_alignment_error_mm = plan.max_flip_alignment_error_mm;
-    let expanded_stock = plan.expanded_stock.is_some();
 
-    let report = apply_fixture_plate_workflow_plan(&mut proj, s_idx, plan)?;
+    let min_pin_part_clearance_mm = session
+        .query(
+            ProjectQuery::MeasureSetupClearances {
+                setup_idx: report.setup1_idx,
+            },
+            &qctx,
+        )
+        .ok()
+        .and_then(|out| match out {
+            QueryOutcome::SetupClearances(rep) => rep
+                .flip_jig_dowel_readouts
+                .iter()
+                .find(|r| r.fixture_id == report.setup1_plate_fixture_id)
+                .map(|r| r.min_dowel_to_part_clearance_mm),
+            _ => None,
+        })
+        .unwrap_or(0.0);
+
+    let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+
+    let hole_pattern = proj.setups[report.setup1_idx]
+        .fixtures
+        .iter()
+        .find(|f| f.id == report.setup1_plate_fixture_id)
+        .and_then(|f| match &f.kind {
+            FixtureKind::FixturePlate { hole_pattern, .. } => Some(*hole_pattern),
+            _ => None,
+        })
+        .unwrap_or(preset.default_pattern());
+    let setup2_clamp_grid_coords: Vec<[i32; 2]> = proj.setups[report.setup2_idx]
+        .fixtures
+        .iter()
+        .find_map(|f| match &f.kind {
+            FixtureKind::FixturePlate { clamps, .. } => Some(
+                clamps
+                    .iter()
+                    .map(|c| [c.bolt_grid.col, c.bolt_grid.row])
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let expanded_stock = proj.setups[report.setup1_idx].stock != orig_stock;
 
     let vise_prep_setup_id = report
         .vise_prep_setup_idx
@@ -979,6 +1037,7 @@ pub fn run_workholding_plate_flip_wizard(
             shared_avoid_id: String,
             setup1_extra_op_ids: Vec<String>,
             warnings: Vec<String>,
+            invalidated_setup_ids: Vec<String>,
             output_path: String,
         }
         print_json(&PlateFlipWizardResp {
@@ -993,12 +1052,12 @@ pub fn run_workholding_plate_flip_wizard(
             clamp_grid_coords,
             setup2_clamp_grid_coords,
             min_pin_part_clearance_mm,
-            min_clamp_part_clearance_mm,
+            min_clamp_part_clearance_mm: None,
             max_flip_alignment_error_mm,
             expanded_stock,
-            probed_pin_wcs: cfg.anchor_wcs_to_reference_pin,
-            z_datum: cfg.z_datum,
-            emit_probe_macro: cfg.emit_probe_datum_macro,
+            probed_pin_wcs,
+            z_datum,
+            emit_probe_macro,
             vise_prep_setup_idx: report.vise_prep_setup_idx,
             vise_prep_setup_id,
             setup1_idx: report.setup1_idx,
@@ -1012,6 +1071,7 @@ pub fn run_workholding_plate_flip_wizard(
             shared_avoid_id: report.shared_avoid_id,
             setup1_extra_op_ids: report.setup1_extra_op_ids,
             warnings: report.warnings,
+            invalidated_setup_ids,
             output_path: dest.display().to_string(),
         })?;
     } else {

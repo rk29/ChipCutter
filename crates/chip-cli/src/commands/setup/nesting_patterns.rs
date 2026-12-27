@@ -1,13 +1,15 @@
-//! `chipcutter setup pattern-parts` — Parametric rectangular, polar, and mirror part instancing.
+//! `chipcutter setup pattern-parts` & `setup nest-sheet` — Parametric rectangular, polar,
+//! mirror / 4-quadrant mirror-xy part instancing, and true-shape 2D sheet nesting routed through
+//! [`ProjectSession::execute_with_context`].
 
 use chip_cam::{
-    GrainDirectionRule, MirrorPlane, PartPatternSpec, PartSelector, SheetNestQuantity,
+    GrainDirectionRule, MirrorPlane, PartPatternSpec, PartSelector, Setup, SheetNestQuantity,
     SheetNestReport, SheetNestSpec,
 };
 use chip_project::{
-    PartPatternReport, ProjectDocument, RemovePatternReport, apply_part_pattern,
-    compose_setup_cad_document, load_project_part_cads, nest_setup_sheet, next_pattern_id,
-    parse_part_key_selector, remove_part_pattern,
+    CommandOutcome, PartPatternReport, ProjectCommand, ProjectDocument, ProjectSession,
+    QueryContext, RemovePatternReport, SHEET_NEST_PATTERN_ID, compose_setup_cad_document,
+    load_project_part_cads, parse_part_key_selector,
 };
 use serde::Serialize;
 
@@ -47,11 +49,28 @@ fn resolve_source_selector(
     }
 }
 
+fn allocate_unique_pattern_id(setup: &Setup, prefix: &str, reserved: &[String]) -> String {
+    let mut n = 1_u32;
+    loop {
+        let cand = format!("{prefix}_{n}");
+        let used = reserved.iter().any(|r| r == &cand)
+            || setup.part_patterns.iter().any(|p| p.pattern_id() == cand)
+            || setup
+                .part_placements
+                .iter()
+                .any(|p| p.pattern_id.as_deref() == Some(cand.as_str()));
+        if !used {
+            return cand;
+        }
+        n = n.saturating_add(1);
+    }
+}
+
 #[inline(never)]
 pub fn run_setup_pattern_parts(
     args: SetupPatternPartsArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, args.setup.as_deref())?;
 
     let mode_norm = args
@@ -61,17 +80,40 @@ pub fn run_setup_pattern_parts(
 
     if args.clear || mode_norm.as_deref() == Some("clear") || mode_norm.as_deref() == Some("remove")
     {
-        let report = remove_part_pattern(&mut proj, idx, args.pattern_id.as_deref())?;
+        let clear_sheet_nest = args.pattern_id.is_none()
+            || args.pattern_id.as_deref().map(str::trim) == Some(SHEET_NEST_PATTERN_ID);
+        let mut session = ProjectSession::new(proj);
+        let CommandOutcome::PartPatternRemoved {
+            report,
+            sheet_nest_cleared,
+            invalidated_setup_ids,
+            invalidated_op_ids,
+            ..
+        } = session.execute(ProjectCommand::RemovePartPattern {
+            setup_idx: idx,
+            pattern_id: args.pattern_id,
+            clear_sheet_nest,
+        })?
+        else {
+            return Err("unexpected command outcome for RemovePartPattern".into());
+        };
+        let proj = session.into_document();
         let dest = save_project_to_dest(&proj, &args.project, args.output)?;
         if args.json {
             #[derive(Serialize)]
             struct ClearResp {
                 output_path: String,
+                sheet_nest_cleared: bool,
+                invalidated_setup_ids: Vec<String>,
+                invalidated_op_ids: Vec<String>,
                 #[serde(flatten)]
                 report: RemovePatternReport,
             }
             print_json(&ClearResp {
                 output_path: dest.display().to_string(),
+                sheet_nest_cleared,
+                invalidated_setup_ids,
+                invalidated_op_ids,
                 report,
             })?;
         } else {
@@ -87,38 +129,38 @@ pub fn run_setup_pattern_parts(
     }
 
     let mode = mode_norm.ok_or(
-        "--mode is required unless --clear is specified (expected rect, polar, mirror, or clear)",
+        "--mode is required unless --clear is specified (expected rect, polar, mirror, mirror-xy, or clear)",
     )?;
     let source = resolve_source_selector(&proj, args.source_part.as_deref())?;
     let part_cads = load_project_part_cads(&proj, args.project.parent())?;
+    let explicit_pid = args
+        .pattern_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
-    let spec = match mode.as_str() {
+    let (specs, undo_label, is_mirror_xy) = match mode.as_str() {
         "rect" | "rectangular" | "rectangular-2d" | "grid" => {
-            let pattern_id = args
-                .pattern_id
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| next_pattern_id(&proj.setups[idx], "rect"));
             let count_x = args.count_x.unwrap_or(1);
             let count_y = args.count_y.unwrap_or(1);
             let spacing_x_mm = args.spacing_x.unwrap_or(0.0);
             let spacing_y_mm = args.spacing_y.unwrap_or(0.0);
-            PartPatternSpec::Rectangular2D {
-                pattern_id,
-                source,
-                count_x,
-                count_y,
-                spacing_x_mm,
-                spacing_y_mm,
-                alternating_mirror_x: args.alternating_mirror_x,
-            }
+            (
+                vec![PartPatternSpec::Rectangular2D {
+                    pattern_id: explicit_pid.unwrap_or_default(),
+                    source: source.clone(),
+                    count_x,
+                    count_y,
+                    spacing_x_mm,
+                    spacing_y_mm,
+                    alternating_mirror_x: args.alternating_mirror_x,
+                }],
+                Some("CLI Apply Rectangular Pattern".to_string()),
+                false,
+            )
         }
         "polar" | "circular" | "polar-2d" => {
-            let pattern_id = args
-                .pattern_id
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| next_pattern_id(&proj.setups[idx], "polar"));
             let count = args.count.ok_or("--count is required for --mode polar")?;
             let center_xy_mm = match args.center.as_deref() {
                 Some(raw) => parse_xy_csv(raw, "--center")?,
@@ -146,44 +188,117 @@ pub fn run_setup_pattern_parts(
             } else {
                 360.0
             };
-            PartPatternSpec::Polar2D {
-                pattern_id,
-                source,
-                count,
-                center_xy_mm,
-                radius_mm,
-                start_angle_deg,
-                sweep_deg,
-                rotate_instances: args.rotate_instances.unwrap_or(true),
-            }
+            (
+                vec![PartPatternSpec::Polar2D {
+                    pattern_id: explicit_pid.unwrap_or_default(),
+                    source: source.clone(),
+                    count,
+                    center_xy_mm,
+                    radius_mm,
+                    start_angle_deg,
+                    sweep_deg,
+                    rotate_instances: args.rotate_instances.unwrap_or(true),
+                }],
+                Some("CLI Apply Polar Pattern".to_string()),
+                false,
+            )
         }
         "mirror" => {
-            let pattern_id = args
-                .pattern_id
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| next_pattern_id(&proj.setups[idx], "mirror"));
             let plane_raw = args.mirror_plane.as_deref().unwrap_or("yz");
             let plane = MirrorPlane::parse(plane_raw).ok_or_else(|| {
                 format!("invalid --mirror-plane '{plane_raw}'; expected yz/x or xz/y")
             })?;
-            PartPatternSpec::Mirror {
-                pattern_id,
-                source,
-                plane,
-                offset_mm: args.offset.unwrap_or(0.0),
-                keep_original: args.keep_original.unwrap_or(true),
-            }
+            (
+                vec![PartPatternSpec::Mirror {
+                    pattern_id: explicit_pid.unwrap_or_default(),
+                    source: source.clone(),
+                    plane,
+                    offset_mm: args.offset.unwrap_or(0.0),
+                    keep_original: args.keep_original.unwrap_or(true),
+                }],
+                Some("CLI Apply Mirror Pattern".to_string()),
+                false,
+            )
+        }
+        "mirror-xy" | "quadrant" | "4-quadrant" => {
+            let setup_ref = &proj.setups[idx];
+            let mut reserved = Vec::new();
+            let (pid_x, pid_y, pid_xy) = if let Some(base) = explicit_pid {
+                (
+                    format!("{base}_x"),
+                    format!("{base}_y"),
+                    format!("{base}_xy"),
+                )
+            } else {
+                let px = allocate_unique_pattern_id(setup_ref, "mirror_x", &reserved);
+                reserved.push(px.clone());
+                let py = allocate_unique_pattern_id(setup_ref, "mirror_y", &reserved);
+                reserved.push(py.clone());
+                let pxy = allocate_unique_pattern_id(setup_ref, "mirror_xy", &reserved);
+                (px, py, pxy)
+            };
+            let offset_mm = args.offset.unwrap_or(0.0);
+            let keep_original = args.keep_original.unwrap_or(true);
+            let mirrored_x_src = source.clone().with_instance(format!("{pid_x}_mirror_x"));
+            (
+                vec![
+                    PartPatternSpec::Mirror {
+                        pattern_id: pid_x,
+                        source: source.clone(),
+                        plane: MirrorPlane::Yz,
+                        offset_mm,
+                        keep_original,
+                    },
+                    PartPatternSpec::Mirror {
+                        pattern_id: pid_y,
+                        source: source.clone(),
+                        plane: MirrorPlane::Xz,
+                        offset_mm,
+                        keep_original,
+                    },
+                    PartPatternSpec::Mirror {
+                        pattern_id: pid_xy,
+                        source: mirrored_x_src,
+                        plane: MirrorPlane::Xz,
+                        offset_mm,
+                        keep_original: true,
+                    },
+                ],
+                Some("CLI Apply 4-Quadrant Mirror-XY Pattern".to_string()),
+                true,
+            )
         }
         other => {
             return Err(format!(
-                "invalid --mode '{other}'; expected rect, polar, mirror, or clear"
+                "invalid --mode '{other}'; expected rect, polar, mirror, mirror-xy, or clear"
             )
             .into());
         }
     };
 
-    let report = apply_part_pattern(&mut proj, idx, &part_cads, spec)?;
+    let qctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::PartPatternApplied {
+        setup_id,
+        pattern_ids,
+        total_generated_instances,
+        mut reports,
+        invalidated_setup_ids,
+        invalidated_op_ids,
+        ..
+    } = session.execute_with_context(
+        ProjectCommand::ApplyPartPattern {
+            setup_idx: idx,
+            specs,
+            undo_label,
+        },
+        &qctx,
+    )?
+    else {
+        return Err("unexpected command outcome for ApplyPartPattern".into());
+    };
+    let proj = session.into_document();
+
     // Verify composed CAD & Setup resolution succeed cleanly before writing!
     let composed = compose_setup_cad_document(&proj, idx, &part_cads)?;
     let _resolved = proj.setups[idx].resolve_with_sketches(
@@ -192,16 +307,36 @@ pub fn run_setup_pattern_parts(
         proj.display_units,
     )?;
 
+    let report = if !is_mirror_xy && reports.len() == 1 {
+        reports.remove(0)
+    } else {
+        PartPatternReport {
+            setup_id,
+            pattern_id: pattern_ids.first().cloned().unwrap_or_default(),
+            mode: "mirror-xy".to_string(),
+            source_part: source.to_selector_string(),
+            derived_count: total_generated_instances,
+            total_instance_count: proj.setups[idx].part_placements.len(),
+            placements: proj.setups[idx].part_placements.clone(),
+        }
+    };
+
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
     if args.json {
         #[derive(Serialize)]
         struct ApplyResp {
             output_path: String,
+            pattern_ids: Vec<String>,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
             #[serde(flatten)]
             report: PartPatternReport,
         }
         print_json(&ApplyResp {
             output_path: dest.display().to_string(),
+            pattern_ids,
+            invalidated_setup_ids,
+            invalidated_op_ids,
             report,
         })?;
     } else {
@@ -239,7 +374,7 @@ fn parse_qty_entry(raw: &str) -> Result<SheetNestQuantity, Box<dyn std::error::E
 pub fn run_setup_nest_sheet(
     args: SetupNestSheetArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, args.setup.as_deref())?;
     let grain_rule = GrainDirectionRule::parse(&args.grain, args.angle_step)?;
 
@@ -267,7 +402,25 @@ pub fn run_setup_nest_sheet(
     };
 
     let part_cads = load_project_part_cads(&proj, args.project.parent())?;
-    let report = nest_setup_sheet(&mut proj, idx, &part_cads, &spec)?;
+    let qctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SetupSheetNested {
+        report,
+        invalidated_setup_ids,
+        invalidated_op_ids,
+        ..
+    } = session.execute_with_context(
+        ProjectCommand::NestSetupSheet {
+            setup_idx: idx,
+            spec: Box::new(spec),
+        },
+        &qctx,
+    )?
+    else {
+        return Err("unexpected command outcome for NestSetupSheet".into());
+    };
+    let proj = session.into_document();
+
     if report.placed_count > 0 {
         let composed = compose_setup_cad_document(&proj, idx, &part_cads)?;
         let _resolved = proj.setups[idx].resolve_with_sketches(
@@ -282,11 +435,15 @@ pub fn run_setup_nest_sheet(
         #[derive(Serialize)]
         struct NestResp {
             output_path: String,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
             #[serde(flatten)]
             report: SheetNestReport,
         }
         print_json(&NestResp {
             output_path: dest.display().to_string(),
+            invalidated_setup_ids,
+            invalidated_op_ids,
             report,
         })?;
     } else {

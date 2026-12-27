@@ -1059,3 +1059,216 @@ fn p55_m3_setup_config_validation_carryover_cycles_and_post_clean_preservation()
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn p56_m3_d5_mirrored_part_pose_atomic_mirror_xy_clear_nest_and_rejections() {
+    let (dir, proj_path) = make_two_setup_temp_project("p56_m3_d5");
+
+    // Link setup_2 carryover -> setup_1 and add operations to verify transitive carryover dirtying
+    let mut proj = ProjectDocument::load_from_path(&proj_path).unwrap();
+    proj.setups[0].operations.push(Operation::new(
+        "op_s1_face",
+        "Setup 1 Face",
+        OperationKind::Facing,
+    ));
+    proj.setups[1].carryover_from_setup_id = Some("setup_1".to_string());
+    proj.setups[1].operations.push(Operation::new(
+        "op_s2_face",
+        "Setup 2 Face",
+        OperationKind::Facing,
+    ));
+    proj.save_to_path(&proj_path).unwrap();
+
+    // 1. `setup set-part-pose --mirror-x --mirror-y --center-xy --drop-z0` uses mirrored AABB & dirties carryover
+    let s2_hash_before_pose = compute_operation_input_hash(&proj, 1, 0, 0).unwrap();
+    let code_pose = run_setup_set_part_pose(SetupSetPartPoseArgs {
+        project: proj_path.clone(),
+        part: "part_1".to_string(),
+        setup: Some("setup_1".to_string()),
+        include: false,
+        exclude: false,
+        translate: None,
+        rotate: None,
+        rot_x: None,
+        rot_y: None,
+        rot_z: Some(30.0),
+        rot_axis: None,
+        rot_angle: None,
+        move_x: None,
+        move_y: None,
+        move_z: None,
+        y_up_to_z_up: false,
+        lay_flat_face: None,
+        center_xy: true,
+        drop_z0: true,
+        align_top_z0: false,
+        mirror_x: Some(true),
+        mirror_y: Some(true),
+        reset: false,
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(code_pose, CliExitCode::SUCCESS);
+
+    let after_pose = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let pl = &after_pose.setups[0].part_placements[0];
+    assert!(pl.mirror_x && pl.mirror_y);
+    let part_cads = chip_project::load_project_part_cads(&after_pose, Some(&dir)).unwrap();
+    let mirrored_aabb =
+        pl.transform
+            .posed_aabb_for_doc_mirrored(&part_cads["part_1"], &[], true, true);
+    assert!(
+        mirrored_aabb.center().x.abs() < 1e-4 && mirrored_aabb.center().y.abs() < 1e-4,
+        "mirrored part must be centered on XY: {:?}",
+        mirrored_aabb.center()
+    );
+    assert!(
+        mirrored_aabb.min.z.abs() < 1e-4,
+        "mirrored part bottom must rest on Z=0: {}",
+        mirrored_aabb.min.z
+    );
+    let s2_hash_after_pose = compute_operation_input_hash(&after_pose, 1, 0, 0).unwrap();
+    assert_ne!(
+        s2_hash_before_pose, s2_hash_after_pose,
+        "set-part-pose on setup_1 must invalidate carryover setup_2"
+    );
+
+    // 2. Negative-spacing rejection in `arrange-parts` leaves `.chip.toml` byte-for-byte unchanged
+    let bytes_before_bad_arrange = std::fs::read(&proj_path).unwrap();
+    let err_arr = run_setup_arrange_parts(SetupArrangePartsArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        mode: "linear-x".to_string(),
+        gap: -3.0,
+        max_row_width: None,
+        ground_z: "zero".to_string(),
+        parts: Vec::new(),
+        output: None,
+        json: false,
+    })
+    .unwrap_err();
+    assert!(err_arr.to_string().contains("gap_mm"));
+    assert_eq!(
+        std::fs::read(&proj_path).unwrap(),
+        bytes_before_bad_arrange,
+        "rejected arrange-parts must leave .chip.toml byte-for-byte unchanged"
+    );
+
+    // 3. Atomic 4-quadrant `mirror-xy` pattern creates 3 patterns + 4 total placements
+    let code_mxy = run_setup_pattern_parts(SetupPatternPartsArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        mode: Some("mirror-xy".to_string()),
+        source_part: Some("part_1".to_string()),
+        pattern_id: Some("quad".to_string()),
+        count_x: None,
+        count_y: None,
+        spacing_x: None,
+        spacing_y: None,
+        alternating_mirror_x: false,
+        count: None,
+        center: None,
+        radius: None,
+        start_angle: None,
+        sweep_deg: None,
+        step_angle: None,
+        rotate_instances: None,
+        mirror_plane: None,
+        offset: Some(80.0),
+        keep_original: Some(true),
+        clear: false,
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(code_mxy, CliExitCode::SUCCESS);
+    let after_mxy = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(after_mxy.setups[0].part_patterns.len(), 3);
+    assert_eq!(after_mxy.setups[0].part_placements.len(), 4);
+
+    // 4. `nest-sheet` oversized / tiny-sheet rejection leaves `.chip.toml` unchanged; valid nest + `--clear` clears `sheet_nest`!
+    let code_nest = run_setup_nest_sheet(SetupNestSheetArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        sheet_width: 400.0,
+        sheet_height: 300.0,
+        margin: 10.0,
+        part_spacing: Some(8.0),
+        tool_diameter: Some(6.0),
+        grain: "orthogonal".to_string(),
+        angle_step: None,
+        allow_mirror: false,
+        qty: vec!["part_1=2".to_string()],
+        sync_stock: true,
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(code_nest, CliExitCode::SUCCESS);
+    let after_nest = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert!(after_nest.setups[0].sheet_nest.is_some());
+
+    // Invalid oversized margin / non-positive usable sheet rejects without modifying file
+    let bytes_before_bad_nest = std::fs::read(&proj_path).unwrap();
+    let err_nest = run_setup_nest_sheet(SetupNestSheetArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        sheet_width: 20.0,
+        sheet_height: 20.0,
+        margin: 15.0,
+        part_spacing: Some(5.0),
+        tool_diameter: None,
+        grain: "locked".to_string(),
+        angle_step: None,
+        allow_mirror: false,
+        qty: vec!["part_1=1".to_string()],
+        sync_stock: false,
+        output: None,
+        json: false,
+    })
+    .unwrap_err();
+    assert!(!err_nest.to_string().is_empty());
+    assert_eq!(
+        std::fs::read(&proj_path).unwrap(),
+        bytes_before_bad_nest,
+        "rejected nest-sheet must leave .chip.toml byte-for-byte unchanged"
+    );
+
+    // Clearing all patterns via `setup pattern-parts --clear` ALSO clears `setup.sheet_nest`!
+    let code_clear = run_setup_pattern_parts(SetupPatternPartsArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        mode: Some("clear".to_string()),
+        source_part: None,
+        pattern_id: None,
+        count_x: None,
+        count_y: None,
+        spacing_x: None,
+        spacing_y: None,
+        alternating_mirror_x: false,
+        count: None,
+        center: None,
+        radius: None,
+        start_angle: None,
+        sweep_deg: None,
+        step_angle: None,
+        rotate_instances: None,
+        mirror_plane: None,
+        offset: None,
+        keep_original: None,
+        clear: true,
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(code_clear, CliExitCode::SUCCESS);
+    let after_clear = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert!(
+        after_clear.setups[0].sheet_nest.is_none(),
+        "clearing all patterns must clear setup.sheet_nest for cross-surface parity"
+    );
+    assert!(after_clear.setups[0].part_patterns.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

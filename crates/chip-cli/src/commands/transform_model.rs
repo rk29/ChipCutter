@@ -5,9 +5,9 @@ use crate::{
     io::CliExitCode,
 };
 
-use chip_cam::SetupModelTransform;
-use chip_math::DVec3;
-use chip_project::ProjectDocument;
+use chip_project::{
+    CommandOutcome, ModelPosePatch, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
+};
 use clap::Args;
 
 #[derive(Debug, Args)]
@@ -87,10 +87,11 @@ pub struct TransformModelArgs {
 pub fn run_transform_model(
     args: TransformModelArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
     if let Some(setup_sel) = args.setup.clone() {
+        let proj = ProjectDocument::load_from_path(&args.project)?;
         return run_transform_setup_model(proj, &setup_sel, args);
     }
+    let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let part_idx = if let Some(ref mid) = args.model {
         proj.models
             .iter()
@@ -215,7 +216,7 @@ pub fn run_transform_model(
 }
 
 fn run_transform_setup_model(
-    mut proj: ProjectDocument,
+    proj: ProjectDocument,
     setup_sel: &str,
     args: TransformModelArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
@@ -242,58 +243,43 @@ fn run_transform_setup_model(
     let before_aabb = before_pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
     let before_sz = before_aabb.size();
 
-    let mut pose = if args.reset {
-        SetupModelTransform::IDENTITY
-    } else {
-        before_pose
+    let patch = ModelPosePatch {
+        reset: args.reset,
+        y_up_to_z_up: args.y_up_to_z_up,
+        rot_axis: None,
+        rot_angle_deg: None,
+        rot_x_deg: args.rot_x,
+        rot_y_deg: args.rot_y,
+        rot_z_deg: args.rot_z,
+        translate_x_mm: args.move_x,
+        translate_y_mm: args.move_y,
+        translate_z_mm: args.move_z,
+        center_xy: args.center_xy,
+        drop_z0: args.drop_z0,
+        align_top_z0: args.align_top_z0,
     };
 
-    if args.y_up_to_z_up {
-        let cur_aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
-        let pivot = if cur_aabb.is_valid() {
-            cur_aabb.center()
-        } else {
-            DVec3::ZERO
-        };
-        pose = pose.rotated_axis_angle_deg(DVec3::X, 90.0, pivot)?;
-    }
-    if let Some(rx) = args.rot_x {
-        pose.rotate_deg[0] = rx;
-    }
-    if let Some(ry) = args.rot_y {
-        pose.rotate_deg[1] = ry;
-    }
-    if let Some(rz) = args.rot_z {
-        pose.rotate_deg[2] = rz;
-    }
-    if let Some(tx) = args.move_x {
-        pose.translate_mm[0] = tx;
-    }
-    if let Some(ty) = args.move_y {
-        pose.translate_mm[1] = ty;
-    }
-    if let Some(tz) = args.move_z {
-        pose.translate_mm[2] = tz;
-    }
-    pose.validate()?;
-
-    if args.center_xy {
-        let aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
-        pose = pose.centered_xy_for_aabb(aabb);
-    }
-    if args.drop_z0 {
-        let aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
-        pose = pose.dropped_bottom_to_z0_for_aabb(aabb);
-    } else if args.align_top_z0 {
-        let aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
-        pose = pose.aligned_top_to_z0_for_aabb(aabb);
-    }
-    pose.validate()?;
+    let qctx = QueryContext::empty().with_primary_cad(&cad_doc);
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SetupModelPoseUpdated {
+        transform: pose, ..
+    } = session.execute_with_context(
+        ProjectCommand::SetSetupModelPose {
+            setup_idx: idx,
+            transform: None,
+            patch: Some(patch),
+            undo_label: Some("CLI Transform Setup Model Pose".to_string()),
+        },
+        &qctx,
+    )?
+    else {
+        return Err("unexpected command outcome for SetSetupModelPose".into());
+    };
+    let proj = session.into_document();
 
     let after_aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
     let after_sz = after_aabb.size();
 
-    proj.apply_setup_model_transform(idx, pose);
     let _ = proj.setups[idx].resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)?;
 
     let dest = args.output.unwrap_or(args.project);

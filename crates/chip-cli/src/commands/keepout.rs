@@ -306,7 +306,7 @@ pub fn run_keepout_list(args: KeepoutListArgs) -> Result<CliExitCode, Box<dyn st
 
 #[inline(never)]
 pub fn run_keepout_add(args: KeepoutAddArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let proj = ProjectDocument::load_from_path(&args.project)?;
     let ctx = EvalContext::new(proj.display_units);
     let cad_doc = load_setup_cad_doc(&proj, 0, args.project.parent())?;
 
@@ -333,8 +333,7 @@ pub fn run_keepout_add(args: KeepoutAddArgs) -> Result<CliExitCode, Box<dyn std:
         }
     }
 
-    let mut created_box_fixture_id: Option<String> = None;
-    if let Some(ref bspec) = args.box_spec {
+    let pending_box_fixture = if let Some(ref bspec) = args.box_spec {
         let (center, size) = parse_box_six(bspec)?;
         let si = find_setup_index(&proj, args.setup.as_deref())?;
         let mut n = proj.setups[si].fixtures.len() + 1;
@@ -352,7 +351,7 @@ pub fn run_keepout_add(args: KeepoutAddArgs) -> Result<CliExitCode, Box<dyn std:
             .filter(|s| !s.is_empty())
             .unwrap_or(&fix_id)
             .to_string();
-        let mut body = FixtureBody::default_box_keepout(fix_id.clone(), box_name, center);
+        let mut body = FixtureBody::default_box_keepout(fix_id, box_name, center);
         if let FixtureKind::BoxKeepOut {
             size_wcs, yaw_deg, ..
         } = &mut body.kind
@@ -364,10 +363,10 @@ pub fn run_keepout_add(args: KeepoutAddArgs) -> Result<CliExitCode, Box<dyn std:
             ];
             *yaw_deg = args.yaw;
         }
-        proj.setups[si].fixtures.push(body);
-        fixture_ids.push(fix_id.clone());
-        created_box_fixture_id = Some(fix_id);
-    }
+        Some((si, body))
+    } else {
+        None
+    };
 
     let radial_clearance = args
         .radial_clearance
@@ -381,6 +380,22 @@ pub fn run_keepout_add(args: KeepoutAddArgs) -> Result<CliExitCode, Box<dyn std:
         .transpose()?;
 
     let mut session = ProjectSession::new(proj);
+    let mut created_box_fixture_id: Option<String> = None;
+    if let Some((si, body)) = pending_box_fixture {
+        let CommandOutcome::FixtureAdded { fixture_id, .. } =
+            session.execute(ProjectCommand::AddFixture {
+                setup_idx: si,
+                fixture: Box::new(body),
+                register_fixture_model: None,
+                undo_label: Some("CLI Add Keep-Out Box Fixture".to_string()),
+            })?
+        else {
+            return Err("unexpected command outcome for AddFixture".into());
+        };
+        fixture_ids.push(fixture_id.clone());
+        created_box_fixture_id = Some(fixture_id);
+    }
+
     let CommandOutcome::SharedKeepOutAdded { region_id, .. } =
         session.execute(ProjectCommand::AddSharedKeepOut {
             id: args.id,

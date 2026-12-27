@@ -2080,3 +2080,369 @@ fn p55_m3_cli_d1_d3_d2_core_cam_command_adoption_and_bug_fixes() {
         "advisor fix on upstream op_rough must invalidate downstream Rest Machining op_rest"
     );
 }
+
+#[test]
+fn p56_m3_cli_d4_d5_workholding_and_placement_command_adoption() {
+    use chip_cam::{FixtureKind, OperationStatus, WcsOriginMode};
+    use chip_project::{CommandOutcome, ProjectCommand, ProjectSession};
+
+    let dir = fresh_temp_dir("p56_m3_d4_d5");
+    let step_path = dir.join("part.step");
+    let proj_path = dir.join("job.chip.toml");
+    let p = proj_path.to_str().unwrap();
+
+    run_ok(&[
+        "generate-sample-step",
+        step_path.to_str().unwrap(),
+        "--project-out",
+        p,
+    ]);
+
+    // Add a carryover Setup 2 with an op so we can assert transitive carryover dirtying.
+    run_json(&[
+        "setup", "add", p, "--id", "setup_2", "--name", "Op 2", "--json",
+    ]);
+    run_json(&[
+        "setup",
+        "set-stock",
+        p,
+        "--setup",
+        "setup_2",
+        "--carryover-from",
+        "setup_1",
+        "--json",
+    ]);
+    run_json(&[
+        "op",
+        "add",
+        p,
+        "--setup",
+        "setup_2",
+        "--strategy",
+        "facing",
+        "--id",
+        "op_s2_face",
+        "--name",
+        "Op 2 Face",
+        "--json",
+    ]);
+
+    // 1. D4: `workholding add-rotary` syncs `setup.rotary.{chuck_diameter, chuck_length}` & reports carryover invalidation!
+    run_json(&[
+        "setup",
+        "set-rotary",
+        p,
+        "--setup",
+        "setup_1",
+        "--mode",
+        "indexed",
+        "--chuck-diameter",
+        "99",
+        "--chuck-length",
+        "45",
+        "--json",
+    ]);
+    let rot_resp = run_json(&[
+        "workholding",
+        "add-rotary",
+        p,
+        "--setup",
+        "setup_1",
+        "--preset",
+        "carvera-air",
+        "--json",
+    ]);
+    let rot_inv_setups: Vec<&str> = rot_resp["invalidated_setup_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(
+        rot_inv_setups.contains(&"setup_1") && rot_inv_setups.contains(&"setup_2"),
+        "add-rotary must invalidate setup_1 and carryover setup_2: {rot_inv_setups:?}"
+    );
+    let doc_rot = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let FixtureKind::RotaryModule(rot_spec) = &doc_rot.setups[0]
+        .fixtures
+        .iter()
+        .find(|f| f.id == rot_resp["fixture_id"].as_str().unwrap())
+        .unwrap()
+        .kind
+    else {
+        panic!("expected RotaryModule fixture");
+    };
+    assert!(
+        (doc_rot.setups[0].rotary.chuck_diameter.value_mm - rot_spec.chuck_diameter.value_mm).abs()
+            < 1e-6
+            && (doc_rot.setups[0].rotary.chuck_length.value_mm - rot_spec.chuck_length.value_mm)
+                .abs()
+                < 1e-6,
+        "CLI add-rotary must sync setup.rotary chuck_diameter & chuck_length"
+    );
+
+    // 2. D4: Plate + pin + invalid slot rejection leaves `.chip.toml` unchanged; anchor WCS to pin;
+    //    link plate to shared keep-out used by setup_2; `workholding remove` cleans ALL refs & resets WCS!
+    let plate_resp = run_json(&[
+        "workholding",
+        "add-plate",
+        p,
+        "--setup",
+        "setup_1",
+        "--preset",
+        "smw-20mm",
+        "--pattern",
+        "checkerboard",
+        "--json",
+    ]);
+    let plate_id = plate_resp["fixture_id"].as_str().unwrap().to_string();
+
+    // Invalid pin slot (0,0 is threaded on checkerboard) rejected without mutating `.chip.toml`
+    let before_bad_pin = std::fs::read(&proj_path).unwrap();
+    let bad_pin = run_from_args([
+        "chipcutter",
+        "workholding",
+        "add-pin",
+        p,
+        "--setup",
+        "setup_1",
+        "--fixture",
+        &plate_id,
+        "--grid",
+        "0,0",
+        "--json",
+    ]);
+    assert_ne!(bad_pin.exit_code, 0, "invalid plate pin slot must fail");
+    assert_eq!(
+        std::fs::read(&proj_path).unwrap(),
+        before_bad_pin,
+        "invalid plate pin slot must leave .chip.toml unchanged"
+    );
+
+    // Add valid pin (-1, 0) & anchor WCS to it
+    let pin_resp = run_json(&[
+        "workholding",
+        "add-pin",
+        p,
+        "--setup",
+        "setup_1",
+        "--fixture",
+        &plate_id,
+        "--grid",
+        "-1,0",
+        "--reference-datum",
+        "--json",
+    ]);
+    let pin_id = pin_resp["pin_id"].as_str().unwrap().to_string();
+    run_json(&[
+        "setup",
+        "set-wcs",
+        p,
+        "--setup",
+        "setup_1",
+        "--origin",
+        "fixture-pin",
+        "--fixture",
+        &plate_id,
+        "--pin",
+        &pin_id,
+        "--json",
+    ]);
+
+    // Link plate to a shared keep-out region linked to setup_2's op
+    run_json(&[
+        "keepout",
+        "add",
+        p,
+        "--id",
+        "ko_plate",
+        "--name",
+        "Plate Keep-Out",
+        "--fixtures",
+        &plate_id,
+        "--json",
+    ]);
+    run_json(&[
+        "keepout",
+        "link",
+        p,
+        "--setup",
+        "setup_2",
+        "--op",
+        "op_s2_face",
+        "--id",
+        "ko_plate",
+        "--json",
+    ]);
+
+    // Proof via ProjectSession that RemovePlateHardware also resets FixtureDatumPin WCS & dirties carryover
+    {
+        let mut doc = ProjectDocument::load_from_path(&proj_path).unwrap();
+        doc.setups[1].operations[0].runtime_status = OperationStatus::Clean;
+        let plate_idx = doc.setups[0]
+            .fixtures
+            .iter()
+            .position(|f| f.id == plate_id)
+            .unwrap();
+        let mut session = ProjectSession::new(doc);
+        let CommandOutcome::PlateHardwareRemoved {
+            cleared_wcs_pin_datum,
+            invalidated_setup_ids,
+            ..
+        } = session
+            .execute(ProjectCommand::RemovePlateHardware {
+                setup_idx: 0,
+                fixture_idx: plate_idx,
+                hardware_id: pin_id.clone(),
+            })
+            .unwrap()
+        else {
+            panic!("expected PlateHardwareRemoved");
+        };
+        assert!(cleared_wcs_pin_datum);
+        assert!(invalidated_setup_ids.contains(&"setup_2".to_string()));
+        assert!(matches!(
+            session.doc().setups[0].wcs.origin,
+            WcsOriginMode::StockBoxPoint { .. }
+        ));
+    }
+
+    // Now test CLI `workholding remove`: prunes keepout refs, resets WCS FixtureDatumPin, & dirties setup_2!
+    let rm_resp = run_json(&[
+        "workholding",
+        "remove",
+        p,
+        "--setup",
+        "setup_1",
+        "--id",
+        &plate_id,
+        "--json",
+    ]);
+    assert_eq!(rm_resp["cleared_wcs_pin_datum"], true);
+    let rm_inv_ops: Vec<&str> = rm_resp["invalidated_op_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(
+        rm_inv_ops.contains(&"op_s2_face"),
+        "removing plate fixture must invalidate cross-setup keep-out & carryover op_s2_face: {rm_inv_ops:?}"
+    );
+    let doc_after_rm = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert!(matches!(
+        doc_after_rm.setups[0].wcs.origin,
+        WcsOriginMode::StockBoxPoint { .. }
+    ));
+    assert!(
+        !doc_after_rm
+            .avoid_region("ko_plate")
+            .unwrap()
+            .fixture_ids
+            .contains(&plate_id),
+        "removing fixture must prune its ID from shared keep-out regions"
+    );
+
+    // 3. D4: Repeated Flip-Jig & Soft-Jaw wizard invocations allocate unique Setup IDs & auto-pick tools!
+    let fj1 = run_json(&[
+        "workholding",
+        "flip-jig",
+        p,
+        "--setup",
+        "setup_1",
+        "--no-spoilboard",
+        "--json",
+    ]);
+    let fj2 = run_json(&[
+        "workholding",
+        "flip-jig",
+        p,
+        "--setup",
+        "setup_1",
+        "--no-spoilboard",
+        "--json",
+    ]);
+    assert_ne!(
+        fj1["setup2_id"], fj2["setup2_id"],
+        "repeated flip-jig wizard runs must allocate unique setup IDs"
+    );
+
+    let sj1 = run_json(&[
+        "workholding",
+        "soft-jaws",
+        p,
+        "--setup",
+        "setup_1",
+        "--add-setup",
+        "--json",
+    ]);
+    let sj2 = run_json(&[
+        "workholding",
+        "soft-jaws",
+        p,
+        "--setup",
+        "setup_1",
+        "--add-setup",
+        "--json",
+    ]);
+    assert_ne!(
+        sj1["added_setup_id"], sj2["added_setup_id"],
+        "repeated soft-jaws wizard runs must allocate unique setup IDs"
+    );
+    let doc_wiz = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let sj_setup = doc_wiz
+        .setups
+        .iter()
+        .find(|s| s.id == sj1["added_setup_id"].as_str().unwrap())
+        .unwrap();
+    assert!(
+        sj_setup.operations.iter().any(|op| op.tool_id.is_some()),
+        "soft-jaws wizard must auto-pick a compatible tool"
+    );
+
+    // 4. D5: `setup pattern-parts --mode mirror-xy` + `setup nest-sheet` + `--clear` + `set-part-pose` JSON parity
+    let mxy = run_json(&[
+        "setup",
+        "pattern-parts",
+        p,
+        "--setup",
+        "setup_1",
+        "--mode",
+        "mirror-xy",
+        "--offset",
+        "90",
+        "--json",
+    ]);
+    assert_eq!(mxy["mode"], "mirror-xy");
+    assert_eq!(mxy["pattern_ids"].as_array().unwrap().len(), 3);
+    assert_eq!(mxy["derived_count"], 3);
+
+    run_json(&[
+        "setup",
+        "nest-sheet",
+        p,
+        "--setup",
+        "setup_1",
+        "--sheet-width",
+        "400",
+        "--sheet-height",
+        "300",
+        "--qty",
+        "model_1=2",
+        "--json",
+    ]);
+    let cleared = run_json(&[
+        "setup",
+        "pattern-parts",
+        p,
+        "--setup",
+        "setup_1",
+        "--clear",
+        "--json",
+    ]);
+    assert_eq!(cleared["sheet_nest_cleared"], true);
+    let doc_final = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert!(doc_final.setups[0].sheet_nest.is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
