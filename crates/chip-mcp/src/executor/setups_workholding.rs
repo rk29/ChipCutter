@@ -1,37 +1,69 @@
-//! Setups inspection, per-Setup model/part pose, arrangement, alignment, and workholding hardware/wizards.
+//! Setups inspection, per-Setup model/part pose, arrangement, alignment, and workholding
+//! hardware/wizards — routed exclusively through [`ProjectSession::execute`] /
+//! [`ProjectSession::execute_with_context`] and [`ProjectSession::query`].
 
-use chip_cad::{BodyId, FaceId, SurfaceKind};
+use chip_cad::BodyId;
 use chip_cam::{
-    FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, GridCoord,
-    ParallelsSpec, ResolvedStockGeometry, SetupBlock123Spec, SetupModelTransform,
-    SetupPartPlacement, VBlockSpec, resolve_setup_fixtures, validate_fixture_plate_slots,
+    FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, GridCoord,
+    ResolvedStockGeometry, resolve_setup_fixtures, validate_fixture_plate_slots,
 };
-use chip_math::{DVec3, ParamLength};
+use chip_math::ParamLength;
 use chip_project::{
-    ArrangePartsOptions, FixturePlateWorkflowConfig, FlipAxis, FlipJigConfig, FlipJigPinCount,
-    PartAlignMode, ProjectDocument, ProjectQuery, ProjectSession, QueryContext, QueryError,
-    QueryOutcome, QuickFixturePreset, SetupArrangeMode, SoftJawConfig, ZGroundMode,
-    add_block123_fixture_in_setup, add_fixture_plate_in_setup, add_fixture_preset_in_setup,
-    add_parallels_fixture_in_setup, add_plate_clamp, add_plate_dowel_pin,
-    add_rotary_module_fixture_in_setup, add_vblock_fixture_in_setup, add_vise_preset_in_setup,
-    align_setup_parts, apply_fixture_plate_workflow_plan, apply_flip_jig_plan, apply_soft_jaw_plan,
-    arrange_setup_parts, build_fixture_plate_workflow, build_soft_jaw_plan,
-    build_two_sided_flip_jig,
+    ArrangePartsOptions, CommandOutcome, FixturePlateWorkflowConfig, FlipAxis, FlipJigConfig,
+    FlipJigPinCount, LayFlatTarget, ModelPosePatch, PartAlignMode, PartPosePatch, ProjectCommand,
+    ProjectDocument, ProjectQuery, ProjectSession, QueryContext, QueryError, QueryOutcome,
+    SetupArrangeMode, SoftJawConfig, SoftJawOutputMode, ZGroundMode,
 };
 use serde_json::{Value, json};
 
 use super::{
-    LoadedCadAssets, McpSessionContext, arg_bool, arg_f64, arg_str, arg_u32, arg_vec3,
+    LoadedCadAssets, McpSessionContext, arg_bool, arg_str, arg_u32, arg_usize, arg_vec3,
     find_setup_index, req_str,
     workholding_helpers::{
-        find_fixture_plate_index, fixture_telemetry_json, parse_block123_layout,
-        parse_block123_orientation, parse_block123_standard, parse_bolt_pattern, parse_chuck_kind,
-        parse_clamp_axis, parse_fixture_z_ref, parse_inception_jaw_mode, parse_jaw_orientation,
-        parse_parallels_preset, parse_pin_z_datum, parse_plate_grid_arg, parse_plate_preset,
-        parse_rotary_preset, parse_vblock_axis, parse_vblock_seat_mode, parse_vblock_stock_profile,
-        parse_vise_preset, require_finite, require_non_negative_mm, require_positive_mm,
+        apply_plate_clamp_overrides, build_fixture_body_for_add, explicit_string_arg,
+        find_fixture_plate_index, fixture_telemetry_json, opt_f64_strict, parse_bolt_pattern,
+        parse_clamp_axis, parse_pin_z_datum, parse_plate_grid_arg, parse_plate_preset,
+        require_non_negative_mm, require_positive_mm, resolve_fixture_index_for_command,
     },
 };
+
+fn cad_query_context(assets: &LoadedCadAssets) -> QueryContext<'_> {
+    QueryContext::empty()
+        .with_primary_cad(assets.primary_cad())
+        .with_cad_docs(&assets.part_cads)
+}
+
+fn parse_z_ground_mode(val: &Value) -> Result<ZGroundMode, String> {
+    if val.is_null() {
+        return Ok(ZGroundMode::Zero);
+    }
+    if val.is_number() {
+        let z = val
+            .as_f64()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| "ground_z must be a finite number".to_string())?;
+        return Ok(ZGroundMode::CustomZ(z));
+    }
+    if let Some(raw) = val.as_str() {
+        let s = raw.trim().to_ascii_lowercase().replace('-', "_");
+        return match s.as_str() {
+            "zero" | "z0" => Ok(ZGroundMode::Zero),
+            "stock_bottom" | "stock" => Ok(ZGroundMode::StockBottom),
+            other => {
+                let z: f64 = other.parse().map_err(|_| {
+                    format!(
+                        "invalid ground_z '{other}'; expected 'zero', 'stock_bottom', or numeric Z"
+                    )
+                })?;
+                if !z.is_finite() {
+                    return Err("ground_z must be finite".to_string());
+                }
+                Ok(ZGroundMode::CustomZ(z))
+            }
+        };
+    }
+    Err("ground_z must be 'zero', 'stock_bottom', or a number".to_string())
+}
 
 pub(crate) fn tool_setup_list(project: &ProjectDocument) -> Result<Value, String> {
     let setups: Vec<Value> = project
@@ -67,9 +99,7 @@ pub(crate) fn tool_setup_inspect(
         super::inspect_measure::arg_selector(args, "setup").as_deref(),
     )?;
 
-    let mut qctx = QueryContext::empty()
-        .with_primary_cad(assets.primary_cad())
-        .with_cad_docs(&assets.part_cads);
+    let mut qctx = cad_query_context(assets);
     if let Some(dir) = ctx.project_dir.as_deref() {
         qctx = qctx.with_project_dir(dir);
     }
@@ -188,7 +218,7 @@ pub(crate) fn tool_setup_inspect(
             let doc_opt = assets.part_cads.get(&pl.model_id);
             let bounds = doc_opt.and_then(|doc| {
                 let bodies: Vec<BodyId> = pl.body_index.map(BodyId).into_iter().collect();
-                let aabb = pl.transform.posed_aabb_for_doc(doc, &bodies);
+                let aabb = pl.posed_aabb_for_doc(doc, &bodies);
                 aabb.is_valid().then(|| {
                     json!({
                         "min_mm": [aabb.min.x, aabb.min.y, aabb.min.z],
@@ -202,6 +232,8 @@ pub(crate) fn tool_setup_inspect(
                 "body_index": pl.body_index,
                 "body_name_hint": pl.body_name_hint,
                 "included": pl.included,
+                "mirror_x": pl.mirror_x,
+                "mirror_y": pl.mirror_y,
                 "transform": pl.transform,
                 "aabb_mm": bounds,
             })
@@ -244,74 +276,67 @@ pub(crate) fn tool_setup_inspect(
 }
 
 pub(crate) fn tool_setup_set_model_pose(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &LoadedCadAssets,
     args: &Value,
 ) -> Result<Value, String> {
-    let idx = find_setup_index(project, arg_str(args, "setup"))?;
+    let idx = find_setup_index(session.doc(), arg_str(args, "setup"))?;
     let rot_axis = arg_vec3(args, "rot_axis")?;
-    let rot_angle = arg_f64(args, "rot_angle_deg");
-    if rot_axis.is_some() != rot_angle.is_some() {
-        return Err("'rot_axis' and 'rot_angle_deg' must be specified together".to_string());
-    }
+    let rot_angle_deg = opt_f64_strict(args, "rot_angle_deg")?;
+    let rot_xyz = arg_vec3(args, "rot_xyz_deg")?;
+    let tr_xyz = arg_vec3(args, "translate_mm")?;
 
-    let drop_z0 = arg_bool(args, "drop_z0").unwrap_or(false);
-    let align_top_z0 = arg_bool(args, "align_top_z0").unwrap_or(false);
-    if drop_z0 && align_top_z0 {
-        return Err("'drop_z0' and 'align_top_z0' cannot both be true".to_string());
-    }
-
-    let mut pose = if arg_bool(args, "reset").unwrap_or(false) {
-        SetupModelTransform::IDENTITY
-    } else {
-        project.setups[idx].model_transform
+    let patch = ModelPosePatch {
+        reset: arg_bool(args, "reset").unwrap_or(false),
+        y_up_to_z_up: arg_bool(args, "y_up_to_z_up").unwrap_or(false),
+        rot_axis,
+        rot_angle_deg,
+        rot_x_deg: rot_xyz.map(|v| v[0]),
+        rot_y_deg: rot_xyz.map(|v| v[1]),
+        rot_z_deg: rot_xyz.map(|v| v[2]),
+        translate_x_mm: tr_xyz.map(|v| v[0]),
+        translate_y_mm: tr_xyz.map(|v| v[1]),
+        translate_z_mm: tr_xyz.map(|v| v[2]),
+        center_xy: arg_bool(args, "center_xy").unwrap_or(false),
+        drop_z0: arg_bool(args, "drop_z0").unwrap_or(false),
+        align_top_z0: arg_bool(args, "align_top_z0").unwrap_or(false),
     };
 
-    let composed_doc = assets
-        .composed_setup_cad(project, idx)
-        .unwrap_or_else(|_| assets.primary_cad().clone());
-    let target_bodies = project.setups[idx].target_bodies.clone();
+    let qctx = cad_query_context(assets);
+    let outcome = session
+        .execute_with_context(
+            ProjectCommand::SetSetupModelPose {
+                setup_idx: idx,
+                transform: None,
+                patch: Some(patch),
+                undo_label: None,
+            },
+            &qctx,
+        )
+        .map_err(|e| e.to_string())?;
 
-    if let (Some(ax), Some(angle_deg)) = (rot_axis, rot_angle) {
-        let cur_aabb = pose.posed_aabb_for_doc(&composed_doc, &target_bodies);
-        let pivot = if cur_aabb.is_valid() {
-            cur_aabb.center()
-        } else {
-            DVec3::ZERO
-        };
-        pose = pose
-            .rotated_axis_angle_deg(DVec3::new(ax[0], ax[1], ax[2]), angle_deg, pivot)
-            .map_err(|e| e.to_string())?;
-    }
+    let CommandOutcome::SetupModelPoseUpdated {
+        setup_id,
+        transform,
+        changed,
+        invalidated_setup_ids,
+        invalidated_op_ids,
+        ..
+    } = outcome
+    else {
+        return Err("unexpected command outcome for SetSetupModelPose".to_string());
+    };
 
-    if let Some(rot) = arg_vec3(args, "rot_xyz_deg")? {
-        pose.rotate_deg = rot;
-    }
-    if let Some(tr) = arg_vec3(args, "translate_mm")? {
-        pose.translate_mm = tr;
-    }
-    pose.validate().map_err(|e| e.to_string())?;
-
-    if arg_bool(args, "center_xy").unwrap_or(false) {
-        let aabb = pose.posed_aabb_for_doc(&composed_doc, &target_bodies);
-        pose = pose.centered_xy_for_aabb(aabb);
-    }
-    if drop_z0 {
-        let aabb = pose.posed_aabb_for_doc(&composed_doc, &target_bodies);
-        pose = pose.dropped_bottom_to_z0_for_aabb(aabb);
-    } else if align_top_z0 {
-        let aabb = pose.posed_aabb_for_doc(&composed_doc, &target_bodies);
-        pose = pose.aligned_top_to_z0_for_aabb(aabb);
-    }
-    pose.validate().map_err(|e| e.to_string())?;
-    project.apply_setup_model_transform(idx, pose);
     Ok(json!({
-        "setup_id": project.setups[idx].id,
-        "model_transform": pose,
+        "setup_id": setup_id,
+        "model_transform": transform,
+        "changed": changed,
+        "invalidated_setup_ids": invalidated_setup_ids,
+        "invalidated_op_ids": invalidated_op_ids,
     }))
 }
 
-fn parse_mcp_rot_axis(args: &Value) -> Result<Option<DVec3>, String> {
+fn parse_mcp_rot_axis_array(args: &Value) -> Result<Option<[f64; 3]>, String> {
     let Some(val) = args.get("rot_axis") else {
         return Ok(None);
     };
@@ -320,42 +345,43 @@ fn parse_mcp_rot_axis(args: &Value) -> Result<Option<DVec3>, String> {
     }
     if let Some(s) = val.as_str() {
         return match s.trim().to_ascii_lowercase().as_str() {
-            "x" => Ok(Some(DVec3::X)),
-            "y" => Ok(Some(DVec3::Y)),
-            "z" => Ok(Some(DVec3::Z)),
+            "x" => Ok(Some([1.0, 0.0, 0.0])),
+            "y" => Ok(Some([0.0, 1.0, 0.0])),
+            "z" => Ok(Some([0.0, 0.0, 1.0])),
             other => Err(format!(
                 "invalid rot_axis '{other}'; expected 'x', 'y', 'z', or [ax, ay, az]"
             )),
         };
     }
-    let arr = arg_vec3(args, "rot_axis")?;
-    Ok(arr.map(|v| DVec3::new(v[0], v[1], v[2])))
+    arg_vec3(args, "rot_axis")
 }
 
-fn parse_mcp_lay_flat_normal(
-    val: &Value,
-    part_doc: &chip_cad::CadDocument,
-    model_id: &str,
-) -> Result<DVec3, String> {
+fn parse_mcp_lay_flat_target(val: &Value) -> Result<LayFlatTarget, String> {
     if let Some(face_id) = val.as_u64() {
         let fid = u32::try_from(face_id)
             .map_err(|_| format!("lay_flat_face {face_id} exceeds u32 range"))?;
-        let face = part_doc
-            .face(FaceId(fid))
-            .ok_or_else(|| format!("face ID {fid} not found in model '{model_id}'"))?;
-        let SurfaceKind::Plane { normal, .. } = face.surface else {
-            return Err(format!("face ID {fid} in model '{model_id}' is not planar"));
-        };
-        return Ok(normal);
+        return Ok(LayFlatTarget::FaceId { face_id: fid });
     }
     if let Some(dir) = val.as_str() {
         return match dir.trim().to_ascii_lowercase().as_str() {
-            "+x" => Ok(DVec3::X),
-            "-x" => Ok(DVec3::NEG_X),
-            "+y" => Ok(DVec3::Y),
-            "-y" => Ok(DVec3::NEG_Y),
-            "+z" => Ok(DVec3::Z),
-            "-z" => Ok(DVec3::NEG_Z),
+            "+x" => Ok(LayFlatTarget::Direction {
+                normal: [1.0, 0.0, 0.0],
+            }),
+            "-x" => Ok(LayFlatTarget::Direction {
+                normal: [-1.0, 0.0, 0.0],
+            }),
+            "+y" => Ok(LayFlatTarget::Direction {
+                normal: [0.0, 1.0, 0.0],
+            }),
+            "-y" => Ok(LayFlatTarget::Direction {
+                normal: [0.0, -1.0, 0.0],
+            }),
+            "+z" => Ok(LayFlatTarget::Direction {
+                normal: [0.0, 0.0, 1.0],
+            }),
+            "-z" => Ok(LayFlatTarget::Direction {
+                normal: [0.0, 0.0, -1.0],
+            }),
             other => Err(format!(
                 "invalid lay_flat_face '{other}'; expected planar face ID or '+x'|'-x'|'+y'|'-y'|'+z'|'-z'"
             )),
@@ -365,178 +391,109 @@ fn parse_mcp_lay_flat_normal(
 }
 
 pub(crate) fn tool_setup_set_part_pose(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &LoadedCadAssets,
     args: &Value,
 ) -> Result<Value, String> {
-    let idx = find_setup_index(project, arg_str(args, "setup"))?;
+    let idx = find_setup_index(session.doc(), arg_str(args, "setup"))?;
     let sel = super::nesting_patterns::parse_mcp_part_selector(args)
         .map_err(|e| format!("setup_set_part_pose {e}"))?;
-    let (model_id, body_index, instance_id) = (sel.model_id, sel.body_index, sel.instance_id);
 
-    if !project
-        .models
-        .iter()
-        .any(|m| m.role.is_part() && m.id == model_id)
-    {
-        return Err(format!("part model '{model_id}' not found in project"));
-    }
-    let part_doc = assets
+    let lay_flat_face = args
+        .get("lay_flat_face")
+        .filter(|v| !v.is_null())
+        .map(parse_mcp_lay_flat_target)
+        .transpose()?;
+    let rot_axis = parse_mcp_rot_axis_array(args)?;
+    let rot_angle_deg = opt_f64_strict(args, "rot_angle_deg")?;
+    let rot_xyz = arg_vec3(args, "rotate_deg")?.or(arg_vec3(args, "rot_xyz_deg")?);
+    let tr_xyz = arg_vec3(args, "translate_mm")?;
+    let z_ground = args
+        .get("z_ground")
+        .filter(|v| !v.is_null())
+        .map(parse_z_ground_mode)
+        .transpose()?;
+
+    let patch = PartPosePatch {
+        reset: arg_bool(args, "reset").unwrap_or(false),
+        lay_flat_face,
+        y_up_to_z_up: arg_bool(args, "y_up_to_z_up").unwrap_or(false),
+        rot_axis,
+        rot_angle_deg,
+        rot_x_deg: rot_xyz.map(|v| v[0]),
+        rot_y_deg: rot_xyz.map(|v| v[1]),
+        rot_z_deg: rot_xyz.map(|v| v[2]),
+        translate_x_mm: tr_xyz.map(|v| v[0]),
+        translate_y_mm: tr_xyz.map(|v| v[1]),
+        translate_z_mm: tr_xyz.map(|v| v[2]),
+        center_xy: arg_bool(args, "center_xy").unwrap_or(false),
+        drop_z0: arg_bool(args, "drop_z0").unwrap_or(false),
+        align_top_z0: arg_bool(args, "align_top_z0").unwrap_or(false),
+    };
+
+    let qctx = cad_query_context(assets);
+    let outcome = session
+        .execute_with_context(
+            ProjectCommand::SetSetupPartPlacement {
+                setup_idx: idx,
+                model_id: sel.model_id,
+                body_index: sel.body_index,
+                instance_id: sel.instance_id,
+                transform: None,
+                patch: Some(patch),
+                mirror_x: arg_bool(args, "mirror_x"),
+                mirror_y: arg_bool(args, "mirror_y"),
+                included: arg_bool(args, "included"),
+                z_ground,
+                undo_label: None,
+            },
+            &qctx,
+        )
+        .map_err(|e| e.to_string())?;
+
+    let CommandOutcome::SetupPartPlacementUpdated {
+        setup_id,
+        placement,
+        changed,
+        invalidated_setup_ids,
+        invalidated_op_ids,
+        ..
+    } = outcome
+    else {
+        return Err("unexpected command outcome for SetSetupPartPlacement".to_string());
+    };
+
+    let body_filter: Vec<BodyId> = placement.body_index.map(BodyId).into_iter().collect();
+    let posed_aabb = assets
         .part_cads
-        .get(&model_id)
-        .ok_or_else(|| format!("loaded CAD document missing for part model '{model_id}'"))?;
-    if let Some(bi) = body_index
-        && part_doc.body_display_name(BodyId(bi)).is_none()
-    {
-        return Err(format!(
-            "body index {bi} not found in model '{}' ({} solid bodies)",
-            model_id,
-            part_doc.bodies.len()
-        ));
-    }
+        .get(&placement.model_id)
+        .map(|part_doc| placement.posed_aabb_for_doc(part_doc, &body_filter));
+    let min_json = posed_aabb
+        .filter(|b| b.is_valid())
+        .map(|b| json!([b.min.x, b.min.y, b.min.z]));
+    let max_json = posed_aabb
+        .filter(|b| b.is_valid())
+        .map(|b| json!([b.max.x, b.max.y, b.max.z]));
 
-    let expand_mid = body_index.map(|_| model_id.as_str());
-    project.seed_setup_part_placements(idx, &assets.part_cads, expand_mid);
-
-    let existing = if let Some(found) = project.setups[idx]
-        .part_placements
-        .iter()
-        .find(|p| p.matches_full_key(&model_id, body_index, instance_id.as_deref()))
-        .cloned()
-    {
-        found
-    } else if let Some(ref inst) = instance_id {
-        return Err(format!(
-            "part instance '{model_id}#{inst}' not found in setup"
-        ));
-    } else {
-        match body_index {
-            Some(bi) => SetupPartPlacement::for_body(
-                model_id.clone(),
-                bi,
-                part_doc
-                    .body_display_name(BodyId(bi))
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string),
-            ),
-            None => SetupPartPlacement::new(model_id.clone()),
-        }
-    };
-
-    let rot_axis = parse_mcp_rot_axis(args)?;
-    let rot_angle = arg_f64(args, "rot_angle_deg");
-    if rot_axis.is_some() != rot_angle.is_some() {
-        return Err("'rot_axis' and 'rot_angle_deg' must be specified together".to_string());
-    }
-    let drop_z0 = arg_bool(args, "drop_z0").unwrap_or(false);
-    let align_top_z0 = arg_bool(args, "align_top_z0").unwrap_or(false);
-    if drop_z0 && align_top_z0 {
-        return Err("'drop_z0' and 'align_top_z0' cannot both be true".to_string());
-    }
-
-    let reset = arg_bool(args, "reset").unwrap_or(false);
-    let mirror_x =
-        arg_bool(args, "mirror_x").unwrap_or(if reset { false } else { existing.mirror_x });
-    let mirror_y =
-        arg_bool(args, "mirror_y").unwrap_or(if reset { false } else { existing.mirror_y });
-    let included = arg_bool(args, "included").unwrap_or(existing.included);
-    let body_filter: Vec<BodyId> = body_index.map(BodyId).into_iter().collect();
-    let mut pose = if reset {
-        SetupModelTransform::IDENTITY
-    } else {
-        existing.transform
-    };
-
-    if let Some(lff) = args.get("lay_flat_face").filter(|v| !v.is_null()) {
-        let normal = parse_mcp_lay_flat_normal(lff, part_doc, &model_id)?;
-        let posed_normal = if lff.is_u64() {
-            pose.transform_dir(normal)
-        } else {
-            normal
-        };
-        let cur_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
-        let pivot = if cur_aabb.is_valid() {
-            cur_aabb.center()
-        } else {
-            DVec3::ZERO
-        };
-        pose = pose.laid_flat_normal_to_neg_z(posed_normal, pivot);
-    }
-
-    if arg_bool(args, "y_up_to_z_up").unwrap_or(false) {
-        let cur_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
-        let pivot = if cur_aabb.is_valid() {
-            cur_aabb.center()
-        } else {
-            DVec3::ZERO
-        };
-        pose = pose
-            .rotated_axis_angle_deg(DVec3::X, 90.0, pivot)
-            .map_err(|e| e.to_string())?;
-    }
-
-    if let (Some(axis), Some(angle_deg)) = (rot_axis, rot_angle) {
-        let cur_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
-        let pivot = if cur_aabb.is_valid() {
-            cur_aabb.center()
-        } else {
-            DVec3::ZERO
-        };
-        pose = pose
-            .rotated_axis_angle_deg(axis, angle_deg, pivot)
-            .map_err(|e| e.to_string())?;
-    }
-
-    if let Some(rot) = arg_vec3(args, "rotate_deg")?.or(arg_vec3(args, "rot_xyz_deg")?) {
-        pose.rotate_deg = rot;
-    }
-    if let Some(tr) = arg_vec3(args, "translate_mm")? {
-        pose.translate_mm = tr;
-    }
-    pose.validate().map_err(|e| e.to_string())?;
-
-    if arg_bool(args, "center_xy").unwrap_or(false) {
-        let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
-        pose = pose.centered_xy_for_aabb(aabb);
-    }
-    if drop_z0 {
-        let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
-        pose = pose.dropped_bottom_to_z0_for_aabb(aabb);
-    } else if align_top_z0 {
-        let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
-        pose = pose.aligned_top_to_z0_for_aabb(aabb);
-    }
-    pose.validate().map_err(|e| e.to_string())?;
-
-    let updated = SetupPartPlacement {
-        model_id: model_id.clone(),
-        body_index,
-        instance_id,
-        included,
-        transform: pose,
-        mirror_x,
-        mirror_y,
-        ..existing
-    };
-    project.apply_setup_part_placement(idx, updated.clone());
-
-    let posed_aabb = updated.posed_aabb_for_doc(part_doc, &body_filter);
     Ok(json!({
-        "setup_id": project.setups[idx].id,
-        "placement": updated,
-        "posed_aabb_min_mm": [posed_aabb.min.x, posed_aabb.min.y, posed_aabb.min.z],
-        "posed_aabb_max_mm": [posed_aabb.max.x, posed_aabb.max.y, posed_aabb.max.z],
-        "part_placements_count": project.setups[idx].part_placements.len(),
+        "setup_id": setup_id,
+        "placement": placement,
+        "posed_aabb_min_mm": min_json,
+        "posed_aabb_max_mm": max_json,
+        "part_placements_count": session.doc().setups[idx].part_placements.len(),
+        "changed": changed,
+        "invalidated_setup_ids": invalidated_setup_ids,
+        "invalidated_op_ids": invalidated_op_ids,
     }))
 }
 
 pub(crate) fn tool_setup_arrange_parts(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &LoadedCadAssets,
     args: &Value,
 ) -> Result<Value, String> {
     let setup_sel = arg_str(args, "setup").or_else(|| arg_str(args, "setup_id"));
-    let idx = find_setup_index(project, setup_sel)?;
+    let idx = find_setup_index(session.doc(), setup_sel)?;
     let mode_raw = arg_str(args, "mode").unwrap_or("linear_x");
     let mode = match mode_raw
         .trim()
@@ -547,7 +504,7 @@ pub(crate) fn tool_setup_arrange_parts(
         "linear_x" | "linear" => SetupArrangeMode::LinearX,
         "linear_y" => SetupArrangeMode::LinearY,
         "grid_xy" | "grid" => {
-            let max_w = arg_f64(args, "max_row_width_mm")
+            let max_w = opt_f64_strict(args, "max_row_width_mm")?
                 .ok_or("'max_row_width_mm' is required when mode is 'grid_xy'")?;
             SetupArrangeMode::GridXY {
                 max_row_width_mm: max_w,
@@ -559,32 +516,10 @@ pub(crate) fn tool_setup_arrange_parts(
             ));
         }
     };
-    let gap_mm = arg_f64(args, "gap_mm").unwrap_or(5.0);
+    let gap_mm = opt_f64_strict(args, "gap_mm")?.unwrap_or(5.0);
     let ground_z = match args.get("ground_z") {
-        None | Some(Value::Null) => ZGroundMode::Zero,
-        Some(v) if v.is_number() => {
-            let z = v.as_f64().ok_or("ground_z must be finite")?;
-            ZGroundMode::CustomZ(z)
-        }
-        Some(v) if v.is_string() => {
-            let s = v
-                .as_str()
-                .unwrap_or_default()
-                .trim()
-                .to_ascii_lowercase()
-                .replace('-', "_");
-            match s.as_str() {
-                "zero" | "z0" => ZGroundMode::Zero,
-                "stock_bottom" | "stock" => ZGroundMode::StockBottom,
-                other => {
-                    let z: f64 = other.parse().map_err(|_| {
-                        format!("invalid ground_z '{other}'; expected 'zero', 'stock_bottom', or numeric Z")
-                    })?;
-                    ZGroundMode::CustomZ(z)
-                }
-            }
-        }
-        _ => return Err("ground_z must be 'zero', 'stock_bottom', or a number".to_string()),
+        None => ZGroundMode::Zero,
+        Some(v) => parse_z_ground_mode(v)?,
     };
     let part_selectors: Vec<String> = args
         .get("parts")
@@ -602,18 +537,29 @@ pub(crate) fn tool_setup_arrange_parts(
         ground_z,
         part_selectors,
     };
-    let report = arrange_setup_parts(project, idx, &assets.part_cads, &options)
+    let qctx = cad_query_context(assets);
+    let outcome = session
+        .execute_with_context(
+            ProjectCommand::ArrangeSetupParts {
+                setup_idx: idx,
+                options,
+            },
+            &qctx,
+        )
         .map_err(|e| e.to_string())?;
+    let CommandOutcome::SetupPartsArranged { report, .. } = outcome else {
+        return Err("unexpected command outcome for ArrangeSetupParts".to_string());
+    };
     serde_json::to_value(report).map_err(|e| e.to_string())
 }
 
 pub(crate) fn tool_setup_align_parts(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &LoadedCadAssets,
     args: &Value,
 ) -> Result<Value, String> {
     let setup_sel = arg_str(args, "setup").or_else(|| arg_str(args, "setup_id"));
-    let idx = find_setup_index(project, setup_sel)?;
+    let idx = find_setup_index(session.doc(), setup_sel)?;
     let align_raw = req_str(args, "align")?;
     let mode = match align_raw
         .trim()
@@ -640,17 +586,25 @@ pub(crate) fn tool_setup_align_parts(
                 .collect()
         })
         .unwrap_or_default();
-    let reference_part = arg_str(args, "reference_part").or_else(|| arg_str(args, "reference"));
+    let reference_part = arg_str(args, "reference_part")
+        .or_else(|| arg_str(args, "reference"))
+        .map(str::to_string);
 
-    let report = align_setup_parts(
-        project,
-        idx,
-        &assets.part_cads,
-        mode,
-        &part_selectors,
-        reference_part,
-    )
-    .map_err(|e| e.to_string())?;
+    let qctx = cad_query_context(assets);
+    let outcome = session
+        .execute_with_context(
+            ProjectCommand::AlignSetupParts {
+                setup_idx: idx,
+                mode,
+                part_keys: part_selectors,
+                reference_part,
+            },
+            &qctx,
+        )
+        .map_err(|e| e.to_string())?;
+    let CommandOutcome::SetupPartsAligned { report, .. } = outcome else {
+        return Err("unexpected command outcome for AlignSetupParts".to_string());
+    };
     serde_json::to_value(report).map_err(|e| e.to_string())
 }
 
@@ -721,458 +675,436 @@ pub(crate) fn tool_workholding_list(
     Ok(json!({ "setups": out }))
 }
 
+fn handle_workholding_action(
+    session: &mut ProjectSession,
+    setup_idx: usize,
+    action: &str,
+    args: &Value,
+) -> Result<Value, String> {
+    match action {
+        "duplicate" => {
+            let fixture_idx = resolve_fixture_index_for_command(
+                &session.doc().setups[setup_idx],
+                args,
+                "fixture",
+            )?;
+            let outcome = session
+                .execute(ProjectCommand::DuplicateFixture {
+                    setup_idx,
+                    fixture_idx,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::FixtureDuplicated {
+                setup_id,
+                source_idx,
+                new_idx,
+                new_fixture_id,
+                new_name,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } = outcome
+            else {
+                return Err("unexpected command outcome for DuplicateFixture".to_string());
+            };
+            Ok(json!({
+                "setup_id": setup_id,
+                "action": "duplicate",
+                "source_idx": source_idx,
+                "fixture_idx": new_idx,
+                "fixture_id": new_fixture_id,
+                "fixture_name": new_name,
+                "fixture_count": session.doc().setups[setup_idx].fixtures.len(),
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
+            }))
+        }
+        "reorder" => {
+            let fixture_count = session.doc().setups[setup_idx].fixtures.len();
+            let from_idx = resolve_fixture_index_for_command(
+                &session.doc().setups[setup_idx],
+                args,
+                "fixture",
+            )?;
+            let to_slot = if let Some(slot) = arg_usize(args, "to_slot") {
+                slot
+            } else if let Some(to_idx) = arg_usize(args, "to_index") {
+                if to_idx >= fixture_count || to_idx > from_idx {
+                    to_idx + 1
+                } else {
+                    to_idx
+                }
+            } else {
+                return Err("reorder requires integer 'to_slot' or 'to_index'".to_string());
+            };
+            let outcome = session
+                .execute(ProjectCommand::ReorderFixture {
+                    setup_idx,
+                    from_idx,
+                    to_slot,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::FixtureReordered {
+                setup_id,
+                from_idx,
+                to_idx,
+                changed,
+                ..
+            } = outcome
+            else {
+                return Err("unexpected command outcome for ReorderFixture".to_string());
+            };
+            Ok(json!({
+                "setup_id": setup_id,
+                "action": "reorder",
+                "from_idx": from_idx,
+                "to_idx": to_idx,
+                "changed": changed,
+                "fixture_count": session.doc().setups[setup_idx].fixtures.len(),
+            }))
+        }
+        "set_auto_avoid" => {
+            let enabled = arg_bool(args, "enabled")
+                .ok_or_else(|| "set_auto_avoid requires boolean 'enabled'".to_string())?;
+            let outcome = session
+                .execute(ProjectCommand::SetSetupAutoAvoidFixtures { setup_idx, enabled })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::SetupAutoAvoidFixturesUpdated {
+                setup_id,
+                enabled,
+                changed,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } = outcome
+            else {
+                return Err("unexpected command outcome for SetSetupAutoAvoidFixtures".to_string());
+            };
+            Ok(json!({
+                "setup_id": setup_id,
+                "action": "set_auto_avoid",
+                "enabled": enabled,
+                "changed": changed,
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
+            }))
+        }
+        "update_pin" => {
+            let plate_idx = find_fixture_plate_index(session.doc(), setup_idx, args)?;
+            let FixtureKind::FixturePlate { pins, .. } =
+                &session.doc().setups[setup_idx].fixtures[plate_idx].kind
+            else {
+                return Err("target fixture is not a fixture plate".to_string());
+            };
+            let pin_sel = arg_str(args, "pin_id")
+                .or_else(|| arg_str(args, "hardware_id"))
+                .or_else(|| arg_str(args, "id"));
+            let pin_idx = if let Some(idx) = arg_usize(args, "pin_idx") {
+                idx
+            } else if let Some(pid) = pin_sel {
+                pins.iter()
+                    .position(|p| {
+                        p.id.eq_ignore_ascii_case(pid) || p.name.eq_ignore_ascii_case(pid)
+                    })
+                    .ok_or_else(|| format!("plate dowel pin '{pid}' not found on fixture plate"))?
+            } else if pins.len() == 1 {
+                0
+            } else {
+                return Err("update_pin requires 'pin_id', 'hardware_id', or 'pin_idx'".to_string());
+            };
+            let mut pin = pins
+                .get(pin_idx)
+                .cloned()
+                .ok_or_else(|| format!("pin index {pin_idx} out of range on fixture plate"))?;
+            let (gx, gy, has_explicit_grid) = parse_plate_grid_arg(args)?;
+            if has_explicit_grid {
+                pin.grid = GridCoord { col: gx, row: gy };
+            }
+            if let Some(d) = opt_f64_strict(args, "diameter_mm")? {
+                pin.diameter = ParamLength::from_mm(d);
+            }
+            if let Some(p) = opt_f64_strict(args, "protrusion_mm")? {
+                pin.protrusion = ParamLength::from_mm(p);
+            }
+            if let Some(is_ref) =
+                arg_bool(args, "is_reference_datum").or_else(|| arg_bool(args, "reference_datum"))
+            {
+                pin.is_reference_datum = is_ref;
+            }
+            if let Some(name) = explicit_string_arg(args, "name")? {
+                pin.name = name;
+            }
+            if let Some(new_id) = explicit_string_arg(args, "new_id")? {
+                pin.id = new_id;
+            }
+            let snap = arg_bool(args, "snap_to_nearest_valid")
+                .or_else(|| arg_bool(args, "snap"))
+                .unwrap_or(false);
+            let outcome = session
+                .execute(ProjectCommand::UpdatePlateDowelPin {
+                    setup_idx,
+                    fixture_idx: plate_idx,
+                    pin_idx,
+                    pin,
+                    snap_to_nearest_valid: snap,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::PlateDowelPinUpdated {
+                setup_id,
+                fixture_id,
+                pin_idx,
+                pin_id,
+                col,
+                row,
+                changed,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } = outcome
+            else {
+                return Err("unexpected command outcome for UpdatePlateDowelPin".to_string());
+            };
+            Ok(json!({
+                "setup_id": setup_id,
+                "action": "update_pin",
+                "fixture_id": fixture_id,
+                "pin_idx": pin_idx,
+                "pin_id": pin_id,
+                "grid": [col, row],
+                "changed": changed,
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
+            }))
+        }
+        "update_clamp" => {
+            let plate_idx = find_fixture_plate_index(session.doc(), setup_idx, args)?;
+            let FixtureKind::FixturePlate { clamps, .. } =
+                &session.doc().setups[setup_idx].fixtures[plate_idx].kind
+            else {
+                return Err("target fixture is not a fixture plate".to_string());
+            };
+            let clamp_sel = arg_str(args, "clamp_id")
+                .or_else(|| arg_str(args, "hardware_id"))
+                .or_else(|| arg_str(args, "id"));
+            let clamp_idx = if let Some(idx) = arg_usize(args, "clamp_idx") {
+                idx
+            } else if let Some(cid) = clamp_sel {
+                clamps
+                    .iter()
+                    .position(|c| {
+                        c.id.eq_ignore_ascii_case(cid) || c.name.eq_ignore_ascii_case(cid)
+                    })
+                    .ok_or_else(|| format!("plate clamp '{cid}' not found on fixture plate"))?
+            } else if clamps.len() == 1 {
+                0
+            } else {
+                return Err(
+                    "update_clamp requires 'clamp_id', 'hardware_id', or 'clamp_idx'".to_string(),
+                );
+            };
+            let mut clamp = clamps
+                .get(clamp_idx)
+                .cloned()
+                .ok_or_else(|| format!("clamp index {clamp_idx} out of range on fixture plate"))?;
+            let (gx, gy, has_explicit_grid) = parse_plate_grid_arg(args)?;
+            if has_explicit_grid {
+                clamp.bolt_grid = GridCoord { col: gx, row: gy };
+            }
+            if let Some(yaw) = opt_f64_strict(args, "yaw_deg")? {
+                clamp.yaw_deg = yaw;
+            }
+            if let Some(bd) = opt_f64_strict(args, "bolt_diameter_mm")? {
+                clamp.bolt_diameter =
+                    ParamLength::from_mm(require_positive_mm("bolt_diameter_mm", bd)?);
+            }
+            apply_plate_clamp_overrides(&mut clamp, args)?;
+            if let Some(name) = explicit_string_arg(args, "name")? {
+                clamp.name = name;
+            }
+            if let Some(new_id) = explicit_string_arg(args, "new_id")? {
+                clamp.id = new_id;
+            }
+            let snap = arg_bool(args, "snap_to_nearest_valid")
+                .or_else(|| arg_bool(args, "snap"))
+                .unwrap_or(false);
+            let bolt_dia_out = clamp.bolt_diameter.value_mm;
+            let strap_h_out = clamp.strap_height.value_mm;
+            let outcome = session
+                .execute(ProjectCommand::UpdatePlateClamp {
+                    setup_idx,
+                    fixture_idx: plate_idx,
+                    clamp_idx,
+                    clamp,
+                    snap_to_nearest_valid: snap,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::PlateClampUpdated {
+                setup_id,
+                fixture_id,
+                clamp_idx,
+                clamp_id,
+                col,
+                row,
+                changed,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } = outcome
+            else {
+                return Err("unexpected command outcome for UpdatePlateClamp".to_string());
+            };
+            Ok(json!({
+                "setup_id": setup_id,
+                "action": "update_clamp",
+                "fixture_id": fixture_id,
+                "clamp_idx": clamp_idx,
+                "clamp_id": clamp_id,
+                "bolt_grid": [col, row],
+                "bolt_diameter_mm": bolt_dia_out,
+                "strap_height_mm": strap_h_out,
+                "changed": changed,
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
+            }))
+        }
+        other => Err(format!(
+            "unsupported workholding_add action '{other}'; expected add, duplicate, reorder, set_auto_avoid, update_pin, or update_clamp"
+        )),
+    }
+}
+
 pub(crate) fn tool_workholding_add(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &LoadedCadAssets,
     args: &Value,
 ) -> Result<Value, String> {
+    let setup_idx = find_setup_index(session.doc(), arg_str(args, "setup"))?;
+    let action = arg_str(args, "action")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_else(|| "add".to_string());
+    if action != "add" {
+        return handle_workholding_action(session, setup_idx, &action, args);
+    }
+
     let kind = req_str(args, "kind")?;
-    let setup_idx = find_setup_index(project, arg_str(args, "setup"))?;
-    let margin_override = match arg_f64(args, "margin_mm") {
+    let margin_override = match opt_f64_strict(args, "margin_mm")? {
         Some(margin) => Some(require_non_negative_mm("margin_mm", margin)?),
         None => None,
     };
 
-    let added_idx = match kind {
-        "vise" => {
-            let preset = parse_vise_preset(arg_str(args, "vise_preset").unwrap_or("generic"))?;
-            let jaw_mode =
-                parse_inception_jaw_mode(arg_str(args, "jaw_mode").unwrap_or("serrated"))?;
-            let clamp_axis_override =
-                match arg_str(args, "clamp_axis").or_else(|| arg_str(args, "axis")) {
-                    Some(ax) => Some(parse_clamp_axis(ax)?),
-                    None => None,
-                };
-            let fi = add_vise_preset_in_setup(project, setup_idx, preset, jaw_mode)
-                .ok_or_else(|| "failed to add vise fixture".to_string())?;
-            if let FixtureKind::ViseJaws {
-                clamp_axis,
-                include_vise_body,
-                ..
-            } = &mut project.setups[setup_idx].fixtures[fi].kind
-            {
-                if let Some(ax) = clamp_axis_override {
-                    *clamp_axis = ax;
-                }
-                if let Some(inc) = arg_bool(args, "include_vise_body") {
-                    *include_vise_body = inc;
-                }
-            }
-            fi
-        }
-        "vblock" => {
-            let mut spec = VBlockSpec::default();
-            if let Some(ax) = arg_str(args, "axis") {
-                spec.axis = parse_vblock_axis(ax)?;
-            }
-            if let Some(angle) = arg_f64(args, "v_angle_deg") {
-                if !angle.is_finite() || !(30.0..=150.0).contains(&angle) {
-                    return Err(format!(
-                        "invalid v_angle_deg '{angle}'; expected a finite angle in [30.0, 150.0] degrees"
-                    ));
-                }
-                spec.v_angle_deg = angle;
-            }
-            if let Some(w) = arg_f64(args, "block_width_mm").or_else(|| arg_f64(args, "width_mm")) {
-                spec.block_width = ParamLength::from_mm(require_positive_mm("block_width_mm", w)?);
-            }
-            if let Some(l) = arg_f64(args, "block_length_mm").or_else(|| arg_f64(args, "length_mm"))
-            {
-                spec.block_length =
-                    ParamLength::from_mm(require_positive_mm("block_length_mm", l)?);
-            }
-            if let Some(h) = arg_f64(args, "block_height_mm").or_else(|| arg_f64(args, "height_mm"))
-            {
-                spec.block_height =
-                    ParamLength::from_mm(require_positive_mm("block_height_mm", h)?);
-            }
-            if let Some(gd) = arg_f64(args, "groove_depth_mm") {
-                spec.groove_depth =
-                    ParamLength::from_mm(require_positive_mm("groove_depth_mm", gd)?);
-            }
-            if let Some(pc) = arg_u32(args, "pair_count") {
-                if pc == 0 || pc > 2 {
-                    return Err(format!("invalid pair_count '{pc}'; expected 1 or 2"));
-                }
-                spec.pair_count = pc;
-            }
-            if let Some(ps) = arg_f64(args, "pair_spacing_mm") {
-                spec.pair_spacing =
-                    ParamLength::from_mm(require_positive_mm("pair_spacing_mm", ps)?);
-            }
-            if let Some(sp) = arg_str(args, "stock_profile") {
-                spec.stock_profile = parse_vblock_stock_profile(sp)?;
-            }
-            if let Some(sm) = arg_str(args, "seat_mode") {
-                spec.seat_mode = parse_vblock_seat_mode(sm)?;
-            }
-            if let Some(x) = arg_f64(args, "x_mm").or_else(|| arg_f64(args, "offset_x_mm")) {
-                spec.center_offset_xy[0] = ParamLength::from_mm(require_finite("x_mm", x)?);
-            }
-            if let Some(y) = arg_f64(args, "y_mm").or_else(|| arg_f64(args, "offset_y_mm")) {
-                spec.center_offset_xy[1] = ParamLength::from_mm(require_finite("y_mm", y)?);
-            }
-            if let Some(zr) = arg_str(args, "z_ref") {
-                spec.z_ref = parse_fixture_z_ref(zr)?;
-            }
-            if let Some(zo) = arg_f64(args, "z_offset_mm") {
-                spec.z_offset = ParamLength::from_mm(require_finite("z_offset_mm", zo)?);
-            }
-            if let Some(bc) =
-                arg_bool(args, "include_bridge_clamp").or_else(|| arg_bool(args, "bridge_clamp"))
-            {
-                spec.include_bridge_clamp = bc;
-            }
-            add_vblock_fixture_in_setup(project, setup_idx, spec)
-                .ok_or_else(|| "failed to add V-block fixture".to_string())?
-        }
-        "parallels" => {
-            let preset_raw = arg_str(args, "preset")
-                .or_else(|| arg_str(args, "parallels_preset"))
-                .unwrap_or("thin_3mm");
-            let preset = parse_parallels_preset(preset_raw)?;
-            let mut spec = ParallelsSpec::from_preset(preset);
-            if let Some(ax) = arg_str(args, "clamp_axis").or_else(|| arg_str(args, "axis")) {
-                spec.clamp_axis = parse_clamp_axis(ax)?;
-            }
-            if let Some(t) =
-                arg_f64(args, "thickness_mm").or_else(|| arg_f64(args, "parallel_width_mm"))
-            {
-                spec.parallel_width = ParamLength::from_mm(require_positive_mm("thickness_mm", t)?);
-            }
-            if let Some(h) =
-                arg_f64(args, "height_mm").or_else(|| arg_f64(args, "parallel_height_mm"))
-            {
-                spec.parallel_height = ParamLength::from_mm(require_positive_mm("height_mm", h)?);
-            }
-            if let Some(l) =
-                arg_f64(args, "length_mm").or_else(|| arg_f64(args, "parallel_length_mm"))
-            {
-                spec.parallel_length = ParamLength::from_mm(require_positive_mm("length_mm", l)?);
-            }
-            if let Some(sm) = arg_str(args, "spacing_mode") {
-                spec.auto_space_to_stock = match sm.to_ascii_lowercase().as_str() {
-                    "auto" | "auto_space" => true,
-                    "explicit" => false,
-                    other => {
-                        return Err(format!(
-                            "invalid spacing_mode '{other}'; expected 'auto' or 'explicit'"
-                        ));
-                    }
-                };
-            }
-            if let Some(span) =
-                arg_f64(args, "explicit_span_mm").or_else(|| arg_f64(args, "span_mm"))
-            {
-                spec.explicit_spacing =
-                    ParamLength::from_mm(require_positive_mm("explicit_span_mm", span)?);
-                if arg_str(args, "spacing_mode").is_none() {
-                    spec.auto_space_to_stock = false;
-                }
-            }
-            if let Some(zr) = arg_str(args, "z_ref") {
-                spec.z_top_ref = parse_fixture_z_ref(zr)?;
-            }
-            if let Some(zo) = arg_f64(args, "z_offset_mm") {
-                spec.z_offset = ParamLength::from_mm(require_finite("z_offset_mm", zo)?);
-            }
-            add_parallels_fixture_in_setup(project, setup_idx, spec)
-                .ok_or_else(|| "failed to add parallels fixture".to_string())?
-        }
-        "block_123" => {
-            let mut spec = SetupBlock123Spec::default();
-            if let Some(std_raw) = arg_str(args, "standard") {
-                spec.standard = parse_block123_standard(std_raw)?;
-            }
-            if let Some(ori_raw) = arg_str(args, "orientation") {
-                spec.orientation = parse_block123_orientation(ori_raw)?;
-            }
-            if let Some(lay_raw) = arg_str(args, "layout") {
-                spec.layout = parse_block123_layout(lay_raw)?;
-            }
-            if let Some(x) = arg_f64(args, "x_mm") {
-                spec.anchor_xy[0] = ParamLength::from_mm(require_finite("x_mm", x)?);
-            }
-            if let Some(y) = arg_f64(args, "y_mm") {
-                spec.anchor_xy[1] = ParamLength::from_mm(require_finite("y_mm", y)?);
-            }
-            if let Some(yaw) = arg_f64(args, "yaw_deg") {
-                spec.yaw_deg = require_finite("yaw_deg", yaw)?;
-            }
-            if let Some(ps) = arg_f64(args, "pair_spacing_mm") {
-                spec.pair_spacing =
-                    ParamLength::from_mm(require_positive_mm("pair_spacing_mm", ps)?);
-            }
-            if let Some(zr) = arg_str(args, "z_ref") {
-                spec.z_ref = parse_fixture_z_ref(zr)?;
-            }
-            if let Some(zo) = arg_f64(args, "z_offset_mm") {
-                spec.z_offset = ParamLength::from_mm(require_finite("z_offset_mm", zo)?);
-            }
-            add_block123_fixture_in_setup(project, setup_idx, spec)
-                .ok_or_else(|| "failed to add 1-2-3 setup block fixture".to_string())?
-        }
-        "clamp" => {
-            let fi = add_fixture_preset_in_setup(project, setup_idx, QuickFixturePreset::ToeClamp)
-                .ok_or_else(|| "failed to add toe clamp".to_string())?;
-            if let FixtureKind::ToeClamp { anchor_xy, .. } =
-                &mut project.setups[setup_idx].fixtures[fi].kind
-            {
-                if let Some(x) = arg_f64(args, "x_mm") {
-                    anchor_xy[0] = ParamLength::from_mm(x);
-                }
-                if let Some(y) = arg_f64(args, "y_mm") {
-                    anchor_xy[1] = ParamLength::from_mm(y);
-                }
-            }
-            fi
-        }
-        "spoilboard" => {
-            let t_override = match arg_f64(args, "thickness_mm") {
-                Some(t) => Some(require_positive_mm("thickness_mm", t)?),
-                None => None,
-            };
-            let ov_override = match arg_f64(args, "allowed_overcut_mm") {
-                Some(ov) => Some(require_non_negative_mm("allowed_overcut_mm", ov)?),
-                None => None,
-            };
-            let fi =
-                add_fixture_preset_in_setup(project, setup_idx, QuickFixturePreset::Spoilboard)
-                    .ok_or_else(|| "failed to add spoilboard".to_string())?;
-            if let FixtureKind::Spoilboard { thickness, .. } =
-                &mut project.setups[setup_idx].fixtures[fi].kind
-                && let Some(t) = t_override
-            {
-                *thickness = ParamLength::from_mm(t);
-            }
-            if let Some(ov) = ov_override {
-                project.setups[setup_idx].fixtures[fi].allowed_overcut = ParamLength::from_mm(ov);
-            }
-            fi
-        }
-        "plate" => {
-            let preset = parse_plate_preset(arg_str(args, "plate_preset").unwrap_or("smw_metric"))?;
-            add_fixture_plate_in_setup(project, setup_idx, preset)
-                .ok_or_else(|| "failed to add fixture plate".to_string())?
-        }
+    let (added_idx, added_pin_id, added_clamp_id) = match kind {
         "pin" => {
-            let plate_idx = find_fixture_plate_index(project, setup_idx, args)?;
+            let plate_idx = find_fixture_plate_index(session.doc(), setup_idx, args)?;
             let (gx, gy, has_explicit_grid) = parse_plate_grid_arg(args)?;
-            let default_dia = match &project.setups[setup_idx].fixtures[plate_idx].kind {
+            let default_dia = match &session.doc().setups[setup_idx].fixtures[plate_idx].kind {
                 FixtureKind::FixturePlate { dowel_hole_dia, .. } => dowel_hole_dia.value_mm,
                 _ => 6.0,
             };
-            let diameter = arg_f64(args, "diameter_mm").unwrap_or(default_dia);
-            let protrusion = arg_f64(args, "protrusion_mm").unwrap_or(6.0);
+            let diameter = opt_f64_strict(args, "diameter_mm")?.unwrap_or(default_dia);
+            let protrusion = opt_f64_strict(args, "protrusion_mm")?.unwrap_or(6.0);
             let is_ref = arg_bool(args, "is_reference_datum")
                 .or_else(|| arg_bool(args, "reference_datum"))
                 .unwrap_or(false);
             let snap = arg_bool(args, "snap_to_nearest_valid")
                 .or_else(|| arg_bool(args, "snap"))
                 .unwrap_or(!has_explicit_grid);
+            let pin_id = explicit_string_arg(args, "pin_id")?
+                .or(explicit_string_arg(args, "hardware_id")?)
+                .or(explicit_string_arg(args, "id")?)
+                .unwrap_or_default();
+            let pin_name =
+                explicit_string_arg(args, "name")?.unwrap_or_else(|| "Dowel Pin".to_string());
             let pin = FixturePlatePin::new(
-                "",
-                arg_str(args, "name").unwrap_or("Dowel Pin"),
+                pin_id,
+                pin_name,
                 GridCoord { col: gx, row: gy },
                 diameter,
                 protrusion,
                 is_ref,
             );
-            let pin_idx =
-                add_plate_dowel_pin(project, setup_idx, plate_idx, pin, snap).ok_or_else(|| {
-                    format!(
-                        "failed to add dowel pin at grid ({gx},{gy}) on fixture plate (incompatible or occupied hole slot)"
-                    )
-                })?;
-            if let FixtureKind::FixturePlate {
-                hole_pattern,
-                grid_pitch,
-                plate_width_x,
-                plate_depth_y,
-                threaded_hole_dia,
-                dowel_hole_dia,
-                pins,
-                clamps,
-                ..
-            } = &mut project.setups[setup_idx].fixtures[plate_idx].kind
-            {
-                let slot_issues = validate_fixture_plate_slots(
-                    grid_pitch.value_mm,
-                    *hole_pattern,
-                    plate_width_x.value_mm,
-                    plate_depth_y.value_mm,
-                    threaded_hole_dia.value_mm,
-                    dowel_hole_dia.value_mm,
-                    pins,
-                    clamps,
-                );
-                if let Some(err_issue) = slot_issues.iter().find(|i| i.is_error()) {
-                    let msg = err_issue.message.clone();
-                    if pin_idx < pins.len() {
-                        pins.remove(pin_idx);
-                    }
-                    return Err(format!("invalid plate pin placement: {msg}"));
-                }
-            }
-            plate_idx
+            let outcome = session
+                .execute(ProjectCommand::AddPlateDowelPin {
+                    setup_idx,
+                    fixture_idx: plate_idx,
+                    pin,
+                    snap_to_nearest_valid: snap,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::PlateDowelPinAdded { pin_id, .. } = outcome else {
+                return Err("unexpected command outcome for AddPlateDowelPin".to_string());
+            };
+            (plate_idx, Some(pin_id), None)
         }
         "plate_clamp" => {
-            let plate_idx = find_fixture_plate_index(project, setup_idx, args)?;
+            let plate_idx = find_fixture_plate_index(session.doc(), setup_idx, args)?;
             let (gx, gy, has_explicit_grid) = parse_plate_grid_arg(args)?;
-            let yaw_deg = arg_f64(args, "yaw_deg").unwrap_or(0.0);
+            let yaw_deg = opt_f64_strict(args, "yaw_deg")?.unwrap_or(0.0);
             let snap = arg_bool(args, "snap_to_nearest_valid")
                 .or_else(|| arg_bool(args, "snap"))
                 .unwrap_or(!has_explicit_grid);
-            let mut clamp = FixturePlateClamp::default_at(
-                "",
-                arg_str(args, "name").unwrap_or("Plate Clamp"),
+            let (default_threaded_dia, plate_pitch) =
+                match &session.doc().setups[setup_idx].fixtures[plate_idx].kind {
+                    FixtureKind::FixturePlate {
+                        threaded_hole_dia,
+                        grid_pitch,
+                        ..
+                    } => (threaded_hole_dia.value_mm, grid_pitch.value_mm),
+                    _ => (6.0, 20.0),
+                };
+            let explicit_bolt_dia = match opt_f64_strict(args, "bolt_diameter_mm")? {
+                Some(d) => Some(require_positive_mm("bolt_diameter_mm", d)?),
+                None => None,
+            };
+            let clamp_id = explicit_string_arg(args, "clamp_id")?
+                .or(explicit_string_arg(args, "hardware_id")?)
+                .or(explicit_string_arg(args, "id")?)
+                .unwrap_or_default();
+            let clamp_name =
+                explicit_string_arg(args, "name")?.unwrap_or_else(|| "Plate Clamp".to_string());
+            let mut clamp = FixturePlateClamp::default_for_pitch(
+                clamp_id,
+                clamp_name,
                 GridCoord { col: gx, row: gy },
                 yaw_deg,
-                arg_f64(args, "strap_height_mm").unwrap_or(6.0),
+                default_threaded_dia,
+                plate_pitch,
             );
-            if let Some(strap) = arg_vec3(args, "strap_mm")? {
-                clamp.strap_length =
-                    ParamLength::from_mm(require_positive_mm("strap_mm[0]", strap[0])?);
-                clamp.strap_width =
-                    ParamLength::from_mm(require_positive_mm("strap_mm[1]", strap[1])?);
-                clamp.strap_height =
-                    ParamLength::from_mm(require_positive_mm("strap_mm[2]", strap[2])?);
+            if let Some(bd) = explicit_bolt_dia {
+                clamp.bolt_diameter = ParamLength::from_mm(bd);
             }
-            if let Some(l) = arg_f64(args, "strap_length_mm") {
-                clamp.strap_length =
-                    ParamLength::from_mm(require_positive_mm("strap_length_mm", l)?);
-            }
-            if let Some(w) = arg_f64(args, "strap_width_mm") {
-                clamp.strap_width = ParamLength::from_mm(require_positive_mm("strap_width_mm", w)?);
-            }
-            if let Some(h) = arg_f64(args, "strap_height_mm") {
-                clamp.strap_height =
-                    ParamLength::from_mm(require_positive_mm("strap_height_mm", h)?);
-            }
-            if let Some(nose) = arg_f64(args, "nose_overhang_mm") {
-                clamp.nose_overhang =
-                    ParamLength::from_mm(require_non_negative_mm("nose_overhang_mm", nose)?);
-            }
-            if let Some(zr) = arg_str(args, "z_ref") {
-                clamp.z_reference = parse_fixture_z_ref(zr)?;
-            }
-            if let Some(zo) = arg_f64(args, "z_offset_mm") {
-                clamp.z_offset = ParamLength::from_mm(require_finite("z_offset_mm", zo)?);
-            }
-            let clamp_idx =
-                add_plate_clamp(project, setup_idx, plate_idx, clamp, snap).ok_or_else(|| {
-                    format!(
-                        "failed to add clamp at grid ({gx},{gy}) on fixture plate (incompatible or occupied hole slot)"
-                    )
-                })?;
-            if let FixtureKind::FixturePlate {
-                hole_pattern,
-                grid_pitch,
-                plate_width_x,
-                plate_depth_y,
-                threaded_hole_dia,
-                dowel_hole_dia,
-                pins,
-                clamps,
-                ..
-            } = &mut project.setups[setup_idx].fixtures[plate_idx].kind
-            {
-                let slot_issues = validate_fixture_plate_slots(
-                    grid_pitch.value_mm,
-                    *hole_pattern,
-                    plate_width_x.value_mm,
-                    plate_depth_y.value_mm,
-                    threaded_hole_dia.value_mm,
-                    dowel_hole_dia.value_mm,
-                    pins,
-                    clamps,
-                );
-                if let Some(err_issue) = slot_issues.iter().find(|i| i.is_error()) {
-                    let msg = err_issue.message.clone();
-                    if clamp_idx < clamps.len() {
-                        clamps.remove(clamp_idx);
-                    }
-                    return Err(format!("invalid plate clamp placement: {msg}"));
-                }
-            }
-            plate_idx
-        }
-        "rotary" => {
-            let preset =
-                parse_rotary_preset(arg_str(args, "rotary_preset").unwrap_or("carvera_air"))?;
-            let fi = add_rotary_module_fixture_in_setup(project, setup_idx, preset)
-                .ok_or_else(|| "failed to add rotary module fixture".to_string())?;
-            if let FixtureKind::RotaryModule(ref mut spec) =
-                project.setups[setup_idx].fixtures[fi].kind
-            {
-                if let Some(chuck_raw) =
-                    arg_str(args, "chuck_kind").or_else(|| arg_str(args, "chuck"))
-                {
-                    spec.chuck_kind = parse_chuck_kind(chuck_raw)?;
-                }
-                if let Some(jaw_raw) =
-                    arg_str(args, "jaw_orientation").or_else(|| arg_str(args, "jaws"))
-                {
-                    spec.jaw_orientation = parse_jaw_orientation(jaw_raw)?;
-                }
-                if let Some(tail) =
-                    arg_bool(args, "include_tailstock").or_else(|| arg_bool(args, "tailstock"))
-                {
-                    spec.include_tailstock = tail;
-                }
-            }
-            fi
-        }
-        "model" => {
-            let model_id = req_str(args, "model_id")?;
-            let model_entry = project
-                .models
-                .iter()
-                .find(|m| m.id.eq_ignore_ascii_case(model_id))
-                .ok_or_else(|| format!("model '{model_id}' not found in project"))?;
-            let id = format!(
-                "fixture_model_{}",
-                project.setups[setup_idx].fixtures.len() + 1
-            );
-            let name = arg_str(args, "name").unwrap_or(&model_entry.id).to_string();
-            let body = FixtureBody {
-                id,
-                name,
-                enabled: true,
-                clearance_margin: ParamLength::from_mm(arg_f64(args, "margin_mm").unwrap_or(2.0)),
-                allowed_overcut: ParamLength::from_mm(0.0),
-                kind: FixtureKind::ImportedModel {
-                    model_id: model_entry.id.clone(),
-                    offset_wcs: [
-                        ParamLength::from_mm(0.0),
-                        ParamLength::from_mm(0.0),
-                        ParamLength::from_mm(0.0),
-                    ],
-                    rotate_deg: [0.0, 0.0, 0.0],
-                },
-                color_rgba: None,
+            apply_plate_clamp_overrides(&mut clamp, args)?;
+            let outcome = session
+                .execute(ProjectCommand::AddPlateClamp {
+                    setup_idx,
+                    fixture_idx: plate_idx,
+                    clamp,
+                    snap_to_nearest_valid: snap,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::PlateClampAdded { clamp_id, .. } = outcome else {
+                return Err("unexpected command outcome for AddPlateClamp".to_string());
             };
-            project.setups[setup_idx].fixtures.push(body);
-            project.setups[setup_idx].fixtures.len() - 1
+            (plate_idx, None, Some(clamp_id))
         }
-        other => {
-            return Err(format!(
-                "unsupported workholding kind '{other}'; expected vise, vblock, parallels, block_123, clamp, spoilboard, plate, pin, plate_clamp, rotary, or model"
-            ));
+        _ => {
+            let body =
+                build_fixture_body_for_add(session.doc(), setup_idx, kind, args, margin_override)?;
+            let outcome = session
+                .execute(ProjectCommand::AddFixture {
+                    setup_idx,
+                    fixture: Box::new(body),
+                    register_fixture_model: None,
+                    undo_label: None,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::FixtureAdded { fixture_idx, .. } = outcome else {
+                return Err("unexpected command outcome for AddFixture".to_string());
+            };
+            (fixture_idx, None, None)
         }
     };
 
-    if let Some(name) = arg_str(args, "name")
-        && kind != "pin"
-        && kind != "plate_clamp"
-    {
-        project.setups[setup_idx].fixtures[added_idx].name = name.to_string();
-    }
-    if let Some(valid_margin) = margin_override {
-        project.setups[setup_idx].fixtures[added_idx].clearance_margin =
-            ParamLength::from_mm(valid_margin);
-    }
-
+    let project = session.doc();
     let composed_doc = assets
         .composed_setup_cad(project, setup_idx)
         .unwrap_or_else(|_| assets.primary_cad().clone());
@@ -1237,8 +1169,8 @@ pub(crate) fn tool_workholding_add(
         obj.insert("pin_count".to_string(), json!(pins.len()));
         obj.insert("clamp_count".to_string(), json!(clamps.len()));
         obj.insert("slot_issues".to_string(), json!(slot_issues));
-        if kind == "pin"
-            && let Some(last_pin) = pins.last()
+        if let Some(pid) = added_pin_id
+            && let Some(last_pin) = pins.iter().find(|p| p.id == pid)
         {
             obj.insert("pin_id".to_string(), json!(last_pin.id));
             obj.insert(
@@ -1246,13 +1178,21 @@ pub(crate) fn tool_workholding_add(
                 json!([last_pin.grid.col, last_pin.grid.row]),
             );
         }
-        if kind == "plate_clamp"
-            && let Some(last_clamp) = clamps.last()
+        if let Some(cid) = added_clamp_id
+            && let Some(last_clamp) = clamps.iter().find(|c| c.id == cid)
         {
             obj.insert("clamp_id".to_string(), json!(last_clamp.id));
             obj.insert(
                 "bolt_grid".to_string(),
                 json!([last_clamp.bolt_grid.col, last_clamp.bolt_grid.row]),
+            );
+            obj.insert(
+                "bolt_diameter_mm".to_string(),
+                json!(last_clamp.bolt_diameter.value_mm),
+            );
+            obj.insert(
+                "strap_height_mm".to_string(),
+                json!(last_clamp.strap_height.value_mm),
             );
         }
     }
@@ -1260,48 +1200,98 @@ pub(crate) fn tool_workholding_add(
 }
 
 pub(crate) fn tool_workholding_remove(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     args: &Value,
 ) -> Result<Value, String> {
-    let setup_idx = find_setup_index(project, arg_str(args, "setup"))?;
-    let sel = req_str(args, "fixture")?;
-    let fixtures = &mut project.setups[setup_idx].fixtures;
-    let pos = fixtures
-        .iter()
-        .position(|f| f.id.eq_ignore_ascii_case(sel) || f.name.eq_ignore_ascii_case(sel))
-        .or_else(|| sel.parse::<usize>().ok().filter(|&i| i < fixtures.len()))
-        .ok_or_else(|| format!("fixture '{sel}' not found in setup"))?;
-    let removed = project.setups[setup_idx].fixtures.remove(pos);
-    let setup_id = project.setups[setup_idx].id.clone();
-    let remaining = project.setups[setup_idx].fixtures.len();
+    let setup_idx = find_setup_index(session.doc(), arg_str(args, "setup"))?;
+
+    let hardware_id_opt = explicit_string_arg(args, "hardware_id")?
+        .or(explicit_string_arg(args, "pin_id")?)
+        .or(explicit_string_arg(args, "clamp_id")?);
+    if let Some(hardware_id) = hardware_id_opt {
+        let plate_idx = find_fixture_plate_index(session.doc(), setup_idx, args)?;
+        let outcome = session
+            .execute(ProjectCommand::RemovePlateHardware {
+                setup_idx,
+                fixture_idx: plate_idx,
+                hardware_id,
+            })
+            .map_err(|e| e.to_string())?;
+        let CommandOutcome::PlateHardwareRemoved {
+            setup_id,
+            fixture_id,
+            hardware_id,
+            cleared_wcs_pin_datum,
+            invalidated_setup_ids,
+            invalidated_op_ids,
+            ..
+        } = outcome
+        else {
+            return Err("unexpected command outcome for RemovePlateHardware".to_string());
+        };
+        return Ok(json!({
+            "setup_id": setup_id,
+            "fixture_id": fixture_id,
+            "removed_hardware_id": hardware_id,
+            "cleared_wcs_pin_datum": cleared_wcs_pin_datum,
+            "invalidated_setup_ids": invalidated_setup_ids,
+            "invalidated_op_ids": invalidated_op_ids,
+        }));
+    }
+
+    let fixture_idx =
+        resolve_fixture_index_for_command(&session.doc().setups[setup_idx], args, "fixture")?;
+    let outcome = session
+        .execute(ProjectCommand::RemoveFixture {
+            setup_idx,
+            fixture_idx,
+        })
+        .map_err(|e| e.to_string())?;
+    let CommandOutcome::FixtureRemoved {
+        setup_id,
+        removed_fixture_id,
+        removed_name,
+        remaining_fixtures,
+        cleared_wcs_pin_datum,
+        invalidated_setup_ids,
+        invalidated_op_ids,
+        ..
+    } = outcome
+    else {
+        return Err("unexpected command outcome for RemoveFixture".to_string());
+    };
     Ok(json!({
         "setup_id": setup_id,
-        "removed_fixture_id": removed.id,
-        "remaining_fixtures": remaining,
+        "removed_fixture_id": removed_fixture_id,
+        "removed_name": removed_name,
+        "remaining_fixtures": remaining_fixtures,
+        "cleared_wcs_pin_datum": cleared_wcs_pin_datum,
+        "invalidated_setup_ids": invalidated_setup_ids,
+        "invalidated_op_ids": invalidated_op_ids,
     }))
 }
 
 pub(crate) fn tool_workholding_wizard(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &LoadedCadAssets,
     ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
     let wizard = req_str(args, "wizard")?;
-    let setup_idx = find_setup_index(project, arg_str(args, "setup"))?;
+    let setup_idx = find_setup_index(session.doc(), arg_str(args, "setup"))?;
     let flip_axis = match arg_str(args, "flip_axis").unwrap_or("x") {
         "y" | "Y" => FlipAxis::YAxis,
         _ => FlipAxis::XAxis,
     };
+    let qctx = cad_query_context(assets);
 
-    let composed_doc = assets.composed_setup_cad(project, setup_idx)?;
     match wizard {
         "flip_jig" => {
             let mut cfg = FlipJigConfig {
                 flip_axis,
                 ..FlipJigConfig::default()
             };
-            if let Some(d) = arg_f64(args, "pin_diameter_mm") {
+            if let Some(d) = opt_f64_strict(args, "pin_diameter_mm")? {
                 cfg.pin_diameter_mm = d.max(1.0);
             }
             if let Some(pc) = arg_u32(args, "pin_count") {
@@ -1310,63 +1300,68 @@ pub(crate) fn tool_workholding_wizard(
                     _ => FlipJigPinCount::TwoOnAxis,
                 };
             }
-            if let Some(c) = arg_f64(args, "pin_fit_clearance_mm") {
+            if let Some(c) = opt_f64_strict(args, "pin_fit_clearance_mm")? {
                 cfg.pin_fit_clearance_mm = c;
             }
-            if let Some(py) = arg_f64(args, "poka_yoke_offset_mm") {
+            if let Some(py) = opt_f64_strict(args, "poka_yoke_offset_mm")? {
                 cfg.poka_yoke_offset_mm = py;
             }
-            if let Some(em) = arg_f64(args, "edge_margin_mm") {
+            if let Some(em) = opt_f64_strict(args, "edge_margin_mm")? {
                 cfg.edge_margin_mm = em;
             }
-            if let Some(pd) = arg_f64(args, "pin_depth_mm") {
+            if let Some(pd) = opt_f64_strict(args, "pin_depth_mm")? {
                 cfg.stock_pin_depth_mm = pd;
             }
             if let Some(sb) = arg_bool(args, "include_spoilboard_setup") {
                 cfg.include_spoilboard_setup = sb;
             }
-            let plan = build_two_sided_flip_jig(
-                &composed_doc,
-                &project.setups[setup_idx],
-                &project.sketches,
-                project.display_units,
-                &cfg,
-            )
-            .map_err(|e| format!("flip_jig wizard failed: {e}"))?;
-            let pin_centers_s1: Vec<[f64; 2]> = plan
-                .pin_centers_setup1_wcs
-                .iter()
-                .map(|p| [p.x, p.y])
-                .collect();
-            let pin_centers_s2: Vec<[f64; 2]> = plan
-                .pin_centers_setup2_wcs
-                .iter()
-                .map(|p| [p.x, p.y])
-                .collect();
-            let flip_centerline_mm = plan.flip_centerline_mm;
-            let hole_diameter_mm = plan.hole_diameter_mm;
-            let max_symmetry_error_mm = plan.max_symmetry_error_mm;
-            let min_part_clearance_mm = plan.min_part_clearance_mm;
-            let pin_sketch_entity_count = plan.pin_sketch.entities.len();
-            let created_setup_id = plan.setup2_flip.id.clone();
-            apply_flip_jig_plan(project, setup_idx, plan);
+            let outcome = session
+                .execute_with_context(
+                    ProjectCommand::ApplyFlipJigWizard {
+                        setup_idx,
+                        config: Box::new(cfg),
+                    },
+                    &qctx,
+                )
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::FlipJigWizardApplied {
+                flip_setup_id,
+                pin_sketch_id,
+                pin_sketch_entity_count,
+                flip_axis,
+                flip_centerline_mm,
+                hole_diameter_mm,
+                pin_centers_setup1_wcs,
+                pin_centers_setup2_wcs,
+                max_symmetry_error_mm,
+                min_part_clearance_mm,
+                created_op_ids,
+                invalidated_setup_ids,
+                ..
+            } = outcome
+            else {
+                return Err("unexpected command outcome for ApplyFlipJigWizard".to_string());
+            };
             Ok(json!({
                 "wizard": "flip_jig",
-                "flip_axis": match cfg.flip_axis { FlipAxis::XAxis => "x", FlipAxis::YAxis => "y" },
+                "flip_axis": match flip_axis { FlipAxis::XAxis => "x", FlipAxis::YAxis => "y" },
                 "flip_centerline_mm": flip_centerline_mm,
                 "hole_diameter_mm": hole_diameter_mm,
-                "pin_count": pin_centers_s1.len(),
-                "pin_centers_setup1_wcs": pin_centers_s1,
-                "pin_centers_setup2_wcs": pin_centers_s2,
+                "pin_count": pin_centers_setup1_wcs.len(),
+                "pin_centers_setup1_wcs": pin_centers_setup1_wcs,
+                "pin_centers_setup2_wcs": pin_centers_setup2_wcs,
                 "max_symmetry_error_mm": max_symmetry_error_mm,
                 "min_part_clearance_mm": min_part_clearance_mm,
+                "pin_sketch_id": pin_sketch_id,
                 "pin_sketch_entity_count": pin_sketch_entity_count,
-                "created_setup_id": created_setup_id,
-                "setup_count": project.setups.len(),
+                "created_setup_id": flip_setup_id,
+                "created_op_ids": created_op_ids,
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "setup_count": session.doc().setups.len(),
                 "warnings": Vec::<String>::new(),
             }))
         }
-        "plate_flip_wizard" => {
+        "plate_flip_wizard" | "fixture_plate" | "fixture_plate_workflow" => {
             let preset = match arg_str(args, "plate_preset").or_else(|| arg_str(args, "preset")) {
                 Some(raw) => parse_plate_preset(raw)?,
                 None => FixturePlatePreset::SmwMetric20mm,
@@ -1379,13 +1374,13 @@ pub(crate) fn tool_workholding_wizard(
                     _ => FlipJigPinCount::TwoOnAxis,
                 };
             }
-            if let Some(d) = arg_f64(args, "pin_diameter_mm") {
+            if let Some(d) = opt_f64_strict(args, "pin_diameter_mm")? {
                 cfg.pin_diameter_mm = d.max(1.0);
             }
-            if let Some(p) = arg_f64(args, "pin_protrusion_mm") {
+            if let Some(p) = opt_f64_strict(args, "pin_protrusion_mm")? {
                 cfg.pin_protrusion_mm = p;
             }
-            if let Some(bd) = arg_f64(args, "pin_bore_depth_mm") {
+            if let Some(bd) = opt_f64_strict(args, "pin_bore_depth_mm")? {
                 cfg.pin_bore_depth_mm = bd;
             }
             if let Some(cc) = arg_u32(args, "clamp_count") {
@@ -1419,39 +1414,36 @@ pub(crate) fn tool_workholding_wizard(
             {
                 cfg.emit_probe_datum_macro = em;
             }
-            let plan = build_fixture_plate_workflow(
-                &composed_doc,
-                &project.setups[setup_idx],
-                &project.sketches,
-                &project.tools,
-                project.display_units,
-                &cfg,
-            )
-            .map_err(|e| format!("plate_flip_wizard failed: {e}"))?;
-            let grid_pitch_mm = plan.grid_pitch_mm;
-            let pin_spacing_mm = plan.pin_spacing_mm;
-            let max_flip_alignment_error_mm = plan.max_flip_alignment_error_mm;
-            let pin_grid_coords: Vec<[i32; 2]> = plan
-                .pin_grid_coords
-                .iter()
-                .map(|g| [g.col, g.row])
-                .collect();
-            let setup2_pin_grid_coords: Vec<[i32; 2]> = plan
-                .setup2_pin_grid_coords
-                .iter()
-                .map(|g| [g.col, g.row])
-                .collect();
-            let clamp_grid_coords: Vec<[i32; 2]> = plan
-                .clamp_grid_coords
-                .iter()
-                .map(|g| [g.col, g.row])
-                .collect();
-            let report = apply_fixture_plate_workflow_plan(project, setup_idx, plan)
-                .map_err(|e| format!("plate_flip_wizard apply failed: {e}"))?;
-            let created_setup_id = project.setups.get(report.setup2_idx).map(|s| s.id.clone());
+            let plate_preset = cfg.plate_preset;
+            let probed_pin_wcs = cfg.anchor_wcs_to_reference_pin;
+            let emit_probe_macro = cfg.emit_probe_datum_macro;
+            let outcome = session
+                .execute_with_context(
+                    ProjectCommand::ApplyFixturePlateWizard {
+                        setup_idx,
+                        config: Box::new(cfg),
+                    },
+                    &qctx,
+                )
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::FixturePlateWizardApplied {
+                report,
+                flip_setup_id,
+                grid_pitch_mm,
+                pin_spacing_mm,
+                max_flip_alignment_error_mm,
+                pin_grid_coords,
+                setup2_pin_grid_coords,
+                clamp_grid_coords,
+                invalidated_setup_ids,
+                ..
+            } = outcome
+            else {
+                return Err("unexpected command outcome for ApplyFixturePlateWizard".to_string());
+            };
             Ok(json!({
                 "wizard": "plate_flip_wizard",
-                "preset": cfg.plate_preset,
+                "preset": plate_preset,
                 "grid_pitch_mm": grid_pitch_mm,
                 "pin_spacing_mm": pin_spacing_mm,
                 "max_flip_alignment_error_mm": max_flip_alignment_error_mm,
@@ -1461,13 +1453,14 @@ pub(crate) fn tool_workholding_wizard(
                 "vise_prep_setup_idx": report.vise_prep_setup_idx,
                 "setup1_idx": report.setup1_idx,
                 "setup2_idx": report.setup2_idx,
-                "probed_pin_wcs": cfg.anchor_wcs_to_reference_pin,
-                "emit_probe_macro": cfg.emit_probe_datum_macro,
+                "probed_pin_wcs": probed_pin_wcs,
+                "emit_probe_macro": emit_probe_macro,
                 "pin_sketch_id": report.pin_sketch_id,
                 "setup1_plate_fixture_id": report.setup1_plate_fixture_id,
-                "created_setup_id": created_setup_id,
+                "created_setup_id": flip_setup_id,
+                "invalidated_setup_ids": invalidated_setup_ids,
                 "warnings": report.warnings,
-                "setup_count": project.setups.len(),
+                "setup_count": session.doc().setups.len(),
             }))
         }
         "soft_jaws" => {
@@ -1475,69 +1468,97 @@ pub(crate) fn tool_workholding_wizard(
             if let Some(ax) = arg_str(args, "clamp_axis").or_else(|| arg_str(args, "axis")) {
                 cfg.clamp_axis = parse_clamp_axis(ax)?;
             }
-            if let Some(v) = arg_f64(args, "jaw_width_mm") {
+            if let Some(v) = opt_f64_strict(args, "jaw_width_mm")? {
                 cfg.jaw_width_mm = v;
             }
-            if let Some(v) = arg_f64(args, "jaw_depth_mm") {
+            if let Some(v) = opt_f64_strict(args, "jaw_depth_mm")? {
                 cfg.jaw_depth_mm = v;
             }
-            if let Some(v) = arg_f64(args, "jaw_height_mm") {
+            if let Some(v) = opt_f64_strict(args, "jaw_height_mm")? {
                 cfg.jaw_height_mm = v;
             }
-            if let Some(v) = arg_f64(args, "jaw_gap_mm") {
+            if let Some(v) = opt_f64_strict(args, "jaw_gap_mm")? {
                 cfg.jaw_gap_mm = v;
             }
-            if let Some(v) = arg_f64(args, "grip_depth_mm") {
+            if let Some(v) = opt_f64_strict(args, "grip_depth_mm")? {
                 cfg.grip_depth_mm = v;
             }
-            if let Some(v) = arg_f64(args, "part_clearance_mm") {
+            if let Some(v) = opt_f64_strict(args, "part_clearance_mm")? {
                 cfg.part_clearance_mm = v;
             }
-            if let Some(v) = arg_f64(args, "corner_relief_radius_mm") {
+            if let Some(v) = opt_f64_strict(args, "corner_relief_radius_mm")? {
                 cfg.corner_relief_radius_mm = v;
             }
             if let Some(create_setup) =
                 arg_bool(args, "create_machining_setup").or_else(|| arg_bool(args, "add_setup"))
             {
                 cfg.output_mode = if create_setup {
-                    chip_project::SoftJawOutputMode::Both
+                    SoftJawOutputMode::Both
                 } else {
-                    chip_project::SoftJawOutputMode::PrintableStl
+                    SoftJawOutputMode::PrintableStl
                 };
             }
             if let Some(bp) = arg_str(args, "bolt_pattern") {
                 cfg.mounting_bolt_pattern = parse_bolt_pattern(bp)?;
             }
-            let plan = build_soft_jaw_plan(
-                &composed_doc,
-                &project.setups[setup_idx],
-                &project.sketches,
-                project.display_units,
-                &cfg,
-            )
-            .map_err(|e| format!("soft_jaws wizard failed: {e}"))?;
 
-            let mut exported_fixed: Option<String> = None;
-            let mut exported_movable: Option<String> = None;
-            if let Some(dir_raw) = arg_str(args, "export_stl_dir") {
-                let stl_dir = super::backplot::resolve_workspace_scoped_output_path(
+            let stl_dir_opt = match arg_str(args, "export_stl_dir") {
+                Some(dir_raw) => Some(super::backplot::resolve_workspace_scoped_output_path(
                     ctx,
                     dir_raw,
                     "export_stl_dir",
-                )?;
+                )?),
+                None => None,
+            };
+
+            let outcome = session
+                .execute_with_context(
+                    ProjectCommand::ApplySoftJawWizard {
+                        setup_idx,
+                        config: Box::new(cfg),
+                    },
+                    &qctx,
+                )
+                .map_err(|e| e.to_string())?;
+
+            let CommandOutcome::SoftJawWizardApplied {
+                jaw_setup_id,
+                sketch_id,
+                jaw_width_mm,
+                jaw_depth_mm,
+                jaw_height_mm,
+                grip_depth_mm,
+                part_clearance_mm,
+                corner_relief_count,
+                has_both_pockets,
+                fixed_jaw_triangle_count,
+                movable_jaw_triangle_count,
+                fixed_jaw_stl,
+                movable_jaw_stl,
+                created_op_ids,
+                invalidated_setup_ids,
+                ..
+            } = outcome
+            else {
+                return Err("unexpected command outcome for ApplySoftJawWizard".to_string());
+            };
+
+            let mut exported_fixed: Option<String> = None;
+            let mut exported_movable: Option<String> = None;
+            if let Some(stl_dir) = stl_dir_opt {
                 std::fs::create_dir_all(&stl_dir).map_err(|e| {
                     format!(
                         "failed to create export_stl_dir '{}': {e}",
                         stl_dir.display()
                     )
                 })?;
-                if let Some(ref bytes) = plan.fixed_jaw_stl {
+                if let Some(ref bytes) = fixed_jaw_stl {
                     let p = stl_dir.join("fixed_jaw.stl");
                     std::fs::write(&p, bytes)
                         .map_err(|e| format!("failed to write '{}': {e}", p.display()))?;
                     exported_fixed = Some(p.display().to_string());
                 }
-                if let Some(ref bytes) = plan.movable_jaw_stl {
+                if let Some(ref bytes) = movable_jaw_stl {
                     let p = stl_dir.join("movable_jaw.stl");
                     std::fs::write(&p, bytes)
                         .map_err(|e| format!("failed to write '{}': {e}", p.display()))?;
@@ -1545,18 +1566,6 @@ pub(crate) fn tool_workholding_wizard(
                 }
             }
 
-            let jaw_width_mm = plan.jaw_width_mm;
-            let jaw_depth_mm = plan.jaw_depth_mm;
-            let jaw_height_mm = plan.jaw_height_mm;
-            let grip_depth_mm = plan.grip_depth_mm;
-            let part_clearance_mm = plan.part_clearance_mm;
-            let corner_relief_count = plan.corner_relief_count;
-            let has_both_pockets = !plan.fixed_pocket_2d.regions.is_empty()
-                && !plan.movable_pocket_2d.regions.is_empty();
-            let fixed_jaw_triangle_count = plan.fixed_jaw_triangle_count;
-            let movable_jaw_triangle_count = plan.movable_jaw_triangle_count;
-            let created_setup_id = plan.machining_setup.as_ref().map(|s| s.id.clone());
-            apply_soft_jaw_plan(project, plan);
             Ok(json!({
                 "wizard": "soft_jaws",
                 "jaw_width_mm": jaw_width_mm,
@@ -1570,13 +1579,21 @@ pub(crate) fn tool_workholding_wizard(
                 "movable_jaw_triangle_count": movable_jaw_triangle_count,
                 "exported_fixed_jaw_stl": exported_fixed,
                 "exported_movable_jaw_stl": exported_movable,
-                "created_setup_id": created_setup_id,
+                "sketch_id": sketch_id,
+                "created_setup_id": jaw_setup_id,
+                "created_op_ids": created_op_ids,
+                "invalidated_setup_ids": invalidated_setup_ids,
                 "warnings": Vec::<String>::new(),
-                "setup_count": project.setups.len(),
+                "setup_count": session.doc().setups.len(),
             }))
         }
         other => Err(format!(
-            "unsupported wizard '{other}'; expected flip_jig, plate_flip_wizard, or soft_jaws"
+            "unsupported wizard '{other}'; expected flip_jig, plate_flip_wizard, fixture_plate, or soft_jaws"
         )),
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[path = "setups_workholding_tests.rs"]
+mod tests;

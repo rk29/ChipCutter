@@ -415,9 +415,10 @@ impl McpSessionExecutor {
     /// (`sim_results`) with write-gate enforcement.
     ///
     /// Migrated Setup Lifecycle, Operation Lifecycle, Setup Configuration (`D1`), Keep-Out
-    /// Region (`D3`), and Operation Configuration / Advisor (`D2`) tools execute directly via
-    /// [`ProjectSession::execute`]; read-only measurement & inspection tools route directly
-    /// through [`ProjectSession::query`].
+    /// Region (`D3`), Operation Configuration / Advisor (`D2`), Workholding & Wizards (`D4`),
+    /// and Part Placement / Patterns / Sheet Nesting (`D5`) tools execute directly via
+    /// [`ProjectSession::execute`] / [`ProjectSession::execute_with_context`]; read-only
+    /// measurement & inspection tools route directly through [`ProjectSession::query`].
     #[allow(clippy::too_many_arguments)]
     pub fn execute_tool_in_session_with_sim(
         session: &mut ProjectSession,
@@ -473,6 +474,35 @@ impl McpSessionExecutor {
             "advisor_fix" => PostQueryStage::Done(op_config_advisor::tool_advisor_fix(
                 session, assets, ctx, &args,
             )),
+
+            // Migrated D4 Workholding & Wizards + D5 Part Placement, Patterns, & Nesting tools
+            "setup_set_model_pose" => PostQueryStage::Done(
+                setups_workholding::tool_setup_set_model_pose(session, assets, &args),
+            ),
+            "setup_set_part_pose" => PostQueryStage::Done(
+                setups_workholding::tool_setup_set_part_pose(session, assets, &args),
+            ),
+            "setup_arrange_parts" => PostQueryStage::Done(
+                setups_workholding::tool_setup_arrange_parts(session, assets, &args),
+            ),
+            "setup_align_parts" => PostQueryStage::Done(
+                setups_workholding::tool_setup_align_parts(session, assets, &args),
+            ),
+            "setup_pattern_parts" => PostQueryStage::Done(
+                nesting_patterns::tool_setup_pattern_parts(session, assets, &args),
+            ),
+            "setup_nest_sheet" => PostQueryStage::Done(nesting_patterns::tool_setup_nest_sheet(
+                session, assets, &args,
+            )),
+            "workholding_add" => PostQueryStage::Done(setups_workholding::tool_workholding_add(
+                session, assets, &args,
+            )),
+            "workholding_remove" => {
+                PostQueryStage::Done(setups_workholding::tool_workholding_remove(session, &args))
+            }
+            "workholding_wizard" => PostQueryStage::Done(
+                setups_workholding::tool_workholding_wizard(session, assets, ctx, &args),
+            ),
 
             // Read-only tools (never need mutable document access)
             "project_info" => {
@@ -588,37 +618,6 @@ impl McpSessionExecutor {
                     "sketch_manage" => PostQueryStage::Done(project_cad::tool_sketch_manage(
                         project, assets, ctx, &args,
                     )),
-
-                    // Setup model/part placement & nesting
-                    "setup_set_model_pose" => PostQueryStage::Done(
-                        setups_workholding::tool_setup_set_model_pose(project, assets, &args),
-                    ),
-                    "setup_set_part_pose" => PostQueryStage::Done(
-                        setups_workholding::tool_setup_set_part_pose(project, assets, &args),
-                    ),
-                    "setup_arrange_parts" => PostQueryStage::Done(
-                        setups_workholding::tool_setup_arrange_parts(project, assets, &args),
-                    ),
-                    "setup_align_parts" => PostQueryStage::Done(
-                        setups_workholding::tool_setup_align_parts(project, assets, &args),
-                    ),
-                    "setup_pattern_parts" => PostQueryStage::Done(
-                        nesting_patterns::tool_setup_pattern_parts(project, assets, &args),
-                    ),
-                    "setup_nest_sheet" => PostQueryStage::Done(
-                        nesting_patterns::tool_setup_nest_sheet(project, assets, &args),
-                    ),
-
-                    // Workholding
-                    "workholding_add" => PostQueryStage::Done(
-                        setups_workholding::tool_workholding_add(project, assets, &args),
-                    ),
-                    "workholding_remove" => PostQueryStage::Done(
-                        setups_workholding::tool_workholding_remove(project, &args),
-                    ),
-                    "workholding_wizard" => PostQueryStage::Done(
-                        setups_workholding::tool_workholding_wizard(project, assets, ctx, &args),
-                    ),
 
                     // Tools
                     "tools_manage" => {
