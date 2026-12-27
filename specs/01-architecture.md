@@ -55,7 +55,7 @@ ChipCutter/
 - `chip-project`: `default = []`, `gpu-compute = ["chip-sim/gpu-compute"]`
 - `chip-mcp`: `default = []`, `gpu-compute = ["chip-sim/gpu-compute", "chip-project/gpu-compute"]`
 - `chip-cli`: `default = ["gpu-compute"]`, `gpu-compute = ["chip-sim/gpu-compute", "chip-project/gpu-compute", "chip-mcp/gpu-compute"]`
-- `chip-gui`: `default = ["gtk3", "gpu-compute"]`, `gtk3 = ["rfd/gtk3"]`, `flatpak-portal = ["rfd/xdg-portal", "rfd/async-std", "gpu-compute"]`, `gpu-compute = ["chip-stock/gpu-compute", "chip-sim/gpu-compute", "chip-project/gpu-compute", "chip-mcp/gpu-compute"]`
+- `chip-gui`: `default = ["gtk3", "gpu-compute"]`, `gtk3 = ["rfd/gtk3"]`, `flatpak-portal = ["rfd/xdg-portal", "rfd/wayland", "gpu-compute"]`, `gpu-compute = ["chip-stock/gpu-compute", "chip-sim/gpu-compute", "chip-project/gpu-compute", "chip-mcp/gpu-compute"]`
 
 ---
 

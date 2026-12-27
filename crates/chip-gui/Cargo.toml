@@ -12,7 +12,7 @@ workspace = true
 [features]
 default = ["gtk3", "gpu-compute"]
 gtk3 = ["rfd/gtk3"]
-flatpak-portal = ["rfd/xdg-portal", "rfd/async-std", "gpu-compute"]
+flatpak-portal = ["rfd/xdg-portal", "rfd/wayland", "gpu-compute"]
 gpu-compute = ["chip-stock/gpu-compute", "chip-sim/gpu-compute", "chip-project/gpu-compute", "chip-mcp/gpu-compute"]
 
 [dependencies]
