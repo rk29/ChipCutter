@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use chip_cad::{FaceId, SurfaceKind};
 use chip_cam::cad_binding_to_sketch_face;
 use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, EvalContext};
-use chip_project::ProjectDocument;
+use chip_project::{
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, SketchEntityInsert,
+};
 use chip_sketch::{
     FaceSketchOriginMode, HersheyFontKind, PointPatternSpec, PolygonSizingMode, RectAnchorMode,
     SketchAnchor, SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer, SketchPlaneRef,
@@ -14,12 +16,12 @@ use chip_sketch::{
 use serde::Serialize;
 
 use super::{
-    EntityMutationJson, allocate_entity_id,
+    CliSketchContext, EntityMutationJson,
     args::{
         SketchAddBoltCircleArgs, SketchAddCircleArgs, SketchAddPolygonArgs, SketchAddPolylineArgs,
         SketchAddRectArgs, SketchAddSlotArgs, SketchAddTextArgs, SketchCreateArgs,
     },
-    finalize_sketch_mutation, sketch_eval_context,
+    sketch_eval_context,
 };
 use crate::{
     commands::{
@@ -41,7 +43,6 @@ struct NewEntitySpec {
     construction: bool,
     output: Option<PathBuf>,
     json: bool,
-    id_prefix: &'static str,
     name_prefix: &'static str,
 }
 
@@ -53,24 +54,61 @@ fn push_new_entity<F>(
 where
     F: FnOnce(&EvalContext) -> Result<SketchEntity, Box<dyn std::error::Error>>,
 {
-    let mut doc = ProjectDocument::load_from_path(&spec.project)?;
+    let doc = ProjectDocument::load_from_path(&spec.project)?;
     let sk_idx = find_sketch_index(&doc, &spec.sketch)?;
-    let ctx = sketch_eval_context(&doc, sk_idx, spec.project.parent());
-    let entity_id = allocate_entity_id(&doc.sketches[sk_idx], spec.id, spec.id_prefix)?;
-    let entity_name = spec
-        .name
-        .unwrap_or_else(|| format!("{} {}", spec.name_prefix, entity_id));
-    let entity = build_entity(&ctx)?;
-    doc.sketches[sk_idx].entities.push(SketchEntityEntry {
-        id: entity_id.clone(),
-        name: entity_name.clone(),
-        sub_layer: spec.sub_layer,
-        is_construction: spec.construction,
-        entity,
-    });
-    let (dest, entity_count, region_count) =
-        finalize_sketch_mutation(&mut doc, sk_idx, &spec.project, spec.output)?;
-    let sketch_id = doc.sketches[sk_idx].id.clone();
+    let eval_ctx = sketch_eval_context(&doc, sk_idx, spec.project.parent());
+    let explicit_id = match spec.id {
+        Some(id) => {
+            if id.trim().is_empty() {
+                return Err("--id must not be empty".into());
+            }
+            id
+        }
+        None => String::new(),
+    };
+    let entity_name = spec.name.unwrap_or_else(|| spec.name_prefix.to_string());
+    let entity = build_entity(&eval_ctx)?;
+
+    let mut sctx = CliSketchContext::load(&doc, spec.project.parent());
+    if let SketchEntity::Text(ref txt) = entity
+        && let SketchFontSource::CustomFile {
+            ref path,
+            ref sha256,
+            ..
+        } = txt.font
+    {
+        sctx.preload_custom_font(path, sha256);
+    }
+    let qctx = sctx.as_query_context();
+
+    let mut session = ProjectSession::new(doc);
+    let (sketch_id, entity_id, region_count) = match session.execute_with_context(
+        ProjectCommand::AddSketchEntity {
+            sketch_idx: sk_idx,
+            entity: SketchEntityInsert::Entry {
+                entry: Box::new(SketchEntityEntry {
+                    id: explicit_id,
+                    name: entity_name.clone(),
+                    sub_layer: spec.sub_layer,
+                    is_construction: spec.construction,
+                    entity,
+                }),
+            },
+            undo_label: None,
+        },
+        &qctx,
+    )? {
+        CommandOutcome::SketchEntityAdded {
+            sketch_id,
+            entity_id,
+            region_count,
+            ..
+        } => (sketch_id, entity_id, region_count),
+        _ => return Err("unexpected command outcome for AddSketchEntity".into()),
+    };
+
+    let entity_count = session.doc().sketches[sk_idx].entities.len();
+    let dest = save_project_to_dest(session.doc(), &spec.project, spec.output)?;
 
     if spec.json {
         print_json(&EntityMutationJson {
@@ -94,30 +132,21 @@ where
 pub fn run_sketch_create(
     args: SketchCreateArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut doc = ProjectDocument::load_from_path(&args.project)?;
+    let doc = ProjectDocument::load_from_path(&args.project)?;
     let setup_idx = find_setup_index(&doc, Some(&args.setup))?;
     let setup_id = doc.setups[setup_idx].id.clone();
     let ctx = EvalContext::new(doc.display_units);
     let z_offset = parse_param_length_deferred(&args.z_offset, &ctx)?;
     let cut_depth = parse_param_length_deferred(&args.cut_depth, &ctx)?;
 
-    let sk_id = if let Some(explicit) = args.id {
-        if explicit.trim().is_empty() {
-            return Err("--id must not be empty".into());
-        }
-        if doc.sketch(&explicit).is_some() {
-            return Err(format!("sketch ID '{explicit}' already exists").into());
-        }
-        explicit
-    } else {
-        let mut n = doc.sketches.len() + 1;
-        loop {
-            let cand = format!("sketch_{n}");
-            if doc.sketch(&cand).is_none() {
-                break cand;
+    let explicit_id = match args.id {
+        Some(explicit) => {
+            if explicit.trim().is_empty() {
+                return Err("--id must not be empty".into());
             }
-            n += 1;
+            explicit
         }
+        None => String::new(),
     };
 
     let anchor = match args
@@ -197,11 +226,27 @@ pub fn run_sketch_create(
         }
     };
 
-    let mut sk = SketchLayer::new(sk_id.clone(), args.name.clone(), setup_id.clone());
+    let sctx = CliSketchContext::load(&doc, args.project.parent());
+    let qctx = sctx.as_query_context();
+    let mut sk = SketchLayer::new(explicit_id, args.name.clone(), setup_id.clone());
     sk.anchor = anchor;
     sk.cut_depth_default = cut_depth;
-    doc.sketches.push(sk);
-    let dest = save_project_to_dest(&doc, &args.project, args.output)?;
+
+    let mut session = ProjectSession::new(doc);
+    let (sk_id, saved_name) = match session.execute_with_context(
+        ProjectCommand::AddSketch {
+            sketch: Box::new(sk),
+            initial_transform: None,
+            undo_label: None,
+        },
+        &qctx,
+    )? {
+        CommandOutcome::SketchAdded {
+            sketch_id, name, ..
+        } => (sketch_id, name),
+        _ => return Err("unexpected command outcome for AddSketch".into()),
+    };
+    let dest = save_project_to_dest(session.doc(), &args.project, args.output)?;
 
     if args.json {
         #[derive(Serialize)]
@@ -214,7 +259,7 @@ pub fn run_sketch_create(
         }
         print_json(&Resp {
             id: sk_id,
-            name: args.name,
+            name: saved_name,
             setup_id,
             anchor: args.anchor,
             output_path: dest.display().to_string(),
@@ -223,7 +268,7 @@ pub fn run_sketch_create(
         crate::cli_println!(
             "Created sketch '{}' ({}) anchored to setup '{}' -> {}",
             sk_id,
-            args.name,
+            saved_name,
             setup_id,
             dest.display()
         );
@@ -259,7 +304,6 @@ pub fn run_sketch_add_rect(
         construction: args.construction,
         output: args.output,
         json: args.json,
-        id_prefix: "rect",
         name_prefix: "Rectangle",
     };
     push_new_entity(
@@ -297,7 +341,6 @@ pub fn run_sketch_add_circle(
         construction: args.construction,
         output: args.output,
         json: args.json,
-        id_prefix: "circle",
         name_prefix: "Circle",
     };
     push_new_entity(
@@ -347,7 +390,6 @@ pub fn run_sketch_add_slot(
         construction: args.construction,
         output: args.output,
         json: args.json,
-        id_prefix: "slot",
         name_prefix: "Slot",
     };
     push_new_entity(
@@ -405,7 +447,6 @@ pub fn run_sketch_add_polygon(
         construction: args.construction,
         output: args.output,
         json: args.json,
-        id_prefix: "poly",
         name_prefix: "Polygon",
     };
     push_new_entity(
@@ -500,7 +541,6 @@ pub fn run_sketch_add_polyline(
         construction: args.construction,
         output: args.output,
         json: args.json,
-        id_prefix: "polyline",
         name_prefix: "Polyline",
     };
     push_new_entity(
@@ -540,7 +580,6 @@ pub fn run_sketch_add_bolt_circle(
         construction: args.construction,
         output: args.output,
         json: args.json,
-        id_prefix: "bolts",
         name_prefix: "Bolt Circle",
     };
     push_new_entity(
@@ -632,7 +671,6 @@ pub fn run_sketch_add_text(
         construction: args.construction,
         output: args.output,
         json: args.json,
-        id_prefix: "text",
         name_prefix: "Text",
     };
     push_new_entity(

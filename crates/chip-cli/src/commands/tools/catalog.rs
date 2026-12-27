@@ -6,10 +6,10 @@ use chip_machines::{
     GlobalToolCatalog, build_global_tool_catalog, load_available_machines,
     load_available_machines_in, resolve_machine_definition_cli_override_in,
 };
-use chip_project::ProjectDocument;
+use chip_project::{CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, QueryContext};
 use chip_tools::{
-    CoolantMode, SpindleDirection, Tool, ToolId, ToolLibrary, default_global_tool_library_path,
-    default_starter_tool_library,
+    CoolantMode, CuttingPreset, SpindleDirection, Tool, ToolId, ToolLibrary,
+    default_global_tool_library_path, default_starter_tool_library,
 };
 
 use crate::commands::author_util::save_project_to_dest;
@@ -18,7 +18,7 @@ pub(super) enum ToolStore {
     Project {
         source: PathBuf,
         output: Option<PathBuf>,
-        doc: Box<ProjectDocument>,
+        session: Box<ProjectSession>,
     },
     Global {
         path: PathBuf,
@@ -37,7 +37,7 @@ impl ToolStore {
             Ok(Self::Project {
                 source: proj_path,
                 output,
-                doc: Box::new(doc),
+                session: Box::new(ProjectSession::new(doc)),
             })
         } else {
             let path = resolve_global_library_path(config_dir.as_deref())?;
@@ -55,46 +55,309 @@ impl ToolStore {
 
     pub(super) fn tools(&self) -> &[Tool] {
         match self {
-            Self::Project { doc, .. } => &doc.tools,
+            Self::Project { session, .. } => &session.doc().tools,
             Self::Global { lib, .. } => &lib.tools,
         }
     }
 
-    pub(super) fn tools_mut(&mut self) -> &mut Vec<Tool> {
+    pub(super) fn effective_machine_id(&self) -> Option<&str> {
         match self {
-            Self::Project { doc, .. } => &mut doc.tools,
-            Self::Global { lib, .. } => &mut lib.tools,
+            Self::Project { session, .. } => Some(session.doc().effective_machine_id()),
+            Self::Global { .. } => None,
         }
     }
 
-    pub(super) fn sort_and_save(&mut self) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    pub(super) fn add_tool(
+        &mut self,
+        tool: Tool,
+    ) -> Result<(Tool, PathBuf), Box<dyn std::error::Error>> {
         match self {
             Self::Project {
                 source,
                 output,
-                doc,
+                session,
             } => {
-                doc.sort_tools_deterministically();
-                save_project_to_dest(doc, source, output.clone())
+                let mut qctx = QueryContext::empty();
+                if let Some(dir) = source.parent() {
+                    qctx = qctx.with_project_dir(dir);
+                }
+                let added_id = match session.execute_with_context(
+                    ProjectCommand::AddProjectTool {
+                        tool: Box::new(tool),
+                        undo_label: None,
+                    },
+                    &qctx,
+                )? {
+                    CommandOutcome::ProjectToolAdded { tool_id, .. } => tool_id,
+                    _ => return Err("unexpected command outcome for AddProjectTool".into()),
+                };
+                let saved_tool =
+                    session.doc().tool(&added_id).cloned().ok_or_else(|| {
+                        format!("added tool '{}' missing from project", added_id.0)
+                    })?;
+                let dest = save_project_to_dest(session.doc(), source, output.clone())?;
+                Ok((saved_tool, dest))
             }
             Self::Global { path, lib } => {
+                tool.validate()?;
+                let list = &mut lib.tools;
+                list.push(tool.clone());
                 lib.sort_deterministically();
                 lib.save_to_path(path)?;
-                Ok(path.clone())
+                Ok((tool, path.clone()))
             }
         }
     }
 
-    pub(super) fn mark_ops_dirty_for_tool(&mut self, tool_id: &ToolId) {
-        if let Self::Project { doc, .. } = self {
-            for setup in &mut doc.setups {
-                for op in &mut setup.operations {
-                    if op.tool_id.as_ref() == Some(tool_id)
-                        || op.clearing_tool_id() == Some(tool_id)
-                    {
-                        op.mark_dirty();
-                    }
+    pub(super) fn update_tool(
+        &mut self,
+        idx: usize,
+        original_tool_id: ToolId,
+        edited: Tool,
+    ) -> Result<(Tool, PathBuf), Box<dyn std::error::Error>> {
+        match self {
+            Self::Project {
+                source,
+                output,
+                session,
+            } => {
+                let mut qctx = QueryContext::empty();
+                if let Some(dir) = source.parent() {
+                    qctx = qctx.with_project_dir(dir);
                 }
+                let saved_id = match session.execute_with_context(
+                    ProjectCommand::UpdateProjectTool {
+                        tool_id: original_tool_id,
+                        tool: Box::new(edited),
+                        undo_label: None,
+                        undo_coalesce_key: None,
+                    },
+                    &qctx,
+                )? {
+                    CommandOutcome::ProjectToolUpdated { new_tool_id, .. } => new_tool_id,
+                    _ => return Err("unexpected command outcome for UpdateProjectTool".into()),
+                };
+                let saved_tool =
+                    session.doc().tool(&saved_id).cloned().ok_or_else(|| {
+                        format!("updated tool '{}' missing from project", saved_id.0)
+                    })?;
+                let dest = save_project_to_dest(session.doc(), source, output.clone())?;
+                Ok((saved_tool, dest))
+            }
+            Self::Global { path, lib } => {
+                edited.validate()?;
+                lib.tools[idx] = edited.clone();
+                lib.sort_deterministically();
+                lib.save_to_path(path)?;
+                Ok((edited, path.clone()))
+            }
+        }
+    }
+
+    pub(super) fn duplicate_tool(
+        &mut self,
+        src_idx: usize,
+        source_id: ToolId,
+        new_id: Option<String>,
+        new_name: Option<String>,
+        new_number: Option<u32>,
+    ) -> Result<(Tool, PathBuf), Box<dyn std::error::Error>> {
+        match self {
+            Self::Project {
+                source,
+                output,
+                session,
+            } => {
+                let mut qctx = QueryContext::empty();
+                if let Some(dir) = source.parent() {
+                    qctx = qctx.with_project_dir(dir);
+                }
+                let created_id = match session.execute_with_context(
+                    ProjectCommand::DuplicateProjectTool {
+                        tool_id: source_id,
+                        new_id: new_id.map(ToolId),
+                        new_name,
+                        new_tool_number: new_number,
+                    },
+                    &qctx,
+                )? {
+                    CommandOutcome::ProjectToolDuplicated { new_tool_id, .. } => new_tool_id,
+                    _ => return Err("unexpected command outcome for DuplicateProjectTool".into()),
+                };
+                let saved_tool = session.doc().tool(&created_id).cloned().ok_or_else(|| {
+                    format!("duplicated tool '{}' missing from project", created_id.0)
+                })?;
+                let dest = save_project_to_dest(session.doc(), source, output.clone())?;
+                Ok((saved_tool, dest))
+            }
+            Self::Global { path, lib } => {
+                let mut dup = lib.tools[src_idx].clone();
+                let num = new_number.unwrap_or_else(|| next_tool_number(&lib.tools));
+                dup.tool_number = num;
+                dup.length_offset_number = num;
+                dup.diameter_offset_number = num;
+                dup.id = ToolId(match new_id {
+                    Some(ref explicit) => {
+                        if explicit.trim().is_empty() {
+                            return Err("--new-id must not be empty".into());
+                        }
+                        if lib.tools.iter().any(|t| t.id.0 == *explicit) {
+                            return Err(format!("tool ID '{explicit}' already exists").into());
+                        }
+                        explicit.clone()
+                    }
+                    None => {
+                        let base = format!("{}_copy", dup.id.0);
+                        let mut cand = base.clone();
+                        let mut k = 2usize;
+                        while lib.tools.iter().any(|t| t.id.0 == cand) {
+                            cand = format!("{base}_{k}");
+                            k += 1;
+                        }
+                        cand
+                    }
+                });
+                dup.name = new_name.unwrap_or_else(|| format!("{} (Copy)", dup.name));
+                dup.validate()?;
+                let list = &mut lib.tools;
+                list.push(dup.clone());
+                lib.sort_deterministically();
+                lib.save_to_path(path)?;
+                Ok((dup, path.clone()))
+            }
+        }
+    }
+
+    pub(super) fn remove_tool(
+        &mut self,
+        idx: usize,
+        tool_id: ToolId,
+        force: bool,
+    ) -> Result<(usize, PathBuf), Box<dyn std::error::Error>> {
+        match self {
+            Self::Project {
+                source,
+                output,
+                session,
+            } => {
+                let mut qctx = QueryContext::empty();
+                if let Some(dir) = source.parent() {
+                    qctx = qctx.with_project_dir(dir);
+                }
+                let remaining = match session.execute_with_context(
+                    ProjectCommand::RemoveProjectTool { tool_id, force },
+                    &qctx,
+                )? {
+                    CommandOutcome::ProjectToolRemoved {
+                        remaining_tools, ..
+                    } => remaining_tools,
+                    _ => return Err("unexpected command outcome for RemoveProjectTool".into()),
+                };
+                let dest = save_project_to_dest(session.doc(), source, output.clone())?;
+                Ok((remaining, dest))
+            }
+            Self::Global { path, lib } => {
+                let list = &mut lib.tools;
+                list.remove(idx);
+                let remaining = lib.tools.len();
+                lib.sort_deterministically();
+                lib.save_to_path(path)?;
+                Ok((remaining, path.clone()))
+            }
+        }
+    }
+
+    pub(super) fn upsert_preset(
+        &mut self,
+        idx: usize,
+        tool_id: ToolId,
+        preset: CuttingPreset,
+    ) -> Result<(CuttingPreset, PathBuf), Box<dyn std::error::Error>> {
+        match self {
+            Self::Project {
+                source,
+                output,
+                session,
+            } => {
+                let mut qctx = QueryContext::empty();
+                if let Some(dir) = source.parent() {
+                    qctx = qctx.with_project_dir(dir);
+                }
+                let saved_pid = match session.execute_with_context(
+                    ProjectCommand::UpsertProjectToolPreset {
+                        tool_id: tool_id.clone(),
+                        preset: Box::new(preset.clone()),
+                        undo_label: None,
+                    },
+                    &qctx,
+                )? {
+                    CommandOutcome::ProjectToolPresetUpserted { preset_id, .. } => preset_id,
+                    _ => {
+                        return Err("unexpected command outcome for UpsertProjectToolPreset".into());
+                    }
+                };
+                let saved_preset = session
+                    .doc()
+                    .tool(&tool_id)
+                    .and_then(|t| t.presets.iter().find(|p| p.id == saved_pid))
+                    .cloned()
+                    .unwrap_or(preset);
+                let dest = save_project_to_dest(session.doc(), source, output.clone())?;
+                Ok((saved_preset, dest))
+            }
+            Self::Global { path, lib } => {
+                let presets = &mut lib.tools[idx].presets;
+                if let Some(existing) = presets.iter_mut().find(|p| p.id == preset.id) {
+                    *existing = preset.clone();
+                } else {
+                    presets.push(preset.clone());
+                }
+                lib.sort_deterministically();
+                lib.save_to_path(path)?;
+                Ok((preset, path.clone()))
+            }
+        }
+    }
+
+    pub(super) fn delete_preset(
+        &mut self,
+        idx: usize,
+        tool_id: ToolId,
+        preset_idx: usize,
+        preset_id: String,
+    ) -> Result<(String, usize, PathBuf), Box<dyn std::error::Error>> {
+        match self {
+            Self::Project {
+                source,
+                output,
+                session,
+            } => {
+                let mut qctx = QueryContext::empty();
+                if let Some(dir) = source.parent() {
+                    qctx = qctx.with_project_dir(dir);
+                }
+                let removed_id = match session.execute_with_context(
+                    ProjectCommand::RemoveProjectToolPreset {
+                        tool_id: tool_id.clone(),
+                        preset_id,
+                    },
+                    &qctx,
+                )? {
+                    CommandOutcome::ProjectToolPresetRemoved { preset_id, .. } => preset_id,
+                    _ => {
+                        return Err("unexpected command outcome for RemoveProjectToolPreset".into());
+                    }
+                };
+                let remaining = session.doc().tool(&tool_id).map_or(0, |t| t.presets.len());
+                let dest = save_project_to_dest(session.doc(), source, output.clone())?;
+                Ok((removed_id, remaining, dest))
+            }
+            Self::Global { path, lib } => {
+                let removed = lib.tools[idx].presets.remove(preset_idx);
+                let remaining = lib.tools[idx].presets.len();
+                lib.sort_deterministically();
+                lib.save_to_path(path)?;
+                Ok((removed.id, remaining, path.clone()))
             }
         }
     }

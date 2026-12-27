@@ -103,9 +103,9 @@ pub fn run_tools_preset_add(
                 project_path.as_deref().and_then(Path::parent),
             )?;
             Some(m.spindle.max_rpm)
-        } else if let ToolStore::Project { doc, .. } = &store {
+        } else if let Some(eff_machine_id) = store.effective_machine_id() {
             resolve_machine_definition_in(
-                doc.effective_machine_id(),
+                eff_machine_id,
                 user_machines_dir.as_deref(),
                 project_path.as_deref().and_then(Path::parent),
             )
@@ -290,16 +290,7 @@ pub fn run_tools_preset_add(
     }
 
     let tool_id = store.tools()[idx].id.clone();
-    {
-        let presets = &mut store.tools_mut()[idx].presets;
-        if let Some(existing) = presets.iter_mut().find(|p| p.id == preset.id) {
-            *existing = preset.clone();
-        } else {
-            presets.push(preset.clone());
-        }
-    }
-    store.mark_ops_dirty_for_tool(&tool_id);
-    let dest = store.sort_and_save()?;
+    let (preset, dest) = store.upsert_preset(idx, tool_id.clone(), preset)?;
 
     if args.json {
         #[derive(Serialize)]
@@ -345,10 +336,9 @@ pub fn run_tools_preset_delete(
         .iter()
         .position(|p| p.id.eq_ignore_ascii_case(needle) || p.name.eq_ignore_ascii_case(needle))
         .ok_or_else(|| format!("preset '{needle}' not found on tool '{}'", tool_id.0))?;
-    let removed = store.tools_mut()[idx].presets.remove(p_idx);
-    let remaining = store.tools()[idx].presets.len();
-    store.mark_ops_dirty_for_tool(&tool_id);
-    let dest = store.sort_and_save()?;
+    let preset_id = store.tools()[idx].presets[p_idx].id.clone();
+    let (removed_id, remaining, dest) =
+        store.delete_preset(idx, tool_id.clone(), p_idx, preset_id)?;
 
     if args.json {
         #[derive(Serialize)]
@@ -360,14 +350,14 @@ pub fn run_tools_preset_delete(
         }
         print_json(&Resp {
             tool_id: tool_id.0,
-            deleted_preset_id: removed.id,
+            deleted_preset_id: removed_id,
             remaining_presets: remaining,
             output_path: dest.display().to_string(),
         })?;
     } else {
         crate::cli_println!(
             "Deleted preset '{}' from tool '{}' ({remaining} remaining) -> {}",
-            removed.id,
+            removed_id,
             tool_id.0,
             dest.display()
         );

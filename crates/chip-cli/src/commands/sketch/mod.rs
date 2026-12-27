@@ -9,15 +9,20 @@ mod author;
 mod import;
 mod inspect;
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
+use chip_cad::CadDocument;
 use chip_math::EvalContext;
-use chip_project::{ProjectDocument, mark_sketch_dependent_ops_dirty};
-use chip_sketch::SketchLayer;
+use chip_project::{ProjectDocument, QueryContext, resolve_model_path};
+use chip_sketch::{CustomFontMap, SketchLayer};
 use serde::Serialize;
 
 use crate::{
-    commands::{author_util::save_project_to_dest, load_setup_cad_doc},
+    commands::{load_project_part_cads, load_setup_cad_doc},
     io::CliExitCode,
 };
 
@@ -34,6 +39,54 @@ pub(super) struct EntityMutationJson {
     pub(super) entity_count: usize,
     pub(super) region_count: usize,
     pub(super) output_path: String,
+}
+
+pub(super) struct CliSketchContext {
+    pub(super) custom_fonts: CustomFontMap,
+    pub(super) part_cads: BTreeMap<String, CadDocument>,
+    pub(super) project_dir: Option<PathBuf>,
+}
+
+impl CliSketchContext {
+    pub(super) fn load(doc: &ProjectDocument, project_dir: Option<&Path>) -> Self {
+        let custom_fonts = doc.load_custom_fonts(project_dir);
+        let part_cads = load_project_part_cads(doc, project_dir).unwrap_or_default();
+        Self {
+            custom_fonts,
+            part_cads,
+            project_dir: project_dir.map(Path::to_path_buf),
+        }
+    }
+
+    pub(super) fn preload_custom_font(&mut self, path: &str, sha256: &str) {
+        if self.custom_fonts.contains_key(path) {
+            return;
+        }
+        let disk_path = if Path::new(path).exists() {
+            PathBuf::from(path)
+        } else {
+            resolve_model_path(self.project_dir.as_deref(), path)
+        };
+        if let Ok(bytes) = std::fs::read(&disk_path) {
+            let arc_buf = Arc::new(bytes);
+            self.custom_fonts
+                .insert(path.to_string(), Arc::clone(&arc_buf));
+            if !sha256.is_empty() {
+                self.custom_fonts.insert(sha256.to_string(), arc_buf);
+            }
+        }
+    }
+
+    pub(super) fn as_query_context(&self) -> QueryContext<'_> {
+        let mut ctx = QueryContext::empty().with_custom_fonts(&self.custom_fonts);
+        if !self.part_cads.is_empty() {
+            ctx = ctx.with_cad_docs(&self.part_cads);
+        }
+        if let Some(dir) = self.project_dir.as_deref() {
+            ctx = ctx.with_project_dir(dir);
+        }
+        ctx
+    }
 }
 
 pub(super) fn find_entity_index(sk: &SketchLayer, filter: &str) -> Result<usize, String> {
@@ -60,33 +113,6 @@ pub(super) fn find_entity_index(sk: &SketchLayer, filter: &str) -> Result<usize,
     Err(format!("entity '{raw}' not found in sketch '{}'", sk.id))
 }
 
-pub(super) fn allocate_entity_id(
-    sk: &SketchLayer,
-    explicit: Option<String>,
-    prefix: &str,
-) -> Result<String, String> {
-    if let Some(id) = explicit {
-        if id.trim().is_empty() {
-            return Err("--id must not be empty".to_string());
-        }
-        if sk.entities.iter().any(|e| e.id == id) {
-            return Err(format!(
-                "entity ID '{id}' already exists in sketch '{}'",
-                sk.id
-            ));
-        }
-        return Ok(id);
-    }
-    let mut n = sk.entities.len() + 1;
-    loop {
-        let cand = format!("{prefix}_{n}");
-        if !sk.entities.iter().any(|e| e.id == cand) {
-            return Ok(cand);
-        }
-        n += 1;
-    }
-}
-
 pub(super) fn sketch_eval_context(
     proj: &ProjectDocument,
     sketch_idx: usize,
@@ -106,24 +132,6 @@ pub(super) fn sketch_eval_context(
         return resolved.eval_context(proj.display_units);
     }
     EvalContext::new(proj.display_units)
-}
-
-pub(super) fn finalize_sketch_mutation(
-    proj: &mut ProjectDocument,
-    sketch_idx: usize,
-    source_path: &Path,
-    output: Option<PathBuf>,
-) -> Result<(PathBuf, usize, usize), Box<dyn std::error::Error>> {
-    let ctx = sketch_eval_context(proj, sketch_idx, source_path.parent());
-    let custom_fonts = proj.load_custom_fonts(source_path.parent());
-    let sk_id = proj.sketches[sketch_idx].id.clone();
-    proj.sketches[sketch_idx].reevaluate(&ctx);
-    proj.sketches[sketch_idx].rebuild_regions(Some(&custom_fonts));
-    let ent_count = proj.sketches[sketch_idx].entities.len();
-    let reg_count = proj.sketches[sketch_idx].regions.len();
-    mark_sketch_dependent_ops_dirty(proj, &sk_id);
-    let dest = save_project_to_dest(proj, source_path, output)?;
-    Ok((dest, ent_count, reg_count))
 }
 
 #[inline(never)]

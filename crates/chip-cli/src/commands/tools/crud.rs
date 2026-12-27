@@ -1,7 +1,7 @@
 //! Tool library listing, inspection, CRUD, pruning, and machine sync commands.
 
 use chip_machines::resolve_machine_definition_cli_override_in;
-use chip_project::ProjectDocument;
+use chip_project::{CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, QueryContext};
 use chip_tools::{Tool, ToolId};
 use serde::Serialize;
 
@@ -224,9 +224,7 @@ pub fn run_tools_add(args: ToolsAddArgs) -> Result<CliExitCode, Box<dyn std::err
         tool = serde_json::from_value::<Tool>(cur)?;
     }
 
-    tool.validate()?;
-    store.tools_mut().push(tool.clone());
-    let dest = store.sort_and_save()?;
+    let (tool, dest) = store.add_tool(tool)?;
 
     if args.json {
         #[derive(Serialize)]
@@ -258,6 +256,7 @@ pub fn run_tools_edit(args: ToolsEditArgs) -> Result<CliExitCode, Box<dyn std::e
         args.output.clone(),
     )?;
     let idx = find_tool_index(store.tools(), &args.tool)?;
+    let original_id = store.tools()[idx].id.clone();
     let mut edited = store.tools()[idx].clone();
 
     if let Some(ref tj) = args.tool_json {
@@ -298,12 +297,7 @@ pub fn run_tools_edit(args: ToolsEditArgs) -> Result<CliExitCode, Box<dyn std::e
         edited.stickout_length_mm = st;
     }
     apply_geometry_edits(&mut edited.geometry, &args);
-    edited.validate()?;
-
-    let tid = edited.id.clone();
-    store.tools_mut()[idx] = edited.clone();
-    store.mark_ops_dirty_for_tool(&tid);
-    let dest = store.sort_and_save()?;
+    let (edited, dest) = store.update_tool(idx, original_id, edited)?;
 
     if args.json {
         #[derive(Serialize)]
@@ -333,38 +327,9 @@ pub fn run_tools_duplicate(
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut store = ToolStore::open_for_write(args.project, args.config_dir, args.output)?;
     let src_idx = find_tool_index(store.tools(), &args.tool)?;
-    let mut dup = store.tools()[src_idx].clone();
-    let num = args
-        .number
-        .unwrap_or_else(|| next_tool_number(store.tools()));
-    dup.tool_number = num;
-    dup.length_offset_number = num;
-    dup.diameter_offset_number = num;
-    dup.id = ToolId(match args.new_id {
-        Some(ref explicit) => {
-            if explicit.trim().is_empty() {
-                return Err("--new-id must not be empty".into());
-            }
-            if store.tools().iter().any(|t| t.id.0 == *explicit) {
-                return Err(format!("tool ID '{explicit}' already exists").into());
-            }
-            explicit.clone()
-        }
-        None => {
-            let base = format!("{}_copy", dup.id.0);
-            let mut cand = base.clone();
-            let mut k = 2usize;
-            while store.tools().iter().any(|t| t.id.0 == cand) {
-                cand = format!("{base}_{k}");
-                k += 1;
-            }
-            cand
-        }
-    });
-    dup.name = args.name.unwrap_or_else(|| format!("{} (Copy)", dup.name));
-    dup.validate()?;
-    store.tools_mut().push(dup.clone());
-    let dest = store.sort_and_save()?;
+    let source_id = store.tools()[src_idx].id.clone();
+    let (dup, dest) =
+        store.duplicate_tool(src_idx, source_id, args.new_id, args.name, args.number)?;
 
     if args.json {
         #[derive(Serialize)]
@@ -395,41 +360,7 @@ pub fn run_tools_remove(args: ToolsRemoveArgs) -> Result<CliExitCode, Box<dyn st
     let removed_id = store.tools()[idx].id.clone();
     let removed_name = store.tools()[idx].name.clone();
 
-    if let ToolStore::Project { doc, .. } = &mut store {
-        let usage = doc.tool_usage_map();
-        if let Some(refs) = usage.get(&removed_id)
-            && !refs.is_empty()
-        {
-            if !args.force {
-                return Err(format!(
-                    "tool '{}' is referenced by {} operation(s); pass --force to remove and detach it",
-                    removed_id.0,
-                    refs.len()
-                )
-                .into());
-            }
-            for setup in &mut doc.setups {
-                for op in &mut setup.operations {
-                    if op.tool_id.as_ref() == Some(&removed_id) {
-                        op.tool_id = None;
-                        op.preset_id = None;
-                        op.mark_dirty();
-                    }
-                    if let Some(chip_cam::StrategyParams::VCarve(vp)) = &mut op.strategy
-                        && vp.clearing_tool_id.as_ref() == Some(&removed_id)
-                    {
-                        vp.clearing_tool_id = None;
-                        vp.clearing_preset_id = None;
-                        op.mark_dirty();
-                    }
-                }
-            }
-        }
-    }
-
-    store.tools_mut().remove(idx);
-    let remaining = store.tools().len();
-    let dest = store.sort_and_save()?;
+    let (remaining, dest) = store.remove_tool(idx, removed_id.clone(), args.force)?;
 
     if args.json {
         #[derive(Serialize)]
@@ -460,10 +391,25 @@ pub fn run_tools_remove(args: ToolsRemoveArgs) -> Result<CliExitCode, Box<dyn st
 pub fn run_tools_prune_unused(
     args: ToolsPruneUnusedArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
-    let pruned_ids: Vec<String> = proj.unused_tool_ids().into_iter().map(|t| t.0).collect();
-    let pruned_count = proj.prune_unused_tools();
-    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    let doc = ProjectDocument::load_from_path(&args.project)?;
+    let mut qctx = QueryContext::empty();
+    if let Some(dir) = args.project.parent() {
+        qctx = qctx.with_project_dir(dir);
+    }
+    let mut session = ProjectSession::new(doc);
+    let (removed_tool_ids, remaining_tools) = match session.execute_with_context(
+        ProjectCommand::PruneUnusedProjectTools { undo_label: None },
+        &qctx,
+    )? {
+        CommandOutcome::UnusedProjectToolsPruned {
+            removed_tool_ids,
+            remaining_tools,
+        } => (removed_tool_ids, remaining_tools),
+        _ => return Err("unexpected command outcome for PruneUnusedProjectTools".into()),
+    };
+    let pruned_ids: Vec<String> = removed_tool_ids.into_iter().map(|t| t.0).collect();
+    let pruned_count = pruned_ids.len();
+    let dest = save_project_to_dest(session.doc(), &args.project, args.output)?;
 
     if args.json {
         #[derive(Serialize)]
@@ -476,13 +422,12 @@ pub fn run_tools_prune_unused(
         print_json(&Resp {
             pruned_count,
             pruned_ids,
-            remaining_tools: proj.tools.len(),
+            remaining_tools,
             output_path: dest.display().to_string(),
         })?;
     } else {
         crate::cli_println!(
-            "Pruned {pruned_count} unused tool(s) ({} remaining) -> {}",
-            proj.tools.len(),
+            "Pruned {pruned_count} unused tool(s) ({remaining_tools} remaining) -> {}",
             dest.display()
         );
     }
@@ -493,22 +438,35 @@ pub fn run_tools_prune_unused(
 pub fn run_tools_sync_from_machine(
     args: ToolsSyncFromMachineArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let doc = ProjectDocument::load_from_path(&args.project)?;
     let machine_id = args
         .machine
-        .unwrap_or_else(|| proj.effective_machine_id().to_string());
+        .unwrap_or_else(|| doc.effective_machine_id().to_string());
     let machine =
         resolve_machine_definition_cli_override_in(&machine_id, None, args.config_dir.as_deref())?;
     let synced_count = machine.tools.len();
-    for tool in &machine.tools {
-        proj.sync_tool_from_global(tool);
+    let mut qctx = QueryContext::empty();
+    if let Some(dir) = args.project.parent() {
+        qctx = qctx.with_project_dir(dir);
     }
-    let pruned_count = if args.prune_unused {
-        proj.prune_unused_tools()
-    } else {
-        0
+    let mut session = ProjectSession::new(doc);
+    let (pruned_count, total_project_tools) = match session.execute_with_context(
+        ProjectCommand::SyncProjectTools {
+            tools: machine.tools.clone(),
+            overwrite_existing: true,
+            prune_unused: args.prune_unused,
+            undo_label: None,
+        },
+        &qctx,
+    )? {
+        CommandOutcome::ProjectToolsSynced {
+            pruned_ids,
+            tool_count,
+            ..
+        } => (pruned_ids.len(), tool_count),
+        _ => return Err("unexpected command outcome for SyncProjectTools".into()),
     };
-    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    let dest = save_project_to_dest(session.doc(), &args.project, args.output)?;
 
     if args.json {
         #[derive(Serialize)]
@@ -523,14 +481,13 @@ pub fn run_tools_sync_from_machine(
             machine_id: machine.id,
             synced_count,
             pruned_count,
-            total_project_tools: proj.tools.len(),
+            total_project_tools,
             output_path: dest.display().to_string(),
         })?;
     } else {
         crate::cli_println!(
-            "Synced {synced_count} tool(s) from machine '{}' (pruned: {pruned_count}, total: {}) -> {}",
+            "Synced {synced_count} tool(s) from machine '{}' (pruned: {pruned_count}, total: {total_project_tools}) -> {}",
             machine.id,
-            proj.tools.len(),
             dest.display()
         );
     }

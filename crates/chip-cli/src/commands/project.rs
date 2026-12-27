@@ -8,7 +8,8 @@ use chip_cam::{BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, StockConfig, WcsOri
 use chip_machines::resolve_machine_definition_cli_override_in;
 use chip_math::ParamLength;
 use chip_project::{
-    ModelEntry, ModelRole, ProjectDocument, ProjectPresetMatchSummary, ToolSwapChoice,
+    CommandOutcome, ModelEntry, ModelRole, ProjectCommand, ProjectDocument,
+    ProjectPresetMatchSummary, ProjectSession, QueryContext, SwapToolChoice, ToolSwapChoice,
     compute_sha256_hex, portable_model_path,
 };
 use chip_tools::{ToolId, default_starter_tool_library};
@@ -21,7 +22,8 @@ use crate::{
             parse_display_unit, parse_material_selection, print_json, save_project_to_dest,
         },
         import_mesh::parse_mesh_unit_override,
-        load_project_or_chipz,
+        load_project_or_chipz, load_project_part_cads,
+        tools::load_cli_global_tool_catalog,
     },
     io::CliExitCode,
 };
@@ -587,32 +589,91 @@ pub fn run_project_info(args: ProjectInfoArgs) -> Result<CliExitCode, Box<dyn st
 pub fn run_project_set_properties(
     args: ProjectSetPropertiesArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
-    if let Some(name) = args.name {
-        if name.trim().is_empty() {
-            return Err("--name must not be empty".into());
-        }
-        proj.project_name = name;
-    }
-    if let Some(ref u) = args.units {
-        proj.display_units = parse_display_unit(u)?;
-    }
-    if let Some(ref m_id) = args.machine {
-        let machine =
-            resolve_machine_definition_cli_override_in(m_id, None, args.config_dir.as_deref())?;
-        proj.apply_machine_defaults(&machine, args.sync_setups);
-    }
-    if let Some(ref mat) = args.material {
-        proj.workpiece_material = Some(parse_material_selection(mat));
-    }
-    let updated_presets = if args.apply_presets {
-        proj.apply_matching_presets_for_material()
+    let doc = ProjectDocument::load_from_path(&args.project)?;
+    let display_units = args.units.as_deref().map(parse_display_unit).transpose()?;
+    let resolved_machine = if let Some(ref m_id) = args.machine {
+        Some(resolve_machine_definition_cli_override_in(
+            m_id,
+            None,
+            args.config_dir.as_deref(),
+        )?)
     } else {
-        0
+        None
+    };
+    let workpiece_material = args.material.as_deref().map(parse_material_selection);
+
+    let project_dir = args.project.parent();
+    let custom_fonts = doc.load_custom_fonts(project_dir);
+    let part_cads = load_project_part_cads(&doc, project_dir).unwrap_or_default();
+    let effective_machine = resolved_machine
+        .as_ref()
+        .map(|m| m.id.as_str())
+        .unwrap_or_else(|| doc.effective_machine_id());
+    let tool_catalog = load_cli_global_tool_catalog(
+        args.config_dir.as_deref(),
+        Some(effective_machine),
+        project_dir,
+    );
+
+    let mut qctx = QueryContext::empty()
+        .with_tool_library(&tool_catalog.library)
+        .with_custom_fonts(&custom_fonts);
+    if !part_cads.is_empty() {
+        qctx = qctx.with_cad_docs(&part_cads);
+    }
+    if let Some(dir) = project_dir {
+        qctx = qctx.with_project_dir(dir);
+    }
+
+    let mut session = ProjectSession::new(doc);
+    let updated_presets = if args.name.is_none()
+        && display_units.is_none()
+        && workpiece_material.is_none()
+        && resolved_machine.is_none()
+        && !args.sync_setups
+    {
+        if args.apply_presets {
+            match session.execute_with_context(
+                ProjectCommand::ApplyMatchingMaterialPresets {
+                    workpiece_material: None,
+                    undo_label: None,
+                },
+                &qctx,
+            )? {
+                CommandOutcome::MaterialPresetsApplied {
+                    updated_op_count, ..
+                } => updated_op_count,
+                _ => 0,
+            }
+        } else {
+            0
+        }
+    } else {
+        let machine_id = resolved_machine.as_ref().map(|m| m.id.clone());
+        let machine_definition = resolved_machine.map(Box::new);
+        match session.execute_with_context(
+            ProjectCommand::UpdateProjectProperties {
+                name: args.name,
+                display_units,
+                workpiece_material,
+                machine_id,
+                machine_definition,
+                sync_setups: args.sync_setups,
+                apply_matching_presets: args.apply_presets,
+                undo_label: None,
+                undo_coalesce_key: None,
+            },
+            &qctx,
+        )? {
+            CommandOutcome::ProjectPropertiesUpdated {
+                presets_updated, ..
+            } => presets_updated,
+            _ => 0,
+        }
     };
 
-    let preset_match_summary = proj.preset_match_summary();
-    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    let preset_match_summary = session.doc().preset_match_summary();
+    let dest = save_project_to_dest(session.doc(), &args.project, args.output)?;
 
     if args.json {
         #[derive(Serialize)]
@@ -626,12 +687,12 @@ pub fn run_project_set_properties(
             output_path: dest.display().to_string(),
             presets_updated: updated_presets,
             preset_match_summary,
-            info: build_project_info(&proj),
+            info: build_project_info(session.doc()),
         })?;
     } else {
         crate::cli_println!(
             "Updated project properties for '{}' -> {} (presets updated: {}; presets: {} exact/auto, {} family, {} mismatched).",
-            proj.project_name,
+            session.doc().project_name,
             dest.display(),
             updated_presets,
             preset_match_summary.exact_or_auto_count,
@@ -646,13 +707,13 @@ pub fn run_project_set_properties(
 pub fn run_project_swap_machine(
     args: ProjectSwapMachineArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let doc = ProjectDocument::load_from_path(&args.project)?;
     let target_machine = resolve_machine_definition_cli_override_in(
         &args.machine,
         None,
         args.config_dir.as_deref(),
     )?;
-    let plan = proj.plan_machine_tool_swap(&target_machine);
+    let plan = doc.plan_machine_tool_swap(&target_machine);
 
     let entries_json: Vec<SwapEntryJson> = plan
         .entries
@@ -681,17 +742,48 @@ pub fn run_project_swap_machine(
     let (summary, output_path) = if args.dry_run {
         (chip_project::MachineToolSwapSummary::default(), None)
     } else {
-        let mut choices: BTreeMap<ToolId, ToolSwapChoice> = BTreeMap::new();
+        let mut choices: BTreeMap<ToolId, SwapToolChoice> = BTreeMap::new();
         for entry in &plan.entries {
-            choices.insert(entry.current_tool.id.clone(), entry.suggested.clone());
+            choices.insert(
+                entry.current_tool.id.clone(),
+                SwapToolChoice::from(entry.suggested.clone()),
+            );
         }
-        let s = proj.apply_machine_tool_swap(
-            &target_machine,
-            !args.no_sync_setups,
-            &choices,
-            args.prune_unused,
+        let project_dir = args.project.parent();
+        let custom_fonts = doc.load_custom_fonts(project_dir);
+        let part_cads = load_project_part_cads(&doc, project_dir).unwrap_or_default();
+        let tool_catalog = load_cli_global_tool_catalog(
+            args.config_dir.as_deref(),
+            Some(&target_machine.id),
+            project_dir,
         );
-        let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+        let mut qctx = QueryContext::empty()
+            .with_tool_library(&tool_catalog.library)
+            .with_custom_fonts(&custom_fonts);
+        if !part_cads.is_empty() {
+            qctx = qctx.with_cad_docs(&part_cads);
+        }
+        if let Some(dir) = project_dir {
+            qctx = qctx.with_project_dir(dir);
+        }
+
+        let target_machine_id = target_machine.id.clone();
+        let mut session = ProjectSession::new(doc);
+        let s = match session.execute_with_context(
+            ProjectCommand::SwapProjectMachine {
+                target_machine_id,
+                target_machine_definition: Some(Box::new(target_machine)),
+                sync_setups: !args.no_sync_setups,
+                choices,
+                prune_unused: args.prune_unused,
+                undo_label: None,
+            },
+            &qctx,
+        )? {
+            CommandOutcome::ProjectMachineSwapped { summary, .. } => summary,
+            _ => chip_project::MachineToolSwapSummary::default(),
+        };
+        let dest = save_project_to_dest(session.doc(), &args.project, args.output)?;
         (s, Some(dest.display().to_string()))
     };
 

@@ -3,13 +3,16 @@
 use chip_cam::{
     CamError, ExtractedFeature25D, GeometrySelectionItem, extract_selection_features_with_sketches,
 };
-use chip_project::{ProjectQuery, ProjectSession, QueryContext, QueryError, QueryOutcome};
+use chip_project::{
+    ProjectCommand, ProjectQuery, ProjectSession, QueryContext, QueryError, QueryOutcome,
+};
 use chip_sketch::{SketchAnchor, SketchInspectionReport, SketchLayer};
 use serde::Serialize;
 
 use super::{
+    CliSketchContext,
     args::{SketchExtractFeaturesArgs, SketchInspectArgs, SketchListArgs},
-    find_entity_index, sketch_eval_context,
+    find_entity_index,
 };
 use crate::{
     commands::{
@@ -215,22 +218,26 @@ pub fn run_sketch_inspect(
     args: SketchInspectArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let loaded = load_project_or_chipz(&args.project)?;
-    let mut doc = loaded.proj;
-    let custom_fonts = doc.load_custom_fonts(loaded.dir.as_deref());
-    let part_cads = load_project_part_cads(&doc, loaded.dir.as_deref()).unwrap_or_default();
+    let sctx = CliSketchContext::load(&loaded.proj, loaded.dir.as_deref());
+    let qctx = sctx.as_query_context();
+    let mut session = ProjectSession::new(loaded.proj);
 
-    let (sk_id, sk_idx_opt) = match find_sketch_index(&doc, &args.sketch) {
+    let (sk_id, sk_idx_opt) = match find_sketch_index(session.doc(), &args.sketch) {
         Ok(idx) => {
-            let eval_ctx = sketch_eval_context(&doc, idx, loaded.dir.as_deref());
-            doc.sketches[idx].reevaluate(&eval_ctx);
-            doc.sketches[idx].rebuild_regions(Some(&custom_fonts));
-            (doc.sketches[idx].id.clone(), Some(idx))
+            session.execute_with_context(
+                ProjectCommand::RebuildSketches {
+                    sketch_idx: Some(idx),
+                    undo_label: None,
+                },
+                &qctx,
+            )?;
+            (session.doc().sketches[idx].id.clone(), Some(idx))
         }
         Err(_) => (args.sketch.clone(), None),
     };
 
     let setup_idx = match args.setup.as_deref() {
-        Some(sf) => match find_setup_index(&doc, Some(sf)) {
+        Some(sf) => match find_setup_index(session.doc(), Some(sf)) {
             Ok(i) => Some(i),
             Err(_) => {
                 if let Ok(raw_idx) = sf.trim().parse::<usize>() {
@@ -244,19 +251,10 @@ pub fn run_sketch_inspect(
     };
 
     let measure_pair = match (&args.measure_pair, sk_idx_opt) {
-        (Some(raw), Some(idx)) => Some(parse_measure_pair_arg(&doc.sketches[idx], raw)?),
+        (Some(raw), Some(idx)) => Some(parse_measure_pair_arg(&session.doc().sketches[idx], raw)?),
         (Some(_), None) => None,
         (None, _) => None,
     };
-
-    let session = ProjectSession::new(doc);
-    let mut qctx = QueryContext::empty().with_custom_fonts(&custom_fonts);
-    if !part_cads.is_empty() {
-        qctx = qctx.with_cad_docs(&part_cads);
-    }
-    if let Some(dir) = loaded.dir.as_deref() {
-        qctx = qctx.with_project_dir(dir);
-    }
 
     let inspection = match session.query(
         ProjectQuery::InspectSketch {
@@ -275,7 +273,7 @@ pub fn run_sketch_inspect(
     let mut holes = Vec::new();
     let mut entities = Vec::with_capacity(inspection.entities.len());
     for (ent_rep, ent_entry) in inspection.entities.iter().zip(sk.entities.iter()) {
-        let polys = ent_entry.entity.to_arc_polylines(Some(&custom_fonts));
+        let polys = ent_entry.entity.to_arc_polylines(Some(&sctx.custom_fonts));
         entities.push(EntityInspectJson {
             index: ent_rep.index,
             id: ent_rep.id.clone(),
@@ -422,17 +420,25 @@ pub fn run_sketch_extract_features(
     args: SketchExtractFeaturesArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let loaded = load_project_or_chipz(&args.project)?;
-    let mut doc = loaded.proj;
-    let sk_idx = find_sketch_index(&doc, &args.sketch)?;
+    let sctx = CliSketchContext::load(&loaded.proj, loaded.dir.as_deref());
+    let mut session = ProjectSession::new(loaded.proj);
+    let sk_idx = find_sketch_index(session.doc(), &args.sketch)?;
     let setup_filter = args
         .setup
         .as_deref()
-        .or_else(|| Some(doc.sketches[sk_idx].anchor.setup_id()));
-    let setup_idx = find_setup_index(&doc, setup_filter)?;
-    let cad_doc = load_setup_cad_doc(&doc, setup_idx, loaded.dir.as_deref())?;
-    let custom_fonts = doc.load_custom_fonts(loaded.dir.as_deref());
-    doc.reevaluate_sketches(&cad_doc, Some(&custom_fonts));
+        .or_else(|| Some(session.doc().sketches[sk_idx].anchor.setup_id()));
+    let setup_idx = find_setup_index(session.doc(), setup_filter)?;
+    let cad_doc = load_setup_cad_doc(session.doc(), setup_idx, loaded.dir.as_deref())?;
+    let qctx = sctx.as_query_context().with_primary_cad(&cad_doc);
+    session.execute_with_context(
+        ProjectCommand::RebuildSketches {
+            sketch_idx: None,
+            undo_label: None,
+        },
+        &qctx,
+    )?;
 
+    let doc = session.doc();
     let resolved =
         doc.setups[setup_idx].resolve_with_sketches(&cad_doc, &doc.sketches, doc.display_units)?;
     let sk_id = doc.sketches[sk_idx].id.clone();

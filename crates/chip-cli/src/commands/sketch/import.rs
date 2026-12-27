@@ -2,8 +2,7 @@
 
 use chip_math::ParamLength;
 use chip_project::{
-    ProjectDocument, mark_sketch_dependent_ops_dirty, move_sketch_entity_to_slot_in_project,
-    portable_model_path,
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, portable_model_path,
 };
 use chip_sketch::{
     DxfImportOptions, PointPatternSpec, SketchEntity, SketchLayer, SketchTransform2D,
@@ -12,12 +11,12 @@ use chip_sketch::{
 use serde::Serialize;
 
 use super::{
-    EntityMutationJson,
+    CliSketchContext, EntityMutationJson,
     args::{
         SketchImport2dArgs, SketchMoveEntityArgs, SketchRebuildArgs, SketchRemoveEntityArgs,
         SketchSetConstructionArgs, SketchTransformArgs,
     },
-    finalize_sketch_mutation, find_entity_index, sketch_eval_context,
+    find_entity_index, sketch_eval_context,
 };
 use crate::{
     commands::{
@@ -25,7 +24,7 @@ use crate::{
             dest_index_to_slot, find_setup_index, find_sketch_index, parse_param_length_deferred,
             print_json, save_project_to_dest,
         },
-        load_project_or_chipz, load_setup_cad_doc,
+        load_project_or_chipz,
     },
     io::CliExitCode,
 };
@@ -93,42 +92,90 @@ fn move_entity_xy(
 pub fn run_sketch_move_entity(
     args: SketchMoveEntityArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut doc = ProjectDocument::load_from_path(&args.project)?;
+    let doc = ProjectDocument::load_from_path(&args.project)?;
     let sk_idx = find_sketch_index(&doc, &args.sketch)?;
-    let ctx = sketch_eval_context(&doc, sk_idx, args.project.parent());
+    let eval_ctx = sketch_eval_context(&doc, sk_idx, args.project.parent());
     let ent_idx = find_entity_index(&doc.sketches[sk_idx], &args.entity)?;
 
     let to_x = match &args.to_x {
-        Some(s) => Some(parse_param_length_deferred(s, &ctx)?),
+        Some(s) => Some(parse_param_length_deferred(s, &eval_ctx)?),
         None => None,
     };
     let to_y = match &args.to_y {
-        Some(s) => Some(parse_param_length_deferred(s, &ctx)?),
+        Some(s) => Some(parse_param_length_deferred(s, &eval_ctx)?),
         None => None,
     };
-    if args.dx.is_some() || args.dy.is_some() || to_x.is_some() || to_y.is_some() {
-        move_entity_xy(
-            &mut doc.sketches[sk_idx].entities[ent_idx].entity,
-            args.dx,
-            args.dy,
-            to_x,
-            to_y,
-        );
+
+    let sctx = CliSketchContext::load(&doc, args.project.parent());
+    let qctx = sctx.as_query_context();
+    let mut session = ProjectSession::new(doc);
+
+    if to_x.is_some() || to_y.is_some() {
+        if let Some(dx) = args.dx
+            && !dx.is_finite()
+        {
+            return Err("invalid --dx: must be finite".into());
+        }
+        if let Some(dy) = args.dy
+            && !dy.is_finite()
+        {
+            return Err("invalid --dy: must be finite".into());
+        }
+        let mut updated_entity = session.doc().sketches[sk_idx].entities[ent_idx]
+            .entity
+            .clone();
+        move_entity_xy(&mut updated_entity, args.dx, args.dy, to_x, to_y);
+        session.execute_with_context(
+            ProjectCommand::UpdateSketchEntity {
+                sketch_idx: sk_idx,
+                entity_idx: ent_idx,
+                id: None,
+                name: None,
+                sub_layer: None,
+                is_construction: None,
+                entity: Some(Box::new(updated_entity)),
+                undo_label: Some("Move Sketch Entity".to_string()),
+                undo_coalesce_key: None,
+            },
+            &qctx,
+        )?;
+    } else if args.dx.is_some() || args.dy.is_some() {
+        session.execute_with_context(
+            ProjectCommand::MoveSketchEntity {
+                sketch_idx: sk_idx,
+                entity_idx: ent_idx,
+                dx: args.dx.unwrap_or(0.0),
+                dy: args.dy.unwrap_or(0.0),
+                undo_label: None,
+                undo_coalesce_key: None,
+            },
+            &qctx,
+        )?;
     }
 
     let mut final_idx = ent_idx;
     if let Some(dst) = args.to_slot {
-        let len = doc.sketches[sk_idx].entities.len();
+        let len = session.doc().sketches[sk_idx].entities.len();
         let slot = dest_index_to_slot(len, ent_idx, dst)?;
-        final_idx = move_sketch_entity_to_slot_in_project(&mut doc, sk_idx, ent_idx, slot)
-            .unwrap_or(ent_idx);
+        if let CommandOutcome::SketchEntityReordered { to_idx, .. } = session.execute_with_context(
+            ProjectCommand::ReorderSketchEntity {
+                sketch_idx: sk_idx,
+                from_idx: ent_idx,
+                to_slot: slot,
+            },
+            &qctx,
+        )? {
+            final_idx = to_idx;
+        }
     }
 
-    let entity_id = doc.sketches[sk_idx].entities[final_idx].id.clone();
-    let entity_name = doc.sketches[sk_idx].entities[final_idx].name.clone();
-    let (dest, entity_count, region_count) =
-        finalize_sketch_mutation(&mut doc, sk_idx, &args.project, args.output)?;
-    let sketch_id = doc.sketches[sk_idx].id.clone();
+    let sk = &session.doc().sketches[sk_idx];
+    let entity_id = sk.entities[final_idx].id.clone();
+    let entity_name = sk.entities[final_idx].name.clone();
+    let entity_count = sk.entities.len();
+    let region_count = sk.regions.len();
+    let sketch_id = sk.id.clone();
+    let dest = save_project_to_dest(session.doc(), &args.project, args.output)?;
 
     if args.json {
         print_json(&EntityMutationJson {
@@ -154,14 +201,38 @@ pub fn run_sketch_move_entity(
 pub fn run_sketch_set_construction(
     args: SketchSetConstructionArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut doc = ProjectDocument::load_from_path(&args.project)?;
+    let doc = ProjectDocument::load_from_path(&args.project)?;
     let sk_idx = find_sketch_index(&doc, &args.sketch)?;
     let ent_idx = find_entity_index(&doc.sketches[sk_idx], &args.entity)?;
-    doc.sketches[sk_idx].entities[ent_idx].is_construction = args.value;
-    let entity_id = doc.sketches[sk_idx].entities[ent_idx].id.clone();
-    let (dest, entity_count, region_count) =
-        finalize_sketch_mutation(&mut doc, sk_idx, &args.project, args.output)?;
-    let sketch_id = doc.sketches[sk_idx].id.clone();
+    let sctx = CliSketchContext::load(&doc, args.project.parent());
+    let qctx = sctx.as_query_context();
+    let mut session = ProjectSession::new(doc);
+
+    let (sketch_id, entity_id, region_count) = match session.execute_with_context(
+        ProjectCommand::UpdateSketchEntity {
+            sketch_idx: sk_idx,
+            entity_idx: ent_idx,
+            id: None,
+            name: None,
+            sub_layer: None,
+            is_construction: Some(args.value),
+            entity: None,
+            undo_label: Some("Toggle Sketch Construction".to_string()),
+            undo_coalesce_key: None,
+        },
+        &qctx,
+    )? {
+        CommandOutcome::SketchEntityUpdated {
+            sketch_id,
+            entity_id,
+            region_count,
+            ..
+        } => (sketch_id, entity_id, region_count),
+        _ => return Err("unexpected command outcome for UpdateSketchEntity".into()),
+    };
+
+    let entity_count = session.doc().sketches[sk_idx].entities.len();
+    let dest = save_project_to_dest(session.doc(), &args.project, args.output)?;
 
     if args.json {
         #[derive(Serialize)]
@@ -197,13 +268,31 @@ pub fn run_sketch_set_construction(
 pub fn run_sketch_remove_entity(
     args: SketchRemoveEntityArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut doc = ProjectDocument::load_from_path(&args.project)?;
+    let doc = ProjectDocument::load_from_path(&args.project)?;
     let sk_idx = find_sketch_index(&doc, &args.sketch)?;
     let ent_idx = find_entity_index(&doc.sketches[sk_idx], &args.entity)?;
-    let removed = doc.sketches[sk_idx].entities.remove(ent_idx);
-    let (dest, entity_count, region_count) =
-        finalize_sketch_mutation(&mut doc, sk_idx, &args.project, args.output)?;
-    let sketch_id = doc.sketches[sk_idx].id.clone();
+    let sctx = CliSketchContext::load(&doc, args.project.parent());
+    let qctx = sctx.as_query_context();
+    let mut session = ProjectSession::new(doc);
+
+    let (sketch_id, removed_entity_id, entity_count) = match session.execute_with_context(
+        ProjectCommand::RemoveSketchEntity {
+            sketch_idx: sk_idx,
+            entity_idx: ent_idx,
+        },
+        &qctx,
+    )? {
+        CommandOutcome::SketchEntityRemoved {
+            sketch_id,
+            removed_entity_id,
+            remaining_entities,
+            ..
+        } => (sketch_id, removed_entity_id, remaining_entities),
+        _ => return Err("unexpected command outcome for RemoveSketchEntity".into()),
+    };
+
+    let region_count = session.doc().sketches[sk_idx].regions.len();
+    let dest = save_project_to_dest(session.doc(), &args.project, args.output)?;
 
     if args.json {
         #[derive(Serialize)]
@@ -216,7 +305,7 @@ pub fn run_sketch_remove_entity(
         }
         print_json(&Resp {
             sketch_id,
-            removed_entity_id: removed.id,
+            removed_entity_id,
             entity_count,
             region_count,
             output_path: dest.display().to_string(),
@@ -224,7 +313,7 @@ pub fn run_sketch_remove_entity(
     } else {
         crate::cli_println!(
             "Removed entity '{}' from sketch '{}' ({entity_count} entity(ies), {region_count} region(s)) -> {}",
-            removed.id,
+            removed_entity_id,
             sketch_id,
             dest.display()
         );
@@ -236,15 +325,23 @@ pub fn run_sketch_remove_entity(
 pub fn run_sketch_rebuild(
     args: SketchRebuildArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut doc = ProjectDocument::load_from_path(&args.project)?;
-    let cad_doc = load_setup_cad_doc(&doc, 0, args.project.parent())?;
-    let custom_fonts = doc.load_custom_fonts(args.project.parent());
+    let doc = ProjectDocument::load_from_path(&args.project)?;
+    let target_idx = args
+        .sketch
+        .as_deref()
+        .map(|sf| find_sketch_index(&doc, sf))
+        .transpose()?;
+    let sctx = CliSketchContext::load(&doc, args.project.parent());
+    let qctx = sctx.as_query_context();
+    let mut session = ProjectSession::new(doc);
 
-    let indices: Vec<usize> = if let Some(ref sf) = args.sketch {
-        vec![find_sketch_index(&doc, sf)?]
-    } else {
-        (0..doc.sketches.len()).collect()
-    };
+    session.execute_with_context(
+        ProjectCommand::RebuildSketches {
+            sketch_idx: target_idx,
+            undo_label: None,
+        },
+        &qctx,
+    )?;
 
     #[derive(Serialize)]
     struct RebuiltRow {
@@ -253,35 +350,24 @@ pub fn run_sketch_rebuild(
         region_count: usize,
         open_chain_count: usize,
     }
-    let mut rows = Vec::with_capacity(indices.len());
-
-    if args.sketch.is_none() {
-        doc.reevaluate_sketches(&cad_doc, Some(&custom_fonts));
-        for sk in &doc.sketches {
-            rows.push(RebuiltRow {
+    let indices: Vec<usize> = match target_idx {
+        Some(idx) => vec![idx],
+        None => (0..session.doc().sketches.len()).collect(),
+    };
+    let rows: Vec<RebuiltRow> = indices
+        .into_iter()
+        .map(|idx| {
+            let sk = &session.doc().sketches[idx];
+            RebuiltRow {
                 sketch_id: sk.id.clone(),
                 entity_count: sk.entities.len(),
                 region_count: sk.regions.len(),
                 open_chain_count: sk.open_chain_count(),
-            });
-        }
-    } else {
-        for sk_idx in indices {
-            let ctx = sketch_eval_context(&doc, sk_idx, args.project.parent());
-            doc.sketches[sk_idx].reevaluate(&ctx);
-            doc.sketches[sk_idx].rebuild_regions(Some(&custom_fonts));
-            let sk_id = doc.sketches[sk_idx].id.clone();
-            mark_sketch_dependent_ops_dirty(&mut doc, &sk_id);
-            rows.push(RebuiltRow {
-                sketch_id: sk_id,
-                entity_count: doc.sketches[sk_idx].entities.len(),
-                region_count: doc.sketches[sk_idx].regions.len(),
-                open_chain_count: doc.sketches[sk_idx].open_chain_count(),
-            });
-        }
-    }
+            }
+        })
+        .collect();
 
-    let dest = save_project_to_dest(&doc, &args.project, args.output)?;
+    let dest = save_project_to_dest(session.doc(), &args.project, args.output)?;
     if args.json {
         #[derive(Serialize)]
         struct Resp {
@@ -313,7 +399,7 @@ pub fn run_sketch_transform(
     args: SketchTransformArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let loaded = load_project_or_chipz(&args.project)?;
-    let mut doc = loaded.proj;
+    let doc = loaded.proj;
     let sk_idx = find_sketch_index(&doc, &args.sketch)?;
     let anchor = parse_transform_anchor(&args.anchor)?;
     let scale = args.scale.unwrap_or(1.0);
@@ -327,13 +413,29 @@ pub fn run_sketch_transform(
         anchor,
     };
 
-    let custom_fonts = doc.load_custom_fonts(args.project.parent());
-    let sk_id = doc.sketches[sk_idx].id.clone();
-    let bbox = doc.sketches[sk_idx].transform_entities(&xform, Some(&custom_fonts))?;
-    let entity_count = doc.sketches[sk_idx].entities.len();
-    let region_count = doc.sketches[sk_idx].regions.len();
-    mark_sketch_dependent_ops_dirty(&mut doc, &sk_id);
-    let dest = save_project_to_dest(&doc, &args.project, args.output)?;
+    let project_dir = loaded.dir.as_deref().or_else(|| args.project.parent());
+    let sctx = CliSketchContext::load(&doc, project_dir);
+    let qctx = sctx.as_query_context();
+    let mut session = ProjectSession::new(doc);
+
+    let (sk_id, entity_count, region_count, bounds_mm) = match session.execute_with_context(
+        ProjectCommand::TransformSketchLayer {
+            sketch_idx: sk_idx,
+            transform: xform,
+            undo_label: None,
+        },
+        &qctx,
+    )? {
+        CommandOutcome::SketchLayerTransformed {
+            sketch_id,
+            entity_count,
+            region_count,
+            bounds_mm,
+            ..
+        } => (sketch_id, entity_count, region_count, bounds_mm),
+        _ => return Err("unexpected command outcome for TransformSketchLayer".into()),
+    };
+    let dest = save_project_to_dest(session.doc(), &args.project, args.output)?;
 
     #[derive(Serialize)]
     struct TransformOut {
@@ -348,10 +450,10 @@ pub fn run_sketch_transform(
     }
     let out = TransformOut {
         sketch_id: sk_id,
-        width_mm: bbox.size().x,
-        height_mm: bbox.size().y,
-        min_xy: [bbox.min.x, bbox.min.y],
-        max_xy: [bbox.max.x, bbox.max.y],
+        width_mm: bounds_mm[2] - bounds_mm[0],
+        height_mm: bounds_mm[3] - bounds_mm[1],
+        min_xy: [bounds_mm[0], bounds_mm[1]],
+        max_xy: [bounds_mm[2], bounds_mm[3]],
         entity_count,
         region_count,
         output_path: dest.display().to_string(),
@@ -377,7 +479,7 @@ pub fn run_sketch_import_2d(
     args: SketchImport2dArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let loaded = load_project_or_chipz(&args.project)?;
-    let mut doc = loaded.proj;
+    let doc = loaded.proj;
     let setup_id = match &args.setup {
         Some(sel) => {
             let idx = find_setup_index(&doc, Some(sel))?;
@@ -388,14 +490,6 @@ pub fn run_sketch_import_2d(
             .first()
             .map_or_else(|| "setup_1".to_string(), |s| s.id.clone()),
     };
-
-    let next_idx = doc.sketches.len() + 1;
-    let mut sk_id = format!("sketch_{next_idx}");
-    let mut suffix = next_idx;
-    while doc.sketches.iter().any(|s| s.id == sk_id) {
-        suffix += 1;
-        sk_id = format!("sketch_{suffix}");
-    }
 
     let dest_ref = args.output.as_deref().unwrap_or(args.project.as_path());
     let rel_vec = portable_model_path(Some(dest_ref), &args.input);
@@ -412,7 +506,7 @@ pub fn run_sketch_import_2d(
             import_dxf_path(
                 &args.input,
                 DxfImportOptions {
-                    sketch_id: sk_id.clone(),
+                    sketch_id: String::new(),
                     setup_id,
                     source_path: Some(rel_vec),
                     units: v_units,
@@ -426,7 +520,7 @@ pub fn run_sketch_import_2d(
             import_svg_path(
                 &args.input,
                 SvgImportOptions {
-                    sketch_id: sk_id.clone(),
+                    sketch_id: String::new(),
                     setup_id,
                     source_path: Some(rel_vec),
                     svg_dpi: args.svg_dpi,
@@ -455,9 +549,9 @@ pub fn run_sketch_import_2d(
         || args.fit_height.is_some()
         || args.center_origin
         || args.rotate.abs() > 1e-9;
-    let bbox = if needs_transform {
+    let initial_transform = if needs_transform {
         let scale = args.scale.unwrap_or(1.0);
-        let xform = SketchTransform2D {
+        Some(SketchTransform2D {
             scale_xy: (scale, scale),
             fit_width_mm: args.fit_width,
             fit_height_mm: args.fit_height,
@@ -465,20 +559,40 @@ pub fn run_sketch_import_2d(
             translate_mm: (0.0, 0.0),
             center_at_origin: args.center_origin,
             anchor: SketchTransformAnchor::GroupCenter,
-        };
-        let custom_fonts = doc.load_custom_fonts(args.project.parent());
-        sketch.transform_entities(&xform, Some(&custom_fonts))?
+        })
     } else {
-        sketch.bounding_box_2d().unwrap_or(chip_math::Aabb2::EMPTY)
+        None
     };
 
-    let entity_count = sketch.entities.len();
-    let region_count = sketch.regions.len();
-    let circle_count = sketch.circle_count();
-    let open_chain_count = sketch.open_chain_count();
-    doc.sketches.push(sketch);
-    mark_sketch_dependent_ops_dirty(&mut doc, &sk_id);
-    let dest = save_project_to_dest(&doc, &args.project, args.output)?;
+    let project_dir = loaded.dir.as_deref().or_else(|| args.project.parent());
+    let sctx = CliSketchContext::load(&doc, project_dir);
+    let qctx = sctx.as_query_context();
+    let mut session = ProjectSession::new(doc);
+
+    let (sketch_idx, sk_id, entity_count, region_count, bounds_mm) = match session
+        .execute_with_context(
+            ProjectCommand::AddSketch {
+                sketch: Box::new(sketch),
+                initial_transform,
+                undo_label: None,
+            },
+            &qctx,
+        )? {
+        CommandOutcome::SketchAdded {
+            sketch_idx,
+            sketch_id,
+            entity_count,
+            region_count,
+            bounds_mm,
+            ..
+        } => (sketch_idx, sketch_id, entity_count, region_count, bounds_mm),
+        _ => return Err("unexpected command outcome for AddSketch".into()),
+    };
+
+    let added = &session.doc().sketches[sketch_idx];
+    let circle_count = added.circle_count();
+    let open_chain_count = added.open_chain_count();
+    let dest = save_project_to_dest(session.doc(), &args.project, args.output)?;
 
     #[derive(Serialize)]
     struct Import2dOut {
@@ -493,13 +607,21 @@ pub fn run_sketch_import_2d(
         open_chain_count: usize,
         output_path: String,
     }
-    let valid = bbox.is_valid();
+    let (width_mm, height_mm, min_xy, max_xy) = match bounds_mm {
+        Some(b) => (
+            b[2] - b[0],
+            b[3] - b[1],
+            Some([b[0], b[1]]),
+            Some([b[2], b[3]]),
+        ),
+        None => (0.0, 0.0, None, None),
+    };
     let out = Import2dOut {
         sketch_id: sk_id,
-        width_mm: if valid { bbox.size().x } else { 0.0 },
-        height_mm: if valid { bbox.size().y } else { 0.0 },
-        min_xy: valid.then_some([bbox.min.x, bbox.min.y]),
-        max_xy: valid.then_some([bbox.max.x, bbox.max.y]),
+        width_mm,
+        height_mm,
+        min_xy,
+        max_xy,
         entity_count,
         region_count,
         circle_count,
