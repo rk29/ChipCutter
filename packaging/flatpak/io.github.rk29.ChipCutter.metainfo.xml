@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.55.0" date="2026-12-27">
+      <description>
+        <p>Core CAM editing architecture &amp; cross-surface parity release completing Phase 55 Command-Based Core Architecture Slice 2: Core CAM Editing Commands (p55-m1–p55-m5):</p>
+        <ul>
+          <li>Modularized crates/chip-project/src/commands/ and added 20 typed, serde-serializable ProjectCommand variants (31 total) covering Setup Configuration (D1: ConfigureSetupStock, ConfigureSetupWcs, ConfigureSetupRotary, SetSetupPostProfile, SetSetupTargetBodies, SetSetupCarryover), Keep-Out / Shared Avoid Regions (D3: Add/Update/Remove/ReorderSharedKeepOut, SetOperationKeepOutLink, SetSetupKeepOutForAllOps, PromoteLocalKeepOutToShared, DetachSharedKeepOutToLocal), and Operation Configuration, Tool Assignment, Selections, Holding Tabs, Machinability Advisor Fixes, and Derived Presets (D2), plus optional explicit_id/post_profile/tool_id fields on AddSetup and AddOperation.</li>
+          <li>Adopted all 20 Core CAM commands across desktop GUI, headless CLI, and MCP (extracting keepout_setup_config.rs and op_config_advisor.rs in chip-mcp), fixing transitive multi-setup carryover invalidation, RelativeCylinder and Simultaneous4Axis parity, scoped Rest Machining invalidation on keep-out and manual holding-tab edits, CLI op edit unrelated-status wiping, suppressed-operation advisor fixes, duplicate-ID and tool-compatibility validation, and embedded GUI MCP double-Undo recording.</li>
+          <li>Locked all 14 newly migrated pub helpers to pub(crate) (22 locked helpers total with zero external references), tightened command_encapsulation_guard.rs (retiring CLI legacy_doc_mut to 0 and MCP legacy_doc_mut to 1, deleting both keep-out .suppressed = allowlist entries, and banning direct .avoid_regions mutations in front-ends), and drove Command Architecture Burndown from 478 direct sites (58.3% routed) down to 365 direct sites (70.4% routed, -23.6%).</li>
+          <li>Promoted all 38 incoming Core CAM command-parity BDD scenarios across 3 new .feature files with zero edits to all 150 pre-existing .feature files (1,497 Active scenarios across 153 features; 4,290/4,290 per seed / 12,870/12,870 over 3 seeds; 0 @ignore, 0 @disabled, 0 unsupported; 18/18 honesty_guards at 0 allowlists; 0 new external Rust crates; 0 .rs files over 2,500 LOC).</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.54.0" date="2026-12-26">
       <description>
         <p>Measurement tools, architecture, &amp; behavioral verification release completing Phase 54 Command-Driven User-Facing Measurement Tools &amp; BDD Harness Migration (p54-m1–p54-m10):</p>
