@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{
+    document::MachineToolSwapSummary,
     patterns::{PartPatternReport, RemovePatternReport},
     placement::{AlignPartsReport, ArrangePartsReport},
     wizards::{FixturePlateApplyReport, FlipAxis},
@@ -513,6 +514,190 @@ pub enum CommandOutcome {
         invalidated_setup_ids: Vec<String>,
         invalidated_op_ids: Vec<String>,
     },
+
+    // ── D7: Project Properties, Tool Library, Material Presets, & Machine Swap ────────────────
+    ProjectPropertiesUpdated {
+        changed: bool,
+        setups_synced: bool,
+        presets_updated: usize,
+        sketches_reevaluated: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    MaterialPresetsApplied {
+        material_id: String,
+        material_name: String,
+        updated_op_count: usize,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    ProjectMachineSwapped {
+        target_machine_id: String,
+        target_machine_name: String,
+        summary: MachineToolSwapSummary,
+        pruned_tool_ids: Vec<ToolId>,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    ProjectToolAdded {
+        tool_id: ToolId,
+        tool_name: String,
+        tool_count: usize,
+    },
+    ProjectToolUpdated {
+        tool_id: ToolId,
+        new_tool_id: ToolId,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    ProjectToolDuplicated {
+        source_tool_id: ToolId,
+        new_tool_id: ToolId,
+        new_name: String,
+        new_tool_number: u32,
+        tool_count: usize,
+    },
+    ProjectToolRemoved {
+        tool_id: ToolId,
+        detached_op_ids: Vec<String>,
+        remaining_tools: usize,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    UnusedProjectToolsPruned {
+        removed_tool_ids: Vec<ToolId>,
+        remaining_tools: usize,
+    },
+    ProjectToolsSynced {
+        added_ids: Vec<ToolId>,
+        updated_ids: Vec<ToolId>,
+        pruned_ids: Vec<ToolId>,
+        tool_count: usize,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    ProjectToolPresetUpserted {
+        tool_id: ToolId,
+        preset_id: String,
+        created: bool,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    ProjectToolPresetRemoved {
+        tool_id: ToolId,
+        preset_id: String,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+
+    // ── D6: 2D Sketches, Typography, Vector Import, & Sketch Transforms ───────────────────────
+    SketchAdded {
+        sketch_idx: usize,
+        sketch_id: String,
+        name: String,
+        region_count: usize,
+        entity_count: usize,
+        bounds_mm: Option<[f64; 4]>,
+    },
+    SketchMetadataUpdated {
+        sketch_idx: usize,
+        sketch_id: String,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SketchDuplicated {
+        source_idx: usize,
+        new_idx: usize,
+        new_sketch_id: String,
+        new_name: String,
+    },
+    SketchRemoved {
+        removed_sketch_id: String,
+        removed_name: String,
+        remaining_sketches: usize,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SketchReordered {
+        from_idx: usize,
+        to_idx: usize,
+        changed: bool,
+    },
+    SketchEntityAdded {
+        sketch_idx: usize,
+        sketch_id: String,
+        entity_idx: usize,
+        entity_id: String,
+        region_count: usize,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SketchEntityUpdated {
+        sketch_idx: usize,
+        sketch_id: String,
+        entity_idx: usize,
+        entity_id: String,
+        changed: bool,
+        region_count: usize,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SketchEntityMoved {
+        sketch_idx: usize,
+        sketch_id: String,
+        entity_idx: usize,
+        entity_id: String,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SketchEntityDuplicated {
+        sketch_idx: usize,
+        sketch_id: String,
+        source_idx: usize,
+        new_idx: usize,
+        new_entity_id: String,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SketchEntityRemoved {
+        sketch_idx: usize,
+        sketch_id: String,
+        removed_entity_id: String,
+        remaining_entities: usize,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SketchEntityReordered {
+        sketch_idx: usize,
+        sketch_id: String,
+        from_idx: usize,
+        to_idx: usize,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SketchLayerTransformed {
+        sketch_idx: usize,
+        sketch_id: String,
+        entity_count: usize,
+        region_count: usize,
+        bounds_mm: [f64; 4],
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SketchesRebuilt {
+        rebuilt_sketch_ids: Vec<String>,
+        total_entity_count: usize,
+        total_region_count: usize,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
 }
 
 /// Validation errors returned by [`crate::ProjectSession::execute`] before any document or
@@ -673,4 +858,44 @@ pub enum CommandError {
     PatternFailed { reason: String },
     #[error("sheet nesting failed: {reason}")]
     NestFailed { reason: String },
+    #[error("unknown machine definition '{machine_id}'")]
+    UnknownMachine { machine_id: String },
+    #[error("invalid property '{field}': {reason}")]
+    InvalidProperty { field: &'static str, reason: String },
+    #[error(
+        "cutting tool '{tool_id}' is referenced by {op_count} operation(s); pass force=true to detach and remove"
+    )]
+    ToolInUse {
+        tool_id: String,
+        op_count: usize,
+        includes_clearing_ref: bool,
+    },
+    #[error("invalid geometry on cutting tool '{tool_id}': {reason}")]
+    InvalidToolGeometry { tool_id: String, reason: String },
+    #[error("invalid cutting parameter '{field}': {reason}")]
+    InvalidCuttingParams {
+        field: &'static str,
+        reason: &'static str,
+    },
+    #[error("cutting preset '{preset_id}' not found on tool '{tool_id}'")]
+    PresetNotFound { tool_id: String, preset_id: String },
+    #[error("invalid machine tool swap choice for '{tool_id}': {reason}")]
+    InvalidSwapChoice { tool_id: String, reason: String },
+    #[error("sketch index {sketch_idx} out of range (project has {sketch_count} sketch(es))")]
+    SketchOutOfRange {
+        sketch_idx: usize,
+        sketch_count: usize,
+    },
+    #[error(
+        "entity index {entity_idx} out of range in sketch #{sketch_idx} (sketch has {entity_count} entity(ies))"
+    )]
+    EntityOutOfRange {
+        sketch_idx: usize,
+        entity_idx: usize,
+        entity_count: usize,
+    },
+    #[error("invalid sketch entity: {reason}")]
+    InvalidSketchEntity { reason: String },
+    #[error("invalid 2D sketch transform: {reason}")]
+    InvalidSketchTransform { reason: String },
 }

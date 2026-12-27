@@ -88,7 +88,7 @@ pub use query::{
 pub use reload::{CadReloadReport, OperationReloadOutcome, rebind_project_to_reloaded_cad};
 pub use session::{
     CommandError, CommandOutcome, LayFlatTarget, ModelPosePatch, PartPosePatch, ProjectCommand,
-    ProjectSession, SelectionEditMode, SelectionTarget,
+    ProjectSession, SelectionEditMode, SelectionTarget, SketchEntityInsert, SwapToolChoice,
 };
 pub use toml_io::ProjectIoError;
 pub use validation::{

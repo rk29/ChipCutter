@@ -162,27 +162,127 @@ pub(crate) fn set_operation_suppressed_with_report(
     Some(mark_ops_dirty_with_rest_returning_ids(setup, &dirty_seeds))
 }
 
-/// Marks every operation across all Setups referencing `sketch_id` (plus downstream Rest ops) `Dirty`.
-pub fn mark_sketch_dependent_ops_dirty(project: &mut ProjectDocument, sketch_id: &str) {
-    for setup in &mut project.setups {
+/// Marks `affected_by_setup` operations `Dirty` together with any downstream
+/// `FromPrecedingOperations` Rest Machining operations in the same setup AND all operations in
+/// transitive downstream `carryover_from_setup_id` setups, returning deduplicated
+/// `(invalidated_setup_ids, invalidated_op_ids)`.
+pub(crate) fn mark_ops_dirty_with_rest_and_carryover(
+    project: &mut ProjectDocument,
+    affected_by_setup: &[(usize, Vec<usize>)],
+) -> (Vec<String>, Vec<String>) {
+    let mut dirty_setup_ids: Vec<String> = Vec::new();
+    let mut dirty_op_ids: Vec<String> = Vec::new();
+
+    for (setup_idx, op_indices) in affected_by_setup {
+        if op_indices.is_empty() {
+            continue;
+        }
+        let Some(setup) = project.setups.get_mut(*setup_idx) else {
+            continue;
+        };
+        let setup_dirty_ops = mark_ops_dirty_with_rest_returning_ids(setup, op_indices);
+        if !setup_dirty_ops.is_empty() {
+            if !dirty_setup_ids.iter().any(|id| id == &setup.id) {
+                dirty_setup_ids.push(setup.id.clone());
+            }
+            for oid in setup_dirty_ops {
+                if !dirty_op_ids.iter().any(|id| id == &oid) {
+                    dirty_op_ids.push(oid);
+                }
+            }
+        }
+    }
+
+    if dirty_setup_ids.is_empty() {
+        return (dirty_setup_ids, dirty_op_ids);
+    }
+
+    // Propagate transitively to downstream setups carrying over in-process stock from any dirty setup.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for setup in &mut project.setups {
+            if let Some(ref src_id) = setup.carryover_from_setup_id
+                && dirty_setup_ids.iter().any(|id| id == src_id)
+                && !dirty_setup_ids.iter().any(|id| id == &setup.id)
+            {
+                dirty_setup_ids.push(setup.id.clone());
+                for op in &mut setup.operations {
+                    op.mark_dirty();
+                    if !dirty_op_ids.iter().any(|id| id == &op.id) {
+                        dirty_op_ids.push(op.id.clone());
+                    }
+                }
+                changed = true;
+            }
+        }
+    }
+
+    (dirty_setup_ids, dirty_op_ids)
+}
+
+fn selection_references_sketch(sel: &GeometrySelectionItem, sketch_id: &str) -> bool {
+    match sel {
+        GeometrySelectionItem::SketchRegion { sketch_id: id, .. }
+        | GeometrySelectionItem::SketchEntity { sketch_id: id, .. }
+        | GeometrySelectionItem::SketchLayerAll { sketch_id: id, .. } => id == sketch_id,
+        _ => false,
+    }
+}
+
+/// Marks every operation across all Setups referencing `sketch_id` (via primary selections,
+/// local avoid selections, or linked shared keep-out regions), plus downstream Rest Machining
+/// operations and transitive carryover-dependent setups `Dirty`, returning
+/// `(invalidated_setup_ids, invalidated_op_ids)`.
+pub(crate) fn mark_sketch_dependent_ops_dirty_with_carryover(
+    project: &mut ProjectDocument,
+    sketch_id: &str,
+) -> (Vec<String>, Vec<String>) {
+    let sketch_region_ids: Vec<String> = project
+        .avoid_regions
+        .iter()
+        .filter(|r| {
+            r.selections
+                .iter()
+                .any(|s| selection_references_sketch(s, sketch_id))
+        })
+        .map(|r| r.id.clone())
+        .collect();
+
+    let mut affected_by_setup: Vec<(usize, Vec<usize>)> = Vec::new();
+    for (setup_idx, setup) in project.setups.iter().enumerate() {
         let affected: Vec<usize> = setup
             .operations
             .iter()
             .enumerate()
             .filter(|(_, op)| {
-                op.selections.iter().any(|s| match s {
-                    GeometrySelectionItem::SketchRegion { sketch_id: id, .. }
-                    | GeometrySelectionItem::SketchEntity { sketch_id: id, .. }
-                    | GeometrySelectionItem::SketchLayerAll { sketch_id: id, .. } => {
-                        id == sketch_id
-                    }
-                    _ => false,
-                })
+                op.selections
+                    .iter()
+                    .any(|s| selection_references_sketch(s, sketch_id))
+                    || op
+                        .avoid
+                        .selections
+                        .iter()
+                        .any(|s| selection_references_sketch(s, sketch_id))
+                    || op
+                        .avoid
+                        .shared_region_ids
+                        .iter()
+                        .any(|rid| sketch_region_ids.iter().any(|sr| sr == rid))
             })
             .map(|(idx, _)| idx)
             .collect();
-        mark_ops_dirty_with_rest(setup, &affected);
+        if !affected.is_empty() {
+            affected_by_setup.push((setup_idx, affected));
+        }
     }
+
+    mark_ops_dirty_with_rest_and_carryover(project, &affected_by_setup)
+}
+
+/// Marks every operation across all Setups referencing `sketch_id` (plus downstream Rest ops) `Dirty`.
+pub fn mark_sketch_dependent_ops_dirty(project: &mut ProjectDocument, sketch_id: &str) {
+    let _ = mark_sketch_dependent_ops_dirty_with_carryover(project, sketch_id);
 }
 
 /// Remaps an existing item index `idx` after moving `from_idx` to `dst_idx` within a slice.

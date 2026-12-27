@@ -169,6 +169,17 @@ fn classify_and_recommend_preset_for_material(
     (bucket, recommended)
 }
 
+/// Recommends an upgraded preset ID for `tool` under `material`, returning `None` when the
+/// operation's current preset is already an exact or auto match (or a valid family fallback with
+/// no exact match available).
+pub(crate) fn recommend_preset_for_material(
+    tool: &Tool,
+    current_preset_id: Option<&str>,
+    material: &WorkpieceMaterialProfile,
+) -> Option<String> {
+    classify_and_recommend_preset_for_material(tool, current_preset_id, material).1
+}
+
 /// Selects the initial `preset_id` for a newly assigned `tool` under `material`:
 /// returns the best authored preset ID when it is an [`PresetMatchQuality::Exact`] or
 /// [`PresetMatchQuality::FamilyFallback`] match, and [`AUTO_MATERIAL_PRESET_ID`] when no
@@ -1034,7 +1045,7 @@ pub struct ToolOperationRef {
 }
 
 /// User selection for a project tool when switching CNC machines.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ToolSwapChoice {
     ReplaceWith(Box<Tool>),
     KeepExisting,
@@ -1068,7 +1079,7 @@ impl MachineToolSwapPlan {
 }
 
 /// Summary returned after applying a [`MachineToolSwapPlan`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct MachineToolSwapSummary {
     pub replaced_tool_count: usize,
     pub updated_operation_count: usize,

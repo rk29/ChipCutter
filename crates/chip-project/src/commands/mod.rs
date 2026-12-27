@@ -10,7 +10,10 @@
 //! - `op_config`: D2 Operation Configuration, Tool Assignment, Selections, Holding Tabs, Advisor Fixes, & Derived Presets
 //! - `workholding`: D4 Workholding Fixtures, Modular Fixture-Plate Hardware, & Workholding Wizards
 //! - `placement`: D5 Part Placements, Model Pose, Arrange/Align, Patterns, & 2D Sheet Nesting
+//! - `project_tools`: D7 Project Properties, Tool Library, Material Presets, & Machine Swap
+//! - `sketches`: D6 2D Sketches, Typography, Vector Import, & Sketch Transforms
 
+pub(crate) mod dispatch;
 pub(crate) mod keepout;
 pub(crate) mod op_config;
 pub(crate) mod op_lifecycle;
@@ -18,14 +21,22 @@ pub(crate) mod outcome;
 pub(crate) mod placement;
 #[cfg(test)]
 mod placement_tests;
+pub(crate) mod project_tools;
+#[cfg(test)]
+mod project_tools_tests;
 pub(crate) mod setup_config;
 pub(crate) mod setup_lifecycle;
+pub(crate) mod sketches;
+#[cfg(test)]
+mod sketches_tests;
 #[cfg(test)]
 mod tests;
 pub(crate) mod workholding;
 pub(crate) mod workholding_helpers;
 #[cfg(test)]
 mod workholding_tests;
+
+use std::collections::BTreeMap;
 
 use chip_cad::BodyId;
 use chip_cam::{
@@ -34,20 +45,27 @@ use chip_cam::{
     SetupModelTransform, SetupPartPlacement, SheetNestSpec, StockConfig, StockTransform,
     TabPlacementMode, WcsConfig, WorkOffsetSlot,
 };
-use chip_math::ParamLength;
-use chip_tools::{Tool, ToolId, ToolLibrary};
+use chip_machines::MachineDefinition;
+use chip_math::{DisplayUnit, ParamLength};
+use chip_sketch::{SketchAnchor, SketchEntity, SketchLayer, SketchTransform2D};
+use chip_tools::{CuttingPreset, ProjectMaterialSelection, Tool, ToolId, ToolLibrary};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     document::{ModelEntry, ProjectDocument},
-    history::UndoHistory,
     placement::{ArrangePartsOptions, PartAlignMode, ZGroundMode},
-    query::QueryContext,
     wizards::{FixturePlateWorkflowConfig, FlipJigConfig, SoftJawConfig},
 };
 
+pub(crate) use dispatch::execute_project_command;
 pub use outcome::{CommandError, CommandOutcome};
 pub use placement::{LayFlatTarget, ModelPosePatch, PartPosePatch};
+pub use project_tools::SwapToolChoice;
+pub use sketches::SketchEntityInsert;
+
+fn default_true_bool() -> bool {
+    true
+}
 
 /// Serde helper preserving the distinction between an omitted field (`None`) and an explicit
 /// `null` (`Some(None)`) for `Option<Option<T>>` patch fields in JSON round-trips.
@@ -589,516 +607,247 @@ pub enum ProjectCommand {
         #[serde(default)]
         clear_only: bool,
     },
-}
 
-/// Validates and dispatches `cmd` transactionally against `doc`, `history`, and `ctx`.
-pub(crate) fn execute_project_command(
-    doc: &mut ProjectDocument,
-    history: &mut UndoHistory,
-    cmd: ProjectCommand,
-    ctx: &QueryContext<'_>,
-) -> Result<CommandOutcome, CommandError> {
-    match cmd {
-        // Setup Lifecycle
-        ProjectCommand::AddSetup {
-            name,
-            work_offset,
-            explicit_id,
-            post_profile,
-        } => setup_lifecycle::handle_add_setup(
-            doc,
-            history,
-            name,
-            work_offset,
-            explicit_id,
-            post_profile,
-        ),
-        ProjectCommand::DuplicateSetup { setup_idx, name } => {
-            setup_lifecycle::handle_duplicate_setup(doc, history, setup_idx, name)
-        }
-        ProjectCommand::RemoveSetup { setup_idx } => {
-            setup_lifecycle::handle_remove_setup(doc, history, setup_idx)
-        }
-        ProjectCommand::ReorderSetup { from_idx, to_slot } => {
-            setup_lifecycle::handle_reorder_setup(doc, history, from_idx, to_slot)
-        }
-        ProjectCommand::RenameSetup { setup_idx, name } => {
-            setup_lifecycle::handle_rename_setup(doc, history, setup_idx, name)
-        }
+    // ── D7: Project Properties, Tool Library, Material Presets, & Machine Swap (11 commands) ──
+    /// Updates project name, display units, workpiece material, and/or target CNC machine
+    /// definition (preserving 4th-axis rotary posts & syncing chuck dims on `sync_setups = true`,
+    /// re-evaluating parametric sketches via `ctx.custom_fonts` when `display_units` changes, and
+    /// optionally applying matching material presets with Rest + carryover dirtying).
+    UpdateProjectProperties {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display_units: Option<DisplayUnit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workpiece_material: Option<ProjectMaterialSelection>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine_definition: Option<Box<MachineDefinition>>,
+        #[serde(default)]
+        sync_setups: bool,
+        #[serde(default)]
+        apply_matching_presets: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_coalesce_key: Option<String>,
+    },
+    /// Optionally updates `doc.workpiece_material` and applies the best matching cutting presets
+    /// across both primary `op.tool_id` and V-Carve `clearing_tool_id` references with Rest
+    /// Machining + transitive carryover invalidation.
+    ApplyMatchingMaterialPresets {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workpiece_material: Option<ProjectMaterialSelection>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Atomically swaps the project's target CNC machine definition, remapping primary and
+    /// V-Carve clearing tool references according to `choices`, syncing setups, optionally pruning
+    /// unused cutters (sparing active clearing tools), and invalidating affected ops + Rest +
+    /// transitive carryover dependents.
+    SwapProjectMachine {
+        target_machine_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_machine_definition: Option<Box<MachineDefinition>>,
+        #[serde(default = "default_true_bool")]
+        sync_setups: bool,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        choices: BTreeMap<ToolId, SwapToolChoice>,
+        #[serde(default)]
+        prune_unused: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Adds a validated cutting tool to `doc.tools` in deterministic sorted order with duplicate
+    /// ID rejection and without dirtying unrelated operations.
+    AddProjectTool {
+        tool: Box<Tool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Updates an embedded cutting tool in `doc.tools` (validating geometry, unique sibling ID,
+    /// and presets), maintaining deterministic sort order and marking all referencing operations
+    /// (primary or V-Carve clearing) + downstream Rest + transitive carryover dependents `Dirty`.
+    UpdateProjectTool {
+        tool_id: ToolId,
+        tool: Box<Tool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_coalesce_key: Option<String>,
+    },
+    /// Clones an embedded project tool with a collision-free ID and next available tool number in
+    /// deterministic sorted order without dirtying existing operations.
+    DuplicateProjectTool {
+        tool_id: ToolId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_id: Option<ToolId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_tool_number: Option<u32>,
+    },
+    /// Removes an embedded project tool, protecting both primary and V-Carve clearing references
+    /// unless `force == true` (which detaches references and dirties ops + Rest + carryover).
+    RemoveProjectTool {
+        tool_id: ToolId,
+        #[serde(default)]
+        force: bool,
+    },
+    /// Removes all unreferenced embedded project tools (sparing both primary and active V-Carve
+    /// clearing tools) under one Undo snapshot, with zero-Undo no-op when none are idle.
+    PruneUnusedProjectTools {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Atomically syncs one or more validated tools into `doc.tools` (supporting single-tool sync,
+    /// machine-library sync, and Fusion 360 import), optionally overwriting matching IDs and
+    /// pruning unused tools, and marking ops referencing updated tools (primary or V-Carve
+    /// clearing) + Rest + transitive carryover dependents `Dirty`.
+    SyncProjectTools {
+        tools: Vec<Tool>,
+        #[serde(default = "default_true_bool")]
+        overwrite_existing: bool,
+        #[serde(default)]
+        prune_unused: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Validates and upserts a [`CuttingPreset`] on an embedded project tool, marking referencing
+    /// operations (primary or V-Carve clearing) + Rest + transitive carryover dependents `Dirty`.
+    UpsertProjectToolPreset {
+        tool_id: ToolId,
+        preset: Box<CuttingPreset>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Removes a [`CuttingPreset`] from an embedded project tool, clears dangling preset
+    /// references, and marks affected ops + Rest + transitive carryover dependents `Dirty`.
+    RemoveProjectToolPreset { tool_id: ToolId, preset_id: String },
 
-        // Operation Lifecycle
-        ProjectCommand::AddOperation {
-            setup_idx,
-            kind,
-            adaptive_2d,
-            name,
-            tool_library,
-            explicit_id,
-            tool_id,
-        } => op_lifecycle::handle_add_operation(
-            doc,
-            history,
-            setup_idx,
-            kind,
-            adaptive_2d,
-            name,
-            tool_library,
-            explicit_id,
-            tool_id,
-        ),
-        ProjectCommand::DuplicateOperation {
-            setup_idx,
-            op_idx,
-            name,
-        } => op_lifecycle::handle_duplicate_operation(doc, history, setup_idx, op_idx, name),
-        ProjectCommand::RemoveOperation { setup_idx, op_idx } => {
-            op_lifecycle::handle_remove_operation(doc, history, setup_idx, op_idx)
-        }
-        ProjectCommand::ReorderOperation {
-            setup_idx,
-            from_idx,
-            to_slot,
-        } => op_lifecycle::handle_reorder_operation(doc, history, setup_idx, from_idx, to_slot),
-        ProjectCommand::SetOperationSuppressed {
-            setup_idx,
-            op_idx,
-            suppressed,
-        } => op_lifecycle::handle_set_operation_suppressed(
-            doc, history, setup_idx, op_idx, suppressed,
-        ),
-        ProjectCommand::SetOperationBottomHeightWcs {
-            setup_idx,
-            op_idx,
-            z_wcs,
-        } => op_lifecycle::handle_set_operation_bottom_height_wcs(
-            doc, history, setup_idx, op_idx, z_wcs,
-        ),
-
-        // D1: Setup Configuration
-        ProjectCommand::ConfigureSetupStock {
-            setup_idx,
-            stock,
-            stock_transform,
-        } => setup_config::handle_configure_setup_stock(
-            doc,
-            history,
-            setup_idx,
-            stock,
-            stock_transform,
-        ),
-        ProjectCommand::ConfigureSetupWcs {
-            setup_idx,
-            wcs_slot,
-            wcs,
-            heights,
-            emit_probe_datum_macro,
-        } => setup_config::handle_configure_setup_wcs(
-            doc,
-            history,
-            setup_idx,
-            wcs_slot,
-            wcs.map(|b| *b),
-            heights,
-            emit_probe_datum_macro,
-        ),
-        ProjectCommand::ConfigureSetupRotary { setup_idx, rotary } => {
-            setup_config::handle_configure_setup_rotary(doc, history, setup_idx, rotary)
-        }
-        ProjectCommand::SetSetupPostProfile {
-            setup_idx,
-            post_profile,
-        } => setup_config::handle_set_setup_post_profile(doc, history, setup_idx, post_profile),
-        ProjectCommand::SetSetupTargetBodies {
-            setup_idx,
-            target_bodies,
-        } => setup_config::handle_set_setup_target_bodies(doc, history, setup_idx, target_bodies),
-        ProjectCommand::SetSetupCarryover {
-            setup_idx,
-            carryover_from_setup_id,
-        } => setup_config::handle_set_setup_carryover(
-            doc,
-            history,
-            setup_idx,
-            carryover_from_setup_id,
-        ),
-
-        // D3: Keep-Out / Shared Avoid Regions
-        ProjectCommand::AddSharedKeepOut {
-            id,
-            name,
-            selections,
-            fixture_ids,
-            radial_clearance,
-            axial_clearance,
-            suppressed,
-            insert_at,
-            link_to_op,
-        } => keepout::handle_add_shared_keepout(
-            doc,
-            history,
-            keepout::AddKeepOutArgs {
-                id,
-                name,
-                selections,
-                fixture_ids,
-                radial_clearance,
-                axial_clearance,
-                suppressed,
-                insert_at,
-                link_to_op,
-            },
-        ),
-        ProjectCommand::UpdateSharedKeepOut {
-            region_id,
-            name,
-            selections,
-            fixture_ids,
-            radial_clearance,
-            axial_clearance,
-            suppressed,
-        } => keepout::handle_update_shared_keepout(
-            doc,
-            history,
-            keepout::UpdateKeepOutArgs {
-                region_id,
-                name,
-                selections,
-                fixture_ids,
-                radial_clearance,
-                axial_clearance,
-                suppressed,
-            },
-        ),
-        ProjectCommand::RemoveSharedKeepOut { region_id } => {
-            keepout::handle_remove_shared_keepout(doc, history, region_id)
-        }
-        ProjectCommand::ReorderSharedKeepOut { from_idx, to_slot } => {
-            keepout::handle_reorder_shared_keepout(doc, history, from_idx, to_slot)
-        }
-        ProjectCommand::SetOperationKeepOutLink {
-            setup_idx,
-            op_idx,
-            region_id,
-            linked,
-        } => keepout::handle_set_operation_keepout_link(
-            doc, history, setup_idx, op_idx, region_id, linked,
-        ),
-        ProjectCommand::SetSetupKeepOutForAllOps {
-            setup_idx,
-            region_id,
-            linked,
-            avoid_all_fixtures,
-        } => keepout::handle_set_setup_keepout_for_all_ops(
-            doc,
-            history,
-            setup_idx,
-            region_id,
-            linked,
-            avoid_all_fixtures,
-        ),
-        ProjectCommand::PromoteLocalKeepOutToShared {
-            setup_idx,
-            op_idx,
-            name,
-        } => keepout::handle_promote_local_keepout_to_shared(doc, history, setup_idx, op_idx, name),
-        ProjectCommand::DetachSharedKeepOutToLocal {
-            setup_idx,
-            op_idx,
-            region_id,
-        } => keepout::handle_detach_shared_keepout_to_local(
-            doc, history, setup_idx, op_idx, region_id,
-        ),
-
-        // D2: Operation Configuration, Selections, Holding Tabs, & Advisor Fixes
-        ProjectCommand::UpdateOperationConfig {
-            setup_idx,
-            op_idx,
-            operation,
-            undo_label,
-            embed_tools,
-        } => op_config::handle_update_operation_config(
-            doc,
-            history,
-            setup_idx,
-            op_idx,
-            *operation,
-            undo_label,
-            embed_tools,
-        ),
-        ProjectCommand::AssignOperationTool {
-            setup_idx,
-            op_idx,
-            tool,
-            preset_id,
-            clear_feed_overrides,
-        } => op_config::handle_assign_operation_tool(
-            doc,
-            history,
-            setup_idx,
-            op_idx,
-            tool,
-            preset_id,
-            clear_feed_overrides,
-        ),
-        ProjectCommand::SetOperationSelections {
-            setup_idx,
-            op_idx,
-            target,
-            mode,
-            items,
-        } => op_config::handle_set_operation_selections(
-            doc, history, setup_idx, op_idx, target, mode, items,
-        ),
-        ProjectCommand::SetOperationHoldingTabs {
-            setup_idx,
-            op_idx,
-            enabled,
-            placement,
-            manual_anchors,
-            undo_label,
-        } => op_config::handle_set_operation_holding_tabs(
-            doc,
-            history,
-            setup_idx,
-            op_idx,
-            enabled,
-            placement,
-            manual_anchors,
-            undo_label,
-        ),
-        ProjectCommand::ApplyMachinabilityFix {
-            setup_idx,
-            op_idx,
-            fix,
-        } => op_config::handle_apply_machinability_fix(doc, history, setup_idx, op_idx, fix),
-        ProjectCommand::MaterializeOperationDerivedPreset {
-            setup_idx,
-            op_idx,
-            tool_fallback,
-            max_spindle_rpm,
-        } => op_config::handle_materialize_operation_derived_preset(
-            doc,
-            history,
-            setup_idx,
-            op_idx,
-            tool_fallback,
-            max_spindle_rpm,
-        ),
-
-        // D4: Workholding Fixtures, Modular Fixture-Plate Hardware, & Wizards
-        ProjectCommand::AddFixture {
-            setup_idx,
-            fixture,
-            register_fixture_model,
-            undo_label,
-        } => workholding::handle_add_fixture(
-            doc,
-            history,
-            setup_idx,
-            *fixture,
-            register_fixture_model,
-            undo_label,
-        ),
-        ProjectCommand::UpdateFixture {
-            setup_idx,
-            fixture_idx,
-            fixture,
-            undo_label,
-        } => workholding::handle_update_fixture(
-            doc,
-            history,
-            setup_idx,
-            fixture_idx,
-            *fixture,
-            undo_label,
-        ),
-        ProjectCommand::ReplaceSetupFixtures {
-            setup_idx,
-            fixtures,
-            undo_label,
-        } => workholding::handle_replace_setup_fixtures(
-            doc, history, setup_idx, fixtures, undo_label,
-        ),
-        ProjectCommand::RemoveFixture {
-            setup_idx,
-            fixture_idx,
-        } => workholding::handle_remove_fixture(doc, history, setup_idx, fixture_idx),
-        ProjectCommand::DuplicateFixture {
-            setup_idx,
-            fixture_idx,
-        } => workholding::handle_duplicate_fixture(doc, history, setup_idx, fixture_idx),
-        ProjectCommand::ReorderFixture {
-            setup_idx,
-            from_idx,
-            to_slot,
-        } => workholding::handle_reorder_fixture(doc, history, setup_idx, from_idx, to_slot),
-        ProjectCommand::SetSetupAutoAvoidFixtures { setup_idx, enabled } => {
-            workholding::handle_set_setup_auto_avoid_fixtures(doc, history, setup_idx, enabled)
-        }
-        ProjectCommand::AddPlateDowelPin {
-            setup_idx,
-            fixture_idx,
-            pin,
-            snap_to_nearest_valid,
-        } => workholding::handle_add_plate_dowel_pin(
-            doc,
-            history,
-            setup_idx,
-            fixture_idx,
-            pin,
-            snap_to_nearest_valid,
-        ),
-        ProjectCommand::UpdatePlateDowelPin {
-            setup_idx,
-            fixture_idx,
-            pin_idx,
-            pin,
-            snap_to_nearest_valid,
-        } => workholding::handle_update_plate_dowel_pin(
-            doc,
-            history,
-            setup_idx,
-            fixture_idx,
-            pin_idx,
-            pin,
-            snap_to_nearest_valid,
-        ),
-        ProjectCommand::AddPlateClamp {
-            setup_idx,
-            fixture_idx,
-            clamp,
-            snap_to_nearest_valid,
-        } => workholding::handle_add_plate_clamp(
-            doc,
-            history,
-            setup_idx,
-            fixture_idx,
-            clamp,
-            snap_to_nearest_valid,
-        ),
-        ProjectCommand::UpdatePlateClamp {
-            setup_idx,
-            fixture_idx,
-            clamp_idx,
-            clamp,
-            snap_to_nearest_valid,
-        } => workholding::handle_update_plate_clamp(
-            doc,
-            history,
-            setup_idx,
-            fixture_idx,
-            clamp_idx,
-            clamp,
-            snap_to_nearest_valid,
-        ),
-        ProjectCommand::RemovePlateHardware {
-            setup_idx,
-            fixture_idx,
-            hardware_id,
-        } => workholding::handle_remove_plate_hardware(
-            doc,
-            history,
-            setup_idx,
-            fixture_idx,
-            hardware_id,
-        ),
-        ProjectCommand::ApplyFlipJigWizard { setup_idx, config } => {
-            workholding::handle_apply_flip_jig_wizard(doc, history, setup_idx, *config, ctx)
-        }
-        ProjectCommand::ApplySoftJawWizard { setup_idx, config } => {
-            workholding::handle_apply_soft_jaw_wizard(doc, history, setup_idx, *config, ctx)
-        }
-        ProjectCommand::ApplyFixturePlateWizard { setup_idx, config } => {
-            workholding::handle_apply_fixture_plate_wizard(doc, history, setup_idx, *config, ctx)
-        }
-
-        // D5: Part Placements, Model Pose, Arrange/Align, Patterns, & Sheet Nesting
-        ProjectCommand::SetSetupModelPose {
-            setup_idx,
-            transform,
-            patch,
-            undo_label,
-        } => placement::handle_set_setup_model_pose(
-            doc, history, setup_idx, transform, patch, undo_label, ctx,
-        ),
-        ProjectCommand::SetSetupPartPlacement {
-            setup_idx,
-            model_id,
-            body_index,
-            instance_id,
-            transform,
-            patch,
-            mirror_x,
-            mirror_y,
-            included,
-            z_ground,
-            undo_label,
-        } => placement::handle_set_setup_part_placement(
-            doc,
-            history,
-            placement::SetPartPlacementArgs {
-                setup_idx,
-                model_id,
-                body_index,
-                instance_id,
-                transform,
-                patch,
-                mirror_x,
-                mirror_y,
-                included,
-                z_ground,
-                undo_label,
-            },
-            ctx,
-        ),
-        ProjectCommand::ReplaceSetupPartPlacements {
-            setup_idx,
-            placements,
-            undo_label,
-        } => placement::handle_replace_setup_part_placements(
-            doc, history, setup_idx, placements, undo_label,
-        ),
-        ProjectCommand::ArrangeSetupParts { setup_idx, options } => {
-            placement::handle_arrange_setup_parts(doc, history, setup_idx, options, ctx)
-        }
-        ProjectCommand::AlignSetupParts {
-            setup_idx,
-            mode,
-            part_keys,
-            reference_part,
-        } => placement::handle_align_setup_parts(
-            doc,
-            history,
-            setup_idx,
-            mode,
-            part_keys,
-            reference_part,
-            ctx,
-        ),
-        ProjectCommand::ApplyPartPattern {
-            setup_idx,
-            specs,
-            undo_label,
-        } => placement::handle_apply_part_pattern(doc, history, setup_idx, specs, undo_label, ctx),
-        ProjectCommand::RemovePartPattern {
-            setup_idx,
-            pattern_id,
-            clear_sheet_nest,
-        } => placement::handle_remove_part_pattern(
-            doc,
-            history,
-            setup_idx,
-            pattern_id,
-            clear_sheet_nest,
-        ),
-        ProjectCommand::NestSetupSheet { setup_idx, spec } => {
-            placement::handle_nest_setup_sheet(doc, history, setup_idx, *spec, ctx)
-        }
-        ProjectCommand::MigrateLegacyModelPose {
-            setup_idx,
-            clear_only,
-        } => placement::handle_migrate_legacy_model_pose(doc, history, setup_idx, clear_only),
-    }
+    // ── D6: 2D Sketches, Typography, Vector Import, & Sketch Transforms (13 commands) ─────────
+    /// Appends a validated [`SketchLayer`] (covering Setup-XY, Planar-Face, & DXF/SVG imports)
+    /// with collision-free ID allocation, optional pre-validated `initial_transform`, expression
+    /// evaluation, and custom-font region rebuild via `ctx.custom_fonts`.
+    AddSketch {
+        sketch: Box<SketchLayer>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        initial_transform: Option<SketchTransform2D>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Updates sketch `name`, `visible`, `cut_depth_default`, and/or `anchor` with atomic Undo
+    /// (including visibility toggles); pure `name`/`visible` edits preserve clean ops, while
+    /// `anchor` (3D face rebind) or `cut_depth_default` edits finalize & dirty ops + Rest + carryover.
+    UpdateSketchMetadata {
+        sketch_idx: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visible: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cut_depth_default: Option<ParamLength>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor: Option<SketchAnchor>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_coalesce_key: Option<String>,
+    },
+    /// Clones `doc.sketches[sketch_idx]` directly below it with a collision-free ID and custom-font
+    /// region rebuild.
+    DuplicateSketch { sketch_idx: usize },
+    /// Removes `doc.sketches[sketch_idx]` and marks dependent ops + Rest + transitive carryover
+    /// setups `Dirty`.
+    RemoveSketch { sketch_idx: usize },
+    /// Moves `doc.sketches[from_idx]` to insertion slot `to_slot` with zero-Undo no-op detection.
+    ReorderSketch { from_idx: usize, to_slot: usize },
+    /// Inserts an explicit [`chip_sketch::SketchEntityEntry`] or quick preset into
+    /// `doc.sketches[sketch_idx]` with collision-free ID allocation, finite geometry validation,
+    /// custom-font region rebuild, and Rest + carryover dirtying.
+    AddSketchEntity {
+        sketch_idx: usize,
+        entity: SketchEntityInsert,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Updates metadata (`id`, `name`, `sub_layer`, `is_construction`) and/or geometry (`entity`)
+    /// on `doc.sketches[sketch_idx].entities[entity_idx]`, preserving clean ops on pure renames
+    /// and finalizing with `ctx.custom_fonts` + Rest/carryover dirtying on geometric edits.
+    UpdateSketchEntity {
+        sketch_idx: usize,
+        entity_idx: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "double_option::deserialize"
+        )]
+        sub_layer: Option<Option<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is_construction: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entity: Option<Box<SketchEntity>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_coalesce_key: Option<String>,
+    },
+    /// Translates `doc.sketches[sketch_idx].entities[entity_idx]` by finite `(dx, dy)` mm,
+    /// normalizing legacy `Circle::center_xy`, rebuilding regions with `ctx.custom_fonts`, and
+    /// dirtying dependent ops + Rest + transitive carryover setups.
+    MoveSketchEntity {
+        sketch_idx: usize,
+        entity_idx: usize,
+        dx: f64,
+        dy: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_coalesce_key: Option<String>,
+    },
+    /// Clones `doc.sketches[sketch_idx].entities[entity_idx]` directly beneath it with a
+    /// collision-free ID, custom-font region rebuild, and Rest + carryover dirtying.
+    DuplicateSketchEntity {
+        sketch_idx: usize,
+        entity_idx: usize,
+    },
+    /// Removes `doc.sketches[sketch_idx].entities[entity_idx]`, rebuilds regions with
+    /// `ctx.custom_fonts`, and marks dependent ops + Rest + transitive carryover setups `Dirty`.
+    RemoveSketchEntity {
+        sketch_idx: usize,
+        entity_idx: usize,
+    },
+    /// Moves `doc.sketches[sketch_idx].entities[from_idx]` to insertion slot `to_slot`, rebuilds
+    /// regions with `ctx.custom_fonts`, and marks dependent ops + Rest + carryover setups `Dirty`.
+    ReorderSketchEntity {
+        sketch_idx: usize,
+        from_idx: usize,
+        to_slot: usize,
+    },
+    /// Applies a pre-validated atomic 2D affine [`SketchTransform2D`] across every entity in
+    /// `doc.sketches[sketch_idx]` (rejecting zero/non-finite scale before mutating or recording
+    /// Undo), rebuilding regions with `ctx.custom_fonts` and dirtying dependent ops + Rest +
+    /// transitive carryover setups.
+    TransformSketchLayer {
+        sketch_idx: usize,
+        transform: SketchTransform2D,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Re-evaluates parametric expressions and rebuilds closed regions with `ctx.custom_fonts` for
+    /// one targeted sketch or all sketches (`sketch_idx == None`), marking dependent ops + Rest +
+    /// transitive carryover setups `Dirty`.
+    RebuildSketches {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sketch_idx: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
 }
 
 pub(crate) fn validate_setup_idx(
