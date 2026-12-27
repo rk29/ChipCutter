@@ -13,11 +13,11 @@ use chip_post::{
     validate_safe_output_filename,
 };
 use chip_project::{
-    AllSetupsSimRequest, BatchGenerationReport, ProjectDocument, ProjectQuery, ProjectSession,
-    QueryContext, QueryOutcome, SetupPostRequest, SetupSimRequest, ToolpathCache,
-    analyze_project_machinability, export_chipz_bundle, generate_project_blocking_with_parts,
-    post_process_project_setup, resolve_setup_kinematics, setup_requires_volumetric_sim,
-    simulate_all_setups_with_parts, simulate_project_setup_with_parts, unpack_chipz_bundle,
+    AllSetupsSimRequest, BatchGenerationReport, GenerationScope, ProjectDocument, ProjectQuery,
+    ProjectSession, QueryContext, QueryOutcome, SetupPostRequest, SetupSimRequest, ToolpathCache,
+    analyze_project_machinability, export_chipz_bundle, post_process_project_setup,
+    resolve_setup_kinematics, setup_requires_volumetric_sim, simulate_all_setups_with_parts,
+    simulate_project_setup_with_parts, unpack_chipz_bundle,
     validate_project_with_machine_and_parts,
 };
 use chip_sim::{
@@ -101,15 +101,15 @@ pub(crate) fn tool_advisor_check(
 }
 
 pub(crate) fn tool_validate(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &LoadedCadAssets,
     cache: &mut ToolpathCache,
     ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
-    let machine = resolve_machine_for_session(project, ctx, arg_str(args, "machine"))?;
+    let machine = resolve_machine_for_session(session.doc(), ctx, arg_str(args, "machine"))?;
     let report = validate_project_with_machine_and_parts(
-        project,
+        session.doc(),
         ctx.project_dir.as_deref(),
         Some(&assets.part_cads),
         Some(&machine),
@@ -117,8 +117,7 @@ pub(crate) fn tool_validate(
     let mut passed = report.is_valid();
 
     let gen_summary = if arg_bool(args, "generate").unwrap_or(false) {
-        let gen_rep = generate_project_blocking_with_parts(
-            project,
+        let gen_rep = session.generate_blocking_with_parts(
             &assets.part_cads,
             ctx.project_dir.as_deref(),
             cache,
@@ -138,7 +137,8 @@ pub(crate) fn tool_validate(
 
     let strict_physics = arg_bool(args, "strict_physics").unwrap_or(false);
     let physics = if strict_physics || arg_bool(args, "physics").unwrap_or(false) {
-        let phys = analyze_project_machinability(project, &machine, Some(assets.primary_cad()));
+        let phys =
+            analyze_project_machinability(session.doc(), &machine, Some(assets.primary_cad()));
         if strict_physics && phys.critical_count > 0 {
             passed = false;
         }
@@ -148,7 +148,7 @@ pub(crate) fn tool_validate(
     };
 
     Ok(json!({
-        "project_name": project.project_name,
+        "project_name": session.doc().project_name,
         "machine_id": machine.id,
         "passed": passed,
         "error_count": report.error_count(),
@@ -159,20 +159,36 @@ pub(crate) fn tool_validate(
     }))
 }
 
-/// Runs blocking parallel toolpath generation against `project` (Phase 1 of MCP `generate`).
+/// Runs blocking parallel toolpath generation against `session` (Phase 1 of MCP `generate`),
+/// honoring read-only `GenerationScope` filtering when `setup`/`setup_id` or `op`/`op_id` is
+/// supplied so unrelated operations' `suppressed` flags and statuses stay untouched.
 pub(crate) fn exec_generate_mutation(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &LoadedCadAssets,
     cache: &mut ToolpathCache,
     ctx: &McpSessionContext,
-) -> BatchGenerationReport {
-    generate_project_blocking_with_parts(
-        project,
-        &assets.part_cads,
-        ctx.project_dir.as_deref(),
-        cache,
-        assets.cad_revision,
-    )
+    args: &Value,
+) -> Result<BatchGenerationReport, String> {
+    let setup_filter = arg_str(args, "setup").or_else(|| arg_str(args, "setup_id"));
+    let op_filter = arg_str(args, "op").or_else(|| arg_str(args, "op_id"));
+    let scope = GenerationScope::from_filters(session.doc(), setup_filter, op_filter)
+        .map_err(|e| e.to_string())?;
+    if scope.is_all() {
+        Ok(session.generate_blocking_with_parts(
+            &assets.part_cads,
+            ctx.project_dir.as_deref(),
+            cache,
+            assets.cad_revision,
+        ))
+    } else {
+        Ok(session.generate_blocking_with_parts_filtered(
+            &assets.part_cads,
+            ctx.project_dir.as_deref(),
+            cache,
+            assets.cad_revision,
+            &scope,
+        ))
+    }
 }
 
 /// Projects `generate` MCP JSON output via [`ProjectQuery::InspectToolpathSummary`] (Part A4),
@@ -196,8 +212,11 @@ pub(crate) fn build_generate_response(
     let mut cl_ops = BTreeMap::new();
     let mut total_est_sec = 0.0_f64;
 
+    let setup_filter = arg_str(args, "setup").or_else(|| arg_str(args, "setup_id"));
+    let op_filter = arg_str(args, "op").or_else(|| arg_str(args, "op_id"));
+
     for (si, s) in project.setups.iter().enumerate() {
-        if let Some(sf) = arg_str(args, "setup")
+        if let Some(sf) = setup_filter
             && !s.id.eq_ignore_ascii_case(sf)
             && !s.name.eq_ignore_ascii_case(sf)
             && sf.parse::<usize>().ok() != Some(si)
@@ -218,7 +237,7 @@ pub(crate) fn build_generate_response(
         };
 
         for op_sum in &summary.operations {
-            if let Some(of) = arg_str(args, "op")
+            if let Some(of) = op_filter
                 && !op_sum.op_id.eq_ignore_ascii_case(of)
                 && !op_sum.op_name.eq_ignore_ascii_case(of)
             {
@@ -298,7 +317,7 @@ pub(crate) struct SimulateRunMeta {
 /// Runs simulation (Phase 1 of MCP `simulate`) and populates `sim_results[setup.id]` for every
 /// simulated setup.
 pub(crate) fn exec_simulate_mutation(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &LoadedCadAssets,
     cache: &mut ToolpathCache,
     sim_results: &mut BTreeMap<String, SetupSimulationResult>,
@@ -322,11 +341,10 @@ pub(crate) fn exec_simulate_mutation(
         .max(1e-4);
 
     if let Some(cl_path) = arg_str(args, "cl_bundle_path") {
-        load_cl_bundle_into_cache(project, ctx, cl_path, assets.cad_revision, cache)?;
+        load_cl_bundle_into_cache(session.doc(), ctx, cl_path, assets.cad_revision, cache)?;
     } else {
         // Ensure toolpaths are generated before simulation.
-        let gen_rep = generate_project_blocking_with_parts(
-            project,
+        let gen_rep = session.generate_blocking_with_parts(
             &assets.part_cads,
             ctx.project_dir.as_deref(),
             cache,
@@ -339,6 +357,7 @@ pub(crate) fn exec_simulate_mutation(
             ));
         }
     }
+    let project = session.doc();
 
     let mut engine = match arg_str(args, "engine").unwrap_or("heightmap") {
         "tri-dexel" | "tri_dexel" => SimEngineKind::TriDexel,
@@ -899,7 +918,7 @@ pub(crate) fn tool_simulate_query_only(
 }
 
 pub(crate) fn tool_build_gcode(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &LoadedCadAssets,
     cache: &mut ToolpathCache,
     ctx: &McpSessionContext,
@@ -910,9 +929,9 @@ pub(crate) fn tool_build_gcode(
     let post_override = arg_str(args, "post");
 
     // 1. Validate project
-    let machine = resolve_machine_for_session(project, ctx, None)?;
+    let machine = resolve_machine_for_session(session.doc(), ctx, None)?;
     let val = validate_project_with_machine_and_parts(
-        project,
+        session.doc(),
         ctx.project_dir.as_deref(),
         Some(&assets.part_cads),
         Some(&machine),
@@ -926,8 +945,7 @@ pub(crate) fn tool_build_gcode(
     }
 
     // 2. Generate toolpaths
-    let gen_rep = generate_project_blocking_with_parts(
-        project,
+    let gen_rep = session.generate_blocking_with_parts(
         &assets.part_cads,
         ctx.project_dir.as_deref(),
         cache,
@@ -939,6 +957,7 @@ pub(crate) fn tool_build_gcode(
             gen_rep.errors
         ));
     }
+    let project = session.doc();
 
     let setup_indices: Vec<usize> = if let Some(sf) = arg_str(args, "setup") {
         vec![find_setup_index(project, Some(sf))?]
@@ -1202,12 +1221,12 @@ mod tests {
     use chip_cam::{HeightReference, OperationStatus, WorkOffsetSlot};
 
     fn mark_setup_ops_clean(state: &mut McpSessionState, setup_idx: usize) {
-        let mut doc = state.session.doc().clone();
-        for op in &mut doc.setups[setup_idx].operations {
-            op.runtime_status = OperationStatus::Clean;
+        let count = state.project().setups[setup_idx].operations.len();
+        for oi in 0..count {
+            state
+                .session
+                .set_operation_runtime_status(setup_idx, oi, OperationStatus::Clean);
         }
-        let hist = state.session.legacy_history_mut().clone();
-        state.session = ProjectSession::from_parts(doc, hist);
     }
 
     #[test]

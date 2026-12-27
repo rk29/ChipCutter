@@ -6,7 +6,7 @@ use super::*;
 use chip_cad::{CadKernel, MonstertruckKernel};
 use chip_cam::{
     Operation, OperationKind, OperationStatus, PinWcsZDatum, RestMachiningMode, Setup,
-    SharedAvoidRegion, WcsOriginMode, WorkOffsetSlot,
+    WcsOriginMode, WorkOffsetSlot,
 };
 use chip_project::{ModelEntry, ModelRole};
 
@@ -101,10 +101,19 @@ fn plate_clamp_preserves_distinct_bolt_diameter_and_strap_height() {
 #[test]
 fn model_fixture_unique_ids_after_deletion_and_carryover_dirtying() {
     let (mut session, assets) = make_session_with_bracket();
-    session.legacy_doc_mut().models.push(ModelEntry {
-        role: ModelRole::Fixture,
-        ..ModelEntry::new("jig_mesh", "jig.stl", "")
-    });
+    session
+        .execute(ProjectCommand::AddModel {
+            entry: ModelEntry {
+                role: ModelRole::Fixture,
+                ..ModelEntry::new("jig_mesh", "jig.stl", "")
+            },
+            explicit_id: Some("jig_mesh".to_string()),
+            insert_at: None,
+            upsert: false,
+            record_undo: false,
+            undo_label: None,
+        })
+        .expect("add jig fixture model");
 
     let f1 = tool_workholding_add(
         &mut session,
@@ -175,32 +184,54 @@ fn workholding_remove_prunes_refs_resets_datum_pin_and_supports_undo() {
 
     // Bind op avoid fixture_ids, shared keep-out region, and WCS FixtureDatumPin, then mark Clean
     {
-        let doc = session.legacy_doc_mut();
-        doc.setups[0].operations[0]
-            .avoid
-            .fixture_ids
-            .push(plate_id.clone());
-        doc.avoid_regions.push(SharedAvoidRegion {
-            id: "ko_plate".to_string(),
-            name: "Plate Keepout".to_string(),
-            selections: Vec::new(),
-            fixture_ids: vec![plate_id.clone()],
-            radial_clearance: None,
-            axial_clearance: None,
-            suppressed: false,
-        });
-        doc.setups[0].operations[0]
-            .avoid
-            .shared_region_ids
-            .push("ko_plate".to_string());
-        doc.setups[0].wcs.origin = WcsOriginMode::FixtureDatumPin {
+        let mut updated_op = session.doc().setups[0].operations[0].clone();
+        updated_op.avoid.fixture_ids.push(plate_id.clone());
+        session
+            .execute(ProjectCommand::UpdateOperationConfig {
+                setup_idx: 0,
+                op_idx: 0,
+                operation: Box::new(updated_op),
+                embed_tools: Vec::new(),
+                undo_label: None,
+            })
+            .expect("attach fixture avoid to op");
+        session
+            .execute(ProjectCommand::AddSharedKeepOut {
+                id: Some("ko_plate".to_string()),
+                name: Some("Plate Keepout".to_string()),
+                selections: Vec::new(),
+                fixture_ids: vec![plate_id.clone()],
+                radial_clearance: None,
+                axial_clearance: None,
+                suppressed: false,
+                insert_at: None,
+                link_to_op: Some((0, 0)),
+            })
+            .expect("add shared keepout referencing plate");
+        let mut wcs = session.doc().setups[0].wcs.clone();
+        wcs.origin = WcsOriginMode::FixtureDatumPin {
             fixture_id: plate_id.clone(),
             pin_id: pin_id.clone(),
             z_datum: PinWcsZDatum::StockTop,
         };
-        for s in &mut doc.setups {
-            for op in &mut s.operations {
-                op.runtime_status = OperationStatus::Clean;
+        session
+            .execute(ProjectCommand::ConfigureSetupWcs {
+                setup_idx: 0,
+                wcs_slot: None,
+                wcs: Some(Box::new(wcs)),
+                heights: None,
+                emit_probe_datum_macro: None,
+            })
+            .expect("set WCS to FixtureDatumPin");
+        let counts: Vec<usize> = session
+            .doc()
+            .setups
+            .iter()
+            .map(|s| s.operations.len())
+            .collect();
+        for (si, op_count) in counts.into_iter().enumerate() {
+            for oi in 0..op_count {
+                session.set_operation_runtime_status(si, oi, OperationStatus::Clean);
             }
         }
     }
@@ -468,9 +499,15 @@ fn setup_arrange_align_and_model_pose_validation_and_undo() {
     let (mut session, mut assets) = make_session_with_bracket();
     let cad2 = assets.part_cads.get("part_a").unwrap().clone();
     session
-        .legacy_doc_mut()
-        .models
-        .push(ModelEntry::new("part_b", "part_b.step", ""));
+        .execute(ProjectCommand::AddModel {
+            entry: ModelEntry::new("part_b", "part_b.step", ""),
+            explicit_id: Some("part_b".to_string()),
+            insert_at: None,
+            upsert: false,
+            record_undo: false,
+            undo_label: None,
+        })
+        .expect("add part_b model");
     assets.set_part("part_b", cad2);
 
     // Negative arrange gap fails with 0 Undo

@@ -129,7 +129,7 @@ fn make_two_setup_vcarve_and_rest_project() -> ProjectDocument {
     let t_clear = make_flat_tool("tool_clear", 4, 4.0);
     let t_unused = make_flat_tool("tool_unused", 5, 8.0);
     doc.tools = vec![t_primary, t_rest, t_vbit, t_clear, t_unused];
-    doc.sort_tools_deterministically();
+    let mut doc = ProjectSession::from_sample(doc, None, false).into_document();
 
     // Op 1: Primary contour with tool_primary
     let mut op1 = Operation::new("op_1", "Contour Primary", OperationKind::Contour2D);

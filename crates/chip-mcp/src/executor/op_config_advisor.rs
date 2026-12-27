@@ -1011,10 +1011,7 @@ mod tests {
     use chip_cam::{OperationStatus, StrategyParams};
 
     fn set_op_status(state: &mut McpSessionState, si: usize, oi: usize, status: OperationStatus) {
-        let mut doc = state.session.doc().clone();
-        doc.setups[si].operations[oi].runtime_status = status;
-        let hist = state.session.legacy_history_mut().clone();
-        state.session = ProjectSession::from_parts(doc, hist);
+        assert!(state.session.set_operation_runtime_status(si, oi, status));
     }
 
     fn ensure_test_drill(state: &mut McpSessionState) -> String {

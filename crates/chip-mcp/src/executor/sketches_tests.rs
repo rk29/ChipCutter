@@ -412,9 +412,15 @@ fn sketch_manage_move_entity_normalizes_legacy_circle_rejects_nonfinite_and_avoi
         })
         .unwrap();
     // Reset ops Clean to verify dirty propagation on move_entity
-    for s in &mut session.legacy_doc_mut().setups {
-        for op in &mut s.operations {
-            op.runtime_status = OperationStatus::Clean;
+    let setup_op_counts: Vec<usize> = session
+        .doc()
+        .setups
+        .iter()
+        .map(|s| s.operations.len())
+        .collect();
+    for (si, op_count) in setup_op_counts.into_iter().enumerate() {
+        for oi in 0..op_count {
+            session.set_operation_runtime_status(si, oi, OperationStatus::Clean);
         }
     }
 
@@ -536,9 +542,15 @@ fn sketch_manage_visibility_keeps_clean_ops_rebind_and_transform_dirty_and_zero_
         .expect("bracket step has planar face");
     assets.set_part("part_a", cad);
     session
-        .legacy_doc_mut()
-        .models
-        .push(chip_project::ModelEntry::new("part_a", "part_a.step", ""));
+        .execute(ProjectCommand::AddModel {
+            entry: chip_project::ModelEntry::new("part_a", "part_a.step", ""),
+            explicit_id: Some("part_a".to_string()),
+            insert_at: None,
+            upsert: false,
+            record_undo: false,
+            undo_label: None,
+        })
+        .unwrap();
 
     let (_, is_err) = exec_tool(
         &mut session,
@@ -556,9 +568,15 @@ fn sketch_manage_visibility_keeps_clean_ops_rebind_and_transform_dirty_and_zero_
         json!({ "action": "add_rect", "sketch": "sketch_1", "width": 20.0, "height": 10.0 }),
     );
     assert!(!is_err);
-    for s in &mut session.legacy_doc_mut().setups {
-        for op in &mut s.operations {
-            op.runtime_status = OperationStatus::Clean;
+    let setup_op_counts: Vec<usize> = session
+        .doc()
+        .setups
+        .iter()
+        .map(|s| s.operations.len())
+        .collect();
+    for (si, op_count) in setup_op_counts.into_iter().enumerate() {
+        for oi in 0..op_count {
+            session.set_operation_runtime_status(si, oi, OperationStatus::Clean);
         }
     }
 

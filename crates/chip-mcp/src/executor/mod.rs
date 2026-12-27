@@ -7,6 +7,8 @@
 pub mod backplot;
 pub(crate) mod inspect_measure;
 pub(crate) mod keepout_setup_config;
+#[cfg(test)]
+mod models_persistence_tests;
 pub(crate) mod nesting_patterns;
 pub(crate) mod op_config_advisor;
 pub(crate) mod ops_pipeline;
@@ -35,8 +37,8 @@ use chip_machines::{
 };
 use chip_math::{DisplayUnit, EvalContext, ParamLength};
 use chip_project::{
-    ProjectDocument, ProjectSession, QueryContext, TempExtractGuard, ToolpathCache,
-    compose_setup_cad_document, load_project_or_chipz, load_project_part_cads,
+    NewProjectSpec, ProjectDocument, ProjectSession, QueryContext, TempExtractGuard, ToolpathCache,
+    compose_setup_cad_document, load_project_part_cads,
 };
 use chip_sim::SetupSimulationResult;
 use chip_sketch::CustomFontMap;
@@ -205,12 +207,10 @@ impl McpSessionState {
     /// Creates an empty default session with `allow_write` and optional `config_dir`.
     #[must_use]
     pub fn new(allow_write: bool, config_dir: Option<PathBuf>) -> Self {
-        let mut proj = ProjectDocument::new("Untitled MCP Project");
-        for t in chip_tools::default_starter_tool_library().tools {
-            proj.ensure_tool_embedded(&t);
-        }
+        let session = ProjectSession::create_new(NewProjectSpec::new("Untitled MCP Project"))
+            .unwrap_or_else(|_| ProjectSession::new(ProjectDocument::new("Untitled MCP Project")));
         Self {
-            session: ProjectSession::new(proj),
+            session,
             assets: LoadedCadAssets::default(),
             toolpath_cache: ToolpathCache::new(256),
             sim_results: BTreeMap::new(),
@@ -232,28 +232,22 @@ impl McpSessionState {
 
     /// Opens an existing `.chip.toml` or `.chipz` bundle into this session.
     pub fn open_project_path(&mut self, path: &Path) -> Result<(), String> {
-        let loaded = load_project_or_chipz(path)
+        let opened = ProjectSession::open_or_chipz(path)
             .map_err(|e| format!("failed to open '{}': {e}", path.display()))?;
-        let dir = loaded.dir.map(|d| {
-            if d.as_os_str().is_empty() {
-                PathBuf::from(".")
-            } else {
-                d
-            }
-        });
         if self
             .assets
-            .reload_for_project(&loaded.proj, dir.as_deref())
+            .reload_for_project(opened.session.doc(), opened.dir())
             .is_err()
         {
             self.assets = LoadedCadAssets::default();
         }
-        self.session.replace_document(loaded.proj);
+        self.session
+            .replace_document(opened.session.into_document());
         self.toolpath_cache = ToolpathCache::new(256);
         self.sim_results.clear();
         self.context.project_path = Some(path.to_path_buf());
-        self.context.project_dir = dir;
-        self._chipz_temp_guard = loaded._guard;
+        self.context.project_dir = opened.dir;
+        self._chipz_temp_guard = opened.guard;
         Ok(())
     }
 }
@@ -420,11 +414,9 @@ impl McpSessionExecutor {
     /// Executes a core CAM tool against a [`ProjectSession`] and per-setup simulation cache
     /// (`sim_results`) with write-gate enforcement.
     ///
-    /// Migrated Setup Lifecycle, Operation Lifecycle, Setup Configuration (`D1`), Keep-Out
-    /// Region (`D3`), Operation Configuration / Advisor (`D2`), Workholding & Wizards (`D4`),
-    /// and Part Placement / Patterns / Sheet Nesting (`D5`) tools execute directly via
-    /// [`ProjectSession::execute`] / [`ProjectSession::execute_with_context`]; read-only
-    /// measurement & inspection tools route directly through [`ProjectSession::query`].
+    /// All 56 core CAM tools execute strictly through [`ProjectSession`] (`execute`,
+    /// `execute_with_context`, `query`, D8 lifecycle/persistence APIs, and D9 runtime generation
+    /// APIs) with zero direct document mutation escape hatches.
     #[allow(clippy::too_many_arguments)]
     pub fn execute_tool_in_session_with_sim(
         session: &mut ProjectSession,
@@ -596,6 +588,9 @@ impl McpSessionExecutor {
             "verify_gcode" => {
                 PostQueryStage::Done(backplot::tool_verify_gcode(session.doc(), ctx, &args))
             }
+            "bundle_manage" => {
+                PostQueryStage::Done(ops_pipeline::tool_bundle_manage(session.doc(), ctx, &args))
+            }
             "simulate" if simulate_query_only => {
                 PostQueryStage::Done(ops_pipeline::tool_simulate_query_only(
                     session,
@@ -607,63 +602,55 @@ impl McpSessionExecutor {
                 ))
             }
 
-            // Unmigrated mutating & pipeline tools (routed via legacy_doc_mut until their phase lands)
-            _ => {
-                let project = session.legacy_doc_mut();
-                match name {
-                    // Project & Models
-                    "project_new" => PostQueryStage::Done(project_cad::tool_project_new(
-                        project, assets, cache, ctx, &args,
-                    )),
-                    "project_open" => PostQueryStage::Done(project_cad::tool_project_open(
-                        project, assets, cache, ctx, temp_guard, &args,
-                    )),
-                    "project_save" => {
-                        PostQueryStage::Done(project_cad::tool_project_save(project, ctx, &args))
-                    }
-                    "project_models" => PostQueryStage::Done(project_cad::tool_project_models(
-                        project, assets, cache, ctx, &args,
-                    )),
+            // Migrated D8 Project Lifecycle, Persistence, Models, Reload, & Samples tools
+            "project_new" => PostQueryStage::Done(project_cad::tool_project_new(
+                session, assets, cache, ctx, temp_guard, &args,
+            )),
+            "project_open" => PostQueryStage::Done(project_cad::tool_project_open(
+                session, assets, cache, ctx, temp_guard, &args,
+            )),
+            "project_save" => {
+                PostQueryStage::Done(project_cad::tool_project_save(session, ctx, &args))
+            }
+            "project_models" => PostQueryStage::Done(project_cad::tool_project_models(
+                session, assets, cache, ctx, &args,
+            )),
+            "cad_import_mesh" => PostQueryStage::Done(project_cad::tool_cad_import_mesh(
+                session, assets, cache, ctx, temp_guard, &args,
+            )),
+            "samples_manage" => PostQueryStage::Done(project_cad::tool_samples_manage(
+                session, assets, cache, ctx, temp_guard, &args,
+            )),
 
-                    // CAD & Mesh mutations
-                    "cad_import_mesh" => PostQueryStage::Done(project_cad::tool_cad_import_mesh(
-                        project, assets, cache, ctx, &args,
-                    )),
-
-                    // Pipeline, Bundles, & Samples
-                    "validate" => PostQueryStage::Done(ops_pipeline::tool_validate(
-                        project, assets, cache, ctx, &args,
-                    )),
-                    "generate" => PostQueryStage::GenerateSummary(
-                        ops_pipeline::exec_generate_mutation(project, assets, cache, ctx),
-                    ),
-                    "simulate" => match ops_pipeline::exec_simulate_mutation(
-                        project,
-                        assets,
-                        cache,
-                        sim_results,
-                        ctx,
-                        &args,
-                    ) {
-                        Ok(meta) => PostQueryStage::SimulateSummary(meta),
-                        Err(e) => PostQueryStage::Done(Err(e)),
-                    },
-                    "build_gcode" => PostQueryStage::Done(ops_pipeline::tool_build_gcode(
-                        project, assets, cache, ctx, &args,
-                    )),
-                    "bundle_manage" => {
-                        PostQueryStage::Done(ops_pipeline::tool_bundle_manage(project, ctx, &args))
-                    }
-                    "samples_manage" => PostQueryStage::Done(project_cad::tool_samples_manage(
-                        project, assets, cache, ctx, &args,
-                    )),
-
-                    other => {
-                        return Err(McpError::ToolNotFound(format!(
-                            "unknown MCP tool '{other}'"
-                        )));
-                    }
+            // Migrated D9 Runtime Pipeline tools
+            "validate" => PostQueryStage::Done(ops_pipeline::tool_validate(
+                session, assets, cache, ctx, &args,
+            )),
+            "generate" => {
+                match ops_pipeline::exec_generate_mutation(session, assets, cache, ctx, &args) {
+                    Ok(rep) => PostQueryStage::GenerateSummary(rep),
+                    Err(e) => PostQueryStage::Done(Err(e)),
                 }
+            }
+            "simulate" => match ops_pipeline::exec_simulate_mutation(
+                session,
+                assets,
+                cache,
+                sim_results,
+                ctx,
+                &args,
+            ) {
+                Ok(meta) => PostQueryStage::SimulateSummary(meta),
+                Err(e) => PostQueryStage::Done(Err(e)),
+            },
+            "build_gcode" => PostQueryStage::Done(ops_pipeline::tool_build_gcode(
+                session, assets, cache, ctx, &args,
+            )),
+
+            other => {
+                return Err(McpError::ToolNotFound(format!(
+                    "unknown MCP tool '{other}'"
+                )));
             }
         };
 
@@ -684,9 +671,6 @@ impl McpSessionExecutor {
         };
 
         if res.is_ok() {
-            if matches!(name, "project_new" | "project_open") {
-                session.clear_history();
-            }
             match inv_plan {
                 SimInvalidationPlan::None => {}
                 SimInvalidationPlan::All => sim_results.clear(),

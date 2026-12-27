@@ -585,7 +585,6 @@ mod tests {
             .expect("load step bytes");
 
         let mut doc = ProjectDocument::new("Nesting & Pattern MCP Test");
-        doc.models.push(ModelEntry::new("plate", "plate.step", ""));
         let mut op = Operation::new("op_face", "Face 1", OperationKind::Facing);
         op.runtime_status = OperationStatus::Clean;
         doc.setups[0].operations.push(op);
@@ -598,9 +597,23 @@ mod tests {
         s2.operations.push(op2);
         doc.setups.push(s2);
 
+        let mut session = ProjectSession::new(doc);
+        session
+            .execute(ProjectCommand::AddModel {
+                entry: ModelEntry::new("plate", "plate.step", ""),
+                explicit_id: Some("plate".to_string()),
+                insert_at: None,
+                upsert: false,
+                record_undo: false,
+                undo_label: None,
+            })
+            .expect("add plate model");
+        session.set_operation_runtime_status(0, 0, OperationStatus::Clean);
+        session.set_operation_runtime_status(1, 0, OperationStatus::Clean);
+
         let mut assets = LoadedCadAssets::default();
         assets.set_part("plate", cad);
-        (ProjectSession::new(doc), assets)
+        (session, assets)
     }
 
     #[test]

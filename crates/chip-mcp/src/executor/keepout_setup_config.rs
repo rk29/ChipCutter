@@ -1129,14 +1129,19 @@ mod tests {
     use chip_cam::{OperationStatus, RotaryAxisKind, StockAxis, StockConfig};
 
     fn mark_all_ops_clean(state: &mut McpSessionState) {
-        let mut doc = state.session.doc().clone();
-        for s in &mut doc.setups {
-            for op in &mut s.operations {
-                op.runtime_status = OperationStatus::Clean;
+        let setup_counts: Vec<usize> = state
+            .project()
+            .setups
+            .iter()
+            .map(|s| s.operations.len())
+            .collect();
+        for (si, op_count) in setup_counts.into_iter().enumerate() {
+            for oi in 0..op_count {
+                state
+                    .session
+                    .set_operation_runtime_status(si, oi, OperationStatus::Clean);
             }
         }
-        let hist = state.session.legacy_history_mut().clone();
-        state.session = ProjectSession::from_parts(doc, hist);
     }
 
     fn setup_two_carryover_setups() -> (McpSessionState, String, String) {

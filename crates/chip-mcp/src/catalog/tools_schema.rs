@@ -114,7 +114,12 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "pure_2d": { "type": "boolean", "description": "Initialize as a Pure-2D sheet job." },
                 "stock_x": { "type": "number", "description": "FixedBox stock X width in mm (with stock_y)." },
                 "stock_y": { "type": "number", "description": "FixedBox stock Y depth in mm (with stock_x)." },
-                "stock_z": { "type": "number", "description": "Stock/sheet thickness Z in mm (default 12.0)." }
+                "stock_z": { "type": "number", "description": "Stock/sheet thickness Z in mm (default 12.0)." },
+                "z_align": { "type": "string", "enum": ["top", "center", "bottom", "offset_from_top", "center_z", "offset_from_bottom"], "description": "Optional FixedBox Z alignment (defaults to top-aligned policy)." },
+                "stock_diameter": { "type": "number", "description": "FixedCylinder stock diameter in mm (with stock_length)." },
+                "stock_length": { "type": "number", "description": "FixedCylinder stock length in mm (with stock_diameter)." },
+                "stock_axis": { "type": "string", "enum": ["x", "y", "z"], "description": "Optional FixedCylinder axis (defaults to target machine rotary axis or Z)." },
+                "enable_rotary": { "type": "boolean", "description": "Explicitly enable 4th-axis rotary mode on the initial setup." }
             }),
             &[],
             rw_annotations(false),
@@ -173,13 +178,14 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
         ),
         tool(
             "project_models",
-            "List, add, remove, transform, or reload 3D STEP/STL/OBJ/3MF models attached to the active project.",
+            "List, add, remove, update metadata, transform, or reload 3D STEP/STL/OBJ/3MF models attached to the active project.",
             json!({
-                "action": { "type": "string", "enum": ["list", "add", "remove", "transform", "reload"], "description": "Model action to perform." },
+                "action": { "type": "string", "enum": ["list", "add", "remove", "update", "transform", "reload"], "description": "Model action to perform." },
                 "path": { "type": "string", "description": "Model file path (for 'add' or optional revised STEP path for 'reload')." },
-                "model_id": { "type": "string", "description": "Model ID (for 'remove', 'transform', or 'reload', or optional explicit ID for 'add')." },
-                "role": { "type": "string", "enum": ["part", "fixture"], "description": "Semantic role when adding a model (default 'part')." },
-                "unit_override": { "type": "string", "enum": ["mm", "in", "cm", "m"], "description": "Optional mesh import unit override." },
+                "model_id": { "type": "string", "description": "Model ID (for 'remove', 'update', 'transform', or 'reload', or optional explicit ID for 'add')." },
+                "model_idx": { "type": "integer", "description": "Optional 0-based model index (for 'update', 'transform', or 'reload')." },
+                "role": { "type": "string", "enum": ["part", "fixture"], "description": "Semantic role when adding or updating a model (default 'part' on add)." },
+                "unit_override": { "type": ["string", "null"], "enum": ["mm", "in", "cm", "m", "none", "auto", null], "description": "Optional mesh import unit override (pass null/'none' on 'update' to clear)." },
                 "rot_xyz_deg": { "type": "array", "items": { "type": "number" }, "description": "Euler XYZ rotation degrees [rx, ry, rz] for 'transform'." },
                 "translate_mm": { "type": "array", "items": { "type": "number" }, "description": "Translation vector [tx, ty, tz] in mm for 'transform'." },
                 "scale": { "type": "number", "description": "Uniform scale factor for 'transform' (default 1.0)." },
@@ -212,6 +218,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             json!({
                 "path": { "type": "string", "description": "Path to .stl, .obj, or .3mf mesh file." },
                 "name": { "type": "string", "description": "Optional project display name." },
+                "model_id": { "type": "string", "description": "Optional explicit model ID when replace_project=false." },
                 "unit_override": { "type": "string", "enum": ["mm", "in", "cm", "m"], "description": "Optional unit override." },
                 "replace_project": { "type": "boolean", "description": "If true (default), initialize a fresh mesh project from this file; if false, attach as a model." }
             }),
@@ -1121,10 +1128,12 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
         ),
         tool(
             "generate",
-            "Generate all enabled toolpaths in parallel (resolving Rest Machining and carryover DAG dependencies) and optionally emit structured JSON CL-data to a file.",
+            "Generate all enabled (or filtered) toolpaths in parallel (resolving Rest Machining and carryover DAG dependencies without mutating unrelated operations) and optionally emit structured JSON CL-data to a file.",
             json!({
-                "setup": { "type": "string", "description": "Optional Setup filter." },
-                "op": { "type": "string", "description": "Optional Operation filter." },
+                "setup": { "type": "string", "description": "Optional Setup ID, name, or 0-based index filter." },
+                "setup_id": { "type": "string", "description": "Alias for 'setup'." },
+                "op": { "type": "string", "description": "Optional Operation ID or name filter (generates target + required upstream Rest dependencies only)." },
+                "op_id": { "type": "string", "description": "Alias for 'op'." },
                 "emit_cl_path": { "type": "string", "description": "Optional path to write a JSON CL-data bundle (requires --allow-write)." }
             }),
             &[],

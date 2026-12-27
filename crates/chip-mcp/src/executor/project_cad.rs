@@ -7,23 +7,22 @@ use std::{
 };
 
 use chip_cad::{ModelTransform, TopologyGraph, load_model_bytes_cad_doc};
-use chip_cam::{BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, StockConfig, WcsOriginMode};
+use chip_cam::{FixedBoxZAlign, StockAxis};
 use chip_demos::{SAMPLE_CATALOG, SampleBuildContext, SampleCatalog};
 use chip_math::ParamLength;
 use chip_project::{
-    CommandOutcome, ModelEntry, ModelRole, ProjectCommand, ProjectDocument, ProjectSession,
-    SwapToolChoice, TempExtractGuard, ToolpathCache, builtin_sample_asset_filename,
-    compute_sha256_hex, is_builtin_asset_uri, portable_model_path, read_project_asset_bytes,
-    rebind_project_to_reloaded_cad, resolve_model_path,
+    CommandOutcome, ModelEntry, ModelRole, NewProjectSpec, NewProjectStockSpec, ProjectCommand,
+    ProjectDocument, ProjectSession, QueryContext, SwapToolChoice, TempExtractGuard, ToolpathCache,
+    builtin_sample_asset_filename, compute_sha256_hex, is_builtin_asset_uri, portable_model_path,
+    read_project_asset_bytes, resolve_model_path,
 };
-use chip_sketch::{SketchEntity, SketchFontSource};
 use chip_tools::{
     ProjectMaterialSelection, ToolId, default_starter_tool_library, starter_undercut_tools,
 };
 use serde_json::{Value, json};
 
 use super::{
-    LoadedCadAssets, McpSessionContext, arg_bool, arg_f64, arg_str, arg_vec3,
+    LoadedCadAssets, McpSessionContext, arg_bool, arg_f64, arg_str, arg_usize, arg_vec3,
     build_command_query_context, inspect_measure::summarize_cad_bodies,
     load_global_catalog_for_session, parse_display_unit, parse_material_selection, parse_mesh_unit,
     project_summary_json, req_str, resolve_machine_for_session,
@@ -83,90 +82,38 @@ pub(crate) fn resolve_input_asset_path(ctx: &McpSessionContext, raw: &str) -> Pa
     p
 }
 
-fn dirs_match(a: &Path, b: &Path) -> bool {
-    let a_abs = std::fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
-    let b_abs = std::fs::canonicalize(b).unwrap_or_else(|_| b.to_path_buf());
-    a_abs == b_abs
+fn parse_stock_axis(raw: &str) -> Result<StockAxis, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "x" => Ok(StockAxis::X),
+        "y" => Ok(StockAxis::Y),
+        "z" => Ok(StockAxis::Z),
+        other => Err(format!(
+            "invalid stock_axis '{other}'; expected 'x', 'y', or 'z'"
+        )),
+    }
 }
 
-fn re_relativize_stored_path(
-    stored: &str,
-    old_project_dir: Option<&Path>,
-    dest_project_file: &Path,
-    dest_dir: &Path,
-) -> Option<String> {
-    if stored.trim().is_empty() || is_builtin_asset_uri(stored) {
-        return None;
-    }
-    let cur = Path::new(stored);
-    if cur.is_absolute() {
-        return Some(portable_model_path(Some(dest_project_file), cur));
-    }
-    let old_dir = old_project_dir?;
-    if dirs_match(old_dir, dest_dir) {
-        return None;
-    }
-    let abs_source = resolve_model_path(Some(old_dir), stored);
-    let abs_source = if abs_source.is_relative() {
-        std::fs::canonicalize(&abs_source).unwrap_or_else(|_| {
-            std::env::current_dir()
-                .map(|cwd| cwd.join(&abs_source))
-                .unwrap_or(abs_source)
-        })
-    } else {
-        abs_source
-    };
-    Some(portable_model_path(Some(dest_project_file), &abs_source))
-}
-
-/// Rewrites absolute (or cross-directory relative) model, sketch vector asset, and custom font
-/// paths into portable paths relative to `dest_project_file`'s directory prior to saving.
-fn normalize_project_paths_for_save(
-    project: &mut ProjectDocument,
-    old_project_dir: Option<&Path>,
-    dest_project_file: &Path,
-) {
-    let dest_for_portable = project_file_for_portable(dest_project_file);
-    let dest_dir = dest_for_portable
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-
-    for entry in &mut project.models {
-        if let Some(updated) =
-            re_relativize_stored_path(&entry.path, old_project_dir, &dest_for_portable, dest_dir)
-        {
-            entry.path = updated;
-        }
-    }
-    for sk in &mut project.sketches {
-        if let Some(asset) = &mut sk.source_asset
-            && let Some(updated) = re_relativize_stored_path(
-                &asset.path,
-                old_project_dir,
-                &dest_for_portable,
-                dest_dir,
-            )
-        {
-            asset.path = updated;
-        }
-        for ent in &mut sk.entities {
-            if let SketchEntity::Text(txt) = &mut ent.entity
-                && let SketchFontSource::CustomFile { path, .. } = &mut txt.font
-                && let Some(updated) =
-                    re_relativize_stored_path(path, old_project_dir, &dest_for_portable, dest_dir)
-            {
-                *path = updated;
-            }
-        }
+fn parse_fixed_box_z_align(raw: &str, pure_2d: bool) -> Result<FixedBoxZAlign, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "top" | "offset_from_top" => Ok(FixedBoxZAlign::OffsetFromTop {
+            top_allowance: ParamLength::from_mm(if pure_2d { 0.0 } else { 1.0 }),
+        }),
+        "center" | "center_z" => Ok(FixedBoxZAlign::CenterZ),
+        "bottom" | "offset_from_bottom" => Ok(FixedBoxZAlign::OffsetFromBottom {
+            bottom_allowance: ParamLength::from_mm(0.0),
+        }),
+        other => Err(format!(
+            "invalid z_align '{other}'; expected 'top', 'center', or 'bottom'"
+        )),
     }
 }
 
 pub(crate) fn tool_project_new(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &mut LoadedCadAssets,
     cache: &mut ToolpathCache,
     ctx: &mut McpSessionContext,
+    temp_guard: &mut Option<TempExtractGuard>,
     args: &Value,
 ) -> Result<Value, String> {
     let units = match arg_str(args, "units") {
@@ -174,84 +121,96 @@ pub(crate) fn tool_project_new(
         None => chip_math::DisplayUnit::Millimeter,
     };
     let output_path = arg_str(args, "output_path").map(PathBuf::from);
-    let name = arg_str(args, "name")
-        .map(ToOwned::to_owned)
-        .or_else(|| {
-            output_path
-                .as_ref()
-                .and_then(|p| p.file_stem())
-                .and_then(|s| s.to_str())
-                .map(ToOwned::to_owned)
-        })
-        .unwrap_or_else(|| "Untitled Job".to_string());
+    let name = match explicit_string_arg(args, "name")? {
+        Some(raw) => raw,
+        None => output_path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .and_then(|s| s.to_str())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| "Untitled Job".to_string()),
+    };
 
     let pure_2d = arg_bool(args, "pure_2d").unwrap_or(false);
     let stock_x = arg_f64(args, "stock_x");
     let stock_y = arg_f64(args, "stock_y");
-    let stock_z = arg_f64(args, "stock_z").unwrap_or(12.0);
+    let stock_z_opt = arg_f64(args, "stock_z");
+    let stock_diam = arg_f64(args, "stock_diameter");
+    let stock_len = arg_f64(args, "stock_length");
+    let enable_rotary = arg_bool(args, "enable_rotary").unwrap_or(false);
 
-    let machine_def = if let Some(mid) = arg_str(args, "machine") {
-        Some(resolve_machine_for_session(project, ctx, Some(mid))?)
+    let (machine_id, machine_definition) = match explicit_string_arg(args, "machine")? {
+        Some(raw) => {
+            if raw.trim().is_empty() {
+                (Some(raw), None)
+            } else {
+                let m = resolve_machine_for_session(session.doc(), ctx, Some(&raw))?;
+                (Some(m.id.clone()), Some(Box::new(m)))
+            }
+        }
+        None => (None, None),
+    };
+
+    let workpiece_material = match explicit_string_arg(args, "material")? {
+        Some(raw) => {
+            if raw.trim().is_empty() {
+                Some(ProjectMaterialSelection::builtin(""))
+            } else {
+                Some(parse_material_selection(&raw))
+            }
+        }
+        None => None,
+    };
+
+    let stock = if stock_diam.is_some() || stock_len.is_some() {
+        let diameter_mm = stock_diam.ok_or_else(|| {
+            "cylindrical stock requires both 'stock_diameter' and 'stock_length'".to_string()
+        })?;
+        let length_mm = stock_len.ok_or_else(|| {
+            "cylindrical stock requires both 'stock_diameter' and 'stock_length'".to_string()
+        })?;
+        let axis = match arg_str(args, "stock_axis") {
+            Some(a) => Some(parse_stock_axis(a)?),
+            None => None,
+        };
+        Some(NewProjectStockSpec::FixedCylinder {
+            diameter_mm,
+            length_mm,
+            axis,
+        })
+    } else if let (Some(sx), Some(sy)) = (stock_x, stock_y) {
+        let z_align = match arg_str(args, "z_align") {
+            Some(raw) => Some(parse_fixed_box_z_align(raw, pure_2d)?),
+            None => None,
+        };
+        Some(NewProjectStockSpec::FixedBox {
+            width_x_mm: sx,
+            depth_y_mm: sy,
+            height_z_mm: stock_z_opt.unwrap_or(12.0),
+            z_align,
+        })
     } else {
         None
     };
 
-    let starter_tools = machine_def
-        .as_ref()
-        .map(|m| m.tools.clone())
-        .unwrap_or_else(|| default_starter_tool_library().tools);
-
-    let mut new_proj = if pure_2d {
-        ProjectDocument::new_pure_2d_sheet(name, stock_z, units, &starter_tools)
-    } else {
-        let mut p = ProjectDocument::new(name);
-        p.display_units = units;
-        for t in &starter_tools {
-            p.ensure_tool_embedded(t);
-        }
-        p
+    let spec = NewProjectSpec {
+        name,
+        display_units: units,
+        machine_id,
+        machine_definition,
+        workpiece_material,
+        pure_2d,
+        pure_2d_sheet_thickness_mm: stock_z_opt,
+        stock,
+        starter_tools: None,
+        enable_rotary,
+        config_dir: ctx.effective_config_dir(),
     };
-
-    if let Some(m) = &machine_def {
-        new_proj.machine_id = Some(m.id.clone());
-        for s in &mut new_proj.setups {
-            s.post_profile = m.default_post_profile.clone();
-        }
-    }
-
-    if let Some(mat_raw) = arg_str(args, "material") {
-        new_proj.workpiece_material = Some(parse_material_selection(mat_raw));
-    }
-
-    if let (Some(sx), Some(sy)) = (stock_x, stock_y) {
-        if sx <= 0.0 || sy <= 0.0 || stock_z <= 0.0 {
-            return Err("stock dimensions must be positive".to_string());
-        }
-        if let Some(s) = new_proj.setups.first_mut() {
-            s.stock = StockConfig::FixedBox {
-                width_x: ParamLength::from_mm(sx),
-                depth_y: ParamLength::from_mm(sy),
-                height_z: ParamLength::from_mm(stock_z),
-                xy_align: FixedBoxXyAlign::CenterXy,
-                z_align: FixedBoxZAlign::CenterZ,
-            };
-            s.wcs.origin = WcsOriginMode::StockBoxPoint {
-                anchor: BoxAnchor27::TOP_FRONT_LEFT,
-            };
-        }
-    }
-
-    *project = new_proj;
-    *assets = LoadedCadAssets::default();
-    *cache = ToolpathCache::new(256);
+    let mut new_session = ProjectSession::create_new(spec).map_err(|e| e.to_string())?;
 
     if let Some(out) = output_path {
-        if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("failed to create directory {}: {e}", parent.display()))?;
-        }
-        project
-            .save_to_path(&out)
+        new_session
+            .save_to_path(&out, None)
             .map_err(|e| format!("failed to save project '{}': {e}", out.display()))?;
         ctx.project_dir = project_dir_from_file(&out);
         ctx.project_path = Some(out);
@@ -260,11 +219,16 @@ pub(crate) fn tool_project_new(
         ctx.project_dir = None;
     }
 
-    Ok(project_summary_json(project, ctx))
+    session.replace_document(new_session.into_document());
+    *assets = LoadedCadAssets::default();
+    *cache = ToolpathCache::new(256);
+    *temp_guard = None;
+
+    Ok(project_summary_json(session.doc(), ctx))
 }
 
 pub(crate) fn tool_project_open(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &mut LoadedCadAssets,
     cache: &mut ToolpathCache,
     ctx: &mut McpSessionContext,
@@ -272,28 +236,21 @@ pub(crate) fn tool_project_open(
     args: &Value,
 ) -> Result<Value, String> {
     let path = PathBuf::from(req_str(args, "path")?);
-    let loaded = chip_project::load_project_or_chipz(&path)
+    let opened = ProjectSession::open_or_chipz(&path)
         .map_err(|e| format!("failed to open '{}': {e}", path.display()))?;
-    let dir = loaded.dir.map(|d| {
-        if d.as_os_str().is_empty() {
-            PathBuf::from(".")
-        } else {
-            d
-        }
-    });
-    let cad_load_warning = match assets.reload_for_project(&loaded.proj, dir.as_deref()) {
+    let cad_load_warning = match assets.reload_for_project(opened.session.doc(), opened.dir()) {
         Ok(()) => None,
         Err(warn) => {
             *assets = LoadedCadAssets::default();
             Some(warn)
         }
     };
-    *project = loaded.proj;
+    session.replace_document(opened.session.into_document());
     *cache = ToolpathCache::new(256);
     ctx.project_path = Some(path);
-    ctx.project_dir = dir;
-    *temp_guard = loaded._guard;
-    let mut summary = project_summary_json(project, ctx);
+    ctx.project_dir = opened.dir;
+    *temp_guard = opened.guard;
+    let mut summary = project_summary_json(session.doc(), ctx);
     if let Some(warn) = cad_load_warning
         && let Some(obj) = summary.as_object_mut()
     {
@@ -303,7 +260,7 @@ pub(crate) fn tool_project_open(
 }
 
 pub(crate) fn tool_project_save(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     ctx: &mut McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
@@ -313,24 +270,16 @@ pub(crate) fn tool_project_save(
         .ok_or_else(|| {
             "no project_path is set; pass 'output_path' to save a new .chip.toml file".to_string()
         })?;
-    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create directory {}: {e}", parent.display()))?;
-    }
-    let mut to_save = project.clone();
-    to_save.schema_version = ProjectDocument::CURRENT_SCHEMA_VERSION;
-    normalize_project_paths_for_save(&mut to_save, ctx.project_dir.as_deref(), &dest);
-    to_save
-        .save_to_path(&dest)
+    session
+        .save_to_path(&dest, ctx.project_dir.as_deref())
         .map_err(|e| format!("failed to save '{}': {e}", dest.display()))?;
-    *project = to_save;
     ctx.project_path = Some(dest.clone());
     ctx.project_dir = project_dir_from_file(&dest);
     Ok(json!({
         "saved": true,
         "path": dest.display().to_string(),
-        "schema_version": project.schema_version,
-        "project_name": project.project_name,
+        "schema_version": session.doc().schema_version,
+        "project_name": session.doc().project_name,
     }))
 }
 
@@ -558,8 +507,36 @@ pub(crate) fn tool_project_swap_machine(
     }))
 }
 
+fn resolve_model_index_arg(
+    project: &ProjectDocument,
+    args: &Value,
+    default_primary_part: bool,
+) -> Result<usize, String> {
+    if let Some(idx) = arg_usize(args, "model_idx") {
+        return Ok(idx);
+    }
+    if let Some(id) = arg_str(args, "model_id") {
+        return project
+            .models
+            .iter()
+            .position(|m| m.id.eq_ignore_ascii_case(id))
+            .ok_or_else(|| format!("model '{id}' not found in project"));
+    }
+    if default_primary_part {
+        project
+            .models
+            .iter()
+            .position(|m| m.role.is_part())
+            .ok_or_else(|| "project has no primary part model to reload".to_string())
+    } else if !project.models.is_empty() {
+        Ok(0)
+    } else {
+        Err("project has no models".to_string())
+    }
+}
+
 pub(crate) fn tool_project_models(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &mut LoadedCadAssets,
     cache: &mut ToolpathCache,
     ctx: &McpSessionContext,
@@ -568,6 +545,7 @@ pub(crate) fn tool_project_models(
     let action = req_str(args, "action")?;
     match action {
         "list" => {
+            let project = session.doc();
             let models_detail: Vec<Value> = project
                 .models
                 .iter()
@@ -616,65 +594,187 @@ pub(crate) fn tool_project_models(
                 Some(u) => Some(parse_mesh_unit(u)?),
                 None => None,
             };
-            let id = arg_str(args, "model_id")
-                .map(ToOwned::to_owned)
-                .unwrap_or_else(|| format!("model_{}", project.models.len() + 1));
+            let explicit_id = explicit_string_arg(args, "model_id")?;
             let stored_path = portable_path_for_session(ctx, &path);
             let doc = load_model_bytes_cad_doc(&path.display().to_string(), &bytes, unit_override)
                 .map_err(|e| format!("failed to load CAD/mesh '{}': {e}", path.display()))?;
             let bodies_summary = summarize_cad_bodies(&doc);
             let mut entry = if role.is_fixture() {
-                ModelEntry::new_fixture(id.clone(), stored_path, sha256)
+                ModelEntry::new_fixture("", stored_path, sha256)
             } else {
-                ModelEntry::new(id.clone(), stored_path, sha256)
+                ModelEntry::new("", stored_path, sha256)
             };
             entry.unit_override = unit_override;
-            project.models.push(entry.clone());
+
+            let out = session
+                .execute(ProjectCommand::AddModel {
+                    entry,
+                    explicit_id,
+                    insert_at: None,
+                    upsert: false,
+                    record_undo: true,
+                    undo_label: None,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::ModelAdded {
+                model_idx,
+                model_id,
+                model_count,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } = out
+            else {
+                unreachable!("AddModel always yields ModelAdded");
+            };
+
             if role.is_part() {
-                assets.set_part(id.clone(), doc);
+                assets.set_part(model_id.clone(), doc);
                 *cache = ToolpathCache::new(256);
             } else {
-                assets.fixture_cads.insert(id.clone(), doc);
+                assets.fixture_cads.insert(model_id.clone(), doc);
             }
-            Ok(json!({ "added": entry, "bodies": bodies_summary }))
+            let added_entry = &session.doc().models[model_idx];
+            Ok(json!({
+                "added": added_entry,
+                "model_id": model_id,
+                "model_idx": model_idx,
+                "model_count": model_count,
+                "bodies": bodies_summary,
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
+            }))
         }
         "remove" => {
-            let id = req_str(args, "model_id")?;
-            let before = project.models.len();
-            project.models.retain(|m| !m.id.eq_ignore_ascii_case(id));
-            if project.models.len() == before {
-                return Err(format!("model '{id}' not found in project"));
-            }
-            for setup in &mut project.setups {
-                setup
-                    .part_placements
-                    .retain(|p| !p.model_id.eq_ignore_ascii_case(id));
-                for op in &mut setup.operations {
-                    op.mark_dirty();
-                }
-            }
-            assets.fixture_cads.remove(id);
-            assets.remove_part(id);
-            assets.reload_for_project(project, ctx.project_dir.as_deref())?;
+            let raw_id = req_str(args, "model_id")?;
+            let canonical_id = session
+                .doc()
+                .models
+                .iter()
+                .find(|m| m.id.eq_ignore_ascii_case(raw_id))
+                .map_or_else(|| raw_id.to_string(), |m| m.id.clone());
+            let out = session
+                .execute(ProjectCommand::RemoveModel {
+                    model_id: canonical_id,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::ModelRemoved {
+                model_id,
+                removed_placements,
+                removed_fixtures,
+                removed_patterns,
+                remaining_models,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+            } = out
+            else {
+                unreachable!("RemoveModel always yields ModelRemoved");
+            };
+            assets.fixture_cads.remove(&model_id);
+            assets.remove_part(&model_id);
+            assets.primary_model_id = session.doc().primary_part_model().map(|m| m.id.clone());
             *cache = ToolpathCache::new(256);
-            Ok(json!({ "removed_model_id": id, "remaining_models": project.models.len() }))
+            Ok(json!({
+                "removed_model_id": model_id,
+                "remaining_models": remaining_models,
+                "removed_placements": removed_placements,
+                "removed_fixtures": removed_fixtures,
+                "removed_patterns": removed_patterns,
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
+            }))
+        }
+        "update" => {
+            let model_idx = resolve_model_index_arg(session.doc(), args, false)?;
+            let role = match arg_str(args, "role") {
+                Some("part") => Some(ModelRole::Part),
+                Some("fixture") => Some(ModelRole::Fixture),
+                Some(other) => {
+                    return Err(format!(
+                        "invalid role '{other}'; expected 'part' or 'fixture'"
+                    ));
+                }
+                None => None,
+            };
+            let unit_override = match args.get("unit_override") {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(Value::String(s)) => {
+                    let trimmed = s.trim();
+                    if trimmed.is_empty()
+                        || trimmed.eq_ignore_ascii_case("none")
+                        || trimmed.eq_ignore_ascii_case("auto")
+                    {
+                        Some(None)
+                    } else {
+                        Some(Some(parse_mesh_unit(trimmed)?))
+                    }
+                }
+                Some(_) => {
+                    return Err(
+                        "'unit_override' must be a unit string ('mm', 'in', 'cm', 'm', 'none') or null"
+                            .to_string(),
+                    );
+                }
+            };
+            let out = session
+                .execute(ProjectCommand::UpdateModelMetadata {
+                    model_idx,
+                    role,
+                    unit_override,
+                    undo_label: None,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::ModelMetadataUpdated {
+                model_idx,
+                model_id,
+                changed,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+            } = out
+            else {
+                unreachable!("UpdateModelMetadata always yields ModelMetadataUpdated");
+            };
+            if changed {
+                let entry = &session.doc().models[model_idx];
+                if assets
+                    .reload_for_project(session.doc(), ctx.project_dir.as_deref())
+                    .is_err()
+                {
+                    if entry.role.is_fixture() {
+                        if let Some(doc) = assets.part_cads.remove(&model_id) {
+                            assets.fixture_cads.insert(model_id.clone(), doc);
+                        }
+                    } else if let Some(doc) = assets.fixture_cads.remove(&model_id) {
+                        assets.part_cads.insert(model_id.clone(), doc);
+                    }
+                    assets.primary_model_id =
+                        session.doc().primary_part_model().map(|m| m.id.clone());
+                    assets.cad_revision = assets.cad_revision.saturating_add(1).max(1);
+                }
+                *cache = ToolpathCache::new(256);
+            }
+            let updated = &session.doc().models[model_idx];
+            Ok(json!({
+                "model_idx": model_idx,
+                "model_id": model_id,
+                "role": updated.role,
+                "unit_override": updated.unit_override,
+                "changed": changed,
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
+            }))
         }
         "transform" => {
-            let model_idx = if let Some(id) = arg_str(args, "model_id") {
-                project
-                    .models
-                    .iter()
-                    .position(|m| m.id.eq_ignore_ascii_case(id))
-                    .ok_or_else(|| format!("model '{id}' not found"))?
-            } else if !project.models.is_empty() {
-                0
-            } else {
-                return Err("project has no models to transform".to_string());
-            };
+            let model_idx = resolve_model_index_arg(session.doc(), args, false)?;
             let mut xform = if arg_bool(args, "reset").unwrap_or(false) {
                 ModelTransform::IDENTITY
             } else {
-                project.models[model_idx].transform
+                session
+                    .doc()
+                    .models
+                    .get(model_idx)
+                    .map_or(ModelTransform::IDENTITY, |m| m.transform)
             };
             if let Some(rot) = arg_vec3(args, "rot_xyz_deg")? {
                 xform.rotate_deg = rot;
@@ -682,7 +782,11 @@ pub(crate) fn tool_project_models(
             if let Some(tr) = arg_vec3(args, "translate_mm")? {
                 xform.translate_mm = tr;
             }
-            if let Some(scale) = arg_f64(args, "scale") {
+            if let Some(scale_val) = args.get("scale").filter(|v| !v.is_null()) {
+                let scale = scale_val
+                    .as_f64()
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| "'scale' must be a finite number".to_string())?;
                 xform.scale = [scale, scale, scale];
             }
             if let Some(scale_xyz) = arg_vec3(args, "scale_xyz")? {
@@ -691,99 +795,129 @@ pub(crate) fn tool_project_models(
             if let Some(mirror_x) = arg_bool(args, "mirror_x") {
                 xform.mirror_x = mirror_x;
             }
-            xform
-                .validate()
-                .map_err(|e| format!("invalid model transform: {e}"))?;
-            project.apply_model_transform(model_idx, xform);
-            assets.reload_for_project(project, ctx.project_dir.as_deref())?;
-            *cache = ToolpathCache::new(256);
+            let out = session
+                .execute(ProjectCommand::TransformModel {
+                    model_idx,
+                    transform: xform,
+                    undo_label: None,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::ModelTransformed {
+                model_idx,
+                model_id,
+                changed,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+            } = out
+            else {
+                unreachable!("TransformModel always yields ModelTransformed");
+            };
+            if changed {
+                let entry_path = &session.doc().models[model_idx].path;
+                let has_disk_or_builtin = is_builtin_asset_uri(entry_path)
+                    || resolve_model_path(ctx.project_dir.as_deref(), entry_path).exists();
+                if has_disk_or_builtin {
+                    assets.reload_for_project(session.doc(), ctx.project_dir.as_deref())?;
+                } else {
+                    assets.cad_revision = assets.cad_revision.saturating_add(1).max(1);
+                }
+                *cache = ToolpathCache::new(256);
+            }
             Ok(json!({
-                "model_id": project.models[model_idx].id,
+                "model_id": model_id,
+                "model_idx": model_idx,
                 "transform": xform,
+                "changed": changed,
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
             }))
         }
         "reload" => {
-            let part_idx = if let Some(mid) = arg_str(args, "model_id") {
-                project
-                    .models
-                    .iter()
-                    .position(|m| m.id.eq_ignore_ascii_case(mid))
-                    .ok_or_else(|| format!("model '{mid}' not found in project"))?
-            } else {
-                project
-                    .models
-                    .iter()
-                    .position(|m| m.role.is_part())
-                    .ok_or_else(|| "project has no primary part model to reload".to_string())?
-            };
-            let target_model_id = project.models[part_idx].id.clone();
-            let target_is_part = project.models[part_idx].role.is_part();
-            let existing_xf = project.models[part_idx].transform;
-            let (reloaded_display, source_name, bytes, stored) = if let Some(p) =
-                arg_str(args, "path")
-            {
-                let path = resolve_input_asset_path(ctx, p);
-                let raw = std::fs::read(&path)
-                    .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
-                let disp = path.display().to_string();
-                let st = portable_path_for_session(ctx, &path);
-                (disp.clone(), disp, raw, st)
-            } else if is_builtin_asset_uri(&project.models[part_idx].path) {
-                let uri = project.models[part_idx].path.clone();
-                let raw = read_project_asset_bytes(ctx.project_dir.as_deref(), &uri)?;
-                let fname = builtin_sample_asset_filename(&uri)
-                    .unwrap_or("model.step")
-                    .to_string();
-                (uri.clone(), fname, raw, uri)
-            } else {
-                let path =
-                    resolve_model_path(ctx.project_dir.as_deref(), &project.models[part_idx].path);
-                let raw = std::fs::read(&path)
-                    .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
-                let disp = path.display().to_string();
-                let st = portable_path_for_session(ctx, &path);
-                (disp.clone(), disp, raw, st)
-            };
+            let part_idx = resolve_model_index_arg(session.doc(), args, true)?;
+            let allow_needs_repick = arg_bool(args, "allow_needs_repick").unwrap_or(false);
+            if part_idx >= session.doc().models.len() {
+                session
+                    .execute_with_context(
+                        ProjectCommand::ReloadModelCad {
+                            model_idx: part_idx,
+                            new_sha256: String::new(),
+                            new_stored_path: None,
+                            allow_needs_repick,
+                            undo_label: None,
+                        },
+                        &QueryContext::empty(),
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+            let target_model = &session.doc().models[part_idx];
+            let target_is_part = target_model.role.is_part();
+            let existing_xf = target_model.transform;
+            let unit_override = target_model.unit_override;
+            let target_path = target_model.path.clone();
+
+            let (reloaded_display, source_name, bytes, stored) =
+                if let Some(p) = arg_str(args, "path") {
+                    let path = resolve_input_asset_path(ctx, p);
+                    let raw = std::fs::read(&path)
+                        .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
+                    let disp = path.display().to_string();
+                    let st = portable_path_for_session(ctx, &path);
+                    (disp.clone(), disp, raw, st)
+                } else if is_builtin_asset_uri(&target_path) {
+                    let raw = read_project_asset_bytes(ctx.project_dir.as_deref(), &target_path)?;
+                    let fname = builtin_sample_asset_filename(&target_path)
+                        .unwrap_or("model.step")
+                        .to_string();
+                    (target_path.clone(), fname, raw, target_path)
+                } else {
+                    let path = resolve_model_path(ctx.project_dir.as_deref(), &target_path);
+                    let raw = std::fs::read(&path)
+                        .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
+                    let disp = path.display().to_string();
+                    let st = portable_path_for_session(ctx, &path);
+                    (disp.clone(), disp, raw, st)
+                };
             let new_sha = compute_sha256_hex(&bytes);
-            let raw_doc = load_model_bytes_cad_doc(
-                &source_name,
-                &bytes,
-                project.models[part_idx].unit_override,
-            )
-            .map_err(|e| format!("failed to load revised model '{reloaded_display}': {e}"))?;
+            let raw_doc = load_model_bytes_cad_doc(&source_name, &bytes, unit_override)
+                .map_err(|e| format!("failed to load revised model '{reloaded_display}': {e}"))?;
             let new_doc = if existing_xf.is_identity() {
                 raw_doc
             } else {
                 raw_doc.transformed(&existing_xf)
             };
-            let allow_needs_repick = arg_bool(args, "allow_needs_repick").unwrap_or(false);
             let topo = TopologyGraph::build(&new_doc);
-            let mut working_project = project.clone();
-            let report = rebind_project_to_reloaded_cad(
-                &mut working_project,
-                part_idx,
-                &new_doc,
-                &topo,
-                &new_sha,
-                Some(stored.clone()),
-            );
-            if report.needs_repick_count > 0 && !allow_needs_repick {
-                return Err(format!(
-                    "reload blocked: {} operation(s) require geometry re-picking (pass allow_needs_repick=true to inspect partial rebinding)",
-                    report.needs_repick_count
-                ));
-            }
-            *project = working_project;
+            let qctx = QueryContext::empty()
+                .with_primary_cad(&new_doc)
+                .with_reload_topo(&topo);
+            let out = session
+                .execute_with_context(
+                    ProjectCommand::ReloadModelCad {
+                        model_idx: part_idx,
+                        new_sha256: new_sha,
+                        new_stored_path: Some(stored.clone()),
+                        allow_needs_repick,
+                        undo_label: None,
+                    },
+                    &qctx,
+                )
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::ModelCadReloaded {
+                model_id, report, ..
+            } = out
+            else {
+                unreachable!("ReloadModelCad always yields ModelCadReloaded");
+            };
             if target_is_part {
-                assets.set_part(target_model_id.clone(), new_doc);
+                assets.set_part(model_id.clone(), new_doc);
             } else {
-                assets.fixture_cads.insert(target_model_id.clone(), new_doc);
+                assets.fixture_cads.insert(model_id.clone(), new_doc);
             }
             *cache = ToolpathCache::new(256);
             Ok(json!({
-                "model_id": target_model_id,
+                "model_id": model_id,
                 "reloaded_path": reloaded_display,
                 "stored_path": stored,
+                "new_sha256": report.new_sha256,
                 "rebound_dirty_count": report.rebound_dirty_count,
                 "needs_repick_count": report.needs_repick_count,
                 "operation_outcomes": report.operation_outcomes,
@@ -791,16 +925,17 @@ pub(crate) fn tool_project_models(
             }))
         }
         other => Err(format!(
-            "unsupported project_models action '{other}'; expected list, add, remove, transform, or reload"
+            "unsupported project_models action '{other}'; expected list, add, remove, update, transform, or reload"
         )),
     }
 }
 
 pub(crate) fn tool_cad_import_mesh(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &mut LoadedCadAssets,
     cache: &mut ToolpathCache,
     ctx: &McpSessionContext,
+    temp_guard: &mut Option<TempExtractGuard>,
     args: &Value,
 ) -> Result<Value, String> {
     let path = resolve_input_asset_path(ctx, req_str(args, "path")?);
@@ -818,24 +953,38 @@ pub(crate) fn tool_cad_import_mesh(
     entry.unit_override = unit_override;
 
     let model_id = if arg_bool(args, "replace_project").unwrap_or(true) {
-        let name = arg_str(args, "name")
-            .map(ToOwned::to_owned)
-            .or_else(|| {
-                path.file_stem()
-                    .and_then(|s| s.to_str())
-                    .map(ToOwned::to_owned)
-            })
-            .unwrap_or_else(|| "Imported Mesh Job".to_string());
+        let name = match explicit_string_arg(args, "name")? {
+            Some(raw) => raw,
+            None => path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| "Imported Mesh Job".to_string()),
+        };
         let tools = default_starter_tool_library().tools;
         let mid = entry.id.clone();
-        *project = ProjectDocument::new_from_mesh(name, entry, &tools);
+        let new_session =
+            ProjectSession::from_mesh(name, entry, &tools, None).map_err(|e| e.to_string())?;
+        session.replace_document(new_session.into_document());
         *assets = LoadedCadAssets::default();
+        *temp_guard = None;
         mid
     } else {
-        entry.id = format!("model_{}", project.models.len() + 1);
-        let mid = entry.id.clone();
-        project.models.push(entry);
-        mid
+        let explicit_id = explicit_string_arg(args, "model_id")?;
+        let out = session
+            .execute(ProjectCommand::AddModel {
+                entry,
+                explicit_id,
+                insert_at: None,
+                upsert: false,
+                record_undo: true,
+                undo_label: Some("Import Mesh Model".to_string()),
+            })
+            .map_err(|e| e.to_string())?;
+        let CommandOutcome::ModelAdded { model_id, .. } = out else {
+            unreachable!("AddModel always yields ModelAdded");
+        };
+        model_id
     };
     assets.set_part(model_id.clone(), doc);
     *cache = ToolpathCache::new(256);
@@ -844,16 +993,18 @@ pub(crate) fn tool_cad_import_mesh(
         .get(&model_id)
         .unwrap_or_else(|| assets.primary_cad());
     Ok(json!({
+        "model_id": model_id,
         "imported": super::inspect_measure::summarize_cad_doc(&path.display().to_string(), imported_doc),
-        "project": project_summary_json(project, ctx),
+        "project": project_summary_json(session.doc(), ctx),
     }))
 }
 
 pub(crate) fn tool_samples_manage(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
     assets: &mut LoadedCadAssets,
     cache: &mut ToolpathCache,
     ctx: &mut McpSessionContext,
+    temp_guard: &mut Option<TempExtractGuard>,
     args: &Value,
 ) -> Result<Value, String> {
     let action = req_str(args, "action")?;
@@ -928,7 +1079,9 @@ pub(crate) fn tool_samples_manage(
                 .build_project(&build_ctx)
                 .map_err(|e| format!("failed to build sample '{slug}': {e}"))?;
 
-            *project = built;
+            let new_session = ProjectSession::from_sample(built, None, false);
+            session.replace_document(new_session.into_document());
+            let project = session.doc();
             *assets = LoadedCadAssets::default();
             if let Some(doc) = loaded_doc {
                 let xf = project
@@ -948,6 +1101,7 @@ pub(crate) fn tool_samples_manage(
             *cache = ToolpathCache::new(256);
             ctx.project_path = None;
             ctx.project_dir = None;
+            *temp_guard = None;
 
             Ok(json!({
                 "loaded_sample": spec.canonical_slug,
