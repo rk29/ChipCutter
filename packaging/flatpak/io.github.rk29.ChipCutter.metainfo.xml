@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.57.0" date="2026-12-27">
+      <description>
+        <p>Project properties, tool library, &amp; 2D sketch command architecture release completing Phase 57 Command-Based Core Architecture Slice 4: Project Properties, Tools, Presets, Machine Swap, &amp; 2D Sketch Commands (p57-m1–p57-m5):</p>
+        <ul>
+          <li>Expanded ProjectCommand by 24 new typed, serde-serializable variants (79 total) across commands/project_tools.rs (11 D7 commands: project properties, material presets, machine swap, embedded tool CRUD/duplicate/prune/sync, and tool preset upsert/remove) and commands/sketches.rs (13 D6 commands: sketch CRUD/duplicate/reorder, entity CRUD/move/duplicate/reorder, layer transform, and rebuild) on top of ProjectSession::execute_with_context with zero QueryContext signature changes and zero breaking .chip.toml schema changes.</li>
+          <li>Adopted all 24 commands across desktop GUI, headless CLI, and MCP (migrating 53 GUI sites while zeroing panels/browser/* and panels/sketch_inspector/mod.rs, 6 counted + 14 hidden CLI ToolStore/sketch sites, and 6 MCP sites after splitting executor/project_cad.rs into project_cad.rs + sketches.rs), closing audited cross-surface defects including 4-axis rotary post preservation &amp; chuck sync on machine swap, display_units parametric sketch expression re-evaluation, V-Carve clearing_tool_id protection &amp; dirtying, AUTO_MATERIAL_PRESET_ID invalidation, custom_fonts rebuilds, collision-free sketch/entity IDs, legacy Circle::center_xy normalization, create_quick_sketch_op ops.push bypass, and headless/modal Undo recording.</li>
+          <li>Locked all 13 newly migrated D7/D6 helpers to pub(crate) (70 locked helpers total — locking 100% of mutators in crates/chip-project/src/mutations.rs), extended GUI mcp_bridge/dispatch.rs::is_session_command_tool to 23 command-routed MCP tools plus append-mode cad_import_2d (trimming blanket-dirty fallback from 4 to 1, leaving only project_models), tightened command_encapsulation_guard.rs (banning direct .sketches.*/.entities.*/.tools.* mutations in production front-ends with zero-slack ceilings GUI 35 / CLI 12 / MCP 13), and drove Command Architecture Burndown from 266 direct sites (80.3% routed) down to 169 direct sites / 1,300 command sites (88.5% routed, -36.5%).</li>
+          <li>Promoted all 37 incoming project-property, tool-library, and 2D-sketch command-parity BDD scenarios across 3 new .feature files with zero edits to all 156 pre-existing .feature files (1,569 Active scenarios across 159 features; 4,553/4,553 per seed / 13,659/13,659 over 3 seeds; 0 @ignore, 0 @disabled, 0 unsupported; 18/18 honesty_guards at 0 allowlists; 3/3 p57_negative_tests; 0 .rs files over 2,500 LOC) and upgraded rfd to 0.18.0 (resolving RUSTSEC-2026-0724 by eliminating ashpd/zbus) alongside serde 1.0.230.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.56.0" date="2026-12-27">
       <description>
         <p>Workholding, fixture plate, wizard, &amp; part placement command architecture release completing Phase 56 Command-Based Core Architecture Slice 3: Workholding, Wizards, Part Placements, Patterns, &amp; Sheet Nesting (p56-m1–p56-m5):</p>
