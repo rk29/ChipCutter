@@ -705,8 +705,9 @@ mod tests {
                     });
                 },
             );
-            *history = std::mem::take(doc_session.legacy_history_mut());
-            *proj = doc_session.into_document();
+            let (doc, hist) = doc_session.into_parts();
+            *proj = doc;
+            *history = hist;
             out.textures_delta.clear();
             collect_texts_and_rects(&out.shapes)
         };

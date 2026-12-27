@@ -10,6 +10,8 @@ pub mod machine_manager;
 pub mod machine_tool_swap;
 pub mod mesh_import_modal;
 pub mod model_inspector;
+#[cfg(test)]
+mod model_inspector_command_tests;
 pub mod operation_inspector;
 pub mod post_profile_inspector;
 pub mod project_properties;

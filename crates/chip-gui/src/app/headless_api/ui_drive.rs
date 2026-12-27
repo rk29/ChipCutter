@@ -453,8 +453,6 @@ impl ChipCutterApp {
             .part_gizmo_pivot_world_headless()
             .unwrap_or(DVec3::ZERO);
 
-        self.record_undo_snapshot("Move Part with 3D Gizmo");
-
         let mk_ray = |o: DVec3, d: DVec3| Ray3::new(o, d).ok_or_else(|| "invalid ray".to_string());
         let start_ray = mk_ray(pivot + DVec3::new(0.0, 0.0, 50.0), DVec3::NEG_Z)?;
         let axial_ray = mk_ray(
@@ -850,13 +848,6 @@ impl ChipCutterApp {
         let before = self.redo_len();
         self.perform_redo();
         self.redo_len() < before
-    }
-
-    pub fn record_undo_snapshot(&mut self, label: &str) {
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit(label, None, project);
-        }
     }
 
     /// Drives the real interactive 2D sketch viewport click handler (`sketch_authoring.rs`).

@@ -800,8 +800,8 @@ impl ChipCutterApp {
             .ok_or_else(|| "no active project tab".to_string())?;
         tab.overlay_prefs.auto_sim_after_gen = false;
         tab.workers.dispatcher.reset();
-        let queued_count = tab.workers.dispatcher.dispatch_operations(
-            tab.doc_session.legacy_doc_mut(),
+        let queued_count = tab.doc_session.dispatch_operations(
+            &mut tab.workers.dispatcher,
             cad_doc,
             cad_rev,
             &tab.toolpath_cache,
@@ -821,16 +821,16 @@ impl ChipCutterApp {
             {
                 progress_snapshots.push(snap);
             }
-            let logs = tab.workers.dispatcher.poll_events(
-                tab.doc_session.legacy_doc_mut(),
+            let logs = tab.doc_session.poll_dispatcher_events(
+                &mut tab.workers.dispatcher,
                 &mut tab.toolpath_cache,
                 cad_rev,
             );
             event_logs.extend(logs);
             std::thread::sleep(Duration::from_millis(2));
         }
-        let final_logs = tab.workers.dispatcher.poll_events(
-            tab.doc_session.legacy_doc_mut(),
+        let final_logs = tab.doc_session.poll_dispatcher_events(
+            &mut tab.workers.dispatcher,
             &mut tab.toolpath_cache,
             cad_rev,
         );
@@ -867,8 +867,8 @@ impl ChipCutterApp {
             .ok_or_else(|| "no active project tab".to_string())?;
         tab.overlay_prefs.auto_sim_after_gen = false;
         tab.workers.dispatcher.reset();
-        let queued_count = tab.workers.dispatcher.dispatch_operations(
-            tab.doc_session.legacy_doc_mut(),
+        let queued_count = tab.doc_session.dispatch_operations(
+            &mut tab.workers.dispatcher,
             cad_doc,
             cad_rev,
             &tab.toolpath_cache,
@@ -880,8 +880,8 @@ impl ChipCutterApp {
         // Give cancelled rayon workers a brief moment to emit `DispatcherEvent::Cancelled`
         let mut event_logs = Vec::new();
         for _ in 0..25 {
-            let logs = tab.workers.dispatcher.poll_events(
-                tab.doc_session.legacy_doc_mut(),
+            let logs = tab.doc_session.poll_dispatcher_events(
+                &mut tab.workers.dispatcher,
                 &mut tab.toolpath_cache,
                 cad_rev,
             );

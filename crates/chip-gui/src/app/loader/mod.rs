@@ -9,9 +9,9 @@ use std::{
 use chip_cad::{CadDocument, CadPicker, MeshUnitKind, TopologyGraph, load_model_bytes_cad_doc};
 use chip_demos::SampleId;
 use chip_project::{
-    ProjectDocument, builtin_sample_asset_filename, compute_sha256_hex,
+    ProjectDocument, ProjectSession, builtin_sample_asset_filename, compute_sha256_hex,
     create_private_temp_extract_dir, export_chipz_bundle, external_or_suspicious_assets_referenced,
-    is_builtin_asset_uri, is_chipz_path, is_flatpak_document_portal_path, portable_model_path,
+    is_builtin_asset_uri, is_chipz_path, is_flatpak_document_portal_path,
     resolve_builtin_sample_asset_bytes, resolve_model_path, unpack_chipz_bundle,
 };
 
@@ -28,7 +28,9 @@ pub(crate) enum LoadPurpose {
     FreshImport {
         update_model_entry: bool,
     },
-    AddPartModel,
+    AddPartModel {
+        explicit_id: Option<String>,
+    },
     SeedBlankSample(SampleId),
     SeedSample(SampleId),
     ReloadRebind {
@@ -158,7 +160,7 @@ impl ChipCutterApp {
             self.spawn_model_file_load_with_options(
                 path,
                 None,
-                LoadPurpose::AddPartModel,
+                LoadPurpose::AddPartModel { explicit_id: None },
                 ctx.clone(),
             );
         }
@@ -270,8 +272,9 @@ impl ChipCutterApp {
             ));
             return;
         }
-        match ProjectDocument::load_from_path(path) {
-            Ok(doc) => {
+        match ProjectSession::open_from_path(path) {
+            Ok(opened) => {
+                let doc = opened.into_document();
                 let canonical = TabManager::canonicalize_path(path);
                 let title = doc.project_name.clone();
                 let tab_id = self.open_new_blank_tab(&title);
@@ -407,39 +410,12 @@ impl ChipCutterApp {
         }
     }
 
-    /// Rewrites absolute model and sketch source-asset paths into project-relative portable paths
-    /// prior to saving the `.chip.toml` manifest to `path`, preserving `builtin://` URIs verbatim.
-    pub(crate) fn normalize_project_paths_for_save(&mut self, path: &Path) {
-        let Some(tab) = self.tab_manager.active_tab_mut() else {
-            return;
-        };
-        let project = tab.legacy_doc_mut();
-        for entry in &mut project.models {
-            if is_builtin_asset_uri(&entry.path) {
-                continue;
-            }
-            let cur = PathBuf::from(&entry.path);
-            if cur.is_absolute() {
-                entry.path = portable_model_path(Some(path), &cur);
-            }
-        }
-        for sk in &mut project.sketches {
-            if let Some(asset) = &mut sk.source_asset {
-                if is_builtin_asset_uri(&asset.path) {
-                    continue;
-                }
-                let cur = PathBuf::from(&asset.path);
-                if cur.is_absolute() {
-                    asset.path = portable_model_path(Some(path), &cur);
-                }
-            }
-        }
-    }
-
     pub(crate) fn save_project_to_disk(&mut self, path: &Path) {
-        self.normalize_project_paths_for_save(path);
-        let save_res = match self.tab_manager.active_tab() {
-            Some(tab) => tab.project().save_to_path(path),
+        let save_res = match self.tab_manager.active_tab_mut() {
+            Some(tab) => {
+                let old_dir = tab.active_project_dir().map(Path::to_path_buf);
+                tab.doc_session.save_to_path(path, old_dir.as_deref())
+            }
             None => return,
         };
         match save_res {
@@ -835,8 +811,8 @@ impl ChipCutterApp {
                     tab.workers
                         .dispatcher
                         .cancel_stale_jobs(tab.doc_session.doc(), cad_rev);
-                    let gen_logs = tab.workers.dispatcher.poll_events(
-                        tab.doc_session.legacy_doc_mut(),
+                    let gen_logs = tab.doc_session.poll_dispatcher_events(
+                        &mut tab.workers.dispatcher,
                         &mut tab.toolpath_cache,
                         cad_rev,
                     );
@@ -1042,10 +1018,12 @@ mod tests {
 
         let tool = app.global_tools.tools[0].clone();
         let tab = app.active_tab_mut().unwrap();
-        {
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit("STL Edit", None, project);
-        }
+        let _ = tab.execute_command(chip_project::ProjectCommand::SyncProjectTools {
+            tools: vec![tool.clone()],
+            overwrite_existing: false,
+            prune_unused: false,
+            undo_label: Some("STL Edit".to_string()),
+        });
         tab.highlight.selected = Some(PickTarget::Face(FaceId(0)));
         tab.highlight.hovered = Some(PickTarget::Face(FaceId(0)));
         tab.gcode_panel.cached_files.push(PostOutputFile {
@@ -1060,10 +1038,10 @@ mod tests {
         });
         tab.overlay_prefs.auto_sim_after_gen = true;
 
-        tab.legacy_doc_mut().ensure_tool_embedded(&tool);
         let doc = Arc::clone(&tab.assets.model.as_ref().unwrap().doc);
         let units = tab.project().display_units;
-        let resolved = tab.legacy_doc_mut().setups[0].resolve(&doc, units).unwrap();
+        let mut setup0 = tab.project().setups[0].clone();
+        let resolved = setup0.resolve(&doc, units).unwrap();
         let mut b = ToolpathBuilder::new("stl_op");
         b.rapid_to(DVec3::new(0.0, 0.0, 45.0));
         b.linear_to(DVec3::new(0.0, 0.0, 30.0), 400.0, MotionRole::Plunge);

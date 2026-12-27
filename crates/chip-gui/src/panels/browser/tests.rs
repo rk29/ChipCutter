@@ -223,13 +223,11 @@ impl BrowserTestHarness {
                     }
                     InspectorFocus::Model { model_idx } => {
                         let mut lock = true;
-                        let (project, history) = self.doc_session.legacy_doc_and_history_mut();
                         let _ = show_model_inspector(
                             ui,
                             ModelInspectorCtx {
-                                project,
+                                project: self.doc_session.doc(),
                                 model_idx,
-                                history,
                                 cad_doc: None,
                                 lock_uniform_scale: &mut lock,
                                 pick_mode: &mut self.pick_mode,
@@ -444,7 +442,7 @@ fn duplicate_delete_and_noop_move_propagate_rest_machining_dirty_state() {
     );
 
     // Deleting an upstream operation marks downstream rest-machining operation Dirty
-    session.legacy_doc_mut().setups[0].operations[3].runtime_status = OperationStatus::Clean;
+    assert!(session.set_operation_runtime_status(0, 3, OperationStatus::Clean));
     assert!(
         session
             .execute(ProjectCommand::RemoveOperation {
@@ -460,7 +458,7 @@ fn duplicate_delete_and_noop_move_propagate_rest_machining_dirty_state() {
     );
 
     // Suppressing an upstream operation also marks downstream rest-machining operation Dirty
-    session.legacy_doc_mut().setups[0].operations[2].runtime_status = OperationStatus::Clean;
+    assert!(session.set_operation_runtime_status(0, 2, OperationStatus::Clean));
     let sup_outcome = session
         .execute(ProjectCommand::SetOperationSuppressed {
             setup_idx: 0,

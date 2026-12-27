@@ -3,8 +3,8 @@ use std::{path::Path, sync::Arc};
 use chip_cad::{CadDocument, CadPicker, TopologyGraph};
 use chip_demos::{SampleBuildContext, SampleFocusHint};
 use chip_project::{
-    ModelEntry, OperationReloadOutcome, ProjectDocument, format_builtin_sample_uri,
-    portable_model_path, rebind_project_to_reloaded_cad,
+    CommandOutcome, ModelEntry, OperationReloadOutcome, ProjectCommand, ProjectDocument,
+    QueryContext, format_builtin_sample_uri, portable_model_path,
 };
 
 use crate::{
@@ -327,18 +327,19 @@ impl ChipCutterApp {
                             unit_override,
                             transform: init_xf,
                         };
-                        let project = tab.legacy_doc_mut();
-                        project.models.retain(|m| m.role.is_fixture());
-                        project.models.insert(0, new_part);
-                        for setup in &mut project.setups {
-                            for op in &mut setup.operations {
-                                op.mark_dirty();
-                            }
-                        }
+                        let _ = tab.execute_command(ProjectCommand::ReplacePrimaryPartModel {
+                            entry: new_part,
+                            record_undo: false,
+                            undo_label: None,
+                        });
                     } else if tab.project().primary_part_model().is_none() {
-                        tab.legacy_doc_mut().models.insert(
-                            0,
-                            ModelEntry {
+                        let explicit_id = tab
+                            .project()
+                            .model_by_id("model_1")
+                            .is_none()
+                            .then(|| "model_1".to_string());
+                        let _ = tab.execute_command(ProjectCommand::AddModel {
+                            entry: ModelEntry {
                                 id: "model_1".to_string(),
                                 path: doc.source_name.clone(),
                                 sha256: sha256_hex.clone(),
@@ -346,11 +347,16 @@ impl ChipCutterApp {
                                 unit_override,
                                 transform: init_xf,
                             },
-                        );
+                            explicit_id,
+                            insert_at: Some(0),
+                            upsert: false,
+                            record_undo: false,
+                            undo_label: None,
+                        });
                     }
                 }
             }
-            LoadPurpose::AddPartModel => {
+            LoadPurpose::AddPartModel { explicit_id } => {
                 if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
                     let stored_path = if let Some(model_path) = &source_path {
                         portable_model_path(tab.session.project_file_path.as_deref(), model_path)
@@ -358,33 +364,25 @@ impl ChipCutterApp {
                         doc.source_name.clone()
                     };
                     let init_xf = initial_transform.unwrap_or(chip_cad::ModelTransform::IDENTITY);
-                    let (project, history) = tab.legacy_doc_and_history_mut();
-                    history.record_before_edit("Add Part Model to Project", None, project);
-                    let mut n = project.models.len() + 1;
-                    let new_id = loop {
-                        let cand = format!("model_{n}");
-                        if project.model_by_id(&cand).is_none() {
-                            break cand;
-                        }
-                        n += 1;
-                    };
-                    project.models.push(ModelEntry {
-                        id: new_id.clone(),
-                        path: stored_path,
-                        sha256: sha256_hex.clone(),
-                        role: chip_project::ModelRole::Part,
-                        unit_override,
-                        transform: init_xf,
-                    });
-                    for setup in &mut project.setups {
-                        // Setups with explicit `part_placements` intentionally leave newly
-                        // imported models excluded (matching `ProjectDocument::effective_setup_part_placements`
-                        // and CLI/MCP `add-model` parity).
-                        for op in &mut setup.operations {
-                            op.mark_dirty();
-                        }
+                    if let Ok(CommandOutcome::ModelAdded { model_id, .. }) =
+                        tab.execute_command(ProjectCommand::AddModel {
+                            entry: ModelEntry {
+                                id: String::new(),
+                                path: stored_path,
+                                sha256: sha256_hex.clone(),
+                                role: chip_project::ModelRole::Part,
+                                unit_override,
+                                transform: init_xf,
+                            },
+                            explicit_id,
+                            insert_at: None,
+                            upsert: false,
+                            record_undo: true,
+                            undo_label: Some("Add Part Model to Project".to_string()),
+                        })
+                    {
+                        target_model_id = Some(model_id);
                     }
-                    target_model_id = Some(new_id);
                 }
                 fit_camera = true;
                 reset_isometric_camera = was_model_empty;
@@ -592,8 +590,8 @@ impl ChipCutterApp {
                     tab.workers
                         .dispatcher
                         .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
-                    let _ = tab.workers.dispatcher.dispatch_operations(
-                        tab.doc_session.legacy_doc_mut(),
+                    let _ = tab.doc_session.dispatch_operations(
+                        &mut tab.workers.dispatcher,
                         cad_doc,
                         cad_rev,
                         &tab.toolpath_cache,
@@ -620,10 +618,20 @@ fn apply_associative_reload_rebind_on_tab(
     } else {
         None
     };
-    let report = {
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit("Reload STEP Model", None, project);
-        rebind_project_to_reloaded_cad(project, part_idx, doc, topo, sha256_hex, new_rel)
+    let qctx = QueryContext::empty()
+        .with_primary_cad(doc)
+        .with_reload_topo(topo);
+    let Ok(CommandOutcome::ModelCadReloaded { report, .. }) = tab.doc_session.execute_with_context(
+        ProjectCommand::ReloadModelCad {
+            model_idx: part_idx,
+            new_sha256: sha256_hex.to_string(),
+            new_stored_path: new_rel,
+            allow_needs_repick: true,
+            undo_label: Some("Reload STEP Model".to_string()),
+        },
+        &qctx,
+    ) else {
+        return;
     };
     let summary = report.summary_line();
     let has_warn = report.needs_repick_count > 0 || !report.setup_wcs_warnings.is_empty();

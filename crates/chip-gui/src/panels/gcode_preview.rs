@@ -13,7 +13,7 @@ use chip_post::{
 };
 pub use chip_project::{BatchExportSummary, BatchSetupExportItem, export_all_setups_to_dir};
 use chip_project::{
-    ProjectDocument, SetupPostRequest, ToolpathCache, UndoHistory, build_post_fixture_datum,
+    ProjectDocument, SetupPostRequest, ToolpathCache, build_post_fixture_datum,
     collect_ready_setup_operations, post_process_project_setup,
 };
 use chip_sim::SimDiagnostic;
@@ -34,12 +34,15 @@ pub enum GCodeUiAction {
     RunSimulationFirst,
     JumpToCrash(Box<SimDiagnostic>),
     OpenPostProfileInspector(String),
+    SetSetupPostProfile {
+        setup_idx: usize,
+        profile_id: String,
+    },
 }
 
 /// Context references passed to [`GCodePreviewPanelState::show_ui`] and `rebuild_preview_if_needed`.
 pub struct GCodePanelCtx<'a> {
-    pub project: &'a mut ProjectDocument,
-    pub history: &'a mut UndoHistory,
+    pub project: &'a ProjectDocument,
     pub setup_idx: usize,
     pub cad_doc: Option<&'a Arc<CadDocument>>,
     pub cad_revision: u64,
@@ -369,7 +372,6 @@ impl GCodePreviewPanelState {
     pub fn show_ui(&mut self, ui: &mut egui::Ui, ctx: GCodePanelCtx<'_>) -> Option<GCodeUiAction> {
         let GCodePanelCtx {
             project,
-            history,
             setup_idx,
             cad_doc,
             cad_revision,
@@ -411,8 +413,10 @@ impl GCodePreviewPanelState {
                     .response
                     .on_hover_text("Select CNC controller post-processor profile for G-code preview and export");
                 if chosen_id != current_id {
-                    history.record_before_edit("Change Post Profile", None, project);
-                    project.setups[setup_idx].post_profile = chosen_id;
+                    action = Some(GCodeUiAction::SetSetupPostProfile {
+                        setup_idx,
+                        profile_id: chosen_id,
+                    });
                     self.cached_sig = None;
                 }
             }
@@ -446,8 +450,11 @@ impl GCodePreviewPanelState {
                         self.custom_loaded_profiles.push(prof);
                         self.refresh_profiles(proj_dir);
                         if setup_idx < project.setups.len() {
-                            history.record_before_edit("Load Custom Post Profile", None, project);
-                            project.setups[setup_idx].post_profile = pid;
+                            action = Some(GCodeUiAction::SetSetupPostProfile {
+                                setup_idx,
+                                profile_id: pid,
+                            });
+                            self.cached_sig = None;
                         }
                         logs.push(format!(
                             "Loaded custom post profile '{pname}' from '{}'.",
@@ -1208,10 +1215,8 @@ mod tests {
     fn safety_gate_modal_opens_and_closes_on_escape() {
         use super::{GCodePanelCtx, GCodePreviewPanelState};
         use crate::panels::simulation::SimulationPanelState;
-        use chip_project::UndoHistory;
 
-        let mut project = ProjectDocument::new("Safety Gate Test");
-        let mut history = UndoHistory::default();
+        let project = ProjectDocument::new("Safety Gate Test");
         let cache = ToolpathCache::new(4);
         let sim_state = SimulationPanelState::default();
         let mut panel = GCodePreviewPanelState {
@@ -1235,8 +1240,7 @@ mod tests {
                     let _ = panel.show_ui(
                         ui,
                         GCodePanelCtx {
-                            project: &mut project,
-                            history: &mut history,
+                            project: &project,
                             setup_idx: 0,
                             cad_doc: None,
                             cad_revision: 0,
@@ -1271,8 +1275,7 @@ mod tests {
                     let _ = panel.show_ui(
                         ui,
                         GCodePanelCtx {
-                            project: &mut project,
-                            history: &mut history,
+                            project: &project,
                             setup_idx: 0,
                             cad_doc: None,
                             cad_revision: 0,

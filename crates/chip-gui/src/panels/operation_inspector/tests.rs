@@ -22,8 +22,9 @@ fn with_temp_session<R>(
         std::mem::take(hist),
     );
     let out = f(&mut sess);
-    *hist = std::mem::take(sess.legacy_history_mut());
-    *proj = sess.into_document();
+    let (doc, h) = sess.into_parts();
+    *proj = doc;
+    *hist = h;
     out
 }
 

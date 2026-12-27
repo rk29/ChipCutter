@@ -1,11 +1,11 @@
 use std::path::Path;
 
 use chip_cad::{
-    CadDocument, FaceId, MAX_MODEL_SCALE, MIN_MODEL_SCALE, MeshUnitKind, SurfaceKind,
-    group_coaxial_holes, is_mesh_extension,
+    CadDocument, FaceId, MAX_MODEL_SCALE, MIN_MODEL_SCALE, MeshUnitKind, ModelTransform,
+    SurfaceKind, group_coaxial_holes, is_mesh_extension,
 };
 use chip_math::{DVec3, DisplayUnit, EvalContext};
-use chip_project::{ModelRole, ProjectDocument, UndoHistory};
+use chip_project::{CommandOutcome, ModelRole, ProjectCommand, ProjectDocument, ProjectSession};
 
 use crate::{
     panels::{InspectorFocus, ViewportPickMode},
@@ -19,23 +19,93 @@ use crate::{
 
 /// Context passed to [`show_model_inspector`].
 pub struct ModelInspectorCtx<'a> {
-    pub project: &'a mut ProjectDocument,
+    pub project: &'a ProjectDocument,
     pub model_idx: usize,
-    pub history: &'a mut UndoHistory,
     pub cad_doc: Option<&'a CadDocument>,
     pub lock_uniform_scale: &'a mut bool,
     pub pick_mode: &'a mut ViewportPickMode,
     pub focus: &'a mut InspectorFocus,
 }
 
+/// Typed mutation actions emitted by [`show_model_inspector`] for the parent `ChipCutterApp` to
+/// execute through [`ProjectSession`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModelInspectorAction {
+    UpdateMetadata {
+        model_idx: usize,
+        role: Option<ModelRole>,
+        unit_override: Option<Option<MeshUnitKind>>,
+        undo_label: &'static str,
+    },
+    Transform {
+        model_idx: usize,
+        transform: ModelTransform,
+        undo_label: &'static str,
+    },
+}
+
 /// Actions emitted by [`show_model_inspector`] for the parent `ChipCutterApp`.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct ModelInspectorResult {
+    pub actions: Vec<ModelInspectorAction>,
     pub transform_changed: bool,
     pub open_active_setup_requested: bool,
     pub role_changed: bool,
     pub mesh_reload_requested: bool,
     pub fit_camera_requested: bool,
+}
+
+/// Applies typed [`ModelInspectorAction`] values emitted by [`show_model_inspector`] against
+/// `session`, returning `(role_changed, mesh_reload_requested, transform_changed)`.
+pub fn apply_model_inspector_actions(
+    session: &mut ProjectSession,
+    actions: &[ModelInspectorAction],
+) -> (bool, bool, bool) {
+    let mut role_changed = false;
+    let mut mesh_reload_requested = false;
+    let mut transform_changed = false;
+    for action in actions {
+        match action {
+            ModelInspectorAction::UpdateMetadata {
+                model_idx,
+                role,
+                unit_override,
+                undo_label,
+            } => {
+                if let Ok(CommandOutcome::ModelMetadataUpdated { changed: true, .. }) = session
+                    .execute(ProjectCommand::UpdateModelMetadata {
+                        model_idx: *model_idx,
+                        role: *role,
+                        unit_override: *unit_override,
+                        undo_label: Some((*undo_label).to_string()),
+                    })
+                {
+                    if role.is_some() {
+                        role_changed = true;
+                    }
+                    if unit_override.is_some() {
+                        mesh_reload_requested = true;
+                    }
+                }
+            }
+            ModelInspectorAction::Transform {
+                model_idx,
+                transform,
+                undo_label,
+            } => {
+                if let Ok(CommandOutcome::ModelTransformed { changed: true, .. }) =
+                    session.execute(ProjectCommand::TransformModel {
+                        model_idx: *model_idx,
+                        transform: *transform,
+                        undo_label: Some((*undo_label).to_string()),
+                    })
+                {
+                    transform_changed = true;
+                }
+            }
+        }
+    }
+    (role_changed, mesh_reload_requested, transform_changed)
 }
 
 /// Renders the **Model Properties (Role, Import Units, & Scale)** Inspector panel for both STEP
@@ -44,7 +114,6 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
     let ModelInspectorCtx {
         project,
         model_idx,
-        history,
         cad_doc,
         lock_uniform_scale,
         pick_mode,
@@ -473,24 +542,22 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
     });
 
     if new_role != pre_role {
-        history.record_before_edit("Change Model Role", None, project);
-        project.models[model_idx].role = new_role;
-        for setup in &mut project.setups {
-            for op in &mut setup.operations {
-                op.mark_dirty();
-            }
-        }
+        result.actions.push(ModelInspectorAction::UpdateMetadata {
+            model_idx,
+            role: Some(new_role),
+            unit_override: None,
+            undo_label: "Change Model Role",
+        });
         result.role_changed = true;
     }
 
     if new_unit_override != pre_unit_override {
-        history.record_before_edit("Change Mesh Import Units", None, project);
-        project.models[model_idx].unit_override = new_unit_override;
-        for setup in &mut project.setups {
-            for op in &mut setup.operations {
-                op.mark_dirty();
-            }
-        }
+        result.actions.push(ModelInspectorAction::UpdateMetadata {
+            model_idx,
+            role: None,
+            unit_override: Some(new_unit_override),
+            undo_label: "Change Mesh Import Units",
+        });
         result.mesh_reload_requested = true;
     }
 
@@ -498,13 +565,11 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
         && new_transform != pre_transform
         && new_transform.validate().is_ok()
     {
-        history.record_before_edit(action_lbl, None, project);
-        project.models[model_idx].transform = new_transform;
-        for setup in &mut project.setups {
-            for op in &mut setup.operations {
-                op.mark_dirty();
-            }
-        }
+        result.actions.push(ModelInspectorAction::Transform {
+            model_idx,
+            transform: new_transform,
+            undo_label: action_lbl,
+        });
         result.transform_changed = true;
     }
 
@@ -517,11 +582,11 @@ mod tests {
     use chip_cad::{MeshImportOptions, MeshUnitKind, load_mesh_cad_document};
     use chip_cam::{Operation, OperationKind, OperationStatus};
     use chip_fixtures::sample_sculpted_dome_stl_bytes;
-    use chip_project::{ModelEntry, ModelRole, ProjectDocument, UndoHistory};
+    use chip_project::{ModelEntry, ModelRole, ProjectDocument, ProjectSession};
 
     use crate::panels::{
         InspectorFocus, ViewportPickMode,
-        model_inspector::{ModelInspectorCtx, show_model_inspector},
+        model_inspector::{ModelInspectorCtx, apply_model_inspector_actions, show_model_inspector},
     };
 
     fn find_text(shape: &egui::Shape, needle: &str) -> Option<egui::Pos2> {
@@ -565,15 +630,14 @@ mod tests {
         op.runtime_status = OperationStatus::Clean;
         project.setups[0].operations.push(op);
 
-        let mut history = UndoHistory::default();
+        let mut session = ProjectSession::new(project);
         let mut lock_uniform = true;
         let mut pick_mode = ViewportPickMode::InspectEntity;
         let mut focus = InspectorFocus::Model { model_idx: 0 };
         let ctx = egui::Context::default();
 
         let run_frame = |events: Vec<egui::Event>,
-                         project: &mut ProjectDocument,
-                         history: &mut UndoHistory,
+                         session: &mut ProjectSession,
                          lock_uniform: &mut bool,
                          pick_mode: &mut ViewportPickMode,
                          focus: &mut InspectorFocus| {
@@ -592,9 +656,8 @@ mod tests {
                         res = show_model_inspector(
                             ui,
                             ModelInspectorCtx {
-                                project,
+                                project: session.doc(),
                                 model_idx: 0,
-                                history,
                                 cad_doc: Some(&doc),
                                 lock_uniform_scale: lock_uniform,
                                 pick_mode,
@@ -604,6 +667,7 @@ mod tests {
                     });
                 },
             );
+            let _ = apply_model_inspector_actions(session, &res.actions);
             out.textures_delta.clear();
             (out, res)
         };
@@ -611,8 +675,7 @@ mod tests {
         // 1. Open Model Role combo ("Target Part") and select "Fixture / Workholding"
         let (out1, _) = run_frame(
             vec![],
-            &mut project,
-            &mut history,
+            &mut session,
             &mut lock_uniform,
             &mut pick_mode,
             &mut focus,
@@ -624,16 +687,14 @@ mod tests {
             .expect("Target Part role combo must render");
         let _ = run_frame(
             click(role_pt),
-            &mut project,
-            &mut history,
+            &mut session,
             &mut lock_uniform,
             &mut pick_mode,
             &mut focus,
         );
         let (out2, _) = run_frame(
             vec![],
-            &mut project,
-            &mut history,
+            &mut session,
             &mut lock_uniform,
             &mut pick_mode,
             &mut focus,
@@ -645,30 +706,25 @@ mod tests {
             .expect("Fixture / Workholding option must appear in Model Role combo");
         let (_, res_role) = run_frame(
             click(fixture_pt),
-            &mut project,
-            &mut history,
+            &mut session,
             &mut lock_uniform,
             &mut pick_mode,
             &mut focus,
         );
         assert!(res_role.role_changed);
-        assert_eq!(project.models[0].role, ModelRole::Fixture);
+        assert_eq!(session.doc().models[0].role, ModelRole::Fixture);
         assert_eq!(
-            project.setups[0].operations[0].runtime_status,
+            session.doc().setups[0].operations[0].runtime_status,
             OperationStatus::Dirty
         );
-        assert_eq!(
-            history.undo(&mut project).as_deref(),
-            Some("Change Model Role")
-        );
-        assert_eq!(project.models[0].role, ModelRole::Part);
+        assert_eq!(session.undo().as_deref(), Some("Change Model Role"));
+        assert_eq!(session.doc().models[0].role, ModelRole::Part);
 
         // 2. Open Import Units combo ("Auto-Detect") and select "Inches (in)"
-        project.setups[0].operations[0].runtime_status = OperationStatus::Clean;
+        session.set_operation_runtime_status(0, 0, OperationStatus::Clean);
         let (out3, _) = run_frame(
             vec![],
-            &mut project,
-            &mut history,
+            &mut session,
             &mut lock_uniform,
             &mut pick_mode,
             &mut focus,
@@ -680,16 +736,14 @@ mod tests {
             .expect("Auto-Detect import units combo must render for mesh model");
         let _ = run_frame(
             click(unit_pt),
-            &mut project,
-            &mut history,
+            &mut session,
             &mut lock_uniform,
             &mut pick_mode,
             &mut focus,
         );
         let (out4, _) = run_frame(
             vec![],
-            &mut project,
-            &mut history,
+            &mut session,
             &mut lock_uniform,
             &mut pick_mode,
             &mut focus,
@@ -701,23 +755,22 @@ mod tests {
             .expect("Inches (in) option must appear in Import Units combo");
         let (_, res_unit) = run_frame(
             click(inch_pt),
-            &mut project,
-            &mut history,
+            &mut session,
             &mut lock_uniform,
             &mut pick_mode,
             &mut focus,
         );
         assert!(res_unit.mesh_reload_requested);
-        assert_eq!(project.models[0].unit_override, Some(MeshUnitKind::Inch));
         assert_eq!(
-            project.setups[0].operations[0].runtime_status,
+            session.doc().models[0].unit_override,
+            Some(MeshUnitKind::Inch)
+        );
+        assert_eq!(
+            session.doc().setups[0].operations[0].runtime_status,
             OperationStatus::Dirty
         );
-        assert_eq!(
-            history.undo(&mut project).as_deref(),
-            Some("Change Mesh Import Units")
-        );
-        assert_eq!(project.models[0].unit_override, None);
+        assert_eq!(session.undo().as_deref(), Some("Change Mesh Import Units"));
+        assert_eq!(session.doc().models[0].unit_override, None);
     }
 
     #[test]
@@ -746,15 +799,14 @@ mod tests {
             .setups
             .push(Setup::new("setup_2", "Setup 2", WorkOffsetSlot::G55));
 
-        let mut history = UndoHistory::default();
+        let mut session = ProjectSession::new(project);
         let mut lock_uniform = true;
         let mut pick_mode = ViewportPickMode::InspectEntity;
         let mut focus = InspectorFocus::Model { model_idx: 0 };
         let ctx = egui::Context::default();
 
         let run = |events: Vec<egui::Event>,
-                   project: &mut ProjectDocument,
-                   history: &mut UndoHistory,
+                   session: &mut ProjectSession,
                    lock_uniform: &mut bool,
                    pick_mode: &mut ViewportPickMode,
                    focus: &mut InspectorFocus,
@@ -781,9 +833,8 @@ mod tests {
                             res = show_model_inspector(
                                 ui,
                                 ModelInspectorCtx {
-                                    project,
+                                    project: session.doc(),
                                     model_idx: 0,
-                                    history,
                                     cad_doc: Some(&doc),
                                     lock_uniform_scale: lock_uniform,
                                     pick_mode,
@@ -796,14 +847,14 @@ mod tests {
                     }
                 },
             );
+            let _ = apply_model_inspector_actions(session, &res.actions);
             out.textures_delta.clear();
             (out.shapes, res, win_rect)
         };
 
         let _ = run(
             vec![],
-            &mut project,
-            &mut history,
+            &mut session,
             &mut lock_uniform,
             &mut pick_mode,
             &mut focus,
@@ -811,8 +862,7 @@ mod tests {
         );
         let (shapes, _, _) = run(
             vec![],
-            &mut project,
-            &mut history,
+            &mut session,
             &mut lock_uniform,
             &mut pick_mode,
             &mut focus,
@@ -872,8 +922,7 @@ mod tests {
             .expect("Footer Setup Inspector button must render");
         let (_, res_open, _) = run(
             click(open_setup_pt),
-            &mut project,
-            &mut history,
+            &mut session,
             &mut lock_uniform,
             &mut pick_mode,
             &mut focus,
@@ -882,14 +931,14 @@ mod tests {
         assert!(res_open.open_active_setup_requested);
         assert!(!res_open.transform_changed);
         assert_eq!(
-            project.setups[0].model_transform,
+            session.doc().setups[0].model_transform,
             SetupModelTransform::IDENTITY
         );
         assert_eq!(
-            project.setups[1].model_transform,
+            session.doc().setups[1].model_transform,
             SetupModelTransform::IDENTITY
         );
-        assert!(!history.can_undo());
+        assert!(!session.can_undo());
 
         // 2. Clicking Scale preset "2×" updates project.models[0].transform.scale with atomic Undo and dirty invalidation
         let scale_2x_pt = shapes
@@ -898,32 +947,27 @@ mod tests {
             .expect("2× scale preset button must render");
         let (_, res_scale, _) = run(
             click(scale_2x_pt),
-            &mut project,
-            &mut history,
+            &mut session,
             &mut lock_uniform,
             &mut pick_mode,
             &mut focus,
             0.048,
         );
         assert!(res_scale.transform_changed);
-        assert_eq!(project.models[0].transform.scale, [2.0, 2.0, 2.0]);
+        assert_eq!(session.doc().models[0].transform.scale, [2.0, 2.0, 2.0]);
         assert_eq!(
-            project.setups[0].operations[0].runtime_status,
+            session.doc().setups[0].operations[0].runtime_status,
             OperationStatus::Dirty
         );
-        assert_eq!(
-            history.undo(&mut project).as_deref(),
-            Some("Apply Model Scale Preset")
-        );
-        assert_eq!(project.models[0].transform.scale, [1.0, 1.0, 1.0]);
+        assert_eq!(session.undo().as_deref(), Some("Apply Model Scale Preset"));
+        assert_eq!(session.doc().models[0].transform.scale, [1.0, 1.0, 1.0]);
 
         // 3. 10-frame layout stability check (<= 1.0 px drift across frames 2..10) + zero banned glyphs
         let mut settled: Option<egui::Vec2> = None;
         for frame in 0..10 {
             let (fr_shapes, _, rect) = run(
                 vec![],
-                &mut project,
-                &mut history,
+                &mut session,
                 &mut lock_uniform,
                 &mut pick_mode,
                 &mut focus,
@@ -1011,7 +1055,6 @@ mod tests {
         project
             .models
             .push(ModelEntry::new("model_1", "box.stl", "0".repeat(64)));
-        let mut history = UndoHistory::default();
         let mut lock_uniform = true;
         let mut pick_mode = ViewportPickMode::InspectEntity;
         let mut focus = InspectorFocus::Model { model_idx: 0 };
@@ -1040,9 +1083,8 @@ mod tests {
                             let _ = show_model_inspector(
                                 ui,
                                 ModelInspectorCtx {
-                                    project: &mut project,
+                                    project: &project,
                                     model_idx: 0,
-                                    history: &mut history,
                                     cad_doc: Some(&doc),
                                     lock_uniform_scale: &mut lock_uniform,
                                     pick_mode: &mut pick_mode,

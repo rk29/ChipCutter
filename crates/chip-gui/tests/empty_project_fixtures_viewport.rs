@@ -129,13 +129,17 @@ fn empty_project_without_model_renders_fixtures_immediately_in_viewport() {
     );
 
     // Switching to explicit FixedBox stock before loading a model should also display stock.
-    app.project_mut().setups[0].stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(80.0),
-        depth_y: ParamLength::from_mm(60.0),
-        height_z: ParamLength::from_mm(20.0),
-        xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
-        z_align: chip_cam::FixedBoxZAlign::CenterZ,
-    };
+    app.set_setup_stock_headless(
+        0,
+        StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(80.0),
+            depth_y: ParamLength::from_mm(60.0),
+            height_z: ParamLength::from_mm(20.0),
+            xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+            z_align: chip_cam::FixedBoxZAlign::CenterZ,
+        },
+    )
+    .expect("fixed box stock should apply");
     app.sync_viewport_scene_state();
     assert!(
         app.viewport_has_stock_visual(),

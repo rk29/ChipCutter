@@ -91,8 +91,9 @@ fn tool_tab_shows_readonly_project_material_pill_and_automatch_on_tool_switch() 
                 });
             },
         );
-        *history = std::mem::take(doc_session.legacy_history_mut());
-        *proj = doc_session.into_document();
+        let (doc, hist) = doc_session.into_parts();
+        *proj = doc;
+        *history = hist;
         out.textures_delta.clear();
         fn visit_rects(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
             match shape {
@@ -268,8 +269,9 @@ fn m127_operation_inspector_material_presets_badges_inline_actions_and_global_gr
                 });
             },
         );
-        *history = std::mem::take(doc_session.legacy_history_mut());
-        *proj = doc_session.into_document();
+        let (doc, hist) = doc_session.into_parts();
+        *proj = doc;
+        *history = hist;
         out.textures_delta.clear();
         fn visit_rects(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
             match shape {

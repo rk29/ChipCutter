@@ -685,8 +685,9 @@ fn p47_m5_contour2d_shared_tabs_and_outer_silhouettes_ui_compute_and_viewport_st
                 });
             },
         );
-        *history = std::mem::take(doc_session.legacy_history_mut());
-        *project = doc_session.into_document();
+        let (doc, hist) = doc_session.into_parts();
+        *project = doc;
+        *history = hist;
         out.textures_delta.clear();
         collect_text_entries(&out.shapes)
     };

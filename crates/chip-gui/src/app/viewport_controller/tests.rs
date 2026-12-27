@@ -384,9 +384,7 @@ fn m131_viewport_face_and_edge_picking_for_setup_model_and_stock_pose_with_undo(
     let step_path = tmp.join("plate.step");
     std::fs::write(&step_path, sample_machined_plate_step().unwrap()).unwrap();
     app.import_step_headless(&step_path).unwrap();
-    app.project_mut()
-        .setups
-        .push(Setup::new("setup_2", "Setup 2", WorkOffsetSlot::G55));
+    app.push_setup_headless(Setup::new("setup_2", "Setup 2", WorkOffsetSlot::G55));
 
     // 1. Setup Model face pick (Lay Flat on +X face -> rotates +X to -Z and drops bottom to Z=0)
     app.set_pick_mode(ViewportPickMode::PickSetupLayFlatFace { setup_idx: 0 });
@@ -469,9 +467,7 @@ fn m131_viewport_face_and_edge_picking_for_setup_model_and_stock_pose_with_undo(
 
 #[test]
 fn gizmo_release_marks_setup_and_carryover_dependents_dirty() {
-    use chip_cam::{
-        Operation, OperationKind, OperationStatus, Setup, SetupModelTransform, WorkOffsetSlot,
-    };
+    use chip_cam::{OperationKind, OperationStatus, SetupModelTransform, WorkOffsetSlot};
     use chip_fixtures::sample_machined_plate_step;
     use chip_math::Ray3;
     use chip_project::{TempExtractGuard, create_private_temp_extract_dir};
@@ -489,22 +485,71 @@ fn gizmo_release_marks_setup_and_carryover_dependents_dirty() {
     std::fs::write(&step_path, sample_machined_plate_step().unwrap()).unwrap();
     app.import_step_headless(&step_path).unwrap();
 
-    let mut op1 = Operation::new("op_1", "Face 1", OperationKind::Facing);
-    op1.runtime_status = OperationStatus::Clean;
-    app.project_mut().setups[0].operations.push(op1);
-
-    let mut setup2 = Setup::new("setup_2", "Setup 2 (Carryover)", WorkOffsetSlot::G55);
-    setup2.carryover_from_setup_id = Some(app.project().setups[0].id.clone());
-    let mut op2 = Operation::new("op_2", "Face 2", OperationKind::Facing);
-    op2.runtime_status = OperationStatus::Clean;
-    setup2.operations.push(op2);
-    app.project_mut().setups.push(setup2);
-
-    let mut setup3 = Setup::new("setup_3", "Setup 3 (Independent)", WorkOffsetSlot::G56);
-    let mut op3 = Operation::new("op_3", "Face 3", OperationKind::Facing);
-    op3.runtime_status = OperationStatus::Clean;
-    setup3.operations.push(op3);
-    app.project_mut().setups.push(setup3);
+    {
+        let setup0_id = app.project().setups[0].id.clone();
+        let tab = app.active_tab_mut().expect("active tab");
+        tab.execute_command(chip_project::ProjectCommand::AddOperation {
+            setup_idx: 0,
+            kind: OperationKind::Facing,
+            adaptive_2d: false,
+            name: Some("Face 1".to_string()),
+            tool_library: None,
+            explicit_id: Some("op_1".to_string()),
+            tool_id: None,
+        })
+        .expect("add op_1");
+        tab.execute_command(chip_project::ProjectCommand::AddSetup {
+            name: Some("Setup 2 (Carryover)".to_string()),
+            work_offset: Some(WorkOffsetSlot::G55),
+            explicit_id: Some("setup_2".to_string()),
+            post_profile: None,
+        })
+        .expect("add setup_2");
+        tab.execute_command(chip_project::ProjectCommand::SetSetupCarryover {
+            setup_idx: 1,
+            carryover_from_setup_id: Some(setup0_id),
+        })
+        .expect("set carryover");
+        tab.execute_command(chip_project::ProjectCommand::AddOperation {
+            setup_idx: 1,
+            kind: OperationKind::Facing,
+            adaptive_2d: false,
+            name: Some("Face 2".to_string()),
+            tool_library: None,
+            explicit_id: Some("op_2".to_string()),
+            tool_id: None,
+        })
+        .expect("add op_2");
+        tab.execute_command(chip_project::ProjectCommand::AddSetup {
+            name: Some("Setup 3 (Independent)".to_string()),
+            work_offset: Some(WorkOffsetSlot::G56),
+            explicit_id: Some("setup_3".to_string()),
+            post_profile: None,
+        })
+        .expect("add setup_3");
+        tab.execute_command(chip_project::ProjectCommand::AddOperation {
+            setup_idx: 2,
+            kind: OperationKind::Facing,
+            adaptive_2d: false,
+            name: Some("Face 3".to_string()),
+            tool_library: None,
+            explicit_id: Some("op_3".to_string()),
+            tool_id: None,
+        })
+        .expect("add op_3");
+        assert!(
+            tab.doc_session
+                .set_operation_runtime_status(0, 0, OperationStatus::Clean)
+        );
+        assert!(
+            tab.doc_session
+                .set_operation_runtime_status(1, 0, OperationStatus::Clean)
+        );
+        assert!(
+            tab.doc_session
+                .set_operation_runtime_status(2, 0, OperationStatus::Clean)
+        );
+    }
 
     app.part_gizmo_state_mut().enabled = true;
     app.part_gizmo_state_mut().mode = PartGizmoMode::Translate;
@@ -705,8 +750,13 @@ fn mirrored_patterned_part_gizmo_pivot_and_picker_bounds_match_canonical_posed_a
         mirror_y: false,
     };
     let mirrored_key = mirrored_pl.part_key();
-    app.project_mut().setups[0].part_placements = vec![base_pl, mirrored_pl.clone()];
     if let Some(tab) = app.tab_manager.active_tab_mut() {
+        tab.execute_command(chip_project::ProjectCommand::ReplaceSetupPartPlacements {
+            setup_idx: 0,
+            placements: vec![base_pl, mirrored_pl.clone()],
+            undo_label: None,
+        })
+        .expect("replace part placements");
         tab.assets.invalidate_composed_cache();
         tab.assets
             .sync_active_setup_composed_model(tab.doc_session.doc(), 0);

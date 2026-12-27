@@ -133,16 +133,88 @@ impl ChipCutterApp {
         let idx = {
             let tab = self.ensure_active_tab_mut();
             let name = (!setup.name.trim().is_empty()).then(|| setup.name.clone());
+            let explicit_id = (!setup.id.trim().is_empty()
+                && tab.project().setups.iter().all(|s| s.id != setup.id))
+            .then(|| setup.id.clone());
+            let post_profile =
+                (!setup.post_profile.trim().is_empty()).then(|| setup.post_profile.clone());
             let idx = match tab.doc_session.execute(ProjectCommand::AddSetup {
                 name,
                 work_offset: Some(setup.wcs_slot),
-                explicit_id: None,
-                post_profile: None,
+                explicit_id,
+                post_profile,
             }) {
                 Ok(CommandOutcome::SetupAdded { setup_idx, .. }) => setup_idx,
                 _ => return tab.project().setups.len().saturating_sub(1),
             };
-            tab.legacy_doc_mut().setups[idx] = setup;
+            if !setup.fixtures.is_empty() {
+                let _ = tab
+                    .doc_session
+                    .execute(ProjectCommand::ReplaceSetupFixtures {
+                        setup_idx: idx,
+                        fixtures: setup.fixtures,
+                        undo_label: None,
+                    });
+            }
+            let _ = tab
+                .doc_session
+                .execute(ProjectCommand::ConfigureSetupStock {
+                    setup_idx: idx,
+                    stock: Some(setup.stock),
+                    stock_transform: Some(setup.stock_transform),
+                });
+            let _ = tab.doc_session.execute(ProjectCommand::ConfigureSetupWcs {
+                setup_idx: idx,
+                wcs_slot: Some(setup.wcs_slot),
+                wcs: Some(Box::new(setup.wcs)),
+                heights: Some(setup.heights),
+                emit_probe_datum_macro: Some(setup.emit_probe_datum_macro),
+            });
+            let _ = tab
+                .doc_session
+                .execute(ProjectCommand::ConfigureSetupRotary {
+                    setup_idx: idx,
+                    rotary: setup.rotary,
+                });
+            if setup.model_transform != chip_cam::SetupModelTransform::IDENTITY {
+                let _ = tab.doc_session.execute(ProjectCommand::SetSetupModelPose {
+                    setup_idx: idx,
+                    transform: Some(setup.model_transform),
+                    patch: None,
+                    undo_label: None,
+                });
+            }
+            if !setup.target_bodies.is_empty() {
+                let _ = tab
+                    .doc_session
+                    .execute(ProjectCommand::SetSetupTargetBodies {
+                        setup_idx: idx,
+                        target_bodies: setup.target_bodies,
+                    });
+            }
+            if setup.carryover_from_setup_id.is_some() {
+                let _ = tab.doc_session.execute(ProjectCommand::SetSetupCarryover {
+                    setup_idx: idx,
+                    carryover_from_setup_id: setup.carryover_from_setup_id,
+                });
+            }
+            if !setup.part_placements.is_empty() {
+                let _ = tab
+                    .doc_session
+                    .execute(ProjectCommand::ReplaceSetupPartPlacements {
+                        setup_idx: idx,
+                        placements: setup.part_placements,
+                        undo_label: None,
+                    });
+            }
+            if setup.auto_avoid_fixtures_on_rapids {
+                let _ = tab
+                    .doc_session
+                    .execute(ProjectCommand::SetSetupAutoAvoidFixtures {
+                        setup_idx: idx,
+                        enabled: true,
+                    });
+            }
             idx
         };
         self.invalidate_headless_preview_caches();

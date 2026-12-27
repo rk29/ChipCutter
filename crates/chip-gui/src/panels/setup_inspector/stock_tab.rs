@@ -1216,9 +1216,9 @@ mod tests {
                 });
             },
         );
-        let (s_doc, s_hist) = doc_session.legacy_doc_and_history_mut();
-        std::mem::swap(project, s_doc);
-        std::mem::swap(history, s_hist);
+        let (s_doc, s_hist) = doc_session.into_parts();
+        *project = s_doc;
+        *history = s_hist;
         out.textures_delta.clear();
         out.shapes
     }

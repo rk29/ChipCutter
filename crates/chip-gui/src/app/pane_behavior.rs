@@ -20,7 +20,7 @@ use crate::{
             BackplotGCodeUiAction, GCodePanelCtx, GCodeUiAction, show_backplot_gcode_preview_ui,
         },
         keepout_inspector::{KeepOutInspectorAction, KeepOutInspectorCtx, show_keepout_inspector},
-        model_inspector::{ModelInspectorCtx, show_model_inspector},
+        model_inspector::{ModelInspectorCtx, apply_model_inspector_actions, show_model_inspector},
         operation_inspector::{
             OperationInspectorAction, OperationInspectorCtx, show_operation_inspector_with_reports,
         },
@@ -1339,13 +1339,12 @@ impl PaneBehavior<'_> {
                     let res = {
                         let tab = &mut self.app.tab_manager.tabs[tab_idx];
                         let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
-                        let (project, history) = tab.doc_session.legacy_doc_and_history_mut();
+                        let project = tab.doc_session.doc();
                         show_model_inspector(
                             ui,
                             ModelInspectorCtx {
                                 project,
                                 model_idx,
-                                history,
                                 cad_doc: cad_ref,
                                 lock_uniform_scale: &mut tab.overlay_prefs.lock_model_uniform_scale,
                                 pick_mode: &mut tab.selection.pick_mode,
@@ -1353,7 +1352,14 @@ impl PaneBehavior<'_> {
                             },
                         )
                     };
-                    if res.role_changed {
+                    let (role_changed, mesh_reload_requested, transform_changed) =
+                        if res.actions.is_empty() {
+                            (false, false, false)
+                        } else {
+                            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                            apply_model_inspector_actions(&mut tab.doc_session, &res.actions)
+                        };
+                    if role_changed {
                         self.app.reload_fixture_models_from_disk();
                         let tab = &mut self.app.tab_manager.tabs[tab_idx];
                         tab.sim_panel.cancel_in_flight();
@@ -1361,12 +1367,12 @@ impl PaneBehavior<'_> {
                         tab.gcode_panel.invalidate_preview();
                         frame_geo = None;
                     }
-                    if res.mesh_reload_requested {
+                    if mesh_reload_requested {
                         let egui_ctx = ui.ctx().clone();
                         self.app.reload_active_mesh_unit_override(&egui_ctx);
                         frame_geo = None;
                     }
-                    if res.transform_changed {
+                    if transform_changed {
                         self.app.sync_loaded_model_transform();
                         frame_geo = None;
                     }
@@ -1812,12 +1818,10 @@ impl PaneBehavior<'_> {
             let cad_rev = eff_cad.as_ref().map_or(0, |(_, r)| *r);
             let virtual_proj_path = self.app.tab_manager.tabs[tab_idx].virtual_project_file_path();
             let tab = &mut self.app.tab_manager.tabs[tab_idx];
-            let (project, history) = tab.doc_session.legacy_doc_and_history_mut();
             pending_action = tab.gcode_panel.show_ui(
                 ui,
                 GCodePanelCtx {
-                    project,
-                    history,
+                    project: tab.doc_session.doc(),
                     setup_idx: tab.selection.active_setup_idx,
                     cad_doc,
                     cad_revision: cad_rev,
@@ -1839,6 +1843,18 @@ impl PaneBehavior<'_> {
                 }
                 GCodeUiAction::OpenPostProfileInspector(post_id) => {
                     self.app.open_post_profile_inspector(Some(&post_id));
+                }
+                GCodeUiAction::SetSetupPostProfile {
+                    setup_idx,
+                    profile_id,
+                } => {
+                    if let Some(tab) = self.app.tab_manager.tabs.get_mut(tab_idx) {
+                        let _ = tab.execute_command(ProjectCommand::SetSetupPostProfile {
+                            setup_idx,
+                            post_profile: profile_id,
+                        });
+                        tab.gcode_panel.invalidate_preview();
+                    }
                 }
             }
         }

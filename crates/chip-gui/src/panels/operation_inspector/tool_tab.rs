@@ -109,13 +109,13 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                         "Select a compatible cutter from Project Tools, Preferred Machine Tools, or the Global Tool Library",
                     ),
                     |ui| {
-                        let mut project_compat: Vec<&Tool> = Vec::new();
+                        let mut compat_project_tools: Vec<&Tool> = Vec::new();
                         let mut preferred_compat: Vec<&Tool> = Vec::new();
                         let mut global_other_compat: Vec<&Tool> = Vec::new();
                         let mut incompat_tools: Vec<&Tool> = Vec::new();
                         for pt in &project.tools {
                             if op_kind.is_compatible_with_tool(pt) {
-                                project_compat.push(pt);
+                                compat_project_tools.push(pt);
                             } else {
                                 incompat_tools.push(pt);
                             }
@@ -147,7 +147,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                             .map(|t| t.summary_label())
                             .unwrap_or_else(|| "Select a Tool...".to_string());
 
-                        let total_compat = project_compat.len()
+                        let total_compat = compat_project_tools.len()
                             + preferred_compat.len()
                             + global_other_compat.len();
                         let filter_id =
@@ -184,7 +184,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                 };
 
                                 let mut rendered_section = false;
-                                if !project_compat.is_empty() {
+                                if !compat_project_tools.is_empty() {
                                     rendered_section = true;
                                     ui.label(
                                         egui::RichText::new("Project Tools")
@@ -192,7 +192,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                             .strong()
                                             .color(tok.text_muted),
                                     );
-                                    for &candidate in &project_compat {
+                                    for &candidate in &compat_project_tools {
                                         if !matches_filter(candidate) {
                                             continue;
                                         }

@@ -31,9 +31,9 @@ use chip_cam::{
 };
 use chip_math::EvalContext;
 use chip_project::{
-    CommandError, CommandOutcome, JobDispatcher, ProjectCommand, ProjectDocument, ProjectQuery,
-    ProjectSession, QueryContext, QueryError, QueryOutcome, SketchEntityInsert, ToolpathCache,
-    UndoHistory, resolve_model_path,
+    CommandError, CommandOutcome, JobDispatcher, NewProjectSpec, ProjectCommand, ProjectDocument,
+    ProjectQuery, ProjectSession, QueryContext, QueryError, QueryOutcome, SketchEntityInsert,
+    ToolpathCache, resolve_model_path,
 };
 use chip_sim::SetupSimulationResult;
 use chip_sketch::{CustomFontMap, SketchEntity, SketchFontSource};
@@ -328,17 +328,11 @@ impl ProjectTab {
         self.doc_session.redo_len()
     }
 
-    /// Audited transitional mutable access to [`ProjectDocument`] for unmigrated GUI domains.
+    /// Audited transitional mutable access to [`ProjectDocument`] retained strictly for the
+    /// Wave 2 MCP bridge and `ChipCutterApp::project_mut()` compatibility boundary (removed in
+    /// `p58-m5`).
     pub(crate) fn legacy_doc_mut(&mut self) -> &mut ProjectDocument {
         self.doc_session.legacy_doc_mut()
-    }
-
-    /// Audited transitional simultaneous mutable access to [`ProjectDocument`] and [`UndoHistory`]
-    /// for unmigrated GUI domains.
-    pub(crate) fn legacy_doc_and_history_mut(
-        &mut self,
-    ) -> (&mut ProjectDocument, &mut UndoHistory) {
-        self.doc_session.legacy_doc_and_history_mut()
     }
 
     /// Returns whether this tab has any unsaved edits relative to its clean save/open point.
@@ -1293,32 +1287,38 @@ impl ChipCutterApp {
             camera.toggle_projection();
         }
 
-        let mut base_doc = ProjectDocument::new(name);
-        base_doc.display_units = prefs.default_units;
         let default_mid = &prefs.default_machine_id;
-        let project = if let Some(m) = self
+        let non_default_machine = self
             .machines
             .iter()
             .find(|m| m.id.eq_ignore_ascii_case(default_mid))
             .or_else(|| self.machines.first())
-            && m.id != chip_machines::DEFAULT_MACHINE_ID
-        {
-            let mut boot_session = ProjectSession::new(base_doc);
-            let _ = boot_session.execute(ProjectCommand::UpdateProjectProperties {
-                name: None,
-                display_units: None,
-                workpiece_material: None,
-                machine_id: Some(m.id.clone()),
-                machine_definition: Some(Box::new(m.clone())),
-                sync_setups: true,
-                apply_matching_presets: false,
-                undo_label: None,
-                undo_coalesce_key: None,
-            });
-            boot_session.doc().clone()
+            .filter(|m| m.id != chip_machines::DEFAULT_MACHINE_ID)
+            .cloned()
+            .map(Box::new);
+        let tab_name = if name.trim().is_empty() {
+            "Untitled Job"
         } else {
-            base_doc
+            name
         };
+        let doc_session = ProjectSession::create_new(NewProjectSpec {
+            name: tab_name.to_string(),
+            display_units: prefs.default_units,
+            machine_id: None,
+            machine_definition: non_default_machine,
+            workpiece_material: None,
+            pure_2d: false,
+            pure_2d_sheet_thickness_mm: None,
+            stock: None,
+            starter_tools: Some(Vec::new()),
+            enable_rotary: false,
+            config_dir: None,
+        })
+        .unwrap_or_else(|_| {
+            let mut fallback = ProjectDocument::new(tab_name);
+            fallback.display_units = prefs.default_units;
+            ProjectSession::with_history_depth(fallback, 100)
+        });
 
         #[cfg(feature = "gpu-compute")]
         let mut sim_panel = SimulationPanelState::with_prefs_and_gpu(
@@ -1366,7 +1366,7 @@ impl ChipCutterApp {
 
         ProjectTab {
             id,
-            doc_session: ProjectSession::with_history_depth(project, 100),
+            doc_session,
             toolpath_cache: ToolpathCache::new(128),
             assets: CadAssetsState::with_revision_counter(rev_counter),
             workers: BackgroundWorkers {

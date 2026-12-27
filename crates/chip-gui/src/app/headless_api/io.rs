@@ -14,11 +14,12 @@ use chip_cad::{
 use chip_demos::{SampleAssetKind, SampleId};
 use chip_math::DEFAULT_TESS_CHORD_TOL_MM;
 use chip_project::{
-    BundleError, CadReloadReport, ChipzExportSummary, CommandOutcome, ModelEntry, ProjectCommand,
-    ProjectDocument, ProjectIoError, QueryContext, compute_sha256_hex, export_chipz_bundle,
-    external_or_suspicious_assets_referenced, is_builtin_asset_uri,
-    load_model_entry_cad_doc_from_project, load_raw_model_entry_cad_doc_from_project,
-    read_project_asset_bytes, resolve_model_path, unpack_chipz_bundle,
+    BundleError, CadReloadReport, ChipzExportSummary, CommandError, CommandOutcome, ModelEntry,
+    ProjectCommand, ProjectDocument, ProjectIoError, ProjectSession, QueryContext,
+    compute_sha256_hex, export_chipz_bundle, external_or_suspicious_assets_referenced,
+    is_builtin_asset_uri, load_model_entry_cad_doc_from_project,
+    load_raw_model_entry_cad_doc_from_project, read_project_asset_bytes, resolve_model_path,
+    unpack_chipz_bundle,
 };
 use chip_sketch::{DxfImportOptions, DxfImportReport, SvgImportOptions, SvgImportReport};
 
@@ -256,16 +257,15 @@ impl ChipCutterApp {
             let is_primary = tab.project().primary_part_model_index() == Some(model_idx);
             let is_part = tab.project().models[model_idx].role.is_part();
             let target_model_id = tab.project().models[model_idx].id.clone();
-            {
-                let (project, history) = tab.legacy_doc_and_history_mut();
-                history.record_before_edit("Transform 3D Model", None, project);
-                project.models[model_idx].transform = xf;
-                for setup in &mut project.setups {
-                    for op in &mut setup.operations {
-                        op.mark_dirty();
-                    }
-                }
-            }
+            tab.execute_command(ProjectCommand::TransformModel {
+                model_idx,
+                transform: xf,
+                undo_label: Some("Transform 3D Model".to_string()),
+            })
+            .map_err(|e| match e {
+                CommandError::ModelOutOfRange { .. } => CadError::NoGeometry,
+                other => CadError::StepParse(other.to_string()),
+            })?;
             (is_primary, is_part, target_model_id)
         };
 
@@ -352,15 +352,15 @@ impl ChipCutterApp {
         let model_id = model.id.clone();
         let unit_override = model.unit_override;
         let xf = model.transform;
-        {
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit("Add Fixture Model Entry", None, project);
-            if let Some(existing) = project.models.iter_mut().find(|m| m.id == model_id) {
-                *existing = model;
-            } else {
-                project.models.push(model);
-            }
-        }
+        tab.execute_command(ProjectCommand::AddModel {
+            entry: model,
+            explicit_id: Some(model_id.clone()),
+            insert_at: None,
+            upsert: true,
+            record_undo: true,
+            undo_label: Some("Add Fixture Model Entry".to_string()),
+        })
+        .map_err(|e| e.to_string())?;
 
         if resolved_path.is_file()
             && let Ok(doc) =
@@ -438,7 +438,7 @@ impl ChipCutterApp {
         &mut self,
         path: &Path,
     ) -> Result<ProjectDocument, ProjectIoError> {
-        let doc = ProjectDocument::load_from_path(path)?;
+        let doc = ProjectSession::open_from_path(path)?.into_document();
         let _ = self.ensure_active_tab();
         self.prepare_for_project_replacement(path.parent(), None);
         if let Some(tab) = self.tab_manager.active_tab_mut() {
@@ -462,9 +462,9 @@ impl ChipCutterApp {
     /// `builtin://` URIs verbatim), updates the clean Undo watermark, and returns typed
     /// [`ProjectIoError`] on failure.
     pub fn save_project_headless(&mut self, path: &Path) -> Result<(), ProjectIoError> {
-        self.normalize_project_paths_for_save(path);
         let tab = self.ensure_active_tab_mut();
-        tab.project().save_to_path(path)?;
+        let old_dir = tab.active_project_dir().map(Path::to_path_buf);
+        tab.doc_session.save_to_path(path, old_dir.as_deref())?;
         tab.session.project_file_path = Some(path.to_path_buf());
         tab.session.canonical_source_path = Some(TabManager::canonicalize_path(path));
         tab.session.clean_undo_len = Some(tab.undo_len());
@@ -633,6 +633,19 @@ impl ChipCutterApp {
         let sha256_hex = compute_sha256_hex(&raw_bytes);
         let picker = CadPicker::build(&doc);
         let topo = TopologyGraph::build(&doc);
+        let sanitized_explicit_id = explicit_id.and_then(|wanted| {
+            let trimmed = wanted.trim();
+            if trimmed.is_empty()
+                || self
+                    .tab_manager
+                    .active_tab()
+                    .is_some_and(|t| t.project().model_by_id(trimmed).is_some())
+            {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        });
         self.apply_loaded_cad_payload(
             LoadedPayload {
                 doc: doc.clone(),
@@ -643,44 +656,19 @@ impl ChipCutterApp {
                 unit_override: None,
                 initial_transform: None,
                 sha256_hex,
-                purpose: LoadPurpose::AddPartModel,
+                purpose: LoadPurpose::AddPartModel {
+                    explicit_id: sanitized_explicit_id,
+                },
                 pre_seeded_project: None,
             },
             t0.elapsed().as_millis(),
         );
         let tab = self.ensure_active_tab_mut();
-        let mut assigned_id = tab
+        let assigned_id = tab
             .project()
             .models
             .last()
             .map_or_else(|| "model_1".to_string(), |m| m.id.clone());
-        if let Some(wanted) = explicit_id
-            && !wanted.trim().is_empty()
-            && assigned_id != wanted
-            && tab.project().model_by_id(wanted).is_none()
-        {
-            {
-                let project = tab.legacy_doc_mut();
-                if let Some(last) = project.models.last_mut() {
-                    last.id = wanted.to_string();
-                }
-                for setup in &mut project.setups {
-                    for pl in &mut setup.part_placements {
-                        if pl.model_id == assigned_id {
-                            pl.model_id = wanted.to_string();
-                        }
-                    }
-                }
-            }
-            if let Some(state) = tab.assets.part_cads.remove(&assigned_id) {
-                tab.assets.insert_part(wanted.to_string(), state);
-            }
-            assigned_id = wanted.to_string();
-            tab.assets.sync_active_setup_composed_model(
-                tab.doc_session.doc(),
-                tab.selection.active_setup_idx,
-            );
-        }
         Ok((assigned_id, doc))
     }
 

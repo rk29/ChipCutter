@@ -263,10 +263,17 @@ fn assert_steady_state_zero_rebuilds(
         .recompute_count;
     {
         let tab = app.active_tab_mut().expect("active tab");
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit("Edit Stepdown", None, project);
-        let last_op = project.setups[0].operations.last_mut().expect("operation");
-        last_op.passes.max_stepdown = chip_math::ParamLength::from_mm(1.25);
+        let op_idx = tab.project().setups[0].operations.len() - 1;
+        let mut updated_op = tab.project().setups[0].operations[op_idx].clone();
+        updated_op.passes.max_stepdown = chip_math::ParamLength::from_mm(1.25);
+        tab.execute_command(chip_project::ProjectCommand::UpdateOperationConfig {
+            setup_idx: 0,
+            op_idx,
+            operation: Box::new(updated_op),
+            undo_label: Some("Edit Stepdown".to_string()),
+            embed_tools: Vec::new(),
+        })
+        .expect("stepdown update should succeed");
     }
     t += 0.016;
     let mut out = ctx.run_ui(

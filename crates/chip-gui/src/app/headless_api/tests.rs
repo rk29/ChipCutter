@@ -60,7 +60,10 @@ fn headless_generate_simulate_preview_mesh_and_post_pipeline() {
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless(&ctx);
     let pure2d = build_pure2d_router_panel_demo_project(None, &app.global_tools.tools);
-    *app.project_mut() = pure2d;
+    app.active_tab_mut()
+        .expect("active tab")
+        .doc_session
+        .replace_document(pure2d);
 
     // Resolve active setup via frame cache
     let resolved = app
@@ -177,7 +180,16 @@ fn headless_open_project_error_paths_save_and_chipz_roundtrip() {
     assert!(extract_dir.join("project.chip.toml").is_file());
 
     // External asset path blocked when allow_external_assets == false
-    app.project_mut().models[0].path = "../outside_asset.step".to_string();
+    let mut external_model = app.project().models[0].clone();
+    external_model.path = "../outside_asset.step".to_string();
+    app.active_tab_mut()
+        .expect("active tab")
+        .execute_command(chip_project::ProjectCommand::ReplacePrimaryPartModel {
+            entry: external_model,
+            record_undo: false,
+            undo_label: None,
+        })
+        .expect("replace primary model path");
     let blocked_out = tmp.0.join("blocked.chipz");
     assert!(matches!(
         app.export_chipz_headless(&blocked_out, false),
@@ -259,9 +271,16 @@ fn headless_step_rebind_mesh_transform_wizards_and_reach() {
     let tmp = CleanupDir::new("chipcutter_m104a_cad");
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless(&ctx);
-    for t in app.global_tools.tools.clone() {
-        app.project_mut().ensure_tool_embedded(&t);
-    }
+    let starter_tools = app.global_tools.tools.clone();
+    app.active_tab_mut()
+        .expect("active tab")
+        .execute_command(chip_project::ProjectCommand::SyncProjectTools {
+            tools: starter_tools,
+            overwrite_existing: false,
+            prune_unused: false,
+            undo_label: None,
+        })
+        .expect("sync starter tools");
 
     // STEP v1 -> associative reload/rebind to v2
     let (v1_bytes, v2_bytes) = sample_revised_part_pair_step().unwrap();
@@ -466,11 +485,30 @@ fn headless_fusion_import_validation_machinability_and_zero_home_mutation() {
 
     // Validation & machinability advisor + one-click fix
     let tool = app.global_tools.tools[0].clone();
-    app.project_mut().ensure_tool_embedded(&tool);
-    let mut op = Operation::new("op_adv", "Advisor Test Op", OperationKind::Facing);
-    op.tool_id = Some(tool.id.clone());
-    op.feed_overrides.spindle_rpm = Some(999_999.0);
-    app.project_mut().setups[0].operations.push(op);
+    {
+        let tab = app.active_tab_mut().expect("active tab");
+        tab.execute_command(chip_project::ProjectCommand::AddOperation {
+            setup_idx: 0,
+            kind: OperationKind::Facing,
+            adaptive_2d: false,
+            name: Some("Advisor Test Op".to_string()),
+            tool_library: None,
+            explicit_id: Some("op_adv".to_string()),
+            tool_id: None,
+        })
+        .expect("add advisor test op");
+        let mut op = Operation::new("op_adv", "Advisor Test Op", OperationKind::Facing);
+        op.tool_id = Some(tool.id.clone());
+        op.feed_overrides.spindle_rpm = Some(999_999.0);
+        tab.execute_command(chip_project::ProjectCommand::UpdateOperationConfig {
+            setup_idx: 0,
+            op_idx: 0,
+            operation: Box::new(op),
+            undo_label: None,
+            embed_tools: vec![tool],
+        })
+        .expect("update advisor test op");
+    }
 
     let val_report = app.validate_active_project_headless(None, None);
     assert!(val_report.error_count() + val_report.warning_count() > 0);
@@ -506,7 +544,10 @@ fn headless_m104b_op_edit_suppress_feeds_typography_and_filtered_generate() {
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless(&ctx);
     let pure2d = build_pure2d_router_panel_demo_project(None, &app.global_tools.tools);
-    *app.project_mut() = pure2d;
+    app.active_tab_mut()
+        .expect("active tab")
+        .doc_session
+        .replace_document(pure2d);
 
     // Filtered generation of a single operation
     let first_op_id = app.project().setups[0].operations[0].id.clone();
@@ -523,13 +564,47 @@ fn headless_m104b_op_edit_suppress_feeds_typography_and_filtered_generate() {
     assert_eq!(gen_out.generated[0].1, first_op_id);
 
     // Mark op Clean and link a downstream Rest op, then edit stepdown -> both become Dirty
-    app.project_mut().setups[0].operations[0].runtime_status = OperationStatus::Clean;
-    let mut rest_op = Operation::new("op_rest_child", "Rest Child", OperationKind::Pocket2D);
-    rest_op.passes.rest_machining.mode = RestMachiningMode::FromPrecedingOperations {
-        source_op_ids: vec![first_op_id.clone()],
-    };
-    rest_op.runtime_status = OperationStatus::Clean;
-    app.project_mut().setups[0].operations.push(rest_op);
+    {
+        let tab = app.active_tab_mut().expect("active tab");
+        assert!(
+            tab.doc_session
+                .set_operation_runtime_status(0, 0, OperationStatus::Clean)
+        );
+        let outcome = tab
+            .execute_command(chip_project::ProjectCommand::AddOperation {
+                setup_idx: 0,
+                kind: OperationKind::Pocket2D,
+                adaptive_2d: false,
+                name: Some("Rest Child".to_string()),
+                tool_library: None,
+                explicit_id: Some("op_rest_child".to_string()),
+                tool_id: None,
+            })
+            .expect("add rest child op");
+        let chip_project::CommandOutcome::OperationAdded { op_idx, .. } = outcome else {
+            panic!("expected OperationAdded");
+        };
+        let mut rest_op = tab.project().setups[0].operations[op_idx].clone();
+        rest_op.passes.rest_machining.mode = RestMachiningMode::FromPrecedingOperations {
+            source_op_ids: vec![first_op_id.clone()],
+        };
+        tab.execute_command(chip_project::ProjectCommand::UpdateOperationConfig {
+            setup_idx: 0,
+            op_idx,
+            operation: Box::new(rest_op),
+            undo_label: None,
+            embed_tools: Vec::new(),
+        })
+        .expect("configure rest child op");
+        assert!(
+            tab.doc_session
+                .set_operation_runtime_status(0, 0, OperationStatus::Clean)
+        );
+        assert!(
+            tab.doc_session
+                .set_operation_runtime_status(0, op_idx, OperationStatus::Clean)
+        );
+    }
     let dirty = app
         .edit_operation_stepdown_headless(0, &first_op_id, 1.5)
         .expect("edit_operation_stepdown_headless should succeed");

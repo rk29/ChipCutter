@@ -28,7 +28,12 @@ impl ChipCutterApp {
     /// Starts an asynchronous disk model append (`LoadPurpose::AddPartModel`) via the production
     /// background worker.
     pub fn spawn_add_part_model_file_load_headless(&mut self, path: PathBuf, ctx: &egui::Context) {
-        self.spawn_model_file_load_with_options(path, None, LoadPurpose::AddPartModel, ctx.clone());
+        self.spawn_model_file_load_with_options(
+            path,
+            None,
+            LoadPurpose::AddPartModel { explicit_id: None },
+            ctx.clone(),
+        );
     }
 
     /// Starts an asynchronous in-memory mesh import via the production background worker.

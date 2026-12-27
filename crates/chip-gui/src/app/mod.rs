@@ -1476,8 +1476,8 @@ impl ChipCutterApp {
         tab.workers
             .dispatcher
             .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
-        let spawned = tab.workers.dispatcher.dispatch_operations(
-            tab.doc_session.legacy_doc_mut(),
+        let spawned = tab.doc_session.dispatch_operations(
+            &mut tab.workers.dispatcher,
             cad_doc,
             cad_rev,
             &tab.toolpath_cache,
@@ -1576,27 +1576,13 @@ impl ChipCutterApp {
         }
         let is_primary = tab.project().primary_part_model_index() == Some(model_idx);
         let removed_entry = tab.project().models[model_idx].clone();
+        if tab
+            .execute_command(chip_project::ProjectCommand::RemoveModel {
+                model_id: removed_entry.id.clone(),
+            })
+            .is_err()
         {
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit("Remove Model", None, project);
-            project.models.remove(model_idx);
-            for setup in &mut project.setups {
-                setup
-                    .part_placements
-                    .retain(|p| p.model_id != removed_entry.id);
-                if removed_entry.role.is_fixture() {
-                    setup.fixtures.retain(|f| {
-                        !matches!(
-                            &f.kind,
-                            chip_cam::FixtureKind::ImportedModel { model_id, .. }
-                                if model_id == &removed_entry.id
-                        )
-                    });
-                }
-                for op in &mut setup.operations {
-                    op.mark_dirty();
-                }
-            }
+            return;
         }
         if removed_entry.role.is_part() {
             tab.assets.remove_part(&removed_entry.id);
@@ -1854,8 +1840,8 @@ impl ChipCutterApp {
                         .dispatcher
                         .cancel_stale_jobs(tab.doc_session.doc(), cad_rev);
                     let inflight = tab.workers.dispatcher.in_flight_ids();
-                    tab.toolpath_cache.reconcile_project_statuses(
-                        tab.doc_session.legacy_doc_mut(),
+                    tab.doc_session.reconcile_runtime_statuses(
+                        &tab.toolpath_cache,
                         cad_rev,
                         &inflight,
                     );
@@ -1886,8 +1872,8 @@ impl ChipCutterApp {
                         .dispatcher
                         .cancel_stale_jobs(tab.doc_session.doc(), cad_rev);
                     let inflight = tab.workers.dispatcher.in_flight_ids();
-                    tab.toolpath_cache.reconcile_project_statuses(
-                        tab.doc_session.legacy_doc_mut(),
+                    tab.doc_session.reconcile_runtime_statuses(
+                        &tab.toolpath_cache,
                         cad_rev,
                         &inflight,
                     );
