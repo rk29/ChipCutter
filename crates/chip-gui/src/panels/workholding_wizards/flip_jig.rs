@@ -1,9 +1,9 @@
 use chip_cad::CadDocument;
 use chip_cam::WorkOffsetSlot;
 use chip_project::{
-    FlipAxis, FlipJigConfig, FlipJigPinCount, FlipJigPlan, ProjectDocument,
-    STANDARD_PIN_DIAMETERS_MM, UndoHistory, apply_flip_jig_plan, build_two_sided_flip_jig,
-    next_unique_setup_id_with_base, next_work_offset_slot, pick_pin_tool,
+    CommandOutcome, FlipAxis, FlipJigConfig, FlipJigPinCount, FlipJigPlan, ProjectCommand,
+    ProjectDocument, ProjectSession, QueryContext, STANDARD_PIN_DIAMETERS_MM,
+    build_two_sided_flip_jig, next_unique_setup_id_with_base, next_work_offset_slot, pick_pin_tool,
 };
 
 use super::{
@@ -50,34 +50,37 @@ impl FlipJigWizardModalState {
     pub fn show(
         &mut self,
         ctx: &egui::Context,
-        project: &mut ProjectDocument,
+        doc_session: &mut ProjectSession,
         cad_doc: &CadDocument,
-        history: &mut UndoHistory,
     ) -> Option<FlipJigApplyResult> {
         if !self.open {
             return None;
         }
-        if project.setups.is_empty() {
+        if doc_session.doc().setups.is_empty() {
             self.open = false;
             return None;
         }
-        if self.setup_idx >= project.setups.len() {
+        if self.setup_idx >= doc_session.doc().setups.len() {
             self.setup_idx = 0;
         }
 
         if self.dirty_preview {
-            self.recompute_preview(project, cad_doc);
+            self.recompute_preview(doc_session.doc(), cad_doc);
         }
 
         let mut keep_open = self.open;
-        let display_unit = project.display_units;
-        let header_label = format!("Source Setup: {}", project.setups[self.setup_idx].name);
+        let display_unit = doc_session.doc().display_units;
+        let header_label = format!(
+            "Source Setup: {}",
+            doc_session.doc().setups[self.setup_idx].name
+        );
         let can_apply = matches!(self.cached_preview, Some(Ok(_)));
         let preview = &self.cached_preview;
         let config = &mut self.config;
         let s2_override = &mut self.setup2_wcs_slot_override;
         let sb_override = &mut self.spoilboard_wcs_slot_override;
         let dirty_preview = &mut self.dirty_preview;
+        let project_ref = doc_session.doc();
 
         let action = WorkholdingWizardShell {
             id_salt: "chipcutter_flip_jig_wizard_modal",
@@ -103,7 +106,7 @@ impl FlipJigWizardModalState {
                     config,
                     s2_override,
                     sb_override,
-                    project,
+                    project_ref,
                     display_unit,
                 ) {
                     *dirty_preview = true;
@@ -114,23 +117,40 @@ impl FlipJigWizardModalState {
         );
 
         let mut result = None;
-        if action == ModalFooterAction::Primary
-            && let Some(Ok(plan)) = self.cached_preview.take()
-        {
-            history.record_before_edit("Apply Flip-Jig Dowel-Pin Wizard", None, project);
+        if action == ModalFooterAction::Primary && matches!(self.cached_preview, Some(Ok(_))) {
             let s_idx = self.setup_idx;
-            let s2_name = plan.setup2_flip.name.clone();
-            let pin_count = plan.pin_centers_setup1_wcs.len();
-            let flip_code = plan.flip_axis.short_code();
-            let max_sym_err = plan.max_symmetry_error_mm;
-            if let Some(new_setup_idx) = apply_flip_jig_plan(project, s_idx, plan) {
-                keep_open = false;
-                result = Some(FlipJigApplyResult {
-                    new_setup_idx,
-                    log_message: format!(
-                        "[WORKHOLDING] Applied Flip-Jig Wizard ({flip_code} · {pin_count} pins · sym err {max_sym_err:.2e} mm) -> added '{s2_name}'."
-                    ),
-                });
+            let cfg = self.resolved_config(doc_session.doc());
+            let qctx = QueryContext::empty().with_primary_cad(cad_doc);
+            match doc_session.execute_with_context(
+                ProjectCommand::ApplyFlipJigWizard {
+                    setup_idx: s_idx,
+                    config: Box::new(cfg),
+                },
+                &qctx,
+            ) {
+                Ok(CommandOutcome::FlipJigWizardApplied {
+                    flip_setup_idx,
+                    flip_setup_name,
+                    flip_axis,
+                    pin_centers_setup1_wcs,
+                    max_symmetry_error_mm,
+                    ..
+                }) => {
+                    self.cached_preview = None;
+                    keep_open = false;
+                    let pin_count = pin_centers_setup1_wcs.len();
+                    let flip_code = flip_axis.short_code();
+                    result = Some(FlipJigApplyResult {
+                        new_setup_idx: flip_setup_idx,
+                        log_message: format!(
+                            "[WORKHOLDING] Applied Flip-Jig Wizard ({flip_code} · {pin_count} pins · sym err {max_symmetry_error_mm:.2e} mm) -> added '{flip_setup_name}'."
+                        ),
+                    });
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    self.cached_preview = Some(Err(err.to_string()));
+                }
             }
         }
 
@@ -138,7 +158,7 @@ impl FlipJigWizardModalState {
         result
     }
 
-    fn recompute_preview(&mut self, project: &ProjectDocument, cad_doc: &CadDocument) {
+    fn resolved_config(&self, project: &ProjectDocument) -> FlipJigConfig {
         let hole_dia = self.config.pin_diameter_mm + self.config.pin_fit_clearance_mm;
         let (pin_tool_id, pin_tool_dia) = if let Some(tid) = &self.config.pin_tool_id {
             let dia = project.tool(tid).map(|t| t.geometry.cutting_diameter_mm());
@@ -160,6 +180,11 @@ impl FlipJigWizardModalState {
         cfg.spoilboard_wcs_slot = self
             .spoilboard_wcs_slot_override
             .unwrap_or(WorkOffsetSlot::G54);
+        cfg
+    }
+
+    fn recompute_preview(&mut self, project: &ProjectDocument, cad_doc: &CadDocument) {
+        let cfg = self.resolved_config(project);
         self.cached_preview = Some(
             build_two_sided_flip_jig(
                 cad_doc,
@@ -174,15 +199,16 @@ impl FlipJigWizardModalState {
     }
 
     /// Dialog-free headless execution of the Flip-Jig Wizard: builds and applies the plan to
-    /// `project.setups[setup_idx]` with atomic Undo and returns the generated [`FlipJigPlan`].
+    /// `doc_session.doc().setups[setup_idx]` with atomic Undo via `ProjectSession::execute_with_context`
+    /// and returns the generated [`FlipJigPlan`].
     pub(crate) fn run_headless(
         &mut self,
-        project: &mut ProjectDocument,
+        doc_session: &mut ProjectSession,
         cad_doc: &CadDocument,
         setup_idx: usize,
         mut cfg: FlipJigConfig,
-        history: &mut UndoHistory,
     ) -> Result<FlipJigPlan, String> {
+        let project = doc_session.doc();
         if setup_idx >= project.setups.len() {
             return Err(format!("invalid setup index {setup_idx}"));
         }
@@ -224,9 +250,21 @@ impl FlipJigWizardModalState {
             msg
         })?;
 
+        let qctx = QueryContext::empty().with_primary_cad(cad_doc);
+        doc_session
+            .execute_with_context(
+                ProjectCommand::ApplyFlipJigWizard {
+                    setup_idx,
+                    config: Box::new(cfg),
+                },
+                &qctx,
+            )
+            .map_err(|e| {
+                let msg = e.to_string();
+                self.cached_preview = Some(Err(msg.clone()));
+                msg
+            })?;
         self.cached_preview = Some(Ok(plan.clone()));
-        history.record_before_edit("Apply Flip-Jig Dowel-Pin Wizard", None, project);
-        let _ = apply_flip_jig_plan(project, setup_idx, plan.clone());
         Ok(plan)
     }
 }

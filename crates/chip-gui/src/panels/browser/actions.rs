@@ -1,14 +1,17 @@
 use std::path::Path;
 
 use chip_cad::CadDocument;
-use chip_cam::{Operation, OperationKind};
+use chip_cam::{
+    Block123Layout, FixtureBody, FixtureKind, InceptionJawMode, Operation, OperationKind,
+    ParallelsSpec, Setup, SetupBlock123Spec, VisePreset,
+};
+use chip_math::{DVec2, DVec3};
 use chip_project::{
     CommandOutcome, ModelEntry, ProjectCommand, ProjectDocument, ProjectSession,
     add_sketch_entity_preset_in_project,
 };
 pub use chip_project::{
-    QuickFixturePreset, add_fixture_preset_in_setup, duplicate_fixture_in_setup,
-    duplicate_sketch_entity_in_sketch, duplicate_sketch_in_project,
+    QuickFixturePreset, duplicate_sketch_entity_in_sketch, duplicate_sketch_in_project,
 };
 use chip_tools::ToolId;
 
@@ -143,6 +146,131 @@ pub(super) fn format_operation_badge(
         (Some(tp), None) => Some(tp),
         (None, Some(sec)) => Some(format_compact_cycle_time(sec)),
         (None, None) => None,
+    }
+}
+
+/// Builds a default [`FixtureBody`] for `preset` with an empty ID so [`ProjectCommand::AddFixture`]
+/// allocates the canonical collision-free fixture ID.
+pub(super) fn build_quick_fixture_body(setup: &Setup, preset: QuickFixturePreset) -> FixtureBody {
+    let count = |pred: fn(&FixtureKind) -> bool| -> usize {
+        setup.fixtures.iter().filter(|f| pred(&f.kind)).count() + 1
+    };
+    match preset {
+        QuickFixturePreset::VisePreset(vise_preset) if vise_preset != VisePreset::Generic => {
+            let n = count(|k| matches!(k, FixtureKind::ViseJaws { .. }));
+            let name = if n == 1 {
+                vise_preset.short_name().to_string()
+            } else {
+                format!("{} {n}", vise_preset.short_name())
+            };
+            FixtureBody::default_vise_preset(
+                String::new(),
+                name,
+                vise_preset,
+                InceptionJawMode::Serrated,
+            )
+        }
+        QuickFixturePreset::ViseJaws | QuickFixturePreset::VisePreset(_) => {
+            let n = count(|k| matches!(k, FixtureKind::ViseJaws { .. }));
+            FixtureBody::default_vise(String::new(), format!("Machinist Vise {n}"))
+        }
+        QuickFixturePreset::VBlock => {
+            let n = count(|k| matches!(k, FixtureKind::VBlock(_)));
+            let name = if n == 1 {
+                "Precision V-Block".to_string()
+            } else {
+                format!("Precision V-Block {n}")
+            };
+            let mut body = FixtureBody::default_vblock(String::new(), name);
+            body.kind = FixtureKind::VBlock(Box::default());
+            body
+        }
+        QuickFixturePreset::ParallelsPair => {
+            let spec = ParallelsSpec::default();
+            let n = count(|k| matches!(k, FixtureKind::ParallelsPair(_)));
+            let name = if n == 1 {
+                spec.preset.short_name().to_string()
+            } else {
+                format!("{} {n}", spec.preset.short_name())
+            };
+            let mut body = FixtureBody::default_parallels_pair(String::new(), name, spec.preset);
+            body.kind = FixtureKind::ParallelsPair(Box::new(spec));
+            body
+        }
+        QuickFixturePreset::SetupBlock123 => {
+            let spec = SetupBlock123Spec::default();
+            let n = count(|k| matches!(k, FixtureKind::SetupBlock123(_)));
+            let base = if spec.layout == Block123Layout::RiserPair {
+                "1-2-3 Setup Blocks"
+            } else {
+                "1-2-3 Setup Block"
+            };
+            let name = if n == 1 {
+                base.to_string()
+            } else {
+                format!("{base} {n}")
+            };
+            let mut body = FixtureBody::default_setup_block_123(String::new(), name);
+            body.kind = FixtureKind::SetupBlock123(Box::new(spec));
+            body
+        }
+        QuickFixturePreset::ToeClamp => {
+            let n = count(|k| matches!(k, FixtureKind::ToeClamp { .. }));
+            let yaw = ((n - 1) % 4) as f64 * 90.0;
+            FixtureBody::default_toe_clamp(
+                String::new(),
+                format!("Toe Clamp {n}"),
+                DVec2::new(40.0, 0.0),
+                yaw,
+            )
+        }
+        QuickFixturePreset::Spoilboard => {
+            FixtureBody::default_spoilboard(String::new(), "MDF Spoilboard")
+        }
+        QuickFixturePreset::BoxKeepOut => {
+            let n = count(|k| matches!(k, FixtureKind::BoxKeepOut { .. }));
+            FixtureBody::default_box_keepout(
+                String::new(),
+                format!("Keep-Out Box {n}"),
+                DVec3::new(50.0, 0.0, 0.0),
+            )
+        }
+        QuickFixturePreset::CylinderKeepOut => {
+            let n = count(|k| matches!(k, FixtureKind::CylinderKeepOut { .. }));
+            FixtureBody::default_cylinder_keepout(
+                String::new(),
+                format!("Keep-Out Pin {n}"),
+                DVec2::new(-30.0, 30.0),
+                -15.0,
+                10.0,
+            )
+        }
+        QuickFixturePreset::FixturePlate(plate_preset) => {
+            let n = count(|k| matches!(k, FixtureKind::FixturePlate { .. }));
+            let name = if n == 1 {
+                plate_preset.short_name().to_string()
+            } else {
+                format!("{} {n}", plate_preset.short_name())
+            };
+            FixtureBody::default_fixture_plate(String::new(), name, plate_preset)
+        }
+        QuickFixturePreset::RotaryModule(rotary_preset) => {
+            let n = count(|k| matches!(k, FixtureKind::RotaryModule(_)));
+            let name = if n == 1 {
+                rotary_preset.short_name().to_string()
+            } else {
+                format!("{} {n}", rotary_preset.short_name())
+            };
+            let mut body = FixtureBody::default_rotary_module(String::new(), name, rotary_preset);
+            if setup.rotary.is_enabled()
+                && let FixtureKind::RotaryModule(rot) = &mut body.kind
+            {
+                rot.axis = setup.rotary.axis;
+                rot.chuck_end_positive = setup.rotary.chuck_end_positive;
+                rot.center_offset_wcs = setup.rotary.center_offset_wcs.clone();
+            }
+            body
+        }
     }
 }
 

@@ -181,9 +181,18 @@ impl ChipCutterApp {
         setup_idx: usize,
         fixtures: Vec<FixtureBody>,
     ) -> Result<(), String> {
-        self.mutate_setup_with_undo(setup_idx, "Set Setup Fixtures", |setup| {
-            setup.fixtures = fixtures;
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.execute_command(ProjectCommand::ReplaceSetupFixtures {
+            setup_idx,
+            fixtures,
+            undo_label: Some("Set Setup Fixtures".to_string()),
         })
+        .map_err(|e| e.to_string())?;
+        self.invalidate_headless_preview_caches();
+        Ok(())
     }
 
     /// Replaces `part_placements` on `self.project.setups[setup_idx]` with atomic Undo.
@@ -192,9 +201,18 @@ impl ChipCutterApp {
         setup_idx: usize,
         placements: Vec<SetupPartPlacement>,
     ) -> Result<(), String> {
-        self.mutate_setup_with_undo(setup_idx, "Set Setup Part Placements", |setup| {
-            setup.part_placements = placements;
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.execute_command(ProjectCommand::ReplaceSetupPartPlacements {
+            setup_idx,
+            placements,
+            undo_label: Some("Set Setup Part Placements".to_string()),
         })
+        .map_err(|e| e.to_string())?;
+        self.invalidate_headless_preview_caches();
+        Ok(())
     }
 
     /// Appends a [`SharedAvoidRegion`] to the project with atomic Undo, returning its index.

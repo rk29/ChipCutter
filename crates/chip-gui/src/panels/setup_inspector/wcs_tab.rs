@@ -77,7 +77,6 @@ pub(super) fn show_wcs_tab(ui: &mut egui::Ui, mut ctx: WcsTabCtx<'_, '_>) {
                         part_gizmo: mp.part_gizmo,
                         display_unit: ctx.display_unit,
                         pick_mode: ctx.pick_mode,
-                        mutated_label: ctx.mutated_label,
                         batch_action: ctx.batch_action,
                     },
                 );

@@ -1731,33 +1731,33 @@ impl ChipCutterApp {
             f_num += 1;
         };
 
-        {
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit("Import 3D Fixture Model", None, project);
-            project
-                .models
-                .push(ModelEntry::new_fixture(model_id.clone(), rel_path, sha));
-            project.setups[setup_idx]
-                .fixtures
-                .push(FixtureBody::default_imported_model(
-                    fix_id,
-                    stem.clone(),
-                    model_id.clone(),
-                ));
-            for op in &mut project.setups[setup_idx].operations {
-                op.mark_dirty();
+        match tab.execute_command(chip_project::ProjectCommand::AddFixture {
+            setup_idx,
+            fixture: Box::new(FixtureBody::default_imported_model(
+                fix_id,
+                stem.clone(),
+                model_id.clone(),
+            )),
+            register_fixture_model: Some(ModelEntry::new_fixture(model_id.clone(), rel_path, sha)),
+            undo_label: Some("Import 3D Fixture Model".to_string()),
+        }) {
+            Ok(chip_project::CommandOutcome::FixtureAdded { fixture_idx, .. }) => {
+                tab.selection.selected_fixture_idx = Some(fixture_idx);
+                tab.highlight.show_fixtures = true;
+                tab.assets
+                    .fixture_models
+                    .insert(model_id, Arc::new(cad_doc));
+                tab.assets.fixture_models_revision = tab.assets.alloc_revision();
+                tab.workers.cached_frame_geo = None;
+                tab.logs
+                    .push(format!("Imported 3D fixture model '{stem}'."));
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tab.logs
+                    .push(format!("ERROR importing fixture model '{stem}': {err}"));
             }
         }
-        tab.selection.selected_fixture_idx =
-            Some(tab.project().setups[setup_idx].fixtures.len() - 1);
-        tab.highlight.show_fixtures = true;
-        tab.assets
-            .fixture_models
-            .insert(model_id, Arc::new(cad_doc));
-        tab.assets.fixture_models_revision = tab.assets.alloc_revision();
-        tab.workers.cached_frame_geo = None;
-        tab.logs
-            .push(format!("Imported 3D fixture model '{stem}'."));
     }
 
     pub(crate) fn sync_loaded_model_transform(&mut self) -> bool {

@@ -6,15 +6,12 @@
 //! - 1-2-3 Setup Blocks (`SetupBlock123Spec`) with imperial/metric standard and 3 face-up orientations
 
 use chip_cam::{
-    Block123Layout, Block123Orientation, Block123Standard, FixtureKind, FixtureZRef,
+    Block123Layout, Block123Orientation, Block123Standard, FixtureBody, FixtureKind, FixtureZRef,
     InceptionJawMode, ParallelsPreset, ParallelsSpec, ResolvedSetup, Setup, SetupBlock123Spec,
     VBlockAxis, VBlockSeatMode, VBlockSpec, VBlockStockProfile, ViseClampAxis, VisePreset,
 };
 use chip_math::DisplayUnit;
-use chip_project::{
-    insert_block123_fixture_in_setup, insert_parallels_fixture_in_setup,
-    insert_vblock_fixture_in_setup, insert_vise_preset_in_setup,
-};
+use chip_project::ProjectCommand;
 
 use crate::{
     theme::ThemeTokens,
@@ -28,10 +25,9 @@ use crate::{
 /// Low Profile Vise presets (Serrated and 3 mm Step Smooth jaws).
 pub(super) fn show_add_vise_menu(
     ui: &mut egui::Ui,
-    setup: &mut Setup,
-    selected_fixture_idx: &mut Option<usize>,
-    show_fixtures: &mut bool,
-    mutated_label: &mut Option<&'static str>,
+    setup: &Setup,
+    setup_idx: usize,
+    pending_cmds: &mut Vec<ProjectCommand>,
 ) {
     ui.menu_button("+ Vise", |ui| {
         let presets: [(&str, &str, VisePreset, InceptionJawMode); 3] = [
@@ -56,10 +52,24 @@ pub(super) fn show_add_vise_menu(
         ];
         for (label, tip, preset, jaw_mode) in presets {
             if ui.button(label).on_hover_text(tip).clicked() {
-                let idx = insert_vise_preset_in_setup(setup, preset, jaw_mode);
-                *selected_fixture_idx = Some(idx);
-                *show_fixtures = true;
-                *mutated_label = Some("Add Vise Fixture");
+                let n = setup
+                    .fixtures
+                    .iter()
+                    .filter(|f| matches!(f.kind, FixtureKind::ViseJaws { .. }))
+                    .count()
+                    + 1;
+                let name = if n == 1 {
+                    preset.short_name().to_string()
+                } else {
+                    format!("{} {n}", preset.short_name())
+                };
+                let body = FixtureBody::default_vise_preset(String::new(), name, preset, jaw_mode);
+                pending_cmds.push(ProjectCommand::AddFixture {
+                    setup_idx,
+                    fixture: Box::new(body),
+                    register_fixture_model: None,
+                    undo_label: Some("Add Vise Fixture".to_string()),
+                });
                 ui.close();
             }
         }
@@ -73,10 +83,9 @@ pub(super) fn show_add_vise_menu(
 /// Renders `+ V-Block`, `+ Parallels`, and `+ 1-2-3 Block` quick-add toolbar controls.
 pub(super) fn show_add_catalog_fixture_buttons(
     ui: &mut egui::Ui,
-    setup: &mut Setup,
-    selected_fixture_idx: &mut Option<usize>,
-    show_fixtures: &mut bool,
-    mutated_label: &mut Option<&'static str>,
+    setup: &Setup,
+    setup_idx: usize,
+    pending_cmds: &mut Vec<ProjectCommand>,
 ) {
     if ui
         .small_button("+ V-Block")
@@ -85,10 +94,25 @@ pub(super) fn show_add_catalog_fixture_buttons(
         )
         .clicked()
     {
-        let idx = insert_vblock_fixture_in_setup(setup, VBlockSpec::default());
-        *selected_fixture_idx = Some(idx);
-        *show_fixtures = true;
-        *mutated_label = Some("Add V-Block Fixture");
+        let n = setup
+            .fixtures
+            .iter()
+            .filter(|f| matches!(f.kind, FixtureKind::VBlock(_)))
+            .count()
+            + 1;
+        let name = if n == 1 {
+            "Precision V-Block".to_string()
+        } else {
+            format!("Precision V-Block {n}")
+        };
+        let mut body = FixtureBody::default_vblock(String::new(), name);
+        body.kind = FixtureKind::VBlock(Box::default());
+        pending_cmds.push(ProjectCommand::AddFixture {
+            setup_idx,
+            fixture: Box::new(body),
+            register_fixture_model: None,
+            undo_label: Some("Add V-Block Fixture".to_string()),
+        });
     }
 
     if ui
@@ -98,10 +122,26 @@ pub(super) fn show_add_catalog_fixture_buttons(
         )
         .clicked()
     {
-        let idx = insert_parallels_fixture_in_setup(setup, ParallelsSpec::default());
-        *selected_fixture_idx = Some(idx);
-        *show_fixtures = true;
-        *mutated_label = Some("Add Parallels Fixture");
+        let spec = ParallelsSpec::default();
+        let n = setup
+            .fixtures
+            .iter()
+            .filter(|f| matches!(f.kind, FixtureKind::ParallelsPair(_)))
+            .count()
+            + 1;
+        let name = if n == 1 {
+            spec.preset.short_name().to_string()
+        } else {
+            format!("{} {n}", spec.preset.short_name())
+        };
+        let mut body = FixtureBody::default_parallels_pair(String::new(), name, spec.preset);
+        body.kind = FixtureKind::ParallelsPair(Box::new(spec));
+        pending_cmds.push(ProjectCommand::AddFixture {
+            setup_idx,
+            fixture: Box::new(body),
+            register_fixture_model: None,
+            undo_label: Some("Add Parallels Fixture".to_string()),
+        });
     }
 
     if ui
@@ -111,10 +151,31 @@ pub(super) fn show_add_catalog_fixture_buttons(
         )
         .clicked()
     {
-        let idx = insert_block123_fixture_in_setup(setup, SetupBlock123Spec::default());
-        *selected_fixture_idx = Some(idx);
-        *show_fixtures = true;
-        *mutated_label = Some("Add 1-2-3 Setup Block");
+        let spec = SetupBlock123Spec::default();
+        let n = setup
+            .fixtures
+            .iter()
+            .filter(|f| matches!(f.kind, FixtureKind::SetupBlock123(_)))
+            .count()
+            + 1;
+        let base_name = if spec.layout == Block123Layout::RiserPair {
+            "1-2-3 Setup Blocks"
+        } else {
+            "1-2-3 Setup Block"
+        };
+        let name = if n == 1 {
+            base_name.to_string()
+        } else {
+            format!("{base_name} {n}")
+        };
+        let mut body = FixtureBody::default_setup_block_123(String::new(), name);
+        body.kind = FixtureKind::SetupBlock123(Box::new(spec));
+        pending_cmds.push(ProjectCommand::AddFixture {
+            setup_idx,
+            fixture: Box::new(body),
+            register_fixture_model: None,
+            undo_label: Some("Add 1-2-3 Setup Block".to_string()),
+        });
     }
 }
 

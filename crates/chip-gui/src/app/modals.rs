@@ -258,11 +258,12 @@ impl ChipCutterApp {
             return;
         };
 
+        let same_machine = current_mid.eq_ignore_ascii_case(&target_machine_id);
         let plan = match self.tab_manager.active_tab() {
             Some(tab) => tab.project().plan_machine_tool_swap(&target_machine),
             None => return,
         };
-        if plan.needs_user_prompt() {
+        if !same_machine && plan.needs_user_prompt() {
             let source_name = self
                 .machines
                 .iter()
@@ -278,14 +279,24 @@ impl ChipCutterApp {
             if let Some(tab) = self.tab_manager.active_tab_mut() {
                 {
                     let (project, history) = tab.legacy_doc_and_history_mut();
-                    history.record_before_edit("Change Target Machine", None, project);
+                    let label = if same_machine {
+                        "Apply Machine Defaults"
+                    } else {
+                        "Change Target Machine"
+                    };
+                    history.record_before_edit(label, None, project);
                     project.apply_machine_defaults(&target_machine, sync_setups);
                 }
                 tab.workers.cached_frame_geo = None;
-                tab.logs.push(format!(
-                    "[MACHINES] Switched project machine to '{}'.",
-                    target_machine.name
-                ));
+                let log_msg = if same_machine {
+                    format!("[MACHINES] Applied defaults for '{}'.", target_machine.name)
+                } else {
+                    format!(
+                        "[MACHINES] Switched project machine to '{}'.",
+                        target_machine.name
+                    )
+                };
+                tab.logs.push(log_msg);
             }
             self.sync_active_machine_tools();
         }
@@ -790,12 +801,10 @@ impl ChipCutterApp {
                 .as_ref()
                 .map(|m| std::sync::Arc::clone(&m.doc))
                 .unwrap_or_else(|| std::sync::Arc::clone(&tab.assets.empty_cad));
-            let flip_res = {
-                let (project, history) = tab.legacy_doc_and_history_mut();
+            let flip_res =
                 self.modals
                     .flip_jig_wizard
-                    .show(ctx, project, wizard_cad.as_ref(), history)
-            };
+                    .show(ctx, &mut tab.doc_session, wizard_cad.as_ref());
             if let Some(res) = flip_res {
                 tab.selection.active_setup_idx = res.new_setup_idx;
                 tab.selection.inspector_focus = InspectorFocus::Setup {
@@ -805,12 +814,11 @@ impl ChipCutterApp {
                 tab.workers.cached_frame_geo = None;
                 tab.logs.push(res.log_message);
             }
-            let plate_res = {
-                let (project, history) = tab.legacy_doc_and_history_mut();
-                self.modals
-                    .fixture_plate_wizard
-                    .show(ctx, project, wizard_cad.as_ref(), history)
-            };
+            let plate_res = self.modals.fixture_plate_wizard.show(
+                ctx,
+                &mut tab.doc_session,
+                wizard_cad.as_ref(),
+            );
             if let Some(res) = plate_res {
                 tab.selection.active_setup_idx = res.focus_setup_idx;
                 tab.selection.inspector_focus = InspectorFocus::Setup {
@@ -822,12 +830,10 @@ impl ChipCutterApp {
                 tab.gcode_panel.invalidate_preview();
                 tab.logs.push(res.log_message);
             }
-            let jaw_res = {
-                let (project, history) = tab.legacy_doc_and_history_mut();
+            let jaw_res =
                 self.modals
                     .soft_jaw_wizard
-                    .show(ctx, project, wizard_cad.as_ref(), history)
-            };
+                    .show(ctx, &mut tab.doc_session, wizard_cad.as_ref());
             if let Some(res) = jaw_res {
                 if let Some(s_idx) = res.new_setup_idx {
                     tab.selection.active_setup_idx = s_idx;

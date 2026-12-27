@@ -132,6 +132,22 @@ fn sample_doc_and_project() -> (chip_cad::CadDocument, ProjectDocument) {
     (doc, proj)
 }
 
+fn with_temp_session<R>(
+    project: &mut ProjectDocument,
+    history: &mut UndoHistory,
+    f: impl FnOnce(&mut chip_project::ProjectSession) -> R,
+) -> R {
+    let mut doc_session = chip_project::ProjectSession::from_parts(
+        std::mem::replace(project, ProjectDocument::new("")),
+        std::mem::take(history),
+    );
+    let out = f(&mut doc_session);
+    let (s_doc, s_hist) = doc_session.legacy_doc_and_history_mut();
+    std::mem::swap(project, s_doc);
+    std::mem::swap(history, s_hist);
+    out
+}
+
 fn run_flip_jig_frame(
     ctx: &egui::Context,
     state: &mut FlipJigWizardModalState,
@@ -144,19 +160,21 @@ fn run_flip_jig_frame(
     Option<super::FlipJigApplyResult>,
 ) {
     let mut applied = None;
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1000.0, 1200.0),
-            )),
-            events,
-            ..Default::default()
-        },
-        |ui| {
-            applied = state.show(ui.ctx(), project, doc, history);
-        },
-    );
+    let mut out = with_temp_session(project, history, |doc_session| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 1200.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                applied = state.show(ui.ctx(), doc_session, doc);
+            },
+        )
+    });
     out.textures_delta.clear();
     (out.shapes, applied)
 }
@@ -173,19 +191,21 @@ fn run_soft_jaw_frame(
     Option<super::SoftJawApplyResult>,
 ) {
     let mut applied = None;
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1000.0, 1200.0),
-            )),
-            events,
-            ..Default::default()
-        },
-        |ui| {
-            applied = state.show(ui.ctx(), project, doc, history);
-        },
-    );
+    let mut out = with_temp_session(project, history, |doc_session| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 1200.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                applied = state.show(ui.ctx(), doc_session, doc);
+            },
+        )
+    });
     out.textures_delta.clear();
     (out.shapes, applied)
 }
@@ -612,19 +632,21 @@ fn run_fixture_plate_frame(
     Option<super::FixturePlateApplyResult>,
 ) {
     let mut applied = None;
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1000.0, 1200.0),
-            )),
-            events,
-            ..Default::default()
-        },
-        |ui| {
-            applied = state.show(ui.ctx(), project, doc, history);
-        },
-    );
+    let mut out = with_temp_session(project, history, |doc_session| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 1200.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                applied = state.show(ui.ctx(), doc_session, doc);
+            },
+        )
+    });
     out.textures_delta.clear();
     (out.shapes, applied)
 }

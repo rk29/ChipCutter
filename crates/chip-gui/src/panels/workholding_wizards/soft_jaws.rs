@@ -1,9 +1,9 @@
 use chip_cad::CadDocument;
 use chip_cam::{ViseClampAxis, WorkOffsetSlot};
 use chip_project::{
-    ProjectDocument, SoftJawBoltPattern, SoftJawConfig, SoftJawOutputMode, SoftJawPlan,
-    UndoHistory, apply_soft_jaw_plan, build_soft_jaw_plan, next_unique_setup_id_with_base,
-    next_work_offset_slot, pick_flat_endmill_id,
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
+    SoftJawBoltPattern, SoftJawConfig, SoftJawOutputMode, SoftJawPlan, build_soft_jaw_plan,
+    next_unique_setup_id_with_base, next_work_offset_slot, pick_flat_endmill_id,
 };
 
 use super::{
@@ -61,30 +61,32 @@ impl SoftJawWizardModalState {
     pub fn show(
         &mut self,
         ctx: &egui::Context,
-        project: &mut ProjectDocument,
+        doc_session: &mut ProjectSession,
         cad_doc: &CadDocument,
-        history: &mut UndoHistory,
     ) -> Option<SoftJawApplyResult> {
         if !self.open {
             return None;
         }
-        if project.setups.is_empty() {
+        if doc_session.doc().setups.is_empty() {
             self.open = false;
             return None;
         }
-        if self.setup_idx >= project.setups.len() {
+        if self.setup_idx >= doc_session.doc().setups.len() {
             self.setup_idx = 0;
         }
 
         if self.dirty_preview {
-            self.recompute_preview(project, cad_doc);
+            self.recompute_preview(doc_session.doc(), cad_doc);
         }
 
         let mut keep_open = self.open;
         let mut export_stl_clicked = false;
         let mut config_changed = false;
-        let display_unit = project.display_units;
-        let header_label = format!("Target Part Setup: {}", project.setups[self.setup_idx].name);
+        let display_unit = doc_session.doc().display_units;
+        let header_label = format!(
+            "Target Part Setup: {}",
+            doc_session.doc().setups[self.setup_idx].name
+        );
         let has_setup = matches!(
             &self.cached_preview,
             Some(Ok(p)) if p.machining_setup.is_some()
@@ -93,6 +95,7 @@ impl SoftJawWizardModalState {
             &self.cached_preview,
             Some(Ok(p)) if p.fixed_jaw_stl.is_some() && p.movable_jaw_stl.is_some()
         );
+        let project_ref = doc_session.doc();
 
         let action = WorkholdingWizardShell {
             id_salt: "chipcutter_soft_jaw_wizard_modal",
@@ -122,7 +125,7 @@ impl SoftJawWizardModalState {
                     &mut self.custom_bolt_dia_mm,
                     &mut self.custom_cbore_dia_mm,
                     &mut self.custom_cbore_depth_mm,
-                    project,
+                    project_ref,
                     display_unit,
                 );
             },
@@ -179,15 +182,27 @@ impl SoftJawWizardModalState {
             }
         }
 
-        if action == ModalFooterAction::Primary
-            && let Some(Ok(plan)) = self.cached_preview.take()
-        {
-            let grip_depth_mm = plan.grip_depth_mm;
-            let part_clearance_mm = plan.part_clearance_mm;
-            if plan.machining_setup.is_some() {
-                history.record_before_edit("Apply Auto Soft-Jaw Wizard", None, project);
-                if let Some(new_setup_idx) = apply_soft_jaw_plan(project, plan) {
-                    let sj_name = project.setups[new_setup_idx].name.clone();
+        if action == ModalFooterAction::Primary && has_setup {
+            let s_idx = self.setup_idx;
+            let cfg = self.resolved_config(doc_session.doc());
+            let qctx = QueryContext::empty().with_primary_cad(cad_doc);
+            match doc_session.execute_with_context(
+                ProjectCommand::ApplySoftJawWizard {
+                    setup_idx: s_idx,
+                    config: Box::new(cfg),
+                },
+                &qctx,
+            ) {
+                Ok(CommandOutcome::SoftJawWizardApplied {
+                    jaw_setup_idx: Some(new_setup_idx),
+                    jaw_setup_name,
+                    grip_depth_mm,
+                    part_clearance_mm,
+                    ..
+                }) => {
+                    let sj_name = jaw_setup_name
+                        .unwrap_or_else(|| doc_session.doc().setups[new_setup_idx].name.clone());
+                    self.cached_preview = None;
                     keep_open = false;
                     result = Some(SoftJawApplyResult {
                         new_setup_idx: Some(new_setup_idx),
@@ -195,6 +210,10 @@ impl SoftJawWizardModalState {
                             "[WORKHOLDING] Applied Auto Soft-Jaw Wizard -> added '{sj_name}' (grip={grip_depth_mm:.2} mm, clearance={part_clearance_mm:.2} mm)."
                         ),
                     });
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    self.status_banner = Some((err.to_string(), true));
                 }
             }
         }
@@ -219,7 +238,7 @@ impl SoftJawWizardModalState {
         };
     }
 
-    fn recompute_preview(&mut self, project: &ProjectDocument, cad_doc: &CadDocument) {
+    fn resolved_config(&mut self, project: &ProjectDocument) -> SoftJawConfig {
         self.sync_bolt_pattern();
         let auto_tool_id = pick_flat_endmill_id(&project.tools);
         let mut cfg = self.config.clone();
@@ -233,6 +252,11 @@ impl SoftJawWizardModalState {
         cfg.wcs_slot = self
             .wcs_slot_override
             .unwrap_or_else(|| next_work_offset_slot(project));
+        cfg
+    }
+
+    fn recompute_preview(&mut self, project: &ProjectDocument, cad_doc: &CadDocument) {
+        let cfg = self.resolved_config(project);
         self.cached_preview = Some(
             build_soft_jaw_plan(
                 cad_doc,
@@ -247,16 +271,17 @@ impl SoftJawWizardModalState {
     }
 
     /// Dialog-free headless execution of the Auto Soft-Jaw Wizard: builds the [`SoftJawPlan`],
-    /// applies any generated CNC machining setup to `project` with atomic Undo, and returns the
-    /// full plan (including optional watertight STL bytes).
+    /// applies any generated CNC machining setup to `doc_session` with atomic Undo via
+    /// `ProjectSession::execute_with_context`, and returns the full plan (including optional
+    /// watertight STL bytes).
     pub(crate) fn run_headless(
         &mut self,
-        project: &mut ProjectDocument,
+        doc_session: &mut ProjectSession,
         cad_doc: &CadDocument,
         setup_idx: usize,
         mut cfg: SoftJawConfig,
-        history: &mut UndoHistory,
     ) -> Result<SoftJawPlan, String> {
+        let project = doc_session.doc();
         if setup_idx >= project.setups.len() {
             return Err(format!("invalid setup index {setup_idx}"));
         }
@@ -288,11 +313,21 @@ impl SoftJawWizardModalState {
             msg
         })?;
 
+        let qctx = QueryContext::empty().with_primary_cad(cad_doc);
+        doc_session
+            .execute_with_context(
+                ProjectCommand::ApplySoftJawWizard {
+                    setup_idx,
+                    config: Box::new(cfg),
+                },
+                &qctx,
+            )
+            .map_err(|e| {
+                let msg = e.to_string();
+                self.cached_preview = Some(Err(msg.clone()));
+                msg
+            })?;
         self.cached_preview = Some(Ok(plan.clone()));
-        if plan.machining_setup.is_some() {
-            history.record_before_edit("Apply Auto Soft-Jaw Wizard", None, project);
-            let _ = apply_soft_jaw_plan(project, plan.clone());
-        }
         Ok(plan)
     }
 }

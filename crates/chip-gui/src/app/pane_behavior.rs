@@ -1125,6 +1125,12 @@ impl PaneBehavior<'_> {
                     }
                     if let Some(new_mid) = switch_machine_id {
                         self.app.request_machine_switch(new_mid, false);
+                    } else if setup_res.apply_machine_defaults_requested {
+                        let active_mid = self.app.tab_manager.tabs[tab_idx]
+                            .project()
+                            .effective_machine_id()
+                            .to_string();
+                        self.app.request_machine_switch(active_mid, true);
                     } else if machine_changed {
                         self.app.sync_active_machine_tools();
                     }

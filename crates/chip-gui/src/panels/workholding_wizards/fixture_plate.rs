@@ -7,8 +7,8 @@
 use chip_cad::CadDocument;
 use chip_cam::{FixtureGridPattern, FixturePlatePreset, PinWcsZDatum, WorkOffsetSlot};
 use chip_project::{
-    FixturePlateApplyReport, FixturePlateWorkflowConfig, FixturePlateWorkflowPlan, FlipAxis,
-    FlipJigPinCount, ProjectDocument, UndoHistory, apply_fixture_plate_workflow_plan,
+    CommandOutcome, FixturePlateApplyReport, FixturePlateWorkflowConfig, FixturePlateWorkflowPlan,
+    FlipAxis, FlipJigPinCount, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
     build_fixture_plate_workflow, next_unique_setup_id_with_base, next_work_offset_slot,
     pick_flat_endmill_id, pick_pin_tool,
 };
@@ -57,30 +57,29 @@ impl FixturePlateWizardModalState {
     pub fn show(
         &mut self,
         ctx: &egui::Context,
-        project: &mut ProjectDocument,
+        doc_session: &mut ProjectSession,
         cad_doc: &CadDocument,
-        history: &mut UndoHistory,
     ) -> Option<FixturePlateApplyResult> {
         if !self.open {
             return None;
         }
-        if project.setups.is_empty() {
+        if doc_session.doc().setups.is_empty() {
             self.open = false;
             return None;
         }
-        if self.setup_idx >= project.setups.len() {
+        if self.setup_idx >= doc_session.doc().setups.len() {
             self.setup_idx = 0;
         }
 
         if self.dirty_preview {
-            self.recompute_preview(project, cad_doc);
+            self.recompute_preview(doc_session.doc(), cad_doc);
         }
 
         let mut keep_open = self.open;
-        let display_unit = project.display_units;
+        let display_unit = doc_session.doc().display_units;
         let header_label = format!(
             "Source Setup (Setup 1): {}",
-            project.setups[self.setup_idx].name
+            doc_session.doc().setups[self.setup_idx].name
         );
         let can_apply = matches!(self.cached_preview, Some(Ok(_)));
         let preview = &self.cached_preview;
@@ -88,6 +87,7 @@ impl FixturePlateWizardModalState {
         let vise_override = &mut self.vise_prep_wcs_slot_override;
         let s2_override = &mut self.setup2_wcs_slot_override;
         let dirty_preview = &mut self.dirty_preview;
+        let project_ref = doc_session.doc();
 
         let action = WorkholdingWizardShell {
             id_salt: "chipcutter_fixture_plate_wizard_modal",
@@ -113,7 +113,7 @@ impl FixturePlateWizardModalState {
                     config,
                     vise_override,
                     s2_override,
-                    project,
+                    project_ref,
                     display_unit,
                 ) {
                     *dirty_preview = true;
@@ -124,39 +124,56 @@ impl FixturePlateWizardModalState {
         );
 
         let mut result = None;
-        if action == ModalFooterAction::Primary
-            && let Some(Ok(plan)) = self.cached_preview.take()
-        {
-            history.record_before_edit("Apply Fixture-Plate Dowel Flip Wizard", None, project);
+        if action == ModalFooterAction::Primary && matches!(self.cached_preview, Some(Ok(_))) {
             let s_idx = self.setup_idx;
-            let pin_count = plan.pin_grid_coords.len();
-            let clamp_count = plan.clamp_grid_coords.len();
-            let pitch_mm = plan.grid_pitch_mm;
-            let pin_spacing_mm = plan.pin_spacing_mm;
-            let flip_code = plan.flip_axis.short_code();
-            let max_err = plan.max_flip_alignment_error_mm;
-            if let Ok(report) = apply_fixture_plate_workflow_plan(project, s_idx, plan) {
-                keep_open = false;
-                let s1_name = project
-                    .setups
-                    .get(report.setup1_idx)
-                    .map_or("Setup 1", |s| s.name.as_str());
-                let s2_name = project
-                    .setups
-                    .get(report.setup2_idx)
-                    .map_or("Setup 2", |s| s.name.as_str());
-                let vise_note = if report.vise_prep_setup_idx.is_some() {
-                    " + Setup 0 Vise Prep"
-                } else {
-                    ""
-                };
-                result = Some(FixturePlateApplyResult {
-                    focus_setup_idx: report.setup1_idx,
+            let cfg = self.resolved_config(doc_session.doc());
+            let flip_code = cfg.flip_axis.short_code();
+            let qctx = QueryContext::empty().with_primary_cad(cad_doc);
+            match doc_session.execute_with_context(
+                ProjectCommand::ApplyFixturePlateWizard {
+                    setup_idx: s_idx,
+                    config: Box::new(cfg),
+                },
+                &qctx,
+            ) {
+                Ok(CommandOutcome::FixturePlateWizardApplied {
                     report,
-                    log_message: format!(
-                        "[WORKHOLDING] Applied Fixture-Plate Dowel Flip Wizard ({flip_code} · pitch {pitch_mm:.2} mm · {pin_count} pins @ {pin_spacing_mm:.2} mm · {clamp_count} clamps · err {max_err:.2e} mm) -> '{s1_name}' & '{s2_name}'{vise_note}."
-                    ),
-                });
+                    grid_pitch_mm,
+                    pin_spacing_mm,
+                    max_flip_alignment_error_mm,
+                    pin_count,
+                    clamp_count,
+                    ..
+                }) => {
+                    self.cached_preview = None;
+                    keep_open = false;
+                    let s1_name = doc_session
+                        .doc()
+                        .setups
+                        .get(report.setup1_idx)
+                        .map_or("Setup 1", |s| s.name.as_str());
+                    let s2_name = doc_session
+                        .doc()
+                        .setups
+                        .get(report.setup2_idx)
+                        .map_or("Setup 2", |s| s.name.as_str());
+                    let vise_note = if report.vise_prep_setup_idx.is_some() {
+                        " + Setup 0 Vise Prep"
+                    } else {
+                        ""
+                    };
+                    result = Some(FixturePlateApplyResult {
+                        focus_setup_idx: report.setup1_idx,
+                        report,
+                        log_message: format!(
+                            "[WORKHOLDING] Applied Fixture-Plate Dowel Flip Wizard ({flip_code} · pitch {grid_pitch_mm:.2} mm · {pin_count} pins @ {pin_spacing_mm:.2} mm · {clamp_count} clamps · err {max_flip_alignment_error_mm:.2e} mm) -> '{s1_name}' & '{s2_name}'{vise_note}."
+                        ),
+                    });
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    self.cached_preview = Some(Err(err.to_string()));
+                }
             }
         }
 
@@ -164,7 +181,7 @@ impl FixturePlateWizardModalState {
         result
     }
 
-    fn recompute_preview(&mut self, project: &ProjectDocument, cad_doc: &CadDocument) {
+    fn resolved_config(&self, project: &ProjectDocument) -> FixturePlateWorkflowConfig {
         let mut cfg = self.config.clone();
         if let Some(tid) = &cfg.pin_tool_id {
             cfg.pin_tool_diameter_mm = project.tool(tid).map(|t| t.geometry.cutting_diameter_mm());
@@ -187,7 +204,11 @@ impl FixturePlateWizardModalState {
         cfg.setup2_wcs_slot = self
             .setup2_wcs_slot_override
             .unwrap_or_else(|| next_work_offset_slot(project));
+        cfg
+    }
 
+    fn recompute_preview(&mut self, project: &ProjectDocument, cad_doc: &CadDocument) {
+        let cfg = self.resolved_config(project);
         self.cached_preview = Some(
             build_fixture_plate_workflow(
                 cad_doc,
@@ -203,16 +224,16 @@ impl FixturePlateWizardModalState {
     }
 
     /// Dialog-free headless execution of the Vise-to-Fixture-Plate Dowel Flip Wizard: builds and
-    /// applies the plan to `project.setups[setup_idx]` with atomic Undo and returns the resulting
-    /// [`FixturePlateApplyReport`].
+    /// applies the plan to `doc_session.doc().setups[setup_idx]` with atomic Undo via
+    /// `ProjectSession::execute_with_context` and returns the resulting [`FixturePlateApplyReport`].
     pub(crate) fn run_headless(
         &mut self,
-        project: &mut ProjectDocument,
+        doc_session: &mut ProjectSession,
         cad_doc: &CadDocument,
         setup_idx: usize,
         mut cfg: FixturePlateWorkflowConfig,
-        history: &mut UndoHistory,
     ) -> Result<FixturePlateApplyReport, String> {
+        let project = doc_session.doc();
         if setup_idx >= project.setups.len() {
             return Err(format!("invalid setup index {setup_idx}"));
         }
@@ -247,9 +268,27 @@ impl FixturePlateWizardModalState {
             msg
         })?;
 
-        self.cached_preview = Some(Ok(plan.clone()));
-        history.record_before_edit("Apply Fixture-Plate Dowel Flip Wizard", None, project);
-        apply_fixture_plate_workflow_plan(project, setup_idx, plan).map_err(|e| e.to_string())
+        let qctx = QueryContext::empty().with_primary_cad(cad_doc);
+        let report = match doc_session
+            .execute_with_context(
+                ProjectCommand::ApplyFixturePlateWizard {
+                    setup_idx,
+                    config: Box::new(cfg),
+                },
+                &qctx,
+            )
+            .map_err(|e| {
+                let msg = e.to_string();
+                self.cached_preview = Some(Err(msg.clone()));
+                msg
+            })? {
+            CommandOutcome::FixturePlateWizardApplied { report, .. } => report,
+            _ => {
+                return Err("unexpected CommandOutcome from ApplyFixturePlateWizard".to_string());
+            }
+        };
+        self.cached_preview = Some(Ok(plan));
+        Ok(report)
     }
 }
 

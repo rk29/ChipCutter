@@ -12,8 +12,7 @@ use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
     BatchExportSummary, CommandOutcome, GenerationProgressSnapshot, ProjectCommand, ToolpathCache,
     collect_ready_setup_operations, export_all_setups_to_dir, move_sketch_to_slot_in_project,
-    remove_plate_hardware, resolve_setup_kinematics, setup_requires_volumetric_sim,
-    update_plate_clamp, update_plate_dowel_pin,
+    resolve_setup_kinematics, setup_requires_volumetric_sim,
 };
 use chip_sim::{
     SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice, SimEngineKind,
@@ -1026,13 +1025,31 @@ impl ChipCutterApp {
                     region_id: promoted_id.clone(),
                 })
                 .is_ok();
-            let (project, _history) = tab.legacy_doc_and_history_mut();
-            let pin_updated =
-                update_plate_dowel_pin(project, setup_idx, fixture_idx, 0, updated_pin, true);
-            let clamp_updated =
-                update_plate_clamp(project, setup_idx, fixture_idx, 0, updated_clamp, true);
-            let hardware_removed =
-                remove_plate_hardware(project, setup_idx, fixture_idx, remove_hardware_id);
+            let pin_updated = tab
+                .execute_command(ProjectCommand::UpdatePlateDowelPin {
+                    setup_idx,
+                    fixture_idx,
+                    pin_idx: 0,
+                    pin: updated_pin,
+                    snap_to_nearest_valid: true,
+                })
+                .is_ok();
+            let clamp_updated = tab
+                .execute_command(ProjectCommand::UpdatePlateClamp {
+                    setup_idx,
+                    fixture_idx,
+                    clamp_idx: 0,
+                    clamp: updated_clamp,
+                    snap_to_nearest_valid: true,
+                })
+                .is_ok();
+            let hardware_removed = tab
+                .execute_command(ProjectCommand::RemovePlateHardware {
+                    setup_idx,
+                    fixture_idx,
+                    hardware_id: remove_hardware_id.to_string(),
+                })
+                .is_ok();
             (
                 promoted_id,
                 created_id,

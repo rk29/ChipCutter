@@ -3,7 +3,7 @@ use chip_cam::{
     TabPlacementMode, TabProfileKind, extract_selection_features_with_sketches,
 };
 use chip_math::{DVec2, DVec3, Ray3};
-use chip_project::ProjectCommand;
+use chip_project::{CommandOutcome, ProjectCommand};
 
 use crate::{
     app::ChipCutterApp,
@@ -256,28 +256,9 @@ impl ChipCutterApp {
             0.0
         };
 
-        let selected_idx = {
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit(
-                format!("Place {} in Viewport", kind.label()),
-                None,
-                project,
-            );
-            let setup = &mut project.setups[setup_idx];
-            let mut num = setup.fixtures.len() + 1;
-            let prefix = match kind {
-                FixturePlaceKind::ToeClamp => "clamp",
-                FixturePlaceKind::CylinderKeepOut => "pin",
-            };
-            let fix_id = loop {
-                let cand = format!("{prefix}_{num}");
-                if !setup.fixtures.iter().any(|f| f.id == cand) {
-                    break cand;
-                }
-                num += 1;
-            };
-
-            let fixture = match kind {
+        let fixture = {
+            let setup = &tab.project().setups[setup_idx];
+            match kind {
                 FixturePlaceKind::ToeClamp => {
                     let n = setup
                         .fixtures
@@ -286,7 +267,7 @@ impl ChipCutterApp {
                         .count()
                         + 1;
                     FixtureBody::default_toe_clamp(
-                        fix_id,
+                        String::new(),
                         format!("Toe Clamp {n}"),
                         click_xy,
                         yaw_deg,
@@ -305,23 +286,27 @@ impl ChipCutterApp {
                         -15.0
                     };
                     FixtureBody::default_cylinder_keepout(
-                        fix_id,
+                        String::new(),
                         format!("Keep-Out Pin {n}"),
                         click_xy,
                         z_bot,
                         z_plane + 12.0,
                     )
                 }
-            };
-
-            setup.fixtures.push(fixture);
-            for op in &mut setup.operations {
-                op.mark_dirty();
             }
-            setup.fixtures.len() - 1
         };
-        tab.selection.selected_fixture_idx = Some(selected_idx);
-        tab.highlight.show_fixtures = true;
-        tab.workers.cached_frame_geo = None;
+
+        if let Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) =
+            tab.execute_command(ProjectCommand::AddFixture {
+                setup_idx,
+                fixture: Box::new(fixture),
+                register_fixture_model: None,
+                undo_label: Some(format!("Place {} in Viewport", kind.label())),
+            })
+        {
+            tab.selection.selected_fixture_idx = Some(fixture_idx);
+            tab.highlight.show_fixtures = true;
+            tab.workers.cached_frame_geo = None;
+        }
     }
 }

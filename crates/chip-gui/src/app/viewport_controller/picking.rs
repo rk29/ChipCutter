@@ -1129,29 +1129,28 @@ impl ProjectTab {
             if final_pose.validate().is_err() {
                 return post;
             }
-            {
-                let (project, history) = self.legacy_doc_and_history_mut();
-                history.record_before_edit("Lay Setup Part Flat on Face", None, project);
-                project.seed_setup_part_placements(
+            let part_cads_owned: std::collections::BTreeMap<String, chip_cad::CadDocument> =
+                part_docs
+                    .iter()
+                    .map(|(k, v)| (k.clone(), (**v).clone()))
+                    .collect();
+            let qctx = chip_project::QueryContext::empty().with_cad_docs(&part_cads_owned);
+            let _ = self.doc_session.execute_with_context(
+                ProjectCommand::SetSetupPartPlacement {
                     setup_idx,
-                    &part_docs,
-                    sel_key.body_index.map(|_| sel_key.model_id.as_str()),
-                );
-                if let Some(pl) = project.setups[setup_idx]
-                    .part_placements
-                    .iter_mut()
-                    .find(|p| p.part_key() == sel_key)
-                {
-                    pl.transform = final_pose;
-                } else if let Some(mut pl) = effective.into_iter().find(|p| p.part_key() == sel_key)
-                {
-                    pl.transform = final_pose;
-                    project.setups[setup_idx].part_placements.push(pl);
-                }
-                for op in &mut project.setups[setup_idx].operations {
-                    op.mark_dirty();
-                }
-            }
+                    model_id: sel_key.model_id.clone(),
+                    body_index: sel_key.body_index,
+                    instance_id: sel_key.instance_id.clone(),
+                    transform: Some(final_pose),
+                    patch: None,
+                    mirror_x: None,
+                    mirror_y: None,
+                    included: None,
+                    z_ground: None,
+                    undo_label: Some("Lay Setup Part Flat on Face".to_string()),
+                },
+                &qctx,
+            );
             self.assets.invalidate_composed_cache();
             self.assets
                 .sync_active_setup_composed_model(self.doc_session.doc(), setup_idx);
@@ -1187,11 +1186,12 @@ impl ProjectTab {
         if final_pose.validate().is_err() {
             return post;
         }
-        {
-            let (project, history) = self.legacy_doc_and_history_mut();
-            history.record_before_edit("Lay Setup Model Flat on Face", None, project);
-            project.apply_setup_model_transform(setup_idx, final_pose);
-        }
+        let _ = self.doc_session.execute(ProjectCommand::SetSetupModelPose {
+            setup_idx,
+            transform: Some(final_pose),
+            patch: None,
+            undo_label: Some("Lay Setup Model Flat on Face".to_string()),
+        });
         self.selection.pick_mode = ViewportPickMode::InspectEntity;
         self.workers.cached_frame_geo = None;
         post.sync_viewport = true;
@@ -1271,30 +1271,28 @@ impl ProjectTab {
             };
             match old_pose.aligned_edge_to_axis(edge_dir_posed, target_axis.unit_vec(), pivot) {
                 Ok(next_pose) => {
-                    {
-                        let (project, history) = self.legacy_doc_and_history_mut();
-                        history.record_before_edit("Align Setup Part Edge", None, project);
-                        project.seed_setup_part_placements(
+                    let part_cads_owned: std::collections::BTreeMap<String, chip_cad::CadDocument> =
+                        part_docs
+                            .iter()
+                            .map(|(k, v)| (k.clone(), (**v).clone()))
+                            .collect();
+                    let qctx = chip_project::QueryContext::empty().with_cad_docs(&part_cads_owned);
+                    let _ = self.doc_session.execute_with_context(
+                        ProjectCommand::SetSetupPartPlacement {
                             setup_idx,
-                            &part_docs,
-                            sel_key.body_index.map(|_| sel_key.model_id.as_str()),
-                        );
-                        if let Some(pl) = project.setups[setup_idx]
-                            .part_placements
-                            .iter_mut()
-                            .find(|p| p.part_key() == sel_key)
-                        {
-                            pl.transform = next_pose;
-                        } else if let Some(mut pl) =
-                            effective.into_iter().find(|p| p.part_key() == sel_key)
-                        {
-                            pl.transform = next_pose;
-                            project.setups[setup_idx].part_placements.push(pl);
-                        }
-                        for op in &mut project.setups[setup_idx].operations {
-                            op.mark_dirty();
-                        }
-                    }
+                            model_id: sel_key.model_id.clone(),
+                            body_index: sel_key.body_index,
+                            instance_id: sel_key.instance_id.clone(),
+                            transform: Some(next_pose),
+                            patch: None,
+                            mirror_x: None,
+                            mirror_y: None,
+                            included: None,
+                            z_ground: None,
+                            undo_label: Some("Align Setup Part Edge".to_string()),
+                        },
+                        &qctx,
+                    );
                     self.assets.invalidate_composed_cache();
                     self.assets
                         .sync_active_setup_composed_model(self.doc_session.doc(), setup_idx);
@@ -1326,11 +1324,12 @@ impl ProjectTab {
         };
         match old_pose.aligned_edge_to_axis(edge_dir_posed, target_axis.unit_vec(), pivot) {
             Ok(next_pose) => {
-                {
-                    let (project, history) = self.legacy_doc_and_history_mut();
-                    history.record_before_edit("Align Setup Model Edge", None, project);
-                    project.apply_setup_model_transform(setup_idx, next_pose);
-                }
+                let _ = self.doc_session.execute(ProjectCommand::SetSetupModelPose {
+                    setup_idx,
+                    transform: Some(next_pose),
+                    patch: None,
+                    undo_label: Some("Align Setup Model Edge".to_string()),
+                });
                 self.selection.pick_mode = ViewportPickMode::InspectEntity;
                 self.workers.cached_frame_geo = None;
                 post.sync_viewport = true;

@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use chip_cad::CadDocument;
 use chip_cam::{Operation, Setup};
-use chip_project::{ProjectDocument, UndoHistory};
+use chip_project::ProjectSession;
 
 pub use pipeline::{
     HeadlessBackgroundCancelObservation, HeadlessBackgroundGenObservation, HeadlessGenerateOutcome,
@@ -86,45 +86,16 @@ impl ChipCutterApp {
         Ok((setup, op))
     }
 
-    /// Validates `setup_idx`, records an atomic Undo snapshot labeled `label`, mutates the setup,
-    /// marks every operation in that setup (and downstream carryover setups) dirty, and
-    /// invalidates preview caches. Restricted to unmigrated D4/D5 setup helpers.
-    pub(super) fn mutate_setup_with_undo<F>(
-        &mut self,
-        setup_idx: usize,
-        label: &str,
-        f: F,
-    ) -> Result<(), String>
-    where
-        F: FnOnce(&mut Setup),
-    {
-        self.validate_setup_idx(setup_idx)?;
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit(label, None, project);
-        let setup = project
-            .setups
-            .get_mut(setup_idx)
-            .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
-        f(setup);
-        project.mark_setup_and_carryover_dependents_dirty(setup_idx);
-        self.invalidate_headless_preview_caches();
-        Ok(())
-    }
-
     /// Shared harness for headless workholding wizards: validates that a CAD model or sketch is
-    /// loaded, clamps `active_setup_idx`, invokes `run`, and invalidates scene caches.
+    /// loaded, clamps `active_setup_idx`, invokes `run` against `&mut ProjectSession`, and
+    /// invalidates scene caches.
     pub(super) fn run_workholding_wizard_harness<R>(
         &mut self,
         run: impl FnOnce(
             &mut ModalStates,
-            &mut ProjectDocument,
+            &mut ProjectSession,
             &CadDocument,
             usize,
-            &mut UndoHistory,
         ) -> Result<R, String>,
     ) -> Result<R, String> {
         let (cad_doc, _) = self
@@ -139,13 +110,11 @@ impl ChipCutterApp {
             .selection
             .active_setup_idx
             .min(tab.project().setups.len().saturating_sub(1));
-        let (project, history) = tab.legacy_doc_and_history_mut();
         let result = run(
             &mut self.modals,
-            project,
+            &mut tab.doc_session,
             cad_doc.as_ref(),
             setup_idx,
-            history,
         )?;
         self.invalidate_headless_scene_caches();
         Ok(result)

@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chip_cad::{BodyId, CadDocument, PartKey};
-use chip_cam::{Setup, SetupModelTransform, SetupPartPlacement};
+use chip_cam::{Setup, SetupModelTransform};
 use chip_math::{DVec3, DisplayUnit};
 use chip_project::{
     ArrangePartsOptions, ModelEntry, PartAlignMode, SetupArrangeMode, ZGroundMode,
-    effective_placements_for_setup_parts, seed_setup_part_placements_for_parts,
+    effective_placements_for_setup_parts,
 };
 
 use crate::{
@@ -21,30 +21,31 @@ use crate::{
 };
 
 pub(super) enum PartPlacementBatchAction {
+    SetPartPlacement {
+        key: PartKey,
+        transform: Option<SetupModelTransform>,
+        mirror_x: Option<bool>,
+        mirror_y: Option<bool>,
+        included: Option<bool>,
+        undo_label: &'static str,
+    },
     Arrange {
         options: ArrangePartsOptions,
-        undo_label: &'static str,
     },
     Align {
         mode: PartAlignMode,
         part_selectors: Vec<String>,
         reference_part: Option<String>,
-        undo_label: &'static str,
     },
     ApplyPattern {
         request: super::nesting_patterns_card::GuiPatternApplyRequest,
         undo_label: &'static str,
     },
-    ClearPatterns {
-        undo_label: &'static str,
-    },
+    ClearPatterns,
     NestSheet {
         spec: chip_cam::SheetNestSpec,
-        undo_label: &'static str,
     },
-    ClearNest {
-        undo_label: &'static str,
-    },
+    ClearNest,
 }
 
 pub(super) struct PartPlacementsCardCtx<'a> {
@@ -56,7 +57,6 @@ pub(super) struct PartPlacementsCardCtx<'a> {
     pub(super) part_gizmo: &'a mut PartTransformGizmoState,
     pub(super) display_unit: DisplayUnit,
     pub(super) pick_mode: &'a mut ViewportPickMode,
-    pub(super) mutated_label: &'a mut Option<&'static str>,
     pub(super) batch_action: &'a mut Option<PartPlacementBatchAction>,
 }
 
@@ -172,35 +172,6 @@ pub(super) fn should_show_part_placements_card(
     part_models
         .iter()
         .any(|m| part_cads.get(&m.id).is_some_and(|doc| doc.bodies.len() > 1))
-}
-
-/// Ensures `setup.part_placements` is seeded via [`seed_setup_part_placements_for_parts`] and
-/// returns a mutable reference to the entry matching `key`, materializing a newly imported part's
-/// canonical entry from [`effective_placements_for_setup_parts`] when `setup.part_placements` was
-/// already non-empty.
-fn ensure_placement_entry_mut<'a>(
-    setup: &'a mut Setup,
-    part_models: &[ModelEntry],
-    part_cads: &BTreeMap<String, Arc<CadDocument>>,
-    key: &PartKey,
-) -> Option<&'a mut SetupPartPlacement> {
-    seed_setup_part_placements_for_parts(
-        setup,
-        part_models,
-        part_cads,
-        key.body_index.map(|_| key.model_id.as_str()),
-    );
-    if let Some(idx) = setup
-        .part_placements
-        .iter()
-        .position(|p| p.part_key() == *key)
-    {
-        return setup.part_placements.get_mut(idx);
-    }
-    let eff = effective_placements_for_setup_parts(setup, part_models, part_cads);
-    let entry = eff.into_iter().find(|p| p.part_key() == *key)?;
-    setup.part_placements.push(entry);
-    setup.part_placements.last_mut()
 }
 
 /// Computes a row-width threshold that packs `included` parts into `ceil(sqrt(N))` columns
@@ -413,27 +384,35 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
     }
 
     if let Some((key, new_inc)) = toggle_include {
-        if let Some(pl) =
-            ensure_placement_entry_mut(ctx.setup, ctx.part_models, ctx.part_cads, &key)
-        {
-            pl.included = new_inc;
-            *ctx.mutated_label = Some(if new_inc {
+        *ctx.batch_action = Some(PartPlacementBatchAction::SetPartPlacement {
+            key,
+            transform: None,
+            mirror_x: None,
+            mirror_y: None,
+            included: Some(new_inc),
+            undo_label: if new_inc {
                 "Include Part in Setup"
             } else {
                 "Exclude Part from Setup"
-            });
-        }
-    } else if let Some((key, new_mx, new_my)) = toggle_mirror
-        && let Some(pl) =
-            ensure_placement_entry_mut(ctx.setup, ctx.part_models, ctx.part_cads, &key)
-    {
-        let x_changed = pl.mirror_x != new_mx;
-        pl.mirror_x = new_mx;
-        pl.mirror_y = new_my;
-        *ctx.mutated_label = Some(if x_changed {
-            "Toggle Part Mirror X"
-        } else {
-            "Toggle Part Mirror Y"
+            },
+        });
+    } else if let Some((key, new_mx, new_my)) = toggle_mirror {
+        let prev_mx = effective
+            .iter()
+            .find(|p| p.part_key() == key)
+            .is_some_and(|p| p.mirror_x);
+        let x_changed = prev_mx != new_mx;
+        *ctx.batch_action = Some(PartPlacementBatchAction::SetPartPlacement {
+            key,
+            transform: None,
+            mirror_x: Some(new_mx),
+            mirror_y: Some(new_my),
+            included: None,
+            undo_label: if x_changed {
+                "Toggle Part Mirror X"
+            } else {
+                "Toggle Part Mirror Y"
+            },
         });
     }
 
@@ -584,7 +563,6 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
                     ground_z,
                     part_selectors: Vec::new(),
                 },
-                undo_label: "Arrange Setup Parts in XY",
             });
         }
     });
@@ -597,29 +575,25 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
             .selected_setup_part
             .as_ref()
             .map(PartKey::selector_string);
-        for (mode, label, undo_label, tip) in [
+        for (mode, label, tip) in [
             (
                 PartAlignMode::Bottoms,
                 "Bottoms",
-                "Align Setup Part Bottoms",
                 "Align min Z of all included parts to the active/reference part bottom",
             ),
             (
                 PartAlignMode::Tops,
                 "Tops",
-                "Align Setup Part Tops",
                 "Align max Z of all included parts to the active/reference part top",
             ),
             (
                 PartAlignMode::CenterX,
                 "Center X",
-                "Align Setup Parts Center X",
                 "Align X midpoint of all included parts to the active/reference part",
             ),
             (
                 PartAlignMode::CenterY,
                 "Center Y",
-                "Align Setup Parts Center Y",
                 "Align Y midpoint of all included parts to the active/reference part",
             ),
         ] {
@@ -628,7 +602,6 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
                     mode,
                     part_selectors: Vec::new(),
                     reference_part: ref_sel.clone(),
-                    undo_label,
                 });
             }
         }
@@ -699,13 +672,15 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
             mirror_edited = Some("Toggle Part Mirror Y");
         }
     });
-    if let Some(lbl) = mirror_edited
-        && let Some(pl) =
-            ensure_placement_entry_mut(ctx.setup, ctx.part_models, ctx.part_cads, &sel_key)
-    {
-        pl.mirror_x = next_mx;
-        pl.mirror_y = next_my;
-        *ctx.mutated_label = Some(lbl);
+    if let Some(lbl) = mirror_edited {
+        *ctx.batch_action = Some(PartPlacementBatchAction::SetPartPlacement {
+            key: sel_key.clone(),
+            transform: None,
+            mirror_x: Some(next_mx),
+            mirror_y: Some(next_my),
+            included: None,
+            undo_label: lbl,
+        });
     }
 
     // 3D Transform Gizmo bar
@@ -824,12 +799,15 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
         }
     }
 
-    if let Some((next_xf, label)) = updated_xf
-        && let Some(pl) =
-            ensure_placement_entry_mut(ctx.setup, ctx.part_models, ctx.part_cads, &sel_key)
-    {
-        pl.transform = next_xf;
-        *ctx.mutated_label = Some(label);
+    if let Some((next_xf, label)) = updated_xf {
+        *ctx.batch_action = Some(PartPlacementBatchAction::SetPartPlacement {
+            key: sel_key,
+            transform: Some(next_xf),
+            mirror_x: None,
+            mirror_y: None,
+            included: None,
+            undo_label: label,
+        });
     }
 }
 
@@ -842,6 +820,7 @@ mod tests {
             FixtureSafetySummary, SetupInspectorCtx, SetupMultiPartCtx, show_setup_inspector,
         },
     };
+    use chip_cam::SetupPartPlacement;
     use chip_math::Aabb3;
     use chip_project::{ModelEntry, ModelRole, ProjectDocument};
 
@@ -1615,12 +1594,17 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.clone(), (**v).clone()))
             .collect();
-        let Ok(report) = chip_project::arrange_setup_parts(
-            &mut proj,
-            0,
-            &owned_cads,
-            &ArrangePartsOptions::grid_xy(0.05, auto_w, ZGroundMode::Zero),
-        ) else {
+        let mut session = chip_project::ProjectSession::new(proj);
+        let qctx = chip_project::QueryContext::empty().with_cad_docs(&owned_cads);
+        let Ok(chip_project::CommandOutcome::SetupPartsArranged { report, .. }) = session
+            .execute_with_context(
+                chip_project::ProjectCommand::ArrangeSetupParts {
+                    setup_idx: 0,
+                    options: ArrangePartsOptions::grid_xy(0.05, auto_w, ZGroundMode::Zero),
+                },
+                &qctx,
+            )
+        else {
             panic!("sub-mm grid_xy arrange must succeed");
         };
         assert_eq!(
@@ -1754,7 +1738,6 @@ mod tests {
         let mut selected = None;
         let mut gizmo = PartTransformGizmoState::default();
         let mut pick_mode = ViewportPickMode::InspectEntity;
-        let mut mutated = None;
         let mut batch_action = None;
         let mut rendered_texts = Vec::new();
 
@@ -1777,7 +1760,6 @@ mod tests {
                         part_gizmo: &mut gizmo,
                         display_unit: DisplayUnit::Millimeter,
                         pick_mode: &mut pick_mode,
-                        mutated_label: &mut mutated,
                         batch_action: &mut batch_action,
                     };
                     render_part_placements_card(ui, &mut card_ctx);
@@ -1801,19 +1783,32 @@ mod tests {
             "expected 'Excluded' badge for newly added model, got: {rendered_texts:?}"
         );
 
-        // Including the newly added model via ensure_placement_entry_mut materializes it cleanly.
-        let m2_key = PartKey {
-            model_id: "m2".to_string(),
-            body_index: None,
-            instance_id: None,
-        };
-        let Some(entry) =
-            ensure_placement_entry_mut(&mut proj.setups[0], &proj.models, &part_cads, &m2_key)
-        else {
-            panic!("newly added model must materialize on toggle");
-        };
-        assert!(!entry.included);
-        entry.included = true;
+        // Including the newly added model via SetSetupPartPlacement materializes it cleanly.
+        let owned_cads: BTreeMap<String, CadDocument> = part_cads
+            .iter()
+            .map(|(k, v)| (k.clone(), (**v).clone()))
+            .collect();
+        let mut session = chip_project::ProjectSession::new(proj);
+        let qctx = chip_project::QueryContext::empty().with_cad_docs(&owned_cads);
+        if let Err(err) = session.execute_with_context(
+            chip_project::ProjectCommand::SetSetupPartPlacement {
+                setup_idx: 0,
+                model_id: "m2".to_string(),
+                body_index: None,
+                instance_id: None,
+                transform: None,
+                patch: None,
+                mirror_x: None,
+                mirror_y: None,
+                included: Some(true),
+                z_ground: None,
+                undo_label: Some("Include Part in Setup".to_string()),
+            },
+            &qctx,
+        ) {
+            panic!("SetSetupPartPlacement must materialize newly added model: {err}");
+        }
+        let proj = session.into_document();
         assert_eq!(proj.setups[0].part_placements.len(), 2);
         assert!(proj.setups[0].part_placements[1].included);
     }

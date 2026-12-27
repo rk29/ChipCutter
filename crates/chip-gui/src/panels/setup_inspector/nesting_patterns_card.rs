@@ -717,9 +717,8 @@ fn render_pattern_generator_section(
 
             let req = match form.pattern_mode {
                 GuiPatternMode::Rectangular2D => {
-                    let pid = chip_project::next_pattern_id(setup, "rect");
                     GuiPatternApplyRequest::Single(PartPatternSpec::Rectangular2D {
-                        pattern_id: pid,
+                        pattern_id: String::new(),
                         source,
                         count_x: form.rect_count_x,
                         count_y: form.rect_count_y,
@@ -729,9 +728,8 @@ fn render_pattern_generator_section(
                     })
                 }
                 GuiPatternMode::Polar2D => {
-                    let pid = chip_project::next_pattern_id(setup, "polar");
                     GuiPatternApplyRequest::Single(PartPatternSpec::Polar2D {
-                        pattern_id: pid,
+                        pattern_id: String::new(),
                         source,
                         count: form.polar_count,
                         center_xy_mm: [form.polar_center_x_mm, form.polar_center_y_mm],
@@ -742,26 +740,20 @@ fn render_pattern_generator_section(
                     })
                 }
                 GuiPatternMode::Mirror => match form.mirror_axis {
-                    GuiMirrorAxis::X => {
-                        let pid = chip_project::next_pattern_id(setup, "mirror");
-                        GuiPatternApplyRequest::Single(PartPatternSpec::Mirror {
-                            pattern_id: pid,
-                            source,
-                            plane: MirrorPlane::Yz,
-                            offset_mm: form.mirror_offset_mm,
-                            keep_original: form.mirror_keep_original,
-                        })
-                    }
-                    GuiMirrorAxis::Y => {
-                        let pid = chip_project::next_pattern_id(setup, "mirror");
-                        GuiPatternApplyRequest::Single(PartPatternSpec::Mirror {
-                            pattern_id: pid,
-                            source,
-                            plane: MirrorPlane::Xz,
-                            offset_mm: form.mirror_offset_mm,
-                            keep_original: form.mirror_keep_original,
-                        })
-                    }
+                    GuiMirrorAxis::X => GuiPatternApplyRequest::Single(PartPatternSpec::Mirror {
+                        pattern_id: String::new(),
+                        source,
+                        plane: MirrorPlane::Yz,
+                        offset_mm: form.mirror_offset_mm,
+                        keep_original: form.mirror_keep_original,
+                    }),
+                    GuiMirrorAxis::Y => GuiPatternApplyRequest::Single(PartPatternSpec::Mirror {
+                        pattern_id: String::new(),
+                        source,
+                        plane: MirrorPlane::Xz,
+                        offset_mm: form.mirror_offset_mm,
+                        keep_original: form.mirror_keep_original,
+                    }),
                     GuiMirrorAxis::XY => GuiPatternApplyRequest::MirrorXY {
                         source,
                         offset_mm: form.mirror_offset_mm,
@@ -781,9 +773,7 @@ fn render_pattern_generator_section(
                 .on_hover_text("Remove all pattern-derived instances while preserving base parts")
                 .clicked()
         {
-            *batch_action = Some(PartPlacementBatchAction::ClearPatterns {
-                undo_label: "Clear Part Pattern",
-            });
+            *batch_action = Some(PartPlacementBatchAction::ClearPatterns);
         }
     });
 
@@ -1011,10 +1001,7 @@ fn render_sheet_nesting_section(
                 sync_stock: form.sync_stock,
                 quantities,
             };
-            *batch_action = Some(PartPlacementBatchAction::NestSheet {
-                spec,
-                undo_label: "Nest Sheet Parts",
-            });
+            *batch_action = Some(PartPlacementBatchAction::NestSheet { spec });
         }
 
         if has_nest
@@ -1023,9 +1010,7 @@ fn render_sheet_nesting_section(
                 .on_hover_text("Remove sheet-nested instances and clear sheet nesting spec")
                 .clicked()
         {
-            *batch_action = Some(PartPlacementBatchAction::ClearNest {
-                undo_label: "Clear Sheet Nesting",
-            });
+            *batch_action = Some(PartPlacementBatchAction::ClearNest);
         }
     });
 

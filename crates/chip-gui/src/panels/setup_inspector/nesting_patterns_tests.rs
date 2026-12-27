@@ -553,7 +553,7 @@ fn p47_m5_sheet_nesting_utilization_overflow_badge_stock_sync_and_undo() {
     );
 
     // Atomic single-step Undo restores both placements AND pre-sync stock
-    assert_eq!(h.doc_session.undo().as_deref(), Some("Nest Sheet Parts"));
+    assert_eq!(h.doc_session.undo().as_deref(), Some("Nest Parts on Sheet"));
     assert!(h.doc_session.doc().setups[0].part_placements.is_empty());
     assert!(h.doc_session.doc().setups[0].sheet_nest.is_none());
     assert_eq!(h.doc_session.doc().setups[0].stock, stock_before);

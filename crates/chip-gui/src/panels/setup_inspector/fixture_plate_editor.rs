@@ -8,6 +8,7 @@ use chip_cam::{
     grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind, validate_fixture_plate_slots,
 };
 use chip_math::{DVec2, EvalContext, ParamLength};
+use chip_project::ProjectCommand;
 
 use crate::widgets::{
     BadgeTone, BannerKind, COMBO_COL_WIDTH, IconKind, InspectorForm, badge_pill,
@@ -15,15 +16,12 @@ use crate::widgets::{
     small_icon_button,
 };
 
-use super::fixtures_tab::next_fixture_id;
-
 /// Renders the `+ Fixture Plate` quick-add dropdown menu offering all standard SMW & custom presets.
 pub(super) fn show_add_fixture_plate_menu(
     ui: &mut egui::Ui,
-    setup: &mut Setup,
-    selected_fixture_idx: &mut Option<usize>,
-    show_fixtures: &mut bool,
-    mutated_label: &mut Option<&'static str>,
+    setup: &Setup,
+    setup_idx: usize,
+    pending_cmds: &mut Vec<ProjectCommand>,
 ) {
     ui.menu_button("+ Fixture Plate", |ui| {
         for preset in FixturePlatePreset::ALL {
@@ -35,7 +33,6 @@ pub(super) fn show_add_fixture_plate_menu(
                 ))
                 .clicked()
             {
-                let id = next_fixture_id(setup, "plate");
                 let count = setup
                     .fixtures
                     .iter()
@@ -47,12 +44,13 @@ pub(super) fn show_add_fixture_plate_menu(
                 } else {
                     format!("{} {count}", preset.short_name())
                 };
-                setup
-                    .fixtures
-                    .push(FixtureBody::default_fixture_plate(id, name, preset));
-                *selected_fixture_idx = Some(setup.fixtures.len() - 1);
-                *show_fixtures = true;
-                *mutated_label = Some("Add Fixture Plate");
+                let body = FixtureBody::default_fixture_plate(String::new(), name, preset);
+                pending_cmds.push(ProjectCommand::AddFixture {
+                    setup_idx,
+                    fixture: Box::new(body),
+                    register_fixture_model: None,
+                    undo_label: Some("Add Fixture Plate".to_string()),
+                });
                 ui.close();
             }
         }
@@ -155,6 +153,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
     fix: &mut FixtureBody,
     eval_ctx: &EvalContext,
     mutated_label: &mut Option<&'static str>,
+    pending_cmds: &mut Vec<ProjectCommand>,
 ) {
     let FixtureKind::FixturePlate {
         preset,
@@ -360,15 +359,19 @@ pub(super) fn show_fixture_plate_inspector_cards(
                     } else {
                         6.0
                     };
-                    pins.push(FixturePlatePin::new(
-                        id,
-                        name,
-                        coord,
-                        dowel_dia_mm.max(1.0),
-                        prot,
-                        is_ref,
-                    ));
-                    *mutated_label = Some("Add Plate Dowel Pin");
+                    pending_cmds.push(ProjectCommand::AddPlateDowelPin {
+                        setup_idx,
+                        fixture_idx: sel_idx,
+                        pin: FixturePlatePin::new(
+                            id,
+                            name,
+                            coord,
+                            dowel_dia_mm.max(1.0),
+                            prot,
+                            is_ref,
+                        ),
+                        snap_to_nearest_valid: true,
+                    });
                 }
                 ui.weak("Reamed dowel holes only");
             });
@@ -378,10 +381,12 @@ pub(super) fn show_fixture_plate_inspector_cards(
                 ui.weak("No dowel pins mounted on this plate yet.");
             } else {
                 ui.add_space(4.0);
-                let mut del_pin_idx: Option<usize> = None;
-                let mut set_ref_idx: Option<usize> = None;
+                let mut del_pin_id: Option<String> = None;
 
                 for (p_idx, pin) in pins.iter_mut().enumerate() {
+                    let orig_pin = pin.clone();
+                    let mut pin_edited = false;
+                    let mut pin_snapped = false;
                     let pin_issue: Option<&FixturePlateSlotIssue> = slot_issues
                         .iter()
                         .find(|i| i.hardware_id == pin.id && i.is_error())
@@ -393,7 +398,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 .add(egui::TextEdit::singleline(&mut pin.name).desired_width(105.0))
                                 .on_hover_text("Display name for this dowel pin");
                             if name_resp.lost_focus() {
-                                *mutated_label = Some("Rename Plate Dowel Pin");
+                                pin_edited = true;
                             }
 
                             if ui
@@ -404,7 +409,8 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 .clicked()
                                 && !pin.is_reference_datum
                             {
-                                set_ref_idx = Some(p_idx);
+                                pin.is_reference_datum = true;
+                                pin_edited = true;
                             }
 
                             render_slot_status_badge(ui, pin_issue);
@@ -419,7 +425,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                     )
                                     .clicked()
                                     {
-                                        del_pin_idx = Some(p_idx);
+                                        del_pin_id = Some(pin.id.clone());
                                     }
                                 },
                             );
@@ -436,7 +442,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 .on_hover_text("Integer X grid column index")
                                 .changed()
                             {
-                                *mutated_label = Some("Move Plate Dowel Pin");
+                                pin_edited = true;
                             }
                             if ui
                                 .add(
@@ -447,7 +453,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 .on_hover_text("Integer Y grid row index")
                                 .changed()
                             {
-                                *mutated_label = Some("Move Plate Dowel Pin");
+                                pin_edited = true;
                             }
                             if ui
                                 .small_button("Snap")
@@ -467,7 +473,8 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 );
                                 if snapped != pin.grid {
                                     pin.grid = snapped;
-                                    *mutated_label = Some("Snap Plate Dowel Pin to Reamed Hole");
+                                    pin_edited = true;
+                                    pin_snapped = true;
                                 }
                             }
                         });
@@ -481,7 +488,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 eval_ctx,
                                 68.0,
                             ) {
-                                *mutated_label = Some("Edit Plate Pin Diameter");
+                                pin_edited = true;
                             }
                             ui.label("Prot:");
                             if edit_param_length(
@@ -491,23 +498,28 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 eval_ctx,
                                 68.0,
                             ) {
-                                *mutated_label = Some("Edit Plate Pin Protrusion");
+                                pin_edited = true;
                             }
                         });
                     });
+
+                    if pin_edited && *pin != orig_pin && del_pin_id.is_none() {
+                        pending_cmds.push(ProjectCommand::UpdatePlateDowelPin {
+                            setup_idx,
+                            fixture_idx: sel_idx,
+                            pin_idx: p_idx,
+                            pin: pin.clone(),
+                            snap_to_nearest_valid: pin_snapped,
+                        });
+                    }
                 }
 
-                if let Some(ref_i) = set_ref_idx {
-                    for (i, p) in pins.iter_mut().enumerate() {
-                        p.is_reference_datum = i == ref_i;
-                    }
-                    *mutated_label = Some("Set Reference Datum Pin");
-                }
-                if let Some(di) = del_pin_idx
-                    && di < pins.len()
-                {
-                    pins.remove(di);
-                    *mutated_label = Some("Delete Plate Dowel Pin");
+                if let Some(hw_id) = del_pin_id {
+                    pending_cmds.push(ProjectCommand::RemovePlateHardware {
+                        setup_idx,
+                        fixture_idx: sel_idx,
+                        hardware_id: hw_id,
+                    });
                 }
             }
         },
@@ -545,14 +557,18 @@ pub(super) fn show_fixture_plate_inspector_cards(
                     let id = next_plate_hw_id(pins, clamps, "clamp");
                     let name = format!("Clamp {}", clamps.len() + 1);
                     let yaw = (clamps.len() as f64 * 90.0) % 360.0;
-                    clamps.push(FixturePlateClamp::default_at(
-                        id,
-                        name,
-                        coord,
-                        yaw,
-                        threaded_dia_mm.max(3.0),
-                    ));
-                    *mutated_label = Some("Add Plate Bolt-Down Clamp");
+                    pending_cmds.push(ProjectCommand::AddPlateClamp {
+                        setup_idx,
+                        fixture_idx: sel_idx,
+                        clamp: FixturePlateClamp::default_at(
+                            id,
+                            name,
+                            coord,
+                            yaw,
+                            threaded_dia_mm.max(3.0),
+                        ),
+                        snap_to_nearest_valid: true,
+                    });
                 }
                 ui.weak("Threaded holes only");
             });
@@ -562,9 +578,12 @@ pub(super) fn show_fixture_plate_inspector_cards(
                 ui.weak("No bolt-down clamps mounted on this plate yet.");
             } else {
                 ui.add_space(4.0);
-                let mut del_clamp_idx: Option<usize> = None;
+                let mut del_clamp_id: Option<String> = None;
 
                 for (c_idx, clamp) in clamps.iter_mut().enumerate() {
+                    let orig_clamp = clamp.clone();
+                    let mut clamp_edited = false;
+                    let mut clamp_snapped = false;
                     let clamp_issue: Option<&FixturePlateSlotIssue> = slot_issues
                         .iter()
                         .find(|i| i.hardware_id == clamp.id && i.is_error())
@@ -579,7 +598,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 )
                                 .on_hover_text("Display name for this bolt-down clamp");
                             if name_resp.lost_focus() {
-                                *mutated_label = Some("Rename Plate Clamp");
+                                clamp_edited = true;
                             }
 
                             render_slot_status_badge(ui, clamp_issue);
@@ -594,7 +613,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                     )
                                     .clicked()
                                     {
-                                        del_clamp_idx = Some(c_idx);
+                                        del_clamp_id = Some(clamp.id.clone());
                                     }
                                 },
                             );
@@ -611,7 +630,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 .on_hover_text("Integer X threaded grid column index")
                                 .changed()
                             {
-                                *mutated_label = Some("Move Plate Clamp");
+                                clamp_edited = true;
                             }
                             if ui
                                 .add(
@@ -622,7 +641,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 .on_hover_text("Integer Y threaded grid row index")
                                 .changed()
                             {
-                                *mutated_label = Some("Move Plate Clamp");
+                                clamp_edited = true;
                             }
                             if ui
                                 .small_button("Snap")
@@ -642,7 +661,8 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 );
                                 if snapped != clamp.bolt_grid {
                                     clamp.bolt_grid = snapped;
-                                    *mutated_label = Some("Snap Plate Clamp to Threaded Hole");
+                                    clamp_edited = true;
+                                    clamp_snapped = true;
                                 }
                             }
                         });
@@ -657,7 +677,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 360.0,
                                 60.0,
                             ) {
-                                *mutated_label = Some("Rotate Plate Clamp");
+                                clamp_edited = true;
                             }
                         });
 
@@ -682,7 +702,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                     "Vertical Z datum plane where the clamp strap underside seats",
                                 );
                             if clamp.z_reference != prev_z_ref {
-                                *mutated_label = Some("Change Plate Clamp Z Reference");
+                                clamp_edited = true;
                             }
                             ui.label("Z Off:");
                             if edit_param_length(
@@ -692,7 +712,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 eval_ctx,
                                 56.0,
                             ) {
-                                *mutated_label = Some("Edit Plate Clamp Z Offset");
+                                clamp_edited = true;
                             }
                         });
 
@@ -705,7 +725,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 eval_ctx,
                                 52.0,
                             ) {
-                                *mutated_label = Some("Edit Plate Clamp Strap Length");
+                                clamp_edited = true;
                             }
                             ui.label("W:");
                             if edit_param_length(
@@ -715,7 +735,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 eval_ctx,
                                 52.0,
                             ) {
-                                *mutated_label = Some("Edit Plate Clamp Strap Width");
+                                clamp_edited = true;
                             }
                             ui.label("H:");
                             if edit_param_length(
@@ -725,7 +745,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 eval_ctx,
                                 52.0,
                             ) {
-                                *mutated_label = Some("Edit Plate Clamp Strap Height");
+                                clamp_edited = true;
                             }
                         });
 
@@ -738,17 +758,28 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 eval_ctx,
                                 60.0,
                             ) {
-                                *mutated_label = Some("Edit Plate Clamp Nose Overhang");
+                                clamp_edited = true;
                             }
                         });
                     });
+
+                    if clamp_edited && *clamp != orig_clamp && del_clamp_id.is_none() {
+                        pending_cmds.push(ProjectCommand::UpdatePlateClamp {
+                            setup_idx,
+                            fixture_idx: sel_idx,
+                            clamp_idx: c_idx,
+                            clamp: clamp.clone(),
+                            snap_to_nearest_valid: clamp_snapped,
+                        });
+                    }
                 }
 
-                if let Some(di) = del_clamp_idx
-                    && di < clamps.len()
-                {
-                    clamps.remove(di);
-                    *mutated_label = Some("Delete Plate Clamp");
+                if let Some(hw_id) = del_clamp_id {
+                    pending_cmds.push(ProjectCommand::RemovePlateHardware {
+                        setup_idx,
+                        fixture_idx: sel_idx,
+                        hardware_id: hw_id,
+                    });
                 }
             }
         },

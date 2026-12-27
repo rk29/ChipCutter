@@ -4,7 +4,7 @@ use chip_cam::{
     ViseFixedSide,
 };
 use chip_math::{DVec2, DVec3, DisplayUnit, EvalContext};
-use chip_project::ModelEntry;
+use chip_project::{ModelEntry, ProjectCommand};
 
 use crate::{
     panels::{FixturePlaceKind, ViewportPickMode, setup_inspector::FixtureSafetySummary},
@@ -42,17 +42,7 @@ pub(super) struct FixturesTabCtx<'a> {
     pub(super) open_fixture_plate_wizard: &'a mut bool,
     pub(super) open_soft_jaw_wizard: &'a mut bool,
     pub(super) mutated_label: &'a mut Option<&'static str>,
-}
-
-pub(super) fn next_fixture_id(setup: &Setup, prefix: &str) -> String {
-    let mut n = setup.fixtures.len() + 1;
-    loop {
-        let cand = format!("{prefix}_{n}");
-        if !setup.fixtures.iter().any(|f| f.id == cand) {
-            return cand;
-        }
-        n += 1;
-    }
+    pub(super) pending_cmds: &'a mut Vec<ProjectCommand>,
 }
 
 pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
@@ -73,6 +63,7 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
         open_fixture_plate_wizard,
         open_soft_jaw_wizard,
         mutated_label,
+        pending_cmds,
     } = ctx;
 
     // Clamp selection index safely if fixtures were deleted or undone
@@ -121,20 +112,8 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
 
             ui.add_space(5.0);
             ui.horizontal_wrapped(|ui| {
-                show_add_vise_menu(
-                    ui,
-                    setup,
-                    selected_fixture_idx,
-                    show_fixtures,
-                    mutated_label,
-                );
-                show_add_catalog_fixture_buttons(
-                    ui,
-                    setup,
-                    selected_fixture_idx,
-                    show_fixtures,
-                    mutated_label,
-                );
+                show_add_vise_menu(ui, setup, setup_idx, pending_cmds);
+                show_add_catalog_fixture_buttons(ui, setup, setup_idx, pending_cmds);
 
                 if ui
                     .small_button("+ Toe Clamp")
@@ -143,7 +122,6 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                     )
                     .clicked()
                 {
-                    let id = next_fixture_id(setup, "clamp");
                     let n = setup
                         .fixtures
                         .iter()
@@ -162,15 +140,18 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                         }
                         _ => (DVec2::new(40.0, 0.0), 0.0),
                     };
-                    setup.fixtures.push(FixtureBody::default_toe_clamp(
-                        id,
+                    let body = FixtureBody::default_toe_clamp(
+                        String::new(),
                         format!("Toe Clamp {n}"),
                         anchor,
                         yaw,
-                    ));
-                    *selected_fixture_idx = Some(setup.fixtures.len() - 1);
-                    *show_fixtures = true;
-                    *mutated_label = Some("Add Toe Clamp Fixture");
+                    );
+                    pending_cmds.push(ProjectCommand::AddFixture {
+                        setup_idx,
+                        fixture: Box::new(body),
+                        register_fixture_model: None,
+                        undo_label: Some("Add Toe Clamp Fixture".to_string()),
+                    });
                 }
 
                 if ui
@@ -180,22 +161,16 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                     )
                     .clicked()
                 {
-                    let id = next_fixture_id(setup, "spoilboard");
-                    setup
-                        .fixtures
-                        .push(FixtureBody::default_spoilboard(id, "MDF Spoilboard"));
-                    *selected_fixture_idx = Some(setup.fixtures.len() - 1);
-                    *show_fixtures = true;
-                    *mutated_label = Some("Add Spoilboard Fixture");
+                    let body = FixtureBody::default_spoilboard(String::new(), "MDF Spoilboard");
+                    pending_cmds.push(ProjectCommand::AddFixture {
+                        setup_idx,
+                        fixture: Box::new(body),
+                        register_fixture_model: None,
+                        undo_label: Some("Add Spoilboard Fixture".to_string()),
+                    });
                 }
 
-                show_add_fixture_plate_menu(
-                    ui,
-                    setup,
-                    selected_fixture_idx,
-                    show_fixtures,
-                    mutated_label,
-                );
+                show_add_fixture_plate_menu(ui, setup, setup_idx, pending_cmds);
 
                 ui.menu_button("+ Rotary Module", |ui| {
                     for preset in RotaryFixturePreset::ALL {
@@ -207,7 +182,6 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                             ))
                             .clicked()
                         {
-                            let id = next_fixture_id(setup, "rotary");
                             let count = setup
                                 .fixtures
                                 .iter()
@@ -219,7 +193,8 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                             } else {
                                 format!("{} {count}", preset.short_name())
                             };
-                            let mut body = FixtureBody::default_rotary_module(id, name, preset);
+                            let mut body =
+                                FixtureBody::default_rotary_module(String::new(), name, preset);
                             if setup.rotary.is_enabled()
                                 && let FixtureKind::RotaryModule(rot) = &mut body.kind
                             {
@@ -227,12 +202,12 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                                 rot.chuck_end_positive = setup.rotary.chuck_end_positive;
                                 rot.center_offset_wcs = setup.rotary.center_offset_wcs.clone();
                             }
-                            setup.fixtures.push(body);
-                            let new_idx = setup.fixtures.len() - 1;
-                            setup.sync_rotary_from_fixture(new_idx);
-                            *selected_fixture_idx = Some(new_idx);
-                            *show_fixtures = true;
-                            *mutated_label = Some("Add 4th-Axis Rotary Fixture");
+                            pending_cmds.push(ProjectCommand::AddFixture {
+                                setup_idx,
+                                fixture: Box::new(body),
+                                register_fixture_model: None,
+                                undo_label: Some("Add 4th-Axis Rotary Fixture".to_string()),
+                            });
                             ui.close();
                         }
                     }
@@ -247,7 +222,6 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                     .on_hover_text("Add a rectangular 3D box keep-out obstacle zone in Setup WCS")
                     .clicked()
                 {
-                    let id = next_fixture_id(setup, "keepout");
                     let n = setup
                         .fixtures
                         .iter()
@@ -266,14 +240,17 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                         }
                         _ => DVec3::new(50.0, 0.0, 0.0),
                     };
-                    setup.fixtures.push(FixtureBody::default_box_keepout(
-                        id,
+                    let body = FixtureBody::default_box_keepout(
+                        String::new(),
                         format!("Keep-Out Box {n}"),
                         center,
-                    ));
-                    *selected_fixture_idx = Some(setup.fixtures.len() - 1);
-                    *show_fixtures = true;
-                    *mutated_label = Some("Add Box Keep-Out");
+                    );
+                    pending_cmds.push(ProjectCommand::AddFixture {
+                        setup_idx,
+                        fixture: Box::new(body),
+                        register_fixture_model: None,
+                        undo_label: Some("Add Box Keep-Out".to_string()),
+                    });
                 }
 
                 if ui
@@ -283,7 +260,6 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                     )
                     .clicked()
                 {
-                    let id = next_fixture_id(setup, "pin");
                     let n = setup
                         .fixtures
                         .iter()
@@ -298,16 +274,19 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                         ),
                         _ => (DVec2::new(-30.0, 30.0), -15.0, 10.0),
                     };
-                    setup.fixtures.push(FixtureBody::default_cylinder_keepout(
-                        id,
+                    let body = FixtureBody::default_cylinder_keepout(
+                        String::new(),
                         format!("Keep-Out Pin {n}"),
                         xy,
                         zb,
                         zt,
-                    ));
-                    *selected_fixture_idx = Some(setup.fixtures.len() - 1);
-                    *show_fixtures = true;
-                    *mutated_label = Some("Add Cylinder Keep-Out");
+                    );
+                    pending_cmds.push(ProjectCommand::AddFixture {
+                        setup_idx,
+                        fixture: Box::new(body),
+                        register_fixture_model: None,
+                        undo_label: Some("Add Cylinder Keep-Out".to_string()),
+                    });
                 }
 
                 if ui
@@ -484,25 +463,20 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
     if let Some(idx) = del_idx
         && idx < setup.fixtures.len()
     {
-        setup.fixtures.remove(idx);
-        *selected_fixture_idx = if setup.fixtures.is_empty() {
-            None
-        } else {
-            Some(idx.min(setup.fixtures.len() - 1))
-        };
-        *mutated_label = Some("Delete Workholding Fixture");
+        pending_cmds.push(ProjectCommand::RemoveFixture {
+            setup_idx,
+            fixture_idx: idx,
+        });
         return;
     }
     if let Some(idx) = dup_idx
-        && let Some(orig) = setup.fixtures.get(idx).cloned()
+        && idx < setup.fixtures.len()
     {
-        let mut copy = orig;
-        copy.id = next_fixture_id(setup, "fixture");
-        copy.name = format!("{} Copy", copy.name);
-        copy.offset_for_duplicate();
-        setup.fixtures.push(copy);
-        *selected_fixture_idx = Some(setup.fixtures.len() - 1);
-        *mutated_label = Some("Duplicate Workholding Fixture");
+        pending_cmds.push(ProjectCommand::DuplicateFixture {
+            setup_idx,
+            fixture_idx: idx,
+        });
+        return;
     }
 
     let Some(sel_idx) = *selected_fixture_idx else {
@@ -594,7 +568,15 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
 
     // 4. Kind-Specific Parametric Geometry Card (strict 2-column inspector_grid)
     if matches!(fix.kind, FixtureKind::FixturePlate { .. }) {
-        show_fixture_plate_inspector_cards(ui, setup_idx, sel_idx, fix, eval_ctx, mutated_label);
+        show_fixture_plate_inspector_cards(
+            ui,
+            setup_idx,
+            sel_idx,
+            fix,
+            eval_ctx,
+            mutated_label,
+            pending_cmds,
+        );
     } else {
         let kind_title = fix.kind.label();
         section_card(

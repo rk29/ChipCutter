@@ -1036,43 +1036,29 @@ impl ChipCutterApp {
                 && final_pose.validate().is_ok()
                 && drag.setup_idx < tab.project().setups.len()
             {
-                let part_docs: std::collections::BTreeMap<
-                    String,
-                    std::sync::Arc<chip_cad::CadDocument>,
-                > = tab
-                    .assets
-                    .part_cads
-                    .iter()
-                    .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
-                    .collect();
-                {
-                    let (project, history) = tab.legacy_doc_and_history_mut();
-                    history.record_before_edit("Transform Setup Part (Gizmo)", None, project);
-                    project.seed_setup_part_placements(
-                        drag.setup_idx,
-                        &part_docs,
-                        drag.part_key
-                            .body_index
-                            .map(|_| drag.part_key.model_id.as_str()),
-                    );
-                    if let Some(pl) = project.setups[drag.setup_idx]
-                        .part_placements
-                        .iter_mut()
-                        .find(|p| p.part_key() == drag.part_key)
-                    {
-                        pl.transform = final_pose;
-                    } else {
-                        let eff =
-                            project.effective_setup_part_placements(drag.setup_idx, &part_docs);
-                        if let Some(mut pl) =
-                            eff.into_iter().find(|p| p.part_key() == drag.part_key)
-                        {
-                            pl.transform = final_pose;
-                            project.setups[drag.setup_idx].part_placements.push(pl);
-                        }
-                    }
-                    project.mark_setup_and_carryover_dependents_dirty(drag.setup_idx);
-                }
+                let part_cads_owned: std::collections::BTreeMap<String, chip_cad::CadDocument> =
+                    tab.assets
+                        .part_cads
+                        .iter()
+                        .map(|(k, v)| (k.clone(), (*v.doc).clone()))
+                        .collect();
+                let qctx = chip_project::QueryContext::empty().with_cad_docs(&part_cads_owned);
+                let _ = tab.doc_session.execute_with_context(
+                    chip_project::ProjectCommand::SetSetupPartPlacement {
+                        setup_idx: drag.setup_idx,
+                        model_id: drag.part_key.model_id.clone(),
+                        body_index: drag.part_key.body_index,
+                        instance_id: drag.part_key.instance_id.clone(),
+                        transform: Some(final_pose),
+                        patch: None,
+                        mirror_x: None,
+                        mirror_y: None,
+                        included: None,
+                        z_ground: None,
+                        undo_label: Some("Transform Setup Part (Gizmo)".to_string()),
+                    },
+                    &qctx,
+                );
                 tab.assets.invalidate_composed_cache();
                 tab.assets
                     .sync_active_setup_composed_model(tab.doc_session.doc(), drag.setup_idx);

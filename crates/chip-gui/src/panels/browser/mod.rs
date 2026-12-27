@@ -41,8 +41,8 @@ pub use tree_widget::{
 };
 
 use actions::{
-    add_fixture_preset_in_setup, add_new_setup, add_sketch_entity_preset,
-    duplicate_fixture_in_setup, duplicate_sketch_entity_in_sketch, duplicate_sketch_in_project,
+    add_new_setup, add_sketch_entity_preset, build_quick_fixture_body,
+    duplicate_sketch_entity_in_sketch, duplicate_sketch_in_project,
 };
 use avoid_section::show_avoid_section;
 use context_menus::{
@@ -482,35 +482,102 @@ pub fn show_cam_browser_with_machinability(
         }
     }
 
-    // Unmigrated browser domains (Fixtures, Sketches, Keep-Out Regions, Project Tools)
+    // D4 Workholding Fixture mutations routed through `ProjectSession::execute`
+    if let Some((s_idx, preset)) = pending.setup_add_fixture
+        && let Some(setup) = doc_session.doc().setups.get(s_idx)
+    {
+        let body = build_quick_fixture_body(setup, preset);
+        if let Ok(CommandOutcome::FixtureAdded {
+            fixture_idx: f_idx, ..
+        }) = doc_session.execute(ProjectCommand::AddFixture {
+            setup_idx: s_idx,
+            fixture: Box::new(body),
+            register_fixture_model: None,
+            undo_label: Some(format!("Add {}", preset.menu_label())),
+        }) {
+            *active_setup_idx = s_idx;
+            *focus = InspectorFocus::Setup { setup_idx: s_idx };
+            *setup_tab = SetupTab::Fixtures;
+            *selected_fixture_idx = Some(f_idx);
+            *pick_mode = ViewportPickMode::InspectEntity;
+            set_node_open(
+                ui,
+                node_id_for(tree_scope, &TreeNodeKey::Setup(s_idx)),
+                true,
+            );
+            set_node_open(
+                ui,
+                node_id_for(
+                    tree_scope,
+                    &TreeNodeKey::FixturesFolder { setup_idx: s_idx },
+                ),
+                true,
+            );
+            emitted_action = Some(BrowserAction::InvalidateFrameCache);
+        }
+    }
+
+    if let Some((s_idx, f_idx)) = pending.fixture_toggle_enabled
+        && let Some(mut updated) = doc_session
+            .doc()
+            .setups
+            .get(s_idx)
+            .and_then(|s| s.fixtures.get(f_idx))
+            .cloned()
+    {
+        updated.enabled = !updated.enabled;
+        if doc_session
+            .execute(ProjectCommand::UpdateFixture {
+                setup_idx: s_idx,
+                fixture_idx: f_idx,
+                fixture: Box::new(updated),
+                undo_label: Some("Toggle Fixture Enabled".to_string()),
+            })
+            .is_ok()
+        {
+            emitted_action = Some(BrowserAction::InvalidateFrameCache);
+        }
+    }
+
+    if let Some((s_idx, f_idx)) = pending.fixture_duplicate
+        && let Ok(CommandOutcome::FixtureDuplicated { new_idx, .. }) =
+            doc_session.execute(ProjectCommand::DuplicateFixture {
+                setup_idx: s_idx,
+                fixture_idx: f_idx,
+            })
+    {
+        *active_setup_idx = s_idx;
+        *focus = InspectorFocus::Setup { setup_idx: s_idx };
+        *setup_tab = SetupTab::Fixtures;
+        *selected_fixture_idx = Some(new_idx);
+        emitted_action = Some(BrowserAction::InvalidateFrameCache);
+    }
+
+    if let Some((s_idx, from_f, to_slot)) = pending.fixture_move_slot
+        && move_fixture_to_slot(doc_session, s_idx, from_f, to_slot, selected_fixture_idx).is_some()
+    {
+        emitted_action = Some(BrowserAction::InvalidateFrameCache);
+    }
+
+    if let Some((s_idx, f_idx)) = pending.fixture_delete
+        && let Ok(CommandOutcome::FixtureRemoved {
+            remaining_fixtures, ..
+        }) = doc_session.execute(ProjectCommand::RemoveFixture {
+            setup_idx: s_idx,
+            fixture_idx: f_idx,
+        })
+    {
+        *selected_fixture_idx = if remaining_fixtures > 0 {
+            Some(f_idx.min(remaining_fixtures - 1))
+        } else {
+            None
+        };
+        emitted_action = Some(BrowserAction::InvalidateFrameCache);
+    }
+
+    // Unmigrated browser domains (Sketches, Project Tools)
     {
         let (project, history) = doc_session.legacy_doc_and_history_mut();
-        if let Some((s_idx, preset)) = pending.setup_add_fixture
-            && s_idx < project.setups.len()
-        {
-            history.record_before_edit(format!("Add {}", preset.menu_label()), None, project);
-            if let Some(f_idx) = add_fixture_preset_in_setup(project, s_idx, preset) {
-                *active_setup_idx = s_idx;
-                *focus = InspectorFocus::Setup { setup_idx: s_idx };
-                *setup_tab = SetupTab::Fixtures;
-                *selected_fixture_idx = Some(f_idx);
-                *pick_mode = ViewportPickMode::InspectEntity;
-                set_node_open(
-                    ui,
-                    node_id_for(tree_scope, &TreeNodeKey::Setup(s_idx)),
-                    true,
-                );
-                set_node_open(
-                    ui,
-                    node_id_for(
-                        tree_scope,
-                        &TreeNodeKey::FixturesFolder { setup_idx: s_idx },
-                    ),
-                    true,
-                );
-                emitted_action = Some(BrowserAction::InvalidateFrameCache);
-            }
-        }
 
         if let Some(ti) = pending.sketch_vis_toggle
             && ti < project.sketches.len()
@@ -692,60 +759,6 @@ pub fn show_cam_browser_with_machinability(
             && !hidden_operation_ids.remove(&vis_op_id)
         {
             hidden_operation_ids.insert(vis_op_id);
-        }
-
-        if let Some((s_idx, f_idx)) = pending.fixture_toggle_enabled
-            && s_idx < project.setups.len()
-            && f_idx < project.setups[s_idx].fixtures.len()
-        {
-            history.record_before_edit("Toggle Fixture Enabled", None, project);
-            project.setups[s_idx].fixtures[f_idx].enabled =
-                !project.setups[s_idx].fixtures[f_idx].enabled;
-            for op in &mut project.setups[s_idx].operations {
-                op.mark_dirty();
-            }
-            emitted_action = Some(BrowserAction::InvalidateFrameCache);
-        }
-        if let Some((s_idx, f_idx)) = pending.fixture_duplicate
-            && s_idx < project.setups.len()
-            && f_idx < project.setups[s_idx].fixtures.len()
-        {
-            history.record_before_edit("Duplicate Fixture", None, project);
-            if let Some(new_idx) = duplicate_fixture_in_setup(project, s_idx, f_idx) {
-                *active_setup_idx = s_idx;
-                *focus = InspectorFocus::Setup { setup_idx: s_idx };
-                *setup_tab = SetupTab::Fixtures;
-                *selected_fixture_idx = Some(new_idx);
-                emitted_action = Some(BrowserAction::InvalidateFrameCache);
-            }
-        }
-        if let Some((s_idx, from_f, to_slot)) = pending.fixture_move_slot
-            && s_idx < project.setups.len()
-            && to_slot != from_f
-            && to_slot != from_f + 1
-        {
-            history.record_before_edit("Reorder Fixture", None, project);
-            if move_fixture_to_slot(project, s_idx, from_f, to_slot, selected_fixture_idx).is_some()
-            {
-                emitted_action = Some(BrowserAction::InvalidateFrameCache);
-            }
-        }
-        if let Some((s_idx, f_idx)) = pending.fixture_delete
-            && s_idx < project.setups.len()
-            && f_idx < project.setups[s_idx].fixtures.len()
-        {
-            history.record_before_edit("Delete Fixture", None, project);
-            project.setups[s_idx].fixtures.remove(f_idx);
-            for op in &mut project.setups[s_idx].operations {
-                op.mark_dirty();
-            }
-            let rem = project.setups[s_idx].fixtures.len();
-            *selected_fixture_idx = if rem > 0 {
-                Some(f_idx.min(rem - 1))
-            } else {
-                None
-            };
-            emitted_action = Some(BrowserAction::InvalidateFrameCache);
         }
     }
 

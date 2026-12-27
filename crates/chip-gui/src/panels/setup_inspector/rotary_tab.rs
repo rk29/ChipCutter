@@ -4,13 +4,12 @@ use chip_cam::{
     WcsOriginMode,
 };
 use chip_math::{DisplayUnit, EvalContext, ParamLength};
+use chip_project::ProjectCommand;
 
 use crate::widgets::{
     BannerKind, COMBO_COL_WIDTH, InspectorForm, inline_banner, inspector_grid, section_card,
     static_card,
 };
-
-use super::fixtures_tab::next_fixture_id;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn show_rotary_tab(
@@ -21,9 +20,8 @@ pub(super) fn show_rotary_tab(
     eval_ctx: &EvalContext,
     display_unit: DisplayUnit,
     resolved: Option<Result<&ResolvedSetup, &str>>,
-    selected_fixture_idx: &mut Option<usize>,
-    show_fixtures: &mut bool,
     mutated_label: &mut Option<&'static str>,
+    pending_cmds: &mut Vec<ProjectCommand>,
 ) {
     let prev_rot_sync = (
         setup.rotary.axis,
@@ -328,7 +326,6 @@ pub(super) fn show_rotary_tab(
                     ))
                     .clicked()
                 {
-                    let id = next_fixture_id(setup, "rotary");
                     let count = setup
                         .fixtures
                         .iter()
@@ -340,18 +337,19 @@ pub(super) fn show_rotary_tab(
                     } else {
                         format!("{} {count}", default_preset.short_name())
                     };
-                    let mut body = FixtureBody::default_rotary_module(id, name, default_preset);
+                    let mut body =
+                        FixtureBody::default_rotary_module(String::new(), name, default_preset);
                     if let FixtureKind::RotaryModule(rot) = &mut body.kind {
                         rot.axis = setup.rotary.axis;
                         rot.chuck_end_positive = setup.rotary.chuck_end_positive;
                         rot.center_offset_wcs = setup.rotary.center_offset_wcs.clone();
                     }
-                    setup.fixtures.push(body);
-                    let new_idx = setup.fixtures.len() - 1;
-                    setup.sync_rotary_from_fixture(new_idx);
-                    *selected_fixture_idx = Some(new_idx);
-                    *show_fixtures = true;
-                    *mutated_label = Some("Add 4th-Axis Rotary Fixture");
+                    pending_cmds.push(ProjectCommand::AddFixture {
+                        setup_idx,
+                        fixture: Box::new(body),
+                        register_fixture_model: None,
+                        undo_label: Some("Add 4th-Axis Rotary Fixture".to_string()),
+                    });
                 }
             });
         },
