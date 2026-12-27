@@ -415,6 +415,16 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+15,829 Rust SLOC (+28 #[test] + +38 BDD -> 3,095 distinct tests: 1,598 #[test] + 1,497 Active BDD), "
         "104/104 Python tests, 0 new Rust deps, template-aware reuse 669/2,504 (26.72%, 3.07x across 7,693 inv, 581 templates), all-time low avg_fn_cx 4.23 (-0.03), max prod file 2,269 (+/-0), p95 1,719 (-36), 0 files >2.5k"
     ),
+    "v0.56.0": (
+        "Phase 56 (p56-m1\u2013p56-m5): Command-Based Core Architecture Slice 3: Workholding, Wizards, Part Placements, Patterns, & Sheet Nesting \u2014 "
+        "added CAD-aware ProjectSession::execute_with_context(&mut self, cmd, ctx: &QueryContext) keeping ProjectCommand 100% serde-serializable and introduced 24 new typed ProjectCommand variants (55 total) across commands/workholding.rs (15 D4 commands: fixture CRUD/reorder/duplicate/auto-avoid, fixture plate dowel pins & clamps, and Flip Jig, Soft Jaw, & Fixture Plate wizards) and commands/placement.rs (9 D5 commands: model pose, mirrored part placement, arrange, align, atomic MirrorXY part patterns, pattern/nest removal, sheet nesting, & legacy pose migration) (p56-m1), "
+        "adopted all 24 commands in parallel across desktop GUI (38 sites, proactively splitting setup_inspector/tests.rs below 2,500 LOC and zeroing setup_inspector/mod.rs, workholding_wizards/, viewport_sync.rs, placement_modes.rs, & headless_api/{mod,workholding,fixture_plate}.rs), CLI (24 sites, zeroing all workholding*.rs & commands/setup/*.rs), and MCP (9 sites, zeroing setups_workholding.rs & nesting_patterns.rs), closing every audited D4/D5 cross-surface defect (unified RemoveFixture & RemovePlateHardware dangling-ref/WcsOriginMode::FixtureDatumPin cleanup, MCP plate_clamp bolt_diameter_mm/strap_height_mm mix-up, CLI add-rotary chuck sync, MCP model-fixture ID collisions & wizard auto-tool/unique IDs, MCP mirrored AABB Z-drop parity, atomic MirrorXY patterns, zero-fit oversized sheet-nest rejection, & headless Undo defects) (p56-m2\u2013p56-m4), "
+        "locked all 35 newly migrated pub helpers to pub(crate) (57 locked helpers total at 0 external refs, incl. ProjectDocument::mark_setup_and_carryover_dependents_dirty and next_pattern_id), expanded GUI mcp_bridge/dispatch.rs::is_session_command_tool to 19 command-routed MCP tools, tightened command_encapsulation_guard.rs (4/4 PASS: banned direct .fixtures.*/.part_placements.*/.part_patterns.* in production front-ends, zero-slack GUI 28/46/11/3 [88], CLI 0/0/1/17 [18, legacy_doc_mut == 0], MCP 1/0/17/1 [19, legacy_doc_mut == 1] ceilings), drove Command Architecture Burndown from 365 (70.4%) -> 266 direct / 1,081 cmd-query routed (80.3%, -99 direct / -27.1%), "
+        "and promoted all 35 incoming Phase 56 scenarios across 3 new .feature files (0 edits to 153 existing; 3/3 p56_negative_tests; 18/18 honesty_guards at 0 allowlists) to 1,532 Active BDD scenarios across 156 features (4,414/4,414 per seed = 13,242/13,242 over 3 seeds; 1,230 IP, 996 CLI, 1,263 GUI, 925 MCP; 0 NYS, 0 @ignore, 0 @disabled) (p56-m5); "
+        "verified live 4-backend LLVM 23.1.8 (rustc 1.101.0) coverage at tagged v0.56.0 via single-pass NON_CODE_RELEASE_BUMP gate (Core 18: 80.14% L [173,192/216,111, +2,441 cov] / 60.47% B [27,847/46,048, +236 cov]; All 20: 80.19% L [182,343/227,382] / 60.34% B [28,560/47,332]; 14/20 >= 80.0%, 5/5 proofs, 0 double-counting, 25 history); "
+        "+16,084 Rust SLOC (+36 #[test] + +35 BDD -> 3,166 distinct tests: 1,634 #[test] + 1,532 Active BDD), "
+        "104/104 Python tests, 0 new Rust deps, template-aware reuse 691/2,582 (26.76%, 3.08x across 7,949 inv, 613 templates), all-time low avg_fn_cx 4.21 (-0.02), max prod file 2,269 (+/-0), p95 1,719 (+/-0), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -554,6 +564,7 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "fa8e32b": [250],  # p56-m2
     "6fa0f59": [251],  # p56-m3
     "8c7f164": [252],  # p56-m4
+    "77dfbb3": [253],  # p56-m5
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -717,6 +728,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798332307,
         "label": "Phase 55 \u00b7 v0.55.0 Core CAM Editing Commands",
         "detail": "p55-m1\u2013p55-m5: Modularized chip-project/src/commands/ & added 20 typed ProjectCommand variants (31 total: 6 D1 Setup Config, 8 D3 Keep-Out Regions, 6 D2 Op Config/Tool/Selections/Tabs/Advisor/Derived Preset + AddSetup/AddOperation explicit_id/post_profile/tool_id), adopted across GUI (37 sites), CLI (16 sites, legacy_doc_mut -> 0), & MCP (10 sites, legacy_doc_mut -> 1, keepout_setup_config.rs & op_config_advisor.rs extracted), locked 14 newly migrated helpers pub(crate) (22 total at 0 external refs), tightened command_encapsulation_guard.rs (4/4 PASS, deleted both keep-out .suppressed = allowlists), & drove Command Architecture Burndown 478 (58.3%) -> 365 direct / 869 cmd-query routed (70.4%, -23.6%); +38 BDD (+3 .feature, 0 edits to 150 existing -> 1,497 Active across 153 features; 4,290/4,290 per seed = 12,870/12,870 over 3 seeds; 0 NYS, 0 @ignore, 18/18 honesty_guards at 0 allowlists, 4/4 p55_negative_tests); live 4-backend LLVM 23.1.8 at v0.55.0: Core 18 80.25% L (+2,218 cov) / 60.58% B (+0.09pp), All 20 80.31% L / 60.44% B (+0.09pp) (14/20 >= 80%, 5/5 proofs, 0 double-counting, 23 history); +15,829 SLOC, 3,095 tests (+66) + 104 Py, reuse 669/2,504 (26.72%, 3.07x, 581 templates), all-time low Cx 4.23 (-0.03), max prod 2,269, p95 1,719 (-36), 0 >2.5k, 0 new deps",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798368432,
+        "label": "Phase 56 \u00b7 v0.56.0 Workholding & Placement Commands",
+        "detail": "p56-m1\u2013p56-m5: Added CAD-aware ProjectSession::execute_with_context & 24 typed ProjectCommand variants (55 total: 15 D4 Workholding/Fixture Plates/Wizards + 9 D5 Placements/Pose/Arrange/Align/Patterns/Nesting), adopted across GUI (38 sites, setup_inspector/tests.rs split), CLI (24 sites, all workholding*.rs & setup/*.rs zeroed), & MCP (9 sites, setups_workholding.rs & nesting_patterns.rs zeroed), locked 35 newly migrated helpers pub(crate) (57 total at 0 external refs incl. mark_setup_and_carryover_dependents_dirty), expanded GUI mcp_bridge to 19 command tools, tightened command_encapsulation_guard.rs (4/4 PASS, banned direct .fixtures.*/.part_placements.*/.part_patterns.*), & drove Command Architecture Burndown 365 (70.4%) -> 266 direct / 1,081 cmd-query routed (80.3%, -27.1%); +35 BDD (+3 .feature, 0 edits to 153 existing -> 1,532 Active across 156 features; 4,414/4,414 per seed = 13,242/13,242 over 3 seeds; 0 NYS, 0 @ignore, 18/18 honesty_guards at 0 allowlists, 3/3 p56_negative_tests); live 4-backend LLVM 23.1.8 at v0.56.0: Core 18 80.14% L (+2,441 cov) / 60.47% B (+236 cov), All 20 80.19% L / 60.34% B (14/20 >= 80%, 5/5 proofs, 0 double-counting, 25 history); +16,084 SLOC, 3,166 tests (+71) + 104 Py, reuse 691/2,582 (26.76%, 3.08x, 613 templates), all-time low Cx 4.21 (-0.02), max prod 2,269, p95 1,719, 0 >2.5k, 0 new deps",
         "kind": "milestone",
     },
 ]
