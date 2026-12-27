@@ -405,6 +405,16 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+30,567 Rust SLOC (+61 #[test] + +54 BDD -> 3,029 distinct tests: 1,570 #[test] + 1,459 Active BDD), "
         "104/104 Python tests (+8), 0 new Rust deps, template-aware reuse 647/2,423 (26.70%, 3.04x across 7,375 inv, 550 templates), avg_fn_cx 4.26 (+0.01), max prod file 2,269 (-116), p95 1,755 (-65), 0 files >2.5k"
     ),
+    "v0.55.0": (
+        "Phase 55 (p55-m1\u2013p55-m5): Command-Based Core Architecture Slice 2: Core CAM Editing Commands & Encapsulation Lock \u2014 "
+        "modularized crates/chip-project/src/commands/ and added 20 serde-serializable ProjectCommand variants (31 total) covering Setup Configuration (D1: 6 commands), Keep-Out / Shared Avoid Regions (D3: 8 commands), and Operation Configuration, Tool Assignment, Selections, Holding Tabs, Machinability Advisor Fixes, & Derived Presets (D2: 6 commands) plus optional explicit_id/post_profile/tool_id on AddSetup/AddOperation (p55-m1), "
+        "adopted all 20 Core CAM commands in parallel across desktop GUI (37 sites), CLI (16 sites, retiring duplicate carryover helper & throwaway UndoHistory), and MCP (10 sites, extracting keepout_setup_config.rs & op_config_advisor.rs below 1,750 LOC), closing every audited carryover-invalidation, RelativeCylinder/Simultaneous4Axis, keep-out/tab Rest-invalidation, CLI op edit status-wiping, suppressed-op advisor, duplicate-ID, tool-compatibility, & embedded GUI MCP double-Undo defect (p55-m2\u2013p55-m4), "
+        "locked all 14 newly migrated pub helpers to pub(crate) (22 locked helpers total at 0 external refs), tightened command_encapsulation_guard.rs (4/4 PASS: CLI legacy_doc_mut -> 0, MCP legacy_doc_mut -> 1, both keep-out .suppressed = allowlist entries deleted leaving only cli/generate.rs, direct .avoid_regions mutations banned in front-ends, zero-slack GUI 28/76/19/3, CLI 0/0/3/39, MCP 1/0/26/1 ceilings), drove Command Architecture Burndown from 478 (58.3%) -> 365 direct / 869 cmd-query routed (70.4%, -113 direct / -23.6%), "
+        "and promoted all 38 incoming Phase 55 scenarios across 3 new .feature files (0 edits to 150 existing; 4/4 p55_negative_tests; 18/18 honesty_guards at 0 allowlists) to 1,497 Active BDD scenarios across 153 features (4,290/4,290 per seed = 12,870/12,870 over 3 seeds; 1,195 IP, 974 CLI, 1,228 GUI, 893 MCP; 0 NYS, 0 @ignore, 0 @disabled) (p55-m5); "
+        "verified live 4-backend LLVM 23.1.8 (rustc 1.101.0) coverage at tagged v0.55.0 via single-pass NON_CODE_RELEASE_BUMP gate (Core 18: 80.25% L [170,751/212,770, +2,218 cov] / 60.58% B [+0.09pp, 27,611/45,580]; All 20: 80.31% L [179,902/223,999] / 60.44% B [+0.09pp, 28,325/46,866]; 14/20 >= 80.0%, 5/5 proofs, 0 double-counting, 23 history); "
+        "+15,829 Rust SLOC (+28 #[test] + +38 BDD -> 3,095 distinct tests: 1,598 #[test] + 1,497 Active BDD), "
+        "104/104 Python tests, 0 new Rust deps, template-aware reuse 669/2,504 (26.72%, 3.07x across 7,693 inv, 581 templates), all-time low avg_fn_cx 4.23 (-0.03), max prod file 2,269 (+/-0), p95 1,719 (-36), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -539,6 +549,7 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "c58894f": [245],  # p55-m2
     "3981142": [246],  # p55-m3
     "f86f4ad": [247],  # p55-m4
+    "7621600": [248],  # p55-m5
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -696,6 +707,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798270277,
         "label": "Phase 54 \u00b7 v0.54.0 Measurement Tools & Zero-Bypass BDD",
         "detail": "p54-m1\u2013p54-m10: Typed ProjectSession::query (10 serde ProjectQuery variants) + ProjectCommand::SetOperationBottomHeightWcs, 6 shop-floor measurement tools & full GUI/CLI/MCP parity (Simulated Stock Caliper, Toolpath Inspector, Setup Layout Clearances, Sketch Dimension Inspector, Cutter/Holder Axial dZ Caliper, Extended CAD Topology), 0 duplicated stock probers, sketch.rs split + inspect_measure.rs/entity_inspector.rs extractions, 56 core / 65 GUI MCP tools, Tutorials 36\u201338 (39 total), Command Architecture Burndown 678 -> 478 direct / 668 cmd-routed (58.3%), 100% BDD geometric/sim Then migration & harness_bypass_ratchet.rs (18/18 honesty_guards at 0 allowlists, 4/4 encapsulation guard, 8/8 p54_negative_tests); +54 BDD (+7 .feature, 0 edits to 143 existing -> 1,459 Active across 150 features; 4,146/4,146 per seed = 12,438/12,438 over 3 seeds; 0 NYS, 0 @ignore); live 4-backend LLVM 23.1.8 at v0.54.0: Core 18 80.29% L (+5,669 cov) / 60.49% B (+0.19pp), All 20 80.35% L / 60.35% B (+0.18pp) (14/20 >= 80%, 5/5 proofs, 0 double-counting, 21 history); +30,567 SLOC, 3,029 tests (+115) + 104 Py (+8), reuse 647/2,423 (26.70%, 3.04x, 550 templates), Cx 4.26 (+0.01), max prod 2,269 (-116), p95 1,755 (-65), 0 >2.5k, 0 new deps",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798332307,
+        "label": "Phase 55 \u00b7 v0.55.0 Core CAM Editing Commands",
+        "detail": "p55-m1\u2013p55-m5: Modularized chip-project/src/commands/ & added 20 typed ProjectCommand variants (31 total: 6 D1 Setup Config, 8 D3 Keep-Out Regions, 6 D2 Op Config/Tool/Selections/Tabs/Advisor/Derived Preset + AddSetup/AddOperation explicit_id/post_profile/tool_id), adopted across GUI (37 sites), CLI (16 sites, legacy_doc_mut -> 0), & MCP (10 sites, legacy_doc_mut -> 1, keepout_setup_config.rs & op_config_advisor.rs extracted), locked 14 newly migrated helpers pub(crate) (22 total at 0 external refs), tightened command_encapsulation_guard.rs (4/4 PASS, deleted both keep-out .suppressed = allowlists), & drove Command Architecture Burndown 478 (58.3%) -> 365 direct / 869 cmd-query routed (70.4%, -23.6%); +38 BDD (+3 .feature, 0 edits to 150 existing -> 1,497 Active across 153 features; 4,290/4,290 per seed = 12,870/12,870 over 3 seeds; 0 NYS, 0 @ignore, 18/18 honesty_guards at 0 allowlists, 4/4 p55_negative_tests); live 4-backend LLVM 23.1.8 at v0.55.0: Core 18 80.25% L (+2,218 cov) / 60.58% B (+0.09pp), All 20 80.31% L / 60.44% B (+0.09pp) (14/20 >= 80%, 5/5 proofs, 0 double-counting, 23 history); +15,829 SLOC, 3,095 tests (+66) + 104 Py, reuse 669/2,504 (26.72%, 3.07x, 581 templates), all-time low Cx 4.23 (-0.03), max prod 2,269, p95 1,719 (-36), 0 >2.5k, 0 new deps",
         "kind": "milestone",
     },
 ]
