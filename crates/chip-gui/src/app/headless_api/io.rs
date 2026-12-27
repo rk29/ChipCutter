@@ -373,6 +373,21 @@ impl ChipCutterApp {
         Ok(())
     }
 
+    /// Preloads decoded `ModelRole::Fixture` CAD documents directly into the active headless tab's
+    /// fixture asset cache (used when a headless scene carries in-memory custom fixture models).
+    pub fn install_headless_fixture_models(
+        &mut self,
+        fixture_cads: std::collections::BTreeMap<String, CadDocument>,
+    ) {
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            for (model_id, doc) in fixture_cads {
+                tab.assets.fixture_models.insert(model_id, Arc::new(doc));
+            }
+            tab.assets.bump_fixture_models_revision();
+            tab.workers.cached_frame_geo = None;
+        }
+    }
+
     /// Imports DXF bytes through [`crate::panels::vector_import_modal::VectorImportModalState`],
     /// appending the imported [`chip_sketch::SketchLayer`] to the active project with atomic Undo.
     pub fn import_dxf_headless(

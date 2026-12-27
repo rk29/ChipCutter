@@ -19,7 +19,7 @@ use chip_cam::{
 use chip_fixtures::{format_builtin_sample_uri, sample_nested_tapered_rib_step_bytes};
 use chip_math::ParamLength;
 use chip_project::{
-    ModelEntry, ProjectDocument, apply_part_pattern, compute_sha256_hex, nest_setup_sheet,
+    ModelEntry, ProjectCommand, ProjectDocument, ProjectSession, QueryContext, compute_sha256_hex,
 };
 use chip_tools::{
     ALUMINUM_6061_T6_ID, CutterGeometry, HARDWOOD_PLYWOOD_ID, ProjectMaterialSelection, Tool,
@@ -262,8 +262,18 @@ pub fn build_sheet_nesting_shared_tabs_project(
         ],
     };
 
-    let _nest_report = nest_setup_sheet(&mut proj, 0, &part_cads, &nest_spec)
-        .map_err(|e| format!("sheet-nesting-shared-tabs nest_setup_sheet failed: {e}"))?;
+    let mut session = ProjectSession::new(proj);
+    let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let _nest_outcome = session
+        .execute_with_context(
+            ProjectCommand::NestSetupSheet {
+                setup_idx: 0,
+                spec: Box::new(nest_spec),
+            },
+            &ctx,
+        )
+        .map_err(|e| format!("sheet-nesting-shared-tabs NestSetupSheet failed: {e}"))?;
+    let mut proj = session.into_document();
 
     let mat = proj.effective_workpiece_material();
 
@@ -359,8 +369,19 @@ pub fn build_mirrored_pair_brackets_project(
         offset_mm: -3.5,
         keep_original: true,
     };
-    let _rep = apply_part_pattern(&mut proj, 0, &part_cads, mirror_spec)
-        .map_err(|e| format!("mirrored-pair-brackets apply_part_pattern failed: {e}"))?;
+    let mut session = ProjectSession::new(proj);
+    let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let _rep = session
+        .execute_with_context(
+            ProjectCommand::ApplyPartPattern {
+                setup_idx: 0,
+                specs: vec![mirror_spec],
+                undo_label: None,
+            },
+            &ctx,
+        )
+        .map_err(|e| format!("mirrored-pair-brackets ApplyPartPattern failed: {e}"))?;
+    let mut proj = session.into_document();
 
     let mat = proj.effective_workpiece_material();
 
@@ -466,8 +487,19 @@ pub fn build_batch_rectangular_array_project(
         spacing_y_mm: 39.0,
         alternating_mirror_x: false,
     };
-    let _rep = apply_part_pattern(&mut proj, 0, &part_cads, rect_spec)
-        .map_err(|e| format!("batch-rectangular-array apply_part_pattern failed: {e}"))?;
+    let mut session = ProjectSession::new(proj);
+    let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let _rep = session
+        .execute_with_context(
+            ProjectCommand::ApplyPartPattern {
+                setup_idx: 0,
+                specs: vec![rect_spec],
+                undo_label: None,
+            },
+            &ctx,
+        )
+        .map_err(|e| format!("batch-rectangular-array ApplyPartPattern failed: {e}"))?;
+    let mut proj = session.into_document();
 
     let mat = proj.effective_workpiece_material();
 
@@ -574,8 +606,19 @@ pub fn build_polar_radial_array_project(
         sweep_deg: 360.0,
         rotate_instances: true,
     };
-    let _rep = apply_part_pattern(&mut proj, 0, &part_cads, polar_spec)
-        .map_err(|e| format!("polar-radial-array apply_part_pattern failed: {e}"))?;
+    let mut session = ProjectSession::new(proj);
+    let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let _rep = session
+        .execute_with_context(
+            ProjectCommand::ApplyPartPattern {
+                setup_idx: 0,
+                specs: vec![polar_spec],
+                undo_label: None,
+            },
+            &ctx,
+        )
+        .map_err(|e| format!("polar-radial-array ApplyPartPattern failed: {e}"))?;
+    let mut proj = session.into_document();
 
     let mat = proj.effective_workpiece_material();
 

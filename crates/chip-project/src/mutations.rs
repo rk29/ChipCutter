@@ -1,9 +1,8 @@
 //! Pure UI-agnostic [`ProjectDocument`] mutations, Rest Machining / carryover dirty invalidation,
 //! slot reordering, and tool-selection helpers (`chip-project`).
 //!
-//! Workholding fixture, fixture-plate hardware, and wizard helpers live in
-//! `crate::commands::workholding_helpers` and remain temporarily re-exported here while front-end
-//! crates adopt the workholding command suite in parallel.
+//! Workholding fixture, fixture-plate hardware, and wizard helpers live encapsulated as
+//! `pub(crate)` inside `crate::commands::workholding_helpers` behind `ProjectSession::execute_with_context`.
 
 use chip_cam::{
     GeometrySelectionItem, Operation, OperationKind, RestMachiningMode, Setup, WorkOffsetSlot,
@@ -16,20 +15,11 @@ use crate::{
     document::{ProjectDocument, initial_preset_id_for_material},
 };
 
-pub use crate::commands::workholding_helpers::{
-    QuickFixturePreset, add_block123_fixture_in_setup, add_fixture_plate_in_setup,
-    add_fixture_preset_in_setup, add_parallels_fixture_in_setup, add_plate_clamp,
-    add_plate_dowel_pin, add_rotary_module_fixture_in_setup, add_vblock_fixture_in_setup,
-    add_vise_preset_in_setup, apply_fixture_plate_workflow_plan, apply_flip_jig_plan,
-    apply_soft_jaw_plan, duplicate_fixture_in_setup, insert_block123_fixture_in_setup,
-    insert_parallels_fixture_in_setup, insert_vblock_fixture_in_setup, insert_vise_preset_in_setup,
-    move_fixture_to_slot_in_project, remove_plate_hardware, update_plate_clamp,
-    update_plate_dowel_pin,
-};
+pub use crate::commands::workholding_helpers::QuickFixturePreset;
 
 /// Captures each `FromPrecedingOperations` Rest Machining operation's current upstream operation IDs
 /// prior to an insert/delete/reorder mutation.
-pub fn snapshot_rest_upstream_ids(setup: &Setup) -> Vec<(String, Vec<String>)> {
+pub(crate) fn snapshot_rest_upstream_ids(setup: &Setup) -> Vec<(String, Vec<String>)> {
     setup
         .operations
         .iter()
@@ -461,7 +451,7 @@ pub fn next_unique_setup_id_with_base(project: &ProjectDocument, base: &str) -> 
 }
 
 /// Allocates a unique numbered Setup ID (`setup_<n>`).
-pub fn next_unique_setup_id(project: &ProjectDocument) -> String {
+pub(crate) fn next_unique_setup_id(project: &ProjectDocument) -> String {
     let mut n = project.setups.len() + 1;
     loop {
         let cand = format!("setup_{n}");
@@ -692,6 +682,9 @@ pub fn pick_flat_endmill_id(tools: &[Tool]) -> Option<ToolId> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::commands::workholding_helpers::{
+        add_rotary_module_fixture_in_setup, duplicate_fixture_in_setup,
+    };
     use chip_cam::{
         FixtureBody, FixtureKind, RotaryAxisKind, RotaryDriveMode, RotaryFixturePreset,
     };

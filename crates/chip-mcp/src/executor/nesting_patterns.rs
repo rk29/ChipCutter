@@ -699,8 +699,8 @@ mod tests {
         );
         assert!(session.doc().setups[0].sheet_nest.is_none());
 
-        // Oversized part on tiny sheet reports 0 placed and non-empty overflow
-        let overflow = tool_setup_nest_sheet(
+        // Oversized part on tiny sheet (0 parts fit) is rejected with zero Undo and untouched state
+        let err_oversized = tool_setup_nest_sheet(
             &mut session,
             &assets,
             &json!({
@@ -710,11 +710,16 @@ mod tests {
                 "part_spacing_mm": 2.0,
                 "quantities": [{ "part": "plate", "quantity": 1 }]
             }),
-        )
-        .expect("tiny sheet returns overflow report");
-        assert_eq!(overflow["placed_count"], json!(0));
-        assert!(!overflow["unplaced_overflow"].as_array().unwrap().is_empty());
-        assert!(session.undo().is_some());
+        );
+        assert!(
+            err_oversized.is_err(),
+            "oversized part that cannot fit on sheet must be rejected"
+        );
+        assert_eq!(
+            session.undo_len(),
+            0,
+            "rejected oversized nest_sheet must push zero Undo snapshots"
+        );
         assert!(session.doc().setups[0].sheet_nest.is_none());
 
         // Unknown pattern_id removal fails with zero Undo

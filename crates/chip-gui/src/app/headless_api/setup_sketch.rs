@@ -406,6 +406,35 @@ impl ChipCutterApp {
         Ok(outcome)
     }
 
+    /// Executes a CAD-aware typed [`ProjectCommand`] against the active tab's
+    /// [`chip_project::ProjectSession`] with loaded part CAD documents and primary CAD context,
+    /// invalidating composed setup & preview caches on success.
+    pub fn execute_project_command_with_context_headless(
+        &mut self,
+        cmd: ProjectCommand,
+    ) -> Result<CommandOutcome, CommandError> {
+        let part_cads = self.part_cad_docs_headless();
+        let outcome = {
+            let tab = self.ensure_active_tab_mut();
+            let primary_cad = tab.effective_cad_arc().map(|(c, _)| c);
+            let mut qctx = chip_project::QueryContext::empty().with_cad_docs(&part_cads);
+            if let Some(ref primary) = primary_cad {
+                qctx = qctx.with_primary_cad(primary.as_ref());
+            }
+            let outcome = tab.doc_session.execute_with_context(cmd, &qctx)?;
+            tab.assets.invalidate_composed_cache();
+            tab.assets.sync_active_setup_composed_model(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
+            outcome
+        };
+        self.clamp_selection_bounds();
+        self.invalidate_headless_preview_caches();
+        self.sync_viewport_scene_state();
+        Ok(outcome)
+    }
+
     /// Suppresses operation `op_id` in the active tab's `project.setups[setup_idx]` through
     /// [`ProjectCommand::SetOperationSuppressed`] (atomic Undo + Rest Machining invalidation) and
     /// invalidates dependent preview caches.

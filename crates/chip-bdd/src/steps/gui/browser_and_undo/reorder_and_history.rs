@@ -357,7 +357,9 @@ pub(super) fn when_reorder_within_sections(world: &mut BddWorld) -> Result<(), S
 
     // 5. Reorder Fixtures: move fix_1 (idx 0) to end (slot 2) -> selection tracks fix_1 to idx 1
     let mut sel_fix = Some(0usize);
-    let _ = move_fixture_to_slot(project, 0, 0, 2, &mut sel_fix);
+    let mut fix_session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+    let _ = move_fixture_to_slot(&mut fix_session, 0, 0, 2, &mut sel_fix);
+    *project = fix_session.into_document();
     obs.fixture_order_after = project.setups[0]
         .fixtures
         .iter()

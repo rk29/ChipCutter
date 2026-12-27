@@ -644,10 +644,7 @@ fn workholding_catalog_schema_v3_roundtrip_and_legacy_vise_compat() {
         InceptionJawMode, ParallelsPreset, ParallelsSpec, SetupBlock123Spec, VBlockAxis,
         VBlockSpec, VisePreset,
     };
-    use chip_project::{
-        QuickFixturePreset, add_block123_fixture_in_setup, add_fixture_preset_in_setup,
-        add_parallels_fixture_in_setup, add_vblock_fixture_in_setup, add_vise_preset_in_setup,
-    };
+    use chip_project::{CommandOutcome, ProjectCommand, ProjectSession};
 
     let mut proj = ProjectDocument::new("Workholding Catalog");
     assert_eq!(proj.schema_version, 3);
@@ -660,16 +657,32 @@ fn workholding_catalog_schema_v3_roundtrip_and_legacy_vise_compat() {
         z_align: chip_cam::FixedBoxZAlign::CenterZ,
     };
     proj.setups = vec![setup];
+    let mut session = ProjectSession::new(proj);
 
-    // Add via convenience helpers & QuickFixturePreset
+    let mut add_fix = |fixture: FixtureBody| -> usize {
+        match session
+            .execute(ProjectCommand::AddFixture {
+                setup_idx: 0,
+                fixture: Box::new(fixture),
+                register_fixture_model: None,
+                undo_label: None,
+            })
+            .unwrap()
+        {
+            CommandOutcome::FixtureAdded { fixture_idx, .. } => fixture_idx,
+            other => panic!("expected FixtureAdded, got {other:?}"),
+        }
+    };
+
+    // Add via ProjectCommand::AddFixture
     assert_eq!(
-        add_vise_preset_in_setup(
-            &mut proj,
-            0,
+        add_fix(FixtureBody::default_vise_preset(
+            String::new(),
+            VisePreset::InceptionLowProfile.short_name().to_string(),
             VisePreset::InceptionLowProfile,
-            InceptionJawMode::StepSmooth3mm
-        ),
-        Some(0)
+            InceptionJawMode::StepSmooth3mm,
+        )),
+        0
     );
     let vb_spec = VBlockSpec {
         axis: VBlockAxis::X,
@@ -678,13 +691,18 @@ fn workholding_catalog_schema_v3_roundtrip_and_legacy_vise_compat() {
         pair_spacing: ParamLength::from_mm(90.0),
         ..VBlockSpec::default()
     };
-    assert_eq!(add_vblock_fixture_in_setup(&mut proj, 0, vb_spec), Some(1));
+    let mut vb_body = FixtureBody::default_vblock(String::new(), "Precision V-Block".to_string());
+    vb_body.kind = FixtureKind::VBlock(Box::new(vb_spec));
+    assert_eq!(add_fix(vb_body), 1);
 
     let par_spec = ParallelsSpec::from_preset(ParallelsPreset::Thin3mm);
-    assert_eq!(
-        add_parallels_fixture_in_setup(&mut proj, 0, par_spec),
-        Some(2)
+    let mut par_body = FixtureBody::default_parallels_pair(
+        String::new(),
+        par_spec.preset.short_name().to_string(),
+        par_spec.preset,
     );
+    par_body.kind = FixtureKind::ParallelsPair(Box::new(par_spec));
+    assert_eq!(add_fix(par_body), 2);
 
     let b123_spec = SetupBlock123Spec {
         standard: Block123Standard::Metric255075,
@@ -693,32 +711,44 @@ fn workholding_catalog_schema_v3_roundtrip_and_legacy_vise_compat() {
         yaw_deg: 15.0,
         ..SetupBlock123Spec::default()
     };
-    assert_eq!(
-        add_block123_fixture_in_setup(&mut proj, 0, b123_spec),
-        Some(3)
-    );
+    let mut b123_body =
+        FixtureBody::default_setup_block_123(String::new(), "1-2-3 Setup Block".to_string());
+    b123_body.kind = FixtureKind::SetupBlock123(Box::new(b123_spec));
+    assert_eq!(add_fix(b123_body), 3);
 
-    // Also exercise QuickFixturePreset variants
+    // Add a second set of each catalog preset
     assert_eq!(
-        add_fixture_preset_in_setup(
-            &mut proj,
-            0,
-            QuickFixturePreset::VisePreset(VisePreset::InceptionLowProfile)
-        ),
-        Some(4)
+        add_fix(FixtureBody::default_vise_preset(
+            String::new(),
+            format!("{} 2", VisePreset::InceptionLowProfile.short_name()),
+            VisePreset::InceptionLowProfile,
+            InceptionJawMode::Serrated,
+        )),
+        4
     );
     assert_eq!(
-        add_fixture_preset_in_setup(&mut proj, 0, QuickFixturePreset::VBlock),
-        Some(5)
+        add_fix(FixtureBody::default_vblock(
+            String::new(),
+            "Precision V-Block 2".to_string(),
+        )),
+        5
     );
     assert_eq!(
-        add_fixture_preset_in_setup(&mut proj, 0, QuickFixturePreset::ParallelsPair),
-        Some(6)
+        add_fix(FixtureBody::default_parallels_pair(
+            String::new(),
+            format!("{} 2", ParallelsPreset::Thin3mm.short_name()),
+            ParallelsPreset::Thin3mm,
+        )),
+        6
     );
     assert_eq!(
-        add_fixture_preset_in_setup(&mut proj, 0, QuickFixturePreset::SetupBlock123),
-        Some(7)
+        add_fix(FixtureBody::default_setup_block_123(
+            String::new(),
+            "1-2-3 Setup Block 2".to_string(),
+        )),
+        7
     );
+    let proj = session.into_document();
     assert_eq!(proj.setups[0].fixtures.len(), 8);
     match &proj.setups[0].fixtures[6].kind {
         FixtureKind::ParallelsPair(spec) => {
@@ -799,15 +829,12 @@ fixed_jaw_side = "positive"
 #[test]
 fn inception_low_profile_vise_capacity_and_catalog_fixture_validation() {
     use chip_cam::{
-        Block123Layout, FixtureKind, InceptionJawMode, ParallelsSpec, SetupBlock123Spec,
-        VBlockSpec, VisePreset,
+        Block123Layout, FixtureBody, FixtureKind, InceptionJawMode, ParallelsSpec,
+        SetupBlock123Spec, VBlockSpec, VisePreset,
     };
-    use chip_project::{
-        DiagnosticSeverity, add_block123_fixture_in_setup, add_parallels_fixture_in_setup,
-        add_vblock_fixture_in_setup, add_vise_preset_in_setup,
-    };
+    use chip_project::{DiagnosticSeverity, ProjectCommand, ProjectSession};
 
-    let make_proj = |wx: f64, wy: f64, wz: f64| -> ProjectDocument {
+    let make_session = |wx: f64, wy: f64, wz: f64| -> ProjectSession {
         let mut proj = ProjectDocument::new("Validation Test");
         let mut setup = Setup::new("s1", "Setup 1", WorkOffsetSlot::G54);
         setup.stock = StockConfig::FixedBox {
@@ -818,18 +845,25 @@ fn inception_low_profile_vise_capacity_and_catalog_fixture_validation() {
             z_align: chip_cam::FixedBoxZAlign::CenterZ,
         };
         proj.setups = vec![setup];
-        proj
+        ProjectSession::new(proj)
     };
 
     // 1. Stock 140 mm along Y > 128 mm Inception max jaw opening -> Error!
-    let mut proj_wide = make_proj(100.0, 140.0, 20.0);
-    add_vise_preset_in_setup(
-        &mut proj_wide,
-        0,
-        VisePreset::InceptionLowProfile,
-        InceptionJawMode::StepSmooth3mm,
-    );
-    let rep_wide = validate_project(&proj_wide, None, None);
+    let mut sess_wide = make_session(100.0, 140.0, 20.0);
+    sess_wide
+        .execute(ProjectCommand::AddFixture {
+            setup_idx: 0,
+            fixture: Box::new(FixtureBody::default_vise_preset(
+                String::new(),
+                VisePreset::InceptionLowProfile.short_name().to_string(),
+                VisePreset::InceptionLowProfile,
+                InceptionJawMode::StepSmooth3mm,
+            )),
+            register_fixture_model: None,
+            undo_label: None,
+        })
+        .unwrap();
+    let rep_wide = validate_project(sess_wide.doc(), None, None);
     assert!(
         rep_wide.diagnostics.iter().any(|d| {
             d.severity == DiagnosticSeverity::Error && d.message.contains("max jaw opening")
@@ -839,14 +873,21 @@ fn inception_low_profile_vise_capacity_and_catalog_fixture_validation() {
     );
 
     // 2. Stock 100 mm along Y <= 128 mm Inception max jaw opening -> Valid!
-    let mut proj_ok = make_proj(100.0, 100.0, 20.0);
-    add_vise_preset_in_setup(
-        &mut proj_ok,
-        0,
-        VisePreset::InceptionLowProfile,
-        InceptionJawMode::StepSmooth3mm,
-    );
-    let rep_ok = validate_project(&proj_ok, None, None);
+    let mut sess_ok = make_session(100.0, 100.0, 20.0);
+    sess_ok
+        .execute(ProjectCommand::AddFixture {
+            setup_idx: 0,
+            fixture: Box::new(FixtureBody::default_vise_preset(
+                String::new(),
+                VisePreset::InceptionLowProfile.short_name().to_string(),
+                VisePreset::InceptionLowProfile,
+                InceptionJawMode::StepSmooth3mm,
+            )),
+            register_fixture_model: None,
+            undo_label: None,
+        })
+        .unwrap();
+    let rep_ok = validate_project(sess_ok.doc(), None, None);
     assert!(
         rep_ok.is_valid(),
         "expected valid Inception vise setup, got: {:?}",
@@ -854,15 +895,24 @@ fn inception_low_profile_vise_capacity_and_catalog_fixture_validation() {
     );
 
     // 3. Invalid V-block parameters (bad angle + groove too deep) -> Errors!
-    let mut proj_vb = make_proj(80.0, 40.0, 30.0);
+    let mut sess_vb = make_session(80.0, 40.0, 30.0);
     let bad_vb = VBlockSpec {
         v_angle_deg: 20.0,
         groove_depth: ParamLength::from_mm(39.5),
         block_height: ParamLength::from_mm(40.0),
         ..VBlockSpec::default()
     };
-    add_vblock_fixture_in_setup(&mut proj_vb, 0, bad_vb);
-    let rep_vb = validate_project(&proj_vb, None, None);
+    let mut vb_fix = FixtureBody::default_vblock(String::new(), "Precision V-Block".to_string());
+    vb_fix.kind = FixtureKind::VBlock(Box::new(bad_vb));
+    sess_vb
+        .execute(ProjectCommand::AddFixture {
+            setup_idx: 0,
+            fixture: Box::new(vb_fix),
+            register_fixture_model: None,
+            undo_label: None,
+        })
+        .unwrap();
+    let rep_vb = validate_project(sess_vb.doc(), None, None);
     assert!(
         rep_vb.diagnostics.iter().any(|d| {
             d.severity == DiagnosticSeverity::Error && d.message.contains("v_angle_deg")
@@ -879,13 +929,26 @@ fn inception_low_profile_vise_capacity_and_catalog_fixture_validation() {
     );
 
     // 4. Overlapping parallels (2 * 25 mm >= 40 mm stock width) -> Warning!
-    let mut proj_par = make_proj(100.0, 40.0, 15.0);
+    let mut sess_par = make_session(100.0, 40.0, 15.0);
     let wide_par = ParallelsSpec {
         parallel_width: ParamLength::from_mm(25.0),
         ..ParallelsSpec::default()
     };
-    add_parallels_fixture_in_setup(&mut proj_par, 0, wide_par);
-    let rep_par = validate_project(&proj_par, None, None);
+    let mut par_fix = FixtureBody::default_parallels_pair(
+        String::new(),
+        wide_par.preset.short_name().to_string(),
+        wide_par.preset,
+    );
+    par_fix.kind = FixtureKind::ParallelsPair(Box::new(wide_par));
+    sess_par
+        .execute(ProjectCommand::AddFixture {
+            setup_idx: 0,
+            fixture: Box::new(par_fix),
+            register_fixture_model: None,
+            undo_label: None,
+        })
+        .unwrap();
+    let rep_par = validate_project(sess_par.doc(), None, None);
     assert!(
         rep_par.diagnostics.iter().any(|d| {
             d.severity == DiagnosticSeverity::Warning && d.message.contains("parallel bars overlap")
@@ -895,13 +958,24 @@ fn inception_low_profile_vise_capacity_and_catalog_fixture_validation() {
     );
 
     // 5. Invalid 1-2-3 setup block pair_spacing <= 0 when RiserPair -> Error!
-    let mut proj_123 = make_proj(100.0, 80.0, 20.0);
+    let mut sess_123 = make_session(100.0, 80.0, 20.0);
     let bad_123 = SetupBlock123Spec {
         layout: Block123Layout::RiserPair,
         pair_spacing: ParamLength::from_mm(0.0),
         ..SetupBlock123Spec::default()
     };
-    add_block123_fixture_in_setup(&mut proj_123, 0, bad_123);
+    let mut fix_123 =
+        FixtureBody::default_setup_block_123(String::new(), "1-2-3 Setup Blocks".to_string());
+    fix_123.kind = FixtureKind::SetupBlock123(Box::new(bad_123));
+    sess_123
+        .execute(ProjectCommand::AddFixture {
+            setup_idx: 0,
+            fixture: Box::new(fix_123),
+            register_fixture_model: None,
+            undo_label: None,
+        })
+        .unwrap();
+    let mut proj_123 = sess_123.into_document();
     let rep_123 = validate_project(&proj_123, None, None);
     assert!(
         rep_123.diagnostics.iter().any(|d| {

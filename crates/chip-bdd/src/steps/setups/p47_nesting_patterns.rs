@@ -950,7 +950,7 @@ fn given_asymmetric_part_in_3axis_setup(world: &mut BddWorld) -> Result<(), Step
     project.setups = vec![setup];
 
     world.cursor.reset();
-    world.project = Some(project);
+    world.install_project(project);
     world.set_primary_model_bytes("asym_part.step", step_bytes);
     world.cad_doc = Some(doc.clone());
     world.cad_revision = 1;
@@ -1256,7 +1256,7 @@ fn seed_two_part_nesting_project(
     project.setups = vec![setup];
 
     world.cursor.reset();
-    world.project = Some(project);
+    world.install_project(project);
     world.model_files.clear();
     world.set_primary_model_bytes("part_a.step", bytes_a);
     world.register_model_bytes("part_b.step", bytes_b);

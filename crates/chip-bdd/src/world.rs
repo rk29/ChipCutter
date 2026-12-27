@@ -160,6 +160,7 @@ pub struct BddWorld {
     pub p53: crate::driver::p53_types::P53LifecycleState,
     pub p54: crate::driver::p54_types::P54MeasurementState,
     pub p55: crate::driver::p55_types::P55CommandState,
+    pub p56: crate::driver::p56_types::P56CommandState,
 }
 
 impl BddWorld {
@@ -226,6 +227,7 @@ impl BddWorld {
             p53: Default::default(),
             p54: Default::default(),
             p55: Default::default(),
+            p56: Default::default(),
         }
     }
 
@@ -283,6 +285,53 @@ impl BddWorld {
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let cad_doc = self.cad_doc.as_ref();
         let res = self.driver.p55_execute(
+            &mut project,
+            &self.model_files,
+            cad_doc,
+            self.cad_revision,
+            &mut self.toolpath_cache,
+            req,
+        );
+        self.project = Some(project);
+        self.driver_invoked = true;
+        res
+    }
+
+    /// Executes a typed [`ProjectCommand`] against `self.project` via
+    /// [`ProjectSession::execute_with_context`] using loaded part CAD documents and primary CAD.
+    pub fn execute_project_command_with_context(
+        &mut self,
+        cmd: ProjectCommand,
+    ) -> Result<CommandOutcome, StepError> {
+        let proj = self
+            .project
+            .take()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let part_cads =
+            crate::driver::load_part_cads_from_files(&proj, &self.model_files).unwrap_or_default();
+        let mut qctx = chip_project::QueryContext::empty().with_cad_docs(&part_cads);
+        if let Some(ref primary) = self.cad_doc {
+            qctx = qctx.with_primary_cad(primary);
+        }
+        let mut session = ProjectSession::new(proj);
+        let res = session.execute_with_context(cmd, &qctx);
+        self.project = Some(session.into_document());
+        res.map_err(|e| {
+            StepError::Execution(format!("ProjectSession::execute_with_context failed: {e}"))
+        })
+    }
+
+    /// Dispatches a Phase 56 Workholding / Placement command through `self.driver` with clean split borrows.
+    pub fn dispatch_p56(
+        &mut self,
+        req: crate::driver::p56_types::P56CommandRequest,
+    ) -> Result<crate::driver::p56_types::P56CommandOutcome, StepError> {
+        let mut project = self
+            .project
+            .take()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let cad_doc = self.cad_doc.as_ref();
+        let res = self.driver.p56_execute(
             &mut project,
             &self.model_files,
             cad_doc,

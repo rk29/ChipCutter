@@ -22,8 +22,9 @@ use chip_cam::{
 };
 use chip_math::{Aabb3, DVec2, DVec3, ParamLength};
 use chip_project::{
-    ModelEntry, ProjectDocument, SetupSimRequest, ToolpathCache,
-    generate_project_blocking_with_parts, nest_setup_sheet, simulate_project_setup_with_parts,
+    CommandOutcome, ModelEntry, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
+    SetupSimRequest, ToolpathCache, generate_project_blocking_with_parts,
+    simulate_project_setup_with_parts,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
 use chip_tools::{CutterGeometry, Tool, ToolId, default_starter_tool_library};
@@ -168,7 +169,22 @@ fn run_nested_shared_tabs_sim_check(profile: TabProfileKind, label: &str) {
         }],
     };
 
-    let nest_report = nest_setup_sheet(&mut proj, 0, &part_cads, &nest_spec).unwrap();
+    let mut session = ProjectSession::new(proj);
+    let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let nest_report = match session
+        .execute_with_context(
+            ProjectCommand::NestSetupSheet {
+                setup_idx: 0,
+                spec: Box::new(nest_spec),
+            },
+            &ctx,
+        )
+        .unwrap()
+    {
+        CommandOutcome::SetupSheetNested { report, .. } => report,
+        other => panic!("expected SetupSheetNested, got {other:?}"),
+    };
+    let mut proj = session.into_document();
     assert_eq!(
         nest_report.placed_count, 2,
         "{label}: both plates must nest"

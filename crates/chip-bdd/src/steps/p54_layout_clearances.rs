@@ -13,8 +13,8 @@ use chip_cam::{
 };
 use chip_math::ParamLength;
 use chip_project::{
-    FlipAxis, FlipJigConfig, FlipJigPinCount, apply_flip_jig_plan, apply_part_pattern,
-    build_two_sided_flip_jig, nest_setup_sheet,
+    CommandOutcome, FlipAxis, FlipJigConfig, FlipJigPinCount, ProjectCommand, ProjectDocument,
+    ProjectSession, QueryContext,
 };
 
 use crate::{
@@ -244,8 +244,25 @@ fn given_setup_with_nested_sheet_layout(
             quantity: 4,
         }],
     };
-    let report = nest_setup_sheet(project, setup_idx, &part_cads, &spec)
-        .map_err(|e| StepError::Execution(format!("nest_setup_sheet failed: {e}")))?;
+    let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+    let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let res = session.execute_with_context(
+        ProjectCommand::NestSetupSheet {
+            setup_idx,
+            spec: Box::new(spec),
+        },
+        &ctx,
+    );
+    *project = session.into_document();
+    let report =
+        match res.map_err(|e| StepError::Execution(format!("NestSetupSheet failed: {e}")))? {
+            CommandOutcome::SetupSheetNested { report, .. } => report,
+            other => {
+                return Err(StepError::Execution(format!(
+                    "unexpected NestSetupSheet outcome: {other:?}"
+                )));
+            }
+        };
     if report.placed_count < 2 {
         return Err(StepError::Execution(format!(
             "expected >= 2 nested instances, got {}",
@@ -312,8 +329,27 @@ fn given_setup_with_polar_part_pattern(
         sweep_deg: 360.0,
         rotate_instances: true,
     };
-    let report = apply_part_pattern(project, setup_idx, &part_cads, spec)
-        .map_err(|e| StepError::Execution(format!("apply_part_pattern polar failed: {e}")))?;
+    let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+    let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let res = session.execute_with_context(
+        ProjectCommand::ApplyPartPattern {
+            setup_idx,
+            specs: vec![spec],
+            undo_label: None,
+        },
+        &ctx,
+    );
+    *project = session.into_document();
+    let report = match res
+        .map_err(|e| StepError::Execution(format!("ApplyPartPattern polar failed: {e}")))?
+    {
+        CommandOutcome::PartPatternApplied { mut reports, .. } => reports.remove(0),
+        other => {
+            return Err(StepError::Execution(format!(
+                "unexpected ApplyPartPattern outcome: {other:?}"
+            )));
+        }
+    };
     world.record_observation("polar_pattern.count", format!("{count}"));
     world.record_observation("polar_pattern.radius_mm", format!("{radius:.3}"));
     world.record_observation(
@@ -331,10 +367,6 @@ fn given_setup_held_in_vise_on_parallels(
     let stock: StockPreset = args.param("stock")?;
 
     let setup_idx = add_contextual_setup(world, kind.to_context(), stock.to_context(), None)?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
 
     let mut vise =
         FixtureBody::default_vise("fix_p54_vise_parallels", "Vise on Machinist Parallels");
@@ -350,7 +382,12 @@ fn given_setup_held_in_vise_on_parallels(
         *parallel_thickness = ParamLength::from_mm(4.0);
     }
     vise.enabled = true;
-    project.setups[setup_idx].fixtures.push(vise);
+    world.execute_project_command(ProjectCommand::AddFixture {
+        setup_idx,
+        fixture: Box::new(vise),
+        register_fixture_model: None,
+        undo_label: None,
+    })?;
     world.record_observation("setup.fixture_preset", "vise-on-parallels");
     Ok(())
 }
@@ -382,17 +419,25 @@ fn given_setup_with_two_sided_flip_jig(
         include_spoilboard_setup: false,
         ..FlipJigConfig::default()
     };
-    let plan = build_two_sided_flip_jig(
-        &cad_doc,
-        &project.setups[setup_idx],
-        &project.sketches,
-        project.display_units,
-        &cfg,
-    )
-    .map_err(|e| StepError::Execution(format!("build_two_sided_flip_jig failed: {e}")))?;
-
-    let setup2_idx = apply_flip_jig_plan(project, setup_idx, plan)
-        .ok_or_else(|| StepError::Execution("apply_flip_jig_plan returned None".into()))?;
+    let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+    let ctx = QueryContext::empty().with_primary_cad(&cad_doc);
+    let res = session.execute_with_context(
+        ProjectCommand::ApplyFlipJigWizard {
+            setup_idx,
+            config: Box::new(cfg),
+        },
+        &ctx,
+    );
+    *project = session.into_document();
+    let setup2_idx =
+        match res.map_err(|e| StepError::Execution(format!("ApplyFlipJigWizard failed: {e}")))? {
+            CommandOutcome::FlipJigWizardApplied { flip_setup_idx, .. } => flip_setup_idx,
+            other => {
+                return Err(StepError::Execution(format!(
+                    "unexpected ApplyFlipJigWizard outcome: {other:?}"
+                )));
+            }
+        };
     world.set_active_setup(setup2_idx);
     world.record_observation("flip_jig.active_setup_idx", format!("{setup2_idx}"));
     Ok(())

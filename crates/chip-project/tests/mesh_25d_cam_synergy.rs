@@ -34,9 +34,9 @@ use chip_cam::{
 use chip_fixtures::sample_box_3mf_bytes;
 use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
 use chip_project::{
-    ModelEntry, ProjectDocument, SetupSimRequest, ToolpathCache, apply_part_pattern,
-    compose_setup_cad_document, compute_sha256_hex, generate_project_blocking,
-    generate_project_blocking_with_parts, simulate_project_setup,
+    CommandOutcome, ModelEntry, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
+    SetupSimRequest, ToolpathCache, compose_setup_cad_document, compute_sha256_hex,
+    generate_project_blocking, generate_project_blocking_with_parts, simulate_project_setup,
     simulate_project_setup_with_parts,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
@@ -1070,21 +1070,31 @@ fn project_transformed_and_patterned_stl_hole_drilling_e2e() {
 
     // Apply 2-column rectangular pattern spaced 80 mm along X (rotated plate is 60mm wide in X!)
     let pitch_x = 80.0;
-    let pat_rep = apply_part_pattern(
-        &mut proj,
-        0,
-        &part_cads,
-        PartPatternSpec::Rectangular2D {
-            pattern_id: "pat_1".to_string(),
-            source: PartSelector::whole_model("model_1"),
-            count_x: 2,
-            count_y: 1,
-            spacing_x_mm: pitch_x,
-            spacing_y_mm: 0.0,
-            alternating_mirror_x: false,
-        },
-    )
-    .expect("rectangular pattern on STL must succeed");
+    let mut session = ProjectSession::new(proj);
+    let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let pat_rep = match session
+        .execute_with_context(
+            ProjectCommand::ApplyPartPattern {
+                setup_idx: 0,
+                specs: vec![PartPatternSpec::Rectangular2D {
+                    pattern_id: "pat_1".to_string(),
+                    source: PartSelector::whole_model("model_1"),
+                    count_x: 2,
+                    count_y: 1,
+                    spacing_x_mm: pitch_x,
+                    spacing_y_mm: 0.0,
+                    alternating_mirror_x: false,
+                }],
+                undo_label: None,
+            },
+            &ctx,
+        )
+        .expect("rectangular pattern on STL must succeed")
+    {
+        CommandOutcome::PartPatternApplied { mut reports, .. } => reports.remove(0),
+        other => panic!("expected PartPatternApplied, got {other:?}"),
+    };
+    let mut proj = session.into_document();
     assert_eq!(pat_rep.derived_count, 1);
 
     let composed = compose_setup_cad_document(&proj, 0, &part_cads)

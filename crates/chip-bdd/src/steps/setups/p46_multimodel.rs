@@ -529,7 +529,7 @@ fn given_three_parts_at_distinct_positions(world: &mut BddWorld) -> Result<(), S
     world.model_files.insert("part_a.step".into(), bytes_a);
     world.model_files.insert("part_b.step".into(), bytes_b);
     world.model_files.insert("part_c.step".into(), bytes_c);
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -731,7 +731,7 @@ fn given_one_model_across_two_setups(world: &mut BddWorld) -> Result<(), StepErr
 
     world.model_files.clear();
     world.model_files.insert("part_a.step".into(), bytes_a);
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 

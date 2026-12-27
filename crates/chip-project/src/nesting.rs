@@ -831,7 +831,7 @@ fn resolve_nest_quantities(
 /// tagged with `pattern_id = Some("__sheet_nest__")`, stores `Setup.sheet_nest = Some(spec)`,
 /// optionally synchronizes `Setup.stock` to a matching `FixedBox` when `spec.sync_stock == true`,
 /// and marks affected Setup operations (plus downstream carryover dependents) `Dirty`.
-pub fn nest_setup_sheet(
+pub(crate) fn nest_setup_sheet(
     project: &mut ProjectDocument,
     setup_idx: usize,
     part_cads: &BTreeMap<String, CadDocument>,
@@ -960,6 +960,15 @@ pub fn nest_setup_sheet(
         } else {
             *overflow_counts.entry(item.source.clone()).or_insert(0) += 1;
         }
+    }
+
+    if placed.is_empty() {
+        return Err(NestError::InvalidSpec(format!(
+            "oversized part: no requested part fits within usable sheet interior ({:.2} x {:.2} mm after {:.2} mm margin)",
+            usable_max_x - usable_min_x,
+            usable_max_y - usable_min_y,
+            spec.border_margin_mm,
+        )));
     }
 
     // 5. Build validated `SetupPartPlacement` entries before mutating `project`.

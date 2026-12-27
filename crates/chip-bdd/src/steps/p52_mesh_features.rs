@@ -13,7 +13,8 @@ use chip_cam::{
 };
 use chip_math::{DisplayUnit, ParamLength};
 use chip_project::{
-    ModelEntry, ProjectDocument, apply_part_pattern, compose_setup_cad_document, compute_sha256_hex,
+    CommandOutcome, ModelEntry, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
+    compose_setup_cad_document, compute_sha256_hex,
 };
 use chip_tools::{
     CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
@@ -726,21 +727,35 @@ fn given_rotated_and_patterned_stl_setup(
     let mut part_cads = BTreeMap::new();
     part_cads.insert("model_1".to_string(), doc);
 
-    let pat_rep = apply_part_pattern(
-        project,
-        0,
-        &part_cads,
-        PartPatternSpec::Rectangular2D {
-            pattern_id: "pat_p52_1".to_string(),
-            source: PartSelector::whole_model("model_1"),
-            count_x: 2,
-            count_y: 1,
-            spacing_x_mm: pitch_x,
-            spacing_y_mm: 0.0,
-            alternating_mirror_x: false,
+    let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+    let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let res = session.execute_with_context(
+        ProjectCommand::ApplyPartPattern {
+            setup_idx: 0,
+            specs: vec![PartPatternSpec::Rectangular2D {
+                pattern_id: "pat_p52_1".to_string(),
+                source: PartSelector::whole_model("model_1"),
+                count_x: 2,
+                count_y: 1,
+                spacing_x_mm: pitch_x,
+                spacing_y_mm: 0.0,
+                alternating_mirror_x: false,
+            }],
+            undo_label: None,
         },
-    )
-    .map_err(|e| StepError::Execution(format!("apply rectangular STL pattern: {e}")))?;
+        &ctx,
+    );
+    *project = session.into_document();
+    let pat_rep = match res
+        .map_err(|e| StepError::Execution(format!("apply rectangular STL pattern: {e}")))?
+    {
+        CommandOutcome::PartPatternApplied { mut reports, .. } => reports.remove(0),
+        other => {
+            return Err(StepError::Execution(format!(
+                "unexpected ApplyPartPattern outcome: {other:?}"
+            )));
+        }
+    };
     if pat_rep.derived_count != 1 {
         return Err(StepError::Execution(format!(
             "expected 1 derived STL pattern instance, got {}",

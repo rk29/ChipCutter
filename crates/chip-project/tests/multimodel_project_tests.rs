@@ -10,10 +10,10 @@ use chip_cam::{
 use chip_fixtures::{sample_multi_feature_bracket_step, sample_revised_part_pair_step};
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, approx_eq};
 use chip_project::{
-    DiagnosticSeverity, ModelEntry, ProjectDocument, ToolpathCache, compose_setup_cad_document,
-    compute_operation_input_hash, compute_sha256_hex, create_private_temp_extract_dir,
-    load_project_part_cads, pack_chipz_bundle_bytes, rebind_project_to_reloaded_cad,
-    unpack_chipz_bytes, validate_project,
+    DiagnosticSeverity, ModelEntry, ProjectCommand, ProjectDocument, ProjectSession, ToolpathCache,
+    compose_setup_cad_document, compute_operation_input_hash, compute_sha256_hex,
+    create_private_temp_extract_dir, load_project_part_cads, pack_chipz_bundle_bytes,
+    rebind_project_to_reloaded_cad, unpack_chipz_bytes, validate_project,
 };
 use chip_tools::default_starter_tool_library;
 
@@ -213,9 +213,26 @@ fn placement_mutation_dirties_only_target_and_carryover_setups_and_cache_preserv
     let h3_before = compute_operation_input_hash(&proj, 2, 0, 1).unwrap();
 
     // Move Part B in Setup 1 by +30 mm in X
-    let mut moved_b = SetupPartPlacement::new("model_b");
-    moved_b.transform = SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [30.0, 0.0, 0.0]);
-    assert!(proj.apply_setup_part_placement(0, moved_b));
+    let mut session = ProjectSession::new(proj);
+    session
+        .execute(ProjectCommand::SetSetupPartPlacement {
+            setup_idx: 0,
+            model_id: "model_b".to_string(),
+            body_index: None,
+            instance_id: None,
+            transform: Some(SetupModelTransform::with_euler_deg(
+                [0.0, 0.0, 0.0],
+                [30.0, 0.0, 0.0],
+            )),
+            patch: None,
+            mirror_x: None,
+            mirror_y: None,
+            included: None,
+            z_ground: None,
+            undo_label: None,
+        })
+        .unwrap();
+    let proj = session.into_document();
 
     assert_eq!(
         proj.setups[0].operations[0].runtime_status,

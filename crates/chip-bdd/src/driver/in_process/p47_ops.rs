@@ -11,8 +11,8 @@ use chip_cam::{
 use chip_machines::{builtin_generic_machine, resolve_machine_definition};
 use chip_math::{Aabb3, DVec2, DVec3, RigidFrame3};
 use chip_project::{
-    DiagnosticSeverity, ProjectDocument, analyze_project_machinability, apply_part_pattern,
-    compose_setup_cad_document, nest_setup_sheet, remove_part_pattern, validate_project,
+    CommandOutcome, DiagnosticSeverity, ProjectCommand, ProjectDocument, ProjectSession,
+    QueryContext, analyze_project_machinability, compose_setup_cad_document, validate_project,
     validate_setup_machine_limits,
 };
 
@@ -432,8 +432,28 @@ impl InProcessDriver {
             P47CoreRequest::ApplyPartPattern { setup_id, spec } => {
                 let setup_idx = find_setup_idx_p47(project, &setup_id)?;
                 let part_cads = load_part_cads_from_files(project, model_files)?;
-                let rep = apply_part_pattern(project, setup_idx, &part_cads, spec)
-                    .map_err(|e| StepError::Execution(format!("apply_part_pattern: {e}")))?;
+                let mut session =
+                    ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+                let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+                let res = session.execute_with_context(
+                    ProjectCommand::ApplyPartPattern {
+                        setup_idx,
+                        specs: vec![spec],
+                        undo_label: None,
+                    },
+                    &ctx,
+                );
+                *project = session.into_document();
+                let rep = match res
+                    .map_err(|e| StepError::Execution(format!("ApplyPartPattern: {e}")))?
+                {
+                    CommandOutcome::PartPatternApplied { mut reports, .. } => reports.remove(0),
+                    other => {
+                        return Err(StepError::Execution(format!(
+                            "unexpected ApplyPartPattern outcome: {other:?}"
+                        )));
+                    }
+                };
                 let (composed_parts, all_outward_normals_valid) =
                     summarize_composed_setup_parts(project, setup_idx, &part_cads)?;
                 Ok(P47CoreOutcome::PatternApplied(P47PatternOutcome {
@@ -448,8 +468,24 @@ impl InProcessDriver {
                 pattern_id,
             } => {
                 let setup_idx = find_setup_idx_p47(project, &setup_id)?;
-                let rep = remove_part_pattern(project, setup_idx, pattern_id.as_deref())
-                    .map_err(|e| StepError::Execution(format!("remove_part_pattern: {e}")))?;
+                let mut session =
+                    ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+                let res = session.execute(ProjectCommand::RemovePartPattern {
+                    setup_idx,
+                    pattern_id,
+                    clear_sheet_nest: false,
+                });
+                *project = session.into_document();
+                let rep = match res
+                    .map_err(|e| StepError::Execution(format!("RemovePartPattern: {e}")))?
+                {
+                    CommandOutcome::PartPatternRemoved { report, .. } => report,
+                    other => {
+                        return Err(StepError::Execution(format!(
+                            "unexpected RemovePartPattern outcome: {other:?}"
+                        )));
+                    }
+                };
                 Ok(P47CoreOutcome::PatternCleared(P47ClearPatternOutcome {
                     removed_instance_count: rep.removed_instance_count,
                     remaining_placements: project.setups[setup_idx].part_placements.clone(),
@@ -459,7 +495,18 @@ impl InProcessDriver {
                 let setup_idx = find_setup_idx_p47(project, &setup_id)?;
                 let part_cads = load_part_cads_from_files(project, model_files)?;
                 let before = project.setups[setup_idx].part_placements.clone();
-                let res = apply_part_pattern(project, setup_idx, &part_cads, spec);
+                let mut session =
+                    ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+                let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+                let res = session.execute_with_context(
+                    ProjectCommand::ApplyPartPattern {
+                        setup_idx,
+                        specs: vec![spec],
+                        undo_label: None,
+                    },
+                    &ctx,
+                );
+                *project = session.into_document();
                 let after = project.setups[setup_idx].part_placements.clone();
                 match res {
                     Ok(_) => Ok(P47CoreOutcome::Rejected(P47RejectedRequestOutcome {
@@ -477,8 +524,26 @@ impl InProcessDriver {
             P47CoreRequest::NestSheet { setup_id, spec } => {
                 let setup_idx = find_setup_idx_p47(project, &setup_id)?;
                 let part_cads = load_part_cads_from_files(project, model_files)?;
-                let report = nest_setup_sheet(project, setup_idx, &part_cads, &spec)
-                    .map_err(|e| StepError::Execution(format!("nest_setup_sheet: {e}")))?;
+                let mut session =
+                    ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+                let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+                let res = session.execute_with_context(
+                    ProjectCommand::NestSetupSheet {
+                        setup_idx,
+                        spec: Box::new(spec),
+                    },
+                    &ctx,
+                );
+                *project = session.into_document();
+                let report =
+                    match res.map_err(|e| StepError::Execution(format!("NestSetupSheet: {e}")))? {
+                        CommandOutcome::SetupSheetNested { report, .. } => report,
+                        other => {
+                            return Err(StepError::Execution(format!(
+                                "unexpected NestSetupSheet outcome: {other:?}"
+                            )));
+                        }
+                    };
                 Ok(P47CoreOutcome::SheetNested(build_sheet_nest_outcome(
                     project, setup_idx, &part_cads, report,
                 )))
@@ -487,7 +552,17 @@ impl InProcessDriver {
                 let setup_idx = find_setup_idx_p47(project, &setup_id)?;
                 let part_cads = load_part_cads_from_files(project, model_files)?;
                 let before = project.setups[setup_idx].part_placements.clone();
-                let res = nest_setup_sheet(project, setup_idx, &part_cads, &spec);
+                let mut session =
+                    ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+                let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+                let res = session.execute_with_context(
+                    ProjectCommand::NestSetupSheet {
+                        setup_idx,
+                        spec: Box::new(spec),
+                    },
+                    &ctx,
+                );
+                *project = session.into_document();
                 let after = project.setups[setup_idx].part_placements.clone();
                 match res {
                     Ok(_) => Ok(P47CoreOutcome::Rejected(P47RejectedRequestOutcome {

@@ -3,15 +3,15 @@
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, GeometrySelectionItem,
-    GridCoord, Operation, OperationKind, Setup, SetupPartPlacement, SharedAvoidRegion, StockConfig,
-    WorkOffsetSlot,
+    FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset,
+    GeometrySelectionItem, GridCoord, Operation, OperationKind, Setup, SetupPartPlacement,
+    SharedAvoidRegion, StockConfig, WorkOffsetSlot,
 };
 use chip_math::{DisplayUnit, ParamLength};
 use chip_project::{
-    DiagnosticSeverity, ModelEntry, ProjectDocument, ProjectValidationReport, QuickFixturePreset,
-    TempExtractGuard, add_fixture_preset_in_setup, add_plate_clamp, add_plate_dowel_pin,
-    compute_sha256_hex, create_private_temp_extract_dir,
+    CommandOutcome, DiagnosticSeverity, ModelEntry, ProjectCommand, ProjectDocument,
+    ProjectSession, ProjectValidationReport, TempExtractGuard, compute_sha256_hex,
+    create_private_temp_extract_dir,
 };
 use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{ToolId, default_starter_tool_library};
@@ -645,12 +645,28 @@ fn given_project_with_local_keepout_and_fixture_plate(
         });
     project.setups[0].operations = vec![op];
 
-    let fixture_idx = add_fixture_preset_in_setup(
-        &mut project,
-        0,
-        QuickFixturePreset::FixturePlate(FixturePlatePreset::SmwMetric20mm),
-    )
-    .ok_or_else(|| StepError::Execution("failed to add SmwMetric20mm fixture plate".to_string()))?;
+    let mut session = ProjectSession::new(project);
+    let fixture_idx = match session
+        .execute(ProjectCommand::AddFixture {
+            setup_idx: 0,
+            fixture: Box::new(FixtureBody::default_fixture_plate(
+                String::new(),
+                FixturePlatePreset::SmwMetric20mm.short_name().to_string(),
+                FixturePlatePreset::SmwMetric20mm,
+            )),
+            register_fixture_model: None,
+            undo_label: None,
+        })
+        .map_err(|e| {
+            StepError::Execution(format!("failed to add SmwMetric20mm fixture plate: {e}"))
+        })? {
+        CommandOutcome::FixtureAdded { fixture_idx, .. } => fixture_idx,
+        other => {
+            return Err(StepError::Execution(format!(
+                "unexpected AddFixture outcome: {other:?}"
+            )));
+        }
+    };
 
     let pin1 = FixturePlatePin::new(
         "pin_datum",
@@ -670,14 +686,36 @@ fn given_project_with_local_keepout_and_fixture_plate(
     );
     let clamp1 =
         FixturePlateClamp::default_at("clamp_left", "Left Clamp", GridCoord::new(-1, 1), 0.0, 6.0);
-    if add_plate_dowel_pin(&mut project, 0, fixture_idx, pin1, true).is_none()
-        || add_plate_dowel_pin(&mut project, 0, fixture_idx, pin2, true).is_none()
-        || add_plate_clamp(&mut project, 0, fixture_idx, clamp1, true).is_none()
+    if session
+        .execute(ProjectCommand::AddPlateDowelPin {
+            setup_idx: 0,
+            fixture_idx,
+            pin: pin1,
+            snap_to_nearest_valid: true,
+        })
+        .is_err()
+        || session
+            .execute(ProjectCommand::AddPlateDowelPin {
+                setup_idx: 0,
+                fixture_idx,
+                pin: pin2,
+                snap_to_nearest_valid: true,
+            })
+            .is_err()
+        || session
+            .execute(ProjectCommand::AddPlateClamp {
+                setup_idx: 0,
+                fixture_idx,
+                clamp: clamp1,
+                snap_to_nearest_valid: true,
+            })
+            .is_err()
     {
         return Err(StepError::Execution(
             "failed to populate fixture plate dowel pins and clamp".to_string(),
         ));
     }
+    let project = session.into_document();
 
     world.cad_doc = Some(doc);
     world.install_project(project);

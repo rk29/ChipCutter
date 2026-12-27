@@ -64,6 +64,20 @@ impl InProcessDriver {
             }
         }
 
+        let has_fixture_models = req.project.fixture_models().next().is_some();
+        let fixture_workspace_guard =
+            if has_fixture_models && let Some(files) = req.extra_model_files {
+                let mut pool = crate::driver::TempWorkspacePool::default();
+                let dir = pool.alloc_dir("bdd_inproc_fixtures")?;
+                for (name, bytes) in files {
+                    let _ = crate::driver::TempWorkspacePool::write_file(&dir, name, bytes)?;
+                }
+                Some((pool, dir))
+            } else {
+                None
+            };
+        let project_dir = fixture_workspace_guard.as_ref().map(|(_, d)| d.as_path());
+
         let batch = if crate::driver::project_uses_multimodel_composition(req.project)
             && let Some(files) = req.extra_model_files
         {
@@ -71,13 +85,28 @@ impl InProcessDriver {
             generate_project_blocking_with_parts(
                 req.project,
                 &part_cads,
-                None,
+                project_dir,
+                req.cache,
+                req.cad_revision,
+            )
+        } else if project_dir.is_some() {
+            let mut part_cads = std::collections::BTreeMap::new();
+            let primary_id = req
+                .project
+                .primary_part_model()
+                .map_or_else(|| "model_1".to_string(), |m| m.id.clone());
+            part_cads.insert(primary_id, req.cad_doc.clone());
+            generate_project_blocking_with_parts(
+                req.project,
+                &part_cads,
+                project_dir,
                 req.cache,
                 req.cad_revision,
             )
         } else {
             generate_project_blocking(req.project, req.cad_doc, req.cache, req.cad_revision)
         };
+        drop(fixture_workspace_guard);
 
         if has_filter {
             for (s_idx, setup) in req.project.setups.iter_mut().enumerate() {

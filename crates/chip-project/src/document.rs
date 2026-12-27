@@ -357,14 +357,15 @@ impl ProjectDocument {
 
     /// Marks all operations in `self.setups[setup_idx]` and any transitive downstream
     /// `carryover_from_setup_id` Setup dependents `Dirty`, leaving unrelated Setups untouched.
-    pub fn mark_setup_and_carryover_dependents_dirty(&mut self, setup_idx: usize) {
+    pub(crate) fn mark_setup_and_carryover_dependents_dirty(&mut self, setup_idx: usize) {
         let _ = self.mark_setup_and_carryover_dependents_dirty_returning_ids(setup_idx);
     }
 
     /// Updates `self.setups[setup_idx].model_transform` to `transform` and marks only that Setup's
     /// operations (plus any transitive downstream `carryover_from_setup_id` Setup dependents)
     /// `Dirty`, leaving unrelated Setups untouched.
-    pub fn apply_setup_model_transform(
+    #[allow(dead_code)]
+    pub(crate) fn apply_setup_model_transform(
         &mut self,
         setup_idx: usize,
         transform: SetupModelTransform,
@@ -381,7 +382,8 @@ impl ProjectDocument {
     /// `(model_id, body_index)`) and marks only that Setup's operations (plus any transitive
     /// downstream `carryover_from_setup_id` Setup dependents) `Dirty`, leaving unrelated Setups
     /// untouched.
-    pub fn apply_setup_part_placement(
+    #[allow(dead_code)]
+    pub(crate) fn apply_setup_part_placement(
         &mut self,
         setup_idx: usize,
         placement: SetupPartPlacement,
@@ -435,7 +437,8 @@ impl ProjectDocument {
     ///   whole-model entry (`body_index: None`) for `mid` whose loaded CAD has `> 1` bodies,
     ///   replaces that whole-model entry in place with per-body entries preserving its existing
     ///   `included` flag and `transform`.
-    pub fn seed_setup_part_placements<D: Borrow<CadDocument>>(
+    #[allow(dead_code)]
+    pub(crate) fn seed_setup_part_placements<D: Borrow<CadDocument>>(
         &mut self,
         setup_idx: usize,
         part_cads: &BTreeMap<String, D>,
@@ -1333,7 +1336,7 @@ pub fn effective_placements_for_setup_parts<D: Borrow<CadDocument>>(
 /// per-part mutations, delegating directly to [`effective_placements_for_setup_parts`].
 ///
 /// Shared by [`ProjectDocument::seed_setup_part_placements`] and split-borrow GUI callers.
-pub fn seed_setup_part_placements_for_parts<D: Borrow<CadDocument>>(
+pub(crate) fn seed_setup_part_placements_for_parts<D: Borrow<CadDocument>>(
     setup: &mut Setup,
     models: &[ModelEntry],
     part_cads: &BTreeMap<String, D>,

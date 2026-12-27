@@ -1,11 +1,12 @@
-//! Workspace-wide compile-time & static encapsulation ratchet guard (`p53-m5`, tightened `p55-m5`).
+//! Workspace-wide compile-time & static encapsulation ratchet guard (`p53-m5`, tightened `p55-m5`, `p56-m5`).
 //!
 //! Enforces permanent architectural invariants for ChipCutter's Command-Based Core
 //! Architecture (`ProjectSession` / `ProjectCommand`):
-//! 1. Zero references to the 22 `pub(crate)`-locked Lifecycle & Core CAM helpers outside
-//!    `crates/chip-project/`.
-//! 2. Zero direct `.setups.push(`, `.setups.remove(`, `.operations.push(`, `.operations.remove(`,
-//!    `.avoid_regions.push(`, `.avoid_regions.remove(`, `.avoid_regions.insert(`,
+//! 1. Zero references to the 57 `pub(crate)`-locked Lifecycle, Core CAM, Workholding, & Placement
+//!    helpers outside `crates/chip-project/`.
+//! 2. Zero direct `.setups.{push,remove}(`, `.operations.{push,remove}(`,
+//!    `.avoid_regions.{push,remove,insert}(`, `.fixtures.{push,remove,insert}(`,
+//!    `.part_placements.{push,remove}(`, `.part_patterns.{push,remove}(`,
 //!    or `.suppressed =` assignments in production front-end code (`chip-gui`, `chip-cli`,
 //!    `chip-mcp`), with a zero-stale allowlist strictly for verified non-lifecycle sites.
 //! 3. Strictly bounded, zero-slack ratcheting ceilings on transitional escape hatches
@@ -46,6 +47,43 @@ const LOCKED_COMMAND_HELPERS: &[&str] = &[
     "invalidate_changed_rest_dependents",
     "materialize_derived_preset_for_op",
     "mark_ops_dirty_with_rest",
+    // Phase 56 — D4 Workholding Fixtures, Plate Hardware, & Wizards (23)
+    "add_fixture_preset_in_setup",
+    "add_fixture_plate_in_setup",
+    "add_rotary_module_fixture_in_setup",
+    "insert_vise_preset_in_setup",
+    "add_vise_preset_in_setup",
+    "insert_vblock_fixture_in_setup",
+    "add_vblock_fixture_in_setup",
+    "insert_parallels_fixture_in_setup",
+    "add_parallels_fixture_in_setup",
+    "insert_block123_fixture_in_setup",
+    "add_block123_fixture_in_setup",
+    "add_plate_dowel_pin",
+    "update_plate_dowel_pin",
+    "add_plate_clamp",
+    "update_plate_clamp",
+    "remove_plate_hardware",
+    "duplicate_fixture_in_setup",
+    "move_fixture_to_slot_in_project",
+    "apply_flip_jig_plan",
+    "apply_soft_jaw_plan",
+    "apply_fixture_plate_workflow_plan",
+    "snapshot_rest_upstream_ids",
+    "next_unique_setup_id",
+    // Phase 56 — D5 Part Placements, Model Pose, Arrange/Align, Patterns, & Sheet Nesting (12)
+    "mark_setup_and_carryover_dependents_dirty",
+    "apply_setup_model_transform",
+    "apply_setup_part_placement",
+    "seed_setup_part_placements",
+    "seed_setup_part_placements_for_parts",
+    "arrange_setup_parts",
+    "align_setup_parts",
+    "apply_part_pattern",
+    "remove_part_pattern",
+    "rebuild_pattern_placements",
+    "nest_setup_sheet",
+    "next_pattern_id",
 ];
 
 fn workspace_root() -> PathBuf {
@@ -281,6 +319,13 @@ fn frontends_have_zero_direct_lifecycle_mutations() {
                     ".avoid_regions.push(",
                     ".avoid_regions.remove(",
                     ".avoid_regions.insert(",
+                    ".fixtures.push(",
+                    ".fixtures.remove(",
+                    ".fixtures.insert(",
+                    ".part_placements.push(",
+                    ".part_placements.remove(",
+                    ".part_patterns.push(",
+                    ".part_patterns.remove(",
                 ] {
                     if code.contains(pat) {
                         matched = Some(pat);
@@ -381,15 +426,15 @@ fn measure_crate_escape_hatches(root: &Path, crate_name: &str) -> EscapeHatchCou
 
 #[test]
 fn transitional_escape_hatch_ceilings_never_regress() {
-    // Locked post-Phase-55 exact ceilings (zero slack). Subsequent migration phases must only
+    // Locked post-Phase-56 exact ceilings (zero slack). Subsequent migration phases must only
     // ratchet these ceilings monotonically toward `0`.
     let ceilings: &[(&str, EscapeHatchCounts)] = &[
         (
             "chip-gui",
             EscapeHatchCounts {
                 legacy_doc_mut: 28,
-                legacy_doc_and_history_mut: 76,
-                mut_project_document: 19,
+                legacy_doc_and_history_mut: 46,
+                mut_project_document: 11,
                 let_mut_proj: 3,
             },
         ),
@@ -398,8 +443,8 @@ fn transitional_escape_hatch_ceilings_never_regress() {
             EscapeHatchCounts {
                 legacy_doc_mut: 0,
                 legacy_doc_and_history_mut: 0,
-                mut_project_document: 3,
-                let_mut_proj: 39,
+                mut_project_document: 1,
+                let_mut_proj: 17,
             },
         ),
         (
@@ -407,7 +452,7 @@ fn transitional_escape_hatch_ceilings_never_regress() {
             EscapeHatchCounts {
                 legacy_doc_mut: 1,
                 legacy_doc_and_history_mut: 0,
-                mut_project_document: 26,
+                mut_project_document: 17,
                 let_mut_proj: 1,
             },
         ),

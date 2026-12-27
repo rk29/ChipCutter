@@ -3,12 +3,13 @@
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    FixtureKind, RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation, StockTransform,
+    FixtureBody, FixtureKind, RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation,
+    StockTransform,
 };
 use chip_machines::{MachineDefinition, resolve_machine_definition_in};
 use chip_project::{
-    ProjectCommand, ProjectDocument, ProjectSession, TempExtractGuard,
-    add_rotary_module_fixture_in_setup, create_private_temp_extract_dir,
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, TempExtractGuard,
+    create_private_temp_extract_dir,
 };
 
 use crate::{
@@ -30,10 +31,19 @@ impl InProcessDriver {
         jaw_override: Option<RotaryJawOrientation>,
         include_tailstock: bool,
     ) -> Result<usize, StepError> {
-        let f_idx = add_rotary_module_fixture_in_setup(project, setup_idx, preset)
-            .ok_or_else(|| StepError::Execution("add rotary module fixture".to_string()))?;
-        if let FixtureKind::RotaryModule(rot) = &mut project.setups[setup_idx].fixtures[f_idx].kind
-        {
+        let mut body = FixtureBody::default_rotary_module(
+            String::new(),
+            preset.short_name().to_string(),
+            preset,
+        );
+        if let FixtureKind::RotaryModule(rot) = &mut body.kind {
+            if let Some(setup) = project.setups.get(setup_idx)
+                && setup.rotary.is_enabled()
+            {
+                rot.axis = setup.rotary.axis;
+                rot.chuck_end_positive = setup.rotary.chuck_end_positive;
+                rot.center_offset_wcs = setup.rotary.center_offset_wcs.clone();
+            }
             if let Some(chuck) = chuck_override {
                 rot.chuck_kind = chuck;
             }
@@ -42,7 +52,27 @@ impl InProcessDriver {
             }
             rot.include_tailstock = include_tailstock;
         }
-        Ok(f_idx)
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let res = session.execute(ProjectCommand::AddFixture {
+            setup_idx,
+            fixture: Box::new(body),
+            register_fixture_model: None,
+            undo_label: None,
+        });
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        match res {
+            Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) => Ok(fixture_idx),
+            Ok(other) => Err(StepError::Execution(format!(
+                "unexpected AddFixture outcome: {other:?}"
+            ))),
+            Err(e) => Err(StepError::Execution(format!(
+                "add rotary module fixture: {e}"
+            ))),
+        }
     }
 
     pub(super) fn resolve_machine_profile_impl(
@@ -66,9 +96,19 @@ impl InProcessDriver {
         spec: &DriverModelPoseSpec,
     ) -> Result<(), StepError> {
         let pose = compute_model_pose_from_spec(spec, cad_doc)?;
-        self.undo_history
-            .record_before_edit("Set Setup Model Pose", None, project);
-        project.apply_setup_model_transform(setup_idx, pose);
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let res = session.execute(ProjectCommand::SetSetupModelPose {
+            setup_idx,
+            transform: Some(pose),
+            patch: None,
+            undo_label: Some("Set Setup Model Pose".to_string()),
+        });
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        res.map_err(|e| StepError::Execution(format!("SetSetupModelPose failed: {e}")))?;
         Ok(())
     }
 

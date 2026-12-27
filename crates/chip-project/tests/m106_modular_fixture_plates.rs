@@ -1,16 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use chip_cam::{
-    FixtureGridPattern, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset,
-    FixtureZRef, GridCoord, Operation, OperationKind, OperationStatus, RotaryChuckKind,
-    RotaryFixturePreset, RotaryJawOrientation,
+    FixtureBody, FixtureGridPattern, FixtureKind, FixturePlateClamp, FixturePlatePin,
+    FixturePlatePreset, FixtureZRef, GridCoord, Operation, OperationKind, OperationStatus,
+    RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation,
 };
 use chip_math::ParamLength;
 use chip_project::{
-    DiagnosticSeverity, ProjectDocument, QuickFixturePreset, add_fixture_plate_in_setup,
-    add_fixture_preset_in_setup, add_plate_clamp, add_plate_dowel_pin,
-    add_rotary_module_fixture_in_setup, compute_operation_input_hash, remove_plate_hardware,
-    update_plate_clamp, update_plate_dowel_pin, validate_project,
+    CommandOutcome, DiagnosticSeverity, ProjectCommand, ProjectDocument, ProjectSession,
+    compute_operation_input_hash, validate_project,
 };
 
 #[test]
@@ -23,52 +21,80 @@ fn fixture_plate_toml_roundtrip_preserves_schema_v3_and_zero_diff_on_plain_proje
     assert!(!plain_toml.contains("fixtures"));
 
     // 2. Project with SMW 20mm fixture plate + 2 pins + 2 clamps round-trips losslessly
-    let mut proj = ProjectDocument::new("Modular Plate Project");
-    let fix_idx =
-        add_fixture_plate_in_setup(&mut proj, 0, FixturePlatePreset::SmwMetric20mm).unwrap();
-    add_plate_dowel_pin(
-        &mut proj,
-        0,
-        fix_idx,
-        FixturePlatePin::new(
-            "pin_datum",
-            "Datum Pin",
-            GridCoord::new(-3, 0),
-            6.0,
-            12.0,
-            true,
-        ),
-        false,
-    )
-    .unwrap();
-    add_plate_dowel_pin(
-        &mut proj,
-        0,
-        fix_idx,
-        FixturePlatePin::new(
-            "pin_align",
-            "Align Pin",
-            GridCoord::new(3, 0),
-            6.0,
-            12.0,
-            false,
-        ),
-        false,
-    )
-    .unwrap();
-    add_plate_clamp(
-        &mut proj,
-        0,
-        fix_idx,
-        FixturePlateClamp::default_at("clamp_f", "Front Clamp", GridCoord::new(0, -2), 90.0, 6.0),
-        false,
-    )
-    .unwrap();
+    let mut session = ProjectSession::new(ProjectDocument::new("Modular Plate Project"));
+    let fix_idx = match session
+        .execute(ProjectCommand::AddFixture {
+            setup_idx: 0,
+            fixture: Box::new(FixtureBody::default_fixture_plate(
+                String::new(),
+                FixturePlatePreset::SmwMetric20mm.short_name().to_string(),
+                FixturePlatePreset::SmwMetric20mm,
+            )),
+            register_fixture_model: None,
+            undo_label: None,
+        })
+        .unwrap()
+    {
+        CommandOutcome::FixtureAdded { fixture_idx, .. } => fixture_idx,
+        other => panic!("expected FixtureAdded, got {other:?}"),
+    };
+    session
+        .execute(ProjectCommand::AddPlateDowelPin {
+            setup_idx: 0,
+            fixture_idx: fix_idx,
+            pin: FixturePlatePin::new(
+                "pin_datum",
+                "Datum Pin",
+                GridCoord::new(-3, 0),
+                6.0,
+                12.0,
+                true,
+            ),
+            snap_to_nearest_valid: false,
+        })
+        .unwrap();
+    session
+        .execute(ProjectCommand::AddPlateDowelPin {
+            setup_idx: 0,
+            fixture_idx: fix_idx,
+            pin: FixturePlatePin::new(
+                "pin_align",
+                "Align Pin",
+                GridCoord::new(3, 0),
+                6.0,
+                12.0,
+                false,
+            ),
+            snap_to_nearest_valid: false,
+        })
+        .unwrap();
+    session
+        .execute(ProjectCommand::AddPlateClamp {
+            setup_idx: 0,
+            fixture_idx: fix_idx,
+            clamp: FixturePlateClamp::default_at(
+                "clamp_f",
+                "Front Clamp",
+                GridCoord::new(0, -2),
+                90.0,
+                6.0,
+            ),
+            snap_to_nearest_valid: false,
+        })
+        .unwrap();
     let mut rear_clamp =
         FixturePlateClamp::default_at("clamp_r", "Rear Clamp", GridCoord::new(0, 2), 270.0, 6.0);
     rear_clamp.z_reference = FixtureZRef::StockBottom;
     rear_clamp.z_offset = ParamLength::from_mm(2.5);
-    add_plate_clamp(&mut proj, 0, fix_idx, rear_clamp, false).unwrap();
+    session
+        .execute(ProjectCommand::AddPlateClamp {
+            setup_idx: 0,
+            fixture_idx: fix_idx,
+            clamp: rear_clamp,
+            snap_to_nearest_valid: false,
+        })
+        .unwrap();
+    let proj = session.doc();
 
     let toml_text = proj.to_toml_string().unwrap();
     assert!(toml_text.contains("schema_version = 3"));
@@ -106,9 +132,25 @@ fn fixture_plate_toml_roundtrip_preserves_schema_v3_and_zero_diff_on_plain_proje
     }
 
     // 4. Built-in 4th-axis RotaryModule fixture TOML roundtrip (default 4-jaw reverse + 3-jaw forward)
-    let rot_idx =
-        add_rotary_module_fixture_in_setup(&mut proj, 0, RotaryFixturePreset::MakeraZ14thAxis)
-            .unwrap();
+    let rot_idx = match session
+        .execute(ProjectCommand::AddFixture {
+            setup_idx: 0,
+            fixture: Box::new(FixtureBody::default_rotary_module(
+                String::new(),
+                RotaryFixturePreset::MakeraZ14thAxis
+                    .short_name()
+                    .to_string(),
+                RotaryFixturePreset::MakeraZ14thAxis,
+            )),
+            register_fixture_model: None,
+            undo_label: None,
+        })
+        .unwrap()
+    {
+        CommandOutcome::FixtureAdded { fixture_idx, .. } => fixture_idx,
+        other => panic!("expected FixtureAdded, got {other:?}"),
+    };
+    let proj = session.doc();
     assert_eq!(rot_idx, 1);
     let rot_toml = proj.to_toml_string().unwrap();
     assert!(rot_toml.contains("type = \"rotary_module\""));
@@ -130,48 +172,70 @@ fn fixture_plate_toml_roundtrip_preserves_schema_v3_and_zero_diff_on_plain_proje
 
 #[test]
 fn plate_mutations_snap_slots_enforce_single_datum_and_invalidate_cache_hashes() {
-    let mut proj = ProjectDocument::new("Plate Mutations & Cache");
-    proj.setups[0]
+    let mut doc = ProjectDocument::new("Plate Mutations & Cache");
+    doc.setups[0]
         .operations
         .push(Operation::new("op_1", "Pocket 1", OperationKind::Pocket2D));
+    let mut session = ProjectSession::new(doc);
 
-    let hash_initial = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+    let hash_initial = compute_operation_input_hash(session.doc(), 0, 0, 1).unwrap();
 
-    // Insert SMW 1/2" plate via QuickFixturePreset
-    let fix_idx = add_fixture_preset_in_setup(
-        &mut proj,
-        0,
-        QuickFixturePreset::FixturePlate(FixturePlatePreset::SmwImperialHalfInch),
-    )
-    .unwrap();
-    let hash_with_plate = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+    // Insert SMW 1/2" plate via ProjectCommand::AddFixture
+    let fix_idx = match session
+        .execute(ProjectCommand::AddFixture {
+            setup_idx: 0,
+            fixture: Box::new(FixtureBody::default_fixture_plate(
+                String::new(),
+                FixturePlatePreset::SmwImperialHalfInch
+                    .short_name()
+                    .to_string(),
+                FixturePlatePreset::SmwImperialHalfInch,
+            )),
+            register_fixture_model: None,
+            undo_label: None,
+        })
+        .unwrap()
+    {
+        CommandOutcome::FixtureAdded { fixture_idx, .. } => fixture_idx,
+        other => panic!("expected FixtureAdded, got {other:?}"),
+    };
+    let hash_with_plate = compute_operation_input_hash(session.doc(), 0, 0, 1).unwrap();
     assert_ne!(hash_initial, hash_with_plate);
 
     // Request a pin on threaded slot (0, 0) with snap_to_nearest_valid = true -> snaps to valid reamed slot!
-    let p0_idx = add_plate_dowel_pin(
-        &mut proj,
-        0,
-        fix_idx,
-        FixturePlatePin::new("p1", "Pin 1", GridCoord::new(0, 0), 6.35, 10.0, true),
-        true,
-    )
-    .unwrap();
+    let p0_idx = match session
+        .execute(ProjectCommand::AddPlateDowelPin {
+            setup_idx: 0,
+            fixture_idx: fix_idx,
+            pin: FixturePlatePin::new("p1", "Pin 1", GridCoord::new(0, 0), 6.35, 10.0, true),
+            snap_to_nearest_valid: true,
+        })
+        .unwrap()
+    {
+        CommandOutcome::PlateDowelPinAdded { pin_idx, .. } => pin_idx,
+        other => panic!("expected PlateDowelPinAdded, got {other:?}"),
+    };
     assert_eq!(p0_idx, 0);
-    let hash_with_pin1 = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+    let hash_with_pin1 = compute_operation_input_hash(session.doc(), 0, 0, 1).unwrap();
     assert_ne!(hash_with_plate, hash_with_pin1);
 
     // Add a second datum pin -> clears is_reference_datum on Pin 1 automatically!
-    let p1_idx = add_plate_dowel_pin(
-        &mut proj,
-        0,
-        fix_idx,
-        FixturePlatePin::new("p2", "Pin 2", GridCoord::new(3, 0), 6.35, 10.0, true),
-        true,
-    )
-    .unwrap();
+    let p1_idx = match session
+        .execute(ProjectCommand::AddPlateDowelPin {
+            setup_idx: 0,
+            fixture_idx: fix_idx,
+            pin: FixturePlatePin::new("p2", "Pin 2", GridCoord::new(3, 0), 6.35, 10.0, true),
+            snap_to_nearest_valid: true,
+        })
+        .unwrap()
+    {
+        CommandOutcome::PlateDowelPinAdded { pin_idx, .. } => pin_idx,
+        other => panic!("expected PlateDowelPinAdded, got {other:?}"),
+    };
     assert_eq!(p1_idx, 1);
 
-    if let FixtureKind::FixturePlate { pins, .. } = &proj.setups[0].fixtures[fix_idx].kind {
+    if let FixtureKind::FixturePlate { pins, .. } = &session.doc().setups[0].fixtures[fix_idx].kind
+    {
         assert_eq!(pins.len(), 2);
         // Pin 1 was snapped off (0, 0) onto a reamed dowel slot (col + row is odd)
         assert_eq!((pins[0].grid.col + pins[0].grid.row).rem_euclid(2), 1);
@@ -183,136 +247,187 @@ fn plate_mutations_snap_slots_enforce_single_datum_and_invalidate_cache_hashes()
     }
 
     // Update Pin 1 back to reference datum -> clears Pin 2
-    proj.setups[0].operations[0].runtime_status = OperationStatus::Clean;
-    assert!(update_plate_dowel_pin(
-        &mut proj,
-        0,
-        fix_idx,
-        0,
-        FixturePlatePin::new(
-            "p1",
-            "Pin 1 Updated",
-            GridCoord::new(-3, 0),
-            6.35,
-            14.0,
-            true
-        ),
-        true,
-    ));
+    session.legacy_doc_mut().setups[0].operations[0].runtime_status = OperationStatus::Clean;
+    session
+        .execute(ProjectCommand::UpdatePlateDowelPin {
+            setup_idx: 0,
+            fixture_idx: fix_idx,
+            pin_idx: 0,
+            pin: FixturePlatePin::new(
+                "p1",
+                "Pin 1 Updated",
+                GridCoord::new(-3, 0),
+                6.35,
+                14.0,
+                true,
+            ),
+            snap_to_nearest_valid: true,
+        })
+        .unwrap();
     assert_eq!(
-        proj.setups[0].operations[0].runtime_status,
+        session.doc().setups[0].operations[0].runtime_status,
         OperationStatus::Dirty
     );
-    if let FixtureKind::FixturePlate { pins, .. } = &proj.setups[0].fixtures[fix_idx].kind {
+    if let FixtureKind::FixturePlate { pins, .. } = &session.doc().setups[0].fixtures[fix_idx].kind
+    {
         assert!(pins[0].is_reference_datum);
         assert!(!pins[1].is_reference_datum);
     }
 
     // Add clamp on reamed slot (1, 0) with snap_to_nearest_valid = true -> snaps to threaded slot!
-    let c0_idx = add_plate_clamp(
-        &mut proj,
-        0,
-        fix_idx,
-        FixturePlateClamp::default_at("c1", "Clamp 1", GridCoord::new(1, 0), 0.0, 6.35),
-        true,
-    )
-    .unwrap();
-    let hash_with_clamp = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+    let c0_idx = match session
+        .execute(ProjectCommand::AddPlateClamp {
+            setup_idx: 0,
+            fixture_idx: fix_idx,
+            clamp: FixturePlateClamp::default_at("c1", "Clamp 1", GridCoord::new(1, 0), 0.0, 6.35),
+            snap_to_nearest_valid: true,
+        })
+        .unwrap()
+    {
+        CommandOutcome::PlateClampAdded { clamp_idx, .. } => clamp_idx,
+        other => panic!("expected PlateClampAdded, got {other:?}"),
+    };
+    let hash_with_clamp = compute_operation_input_hash(session.doc(), 0, 0, 1).unwrap();
     assert_ne!(hash_with_pin1, hash_with_clamp);
 
-    assert!(update_plate_clamp(
-        &mut proj,
-        0,
-        fix_idx,
-        c0_idx,
-        FixturePlateClamp::default_at("c1", "Clamp 1 Moved", GridCoord::new(2, 2), 180.0, 6.35),
-        true,
-    ));
-    let hash_after_clamp_move = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+    session
+        .execute(ProjectCommand::UpdatePlateClamp {
+            setup_idx: 0,
+            fixture_idx: fix_idx,
+            clamp_idx: c0_idx,
+            clamp: FixturePlateClamp::default_at(
+                "c1",
+                "Clamp 1 Moved",
+                GridCoord::new(2, 2),
+                180.0,
+                6.35,
+            ),
+            snap_to_nearest_valid: true,
+        })
+        .unwrap();
+    let hash_after_clamp_move = compute_operation_input_hash(session.doc(), 0, 0, 1).unwrap();
     assert_ne!(hash_with_clamp, hash_after_clamp_move);
 
     // Changing plate Z elevation invalidates cache hash
+    let mut updated_plate = session.doc().setups[0].fixtures[fix_idx].clone();
     if let FixtureKind::FixturePlate {
         z_top_ref,
         z_offset,
         ..
-    } = &mut proj.setups[0].fixtures[fix_idx].kind
+    } = &mut updated_plate.kind
     {
         *z_top_ref = FixtureZRef::WcsOrigin;
         *z_offset = ParamLength::from_mm(-18.0);
     }
-    let hash_after_z_change = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+    session
+        .execute(ProjectCommand::UpdateFixture {
+            setup_idx: 0,
+            fixture_idx: fix_idx,
+            fixture: Box::new(updated_plate),
+            undo_label: None,
+        })
+        .unwrap();
+    let hash_after_z_change = compute_operation_input_hash(session.doc(), 0, 0, 1).unwrap();
     assert_ne!(hash_after_clamp_move, hash_after_z_change);
 
     // Remove hardware by ID
-    assert!(remove_plate_hardware(&mut proj, 0, fix_idx, "c1"));
-    assert!(!remove_plate_hardware(&mut proj, 0, fix_idx, "nonexistent"));
-    if let FixtureKind::FixturePlate { clamps, .. } = &proj.setups[0].fixtures[fix_idx].kind {
+    session
+        .execute(ProjectCommand::RemovePlateHardware {
+            setup_idx: 0,
+            fixture_idx: fix_idx,
+            hardware_id: "c1".to_string(),
+        })
+        .unwrap();
+    assert!(
+        session
+            .execute(ProjectCommand::RemovePlateHardware {
+                setup_idx: 0,
+                fixture_idx: fix_idx,
+                hardware_id: "nonexistent".to_string(),
+            })
+            .is_err()
+    );
+    if let FixtureKind::FixturePlate { clamps, .. } =
+        &session.doc().setups[0].fixtures[fix_idx].kind
+    {
         assert!(clamps.is_empty());
     }
 }
 
 #[test]
 fn validate_project_reports_errors_and_warnings_for_invalid_fixture_plate_slots() {
-    let mut proj = ProjectDocument::new("Plate Validation");
+    let mut session = ProjectSession::new(ProjectDocument::new("Plate Validation"));
     // Use an alternating-checkerboard preset (`SmwImperialHalfInch`) to verify strict pin/clamp
     // hole-kind mismatch diagnostics alongside duplicate-slot and out-of-bounds checks.
-    let fix_idx =
-        add_fixture_plate_in_setup(&mut proj, 0, FixturePlatePreset::SmwImperialHalfInch).unwrap();
+    let fix_idx = match session
+        .execute(ProjectCommand::AddFixture {
+            setup_idx: 0,
+            fixture: Box::new(FixtureBody::default_fixture_plate(
+                String::new(),
+                FixturePlatePreset::SmwImperialHalfInch
+                    .short_name()
+                    .to_string(),
+                FixturePlatePreset::SmwImperialHalfInch,
+            )),
+            register_fixture_model: None,
+            undo_label: None,
+        })
+        .unwrap()
+    {
+        CommandOutcome::FixtureAdded { fixture_idx, .. } => fixture_idx,
+        other => panic!("expected FixtureAdded, got {other:?}"),
+    };
+    let mut proj = session.into_document();
 
-    // Insert intentionally invalid placements (snap_to_nearest_valid = false):
+    // Populate intentionally malformed plate placements (simulating a hand-edited .chip.toml)
+    // to exercise `validate_project` diagnostics directly:
+    let FixtureKind::FixturePlate { pins, clamps, .. } = &mut proj.setups[0].fixtures[fix_idx].kind
+    else {
+        panic!("expected FixturePlate");
+    };
     // 1. Valid pin at (-1, 0)
-    add_plate_dowel_pin(
-        &mut proj,
-        0,
-        fix_idx,
-        FixturePlatePin::new("p_ok", "OK Pin", GridCoord::new(-1, 0), 6.0, 10.0, true),
-        false,
-    )
-    .unwrap();
+    pins.push(FixturePlatePin::new(
+        "p_ok",
+        "OK Pin",
+        GridCoord::new(-1, 0),
+        6.0,
+        10.0,
+        true,
+    ));
     // 2. Error: pin on threaded-only hole (0, 0)
-    add_plate_dowel_pin(
-        &mut proj,
-        0,
-        fix_idx,
-        FixturePlatePin::new(
-            "p_bad",
-            "Wrong Hole Pin",
-            GridCoord::new(0, 0),
-            6.0,
-            10.0,
-            false,
-        ),
+    pins.push(FixturePlatePin::new(
+        "p_bad",
+        "Wrong Hole Pin",
+        GridCoord::new(0, 0),
+        6.0,
+        10.0,
         false,
-    )
-    .unwrap();
+    ));
     // 3. Error: duplicate pin on (-1, 0)
-    add_plate_dowel_pin(
-        &mut proj,
-        0,
-        fix_idx,
-        FixturePlatePin::new("p_dup", "Dup Pin", GridCoord::new(-1, 0), 6.0, 10.0, false),
+    pins.push(FixturePlatePin::new(
+        "p_dup",
+        "Dup Pin",
+        GridCoord::new(-1, 0),
+        6.0,
+        10.0,
         false,
-    )
-    .unwrap();
+    ));
     // 4. Error: clamp on reamed-only hole (1, 0)
-    add_plate_clamp(
-        &mut proj,
-        0,
-        fix_idx,
-        FixturePlateClamp::default_at("c_bad", "Wrong Hole Clamp", GridCoord::new(1, 0), 0.0, 6.0),
-        false,
-    )
-    .unwrap();
+    clamps.push(FixturePlateClamp::default_at(
+        "c_bad",
+        "Wrong Hole Clamp",
+        GridCoord::new(1, 0),
+        0.0,
+        6.0,
+    ));
     // 5. Warning: clamp at valid threaded parity (20, 0) but outside 300 mm plate (20*20 = 400 mm > 150 mm)
-    add_plate_clamp(
-        &mut proj,
-        0,
-        fix_idx,
-        FixturePlateClamp::default_at("c_oob", "OOB Clamp", GridCoord::new(20, 0), 0.0, 6.0),
-        false,
-    )
-    .unwrap();
+    clamps.push(FixturePlateClamp::default_at(
+        "c_oob",
+        "OOB Clamp",
+        GridCoord::new(20, 0),
+        0.0,
+        6.0,
+    ));
 
     let report = validate_project(&proj, None, None);
     assert!(!report.is_valid());

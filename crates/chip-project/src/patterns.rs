@@ -57,7 +57,7 @@ pub struct RemovePatternReport {
 }
 
 /// Generates the next deterministic unused `pattern_id` on `setup` (e.g., `"pat_1"`, `"pat_2"`).
-pub fn next_pattern_id(setup: &Setup, prefix: &str) -> String {
+pub(crate) fn next_pattern_id(setup: &Setup, prefix: &str) -> String {
     let base = if prefix.trim().is_empty() {
         "pat"
     } else {
@@ -361,7 +361,7 @@ fn check_unique_part_keys(
 /// Any prior derived placements carrying the same `pattern_id` are replaced cleanly, the updated
 /// spec is recorded in `Setup.part_patterns`, and affected/downstream Setup operations are marked
 /// `Dirty`.
-pub fn apply_part_pattern(
+pub(crate) fn apply_part_pattern(
     project: &mut ProjectDocument,
     setup_idx: usize,
     part_cads: &BTreeMap<String, CadDocument>,
@@ -457,7 +457,7 @@ pub fn apply_part_pattern(
 
 /// Removes derived placements and pattern spec(s) for `pattern_id` (or all patterns when `None`),
 /// preserving all non-pattern source part placements and marking Setup operations `Dirty`.
-pub fn remove_part_pattern(
+pub(crate) fn remove_part_pattern(
     project: &mut ProjectDocument,
     setup_idx: usize,
     pattern_id: Option<&str>,
@@ -559,7 +559,8 @@ pub fn remove_part_pattern(
 
 /// Re-expands every [`PartPatternSpec`] recorded in `project.setups[setup_idx].part_patterns`
 /// from the current source part placements and returns the total number of derived instances.
-pub fn rebuild_pattern_placements(
+#[allow(dead_code)]
+pub(crate) fn rebuild_pattern_placements(
     project: &mut ProjectDocument,
     setup_idx: usize,
     part_cads: &BTreeMap<String, CadDocument>,

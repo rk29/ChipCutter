@@ -4,7 +4,6 @@ Feature: Workholding Fixture Command Parity Across Surfaces
   I want adding, duplicating, reordering, and removing workholding fixtures to enforce identical chuck synchronization, unique identifiers, dangling-reference cleanup, carryover invalidation, and Undo behavior across desktop, command-line, and automation interfaces
   So that workholding fixtures stay consistent across surfaces and removing a fixture never leaves broken keep-out references or a stale work origin
 
-  @ignore
   Scenario: Adding a 4th-axis rotary fixture synchronizes the setup rotary chuck dimensions across surfaces
     Given a variable "chuck_diameter" with an arbitrary value between 50.0 and 90.0
     And a variable "chuck_length" with an arbitrary value between 35.0 and 75.0 that is not equal to $chuck_diameter
@@ -15,7 +14,6 @@ Feature: Workholding Fixture Command Parity Across Surfaces
     And the setup rotary chuck diameter equals $chuck_diameter mm
     And the setup rotary chuck length equals $chuck_length mm
 
-  @ignore
   Scenario: Adding a second custom model fixture assigns a unique fixture identifier and flags setup operations out of date
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -26,7 +24,6 @@ Feature: Workholding Fixture Command Parity Across Surfaces
     Then the active setup contains 2 fixtures with distinct identifiers
     And the facing operation is flagged out of date
 
-  @ignore
   Scenario: Removing a referenced fixture prunes operation and shared keep-out references and flags rest and carryover operations out of date
     Given a prismatic-block 3D model
     And a 3-axis setup with two-sided-allowance-box stock
@@ -46,7 +43,6 @@ Feature: Workholding Fixture Command Parity Across Surfaces
     And the downstream rest machining operation is flagged out of date
     And every operation in the downstream carryover setup is flagged out of date
 
-  @ignore
   Scenario: Removing a fixture plate clears any work origin tied to its locating pin and flags downstream carryover operations out of date
     Given a prismatic-block 3D model
     And a 3-axis setup with two-sided-allowance-box stock
@@ -60,7 +56,6 @@ Feature: Workholding Fixture Command Parity Across Surfaces
     And every operation in the upstream setup is flagged out of date
     And every operation in the downstream carryover setup is flagged out of date
 
-  @ignore
   Scenario: Duplicating a fixture inserts the copy directly after the source with a unique identifier and flags operations out of date
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -72,7 +67,6 @@ Feature: Workholding Fixture Command Parity Across Surfaces
     And the duplicated fixture sits immediately after the first fixture
     And the facing operation is flagged out of date
 
-  @ignore
   Scenario: Reordering a workholding fixture updates fixture order without flagging unrelated setups out of date
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -83,7 +77,6 @@ Feature: Workholding Fixture Command Parity Across Surfaces
     Then the moved fixture appears first in the active setup fixture list
     And the operation in the unrelated setup remains up to date
 
-  @ignore
   Scenario Outline: Submitting an invalid <fault> workholding fixture request leaves setup fixtures unchanged and reports a specific error
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -99,7 +92,6 @@ Feature: Workholding Fixture Command Parity Across Surfaces
       | out-of-range-reorder-slot  |
       | blank-fixture-name         |
 
-  @ignore
   Scenario: Undoing removal of a workholding fixture restores the fixture and its keep-out reference
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock

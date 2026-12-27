@@ -24,6 +24,7 @@ mod p52_ops;
 mod p53_ops;
 mod p54_ops;
 mod p55_ops;
+mod p56_ops;
 pub(crate) mod remediation_r3;
 pub(crate) mod remediation_r4;
 mod sim_post_bundle;
@@ -192,10 +193,24 @@ impl GuiDriver {
                 cache.clone(),
                 setup_idx,
             );
+            if project.fixture_models().next().is_some() {
+                let fixture_cads = crate::driver::load_fixture_cads_from_files(project, files)?;
+                if !fixture_cads.is_empty() {
+                    self.app.install_headless_fixture_models(fixture_cads);
+                }
+            }
             self.app.sim_panel_mut().backend_choice = SimComputeBackendChoice::Cpu;
             return Ok(());
         }
         self.install_scene_for_driver(project, cad_doc, cad_revision, cache, setup_idx);
+        if project.fixture_models().next().is_some()
+            && let Some(files) = extra_model_files
+        {
+            let fixture_cads = crate::driver::load_fixture_cads_from_files(project, files)?;
+            if !fixture_cads.is_empty() {
+                self.app.install_headless_fixture_models(fixture_cads);
+            }
+        }
         Ok(())
     }
 
@@ -1658,6 +1673,18 @@ impl BddDriver for GuiDriver {
         req: crate::driver::p55_types::P55CommandRequest,
     ) -> Result<crate::driver::p55_types::P55CommandOutcome, StepError> {
         self.p55_execute_impl(project, cad_doc, cad_revision, cache, req)
+    }
+
+    fn p56_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+        cad_doc: Option<&CadDocument>,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        req: crate::driver::p56_types::P56CommandRequest,
+    ) -> Result<crate::driver::p56_types::P56CommandOutcome, StepError> {
+        self.p56_execute_impl(project, model_files, cad_doc, cad_revision, cache, req)
     }
 
     fn is_prefix_snapshot_eligible(&self) -> bool {

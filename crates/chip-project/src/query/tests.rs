@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ProjectDocument, ProjectQuery, ProjectSession, QueryContext, QueryError, QueryOutcome,
-    add_parallels_fixture_in_setup, add_vise_preset_in_setup,
+    commands::workholding_helpers::{add_parallels_fixture_in_setup, add_vise_preset_in_setup},
 };
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]

@@ -4,7 +4,6 @@ Feature: Fixture Plate Hardware and Workholding Wizard Command Parity Across Sur
   I want adding, editing, and removing fixture plate pins and hold-down clamps as well as running workholding wizards to enforce identical parameter fidelity, slot validation, work-origin cleanup, unique identifier allocation, automatic cutter assignment, and Undo behavior across desktop, command-line, and automation interfaces
   So that modular fixture plates and wizard-generated setups stay accurate and collision-safe across every workflow
 
-  @ignore
   Scenario: Adding a plate hold-down clamp preserves distinct bolt diameter and strap height across surfaces
     Given a variable "bolt_diameter" with an arbitrary value between 4.0 and 8.0
     And a variable "strap_height" with an arbitrary value between 10.0 and 18.0
@@ -16,7 +15,6 @@ Feature: Fixture Plate Hardware and Workholding Wizard Command Parity Across Sur
     And the hold-down clamp bolt diameter equals $bolt_diameter mm
     And the hold-down clamp strap height equals $strap_height mm
 
-  @ignore
   Scenario: Updating a fixture plate locating pin position flags active and carryover setup operations out of date
     Given a variable "pin_col" with an arbitrary integer between 2 and 5
     And a variable "pin_row" with an arbitrary integer between 2 and 5 that is not equal to $pin_col
@@ -32,7 +30,6 @@ Feature: Fixture Plate Hardware and Workholding Wizard Command Parity Across Sur
     And every operation in the upstream setup is flagged out of date
     And every operation in the downstream carryover setup is flagged out of date
 
-  @ignore
   Scenario: Removing a fixture plate locating pin clears any work origin referencing that pin and flags carryover operations out of date
     Given a prismatic-block 3D model
     And a 3-axis setup with two-sided-allowance-box stock
@@ -47,7 +44,6 @@ Feature: Fixture Plate Hardware and Workholding Wizard Command Parity Across Sur
     And every operation in the upstream setup is flagged out of date
     And every operation in the downstream carryover setup is flagged out of date
 
-  @ignore
   Scenario Outline: Running the <wizard_kind> workholding wizard allocates unique identifiers and assigns compatible tools across surfaces
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -61,7 +57,6 @@ Feature: Fixture Plate Hardware and Workholding Wizard Command Parity Across Sur
       | soft-jaws              |
       | fixture-plate-workflow |
 
-  @ignore
   Scenario: Running the two-sided flip jig wizard a second time generates distinct setup and sketch identifiers without collisions
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -70,7 +65,6 @@ Feature: Fixture Plate Hardware and Workholding Wizard Command Parity Across Sur
     Then every setup and sketch in the project has a unique identifier
     And the project contains at least 3 setups
 
-  @ignore
   Scenario Outline: Submitting an invalid <fault> fixture plate hardware request leaves plate hardware unchanged and reports a specific error
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -86,7 +80,6 @@ Feature: Fixture Plate Hardware and Workholding Wizard Command Parity Across Sur
       | duplicate-hardware-id   |
       | unknown-hardware-id     |
 
-  @ignore
   Scenario: Undoing removal of a fixture plate locating pin restores both the pin and the locating-pin work origin
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock

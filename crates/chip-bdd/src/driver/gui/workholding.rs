@@ -131,43 +131,47 @@ impl GuiDriver {
             .map_err(StepError::Execution)?;
 
         let invalid_pin_rejected = if let Some(bad_grid) = req.invalid_pin_grid {
-            self.app
-                .add_plate_pin_headless(
-                    setup_idx,
-                    f_idx,
-                    FixturePlatePin::new("", "Invalid Slot Pin", bad_grid, 6.0, 6.0, false),
-                    false,
-                )
-                .map_err(StepError::Execution)?;
-            let issues = extract_plate_slot_issues(self.app.project(), setup_idx, f_idx);
-            let val = self.app.validate_active_project_headless(None, None);
-            let rejected = issues
-                .iter()
-                .any(|i| i.kind == FixturePlateSlotIssueKind::PinOnNonReamedHole)
-                && val.error_count() > 0;
-            let _ = self.app.undo_headless();
-            rejected
+            match self.app.add_plate_pin_headless(
+                setup_idx,
+                f_idx,
+                FixturePlatePin::new("", "Invalid Slot Pin", bad_grid, 6.0, 6.0, false),
+                false,
+            ) {
+                Err(_) => true,
+                Ok(_) => {
+                    let issues = extract_plate_slot_issues(self.app.project(), setup_idx, f_idx);
+                    let val = self.app.validate_active_project_headless(None, None);
+                    let rejected = issues
+                        .iter()
+                        .any(|i| i.kind == FixturePlateSlotIssueKind::PinOnNonReamedHole)
+                        && val.error_count() > 0;
+                    let _ = self.app.undo_headless();
+                    rejected
+                }
+            }
         } else {
             false
         };
 
         let invalid_clamp_rejected = if let Some(bad_grid) = req.invalid_clamp_grid {
-            self.app
-                .add_plate_clamp_headless(
-                    setup_idx,
-                    f_idx,
-                    FixturePlateClamp::default_at("", "Invalid Slot Clamp", bad_grid, 0.0, 6.0),
-                    false,
-                )
-                .map_err(StepError::Execution)?;
-            let issues = extract_plate_slot_issues(self.app.project(), setup_idx, f_idx);
-            let val = self.app.validate_active_project_headless(None, None);
-            let rejected = issues
-                .iter()
-                .any(|i| i.kind == FixturePlateSlotIssueKind::ClampOnNonThreadedHole)
-                && val.error_count() > 0;
-            let _ = self.app.undo_headless();
-            rejected
+            match self.app.add_plate_clamp_headless(
+                setup_idx,
+                f_idx,
+                FixturePlateClamp::default_at("", "Invalid Slot Clamp", bad_grid, 0.0, 6.0),
+                false,
+            ) {
+                Err(_) => true,
+                Ok(_) => {
+                    let issues = extract_plate_slot_issues(self.app.project(), setup_idx, f_idx);
+                    let val = self.app.validate_active_project_headless(None, None);
+                    let rejected = issues
+                        .iter()
+                        .any(|i| i.kind == FixturePlateSlotIssueKind::ClampOnNonThreadedHole)
+                        && val.error_count() > 0;
+                    let _ = self.app.undo_headless();
+                    rejected
+                }
+            }
         } else {
             false
         };

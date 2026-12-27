@@ -23,6 +23,7 @@ pub mod p52_types;
 pub mod p53_types;
 pub mod p54_types;
 pub mod p55_types;
+pub mod p56_types;
 pub mod remediation_r1_types;
 pub mod remediation_r2_types;
 pub mod remediation_r3_types;
@@ -282,6 +283,35 @@ pub(crate) fn load_part_cads_from_files(
         let mut doc = chip_cad::load_model_bytes_cad_doc(&entry.path, bytes, entry.unit_override)
             .map_err(|e| {
             StepError::Execution(format!("load part '{}' ('{}'): {e}", entry.id, entry.path))
+        })?;
+        if !entry.transform.is_identity() {
+            doc = doc.transformed(&entry.transform);
+        }
+        out.insert(entry.id.clone(), doc);
+    }
+    Ok(out)
+}
+
+/// Parses every `ModelRole::Fixture` model in `project` whose `path` is present in `files` into a
+/// `model_id -> CadDocument` map (applying each `ModelEntry`'s `unit_override` and `transform`).
+pub(crate) fn load_fixture_cads_from_files(
+    project: &ProjectDocument,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<BTreeMap<String, CadDocument>, StepError> {
+    let mut out = BTreeMap::new();
+    for entry in project.fixture_models() {
+        let Some(bytes) = files.get(&entry.path).or_else(|| {
+            let fname = Path::new(&entry.path).file_name()?.to_str()?;
+            files.get(fname)
+        }) else {
+            continue;
+        };
+        let mut doc = chip_cad::load_model_bytes_cad_doc(&entry.path, bytes, entry.unit_override)
+            .map_err(|e| {
+            StepError::Execution(format!(
+                "load fixture '{}' ('{}'): {e}",
+                entry.id, entry.path
+            ))
         })?;
         if !entry.transform.is_identity() {
             doc = doc.transformed(&entry.transform);
@@ -1895,6 +1925,22 @@ pub trait BddDriver {
         _req: p55_types::P55CommandRequest,
     ) -> Result<p55_types::P55CommandOutcome, StepError> {
         Err(unsupported(self.kind(), "p55_execute"))
+    }
+
+    /// Executes a Phase 56 Workholding / Placement command (`D4` Workholding Fixtures, Plate
+    /// Hardware, & Wizards; `D5` Part Placements, Model Pose, Arrange/Align, Patterns, & Sheet
+    /// Nesting; or Undo) through this driver's native user interface.
+    #[allow(clippy::too_many_arguments)]
+    fn p56_execute(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _model_files: &BTreeMap<String, Vec<u8>>,
+        _cad_doc: Option<&CadDocument>,
+        _cad_revision: u64,
+        _cache: &mut ToolpathCache,
+        _req: p56_types::P56CommandRequest,
+    ) -> Result<p56_types::P56CommandOutcome, StepError> {
+        Err(unsupported(self.kind(), "p56_execute"))
     }
 
     /// Returns `true` iff this driver's state is eligible for pure-data `PrefixSnapshot` caching

@@ -270,7 +270,7 @@ fn given_multimodel_one_setup(world: &mut BddWorld) -> Result<(), StepError> {
         ..MultiModelSetupState::default()
     };
     world.cad_doc = Some(doc_a);
-    world.project = Some(project);
+    world.install_project(project);
     world.set_primary_model_bytes("part_a.step", bytes_a);
     world.register_model_bytes("part_b.step", bytes_b);
     world.active_setup_idx = 0;
@@ -461,7 +461,7 @@ fn given_two_parts_across_two_setups(world: &mut BddWorld) -> Result<(), StepErr
         ..MultiModelSetupState::default()
     };
     world.cad_doc = Some(doc_a);
-    world.project = Some(project);
+    world.install_project(project);
     world.set_primary_model_bytes("part_a.step", bytes_a);
     world.register_model_bytes("part_b.step", bytes_b);
     world.cad_revision = 1;
@@ -502,7 +502,7 @@ fn when_exclude_second_part_from_setup1_include_in_setup2(
         &world.model_files,
     )?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_revision += 1;
     Ok(())
 }
@@ -532,7 +532,7 @@ fn when_generate_toolpaths_for_all_setups(world: &mut BddWorld) -> Result<(), St
         op_filter: None,
     })?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     if !out.is_ok() {
         return Err(StepError::Execution(format!(
             "generate all setups errors: {:?}",
@@ -764,7 +764,7 @@ fn given_multimodel_project_for_persistence(world: &mut BddWorld) -> Result<(), 
     world.project_state.bundle_src_project = Some(project.clone());
     world.project_state.active_validation_dir = Some(src_dir);
     world.cam_2d.expected_reload_check = Some(then_multimodel_saved_project_preserves_state);
-    world.project = Some(project);
+    world.install_project(project);
     world.set_primary_model_bytes("part_a.step", bytes_a);
     world.register_model_bytes("part_b.step", bytes_b);
     Ok(())
@@ -944,7 +944,7 @@ fn given_two_adjacent_parts_in_one_setup(world: &mut BddWorld) -> Result<(), Ste
         ..MultiModelSetupState::default()
     };
     world.cad_doc = Some(doc_a);
-    world.project = Some(project);
+    world.install_project(project);
     world.set_primary_model_bytes("part_a.step", bytes_a);
     world.register_model_bytes("part_b.step", bytes_b);
     world.active_setup_idx = 0;
@@ -1122,7 +1122,7 @@ fn given_two_parts_with_stock_carryover(world: &mut BddWorld) -> Result<(), Step
     };
     world.project_state.active_validation_dir = Some(dir);
     world.cad_doc = Some(doc_a);
-    world.project = Some(project);
+    world.install_project(project);
     world.set_primary_model_bytes("part_a.step", bytes_a);
     world.register_model_bytes("part_b.step", bytes_b);
     Ok(())
@@ -1154,7 +1154,7 @@ fn when_alter_relative_placement_in_setup2(world: &mut BddWorld) -> Result<(), S
         &world.model_files,
     )?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 

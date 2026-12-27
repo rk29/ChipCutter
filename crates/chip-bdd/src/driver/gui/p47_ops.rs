@@ -92,7 +92,7 @@ impl GuiDriver {
                 let rep = self
                     .app
                     .apply_part_pattern_headless(setup_idx, spec)
-                    .map_err(|e| StepError::Execution(format!("GUI apply_part_pattern: {e}")))?;
+                    .map_err(|e| StepError::Execution(format!("GUI ApplyPartPattern: {e}")))?;
                 ft += 0.016;
                 let _ = pump_ui_frame(&self.ctx, SCREEN, ft, vec![], |ui| {
                     self.app.render_headless_workspace_frame(ui);
@@ -117,7 +117,7 @@ impl GuiDriver {
                 let rep = self
                     .app
                     .remove_part_pattern_headless(setup_idx, pattern_id.as_deref())
-                    .map_err(|e| StepError::Execution(format!("GUI remove_part_pattern: {e}")))?;
+                    .map_err(|e| StepError::Execution(format!("GUI RemovePartPattern: {e}")))?;
                 ft += 0.016;
                 let _ = pump_ui_frame(&self.ctx, SCREEN, ft, vec![], |ui| {
                     self.app.render_headless_workspace_frame(ui);
@@ -155,7 +155,7 @@ impl GuiDriver {
                 let report = self
                     .app
                     .nest_setup_sheet_headless(setup_idx, &spec)
-                    .map_err(|e| StepError::Execution(format!("GUI nest_setup_sheet: {e}")))?;
+                    .map_err(|e| StepError::Execution(format!("GUI NestSetupSheet: {e}")))?;
                 ft += 0.016;
                 let _ = pump_ui_frame(&self.ctx, SCREEN, ft, vec![], |ui| {
                     self.app.render_headless_workspace_frame(ui);

@@ -14,10 +14,10 @@ use chip_cam::{
 use chip_fixtures::sample_two_sided_vise_part_stl_bytes;
 use chip_math::{DVec2, DisplayUnit, ParamLength, approx_eq};
 use chip_project::{
-    AllSetupsSimRequest, FixturePlateWorkflowConfig, FlipAxis, FlipJigPinCount, ProjectDocument,
-    ToolpathCache, apply_fixture_plate_workflow_plan, build_fixture_plate_workflow,
-    extract_part_silhouette_2d, generate_project_blocking, is_valid_dowel_hole, mirror_grid_coord,
-    simulate_all_setups, validate_project,
+    AllSetupsSimRequest, CommandOutcome, FixturePlateWorkflowConfig, FlipAxis, FlipJigPinCount,
+    ProjectCommand, ProjectDocument, ProjectSession, QueryContext, ToolpathCache,
+    build_fixture_plate_workflow, extract_part_silhouette_2d, generate_project_blocking,
+    is_valid_dowel_hole, mirror_grid_coord, simulate_all_setups, validate_project,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
 use chip_tools::{CutterGeometry, default_starter_tool_library};
@@ -489,7 +489,7 @@ fn full_three_setup_e2e_cam_and_tridexel_carryover_simulation() {
         ..FixturePlateWorkflowConfig::default()
     };
 
-    let plan = build_fixture_plate_workflow(
+    let _plan = build_fixture_plate_workflow(
         &cad_doc,
         &proj.setups[0],
         &proj.sketches,
@@ -499,7 +499,22 @@ fn full_three_setup_e2e_cam_and_tridexel_carryover_simulation() {
     )
     .unwrap();
 
-    let report = apply_fixture_plate_workflow_plan(&mut proj, 0, plan).unwrap();
+    let mut session = ProjectSession::new(proj);
+    let ctx = QueryContext::empty().with_primary_cad(&cad_doc);
+    let report = match session
+        .execute_with_context(
+            ProjectCommand::ApplyFixturePlateWizard {
+                setup_idx: 0,
+                config: Box::new(cfg.clone()),
+            },
+            &ctx,
+        )
+        .unwrap()
+    {
+        CommandOutcome::FixturePlateWizardApplied { report, .. } => report,
+        other => panic!("expected FixturePlateWizardApplied, got {other:?}"),
+    };
+    let mut proj = session.into_document();
     assert_eq!(report.vise_prep_setup_idx, Some(0));
     assert_eq!(report.setup1_idx, 1);
     assert_eq!(report.setup2_idx, 2);
@@ -735,7 +750,22 @@ fn two_setup_non_pinned_wcs_four_pin_four_clamp_workflow_e2e() {
     assert_eq!(plan.pin_grid_coords.len(), 4);
     assert_eq!(plan.clamp_grid_coords.len(), 4);
 
-    let report = apply_fixture_plate_workflow_plan(&mut proj, 0, plan).unwrap();
+    let mut session = ProjectSession::new(proj);
+    let ctx = QueryContext::empty().with_primary_cad(&cad_doc);
+    let report = match session
+        .execute_with_context(
+            ProjectCommand::ApplyFixturePlateWizard {
+                setup_idx: 0,
+                config: Box::new(cfg.clone()),
+            },
+            &ctx,
+        )
+        .unwrap()
+    {
+        CommandOutcome::FixturePlateWizardApplied { report, .. } => report,
+        other => panic!("expected FixturePlateWizardApplied, got {other:?}"),
+    };
+    let mut proj = session.into_document();
     assert_eq!(report.vise_prep_setup_idx, None);
     assert_eq!(report.setup1_idx, 0);
     assert_eq!(report.setup2_idx, 1);
@@ -828,7 +858,22 @@ fn smw_carvera_air_staggered_three_setup_vise_to_plate_flip_e2e_zero_collisions(
     assert_eq!(plan.pin_grid_coords.len(), 4);
     assert_eq!(plan.clamp_grid_coords.len(), 2);
 
-    let report = apply_fixture_plate_workflow_plan(&mut proj, 0, plan).unwrap();
+    let mut session = ProjectSession::new(proj);
+    let ctx = QueryContext::empty().with_primary_cad(&cad_doc);
+    let report = match session
+        .execute_with_context(
+            ProjectCommand::ApplyFixturePlateWizard {
+                setup_idx: 0,
+                config: Box::new(cfg.clone()),
+            },
+            &ctx,
+        )
+        .unwrap()
+    {
+        CommandOutcome::FixturePlateWizardApplied { report, .. } => report,
+        other => panic!("expected FixturePlateWizardApplied, got {other:?}"),
+    };
+    let mut proj = session.into_document();
     assert_eq!(report.vise_prep_setup_idx, Some(0));
     assert_eq!(report.setup1_idx, 1);
     assert_eq!(report.setup2_idx, 2);

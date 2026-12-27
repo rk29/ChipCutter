@@ -171,7 +171,7 @@ pub(crate) fn snap_plate_coord_if_needed(
 }
 
 /// Moves `project.setups[setup_idx].fixtures[from_idx]` to insertion slot `to_slot`.
-pub fn move_fixture_to_slot_in_project(
+pub(crate) fn move_fixture_to_slot_in_project(
     project: &mut ProjectDocument,
     setup_idx: usize,
     from_idx: usize,
@@ -185,7 +185,8 @@ pub fn move_fixture_to_slot_in_project(
 }
 
 /// Adds a default workholding fixture of `preset` into `project.setups[setup_idx]` and marks setup ops Dirty.
-pub fn add_fixture_preset_in_setup(
+#[allow(dead_code)]
+pub(crate) fn add_fixture_preset_in_setup(
     project: &mut ProjectDocument,
     setup_idx: usize,
     preset: QuickFixturePreset,
@@ -327,7 +328,8 @@ pub fn add_fixture_preset_in_setup(
 
 /// Inserts a modular [`FixtureKind::FixturePlate`] from `preset` into `project.setups[setup_idx]`,
 /// marking setup operations Dirty and returning the new fixture index.
-pub fn add_fixture_plate_in_setup(
+#[allow(dead_code)]
+pub(crate) fn add_fixture_plate_in_setup(
     project: &mut ProjectDocument,
     setup_idx: usize,
     preset: FixturePlatePreset,
@@ -338,7 +340,8 @@ pub fn add_fixture_plate_in_setup(
 /// Inserts a built-in 4th-axis [`FixtureKind::RotaryModule`] from `preset` into
 /// `project.setups[setup_idx]`, auto-syncing axis, chuck end, and centerline offset from
 /// `setup.rotary` when enabled, marking setup operations Dirty, and returning the new fixture index.
-pub fn add_rotary_module_fixture_in_setup(
+#[allow(dead_code)]
+pub(crate) fn add_rotary_module_fixture_in_setup(
     project: &mut ProjectDocument,
     setup_idx: usize,
     preset: RotaryFixturePreset,
@@ -349,7 +352,8 @@ pub fn add_rotary_module_fixture_in_setup(
 /// Inserts a [`FixtureKind::ViseJaws`] from `preset` and `jaw_mode` directly into `setup`,
 /// allocating a unique ID and display name, marking setup operations Dirty, and returning the new
 /// fixture index.
-pub fn insert_vise_preset_in_setup(
+#[allow(dead_code)]
+pub(crate) fn insert_vise_preset_in_setup(
     setup: &mut Setup,
     preset: VisePreset,
     jaw_mode: InceptionJawMode,
@@ -377,7 +381,8 @@ pub fn insert_vise_preset_in_setup(
 
 /// Inserts a [`FixtureKind::ViseJaws`] from `preset` and `jaw_mode` into `project.setups[setup_idx]`,
 /// marking setup operations Dirty and returning the new fixture index.
-pub fn add_vise_preset_in_setup(
+#[allow(dead_code)]
+pub(crate) fn add_vise_preset_in_setup(
     project: &mut ProjectDocument,
     setup_idx: usize,
     preset: VisePreset,
@@ -389,7 +394,8 @@ pub fn add_vise_preset_in_setup(
 
 /// Inserts a configured [`FixtureKind::VBlock`] directly into `setup`, allocating a unique ID and
 /// display name, marking setup operations Dirty, and returning the new fixture index.
-pub fn insert_vblock_fixture_in_setup(setup: &mut Setup, spec: VBlockSpec) -> usize {
+#[allow(dead_code)]
+pub(crate) fn insert_vblock_fixture_in_setup(setup: &mut Setup, spec: VBlockSpec) -> usize {
     let id = next_unique_fixture_id(setup, "vblock");
     let n = setup
         .fixtures
@@ -413,7 +419,8 @@ pub fn insert_vblock_fixture_in_setup(setup: &mut Setup, spec: VBlockSpec) -> us
 
 /// Inserts a configured [`FixtureKind::VBlock`] into `project.setups[setup_idx]`,
 /// marking setup operations Dirty and returning the new fixture index.
-pub fn add_vblock_fixture_in_setup(
+#[allow(dead_code)]
+pub(crate) fn add_vblock_fixture_in_setup(
     project: &mut ProjectDocument,
     setup_idx: usize,
     spec: VBlockSpec,
@@ -424,7 +431,8 @@ pub fn add_vblock_fixture_in_setup(
 
 /// Inserts a configured [`FixtureKind::ParallelsPair`] directly into `setup`, allocating a unique
 /// ID and display name, marking setup operations Dirty, and returning the new fixture index.
-pub fn insert_parallels_fixture_in_setup(setup: &mut Setup, spec: ParallelsSpec) -> usize {
+#[allow(dead_code)]
+pub(crate) fn insert_parallels_fixture_in_setup(setup: &mut Setup, spec: ParallelsSpec) -> usize {
     let id = next_unique_fixture_id(setup, "parallels");
     let n = setup
         .fixtures
@@ -448,7 +456,8 @@ pub fn insert_parallels_fixture_in_setup(setup: &mut Setup, spec: ParallelsSpec)
 
 /// Inserts a configured [`FixtureKind::ParallelsPair`] into `project.setups[setup_idx]`,
 /// marking setup operations Dirty and returning the new fixture index.
-pub fn add_parallels_fixture_in_setup(
+#[allow(dead_code)]
+pub(crate) fn add_parallels_fixture_in_setup(
     project: &mut ProjectDocument,
     setup_idx: usize,
     spec: ParallelsSpec,
@@ -459,7 +468,11 @@ pub fn add_parallels_fixture_in_setup(
 
 /// Inserts a configured [`FixtureKind::SetupBlock123`] directly into `setup`, allocating a unique
 /// ID and display name, marking setup operations Dirty, and returning the new fixture index.
-pub fn insert_block123_fixture_in_setup(setup: &mut Setup, spec: SetupBlock123Spec) -> usize {
+#[allow(dead_code)]
+pub(crate) fn insert_block123_fixture_in_setup(
+    setup: &mut Setup,
+    spec: SetupBlock123Spec,
+) -> usize {
     let id = next_unique_fixture_id(setup, "block123");
     let n = setup
         .fixtures
@@ -488,7 +501,8 @@ pub fn insert_block123_fixture_in_setup(setup: &mut Setup, spec: SetupBlock123Sp
 
 /// Inserts a configured [`FixtureKind::SetupBlock123`] into `project.setups[setup_idx]`,
 /// marking setup operations Dirty and returning the new fixture index.
-pub fn add_block123_fixture_in_setup(
+#[allow(dead_code)]
+pub(crate) fn add_block123_fixture_in_setup(
     project: &mut ProjectDocument,
     setup_idx: usize,
     spec: SetupBlock123Spec,
@@ -502,7 +516,8 @@ pub fn add_block123_fixture_in_setup(
 /// When `snap_to_nearest_valid` is `true`, snaps `pin.grid` to the nearest in-bounds reamed-dowel
 /// (or combined) hole if needed. Enforces single `is_reference_datum` uniqueness per fixture plate
 /// and marks setup operations Dirty.
-pub fn add_plate_dowel_pin(
+#[allow(dead_code)]
+pub(crate) fn add_plate_dowel_pin(
     project: &mut ProjectDocument,
     setup_idx: usize,
     fixture_idx: usize,
@@ -559,7 +574,8 @@ pub fn add_plate_dowel_pin(
 
 /// Updates an existing [`FixturePlatePin`] at `pin_idx`, optionally snapping its grid coordinate
 /// to the nearest valid reamed dowel hole and preserving single `is_reference_datum` uniqueness.
-pub fn update_plate_dowel_pin(
+#[allow(dead_code)]
+pub(crate) fn update_plate_dowel_pin(
     project: &mut ProjectDocument,
     setup_idx: usize,
     fixture_idx: usize,
@@ -620,7 +636,8 @@ pub fn update_plate_dowel_pin(
 ///
 /// When `snap_to_nearest_valid` is `true`, snaps `clamp.bolt_grid` to the nearest in-bounds
 /// threaded (or combined) hole if needed, and marks setup operations Dirty.
-pub fn add_plate_clamp(
+#[allow(dead_code)]
+pub(crate) fn add_plate_clamp(
     project: &mut ProjectDocument,
     setup_idx: usize,
     fixture_idx: usize,
@@ -672,7 +689,8 @@ pub fn add_plate_clamp(
 
 /// Updates an existing [`FixturePlateClamp`] at `clamp_idx`, optionally snapping `bolt_grid` to the
 /// nearest valid threaded hole, and marks setup operations Dirty.
-pub fn update_plate_clamp(
+#[allow(dead_code)]
+pub(crate) fn update_plate_clamp(
     project: &mut ProjectDocument,
     setup_idx: usize,
     fixture_idx: usize,
@@ -724,7 +742,8 @@ pub fn update_plate_clamp(
 
 /// Removes a dowel pin or bolt-down clamp with `hardware_id` from a modular fixture plate,
 /// marking setup operations Dirty when an item was removed.
-pub fn remove_plate_hardware(
+#[allow(dead_code)]
+pub(crate) fn remove_plate_hardware(
     project: &mut ProjectDocument,
     setup_idx: usize,
     fixture_idx: usize,
@@ -754,7 +773,8 @@ pub fn remove_plate_hardware(
 }
 
 /// Duplicates `project.setups[setup_idx].fixtures[fixture_idx]` directly beneath it and marks ops Dirty.
-pub fn duplicate_fixture_in_setup(
+#[allow(dead_code)]
+pub(crate) fn duplicate_fixture_in_setup(
     project: &mut ProjectDocument,
     setup_idx: usize,
     fixture_idx: usize,
@@ -848,7 +868,7 @@ pub(crate) fn assign_material_preset_if_missing(project: &ProjectDocument, op: &
 
 /// Applies a computed [`FlipJigPlan`] to `project` against `project.setups[setup_idx]`, returning
 /// the index of the newly appended `setup2_flip`.
-pub fn apply_flip_jig_plan(
+pub(crate) fn apply_flip_jig_plan(
     project: &mut ProjectDocument,
     setup_idx: usize,
     mut plan: FlipJigPlan,
@@ -940,7 +960,10 @@ pub fn apply_flip_jig_plan(
 
 /// Applies a computed [`SoftJawPlan`]'s machining setup and pocket sketch to `project`, returning
 /// the index of the newly appended soft-jaw Setup when present.
-pub fn apply_soft_jaw_plan(project: &mut ProjectDocument, mut plan: SoftJawPlan) -> Option<usize> {
+pub(crate) fn apply_soft_jaw_plan(
+    project: &mut ProjectDocument,
+    mut plan: SoftJawPlan,
+) -> Option<usize> {
     let mut sj_setup = plan.machining_setup.take()?;
     let new_setup_id = next_unique_setup_id_with_base(project, &sj_setup.id);
     sj_setup.id = new_setup_id.clone();
@@ -973,7 +996,7 @@ pub fn apply_soft_jaw_plan(project: &mut ProjectDocument, mut plan: SoftJawPlan)
 ///   and generated localized facing / tabbed perimeter operations.
 /// - Inserts `setup2_flip_setup` immediately after Setup 1 and marks all affected operations and
 ///   downstream carryover dependents `Dirty`.
-pub fn apply_fixture_plate_workflow_plan(
+pub(crate) fn apply_fixture_plate_workflow_plan(
     project: &mut ProjectDocument,
     target_setup_idx: usize,
     mut plan: FixturePlateWorkflowPlan,

@@ -219,7 +219,7 @@ fn when_add_vblock_with_overhead_clamp(world: &mut BddWorld) -> Result<(), StepE
         .add_vblock_fixture(&mut project, 0, doc, model_ref, &spec)?;
     world.mark_driver_exercised();
 
-    world.project = Some(project);
+    world.install_project(project);
     world.setups_state.expanded_workholding.added_fixture_idx = Some(f_idx);
     world.setups_state.expanded_workholding.expected_vblock = Some(spec);
     Ok(())
@@ -345,7 +345,7 @@ fn when_add_low_profile_vise_step_jaws(world: &mut BddWorld) -> Result<(), StepE
     )?;
     world.mark_driver_exercised();
 
-    world.project = Some(project);
+    world.install_project(project);
     world.setups_state.expanded_workholding.added_fixture_idx = Some(f_idx);
     Ok(())
 }
@@ -484,7 +484,7 @@ fn when_add_low_profile_vise_serrated(world: &mut BddWorld) -> Result<(), StepEr
     )?;
     world.mark_driver_exercised();
 
-    world.project = Some(project);
+    world.install_project(project);
     world.setups_state.expanded_workholding.added_fixture_idx = Some(f_idx);
     Ok(())
 }
@@ -555,7 +555,7 @@ fn when_add_matched_parallels(world: &mut BddWorld) -> Result<(), StepError> {
         .add_parallels_fixture(&mut project, 0, doc, model_ref, &spec)?;
     world.mark_driver_exercised();
 
-    world.project = Some(project);
+    world.install_project(project);
     world.setups_state.expanded_workholding.added_fixture_idx = Some(f_idx);
     world.setups_state.expanded_workholding.expected_parallels = Some(spec);
     Ok(())
@@ -641,14 +641,14 @@ pub(crate) fn configure_encroaching_parallels_pass(world: &mut BddWorld) -> Resu
         op_filter: None,
     })?;
     if !gen_out.errors.is_empty() {
-        world.project = Some(project);
+        world.install_project(project);
         return Err(StepError::Execution(format!(
             "encroaching pass generation failed: {:?}",
             gen_out.errors
         )));
     }
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     world.cursor.sim_plan.preferred_resolution = Some(SimResolution::Standard);
     world.cursor.sim_plan.preferred_engine = Some(SimEngineKind::Heightmap);
     Ok(())
@@ -774,7 +774,7 @@ fn add_block123_with_orientation(
     world.mark_driver_exercised();
     world.record_observation("block123_height_mm", format!("{:.2}", spec.height_mm()));
 
-    world.project = Some(project);
+    world.install_project(project);
     world.setups_state.expanded_workholding.added_fixture_idx = Some(f_idx);
     world.setups_state.expanded_workholding.expected_block123 = Some(spec);
     Ok(())

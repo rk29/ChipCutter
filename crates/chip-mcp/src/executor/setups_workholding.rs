@@ -992,117 +992,159 @@ pub(crate) fn tool_workholding_add(
         None => None,
     };
 
-    let (added_idx, added_pin_id, added_clamp_id) = match kind {
-        "pin" => {
-            let plate_idx = find_fixture_plate_index(session.doc(), setup_idx, args)?;
-            let (gx, gy, has_explicit_grid) = parse_plate_grid_arg(args)?;
-            let default_dia = match &session.doc().setups[setup_idx].fixtures[plate_idx].kind {
-                FixtureKind::FixturePlate { dowel_hole_dia, .. } => dowel_hole_dia.value_mm,
-                _ => 6.0,
-            };
-            let diameter = opt_f64_strict(args, "diameter_mm")?.unwrap_or(default_dia);
-            let protrusion = opt_f64_strict(args, "protrusion_mm")?.unwrap_or(6.0);
-            let is_ref = arg_bool(args, "is_reference_datum")
-                .or_else(|| arg_bool(args, "reference_datum"))
-                .unwrap_or(false);
-            let snap = arg_bool(args, "snap_to_nearest_valid")
-                .or_else(|| arg_bool(args, "snap"))
-                .unwrap_or(!has_explicit_grid);
-            let pin_id = explicit_string_arg(args, "pin_id")?
-                .or(explicit_string_arg(args, "hardware_id")?)
-                .or(explicit_string_arg(args, "id")?)
-                .unwrap_or_default();
-            let pin_name =
-                explicit_string_arg(args, "name")?.unwrap_or_else(|| "Dowel Pin".to_string());
-            let pin = FixturePlatePin::new(
-                pin_id,
-                pin_name,
-                GridCoord { col: gx, row: gy },
-                diameter,
-                protrusion,
-                is_ref,
-            );
-            let outcome = session
-                .execute(ProjectCommand::AddPlateDowelPin {
-                    setup_idx,
-                    fixture_idx: plate_idx,
-                    pin,
-                    snap_to_nearest_valid: snap,
-                })
-                .map_err(|e| e.to_string())?;
-            let CommandOutcome::PlateDowelPinAdded { pin_id, .. } = outcome else {
-                return Err("unexpected command outcome for AddPlateDowelPin".to_string());
-            };
-            (plate_idx, Some(pin_id), None)
-        }
-        "plate_clamp" => {
-            let plate_idx = find_fixture_plate_index(session.doc(), setup_idx, args)?;
-            let (gx, gy, has_explicit_grid) = parse_plate_grid_arg(args)?;
-            let yaw_deg = opt_f64_strict(args, "yaw_deg")?.unwrap_or(0.0);
-            let snap = arg_bool(args, "snap_to_nearest_valid")
-                .or_else(|| arg_bool(args, "snap"))
-                .unwrap_or(!has_explicit_grid);
-            let (default_threaded_dia, plate_pitch) =
-                match &session.doc().setups[setup_idx].fixtures[plate_idx].kind {
-                    FixtureKind::FixturePlate {
-                        threaded_hole_dia,
-                        grid_pitch,
-                        ..
-                    } => (threaded_hole_dia.value_mm, grid_pitch.value_mm),
-                    _ => (6.0, 20.0),
+    let (added_idx, added_pin_id, added_clamp_id, invalidated_setup_ids, invalidated_op_ids) =
+        match kind {
+            "pin" => {
+                let plate_idx = find_fixture_plate_index(session.doc(), setup_idx, args)?;
+                let (gx, gy, has_explicit_grid) = parse_plate_grid_arg(args)?;
+                let default_dia = match &session.doc().setups[setup_idx].fixtures[plate_idx].kind {
+                    FixtureKind::FixturePlate { dowel_hole_dia, .. } => dowel_hole_dia.value_mm,
+                    _ => 6.0,
                 };
-            let explicit_bolt_dia = match opt_f64_strict(args, "bolt_diameter_mm")? {
-                Some(d) => Some(require_positive_mm("bolt_diameter_mm", d)?),
-                None => None,
-            };
-            let clamp_id = explicit_string_arg(args, "clamp_id")?
-                .or(explicit_string_arg(args, "hardware_id")?)
-                .or(explicit_string_arg(args, "id")?)
-                .unwrap_or_default();
-            let clamp_name =
-                explicit_string_arg(args, "name")?.unwrap_or_else(|| "Plate Clamp".to_string());
-            let mut clamp = FixturePlateClamp::default_for_pitch(
-                clamp_id,
-                clamp_name,
-                GridCoord { col: gx, row: gy },
-                yaw_deg,
-                default_threaded_dia,
-                plate_pitch,
-            );
-            if let Some(bd) = explicit_bolt_dia {
-                clamp.bolt_diameter = ParamLength::from_mm(bd);
+                let diameter = opt_f64_strict(args, "diameter_mm")?.unwrap_or(default_dia);
+                let protrusion = opt_f64_strict(args, "protrusion_mm")?.unwrap_or(6.0);
+                let is_ref = arg_bool(args, "is_reference_datum")
+                    .or_else(|| arg_bool(args, "reference_datum"))
+                    .unwrap_or(false);
+                let snap = arg_bool(args, "snap_to_nearest_valid")
+                    .or_else(|| arg_bool(args, "snap"))
+                    .unwrap_or(!has_explicit_grid);
+                let pin_id = explicit_string_arg(args, "pin_id")?
+                    .or(explicit_string_arg(args, "hardware_id")?)
+                    .or(explicit_string_arg(args, "id")?)
+                    .unwrap_or_default();
+                let pin_name =
+                    explicit_string_arg(args, "name")?.unwrap_or_else(|| "Dowel Pin".to_string());
+                let pin = FixturePlatePin::new(
+                    pin_id,
+                    pin_name,
+                    GridCoord { col: gx, row: gy },
+                    diameter,
+                    protrusion,
+                    is_ref,
+                );
+                let outcome = session
+                    .execute(ProjectCommand::AddPlateDowelPin {
+                        setup_idx,
+                        fixture_idx: plate_idx,
+                        pin,
+                        snap_to_nearest_valid: snap,
+                    })
+                    .map_err(|e| e.to_string())?;
+                let CommandOutcome::PlateDowelPinAdded {
+                    pin_id,
+                    invalidated_setup_ids,
+                    invalidated_op_ids,
+                    ..
+                } = outcome
+                else {
+                    return Err("unexpected command outcome for AddPlateDowelPin".to_string());
+                };
+                (
+                    plate_idx,
+                    Some(pin_id),
+                    None,
+                    invalidated_setup_ids,
+                    invalidated_op_ids,
+                )
             }
-            apply_plate_clamp_overrides(&mut clamp, args)?;
-            let outcome = session
-                .execute(ProjectCommand::AddPlateClamp {
+            "plate_clamp" => {
+                let plate_idx = find_fixture_plate_index(session.doc(), setup_idx, args)?;
+                let (gx, gy, has_explicit_grid) = parse_plate_grid_arg(args)?;
+                let yaw_deg = opt_f64_strict(args, "yaw_deg")?.unwrap_or(0.0);
+                let snap = arg_bool(args, "snap_to_nearest_valid")
+                    .or_else(|| arg_bool(args, "snap"))
+                    .unwrap_or(!has_explicit_grid);
+                let (default_threaded_dia, plate_pitch) =
+                    match &session.doc().setups[setup_idx].fixtures[plate_idx].kind {
+                        FixtureKind::FixturePlate {
+                            threaded_hole_dia,
+                            grid_pitch,
+                            ..
+                        } => (threaded_hole_dia.value_mm, grid_pitch.value_mm),
+                        _ => (6.0, 20.0),
+                    };
+                let explicit_bolt_dia = match opt_f64_strict(args, "bolt_diameter_mm")? {
+                    Some(d) => Some(require_positive_mm("bolt_diameter_mm", d)?),
+                    None => None,
+                };
+                let clamp_id = explicit_string_arg(args, "clamp_id")?
+                    .or(explicit_string_arg(args, "hardware_id")?)
+                    .or(explicit_string_arg(args, "id")?)
+                    .unwrap_or_default();
+                let clamp_name =
+                    explicit_string_arg(args, "name")?.unwrap_or_else(|| "Plate Clamp".to_string());
+                let mut clamp = FixturePlateClamp::default_for_pitch(
+                    clamp_id,
+                    clamp_name,
+                    GridCoord { col: gx, row: gy },
+                    yaw_deg,
+                    default_threaded_dia,
+                    plate_pitch,
+                );
+                if let Some(bd) = explicit_bolt_dia {
+                    clamp.bolt_diameter = ParamLength::from_mm(bd);
+                }
+                apply_plate_clamp_overrides(&mut clamp, args)?;
+                let outcome = session
+                    .execute(ProjectCommand::AddPlateClamp {
+                        setup_idx,
+                        fixture_idx: plate_idx,
+                        clamp,
+                        snap_to_nearest_valid: snap,
+                    })
+                    .map_err(|e| e.to_string())?;
+                let CommandOutcome::PlateClampAdded {
+                    clamp_id,
+                    invalidated_setup_ids,
+                    invalidated_op_ids,
+                    ..
+                } = outcome
+                else {
+                    return Err("unexpected command outcome for AddPlateClamp".to_string());
+                };
+                (
+                    plate_idx,
+                    None,
+                    Some(clamp_id),
+                    invalidated_setup_ids,
+                    invalidated_op_ids,
+                )
+            }
+            _ => {
+                let body = build_fixture_body_for_add(
+                    session.doc(),
                     setup_idx,
-                    fixture_idx: plate_idx,
-                    clamp,
-                    snap_to_nearest_valid: snap,
-                })
-                .map_err(|e| e.to_string())?;
-            let CommandOutcome::PlateClampAdded { clamp_id, .. } = outcome else {
-                return Err("unexpected command outcome for AddPlateClamp".to_string());
-            };
-            (plate_idx, None, Some(clamp_id))
-        }
-        _ => {
-            let body =
-                build_fixture_body_for_add(session.doc(), setup_idx, kind, args, margin_override)?;
-            let outcome = session
-                .execute(ProjectCommand::AddFixture {
-                    setup_idx,
-                    fixture: Box::new(body),
-                    register_fixture_model: None,
-                    undo_label: None,
-                })
-                .map_err(|e| e.to_string())?;
-            let CommandOutcome::FixtureAdded { fixture_idx, .. } = outcome else {
-                return Err("unexpected command outcome for AddFixture".to_string());
-            };
-            (fixture_idx, None, None)
-        }
-    };
+                    kind,
+                    args,
+                    margin_override,
+                )?;
+                let outcome = session
+                    .execute(ProjectCommand::AddFixture {
+                        setup_idx,
+                        fixture: Box::new(body),
+                        register_fixture_model: None,
+                        undo_label: None,
+                    })
+                    .map_err(|e| e.to_string())?;
+                let CommandOutcome::FixtureAdded {
+                    fixture_idx,
+                    invalidated_setup_ids,
+                    invalidated_op_ids,
+                    ..
+                } = outcome
+                else {
+                    return Err("unexpected command outcome for AddFixture".to_string());
+                };
+                (
+                    fixture_idx,
+                    None,
+                    None,
+                    invalidated_setup_ids,
+                    invalidated_op_ids,
+                )
+            }
+        };
 
     let project = session.doc();
     let composed_doc = assets
@@ -1134,6 +1176,8 @@ pub(crate) fn tool_workholding_add(
         "triangle_count": solid.map(|s| s.mesh_wcs.triangles.len()).unwrap_or(0),
         "aabb_min_wcs": solid.map(|s| [s.aabb_wcs.min.x, s.aabb_wcs.min.y, s.aabb_wcs.min.z]),
         "aabb_max_wcs": solid.map(|s| [s.aabb_wcs.max.x, s.aabb_wcs.max.y, s.aabb_wcs.max.z]),
+        "invalidated_setup_ids": invalidated_setup_ids,
+        "invalidated_op_ids": invalidated_op_ids,
     });
     if let Some(telemetry) = fixture_telemetry_json(f, resolved_setup.as_ref().map(|r| &r.stock))
         && let Some(obj) = resp.as_object_mut()

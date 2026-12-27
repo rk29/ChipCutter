@@ -21,8 +21,8 @@ use chip_cam::{
 };
 use chip_math::{DisplayUnit, ParamLength};
 use chip_project::{
-    FixturePlateWorkflowConfig, FlipAxis, FlipJigPinCount, ModelEntry, ProjectDocument,
-    apply_fixture_plate_workflow_plan, build_fixture_plate_workflow,
+    FixturePlateWorkflowConfig, FlipAxis, FlipJigPinCount, ModelEntry, ProjectCommand,
+    ProjectDocument, ProjectSession, QueryContext,
 };
 use chip_tools::{CutterGeometry, Tool};
 
@@ -84,16 +84,15 @@ pub fn build_fixture_plate_dowel_flip_project(
     cfg.include_perimeter_tabs = true;
     cfg.include_setup2_hat_facing = true;
 
-    if let Ok(plan) = build_fixture_plate_workflow(
-        doc,
-        &proj.setups[0],
-        &proj.sketches,
-        &proj.tools,
-        proj.display_units,
-        &cfg,
-    ) {
-        let _ = apply_fixture_plate_workflow_plan(&mut proj, 0, plan);
-    }
+    let mut session = ProjectSession::new(proj);
+    let ctx = QueryContext::empty().with_primary_cad(doc);
+    let _ = session.execute_with_context(
+        ProjectCommand::ApplyFixturePlateWizard {
+            setup_idx: 0,
+            config: Box::new(cfg),
+        },
+        &ctx,
+    );
 
-    proj
+    session.into_document()
 }

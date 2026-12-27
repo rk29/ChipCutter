@@ -8,8 +8,7 @@ use chip_cam::{BoxAnchor27, FixtureKind, FixturePlateClamp, GridCoord, HeightSpe
 use chip_demos::{GALLERY_CATALOG, SAMPLE_CATALOG, SampleCatalog};
 use chip_math::{DisplayUnit, EvalContext, ParamLength};
 use chip_project::{
-    ModelEntry, ModelRole, ProjectDocument, add_plate_clamp, compute_sha256_hex,
-    duplicate_fixture_in_setup,
+    ModelEntry, ModelRole, ProjectCommand, ProjectDocument, ProjectSession, compute_sha256_hex,
 };
 use chip_tools::{
     CoolantMode, CutterGeometry, CutterKind, SpindleDirection, Tool, ToolId,
@@ -274,9 +273,16 @@ impl InProcessDriver {
                 setup_idx,
                 fixture_idx,
             } => {
-                duplicate_fixture_in_setup(project, setup_idx, fixture_idx).ok_or_else(|| {
+                let mut session =
+                    ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+                let res = session.execute(ProjectCommand::DuplicateFixture {
+                    setup_idx,
+                    fixture_idx,
+                });
+                *project = session.into_document();
+                res.map_err(|e| {
                     StepError::Execution(format!(
-                        "duplicate_fixture_in_setup({setup_idx}, {fixture_idx}) failed"
+                        "DuplicateFixture({setup_idx}, {fixture_idx}) failed: {e}"
                     ))
                 })?;
                 let obs = summarize_block123_duplication(project, setup_idx)?;
@@ -297,10 +303,18 @@ impl InProcessDriver {
                 );
                 clamp.strap_length = ParamLength::from_mm(strap_length_mm);
                 clamp.nose_overhang = ParamLength::from_mm(nose_overhang_mm);
-                let _idx = add_plate_clamp(project, setup_idx, fixture_idx, clamp, true)
-                    .ok_or_else(|| {
-                        StepError::Execution("add_plate_clamp failed for fixture plate".into())
-                    })?;
+                let mut session =
+                    ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+                let res = session.execute(ProjectCommand::AddPlateClamp {
+                    setup_idx,
+                    fixture_idx,
+                    clamp,
+                    snap_to_nearest_valid: true,
+                });
+                *project = session.into_document();
+                res.map_err(|e| {
+                    StepError::Execution(format!("AddPlateClamp failed for fixture plate: {e}"))
+                })?;
                 let clamp_count = match &project.setups[setup_idx].fixtures[fixture_idx].kind {
                     FixtureKind::FixturePlate { clamps, .. } => clamps.len(),
                     _ => 0,

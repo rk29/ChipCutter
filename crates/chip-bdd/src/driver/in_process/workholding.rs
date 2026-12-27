@@ -3,18 +3,15 @@
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlateSlotIssue,
-    FixturePlateSlotIssueKind, GridCoord, InceptionJawMode, ParallelsSpec, PinWcsZDatum,
+    Block123Layout, FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin,
+    FixturePlateSlotIssue, GridCoord, InceptionJawMode, ParallelsSpec, PinWcsZDatum,
     SetupBlock123Spec, VBlockSpec, VisePreset, WcsOriginMode, validate_fixture_plate_slots,
 };
 use chip_math::DVec2;
 use chip_project::{
-    FixturePlateWorkflowConfig, FlipJigConfig, ModelEntry, ProjectDocument,
-    ProjectValidationReport, SoftJawConfig, add_block123_fixture_in_setup,
-    add_fixture_plate_in_setup, add_parallels_fixture_in_setup, add_plate_clamp,
-    add_plate_dowel_pin, add_vblock_fixture_in_setup, add_vise_preset_in_setup,
-    apply_fixture_plate_workflow_plan, build_fixture_plate_workflow, build_soft_jaw_plan,
-    build_two_sided_flip_jig, compute_sha256_hex, validate_project,
+    CommandOutcome, FixturePlateWorkflowConfig, FlipJigConfig, ModelEntry, ProjectCommand,
+    ProjectDocument, ProjectSession, ProjectValidationReport, QueryContext, SoftJawConfig,
+    build_soft_jaw_plan, build_two_sided_flip_jig, compute_sha256_hex, validate_project,
 };
 
 use crate::{
@@ -130,74 +127,105 @@ impl InProcessDriver {
         _model_bytes: Option<(&str, &[u8])>,
         req: &DriverFixturePlateRequest,
     ) -> Result<DriverFixturePlateSummary, StepError> {
-        let f_idx =
-            add_fixture_plate_in_setup(project, setup_idx, req.preset).ok_or_else(|| {
-                StepError::Execution(format!("failed to add fixture plate to setup {setup_idx}"))
-            })?;
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let f_idx = match session.execute(ProjectCommand::AddFixture {
+            setup_idx,
+            fixture: Box::new(FixtureBody::default_fixture_plate(
+                String::new(),
+                req.preset.short_name().to_string(),
+                req.preset,
+            )),
+            register_fixture_model: None,
+            undo_label: None,
+        }) {
+            Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) => fixture_idx,
+            Ok(other) => {
+                self.undo_history = std::mem::take(session.legacy_history_mut());
+                *project = session.into_document();
+                return Err(StepError::Execution(format!(
+                    "unexpected AddFixture outcome: {other:?}"
+                )));
+            }
+            Err(e) => {
+                self.undo_history = std::mem::take(session.legacy_history_mut());
+                *project = session.into_document();
+                return Err(StepError::Execution(format!(
+                    "failed to add fixture plate to setup {setup_idx}: {e}"
+                )));
+            }
+        };
 
-        // Test incompatible slot rejection on an isolated scratch clone without polluting `project`
+        // Test incompatible slot rejection on an isolated scratch session without polluting `project`
         let invalid_pin_rejected = if let Some(bad_grid) = req.invalid_pin_grid {
-            let mut scratch = project.clone();
-            let _ = add_plate_dowel_pin(
-                &mut scratch,
-                setup_idx,
-                f_idx,
-                FixturePlatePin::new("", "Invalid Slot Pin", bad_grid, 6.0, 6.0, false),
-                false,
-            );
-            let issues = extract_plate_slot_issues(&scratch, setup_idx, f_idx);
-            let val = validate_project(&scratch, None, Some(cad_doc));
-            issues
-                .iter()
-                .any(|i| i.kind == FixturePlateSlotIssueKind::PinOnNonReamedHole)
-                && val.error_count() > 0
+            let mut scratch = ProjectSession::new(session.doc().clone());
+            scratch
+                .execute(ProjectCommand::AddPlateDowelPin {
+                    setup_idx,
+                    fixture_idx: f_idx,
+                    pin: FixturePlatePin::new("", "Invalid Slot Pin", bad_grid, 6.0, 6.0, false),
+                    snap_to_nearest_valid: false,
+                })
+                .is_err()
         } else {
             false
         };
 
         let invalid_clamp_rejected = if let Some(bad_grid) = req.invalid_clamp_grid {
-            let mut scratch = project.clone();
-            let _ = add_plate_clamp(
-                &mut scratch,
-                setup_idx,
-                f_idx,
-                FixturePlateClamp::default_at("", "Invalid Slot Clamp", bad_grid, 0.0, 6.0),
-                false,
-            );
-            let issues = extract_plate_slot_issues(&scratch, setup_idx, f_idx);
-            let val = validate_project(&scratch, None, Some(cad_doc));
-            issues
-                .iter()
-                .any(|i| i.kind == FixturePlateSlotIssueKind::ClampOnNonThreadedHole)
-                && val.error_count() > 0
+            let mut scratch = ProjectSession::new(session.doc().clone());
+            scratch
+                .execute(ProjectCommand::AddPlateClamp {
+                    setup_idx,
+                    fixture_idx: f_idx,
+                    clamp: FixturePlateClamp::default_at(
+                        "",
+                        "Invalid Slot Clamp",
+                        bad_grid,
+                        0.0,
+                        6.0,
+                    ),
+                    snap_to_nearest_valid: false,
+                })
+                .is_err()
         } else {
             false
         };
 
         for pin in &req.pins {
-            add_plate_dowel_pin(
-                project,
+            if let Err(e) = session.execute(ProjectCommand::AddPlateDowelPin {
                 setup_idx,
-                f_idx,
-                pin.clone(),
-                req.snap_to_nearest_valid,
-            )
-            .ok_or_else(|| {
-                StepError::Execution(format!("failed to add dowel pin '{}'", pin.name))
-            })?;
+                fixture_idx: f_idx,
+                pin: pin.clone(),
+                snap_to_nearest_valid: req.snap_to_nearest_valid,
+            }) {
+                self.undo_history = std::mem::take(session.legacy_history_mut());
+                *project = session.into_document();
+                return Err(StepError::Execution(format!(
+                    "failed to add dowel pin '{}': {e}",
+                    pin.name
+                )));
+            }
         }
         for clamp in &req.clamps {
-            add_plate_clamp(
-                project,
+            if let Err(e) = session.execute(ProjectCommand::AddPlateClamp {
                 setup_idx,
-                f_idx,
-                clamp.clone(),
-                req.snap_to_nearest_valid,
-            )
-            .ok_or_else(|| {
-                StepError::Execution(format!("failed to add plate clamp '{}'", clamp.name))
-            })?;
+                fixture_idx: f_idx,
+                clamp: clamp.clone(),
+                snap_to_nearest_valid: req.snap_to_nearest_valid,
+            }) {
+                self.undo_history = std::mem::take(session.legacy_history_mut());
+                *project = session.into_document();
+                return Err(StepError::Execution(format!(
+                    "failed to add plate clamp '{}': {e}",
+                    clamp.name
+                )));
+            }
         }
+
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
 
         let validation_report = validate_project(project, None, Some(cad_doc));
         build_fixture_plate_summary(
@@ -256,27 +284,62 @@ impl InProcessDriver {
         _model_bytes: Option<(&str, &[u8])>,
         config: &FixturePlateWorkflowConfig,
     ) -> Result<DriverPlateFlipOutcome, StepError> {
-        let setup = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
-        let plan = build_fixture_plate_workflow(
-            cad_doc,
-            setup,
-            &project.sketches,
-            &project.tools,
-            project.display_units,
-            config,
-        )
-        .map_err(|e| StepError::Execution(format!("build_fixture_plate_workflow failed: {e}")))?;
-        let grid_pitch_mm = plan.grid_pitch_mm;
-        let pin_spacing_mm = plan.pin_spacing_mm;
-        let max_flip_alignment_error_mm = plan.max_flip_alignment_error_mm;
-        let pin_grid_coords = plan.pin_grid_coords.clone();
-        let setup2_pin_grid_coords = plan.setup2_pin_grid_coords.clone();
-        let clamp_grid_coords = plan.clamp_grid_coords.clone();
-        let report = apply_fixture_plate_workflow_plan(project, setup_idx, plan)
-            .map_err(|e| StepError::Execution(format!("apply_fixture_plate_workflow_plan: {e}")))?;
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let ctx = QueryContext::empty().with_primary_cad(cad_doc);
+        let res = session.execute_with_context(
+            ProjectCommand::ApplyFixturePlateWizard {
+                setup_idx,
+                config: Box::new(config.clone()),
+            },
+            &ctx,
+        );
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        let (
+            report,
+            grid_pitch_mm,
+            pin_spacing_mm,
+            max_flip_alignment_error_mm,
+            pin_grid_coords,
+            setup2_pin_grid_coords,
+            clamp_grid_coords,
+        ) = match res.map_err(|e| StepError::Execution(format!("ApplyFixturePlateWizard: {e}")))? {
+            CommandOutcome::FixturePlateWizardApplied {
+                report,
+                grid_pitch_mm,
+                pin_spacing_mm,
+                max_flip_alignment_error_mm,
+                pin_grid_coords,
+                setup2_pin_grid_coords,
+                clamp_grid_coords,
+                ..
+            } => (
+                report,
+                grid_pitch_mm,
+                pin_spacing_mm,
+                max_flip_alignment_error_mm,
+                pin_grid_coords
+                    .into_iter()
+                    .map(|[c, r]| GridCoord::new(c, r))
+                    .collect(),
+                setup2_pin_grid_coords
+                    .into_iter()
+                    .map(|[c, r]| GridCoord::new(c, r))
+                    .collect(),
+                clamp_grid_coords
+                    .into_iter()
+                    .map(|[c, r]| GridCoord::new(c, r))
+                    .collect(),
+            ),
+            other => {
+                return Err(StepError::Execution(format!(
+                    "unexpected ApplyFixturePlateWizard outcome: {other:?}"
+                )));
+            }
+        };
 
         Ok(DriverPlateFlipOutcome {
             preset: config.plate_preset,
@@ -303,9 +366,32 @@ impl InProcessDriver {
         preset: VisePreset,
         jaw_mode: InceptionJawMode,
     ) -> Result<usize, StepError> {
-        add_vise_preset_in_setup(project, setup_idx, preset, jaw_mode).ok_or_else(|| {
-            StepError::Execution(format!("failed to add vise preset to setup #{setup_idx}"))
-        })
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let res = session.execute(ProjectCommand::AddFixture {
+            setup_idx,
+            fixture: Box::new(FixtureBody::default_vise_preset(
+                String::new(),
+                preset.short_name().to_string(),
+                preset,
+                jaw_mode,
+            )),
+            register_fixture_model: None,
+            undo_label: None,
+        });
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        match res {
+            Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) => Ok(fixture_idx),
+            Ok(other) => Err(StepError::Execution(format!(
+                "unexpected AddFixture outcome: {other:?}"
+            ))),
+            Err(e) => Err(StepError::Execution(format!(
+                "failed to add vise preset to setup #{setup_idx}: {e}"
+            ))),
+        }
     }
 
     pub(super) fn add_vblock_fixture_impl(
@@ -316,9 +402,29 @@ impl InProcessDriver {
         _model_bytes: Option<(&str, &[u8])>,
         spec: &VBlockSpec,
     ) -> Result<usize, StepError> {
-        add_vblock_fixture_in_setup(project, setup_idx, spec.clone()).ok_or_else(|| {
-            StepError::Execution(format!("failed to add V-block to setup #{setup_idx}"))
-        })
+        let mut body = FixtureBody::default_vblock(String::new(), "Precision V-Block".to_string());
+        body.kind = FixtureKind::VBlock(Box::new(spec.clone()));
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let res = session.execute(ProjectCommand::AddFixture {
+            setup_idx,
+            fixture: Box::new(body),
+            register_fixture_model: None,
+            undo_label: None,
+        });
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        match res {
+            Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) => Ok(fixture_idx),
+            Ok(other) => Err(StepError::Execution(format!(
+                "unexpected AddFixture outcome: {other:?}"
+            ))),
+            Err(e) => Err(StepError::Execution(format!(
+                "failed to add V-block to setup #{setup_idx}: {e}"
+            ))),
+        }
     }
 
     pub(super) fn add_parallels_fixture_impl(
@@ -329,9 +435,33 @@ impl InProcessDriver {
         _model_bytes: Option<(&str, &[u8])>,
         spec: &ParallelsSpec,
     ) -> Result<usize, StepError> {
-        add_parallels_fixture_in_setup(project, setup_idx, spec.clone()).ok_or_else(|| {
-            StepError::Execution(format!("failed to add parallels to setup #{setup_idx}"))
-        })
+        let mut body = FixtureBody::default_parallels_pair(
+            String::new(),
+            spec.preset.short_name().to_string(),
+            spec.preset,
+        );
+        body.kind = FixtureKind::ParallelsPair(Box::new(spec.clone()));
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let res = session.execute(ProjectCommand::AddFixture {
+            setup_idx,
+            fixture: Box::new(body),
+            register_fixture_model: None,
+            undo_label: None,
+        });
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        match res {
+            Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) => Ok(fixture_idx),
+            Ok(other) => Err(StepError::Execution(format!(
+                "unexpected AddFixture outcome: {other:?}"
+            ))),
+            Err(e) => Err(StepError::Execution(format!(
+                "failed to add parallels to setup #{setup_idx}: {e}"
+            ))),
+        }
     }
 
     pub(super) fn add_block123_fixture_impl(
@@ -342,9 +472,34 @@ impl InProcessDriver {
         _model_bytes: Option<(&str, &[u8])>,
         spec: &SetupBlock123Spec,
     ) -> Result<usize, StepError> {
-        add_block123_fixture_in_setup(project, setup_idx, spec.clone()).ok_or_else(|| {
-            StepError::Execution(format!("failed to add 1-2-3 block to setup #{setup_idx}"))
-        })
+        let base = if spec.layout == Block123Layout::RiserPair {
+            "1-2-3 Setup Blocks"
+        } else {
+            "1-2-3 Setup Block"
+        };
+        let mut body = FixtureBody::default_setup_block_123(String::new(), base.to_string());
+        body.kind = FixtureKind::SetupBlock123(Box::new(spec.clone()));
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let res = session.execute(ProjectCommand::AddFixture {
+            setup_idx,
+            fixture: Box::new(body),
+            register_fixture_model: None,
+            undo_label: None,
+        });
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        match res {
+            Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) => Ok(fixture_idx),
+            Ok(other) => Err(StepError::Execution(format!(
+                "unexpected AddFixture outcome: {other:?}"
+            ))),
+            Err(e) => Err(StepError::Execution(format!(
+                "failed to add 1-2-3 block to setup #{setup_idx}: {e}"
+            ))),
+        }
     }
 }
 

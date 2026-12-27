@@ -19,15 +19,14 @@ use chip_cad::{
     snap_mesh_hit_to_measure_target,
 };
 use chip_cam::{
-    FixturePlateClamp, FixturePlatePin, OperationKind, RotaryFixturePreset, VisePreset,
+    FixtureBody, FixturePlateClamp, FixturePlatePin, InceptionJawMode, OperationKind,
+    ParallelsPreset, RotaryFixturePreset, VisePreset,
 };
-use chip_math::{DVec3, DisplayUnit, Ray3, RigidFrame3};
+use chip_math::{DVec2, DVec3, DisplayUnit, Ray3, RigidFrame3};
 use chip_project::{
     CommandOutcome, JobDispatcher, ProjectCommand, ProjectDocument, ProjectSession,
-    QuickFixturePreset, ToolpathCache, add_fixture_preset_in_setup, export_all_setups_to_dir,
-    is_flatpak_document_portal_path, move_fixture_to_slot_in_project,
-    move_sketch_to_slot_in_project, pick_pin_tool, remove_plate_hardware, update_plate_clamp,
-    update_plate_dowel_pin,
+    QuickFixturePreset, ToolpathCache, export_all_setups_to_dir, is_flatpak_document_portal_path,
+    move_sketch_to_slot_in_project, pick_pin_tool,
 };
 use chip_tools::default_starter_tool_library;
 
@@ -550,13 +549,32 @@ impl InProcessDriver {
                 region_id: promoted_shared_id.clone(),
             })
             .is_ok();
+        let pin_updated = session
+            .execute(ProjectCommand::UpdatePlateDowelPin {
+                setup_idx,
+                fixture_idx,
+                pin_idx: 0,
+                pin: updated_pin,
+                snap_to_nearest_valid: true,
+            })
+            .is_ok();
+        let clamp_updated = session
+            .execute(ProjectCommand::UpdatePlateClamp {
+                setup_idx,
+                fixture_idx,
+                clamp_idx: 0,
+                clamp: updated_clamp,
+                snap_to_nearest_valid: true,
+            })
+            .is_ok();
+        let hardware_removed = session
+            .execute(ProjectCommand::RemovePlateHardware {
+                setup_idx,
+                fixture_idx,
+                hardware_id: remove_hardware_id.to_string(),
+            })
+            .is_ok();
         *project = session.into_document();
-        let pin_updated =
-            update_plate_dowel_pin(project, setup_idx, fixture_idx, 0, updated_pin, true);
-        let clamp_updated =
-            update_plate_clamp(project, setup_idx, fixture_idx, 0, updated_clamp, true);
-        let hardware_removed =
-            remove_plate_hardware(project, setup_idx, fixture_idx, remove_hardware_id);
 
         // Also exercise canonical setup/op/keep-out/fixture-preset mutation helpers on a
         // short-lived scratch lifecycle, cleaning up temporary additions so validation stays clean.
@@ -644,27 +662,77 @@ impl InProcessDriver {
             .iter()
             .map(|p| p.menu_label())
             .collect();
-        for preset in [
-            QuickFixturePreset::BoxKeepOut,
-            QuickFixturePreset::CylinderKeepOut,
-            QuickFixturePreset::ViseJaws,
-            QuickFixturePreset::VisePreset(VisePreset::InceptionLowProfile),
-            QuickFixturePreset::VBlock,
-            QuickFixturePreset::ParallelsPair,
-            QuickFixturePreset::SetupBlock123,
-            QuickFixturePreset::ToeClamp,
-            QuickFixturePreset::Spoilboard,
-            QuickFixturePreset::RotaryModule(RotaryFixturePreset::CarveraAir4thAxis),
+        let mut fix_session =
+            ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        for body in [
+            FixtureBody::default_box_keepout(
+                String::new(),
+                "Keep-Out Box 1".to_string(),
+                DVec3::new(50.0, 0.0, 0.0),
+            ),
+            FixtureBody::default_cylinder_keepout(
+                String::new(),
+                "Keep-Out Pin 1".to_string(),
+                DVec2::new(-30.0, 30.0),
+                -15.0,
+                10.0,
+            ),
+            FixtureBody::default_vise(String::new(), "Machinist Vise 1".to_string()),
+            FixtureBody::default_vise_preset(
+                String::new(),
+                VisePreset::InceptionLowProfile.short_name().to_string(),
+                VisePreset::InceptionLowProfile,
+                InceptionJawMode::Serrated,
+            ),
+            FixtureBody::default_vblock(String::new(), "Precision V-Block".to_string()),
+            FixtureBody::default_parallels_pair(
+                String::new(),
+                ParallelsPreset::Thin3mm.short_name().to_string(),
+                ParallelsPreset::Thin3mm,
+            ),
+            FixtureBody::default_setup_block_123(String::new(), "1-2-3 Setup Block".to_string()),
+            FixtureBody::default_toe_clamp(
+                String::new(),
+                "Toe Clamp 1".to_string(),
+                DVec2::new(40.0, 0.0),
+                0.0,
+            ),
+            FixtureBody::default_spoilboard(String::new(), "MDF Spoilboard".to_string()),
+            FixtureBody::default_rotary_module(
+                String::new(),
+                RotaryFixturePreset::CarveraAir4thAxis
+                    .short_name()
+                    .to_string(),
+                RotaryFixturePreset::CarveraAir4thAxis,
+            ),
         ] {
-            if let Some(fidx) = add_fixture_preset_in_setup(project, setup_idx, preset) {
+            if let Ok(CommandOutcome::FixtureAdded {
+                fixture_idx: fidx, ..
+            }) = fix_session.execute(ProjectCommand::AddFixture {
+                setup_idx,
+                fixture: Box::new(body),
+                register_fixture_model: None,
+                undo_label: None,
+            }) {
                 if fidx > 0 {
-                    let _ = move_fixture_to_slot_in_project(project, setup_idx, fidx, 0);
-                    project.setups[setup_idx].fixtures.remove(0);
+                    let _ = fix_session.execute(ProjectCommand::ReorderFixture {
+                        setup_idx,
+                        from_idx: fidx,
+                        to_slot: 0,
+                    });
+                    let _ = fix_session.execute(ProjectCommand::RemoveFixture {
+                        setup_idx,
+                        fixture_idx: 0,
+                    });
                 } else {
-                    project.setups[setup_idx].fixtures.remove(fidx);
+                    let _ = fix_session.execute(ProjectCommand::RemoveFixture {
+                        setup_idx,
+                        fixture_idx: fidx,
+                    });
                 }
             }
         }
+        *project = fix_session.into_document();
         let _ = pick_pin_tool(&starter.tools, 6.0);
         let _ = is_flatpak_document_portal_path(Path::new("/run/user/1000/doc/abc123/part.step"));
         let _ =
@@ -754,10 +822,30 @@ impl InProcessDriver {
         updated_pin: FixturePlatePin,
         updated_clamp: FixturePlateClamp,
     ) -> Result<(bool, bool), StepError> {
-        let pin_updated =
-            update_plate_dowel_pin(project, setup_idx, fixture_idx, 0, updated_pin, true);
-        let clamp_updated =
-            update_plate_clamp(project, setup_idx, fixture_idx, 0, updated_clamp, true);
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let pin_updated = session
+            .execute(ProjectCommand::UpdatePlateDowelPin {
+                setup_idx,
+                fixture_idx,
+                pin_idx: 0,
+                pin: updated_pin,
+                snap_to_nearest_valid: true,
+            })
+            .is_ok();
+        let clamp_updated = session
+            .execute(ProjectCommand::UpdatePlateClamp {
+                setup_idx,
+                fixture_idx,
+                clamp_idx: 0,
+                clamp: updated_clamp,
+                snap_to_nearest_valid: true,
+            })
+            .is_ok();
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
         Ok((pin_updated, clamp_updated))
     }
 
@@ -768,11 +856,19 @@ impl InProcessDriver {
         fixture_idx: usize,
         remove_hardware_id: &str,
     ) -> Result<bool, StepError> {
-        Ok(remove_plate_hardware(
-            project,
-            setup_idx,
-            fixture_idx,
-            remove_hardware_id,
-        ))
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let ok = session
+            .execute(ProjectCommand::RemovePlateHardware {
+                setup_idx,
+                fixture_idx,
+                hardware_id: remove_hardware_id.to_string(),
+            })
+            .is_ok();
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        Ok(ok)
     }
 }

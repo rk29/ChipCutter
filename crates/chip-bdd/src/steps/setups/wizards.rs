@@ -82,7 +82,7 @@ fn given_setup_with_3d_part_model(world: &mut BddWorld) -> Result<(), StepError>
     project.setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(doc);
     world.set_primary_model_bytes("bdd_flip_jig_part.step", step_bytes);
     world.setups_state.part_size_xyz_mm = [lx, ly, lz];

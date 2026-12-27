@@ -15,6 +15,7 @@ mod p52_ops;
 mod p53_ops;
 mod p54_ops;
 mod p55_ops;
+pub(crate) mod p56_ops;
 mod sim_post_bundle;
 mod workholding;
 
@@ -63,6 +64,7 @@ pub struct InProcessDriver {
     pub(super) p53_session: Option<chip_project::ProjectSession>,
     pub(super) p54_session: Option<chip_project::ProjectSession>,
     pub(super) p55_session: Option<chip_project::ProjectSession>,
+    pub(super) p56_session: Option<chip_project::ProjectSession>,
     pub(super) p54_sim_results: std::collections::BTreeMap<String, chip_sim::SetupSimulationResult>,
 }
 
@@ -752,42 +754,30 @@ impl BddDriver for InProcessDriver {
         model_files: &std::collections::BTreeMap<String, Vec<u8>>,
     ) -> Result<(), StepError> {
         let part_cads = crate::driver::load_part_cads_from_files(project, model_files)?;
-        project.seed_setup_part_placements(
-            setup_idx,
-            &part_cads,
-            part_key.body_index.map(|_| part_key.model_id.as_str()),
+        let ctx = chip_project::QueryContext::empty().with_cad_docs(&part_cads);
+        let mut session = chip_project::ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
         );
-        let existing = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?
-            .part_placements
-            .iter()
-            .find(|p| p.matches_key(&part_key.model_id, part_key.body_index))
-            .cloned()
-            .unwrap_or_else(|| match part_key.body_index {
-                Some(bi) => chip_cam::SetupPartPlacement::for_body(
-                    part_key.model_id.clone(),
-                    bi,
-                    part_cads
-                        .get(&part_key.model_id)
-                        .and_then(|d| d.body_display_name(chip_cad::BodyId(bi)))
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string),
-                ),
-                None => chip_cam::SetupPartPlacement::new(part_key.model_id.clone()),
-            });
-        let updated = chip_cam::SetupPartPlacement {
-            model_id: part_key.model_id.clone(),
-            body_index: part_key.body_index,
-            included: included.unwrap_or(existing.included),
-            transform: transform.unwrap_or(existing.transform),
-            ..existing
-        };
-        updated
-            .validate()
-            .map_err(|e| StepError::Execution(format!("invalid part placement: {e}")))?;
-        project.apply_setup_part_placement(setup_idx, updated);
+        let res = session.execute_with_context(
+            chip_project::ProjectCommand::SetSetupPartPlacement {
+                setup_idx,
+                model_id: part_key.model_id.clone(),
+                body_index: part_key.body_index,
+                instance_id: None,
+                transform,
+                patch: None,
+                mirror_x: None,
+                mirror_y: None,
+                included,
+                z_ground: None,
+                undo_label: None,
+            },
+            &ctx,
+        );
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        res.map_err(|e| StepError::Execution(format!("invalid part placement: {e}")))?;
         Ok(())
     }
 
@@ -1496,8 +1486,23 @@ impl BddDriver for InProcessDriver {
         self.p55_execute_impl(project, req)
     }
 
+    fn p56_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+        cad_doc: Option<&CadDocument>,
+        _cad_revision: u64,
+        _cache: &mut ToolpathCache,
+        req: crate::driver::p56_types::P56CommandRequest,
+    ) -> Result<crate::driver::p56_types::P56CommandOutcome, StepError> {
+        self.p56_execute_impl(project, model_files, cad_doc, req)
+    }
+
     fn is_prefix_snapshot_eligible(&self) -> bool {
-        self.p53_session.is_none() && self.p54_session.is_none() && self.p55_session.is_none()
+        self.p53_session.is_none()
+            && self.p54_session.is_none()
+            && self.p55_session.is_none()
+            && self.p56_session.is_none()
     }
 
     fn snapshot_driver_state(&self) -> Option<crate::prefix_cache::DriverPrefixState> {

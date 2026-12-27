@@ -8,9 +8,9 @@
 use chip_cad::{CadDocument, load_model_bytes_cad_doc};
 use chip_demos::{SampleBuildContext, SampleId};
 use chip_project::{
-    SetupSimRequest, ToolpathCache, compute_sha256_hex, generate_project_blocking_with_parts,
-    load_project_part_cads, nest_setup_sheet, simulate_project_setup_with_parts,
-    validate_project_with_parts,
+    CommandOutcome, ProjectCommand, ProjectSession, QueryContext, SetupSimRequest, ToolpathCache,
+    compute_sha256_hex, generate_project_blocking_with_parts, load_project_part_cads,
+    simulate_project_setup_with_parts, validate_project_with_parts,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
 use chip_tools::default_starter_tool_library;
@@ -49,8 +49,21 @@ fn verify_phase47_sample_end_to_end(sample_id: SampleId, expect_shared_bridges: 
 
     // 2. If sheet-nested, verify re-nesting metrics deterministically
     if let Some(nest_spec) = proj.setups[0].sheet_nest.clone() {
-        let mut probe = proj.clone();
-        let rep = nest_setup_sheet(&mut probe, 0, &part_cads, &nest_spec).unwrap();
+        let mut session = ProjectSession::new(proj.clone());
+        let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+        let rep = match session
+            .execute_with_context(
+                ProjectCommand::NestSetupSheet {
+                    setup_idx: 0,
+                    spec: Box::new(nest_spec),
+                },
+                &ctx,
+            )
+            .unwrap()
+        {
+            CommandOutcome::SetupSheetNested { report, .. } => report,
+            other => panic!("expected SetupSheetNested, got {other:?}"),
+        };
         assert_eq!(rep.placed_count, 5, "[{slug}] expected 5 nested parts");
         assert!(
             rep.unplaced_overflow.is_empty(),

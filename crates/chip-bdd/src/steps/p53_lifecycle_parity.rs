@@ -128,6 +128,23 @@ fn dispatch_p53(
 }
 
 fn when_p53_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.p56.has_pending_undo {
+        match world.dispatch_p56(crate::driver::p56_types::P56CommandRequest::Undo)? {
+            crate::driver::p56_types::P56CommandOutcome::Undone { label } => {
+                world.record_observation(
+                    "undo_label",
+                    label.clone().unwrap_or_else(|| "<none>".to_string()),
+                );
+                world.p53.last_undo_label = label;
+                return Ok(());
+            }
+            other => {
+                return Err(StepError::Execution(format!(
+                    "unexpected p56 Undo outcome: {other:?}"
+                )));
+            }
+        }
+    }
     if world.p55.has_pending_undo {
         match world.dispatch_p55(crate::driver::p55_types::P55CommandRequest::Undo)? {
             crate::driver::p55_types::P55CommandOutcome::Undone { label } => {
@@ -701,7 +718,12 @@ fn then_downstream_rest_op_out_of_date(world: &mut BddWorld) -> Result<(), StepE
         .rest_op_id
         .as_deref()
         .ok_or_else(|| StepError::MissingState("rest_op_id".to_string()))?;
-    verify_rest_op_out_of_date(project, world.active_setup_idx, rest_id)
+    let setup_idx = project
+        .setups
+        .iter()
+        .position(|s| s.operations.iter().any(|o| o.id == rest_id))
+        .unwrap_or(world.active_setup_idx);
+    verify_rest_op_out_of_date(project, setup_idx, rest_id)
 }
 
 fn then_setup_request_rejected_with_fault(

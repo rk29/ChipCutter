@@ -412,7 +412,7 @@ fn make_summary(pl: &SetupPartPlacement, aabb: &Aabb3) -> ArrangedPartSummary {
 /// Validates all options, selectors, and CAD bounds before mutating `project`, then updates
 /// `Setup.part_placements` and marks Setup operations (plus downstream carryover dependents)
 /// `Dirty`.
-pub fn arrange_setup_parts(
+pub(crate) fn arrange_setup_parts(
     project: &mut ProjectDocument,
     setup_idx: usize,
     part_cads: &BTreeMap<String, CadDocument>,
@@ -523,7 +523,7 @@ pub fn arrange_setup_parts(
 
 /// Aligns selected (or all included) parts in `project.setups[setup_idx]` to a shared reference
 /// plane/axis (`Bottoms`, `Tops`, `CenterX`, `CenterY`) without disturbing non-selected parts.
-pub fn align_setup_parts(
+pub(crate) fn align_setup_parts(
     project: &mut ProjectDocument,
     setup_idx: usize,
     part_cads: &BTreeMap<String, CadDocument>,

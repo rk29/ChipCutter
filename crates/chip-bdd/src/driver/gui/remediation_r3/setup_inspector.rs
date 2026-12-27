@@ -1273,7 +1273,19 @@ pub(super) fn seed_invalid_fixture_plate_pin(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<(), StepError> {
-    add_smw_fixture_plate_precondition(app, ctx)?;
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Fixtures);
+
+    {
+        let mut ui = UiDriver::inspector(app, ctx);
+        let _ = ui.settle(2, "plate_hw_start")?;
+        if !ui.select_combo_containing("+ Fixture Plate", "SMW Metric 20")? {
+            return Err(StepError::Execution(
+                "failed to add SMW Metric 20 fixture plate".to_string(),
+            ));
+        }
+    }
     let _ = mount_fixture_plate_pins_and_ref_datum(app, ctx)?;
     let mut ui = UiDriver::inspector(app, ctx);
     let _ = ui.settle(2, "plate_invalid_pin_prep")?;
@@ -1292,6 +1304,7 @@ pub(super) fn seed_invalid_fixture_plate_pin(
         ],
         "set_pin_col_0",
     )?;
+    let _ = ui.select_row_combo_containing("Hole Pattern", "Alternating Checkerboard")?;
     let _ = ui.settle(2, "pin_invalid_check")?;
     if !(ui.has_text_containing("slot error") || ui.has_text_containing("ERR")) {
         return Err(StepError::Execution(

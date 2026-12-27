@@ -236,7 +236,7 @@ fn build_plate_part_project(
         setup.operations.push(face);
     }
     project.setups = vec![setup];
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(cad_doc);
     world.primary_model_bytes = Some((file.to_string(), step_bytes));
     world.active_setup_idx = 0;
@@ -324,7 +324,7 @@ fn given_setup_with_plate_and_named_ref_pin(world: &mut BddWorld) -> Result<(), 
     world.fixture_plate.baseline_resolved = Some(baseline);
     world.fixture_plate.ref_pin_grid = Some(pin_grid);
     world.fixture_plate.plate_summary = Some(summary);
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -386,7 +386,7 @@ pub(crate) fn when_add_plate_with_grid_snapped_hardware(
     world.mark_driver_exercised();
     world.fixture_plate.selected_preset = Some(preset);
     world.fixture_plate.plate_summary = Some(summary);
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -469,7 +469,7 @@ pub(crate) fn when_run_plate_flip_wizard(world: &mut BddWorld) -> Result<(), Ste
 
     world.mark_driver_exercised();
     world.fixture_plate.flip_outcome = Some(outcome);
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -493,7 +493,7 @@ fn anchor_wcs_to_pin_with_z_datum(
     )?;
 
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     Ok(datum)
 }
 
@@ -530,7 +530,7 @@ fn when_keep_center_wcs_with_probe_macro(world: &mut BddWorld) -> Result<(), Ste
         .set_probed_pin_wcs(&mut project, 0, &cad_doc, mb, None, true)?;
     world.fixture_plate.center_wcs_datum = Some(center);
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -554,7 +554,7 @@ fn when_post_fixture_plate_gcode_grbl(world: &mut BddWorld) -> Result<(), StepEr
     world.fixture_plate.grbl_macro_gcode =
         post_setup0(world, &project, &cad_doc, &grbl, "center_wcs_grbl")?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -565,7 +565,7 @@ fn when_post_fixture_plate_gcode_linuxcnc(world: &mut BddWorld) -> Result<(), St
     world.fixture_plate.linuxcnc_macro_gcode =
         post_setup0(world, &project, &cad_doc, &linuxcnc, "center_wcs_linuxcnc")?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 

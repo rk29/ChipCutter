@@ -54,28 +54,18 @@ pub use document::{
     effective_placements_for_setup_parts, is_flatpak_document_portal_path,
     load_model_entry_cad_doc_from_project, load_raw_model_entry_cad_doc_from_project,
     portable_model_path, read_project_asset_bytes, resolve_model_path,
-    seed_setup_part_placements_for_parts, setup_requires_volumetric_sim,
+    setup_requires_volumetric_sim,
 };
 pub use history::UndoHistory;
 pub use mutations::{
-    QuickFixturePreset, add_block123_fixture_in_setup, add_fixture_plate_in_setup,
-    add_fixture_preset_in_setup, add_parallels_fixture_in_setup, add_plate_clamp,
-    add_plate_dowel_pin, add_rotary_module_fixture_in_setup, add_sketch_entity_preset_in_project,
-    add_vblock_fixture_in_setup, add_vise_preset_in_setup, apply_fixture_plate_workflow_plan,
-    apply_flip_jig_plan, apply_soft_jaw_plan, duplicate_fixture_in_setup,
-    duplicate_sketch_entity_in_sketch, duplicate_sketch_in_project,
-    insert_block123_fixture_in_setup, insert_parallels_fixture_in_setup,
-    insert_vblock_fixture_in_setup, insert_vise_preset_in_setup, mark_sketch_dependent_ops_dirty,
-    move_fixture_to_slot_in_project, move_sketch_entity_to_slot_in_project,
-    move_sketch_to_slot_in_project, next_unique_setup_id_with_base, next_work_offset_slot,
-    pick_flat_endmill_id, pick_pin_tool, remap_index_after_slot_move, remove_plate_hardware,
-    snapshot_rest_upstream_ids, update_plate_clamp, update_plate_dowel_pin,
+    QuickFixturePreset, add_sketch_entity_preset_in_project, duplicate_sketch_entity_in_sketch,
+    duplicate_sketch_in_project, mark_sketch_dependent_ops_dirty,
+    move_sketch_entity_to_slot_in_project, move_sketch_to_slot_in_project,
+    next_unique_setup_id_with_base, next_work_offset_slot, pick_flat_endmill_id, pick_pin_tool,
+    remap_index_after_slot_move,
 };
-pub use nesting::{NestError, SHEET_NEST_PATTERN_ID, nest_setup_sheet};
-pub use patterns::{
-    PartPatternReport, PatternError, RemovePatternReport, apply_part_pattern, next_pattern_id,
-    rebuild_pattern_placements, remove_part_pattern,
-};
+pub use nesting::{NestError, SHEET_NEST_PATTERN_ID};
+pub use patterns::{PartPatternReport, PatternError, RemovePatternReport};
 pub use pipeline::{
     AllSetupsSimRequest, BatchExportSummary, BatchSetupExportItem, ReadySetupOperation,
     SetupPostRequest, SetupSimRequest, build_post_fixture_datum, collect_ready_setup_operations,
@@ -86,8 +76,7 @@ pub use pipeline::{
 };
 pub use placement::{
     AlignPartsReport, ArrangePartsOptions, ArrangePartsReport, ArrangedPartSummary, PartAlignMode,
-    PlacementError, SetupArrangeMode, ZGroundMode, align_setup_parts, arrange_setup_parts,
-    parse_part_key_selector, parse_part_selector,
+    PlacementError, SetupArrangeMode, ZGroundMode, parse_part_key_selector, parse_part_selector,
 };
 pub use query::{
     Block123ClearanceReadout, ClampClearanceReadout, FlipJigDowelReadout,

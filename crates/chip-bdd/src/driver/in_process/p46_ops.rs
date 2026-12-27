@@ -4,12 +4,11 @@
 use std::collections::BTreeMap;
 
 use chip_cad::{BodyId, CadDocument, load_model_bytes_cad_doc};
-use chip_cam::SetupPartPlacement;
 use chip_math::DVec3;
 use chip_project::{
-    ArrangePartsOptions, PartAlignMode, ProjectDocument, SetupArrangeMode, ZGroundMode,
-    align_setup_parts, arrange_setup_parts, compose_setup_cad_document,
-    mark_sketch_dependent_ops_dirty, parse_part_selector,
+    ArrangePartsOptions, CommandOutcome, LayFlatTarget, PartAlignMode, PartPosePatch,
+    ProjectCommand, ProjectDocument, ProjectSession, QueryContext, SetupArrangeMode, ZGroundMode,
+    compose_setup_cad_document, mark_sketch_dependent_ops_dirty, parse_part_selector,
 };
 use chip_sketch::{
     DxfImportOptions, SketchEntity, SketchLayer, SketchTransform2D, SketchTransformAnchor,
@@ -219,8 +218,25 @@ pub(crate) fn in_process_p46_execute(
                 },
                 part_selectors: r.part_selectors,
             };
-            let rep = arrange_setup_parts(project, setup_idx, &part_cads, &opts)
-                .map_err(|e| StepError::Execution(e.to_string()))?;
+            let mut session =
+                ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+            let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+            let res = session.execute_with_context(
+                ProjectCommand::ArrangeSetupParts {
+                    setup_idx,
+                    options: opts,
+                },
+                &ctx,
+            );
+            *project = session.into_document();
+            let rep = match res.map_err(|e| StepError::Execution(e.to_string()))? {
+                CommandOutcome::SetupPartsArranged { report, .. } => report,
+                other => {
+                    return Err(StepError::Execution(format!(
+                        "unexpected ArrangeSetupParts outcome: {other:?}"
+                    )));
+                }
+            };
             let stock_bottom_z = resolve_setup_stock_bottom_z(project, setup_idx, &part_cads);
             let parts = collect_setup_part_bounds(project, setup_idx, &part_cads);
             Ok(P46CoreOutcome::Arrange(P46ArrangeReport {
@@ -238,15 +254,20 @@ pub(crate) fn in_process_p46_execute(
                 P46AlignMode::CenterX => PartAlignMode::CenterX,
                 P46AlignMode::CenterY => PartAlignMode::CenterY,
             };
-            align_setup_parts(
-                project,
-                setup_idx,
-                &part_cads,
-                mode,
-                &r.part_selectors,
-                r.reference.as_deref(),
-            )
-            .map_err(|e| StepError::Execution(e.to_string()))?;
+            let mut session =
+                ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+            let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+            let res = session.execute_with_context(
+                ProjectCommand::AlignSetupParts {
+                    setup_idx,
+                    mode,
+                    part_keys: r.part_selectors,
+                    reference_part: r.reference,
+                },
+                &ctx,
+            );
+            *project = session.into_document();
+            res.map_err(|e| StepError::Execution(e.to_string()))?;
             let parts = collect_setup_part_bounds(project, setup_idx, &part_cads);
             Ok(P46CoreOutcome::Align(P46AlignReport { parts }))
         }
@@ -278,62 +299,35 @@ fn apply_part_pose_in_process(
     let part_cads = load_part_cads(project, model_files)?;
     let (model_id, body_index) =
         parse_part_selector(&r.part_selector).map_err(|e| StepError::Execution(e.to_string()))?;
-    let part_doc = part_cads
-        .get(&model_id)
-        .ok_or_else(|| StepError::MissingState(format!("part CAD '{model_id}'")))?;
-
-    let expand_mid = body_index.map(|_| model_id.as_str());
-    project.seed_setup_part_placements(setup_idx, &part_cads, expand_mid);
-
-    let existing = project.setups[setup_idx]
-        .part_placements
-        .iter()
-        .find(|p| p.matches_key(&model_id, body_index))
-        .cloned()
-        .unwrap_or_else(|| match body_index {
-            Some(bi) => SetupPartPlacement::for_body(model_id.clone(), bi, None),
-            None => SetupPartPlacement::new(model_id.clone()),
-        });
-
-    let body_filter: Vec<BodyId> = body_index.map(BodyId).into_iter().collect();
-    let mut pose = existing.transform;
-
-    if let Some(face_raw) = r.lay_flat_face {
-        let face_id = chip_cad::FaceId(face_raw);
-        let face = part_doc
-            .face(face_id)
-            .ok_or_else(|| StepError::Execution(format!("missing face {face_raw}")))?;
-        let posed_normal = pose.transform_dir(face.signature.normal_or_axis);
-        let cur_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
-        let pivot = if cur_aabb.is_valid() {
-            cur_aabb.center()
-        } else {
-            DVec3::ZERO
-        };
-        pose = pose.laid_flat_normal_to_neg_z(posed_normal, pivot);
-    }
-
-    if let (Some(axis_arr), Some(angle_deg)) = (r.rot_axis, r.rot_angle_deg) {
-        let axis = DVec3::from_array(axis_arr);
-        let cur_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
-        let pivot = if cur_aabb.is_valid() {
-            cur_aabb.center()
-        } else {
-            DVec3::ZERO
-        };
-        pose = pose
-            .rotated_axis_angle_deg(axis, angle_deg, pivot)
-            .map_err(|e| StepError::Execution(e.to_string()))?;
-    }
-
-    if r.drop_z0 {
-        let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
-        pose = pose.dropped_bottom_to_z0_for_aabb(aabb);
-    }
-
-    let mut updated = existing;
-    updated.transform = pose;
-    project.apply_setup_part_placement(setup_idx, updated);
+    let patch = PartPosePatch {
+        lay_flat_face: r
+            .lay_flat_face
+            .map(|face_id| LayFlatTarget::FaceId { face_id }),
+        rot_axis: r.rot_axis,
+        rot_angle_deg: r.rot_angle_deg,
+        drop_z0: r.drop_z0,
+        ..PartPosePatch::default()
+    };
+    let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+    let ctx = QueryContext::empty().with_cad_docs(&part_cads);
+    let res = session.execute_with_context(
+        ProjectCommand::SetSetupPartPlacement {
+            setup_idx,
+            model_id,
+            body_index,
+            instance_id: None,
+            transform: None,
+            patch: Some(patch),
+            mirror_x: None,
+            mirror_y: None,
+            included: None,
+            z_ground: None,
+            undo_label: None,
+        },
+        &ctx,
+    );
+    *project = session.into_document();
+    res.map_err(|e| StepError::Execution(e.to_string()))?;
 
     let all_bounds = collect_setup_part_bounds(project, setup_idx, &part_cads);
     let part = all_bounds

@@ -192,6 +192,15 @@ impl ChipCutterApp {
                     | "op_select"
                     | "op_manage"
                     | "advisor_fix"
+                    | "workholding_add"
+                    | "workholding_remove"
+                    | "workholding_wizard"
+                    | "setup_set_model_pose"
+                    | "setup_set_part_pose"
+                    | "setup_arrange_parts"
+                    | "setup_align_parts"
+                    | "setup_pattern_parts"
+                    | "setup_nest_sheet"
             );
         let before_snapshot = if might_mutate && !is_session_command_tool {
             self.tab_manager.active_tab().map(|t| t.project().clone())
@@ -329,14 +338,7 @@ impl ChipCutterApp {
         }
         if matches!(
             tool_name,
-            "setup_set_model_pose"
-                | "workholding_add"
-                | "workholding_remove"
-                | "workholding_wizard"
-                | "sketch_manage"
-                | "project_models"
-                | "project_swap_machine"
-                | "tools_manage"
+            "sketch_manage" | "project_models" | "project_swap_machine" | "tools_manage"
         ) {
             for setup in &mut tab.legacy_doc_mut().setups {
                 for op in &mut setup.operations {
