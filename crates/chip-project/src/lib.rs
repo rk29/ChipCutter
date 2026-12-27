@@ -44,8 +44,8 @@ pub use chip_fixtures::{
     resolve_builtin_sample_asset_bytes,
 };
 pub use dispatcher::{
-    BatchGenerationReport, GenerationProgressSnapshot, JobDispatcher, format_exec_duration,
-    generate_project_blocking, generate_project_blocking_in_dir,
+    BatchGenerationReport, GenerationProgressSnapshot, GenerationScope, JobDispatcher,
+    format_exec_duration, generate_project_blocking, generate_project_blocking_in_dir,
     generate_project_blocking_with_parts,
 };
 pub use document::{
@@ -84,8 +84,9 @@ pub use query::{
 };
 pub use reload::{CadReloadReport, OperationReloadOutcome, rebind_project_to_reloaded_cad};
 pub use session::{
-    CommandError, CommandOutcome, LayFlatTarget, ModelPosePatch, PartPosePatch, ProjectCommand,
-    ProjectSession, SelectionEditMode, SelectionTarget, SketchEntityInsert, SwapToolChoice,
+    CommandError, CommandOutcome, LayFlatTarget, ModelPosePatch, NewProjectSpec,
+    NewProjectStockSpec, OpenedProjectSession, PartPosePatch, ProjectCommand, ProjectSession,
+    SelectionEditMode, SelectionTarget, SketchEntityInsert, SwapToolChoice,
 };
 pub use toml_io::ProjectIoError;
 pub use validation::{

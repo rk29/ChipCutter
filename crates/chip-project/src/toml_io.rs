@@ -1,8 +1,10 @@
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
+use chip_fixtures::is_builtin_asset_uri;
+use chip_sketch::{SketchEntity, SketchFontSource};
 use thiserror::Error;
 
-use crate::document::ProjectDocument;
+use crate::document::{ProjectDocument, portable_model_path, resolve_model_path};
 
 /// Errors reading or writing a `.chip.toml` project file.
 #[derive(Debug, Error)]
@@ -83,5 +85,140 @@ impl ProjectDocument {
             path: path.display().to_string(),
             source,
         })
+    }
+}
+
+fn lexically_normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(comp);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Resolves `path` to an absolute canonical path when possible, falling back to canonicalizing
+/// the deepest existing ancestor and lexically normalizing any remaining relative segments.
+fn canonicalize_or_normalize(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Ok(cwd) = std::env::current_dir() {
+        cwd.join(path)
+    } else {
+        path.to_path_buf()
+    };
+    let normalized = lexically_normalize_path(&abs);
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = normalized.as_path();
+    while !cur.exists() {
+        let Some(name) = cur.file_name() else {
+            return normalized;
+        };
+        suffix.push(name.to_os_string());
+        let Some(parent) = cur.parent() else {
+            return normalized;
+        };
+        cur = parent;
+    }
+    let mut base = std::fs::canonicalize(cur).unwrap_or_else(|_| cur.to_path_buf());
+    for seg in suffix.into_iter().rev() {
+        base.push(seg);
+    }
+    lexically_normalize_path(&base)
+}
+
+fn non_empty_dir(dir: Option<&Path>) -> Option<PathBuf> {
+    dir.map(|d| {
+        if d.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            d.to_path_buf()
+        }
+    })
+}
+
+fn re_relativize_stored_path(
+    stored: &str,
+    old_dir_norm: Option<&Path>,
+    new_dir_norm: &Path,
+    dest_project_file: &Path,
+) -> Option<String> {
+    if stored.trim().is_empty() || is_builtin_asset_uri(stored) {
+        return None;
+    }
+    let cur = Path::new(stored);
+    if cur.is_absolute() {
+        let abs_norm = canonicalize_or_normalize(cur);
+        return Some(portable_model_path(Some(dest_project_file), &abs_norm));
+    }
+    let old_dir = old_dir_norm?;
+    if old_dir == new_dir_norm {
+        return None;
+    }
+    let resolved = resolve_model_path(Some(old_dir), stored);
+    let abs_source = canonicalize_or_normalize(&resolved);
+    Some(portable_model_path(Some(dest_project_file), &abs_source))
+}
+
+/// Canonical Save / Save As path normalizer across GUI, CLI, and MCP: rewrites absolute and
+/// cross-directory relative paths for `doc.models[*].path`, `doc.sketches[*].source_asset.path`,
+/// and `SketchFontSource::CustomFile { path, .. }` relative to `new_project_dir`, while leaving
+/// `builtin://` URIs untouched.
+pub(crate) fn normalize_project_paths_for_save(
+    doc: &mut ProjectDocument,
+    old_project_dir: Option<&Path>,
+    new_project_dir: Option<&Path>,
+) {
+    let Some(new_dir) = non_empty_dir(new_project_dir) else {
+        return;
+    };
+    let new_dir_norm = canonicalize_or_normalize(&new_dir);
+    let old_dir_norm = non_empty_dir(old_project_dir).map(|d| canonicalize_or_normalize(&d));
+    let dest_project_file = new_dir_norm.join("project.chip.toml");
+
+    for entry in &mut doc.models {
+        if let Some(updated) = re_relativize_stored_path(
+            &entry.path,
+            old_dir_norm.as_deref(),
+            &new_dir_norm,
+            &dest_project_file,
+        ) {
+            entry.path = updated;
+        }
+    }
+    for sk in &mut doc.sketches {
+        if let Some(asset) = &mut sk.source_asset
+            && let Some(updated) = re_relativize_stored_path(
+                &asset.path,
+                old_dir_norm.as_deref(),
+                &new_dir_norm,
+                &dest_project_file,
+            )
+        {
+            asset.path = updated;
+        }
+        for ent in &mut sk.entities {
+            if let SketchEntity::Text(txt) = &mut ent.entity
+                && let SketchFontSource::CustomFile { path, .. } = &mut txt.font
+                && let Some(updated) = re_relativize_stored_path(
+                    path,
+                    old_dir_norm.as_deref(),
+                    &new_dir_norm,
+                    &dest_project_file,
+                )
+            {
+                *path = updated;
+            }
+        }
     }
 }

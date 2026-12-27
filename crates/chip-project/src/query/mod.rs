@@ -16,7 +16,10 @@ pub mod toolpath;
 
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
-use chip_cad::{CadDocument, CadMeasureTargetSpec, CadMeasurementReport, CadModelInspectionReport};
+use chip_cad::{
+    CadDocument, CadMeasureTargetSpec, CadMeasurementReport, CadModelInspectionReport,
+    TopologyGraph,
+};
 use chip_cam::{GeneratedToolpath, ToolpathInspectionReport};
 use chip_sim::{
     SetupSimulationResult, SimulationMetricsReport, StockCaliperProbe, StockCaliperReport,
@@ -124,6 +127,7 @@ pub struct QueryContext<'a> {
     pub tool_library: Option<&'a ToolLibrary>,
     pub custom_fonts: Option<&'a CustomFontMap>,
     pub project_dir: Option<&'a Path>,
+    pub reload_topo: Option<&'a TopologyGraph>,
 }
 
 impl Default for QueryContext<'_> {
@@ -146,6 +150,7 @@ impl<'a> QueryContext<'a> {
             tool_library: None,
             custom_fonts: None,
             project_dir: None,
+            reload_topo: None,
         }
     }
 
@@ -213,6 +218,13 @@ impl<'a> QueryContext<'a> {
     #[must_use]
     pub const fn with_project_dir(mut self, dir: &'a Path) -> Self {
         self.project_dir = Some(dir);
+        self
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn with_reload_topo(mut self, topo: &'a TopologyGraph) -> Self {
+        self.reload_topo = Some(topo);
         self
     }
 }

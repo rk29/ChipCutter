@@ -5,8 +5,8 @@
 
 use crate::{
     commands::{
-        CommandError, CommandOutcome, ProjectCommand, keepout, op_config, op_lifecycle, placement,
-        project_tools, setup_config, setup_lifecycle, sketches, workholding,
+        CommandError, CommandOutcome, ProjectCommand, keepout, models, op_config, op_lifecycle,
+        placement, project_tools, setup_config, setup_lifecycle, sketches, workholding,
     },
     document::ProjectDocument,
     history::UndoHistory,
@@ -751,5 +751,72 @@ pub(crate) fn execute_project_command(
             sketch_idx,
             undo_label,
         } => sketches::handle_rebuild_sketches(doc, history, sketch_idx, undo_label, ctx),
+
+        // D8: CAD Models, Model Transforms, Metadata, & Associative CAD Reload
+        ProjectCommand::AddModel {
+            entry,
+            explicit_id,
+            insert_at,
+            upsert,
+            record_undo,
+            undo_label,
+        } => models::handle_add_model(
+            doc,
+            history,
+            models::AddModelArgs {
+                entry,
+                explicit_id,
+                insert_at,
+                upsert,
+                record_undo,
+                undo_label,
+            },
+        ),
+        ProjectCommand::ReplacePrimaryPartModel {
+            entry,
+            record_undo,
+            undo_label,
+        } => {
+            models::handle_replace_primary_part_model(doc, history, entry, record_undo, undo_label)
+        }
+        ProjectCommand::RemoveModel { model_id } => {
+            models::handle_remove_model(doc, history, model_id)
+        }
+        ProjectCommand::UpdateModelMetadata {
+            model_idx,
+            role,
+            unit_override,
+            undo_label,
+        } => models::handle_update_model_metadata(
+            doc,
+            history,
+            model_idx,
+            role,
+            unit_override,
+            undo_label,
+        ),
+        ProjectCommand::TransformModel {
+            model_idx,
+            transform,
+            undo_label,
+        } => models::handle_transform_model(doc, history, model_idx, transform, undo_label),
+        ProjectCommand::ReloadModelCad {
+            model_idx,
+            new_sha256,
+            new_stored_path,
+            allow_needs_repick,
+            undo_label,
+        } => models::handle_reload_model_cad(
+            doc,
+            history,
+            models::ReloadModelCadArgs {
+                model_idx,
+                new_sha256,
+                new_stored_path,
+                allow_needs_repick,
+                undo_label,
+            },
+            ctx,
+        ),
     }
 }

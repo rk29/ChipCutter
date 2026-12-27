@@ -1293,6 +1293,189 @@ impl BatchGenerationReport {
     }
 }
 
+/// Read-only target operation scope for filtered synchronous toolpath generation.
+///
+/// When `target_coords` is `None`, all non-suppressed operations across all setups are generated.
+/// When `target_coords` is `Some(targets)`, strictly those non-suppressed operations together with
+/// their transitive upstream Rest Machining and carryover-setup dependencies are generated,
+/// leaving every out-of-scope operation's `suppressed` flag and runtime status completely untouched.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GenerationScope {
+    pub target_coords: Option<HashSet<(usize, usize)>>,
+}
+
+impl GenerationScope {
+    /// Scope covering every non-suppressed operation across all setups.
+    #[must_use]
+    pub const fn all() -> Self {
+        Self {
+            target_coords: None,
+        }
+    }
+
+    /// Scope targeting strictly the specified `(setup_idx, op_idx)` coordinates (plus any
+    /// transitive upstream Rest Machining and carryover-setup dependencies).
+    #[must_use]
+    pub fn targets(coords: impl IntoIterator<Item = (usize, usize)>) -> Self {
+        Self {
+            target_coords: Some(coords.into_iter().collect()),
+        }
+    }
+
+    /// Returns `true` when this scope covers every operation without filtering.
+    #[inline]
+    #[must_use]
+    pub const fn is_all(&self) -> bool {
+        self.target_coords.is_none()
+    }
+
+    /// Returns `true` when `(setup_idx, op_idx)` is explicitly included in this scope.
+    #[inline]
+    #[must_use]
+    pub fn contains(&self, setup_idx: usize, op_idx: usize) -> bool {
+        match &self.target_coords {
+            None => true,
+            Some(targets) => targets.contains(&(setup_idx, op_idx)),
+        }
+    }
+
+    /// Resolves optional setup (`0`-based index, ID, or name) and operation (ID or name) filters
+    /// against `doc` into a validated [`GenerationScope`].
+    pub fn from_filters(
+        doc: &ProjectDocument,
+        setup_filter: Option<&str>,
+        op_filter: Option<&str>,
+    ) -> Result<Self, crate::commands::CommandError> {
+        if setup_filter.is_none() && op_filter.is_none() {
+            return Ok(Self::all());
+        }
+        let mut target_coords: HashSet<(usize, usize)> = HashSet::new();
+        let mut matched_setup = false;
+
+        for (s_idx, setup) in doc.setups.iter().enumerate() {
+            if let Some(sf) = setup_filter {
+                let f = sf.trim();
+                let matches_setup = f.parse::<usize>().ok() == Some(s_idx)
+                    || f.eq_ignore_ascii_case(&setup.id)
+                    || f.eq_ignore_ascii_case(&setup.name);
+                if !matches_setup {
+                    continue;
+                }
+            }
+            matched_setup = true;
+            for (o_idx, op) in setup.operations.iter().enumerate() {
+                if let Some(of) = op_filter {
+                    let f = of.trim();
+                    if !f.eq_ignore_ascii_case(&op.id) && !f.eq_ignore_ascii_case(&op.name) {
+                        continue;
+                    }
+                }
+                target_coords.insert((s_idx, o_idx));
+            }
+        }
+
+        if let Some(sf) = setup_filter
+            && !matched_setup
+        {
+            return Err(crate::commands::CommandError::UnknownSetupId {
+                setup_id: sf.trim().to_string(),
+            });
+        }
+        if let Some(of) = op_filter
+            && target_coords.is_empty()
+        {
+            return Err(crate::commands::CommandError::OperationNotFound {
+                op_id: of.trim().to_string(),
+            });
+        }
+
+        Ok(Self {
+            target_coords: Some(target_coords),
+        })
+    }
+}
+
+fn collect_required_coords(
+    project: &ProjectDocument,
+    target_coords: &HashSet<(usize, usize)>,
+) -> HashSet<(usize, usize)> {
+    let mut required: HashSet<(usize, usize)> = target_coords
+        .iter()
+        .copied()
+        .filter(|&(s_idx, o_idx)| {
+            project
+                .setups
+                .get(s_idx)
+                .and_then(|s| s.operations.get(o_idx))
+                .is_some_and(|op| !op.suppressed)
+        })
+        .collect();
+
+    let mut visited_setups: HashSet<usize> = HashSet::new();
+    let mut setup_stack: Vec<usize> = required.iter().map(|&(s, _)| s).collect();
+
+    // Add transitive carryover source setups (all non-suppressed ops in upstream setups)
+    while let Some(s_idx) = setup_stack.pop() {
+        if !visited_setups.insert(s_idx) {
+            continue;
+        }
+        if let Some(ref src_id) = project.setups[s_idx].carryover_from_setup_id
+            && let Some(src_idx) = project.setups[..s_idx].iter().position(|s| &s.id == src_id)
+        {
+            for (o_idx, op) in project.setups[src_idx].operations.iter().enumerate() {
+                if !op.suppressed {
+                    required.insert((src_idx, o_idx));
+                }
+            }
+            setup_stack.push(src_idx);
+        }
+    }
+
+    // Add transitive in-setup upstream Rest Machining dependencies
+    let mut op_stack: Vec<(usize, usize)> = required.iter().copied().collect();
+    while let Some((s_idx, o_idx)) = op_stack.pop() {
+        let upstreams = resolve_upstream_rest_op_indices(&project.setups[s_idx], o_idx);
+        for u_idx in upstreams {
+            if required.insert((s_idx, u_idx)) {
+                op_stack.push((s_idx, u_idx));
+            }
+        }
+    }
+
+    required
+}
+
+fn reconcile_scoped_statuses(
+    project: &mut ProjectDocument,
+    cache: &ToolpathCache,
+    cad_revision: u64,
+    required: &HashSet<(usize, usize)>,
+) {
+    let mut sorted_coords: Vec<(usize, usize)> = required.iter().copied().collect();
+    sorted_coords.sort_unstable();
+    for (s_idx, o_idx) in sorted_coords {
+        let Some(hash) = compute_operation_input_hash(project, s_idx, o_idx, cad_revision) else {
+            continue;
+        };
+        let Some(op) = project
+            .setups
+            .get_mut(s_idx)
+            .and_then(|s| s.operations.get_mut(o_idx))
+        else {
+            continue;
+        };
+        if cache.get(&op.id, hash).is_some() {
+            op.runtime_status = OperationStatus::Clean;
+        } else if let Some(err_msg) = cache.get_error(&op.id, hash) {
+            op.runtime_status = OperationStatus::Error {
+                message: err_msg.to_string(),
+            };
+        } else if !matches!(op.runtime_status, OperationStatus::NeedsRepick { .. }) {
+            op.runtime_status = OperationStatus::Dirty;
+        }
+    }
+}
+
 /// Generates all non-suppressed operations across `project` in topological DAG waves,
 /// executing independent operations within each wave concurrently on `rayon`.
 pub fn generate_project_blocking(
@@ -1313,7 +1496,15 @@ pub fn generate_project_blocking_in_dir(
     cache: &mut ToolpathCache,
     cad_revision: u64,
 ) -> BatchGenerationReport {
-    generate_project_blocking_inner(project, cad_doc, None, project_dir, cache, cad_revision)
+    generate_project_blocking_inner(
+        project,
+        cad_doc,
+        None,
+        project_dir,
+        cache,
+        cad_revision,
+        &GenerationScope::all(),
+    )
 }
 
 /// Generates all non-suppressed operations across a multi-model / multi-body `project` in
@@ -1325,6 +1516,27 @@ pub fn generate_project_blocking_with_parts(
     project_dir: Option<&Path>,
     cache: &mut ToolpathCache,
     cad_revision: u64,
+) -> BatchGenerationReport {
+    generate_project_blocking_with_parts_filtered(
+        project,
+        part_cads,
+        project_dir,
+        cache,
+        cad_revision,
+        &GenerationScope::all(),
+    )
+}
+
+/// Generates non-suppressed operations across a multi-model / multi-body `project` filtered by
+/// read-only `scope` (computing transitive upstream Rest Machining and carryover-setup
+/// dependencies without mutating `op.suppressed` or unrelated operations' statuses).
+pub(crate) fn generate_project_blocking_with_parts_filtered(
+    project: &mut ProjectDocument,
+    part_cads: &BTreeMap<String, CadDocument>,
+    project_dir: Option<&Path>,
+    cache: &mut ToolpathCache,
+    cad_revision: u64,
+    scope: &GenerationScope,
 ) -> BatchGenerationReport {
     let empty_fallback = CadDocument::empty();
     let primary_doc = project
@@ -1338,6 +1550,7 @@ pub fn generate_project_blocking_with_parts(
         project_dir,
         cache,
         cad_revision,
+        scope,
     )
 }
 
@@ -1348,21 +1561,41 @@ fn generate_project_blocking_inner(
     project_dir: Option<&Path>,
     cache: &mut ToolpathCache,
     cad_revision: u64,
+    scope: &GenerationScope,
 ) -> BatchGenerationReport {
     project.reevaluate_sketches(cad_doc, None);
     let mut report = BatchGenerationReport::default();
-    let total_ops: usize = project
-        .setups
-        .iter()
-        .map(|s| s.operations.iter().filter(|o| !o.suppressed).count())
-        .sum();
+
+    let required_coords: Option<HashSet<(usize, usize)>> = scope
+        .target_coords
+        .as_ref()
+        .map(|targets| collect_required_coords(project, targets));
+
+    let total_ops: usize = match &required_coords {
+        Some(req) => req.len(),
+        None => project
+            .setups
+            .iter()
+            .map(|s| s.operations.iter().filter(|o| !o.suppressed).count())
+            .sum(),
+    };
     if total_ops == 0 {
-        cache.reconcile_project_statuses(project, cad_revision, &HashSet::new());
+        if let Some(ref req) = required_coords {
+            reconcile_scoped_statuses(project, cache, cad_revision, req);
+        } else {
+            cache.reconcile_project_statuses(project, cad_revision, &HashSet::new());
+        }
         return report;
     }
 
     let setup_composed_docs: Vec<Result<Option<CadDocument>, String>> = (0..project.setups.len())
         .map(|s_idx| {
+            let setup_needed = required_coords
+                .as_ref()
+                .is_none_or(|req| req.iter().any(|&(s, _)| s == s_idx));
+            if !setup_needed {
+                return Ok(None);
+            }
             if let Some(parts) = part_cads {
                 crate::bundle::compose_setup_cad_document(project, s_idx, parts)
                     .map(|c| Some(c.doc))
@@ -1372,11 +1605,21 @@ fn generate_project_blocking_inner(
         })
         .collect();
 
-    let needs_imported_fixtures = project.setups.iter().any(|s| {
+    let needs_imported_fixtures = project.setups.iter().enumerate().any(|(s_idx, s)| {
+        let setup_needed = required_coords
+            .as_ref()
+            .is_none_or(|req| req.iter().any(|&(rs, _)| rs == s_idx));
+        if !setup_needed {
+            return false;
+        }
         let setup_uses_fixtures = s.auto_avoid_fixtures_on_rapids
-            || s.operations
-                .iter()
-                .any(|o| !o.suppressed && o.avoid.references_fixtures(&project.avoid_regions));
+            || s.operations.iter().enumerate().any(|(o_idx, o)| {
+                !o.suppressed
+                    && required_coords
+                        .as_ref()
+                        .is_none_or(|req| req.contains(&(s_idx, o_idx)))
+                    && o.avoid.references_fixtures(&project.avoid_regions)
+            });
         setup_uses_fixtures
             && s.fixtures
                 .iter()
@@ -1423,6 +1666,11 @@ fn generate_project_blocking_inner(
                 let is_first = !seen_tool;
                 if op.tool_id.is_some() {
                     seen_tool = true;
+                }
+                if let Some(ref req) = required_coords
+                    && !req.contains(&(s_idx, o_idx))
+                {
+                    continue;
                 }
                 if processed.contains(&(s_idx, o_idx)) {
                     continue;
@@ -1665,7 +1913,11 @@ fn generate_project_blocking_inner(
         }
     }
 
-    cache.reconcile_project_statuses(project, cad_revision, &HashSet::new());
+    if let Some(ref req) = required_coords {
+        reconcile_scoped_statuses(project, cache, cad_revision, req);
+    } else {
+        cache.reconcile_project_statuses(project, cad_revision, &HashSet::new());
+    }
     report
 }
 

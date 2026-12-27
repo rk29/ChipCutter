@@ -12,9 +12,13 @@
 //! - `placement`: D5 Part Placements, Model Pose, Arrange/Align, Patterns, & 2D Sheet Nesting
 //! - `project_tools`: D7 Project Properties, Tool Library, Material Presets, & Machine Swap
 //! - `sketches`: D6 2D Sketches, Typography, Vector Import, & Sketch Transforms
+//! - `models`: D8 CAD Models, Model Transforms, Metadata, & Associative CAD Reload
 
 pub(crate) mod dispatch;
 pub(crate) mod keepout;
+pub(crate) mod models;
+#[cfg(test)]
+mod models_tests;
 pub(crate) mod op_config;
 pub(crate) mod op_lifecycle;
 pub(crate) mod outcome;
@@ -38,7 +42,7 @@ mod workholding_tests;
 
 use std::collections::BTreeMap;
 
-use chip_cad::BodyId;
+use chip_cad::{BodyId, MeshUnitKind, ModelTransform};
 use chip_cam::{
     FixtureBody, FixturePlateClamp, FixturePlatePin, GeometrySelectionItem, MachinabilityFix,
     ManualTabAnchor, Operation, OperationKind, PartPatternSpec, RotaryConfig, SetupHeights,
@@ -52,7 +56,7 @@ use chip_tools::{CuttingPreset, ProjectMaterialSelection, Tool, ToolId, ToolLibr
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    document::{ModelEntry, ProjectDocument},
+    document::{ModelEntry, ModelRole, ProjectDocument},
     placement::{ArrangePartsOptions, PartAlignMode, ZGroundMode},
     wizards::{FixturePlateWorkflowConfig, FlipJigConfig, SoftJawConfig},
 };
@@ -845,6 +849,78 @@ pub enum ProjectCommand {
     RebuildSketches {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sketch_idx: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+
+    // ── D8: CAD Models, Model Transforms, Metadata, & Associative CAD Reload (6 commands) ─────
+    /// Adds (or upserts when `upsert == true`) a validated 3D CAD/mesh [`ModelEntry`], allocating
+    /// a globally collision-free `model_<n>` ID when `explicit_id` is `None`, validating optional
+    /// `insert_at` and transform bounds pre-mutation, marking affected setups + transitive
+    /// carryover dependents `Dirty` for part models, and optionally recording an Undo snapshot.
+    AddModel {
+        entry: ModelEntry,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        explicit_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        insert_at: Option<usize>,
+        #[serde(default)]
+        upsert: bool,
+        #[serde(default = "default_true_bool")]
+        record_undo: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Replaces the project's primary `ModelRole::Part` model at index `0` while preserving all
+    /// non-primary `ModelRole::Fixture` entries, pruning stale `part_placements`, `part_patterns`,
+    /// and `target_bodies` referencing any retired primary ID, marking all setup ops + carryover
+    /// dependents `Dirty`, and optionally recording an Undo snapshot.
+    ReplacePrimaryPartModel {
+        entry: ModelEntry,
+        #[serde(default = "default_true_bool")]
+        record_undo: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Removes a 3D model entry by `model_id`, pruning every `part_placements` entry,
+    /// `FixtureKind::ImportedModel` fixture (and dangling avoid-fixture references), and
+    /// `part_patterns` entry referencing `model_id` across all setups, marking affected setups +
+    /// carryover dependents `Dirty`, and recording one atomic Undo snapshot.
+    RemoveModel { model_id: String },
+    /// Updates `role` and/or `unit_override` on `doc.models[model_idx]` with zero-Undo no-op
+    /// detection when unchanged and setup + carryover dirtying when modified.
+    UpdateModelMetadata {
+        model_idx: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<ModelRole>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "double_option::deserialize"
+        )]
+        unit_override: Option<Option<MeshUnitKind>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Applies a pre-validated [`ModelTransform`] to `doc.models[model_idx]` (rejecting non-finite
+    /// coordinates or out-of-range scale before mutating or pushing Undo), with zero-Undo no-op
+    /// detection when unchanged and setup + carryover dirtying when modified.
+    TransformModel {
+        model_idx: usize,
+        transform: ModelTransform,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Associatively rebinds `doc.models[model_idx]` against revised CAD geometry supplied via
+    /// [`crate::QueryContext::primary_cad`] and [`crate::QueryContext::reload_topo`], rejecting
+    /// atomically (zero mutation, zero Undo) when `!allow_needs_repick && needs_repick_count > 0`.
+    ReloadModelCad {
+        model_idx: usize,
+        new_sha256: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_stored_path: Option<String>,
+        #[serde(default)]
+        allow_needs_repick: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         undo_label: Option<String>,
     },

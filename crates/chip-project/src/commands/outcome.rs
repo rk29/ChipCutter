@@ -14,6 +14,7 @@ use crate::{
     document::MachineToolSwapSummary,
     patterns::{PartPatternReport, RemovePatternReport},
     placement::{AlignPartsReport, ArrangePartsReport},
+    reload::CadReloadReport,
     wizards::{FixturePlateApplyReport, FlipAxis},
 };
 
@@ -698,6 +699,50 @@ pub enum CommandOutcome {
         invalidated_setup_ids: Vec<String>,
         invalidated_op_ids: Vec<String>,
     },
+
+    // ── D8: CAD Models, Model Transforms, Metadata, & Associative CAD Reload ──────────────────
+    ModelAdded {
+        model_idx: usize,
+        model_id: String,
+        replaced_existing: bool,
+        model_count: usize,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    PrimaryPartModelReplaced {
+        model_id: String,
+        model_count: usize,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    ModelRemoved {
+        model_id: String,
+        removed_placements: usize,
+        removed_fixtures: usize,
+        removed_patterns: usize,
+        remaining_models: usize,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    ModelMetadataUpdated {
+        model_idx: usize,
+        model_id: String,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    ModelTransformed {
+        model_idx: usize,
+        model_id: String,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    ModelCadReloaded {
+        model_idx: usize,
+        model_id: String,
+        report: CadReloadReport,
+    },
 }
 
 /// Validation errors returned by [`crate::ProjectSession::execute`] before any document or
@@ -898,4 +943,29 @@ pub enum CommandError {
     InvalidSketchEntity { reason: String },
     #[error("invalid 2D sketch transform: {reason}")]
     InvalidSketchTransform { reason: String },
+    #[error("model '{model_id}' not found in project")]
+    ModelNotFound { model_id: String },
+    #[error("model index {model_idx} out of range (project has {model_count} model(s))")]
+    ModelOutOfRange {
+        model_idx: usize,
+        model_count: usize,
+    },
+    #[error("invalid model transform: {reason}")]
+    InvalidModelTransform { reason: String },
+    #[error(
+        "reload of model '{model_id}' blocked: {needs_repick_count} operation(s) require geometry re-picking"
+    )]
+    ReloadNeedsRepickRejected {
+        model_id: String,
+        needs_repick_count: usize,
+        report: Box<CadReloadReport>,
+    },
+    #[error("{entity} index {index} out of range (valid range is 0..={len})")]
+    IndexOutOfRange {
+        entity: &'static str,
+        index: usize,
+        len: usize,
+    },
+    #[error("operation '{op_id}' not found in project")]
+    OperationNotFound { op_id: String },
 }
