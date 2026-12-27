@@ -164,8 +164,9 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             json!({
                 "machine": { "type": "string", "description": "Target machine ID or .machine.toml path." },
                 "sync_setups": { "type": "boolean", "description": "Sync setup post profiles and rotary defaults (default true)." },
-                "prune_unused": { "type": "boolean", "description": "Remove embedded project tools no longer referenced by any operation." },
-                "dry_run": { "type": "boolean", "description": "Preview tool swap plan without modifying the project." }
+                "prune_unused": { "type": "boolean", "description": "Remove embedded project tools no longer referenced by any operation (sparing active V-Carve clearing tools)." },
+                "dry_run": { "type": "boolean", "description": "Preview tool swap plan without modifying the project." },
+                "choices": { "type": "object", "description": "Optional map of source tool_id -> 'keep' | replacement_tool_id | SwapToolChoice object overriding automatic suggestions." }
             }),
             &["machine"],
             rw_annotations(false),
@@ -324,12 +325,12 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
         ),
         tool_open(
             "sketch_manage",
-            "Create, inspect, transform, add parametric entities (rect, circle, slot, polygon, polyline, bolt_circle, text), move, toggle construction, remove entities, rebuild, or extract 2.5D features from 2D Sketch Layers.",
+            "Create, list, inspect, update metadata/visibility/face-rebind, duplicate, remove, reorder, transform, add/edit/move/duplicate/remove/reorder parametric entities (rect, circle, slot, polygon, polyline, linear_grid, bolt_circle, text), toggle construction, rebuild, or extract 2.5D features from 2D Sketch Layers.",
             {
                 let mut props = json!({
                 "action": {
                     "type": "string",
-                    "enum": ["inspect", "create", "transform", "add_rect", "add_circle", "add_slot", "add_polygon", "add_polyline", "add_bolt_circle", "add_text", "move_entity", "set_construction", "remove_entity", "remove_sketch", "rebuild", "extract_features"],
+                    "enum": ["list", "inspect", "create", "add_sketch", "update_sketch", "rename", "rename_sketch", "set_visibility", "rebind_face", "duplicate_sketch", "remove_sketch", "reorder_sketch", "transform", "transform_layer", "add_entity", "add_rect", "add_circle", "add_slot", "add_polygon", "add_polyline", "add_linear_grid", "add_bolt_circle", "add_text", "update_entity", "move_entity", "set_construction", "duplicate_entity", "remove_entity", "reorder_entity", "rebuild", "extract_features"],
                     "description": "Sketch action to perform."
                 },
                 "sketch": { "type": "string", "description": "Target Sketch ID, name, or 0-based index." },
@@ -374,7 +375,11 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                         "dx_mm": { "type": "number", "description": "X translation delta in mm for action='transform'." },
                         "dy_mm": { "type": "number", "description": "Y translation delta in mm for action='transform'." },
                         "rotation_deg": { "type": "number", "description": "CCW group rotation in degrees for action='transform'." },
-                        "center_origin": { "type": "boolean", "description": "Center post-scale/rotate group bounding box at (0, 0) for action='transform'." }
+                        "center_origin": { "type": "boolean", "description": "Center post-scale/rotate group bounding box at (0, 0) for action='transform'." },
+                        "visible": { "type": "boolean", "description": "Sketch visibility flag for update_sketch / set_visibility." },
+                        "face_id": { "type": "integer", "description": "Planar B-Rep face ID for rebind_face / update_sketch / create." },
+                        "to_index": { "type": "integer", "description": "Destination 0-based index for reorder_sketch / reorder_entity." },
+                        "to_slot": { "type": "integer", "description": "Destination insertion slot (0..=len) for reorder_sketch / reorder_entity." }
                     })
                 {
                     m.extend(extra);
@@ -819,12 +824,13 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
         ),
         tool_open(
             "tools_manage",
-            "Add, inspect, edit, duplicate, remove, prune unused, sync from machine, import Fusion 360 tools, or add/remove cutting presets on project or global tools.",
+            "List, add, inspect, edit, duplicate, remove, prune unused, sync from machine or global library, import Fusion 360 tools, or upsert/remove cutting presets on project or global tools.",
             json!({
-                "action": { "type": "string", "enum": ["inspect", "add", "edit", "duplicate", "remove", "prune_unused", "sync_from_machine", "import_fusion", "add_preset"], "description": "Tool management action." },
+                "action": { "type": "string", "enum": ["list", "inspect", "add", "edit", "duplicate", "remove", "prune_unused", "sync_from_global", "sync_from_machine", "import_fusion", "add_preset", "upsert_preset", "remove_preset"], "description": "Tool management action." },
                 "scope": { "type": "string", "enum": ["project", "global"], "description": "Target scope (default 'project')." },
                 "tool": { "type": "string", "description": "Tool ID, number ('T1'), or name." },
                 "name": { "type": "string", "description": "Tool display name." },
+                "new_id": { "type": "string", "description": "Optional explicit ID for 'duplicate' or rename in 'edit'." },
                 "tool_number": { "type": "integer", "description": "Tool magazine/ATC number (e.g. 1)." },
                 "cutter_type": { "type": "string", "enum": ["flat", "ball", "tapered_ball", "bull_nose", "chamfer", "drill", "face_mill", "thread_mill", "lollipop", "slot_mill", "dovetail"], "description": "Cutter geometry type for 'add'." },
                 "diameter_mm": { "type": "number", "description": "Cutting diameter in mm (for 'add' or 'edit')." },
@@ -837,8 +843,14 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "flutes": { "type": "integer", "description": "Flute count (for 'add' or 'edit')." },
                 "corner_radius_mm": { "type": "number", "description": "Corner radius in mm (bull_nose/face_mill/slot_mill/dovetail; for 'add' or 'edit')." },
                 "included_angle_deg": { "type": "number", "description": "Included angle in degrees (chamfer/drill; for 'add' or 'edit')." },
+                "force": { "type": "boolean", "description": "When true on action='remove', detach primary & V-Carve clearing references, dirty dependent ops, and remove the tool." },
+                "overwrite_existing": { "type": "boolean", "description": "Overwrite matching embedded project tools during sync_from_machine / sync_from_global / import_fusion (default true for sync, false for import_fusion)." },
+                "prune_unused": { "type": "boolean", "description": "Prune unreferenced embedded project tools after sync_from_machine / sync_from_global." },
+                "machine": { "type": "string", "description": "Optional machine ID or .machine.toml override for sync_from_machine / sync_from_global / inspect." },
                 "fusion_path": { "type": "string", "description": "Path to Fusion 360 .json/.tools file (for 'import_fusion')." },
-                "material_id": { "type": "string", "description": "Material ID for 'add_preset' (derives physics preset)." }
+                "material_id": { "type": "string", "description": "Material ID for 'add_preset' / 'upsert_preset' (derives physics preset)." },
+                "preset_id": { "type": "string", "description": "Cutting preset ID for 'upsert_preset' / 'remove_preset'." },
+                "preset": { "type": "object", "description": "Optional full CuttingPreset JSON payload for 'upsert_preset' / 'add_preset'." }
             }),
             &["action"],
             rw_annotations(false),

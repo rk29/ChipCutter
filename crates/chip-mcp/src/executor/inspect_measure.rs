@@ -353,9 +353,14 @@ pub(crate) fn tool_cad_inspect(
                 .map_err(|e| format!("failed to inspect DXF '{}': {e}", path.display()))?;
             let aabb = rep.sketch.exact_aabb();
             let sketch_id = rep.sketch.id.clone();
-            let mut tmp_doc = ProjectDocument::new("DXF Inspect");
-            tmp_doc.sketches.push(rep.sketch);
-            let tmp_session = ProjectSession::new(tmp_doc);
+            let mut tmp_session = ProjectSession::new(ProjectDocument::new("DXF Inspect"));
+            tmp_session
+                .execute(chip_project::ProjectCommand::AddSketch {
+                    sketch: Box::new(rep.sketch),
+                    initial_transform: None,
+                    undo_label: None,
+                })
+                .map_err(|e| format!("failed to prepare DXF inspection sketch: {e}"))?;
             let QueryOutcome::SketchInspection(sk_rep) = tmp_session
                 .query(
                     ProjectQuery::InspectSketch {
@@ -395,9 +400,14 @@ pub(crate) fn tool_cad_inspect(
                 .map_err(|e| format!("failed to inspect SVG '{}': {e}", path.display()))?;
             let aabb = rep.sketch.exact_aabb();
             let sketch_id = rep.sketch.id.clone();
-            let mut tmp_doc = ProjectDocument::new("SVG Inspect");
-            tmp_doc.sketches.push(rep.sketch);
-            let tmp_session = ProjectSession::new(tmp_doc);
+            let mut tmp_session = ProjectSession::new(ProjectDocument::new("SVG Inspect"));
+            tmp_session
+                .execute(chip_project::ProjectCommand::AddSketch {
+                    sketch: Box::new(rep.sketch),
+                    initial_transform: None,
+                    undo_label: None,
+                })
+                .map_err(|e| format!("failed to prepare SVG inspection sketch: {e}"))?;
             let QueryOutcome::SketchInspection(sk_rep) = tmp_session
                 .query(
                     ProjectQuery::InspectSketch {

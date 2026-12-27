@@ -14,9 +14,9 @@ use chip_post::{
     import_post_profile_from_path_in, is_builtin_post_id, load_available_post_profiles_in,
     resolve_post_profile, save_user_post_profile_in,
 };
-use chip_project::ProjectDocument;
+use chip_project::{CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession};
 use chip_tools::{
-    CutterGeometry, CutterKind, Tool, ToolId, builtin_workpiece_material_by_id,
+    CutterGeometry, CutterKind, CuttingPreset, Tool, ToolId, builtin_workpiece_material_by_id,
     builtin_workpiece_materials, chipload_from_feed, compute_adaptive_thinning_feed,
     compute_radial_chip_thinning, derive_preset_for_material, feed_from_chipload,
     import_fusion_library_path, load_user_global_tool_library_from, match_best_preset_with_quality,
@@ -25,8 +25,10 @@ use chip_tools::{
 use serde_json::{Value, json};
 
 use super::{
-    McpSessionContext, arg_f64, arg_str, arg_u32, arg_usize, arg_vec3, find_tool_by_filter,
-    load_global_catalog_for_session, req_str, resolve_machine_for_session,
+    LoadedCadAssets, McpSessionContext, arg_bool, arg_f64, arg_str, arg_u32, arg_usize, arg_vec3,
+    build_command_query_context, find_tool_by_filter, load_global_catalog_for_session, req_str,
+    resolve_machine_for_session,
+    workholding_helpers::{explicit_string_arg, opt_f64_strict},
 };
 
 pub(crate) fn tool_tools_list(
@@ -98,7 +100,8 @@ pub(crate) fn tool_tools_list(
 }
 
 pub(crate) fn tool_tools_manage(
-    project: &mut ProjectDocument,
+    session: &mut ProjectSession,
+    assets: &LoadedCadAssets,
     ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
@@ -106,14 +109,15 @@ pub(crate) fn tool_tools_manage(
     let scope = arg_str(args, "scope").unwrap_or("project");
 
     match action {
+        "list" => tool_tools_list(session.doc(), ctx, args),
         "inspect" => {
             let sel = req_str(args, "tool")?;
             let found = if scope == "global" {
-                let machine = arg_str(args, "machine").or(project.machine_id.as_deref());
+                let machine = arg_str(args, "machine").or(session.doc().machine_id.as_deref());
                 let cat = load_global_catalog_for_session(ctx, machine);
                 find_tool_by_filter(&cat.library.tools, sel).cloned()
             } else {
-                find_tool_by_filter(&project.tools, sel).cloned()
+                find_tool_by_filter(&session.doc().tools, sel).cloned()
             };
             let tool = found.ok_or_else(|| format!("tool '{sel}' not found in {scope} library"))?;
             Ok(serde_json::to_value(&tool).map_err(|e| e.to_string())?)
@@ -510,7 +514,8 @@ pub(crate) fn tool_tools_manage(
                 .unwrap_or_else(|| geometry.default_stickout_length_mm());
 
             let next_num = arg_u32(args, "tool_number").unwrap_or_else(|| {
-                project
+                session
+                    .doc()
                     .tools
                     .iter()
                     .map(|t| t.tool_number)
@@ -518,18 +523,27 @@ pub(crate) fn tool_tools_manage(
                     .unwrap_or(0)
                     + 1
             });
-            let id_str = arg_str(args, "tool")
-                .or_else(|| arg_str(args, "id"))
-                .map(ToOwned::to_owned)
-                .unwrap_or_else(|| format!("tool_t{next_num}"));
-            let name = arg_str(args, "name")
-                .map(ToOwned::to_owned)
-                .unwrap_or_else(|| {
-                    format!(
-                        "T{next_num} {:.2}mm {cutter_type}",
-                        geometry.cutting_diameter_mm()
-                    )
-                });
+            let id_str =
+                match explicit_string_arg(args, "tool")?.or(explicit_string_arg(args, "id")?) {
+                    Some(explicit) => explicit,
+                    None => {
+                        let mut n = next_num;
+                        loop {
+                            let cand = format!("tool_t{n}");
+                            if !session.doc().tools.iter().any(|t| t.id.0 == cand) {
+                                break cand;
+                            }
+                            n += 1;
+                        }
+                    }
+                };
+            let name = match explicit_string_arg(args, "name")? {
+                Some(explicit) => explicit,
+                None => format!(
+                    "T{next_num} {:.2}mm {cutter_type}",
+                    geometry.cutting_diameter_mm()
+                ),
+            };
 
             let mut new_tool = Tool {
                 id: ToolId(id_str.clone()),
@@ -549,7 +563,7 @@ pub(crate) fn tool_tools_manage(
             new_tool
                 .validate()
                 .map_err(|e| format!("invalid tool geometry: {e}"))?;
-            let mat = project.effective_workpiece_material();
+            let mat = session.doc().effective_workpiece_material();
             new_tool
                 .presets
                 .push(derive_preset_for_material(&new_tool, &mat, None));
@@ -559,33 +573,59 @@ pub(crate) fn tool_tools_manage(
                     .user_global_tools_path()
                     .ok_or_else(|| "cannot resolve user global tool library path".to_string())?;
                 let mut lib = load_user_global_tool_library_from(&path).unwrap_or_default();
-                lib.tools.push(new_tool.clone());
+                let mut updated_tools = lib.tools;
+                updated_tools.push(new_tool.clone());
+                lib.tools = updated_tools;
+                lib.sort_deterministically();
                 let builtins = chip_machines::builtin_global_tool_ids();
                 save_user_global_tool_library_to(&lib, &path, &builtins)
                     .map_err(|e| format!("failed to save global tools: {e}"))?;
+                Ok(json!({
+                    "added_tool_id": id_str,
+                    "tool_number": next_num,
+                    "name": name,
+                    "scope": scope,
+                }))
             } else {
-                project.tools.push(new_tool.clone());
+                let qctx = build_command_query_context(assets, ctx, None, None);
+                let out = session
+                    .execute_with_context(
+                        ProjectCommand::AddProjectTool {
+                            tool: Box::new(new_tool),
+                            undo_label: None,
+                        },
+                        &qctx,
+                    )
+                    .map_err(|e| e.to_string())?;
+                let CommandOutcome::ProjectToolAdded {
+                    tool_id,
+                    tool_name,
+                    tool_count,
+                } = out
+                else {
+                    unreachable!("AddProjectTool always yields ProjectToolAdded");
+                };
+                Ok(json!({
+                    "added_tool_id": tool_id.0,
+                    "tool_number": next_num,
+                    "name": tool_name,
+                    "scope": scope,
+                    "tool_count": tool_count,
+                }))
             }
-
-            Ok(
-                json!({ "added_tool_id": id_str, "tool_number": next_num, "name": name, "scope": scope }),
-            )
         }
         "edit" => {
             let sel = req_str(args, "tool")?;
-            let idx = project
-                .tools
-                .iter()
-                .position(|t| {
-                    t.id.0.eq_ignore_ascii_case(sel)
-                        || t.name.eq_ignore_ascii_case(sel)
-                        || format!("t{}", t.tool_number).eq_ignore_ascii_case(sel)
-                        || t.tool_number.to_string() == sel
-                })
-                .ok_or_else(|| format!("tool '{sel}' not found in project"))?;
-            let mut edited = project.tools[idx].clone();
-            if let Some(name) = arg_str(args, "name") {
-                edited.name = name.to_string();
+            let orig = find_tool_by_filter(&session.doc().tools, sel)
+                .ok_or_else(|| format!("tool '{sel}' not found in project"))?
+                .clone();
+            let orig_id = orig.id.clone();
+            let mut edited = orig;
+            if let Some(new_id) = explicit_string_arg(args, "new_id")? {
+                edited.id = ToolId(new_id);
+            }
+            if let Some(name) = explicit_string_arg(args, "name")? {
+                edited.name = name;
             }
             if let Some(num) = arg_u32(args, "tool_number") {
                 edited.tool_number = num;
@@ -593,87 +633,244 @@ pub(crate) fn tool_tools_manage(
                 edited.diameter_offset_number = num;
             }
             if let Some(st) =
-                arg_f64(args, "stickout_mm").or_else(|| arg_f64(args, "stickout_length_mm"))
+                opt_f64_strict(args, "stickout_mm")?.or(opt_f64_strict(args, "stickout_length_mm")?)
             {
                 edited.stickout_length_mm = st;
             }
             apply_mcp_tool_geometry_edits(&mut edited.geometry, args);
-            edited
-                .validate()
-                .map_err(|e| format!("invalid edited tool geometry: {e}"))?;
-            let resp = json!({
-                "updated_tool_id": edited.id.0,
-                "tool_number": edited.tool_number,
-                "name": edited.name,
-                "geometry": edited.geometry,
-            });
-            project.tools[idx] = edited;
-            Ok(resp)
+            let qctx = build_command_query_context(assets, ctx, None, None);
+            let out = session
+                .execute_with_context(
+                    ProjectCommand::UpdateProjectTool {
+                        tool_id: orig_id,
+                        tool: Box::new(edited),
+                        undo_label: None,
+                        undo_coalesce_key: None,
+                    },
+                    &qctx,
+                )
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::ProjectToolUpdated {
+                new_tool_id,
+                changed,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } = out
+            else {
+                unreachable!("UpdateProjectTool always yields ProjectToolUpdated");
+            };
+            let updated = session
+                .doc()
+                .tool(&new_tool_id)
+                .ok_or_else(|| format!("updated tool '{}' missing", new_tool_id.0))?;
+            Ok(json!({
+                "updated_tool_id": updated.id.0,
+                "tool_number": updated.tool_number,
+                "name": updated.name,
+                "geometry": updated.geometry,
+                "changed": changed,
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
+            }))
         }
         "duplicate" => {
             let sel = req_str(args, "tool")?;
-            let orig = find_tool_by_filter(&project.tools, sel)
-                .ok_or_else(|| format!("tool '{sel}' not found in project"))?
-                .clone();
-            let next_num = project
-                .tools
-                .iter()
-                .map(|t| t.tool_number)
-                .max()
-                .unwrap_or(0)
-                + 1;
-            let mut copy = orig;
-            copy.id = ToolId(format!("{}_copy_{next_num}", copy.id.0));
-            copy.tool_number = next_num;
-            copy.name = format!("{} (Copy)", copy.name);
-            let cid = copy.id.0.clone();
-            project.tools.push(copy);
-            Ok(json!({ "duplicated_tool_id": cid, "tool_number": next_num }))
+            let source_id = find_tool_by_filter(&session.doc().tools, sel)
+                .map(|t| t.id.clone())
+                .ok_or_else(|| format!("tool '{sel}' not found in project"))?;
+            let new_id = explicit_string_arg(args, "new_id")?.map(ToolId);
+            let new_name = explicit_string_arg(args, "name")?;
+            let new_tool_number = arg_u32(args, "tool_number");
+            let qctx = build_command_query_context(assets, ctx, None, None);
+            let out = session
+                .execute_with_context(
+                    ProjectCommand::DuplicateProjectTool {
+                        tool_id: source_id,
+                        new_id,
+                        new_name,
+                        new_tool_number,
+                    },
+                    &qctx,
+                )
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::ProjectToolDuplicated {
+                new_tool_id,
+                new_name,
+                new_tool_number,
+                tool_count,
+                ..
+            } = out
+            else {
+                unreachable!("DuplicateProjectTool always yields ProjectToolDuplicated");
+            };
+            Ok(json!({
+                "duplicated_tool_id": new_tool_id.0,
+                "tool_number": new_tool_number,
+                "name": new_name,
+                "tool_count": tool_count,
+            }))
         }
         "remove" => {
             let sel = req_str(args, "tool")?;
-            let target_id = find_tool_by_filter(&project.tools, sel)
+            let target_id = find_tool_by_filter(&session.doc().tools, sel)
                 .map(|t| t.id.clone())
                 .ok_or_else(|| format!("tool '{sel}' not found in project"))?;
-            let referenced = project.setups.iter().any(|s| {
-                s.operations
-                    .iter()
-                    .any(|o| o.tool_id.as_ref() == Some(&target_id))
-            });
-            if referenced {
-                return Err(format!(
-                    "tool '{}' is referenced by an operation; reassign or remove the operation first",
-                    target_id.0
-                ));
-            }
-            project.tools.retain(|t| t.id != target_id);
-            Ok(json!({ "removed_tool_id": target_id.0 }))
+            let force = arg_bool(args, "force").unwrap_or(false);
+            let qctx = build_command_query_context(assets, ctx, None, None);
+            let out = session
+                .execute_with_context(
+                    ProjectCommand::RemoveProjectTool {
+                        tool_id: target_id,
+                        force,
+                    },
+                    &qctx,
+                )
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::ProjectToolRemoved {
+                tool_id,
+                detached_op_ids,
+                remaining_tools,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+            } = out
+            else {
+                unreachable!("RemoveProjectTool always yields ProjectToolRemoved");
+            };
+            Ok(json!({
+                "removed_tool_id": tool_id.0,
+                "detached_op_ids": detached_op_ids,
+                "remaining_tools": remaining_tools,
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
+            }))
         }
         "prune_unused" => {
-            let before = project.tools.len();
-            project.tools.retain(|t| {
-                project.setups.iter().any(|s| {
-                    s.operations
-                        .iter()
-                        .any(|o| o.tool_id.as_ref() == Some(&t.id))
-                })
-            });
-            let pruned = before - project.tools.len();
-            Ok(json!({ "pruned_count": pruned, "remaining_tools": project.tools.len() }))
+            let qctx = build_command_query_context(assets, ctx, None, None);
+            let out = session
+                .execute_with_context(
+                    ProjectCommand::PruneUnusedProjectTools { undo_label: None },
+                    &qctx,
+                )
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::UnusedProjectToolsPruned {
+                removed_tool_ids,
+                remaining_tools,
+            } = out
+            else {
+                unreachable!("PruneUnusedProjectTools always yields UnusedProjectToolsPruned");
+            };
+            Ok(json!({
+                "pruned_count": removed_tool_ids.len(),
+                "removed_tool_ids": removed_tool_ids.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
+                "remaining_tools": remaining_tools,
+            }))
+        }
+        "sync_from_global" => {
+            let machine = arg_str(args, "machine").or(session.doc().machine_id.as_deref());
+            let catalog = load_global_catalog_for_session(ctx, machine);
+            let tools_to_sync: Vec<Tool> = if let Some(sel) = arg_str(args, "tool") {
+                let found = find_tool_by_filter(&catalog.library.tools, sel)
+                    .cloned()
+                    .ok_or_else(|| format!("tool '{sel}' not found in global library"))?;
+                vec![found]
+            } else {
+                // Sync all global tools that match currently embedded project tools (or all when requested).
+                let existing_ids: std::collections::BTreeSet<&ToolId> =
+                    session.doc().tools.iter().map(|t| &t.id).collect();
+                let matching: Vec<Tool> = catalog
+                    .library
+                    .tools
+                    .iter()
+                    .filter(|t| existing_ids.contains(&t.id))
+                    .cloned()
+                    .collect();
+                if matching.is_empty() {
+                    catalog.library.tools.clone()
+                } else {
+                    matching
+                }
+            };
+            let overwrite_existing = arg_bool(args, "overwrite_existing").unwrap_or(true);
+            let prune_unused = arg_bool(args, "prune_unused").unwrap_or(false);
+            let qctx = build_command_query_context(assets, ctx, Some(&catalog.library), None);
+            let out = session
+                .execute_with_context(
+                    ProjectCommand::SyncProjectTools {
+                        tools: tools_to_sync,
+                        overwrite_existing,
+                        prune_unused,
+                        undo_label: Some("Sync Project Tools from Global Library".to_string()),
+                    },
+                    &qctx,
+                )
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::ProjectToolsSynced {
+                added_ids,
+                updated_ids,
+                pruned_ids,
+                tool_count,
+                changed,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+            } = out
+            else {
+                unreachable!("SyncProjectTools always yields ProjectToolsSynced");
+            };
+            Ok(json!({
+                "added_count": added_ids.len(),
+                "updated_count": updated_ids.len(),
+                "pruned_count": pruned_ids.len(),
+                "added_ids": added_ids.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
+                "updated_ids": updated_ids.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
+                "pruned_ids": pruned_ids.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
+                "changed": changed,
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
+                "total_project_tools": tool_count,
+            }))
         }
         "sync_from_machine" => {
-            let machine = resolve_machine_for_session(project, ctx, None)?;
-            let mut added = 0usize;
-            for t in &machine.tools {
-                if !project.tools.iter().any(|existing| existing.id == t.id) {
-                    project.ensure_tool_embedded(t);
-                    added += 1;
-                }
-            }
+            let machine =
+                resolve_machine_for_session(session.doc(), ctx, arg_str(args, "machine"))?;
+            let overwrite_existing = arg_bool(args, "overwrite_existing").unwrap_or(true);
+            let prune_unused = arg_bool(args, "prune_unused").unwrap_or(false);
+            let qctx = build_command_query_context(assets, ctx, None, None);
+            let out = session
+                .execute_with_context(
+                    ProjectCommand::SyncProjectTools {
+                        tools: machine.tools.clone(),
+                        overwrite_existing,
+                        prune_unused,
+                        undo_label: Some(format!("Sync Tools from Machine '{}'", machine.name)),
+                    },
+                    &qctx,
+                )
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::ProjectToolsSynced {
+                added_ids,
+                updated_ids,
+                pruned_ids,
+                tool_count,
+                changed,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+            } = out
+            else {
+                unreachable!("SyncProjectTools always yields ProjectToolsSynced");
+            };
             Ok(json!({
                 "machine_id": machine.id,
-                "added_count": added,
-                "total_project_tools": project.tools.len(),
+                "added_count": added_ids.len(),
+                "updated_count": updated_ids.len(),
+                "pruned_count": pruned_ids.len(),
+                "added_ids": added_ids.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
+                "updated_ids": updated_ids.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
+                "pruned_ids": pruned_ids.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
+                "changed": changed,
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
+                "total_project_tools": tool_count,
             }))
         }
         "import_fusion" => {
@@ -687,46 +884,172 @@ pub(crate) fn tool_tools_manage(
             })?;
             let imported_tools = report.library.tools.clone();
             let imported_preset_count: usize = imported_tools.iter().map(|t| t.presets.len()).sum();
-            let mut imported = 0usize;
+            let overwrite_existing = arg_bool(args, "overwrite_existing").unwrap_or(false);
+            let mut deduped = Vec::with_capacity(imported_tools.len());
+            let mut seen = std::collections::BTreeSet::new();
             for t in &imported_tools {
-                project.ensure_tool_embedded(t);
-                imported += 1;
+                if seen.insert(t.id.clone()) {
+                    deduped.push(t.clone());
+                }
             }
+            let qctx = build_command_query_context(assets, ctx, None, None);
+            let out = session
+                .execute_with_context(
+                    ProjectCommand::SyncProjectTools {
+                        tools: deduped,
+                        overwrite_existing,
+                        prune_unused: false,
+                        undo_label: Some("Import Fusion 360 Tools".to_string()),
+                    },
+                    &qctx,
+                )
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::ProjectToolsSynced {
+                added_ids,
+                updated_ids,
+                tool_count,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } = out
+            else {
+                unreachable!("SyncProjectTools always yields ProjectToolsSynced");
+            };
             Ok(json!({
-                "imported_count": imported,
+                "imported_count": imported_tools.len(),
+                "added_count": added_ids.len(),
+                "updated_count": updated_ids.len(),
                 "imported_preset_count": imported_preset_count,
                 "warning_count": report.warnings.len(),
                 "warnings": report.warnings,
                 "imported_tools": imported_tools,
                 "library": report.library,
-                "total_project_tools": project.tools.len(),
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
+                "total_project_tools": tool_count,
             }))
         }
-        "add_preset" => {
+        "add_preset" | "upsert_preset" => {
             let sel = req_str(args, "tool")?;
-            let mat_id = arg_str(args, "material_id")
-                .map(ToOwned::to_owned)
-                .unwrap_or_else(|| project.effective_workpiece_material().id);
-            let mat = builtin_workpiece_material_by_id(&mat_id)
-                .unwrap_or_else(|| project.effective_workpiece_material());
-            let idx = project
-                .tools
-                .iter()
-                .position(|t| {
-                    t.id.0.eq_ignore_ascii_case(sel)
-                        || t.name.eq_ignore_ascii_case(sel)
-                        || format!("t{}", t.tool_number).eq_ignore_ascii_case(sel)
-                })
-                .ok_or_else(|| format!("tool '{sel}' not found in project"))?;
-            let preset = derive_preset_for_material(&project.tools[idx], &mat, None);
-            let pid = preset.id.clone();
+            let target_tool = find_tool_by_filter(&session.doc().tools, sel)
+                .ok_or_else(|| format!("tool '{sel}' not found in project"))?
+                .clone();
+            let (mut preset, mat_id_out) =
+                if let Some(preset_val) = args.get("preset").filter(|v| v.is_object()) {
+                    let parsed = serde_json::from_value::<CuttingPreset>(preset_val.clone())
+                        .map_err(|e| format!("invalid 'preset' payload: {e}"))?;
+                    let mid = parsed
+                        .material_id
+                        .clone()
+                        .unwrap_or_else(|| parsed.material.clone());
+                    (parsed, mid)
+                } else {
+                    let mat_id = arg_str(args, "material_id")
+                        .map(ToOwned::to_owned)
+                        .unwrap_or_else(|| session.doc().effective_workpiece_material().id);
+                    let mat = builtin_workpiece_material_by_id(&mat_id)
+                        .unwrap_or_else(|| session.doc().effective_workpiece_material());
+                    let derived = derive_preset_for_material(&target_tool, &mat, None);
+                    (derived, mat.id)
+                };
+            if let Some(pid) = explicit_string_arg(args, "preset_id")? {
+                preset.id = pid;
+            }
+            if let Some(pname) = explicit_string_arg(args, "name")? {
+                preset.name = pname;
+            }
+            if let Some(rpm) = opt_f64_strict(args, "spindle_rpm")?.or(opt_f64_strict(args, "rpm")?)
+            {
+                preset.spindle_rpm = rpm;
+            }
+            if let Some(feed) =
+                opt_f64_strict(args, "cutting_feed_mm_min")?.or(opt_f64_strict(args, "feed")?)
+            {
+                preset.cutting_feed_mm_min = feed;
+            }
+            if let Some(plunge) =
+                opt_f64_strict(args, "plunge_feed_mm_min")?.or(opt_f64_strict(args, "plunge_feed")?)
+            {
+                preset.plunge_feed_mm_min = plunge;
+            }
+            if let Some(ap) =
+                opt_f64_strict(args, "default_stepdown_mm")?.or(opt_f64_strict(args, "stepdown")?)
+            {
+                preset.default_stepdown_mm = ap;
+            }
+            if let Some(ae) =
+                opt_f64_strict(args, "default_stepover_mm")?.or(opt_f64_strict(args, "stepover")?)
+            {
+                preset.default_stepover_mm = ae;
+            }
             let preset_json = serde_json::to_value(&preset).map_err(|e| e.to_string())?;
-            project.tools[idx].presets.push(preset);
+            let qctx = build_command_query_context(assets, ctx, None, None);
+            let out = session
+                .execute_with_context(
+                    ProjectCommand::UpsertProjectToolPreset {
+                        tool_id: target_tool.id,
+                        preset: Box::new(preset),
+                        undo_label: None,
+                    },
+                    &qctx,
+                )
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::ProjectToolPresetUpserted {
+                tool_id,
+                preset_id,
+                created,
+                changed,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+            } = out
+            else {
+                unreachable!("UpsertProjectToolPreset always yields ProjectToolPresetUpserted");
+            };
             Ok(json!({
-                "tool_id": project.tools[idx].id.0,
-                "added_preset_id": pid,
-                "material_id": mat.id,
+                "tool_id": tool_id.0,
+                "added_preset_id": preset_id,
+                "preset_id": preset_id,
+                "created": created,
+                "changed": changed,
+                "material_id": mat_id_out,
                 "preset": preset_json,
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
+            }))
+        }
+        "remove_preset" => {
+            let sel = req_str(args, "tool")?;
+            let target_id = find_tool_by_filter(&session.doc().tools, sel)
+                .map(|t| t.id.clone())
+                .ok_or_else(|| format!("tool '{sel}' not found in project"))?;
+            let preset_id = arg_str(args, "preset_id")
+                .or_else(|| arg_str(args, "preset"))
+                .ok_or_else(|| "remove_preset requires 'preset_id'".to_string())?
+                .to_string();
+            let qctx = build_command_query_context(assets, ctx, None, None);
+            let out = session
+                .execute_with_context(
+                    ProjectCommand::RemoveProjectToolPreset {
+                        tool_id: target_id,
+                        preset_id,
+                    },
+                    &qctx,
+                )
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::ProjectToolPresetRemoved {
+                tool_id,
+                preset_id,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+            } = out
+            else {
+                unreachable!("RemoveProjectToolPreset always yields ProjectToolPresetRemoved");
+            };
+            Ok(json!({
+                "tool_id": tool_id.0,
+                "removed_preset_id": preset_id,
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
             }))
         }
         other => Err(format!("unsupported tools_manage action '{other}'")),
@@ -1432,7 +1755,8 @@ mod tests {
 
     #[test]
     fn mcp_tools_manage_add_supports_all_specialty_cutters_micro_bull_nose_and_rejects_unknown() {
-        let mut proj = ProjectDocument::new("MCP Cutter Parity");
+        let mut session = ProjectSession::new(ProjectDocument::new("MCP Cutter Parity"));
+        let assets = LoadedCadAssets::default();
         let ctx = McpSessionContext::default();
 
         let cases = [
@@ -1448,7 +1772,8 @@ mod tests {
         for (slug, expected_kind, dia) in cases {
             let tid = format!("mcp_{}", slug.replace('-', "_"));
             let res = tool_tools_manage(
-                &mut proj,
+                &mut session,
+                &assets,
                 &ctx,
                 &json!({
                     "action": "add",
@@ -1459,7 +1784,12 @@ mod tests {
             )
             .unwrap_or_else(|e| panic!("MCP add failed for {slug}: {e}"));
             let added_id = res["added_tool_id"].as_str().unwrap();
-            let tool = proj.tools.iter().find(|t| t.id.0 == added_id).unwrap();
+            let tool = session
+                .doc()
+                .tools
+                .iter()
+                .find(|t| t.id.0 == added_id)
+                .unwrap();
             assert_eq!(tool.geometry.kind(), expected_kind);
             assert!((tool.geometry.cutting_diameter_mm() - dia).abs() < 1e-12);
             tool.validate().unwrap();
@@ -1503,7 +1833,8 @@ mod tests {
 
         // Unknown cutter type must fail explicitly (never silently fall back to FlatEndmill!)
         let err = tool_tools_manage(
-            &mut proj,
+            &mut session,
+            &assets,
             &ctx,
             &json!({
                 "action": "add",

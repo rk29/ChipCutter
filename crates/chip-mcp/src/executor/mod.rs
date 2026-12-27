@@ -11,8 +11,13 @@ pub(crate) mod nesting_patterns;
 pub(crate) mod op_config_advisor;
 pub(crate) mod ops_pipeline;
 pub(crate) mod project_cad;
+#[cfg(test)]
+mod project_tools_tests;
 pub(crate) mod setups_workholding;
 pub(crate) mod sim_parity;
+pub(crate) mod sketches;
+#[cfg(test)]
+mod sketches_tests;
 pub(crate) mod tools_profiles;
 pub(crate) mod workholding_helpers;
 
@@ -30,10 +35,11 @@ use chip_machines::{
 };
 use chip_math::{DisplayUnit, EvalContext, ParamLength};
 use chip_project::{
-    ProjectDocument, ProjectSession, TempExtractGuard, ToolpathCache, compose_setup_cad_document,
-    load_project_or_chipz, load_project_part_cads,
+    ProjectDocument, ProjectSession, QueryContext, TempExtractGuard, ToolpathCache,
+    compose_setup_cad_document, load_project_or_chipz, load_project_part_cads,
 };
 use chip_sim::SetupSimulationResult;
+use chip_sketch::CustomFontMap;
 use chip_tools::{
     ProjectMaterialSelection, Tool, ToolLibrary, builtin_workpiece_material_by_id,
     default_global_tool_library_path, load_user_global_tool_library_from,
@@ -297,11 +303,11 @@ fn plan_sim_invalidation(
             SimInvalidationPlan::All
         }
         "project_models" if !action.eq_ignore_ascii_case("list") => SimInvalidationPlan::All,
-        "sketch_manage" if !matches!(action, "inspect" | "extract_features") => {
+        "sketch_manage" if !matches!(action, "list" | "inspect" | "extract_features") => {
             SimInvalidationPlan::All
         }
         "keepout_manage" if !action.eq_ignore_ascii_case("list") => SimInvalidationPlan::All,
-        "tools_manage" if !action.eq_ignore_ascii_case("inspect") => SimInvalidationPlan::All,
+        "tools_manage" if !matches!(action, "list" | "inspect") => SimInvalidationPlan::All,
         "advisor_fix" => {
             if let Some(sf) = arg_str(args, "setup")
                 && let Ok(si) = find_setup_index(project, Some(sf))
@@ -504,6 +510,23 @@ impl McpSessionExecutor {
                 setups_workholding::tool_workholding_wizard(session, assets, ctx, &args),
             ),
 
+            // Migrated D7 Project Properties, Tool Library, Material Presets, & Machine Swap + D6 2D Sketches tools
+            "project_set_properties" => PostQueryStage::Done(
+                project_cad::tool_project_set_properties(session, assets, ctx, &args),
+            ),
+            "project_swap_machine" => PostQueryStage::Done(project_cad::tool_project_swap_machine(
+                session, assets, ctx, &args,
+            )),
+            "tools_manage" => PostQueryStage::Done(tools_profiles::tool_tools_manage(
+                session, assets, ctx, &args,
+            )),
+            "cad_import_2d" => PostQueryStage::Done(sketches::tool_cad_import_2d(
+                session, assets, cache, ctx, &args,
+            )),
+            "sketch_manage" => {
+                PostQueryStage::Done(sketches::tool_sketch_manage(session, assets, ctx, &args))
+            }
+
             // Read-only tools (never need mutable document access)
             "project_info" => {
                 PostQueryStage::Done(project_cad::tool_project_info(session.doc(), ctx))
@@ -533,7 +556,7 @@ impl McpSessionExecutor {
                 assets,
                 &args,
             )),
-            "sketch_list" => PostQueryStage::Done(project_cad::tool_sketch_list(session.doc())),
+            "sketch_list" => PostQueryStage::Done(sketches::tool_sketch_list(session.doc())),
             "setup_list" => {
                 PostQueryStage::Done(setups_workholding::tool_setup_list(session.doc()))
             }
@@ -598,31 +621,14 @@ impl McpSessionExecutor {
                     "project_save" => {
                         PostQueryStage::Done(project_cad::tool_project_save(project, ctx, &args))
                     }
-                    "project_set_properties" => PostQueryStage::Done(
-                        project_cad::tool_project_set_properties(project, ctx, &args),
-                    ),
-                    "project_swap_machine" => PostQueryStage::Done(
-                        project_cad::tool_project_swap_machine(project, ctx, &args),
-                    ),
                     "project_models" => PostQueryStage::Done(project_cad::tool_project_models(
                         project, assets, cache, ctx, &args,
                     )),
 
-                    // CAD, Mesh, & Sketch mutations
+                    // CAD & Mesh mutations
                     "cad_import_mesh" => PostQueryStage::Done(project_cad::tool_cad_import_mesh(
                         project, assets, cache, ctx, &args,
                     )),
-                    "cad_import_2d" => PostQueryStage::Done(project_cad::tool_cad_import_2d(
-                        project, assets, cache, ctx, &args,
-                    )),
-                    "sketch_manage" => PostQueryStage::Done(project_cad::tool_sketch_manage(
-                        project, assets, ctx, &args,
-                    )),
-
-                    // Tools
-                    "tools_manage" => {
-                        PostQueryStage::Done(tools_profiles::tool_tools_manage(project, ctx, &args))
-                    }
 
                     // Pipeline, Bundles, & Samples
                     "validate" => PostQueryStage::Done(ops_pipeline::tool_validate(
@@ -713,6 +719,27 @@ impl McpSessionExecutor {
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared argument parsing & lookup helpers
 // ─────────────────────────────────────────────────────────────────────────────
+
+pub(crate) fn build_command_query_context<'a>(
+    assets: &'a LoadedCadAssets,
+    ctx: &'a McpSessionContext,
+    tool_library: Option<&'a ToolLibrary>,
+    custom_fonts: Option<&'a CustomFontMap>,
+) -> QueryContext<'a> {
+    let mut qctx = QueryContext::empty()
+        .with_primary_cad(assets.primary_cad())
+        .with_cad_docs(&assets.part_cads);
+    if let Some(lib) = tool_library {
+        qctx = qctx.with_tool_library(lib);
+    }
+    if let Some(fonts) = custom_fonts {
+        qctx = qctx.with_custom_fonts(fonts);
+    }
+    if let Some(dir) = ctx.project_dir.as_deref() {
+        qctx = qctx.with_project_dir(dir);
+    }
+    qctx
+}
 
 pub(crate) fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key)
