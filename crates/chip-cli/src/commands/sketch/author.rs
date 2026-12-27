@@ -82,30 +82,39 @@ where
     let qctx = sctx.as_query_context();
 
     let mut session = ProjectSession::new(doc);
-    let (sketch_id, entity_id, region_count) = match session.execute_with_context(
-        ProjectCommand::AddSketchEntity {
-            sketch_idx: sk_idx,
-            entity: SketchEntityInsert::Entry {
-                entry: Box::new(SketchEntityEntry {
-                    id: explicit_id,
-                    name: entity_name.clone(),
-                    sub_layer: spec.sub_layer,
-                    is_construction: spec.construction,
-                    entity,
-                }),
+    let (sketch_id, entity_id, region_count, invalidated_setup_ids, invalidated_op_ids) =
+        match session.execute_with_context(
+            ProjectCommand::AddSketchEntity {
+                sketch_idx: sk_idx,
+                entity: SketchEntityInsert::Entry {
+                    entry: Box::new(SketchEntityEntry {
+                        id: explicit_id,
+                        name: entity_name.clone(),
+                        sub_layer: spec.sub_layer,
+                        is_construction: spec.construction,
+                        entity,
+                    }),
+                },
+                undo_label: None,
             },
-            undo_label: None,
-        },
-        &qctx,
-    )? {
-        CommandOutcome::SketchEntityAdded {
-            sketch_id,
-            entity_id,
-            region_count,
-            ..
-        } => (sketch_id, entity_id, region_count),
-        _ => return Err("unexpected command outcome for AddSketchEntity".into()),
-    };
+            &qctx,
+        )? {
+            CommandOutcome::SketchEntityAdded {
+                sketch_id,
+                entity_id,
+                region_count,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } => (
+                sketch_id,
+                entity_id,
+                region_count,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+            ),
+            _ => return Err("unexpected command outcome for AddSketchEntity".into()),
+        };
 
     let entity_count = session.doc().sketches[sk_idx].entities.len();
     let dest = save_project_to_dest(session.doc(), &spec.project, spec.output)?;
@@ -118,6 +127,8 @@ where
             entity_count,
             region_count,
             output_path: dest.display().to_string(),
+            invalidated_setup_ids,
+            invalidated_op_ids,
         })?;
     } else {
         crate::cli_println!(

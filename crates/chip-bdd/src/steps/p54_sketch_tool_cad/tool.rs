@@ -78,13 +78,17 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-fn init_tool_caliper_project(world: &mut BddWorld, tool: Tool) {
+fn init_tool_caliper_project(world: &mut BddWorld, tool: Tool) -> Result<(), StepError> {
     world.reset_contextual_project();
-    let mut project = ProjectDocument::new("P54 Tool Profile Caliper Project");
-    project.ensure_tool_embedded(&tool);
-    world.project = Some(project);
+    let project = ProjectDocument::new("P54 Tool Profile Caliper Project");
+    world.install_project(project);
+    world.execute_project_command(chip_project::ProjectCommand::AddProjectTool {
+        tool: Box::new(tool),
+        undo_label: None,
+    })?;
     world.p54.last_tool_profile = None;
     world.p54.last_query_error = None;
+    Ok(())
 }
 
 fn active_caliper_tool_id(world: &BddWorld) -> Result<String, StepError> {
@@ -126,7 +130,7 @@ fn given_tool_lib_tapered_ball_nose(
         },
         presets: Vec::new(),
     };
-    init_tool_caliper_project(world, tool);
+    init_tool_caliper_project(world, tool)?;
     Ok(())
 }
 
@@ -156,7 +160,7 @@ fn given_tool_lib_relieved_neck_with_holder(world: &mut BddWorld) -> Result<(), 
         },
         presets: Vec::new(),
     };
-    init_tool_caliper_project(world, tool);
+    init_tool_caliper_project(world, tool)?;
     Ok(())
 }
 
@@ -170,13 +174,13 @@ fn given_tool_lib_flat_with_stickout_holder(
         .stickout(stickout)
         .overall_length((stickout + 24.0).max(50.0))
         .build();
-    init_tool_caliper_project(world, tool);
+    init_tool_caliper_project(world, tool)?;
     Ok(())
 }
 
 fn given_tool_lib_standard_flat_endmill(world: &mut BddWorld) -> Result<(), StepError> {
     let tool = flat_endmill("p54_std_flat", 1, 6.0).build();
-    init_tool_caliper_project(world, tool);
+    init_tool_caliper_project(world, tool)?;
     Ok(())
 }
 

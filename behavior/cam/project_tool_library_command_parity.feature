@@ -4,7 +4,6 @@ Feature: Project Tool Library and Cutting Preset Command Parity
   I want adding, updating, duplicating, removing, pruning, synchronizing, and configuring presets on embedded project cutters to enforce identical sorted storage, duplicate-ID validation, V-Carve flat clearing cutter protection, rest and carryover invalidation, and Undo behavior across desktop, command-line, and automation interfaces
   So that embedded project tool libraries stay deterministic across surfaces and never silently delete active clearing cutters or leave stale machining passes
 
-  @ignore
   Scenario: Adding a cutter to the project library inserts it in deterministic sorted order without flagging unrelated operations out of date
     Given a variable "cutter_dia" with an arbitrary value between 2.0 and 10.0
     And a prismatic-block 3D model
@@ -16,7 +15,6 @@ Feature: Project Tool Library and Cutting Preset Command Parity
     And the project tool library is ordered deterministically by cutter identifier
     And the unrelated facing operation remains up to date
 
-  @ignore
   Scenario: Updating an embedded project cutter flags primary, V-Carve clearing, rest machining, and carryover operations out of date
     Given a variable "updated_dia" with an arbitrary value between 3.0 and 8.0
     And a prismatic-block 3D model
@@ -36,7 +34,6 @@ Feature: Project Tool Library and Cutting Preset Command Parity
     And the downstream rest machining operation is flagged out of date
     And every operation in the downstream carryover setup is flagged out of date
 
-  @ignore
   Scenario: Synchronizing embedded cutters from the global library overwrites matching definitions and flags primary, V-Carve clearing, and rest operations out of date
     Given a variable "global_flute_len" with an arbitrary value between 12.0 and 24.0
     And a prismatic-block 3D model
@@ -54,7 +51,6 @@ Feature: Project Tool Library and Cutting Preset Command Parity
     And the V-Carve engraving operation is flagged out of date
     And the downstream rest machining operation is flagged out of date
 
-  @ignore
   Scenario: Force-removing a cutter referenced as a V-Carve flat clearing cutter detaches its reference and flags dependent rest and carryover operations out of date
     Given a prismatic-block 3D model
     And a 3-axis setup with two-sided-allowance-box stock
@@ -68,7 +64,6 @@ Feature: Project Tool Library and Cutting Preset Command Parity
     And the V-Carve engraving operation is flagged out of date
     And every operation in the downstream carryover setup is flagged out of date
 
-  @ignore
   Scenario: Pruning unused project cutters removes idle cutters and keeps an active V-Carve flat clearing cutter
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -78,7 +73,6 @@ Feature: Project Tool Library and Cutting Preset Command Parity
     Then the project tool library no longer contains the unused ball-nose cutter
     And the project tool library retains the V-Carve flat clearing cutter
 
-  @ignore
   Scenario: Updating a cutting material preset on an embedded project cutter flags referencing operations and downstream rest operations out of date
     Given a variable "preset_rpm" with an arbitrary integer between 10000 and 18000
     And a variable "preset_feed" with an arbitrary value between 400.0 and 1200.0
@@ -94,7 +88,6 @@ Feature: Project Tool Library and Cutting Preset Command Parity
     And the roughing pocket operation is flagged out of date
     And the downstream rest machining operation is flagged out of date
 
-  @ignore
   Scenario Outline: Submitting an invalid <fault> project tool library request leaves the project tool library unchanged and reports a specific error
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -112,7 +105,6 @@ Feature: Project Tool Library and Cutting Preset Command Parity
       | referenced-vcarve-clearing-cutter-without-force |
       | unknown-cutter-id                               |
 
-  @ignore
   Scenario: Undoing force removal of a project cutter restores the cutter and its V-Carve flat clearing reference
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock

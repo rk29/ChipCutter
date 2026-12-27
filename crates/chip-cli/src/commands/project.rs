@@ -315,6 +315,10 @@ struct SwapMachineJson {
     replaced_tool_count: usize,
     updated_operation_count: usize,
     pruned_unused_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    invalidated_setup_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    invalidated_op_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     output_path: Option<String>,
 }
@@ -626,7 +630,7 @@ pub fn run_project_set_properties(
     }
 
     let mut session = ProjectSession::new(doc);
-    let updated_presets = if args.name.is_none()
+    let (updated_presets, invalidated_setup_ids, invalidated_op_ids) = if args.name.is_none()
         && display_units.is_none()
         && workpiece_material.is_none()
         && resolved_machine.is_none()
@@ -641,12 +645,15 @@ pub fn run_project_set_properties(
                 &qctx,
             )? {
                 CommandOutcome::MaterialPresetsApplied {
-                    updated_op_count, ..
-                } => updated_op_count,
-                _ => 0,
+                    updated_op_count,
+                    invalidated_setup_ids,
+                    invalidated_op_ids,
+                    ..
+                } => (updated_op_count, invalidated_setup_ids, invalidated_op_ids),
+                _ => (0, Vec::new(), Vec::new()),
             }
         } else {
-            0
+            (0, Vec::new(), Vec::new())
         }
     } else {
         let machine_id = resolved_machine.as_ref().map(|m| m.id.clone());
@@ -666,9 +673,12 @@ pub fn run_project_set_properties(
             &qctx,
         )? {
             CommandOutcome::ProjectPropertiesUpdated {
-                presets_updated, ..
-            } => presets_updated,
-            _ => 0,
+                presets_updated,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } => (presets_updated, invalidated_setup_ids, invalidated_op_ids),
+            _ => (0, Vec::new(), Vec::new()),
         }
     };
 
@@ -680,12 +690,18 @@ pub fn run_project_set_properties(
         struct SetPropsJson {
             output_path: String,
             presets_updated: usize,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            invalidated_setup_ids: Vec<String>,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            invalidated_op_ids: Vec<String>,
             preset_match_summary: ProjectPresetMatchSummary,
             info: ProjectInfoJson,
         }
         print_json(&SetPropsJson {
             output_path: dest.display().to_string(),
             presets_updated: updated_presets,
+            invalidated_setup_ids,
+            invalidated_op_ids,
             preset_match_summary,
             info: build_project_info(session.doc()),
         })?;
@@ -739,8 +755,13 @@ pub fn run_project_swap_machine(
         })
         .collect();
 
-    let (summary, output_path) = if args.dry_run {
-        (chip_project::MachineToolSwapSummary::default(), None)
+    let (summary, invalidated_setup_ids, invalidated_op_ids, output_path) = if args.dry_run {
+        (
+            chip_project::MachineToolSwapSummary::default(),
+            Vec::new(),
+            Vec::new(),
+            None,
+        )
     } else {
         let mut choices: BTreeMap<ToolId, SwapToolChoice> = BTreeMap::new();
         for entry in &plan.entries {
@@ -769,7 +790,7 @@ pub fn run_project_swap_machine(
 
         let target_machine_id = target_machine.id.clone();
         let mut session = ProjectSession::new(doc);
-        let s = match session.execute_with_context(
+        let (s, inv_setups, inv_ops) = match session.execute_with_context(
             ProjectCommand::SwapProjectMachine {
                 target_machine_id,
                 target_machine_definition: Some(Box::new(target_machine)),
@@ -780,11 +801,20 @@ pub fn run_project_swap_machine(
             },
             &qctx,
         )? {
-            CommandOutcome::ProjectMachineSwapped { summary, .. } => summary,
-            _ => chip_project::MachineToolSwapSummary::default(),
+            CommandOutcome::ProjectMachineSwapped {
+                summary,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } => (summary, invalidated_setup_ids, invalidated_op_ids),
+            _ => (
+                chip_project::MachineToolSwapSummary::default(),
+                Vec::new(),
+                Vec::new(),
+            ),
         };
         let dest = save_project_to_dest(session.doc(), &args.project, args.output)?;
-        (s, Some(dest.display().to_string()))
+        (s, inv_setups, inv_ops, Some(dest.display().to_string()))
     };
 
     let payload = SwapMachineJson {
@@ -797,6 +827,8 @@ pub fn run_project_swap_machine(
         replaced_tool_count: summary.replaced_tool_count,
         updated_operation_count: summary.updated_operation_count,
         pruned_unused_count: summary.pruned_unused_count,
+        invalidated_setup_ids,
+        invalidated_op_ids,
         output_path,
     };
 

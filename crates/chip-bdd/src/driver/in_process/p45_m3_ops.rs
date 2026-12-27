@@ -26,7 +26,7 @@ use chip_math::{DVec2, DVec3, DisplayUnit, Ray3, RigidFrame3};
 use chip_project::{
     CommandOutcome, JobDispatcher, ProjectCommand, ProjectDocument, ProjectSession,
     QuickFixturePreset, ToolpathCache, export_all_setups_to_dir, is_flatpak_document_portal_path,
-    move_sketch_to_slot_in_project, pick_pin_tool,
+    pick_pin_tool,
 };
 use chip_tools::default_starter_tool_library;
 
@@ -418,13 +418,27 @@ impl InProcessDriver {
         } else {
             sketch_to
         };
-        if move_sketch_to_slot_in_project(project, sketch_from, sk_slot).is_none() {
-            return Err(StepError::Execution(format!(
-                "move_sketch_to_slot_in_project({sketch_from} -> slot {sk_slot}) returned None"
-            )));
-        }
         let op_slot = if op_to > op_from { op_to + 1 } else { op_to };
         let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        let sk_reorder = session.execute(ProjectCommand::ReorderSketch {
+            from_idx: sketch_from,
+            to_slot: sk_slot,
+        });
+        match sk_reorder {
+            Ok(CommandOutcome::SketchReordered { changed: true, .. }) => {}
+            Ok(_) => {
+                *project = session.into_document();
+                return Err(StepError::Execution(format!(
+                    "ReorderSketch({sketch_from} -> slot {sk_slot}) did not change order"
+                )));
+            }
+            Err(e) => {
+                *project = session.into_document();
+                return Err(StepError::Execution(format!(
+                    "ReorderSketch({sketch_from} -> slot {sk_slot}) failed: {e}"
+                )));
+            }
+        }
         let op_reorder = session.execute(ProjectCommand::ReorderOperation {
             setup_idx,
             from_idx: op_from,
@@ -655,8 +669,17 @@ impl InProcessDriver {
             .iter()
             .find(|t| !project.tools.iter().any(|p| p.id == t.id))
         {
-            project.ensure_tool_embedded(unused_tool);
-            let _ = project.remove_tool_if_unused(&unused_tool.id);
+            let mut tool_session =
+                ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+            let _ = tool_session.execute(ProjectCommand::AddProjectTool {
+                tool: Box::new(unused_tool.clone()),
+                undo_label: None,
+            });
+            let _ = tool_session.execute(ProjectCommand::RemoveProjectTool {
+                tool_id: unused_tool.id.clone(),
+                force: false,
+            });
+            *project = tool_session.into_document();
         }
         let _preset_labels: Vec<&str> = QuickFixturePreset::ALL
             .iter()

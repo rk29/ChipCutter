@@ -327,7 +327,7 @@ fn author_single_primitive(
     world.sketches.p44_m4.primitives_sketch_id = Some(sketch_id);
     world.sketches.p44_m4.active_entity_id = Some(entity_id);
     world.sketches.p44_m4.authored_kinds.push(primitive);
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -478,7 +478,7 @@ fn when_move_active_sketch_entity(world: &mut BddWorld, args: &StepArgs) -> Resu
     world.record_observation("moved_hole_count", after.len().to_string());
     world.sketches.p44_m4.grid_holes_after_move = after;
     world.sketches.p44_m4.move_delta_mm = Some((dx, dy));
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -564,7 +564,7 @@ fn when_remove_active_sketch_entity(world: &mut BddWorld) -> Result<(), StepErro
         .remove_sketch_entity(&mut project, &sketch_id, &entity_id)?;
     world.mark_driver_exercised();
     world.sketches.p44_m4.removed_entity_id = Some(entity_id);
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -726,7 +726,7 @@ fn when_place_custom_font_outline_typography(world: &mut BddWorld) -> Result<(),
         .find(|s| s.id == sketch_id)
         .map_or(0, |s| s.regions.len());
 
-    world.project = Some(project);
+    world.install_project(project);
     let st = &mut world.sketches.p44_m4;
     st.custom_font_file = Some(font_file);
     st.custom_font_strokes = strokes;
@@ -767,7 +767,7 @@ fn when_attempt_place_corrupt_font_typography(world: &mut BddWorld) -> Result<()
             .driver
             .attempt_add_typography_sketch(&mut project, &sketch_id, &bad_spec)?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     match outcome {
         Ok(_) => {
             world.sketches.p44_m4.corrupt_font_error = None;
@@ -950,7 +950,7 @@ fn ensure_complex_vector_project_setup(world: &mut BddWorld) {
         setup.stock = fixed_box_stock(100.0, 80.0, 12.0, 0.0);
         proj.setups.push(setup);
         proj.display_units = DisplayUnit::Millimeter;
-        world.project = Some(proj);
+        world.install_project(proj);
         world.cad_doc = Some(chip_cad::CadDocument::empty());
         world.set_active_setup(0);
     }

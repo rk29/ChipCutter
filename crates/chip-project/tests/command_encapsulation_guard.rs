@@ -1,14 +1,18 @@
-//! Workspace-wide compile-time & static encapsulation ratchet guard (`p53-m5`, tightened `p55-m5`, `p56-m5`).
+//! Workspace-wide compile-time & static encapsulation ratchet guard (`p53-m5`, tightened `p55-m5`, `p56-m5`, `p57-m5`).
 //!
 //! Enforces permanent architectural invariants for ChipCutter's Command-Based Core
 //! Architecture (`ProjectSession` / `ProjectCommand`):
-//! 1. Zero references to the 57 `pub(crate)`-locked Lifecycle, Core CAM, Workholding, & Placement
-//!    helpers outside `crates/chip-project/`.
+//! 1. Zero references to the 69 uniquely-named `pub(crate)`-locked Lifecycle, Core CAM,
+//!    Workholding, Placement, Project/Tool, & 2D Sketch helpers outside `crates/chip-project/`
+//!    (plus `ProjectDocument::tool_mut` enforced at compile time via `pub(crate)`, for 70 total
+//!    locked helpers).
 //! 2. Zero direct `.setups.{push,remove}(`, `.operations.{push,remove}(`,
 //!    `.avoid_regions.{push,remove,insert}(`, `.fixtures.{push,remove,insert}(`,
 //!    `.part_placements.{push,remove}(`, `.part_patterns.{push,remove}(`,
-//!    or `.suppressed =` assignments in production front-end code (`chip-gui`, `chip-cli`,
-//!    `chip-mcp`), with a zero-stale allowlist strictly for verified non-lifecycle sites.
+//!    `.sketches.{push,remove,insert}(`, `.entities.{push,remove,insert,retain}(`,
+//!    project `.tools.{push,remove,retain}(`, or `.suppressed =` assignments in production
+//!    front-end code (`chip-gui`, `chip-cli`, `chip-mcp`), with a zero-stale allowlist strictly
+//!    for verified non-lifecycle sites.
 //! 3. Strictly bounded, zero-slack ratcheting ceilings on transitional escape hatches
 //!    (`legacy_doc_mut`, `legacy_doc_and_history_mut`, `&mut ProjectDocument`, `let mut proj`)
 //!    across `chip-gui`, `chip-cli`, and `chip-mcp` so subsequent phases ratchet monotonically
@@ -84,6 +88,22 @@ const LOCKED_COMMAND_HELPERS: &[&str] = &[
     "rebuild_pattern_placements",
     "nest_setup_sheet",
     "next_pattern_id",
+    // Phase 57 — D7 Project Properties, Tool Library, Material Presets, & Machine Swap (5; plus
+    // `ProjectDocument::tool_mut` compile-time locked via `pub(crate)` for 6 total D7 locks)
+    "apply_matching_presets_for_material",
+    "sync_tool_from_global",
+    "remove_tool_if_unused",
+    "prune_unused_tools",
+    "apply_machine_tool_swap",
+    // Phase 57 — D6 2D Sketches, Typography, Vector Import, & Sketch Transforms (7; 100% of
+    // mutators in `crates/chip-project/src/mutations.rs` locked)
+    "mark_sketch_dependent_ops_dirty",
+    "move_sketch_to_slot_in_project",
+    "move_sketch_entity_to_slot_in_project",
+    "duplicate_sketch_in_project",
+    "add_sketch_entity_preset_in_project",
+    "duplicate_sketch_entity_in_sketch",
+    "reevaluate_sketches",
 ];
 
 fn workspace_root() -> PathBuf {
@@ -248,6 +268,28 @@ fn has_suppressed_assignment(code: &str) -> bool {
     false
 }
 
+fn has_project_tools_collection_mutation(code: &str) -> Option<&'static str> {
+    for pat in [".tools.push(", ".tools.remove(", ".tools.retain("] {
+        let mut start = 0usize;
+        while let Some(rel) = code[start..].find(pat) {
+            let pos = start + rel;
+            let prefix = code[..pos].trim_end();
+            // Legitimate global `ToolLibrary` (`global_lib`, `global_tools`, `user_global_tools`)
+            // and `MachineDefinition` (`dst` in `machine_manager.rs`) mutations are NOT embedded
+            // `ProjectDocument.tools` writes.
+            let is_non_project_library = prefix.ends_with("global_tools")
+                || prefix.ends_with("global_lib")
+                || prefix.ends_with("user_global_tools")
+                || prefix.ends_with("dst");
+            if !is_non_project_library {
+                return Some(pat);
+            }
+            start = pos + pat.len();
+        }
+    }
+    None
+}
+
 #[test]
 fn locked_lifecycle_helpers_never_escape_chip_project() {
     let root = workspace_root();
@@ -326,11 +368,21 @@ fn frontends_have_zero_direct_lifecycle_mutations() {
                     ".part_placements.remove(",
                     ".part_patterns.push(",
                     ".part_patterns.remove(",
+                    ".sketches.push(",
+                    ".sketches.remove(",
+                    ".sketches.insert(",
+                    ".entities.push(",
+                    ".entities.remove(",
+                    ".entities.insert(",
+                    ".entities.retain(",
                 ] {
                     if code.contains(pat) {
                         matched = Some(pat);
                         break;
                     }
+                }
+                if matched.is_none() {
+                    matched = has_project_tools_collection_mutation(code);
                 }
                 if matched.is_none() && has_suppressed_assignment(code) {
                     matched = Some(".suppressed =");
@@ -426,16 +478,16 @@ fn measure_crate_escape_hatches(root: &Path, crate_name: &str) -> EscapeHatchCou
 
 #[test]
 fn transitional_escape_hatch_ceilings_never_regress() {
-    // Locked post-Phase-56 exact ceilings (zero slack). Subsequent migration phases must only
+    // Locked post-Phase-57 exact ceilings (zero slack). Subsequent migration phases must only
     // ratchet these ceilings monotonically toward `0`.
     let ceilings: &[(&str, EscapeHatchCounts)] = &[
         (
             "chip-gui",
             EscapeHatchCounts {
-                legacy_doc_mut: 28,
-                legacy_doc_and_history_mut: 46,
-                mut_project_document: 11,
-                let_mut_proj: 3,
+                legacy_doc_mut: 21,
+                legacy_doc_and_history_mut: 10,
+                mut_project_document: 3,
+                let_mut_proj: 1,
             },
         ),
         (
@@ -443,8 +495,8 @@ fn transitional_escape_hatch_ceilings_never_regress() {
             EscapeHatchCounts {
                 legacy_doc_mut: 0,
                 legacy_doc_and_history_mut: 0,
-                mut_project_document: 1,
-                let_mut_proj: 17,
+                mut_project_document: 0,
+                let_mut_proj: 12,
             },
         ),
         (
@@ -452,7 +504,7 @@ fn transitional_escape_hatch_ceilings_never_regress() {
             EscapeHatchCounts {
                 legacy_doc_mut: 1,
                 legacy_doc_and_history_mut: 0,
-                mut_project_document: 17,
+                mut_project_document: 11,
                 let_mut_proj: 1,
             },
         ),

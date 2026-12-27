@@ -232,7 +232,7 @@ fn when_place_hershey_lowercase_digits_punct(
         .iter()
         .find(|s| s.id == sketch_id)
         .map_or(0, |s| s.regions.len());
-    world.project = Some(project);
+    world.install_project(project);
     world.record_observation("hershey_stroke_count", strokes.len().to_string());
     world.record_observation("hershey_region_count", region_count.to_string());
 
@@ -402,7 +402,7 @@ fn when_place_mirrored_multiline_hershey(
         .attempt_add_typography_sketch(&mut project, &sketch_id, &mirrored_spec)?
         .map_err(|e| StepError::Execution(format!("mirrored multi-line Hershey failed: {e}")))?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
 
     let unmirrored_reference_strokes = unmirrored_spec.evaluate_polylines(None);
     let m_bb = polylines_aabb(&mirrored_strokes);

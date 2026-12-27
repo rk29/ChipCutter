@@ -10,15 +10,15 @@ use chip_cad::{
     snap_mesh_hit_to_measure_target,
 };
 use chip_demos::{SampleAssetKind, SampleBuildContext, SampleId};
-use chip_math::{ArcPolyline2D, DVec3, ParamLength, RigidFrame3};
+use chip_math::{ArcPolyline2D, DVec3, RigidFrame3};
 use chip_project::{
-    BundleError, ProjectDocument, compute_sha256_hex, export_chipz_bundle,
-    external_or_suspicious_assets_referenced, mark_sketch_dependent_ops_dirty, resolve_model_path,
+    BundleError, ProjectCommand, ProjectDocument, ProjectSession, QueryContext, SketchEntityInsert,
+    compute_sha256_hex, export_chipz_bundle, external_or_suspicious_assets_referenced,
+    resolve_model_path,
 };
 use chip_sim::SetupSimulationResult;
 use chip_sketch::{
-    PointPatternSpec, SketchEntity, SketchEntityEntry, SketchFontSource, SketchTextSpec,
-    validate_ttf_font_bytes,
+    SketchEntity, SketchEntityEntry, SketchFontSource, SketchTextSpec, validate_ttf_font_bytes,
 };
 use chip_tools::{default_starter_tool_library, starter_undercut_tools};
 
@@ -154,62 +154,6 @@ pub(crate) fn scrub_sim_result_checkpoints(
     })
 }
 
-pub(crate) fn translate_sketch_entity(entity: &mut SketchEntity, dx_mm: f64, dy_mm: f64) {
-    match entity {
-        SketchEntity::Rectangle { x, y, .. } | SketchEntity::Slot { x, y, .. } => {
-            *x = ParamLength::from_mm(x.value_mm + dx_mm);
-            *y = ParamLength::from_mm(y.value_mm + dy_mm);
-        }
-        SketchEntity::Circle {
-            center_x,
-            center_y,
-            center_xy,
-            ..
-        } => {
-            if let Some(legacy) = center_xy.take() {
-                *center_x = ParamLength::from_mm(legacy.x);
-                *center_y = ParamLength::from_mm(legacy.y);
-            }
-            *center_x = ParamLength::from_mm(center_x.value_mm + dx_mm);
-            *center_y = ParamLength::from_mm(center_y.value_mm + dy_mm);
-        }
-        SketchEntity::RegularPolygon {
-            center_x, center_y, ..
-        } => {
-            *center_x = ParamLength::from_mm(center_x.value_mm + dx_mm);
-            *center_y = ParamLength::from_mm(center_y.value_mm + dy_mm);
-        }
-        SketchEntity::Polyline {
-            translate_x,
-            translate_y,
-            ..
-        } => {
-            *translate_x = ParamLength::from_mm(translate_x.value_mm + dx_mm);
-            *translate_y = ParamLength::from_mm(translate_y.value_mm + dy_mm);
-        }
-        SketchEntity::PointPattern(PointPatternSpec::Single { x, y, .. }) => {
-            *x = ParamLength::from_mm(x.value_mm + dx_mm);
-            *y = ParamLength::from_mm(y.value_mm + dy_mm);
-        }
-        SketchEntity::PointPattern(PointPatternSpec::LinearGrid {
-            origin_x, origin_y, ..
-        }) => {
-            *origin_x = ParamLength::from_mm(origin_x.value_mm + dx_mm);
-            *origin_y = ParamLength::from_mm(origin_y.value_mm + dy_mm);
-        }
-        SketchEntity::PointPattern(PointPatternSpec::BoltCircle {
-            center_x, center_y, ..
-        }) => {
-            *center_x = ParamLength::from_mm(center_x.value_mm + dx_mm);
-            *center_y = ParamLength::from_mm(center_y.value_mm + dy_mm);
-        }
-        SketchEntity::Text(spec) => {
-            spec.x = ParamLength::from_mm(spec.x.value_mm + dx_mm);
-            spec.y = ParamLength::from_mm(spec.y.value_mm + dy_mm);
-        }
-    }
-}
-
 impl InProcessDriver {
     pub(super) fn attempt_pack_bundle_impl(
         &mut self,
@@ -247,15 +191,22 @@ impl InProcessDriver {
         sketch_id: &str,
         entry: &SketchEntityEntry,
     ) -> Result<(), StepError> {
-        let sk = project
+        let sk_idx = project
             .sketches
-            .iter_mut()
-            .find(|s| s.id == sketch_id)
+            .iter()
+            .position(|s| s.id == sketch_id)
             .ok_or_else(|| StepError::MissingState(format!("sketch '{sketch_id}'")))?;
-        sk.entities.push(entry.clone());
-        sk.rebuild_regions(None);
-        mark_sketch_dependent_ops_dirty(project, sketch_id);
-        Ok(())
+        let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        let res = session.execute(ProjectCommand::AddSketchEntity {
+            sketch_idx: sk_idx,
+            entity: SketchEntityInsert::Entry {
+                entry: Box::new(entry.clone()),
+            },
+            undo_label: None,
+        });
+        *project = session.into_document();
+        res.map(|_| ())
+            .map_err(|e| StepError::Execution(format!("AddSketchEntity failed: {e}")))
     }
 
     pub(super) fn move_sketch_entity_impl(
@@ -266,20 +217,28 @@ impl InProcessDriver {
         dx_mm: f64,
         dy_mm: f64,
     ) -> Result<(), StepError> {
-        let sk = project
+        let sk_idx = project
             .sketches
-            .iter_mut()
-            .find(|s| s.id == sketch_id)
+            .iter()
+            .position(|s| s.id == sketch_id)
             .ok_or_else(|| StepError::MissingState(format!("sketch '{sketch_id}'")))?;
-        let ent = sk
+        let ent_idx = project.sketches[sk_idx]
             .entities
-            .iter_mut()
-            .find(|e| e.id == entity_id)
+            .iter()
+            .position(|e| e.id == entity_id)
             .ok_or_else(|| StepError::MissingState(format!("sketch entity '{entity_id}'")))?;
-        translate_sketch_entity(&mut ent.entity, dx_mm, dy_mm);
-        sk.rebuild_regions(None);
-        mark_sketch_dependent_ops_dirty(project, sketch_id);
-        Ok(())
+        let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        let res = session.execute(ProjectCommand::MoveSketchEntity {
+            sketch_idx: sk_idx,
+            entity_idx: ent_idx,
+            dx: dx_mm,
+            dy: dy_mm,
+            undo_label: None,
+            undo_coalesce_key: None,
+        });
+        *project = session.into_document();
+        res.map(|_| ())
+            .map_err(|e| StepError::Execution(format!("MoveSketchEntity failed: {e}")))
     }
 
     pub(super) fn remove_sketch_entity_impl(
@@ -288,21 +247,24 @@ impl InProcessDriver {
         sketch_id: &str,
         entity_id: &str,
     ) -> Result<(), StepError> {
-        let sk = project
+        let sk_idx = project
             .sketches
-            .iter_mut()
-            .find(|s| s.id == sketch_id)
+            .iter()
+            .position(|s| s.id == sketch_id)
             .ok_or_else(|| StepError::MissingState(format!("sketch '{sketch_id}'")))?;
-        let before = sk.entities.len();
-        sk.entities.retain(|e| e.id != entity_id);
-        if sk.entities.len() == before {
-            return Err(StepError::MissingState(format!(
-                "sketch entity '{entity_id}'"
-            )));
-        }
-        sk.rebuild_regions(None);
-        mark_sketch_dependent_ops_dirty(project, sketch_id);
-        Ok(())
+        let ent_idx = project.sketches[sk_idx]
+            .entities
+            .iter()
+            .position(|e| e.id == entity_id)
+            .ok_or_else(|| StepError::MissingState(format!("sketch entity '{entity_id}'")))?;
+        let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        let res = session.execute(ProjectCommand::RemoveSketchEntity {
+            sketch_idx: sk_idx,
+            entity_idx: ent_idx,
+        });
+        *project = session.into_document();
+        res.map(|_| ())
+            .map_err(|e| StepError::Execution(format!("RemoveSketchEntity failed: {e}")))
     }
 
     pub(super) fn attempt_add_typography_sketch_impl(
@@ -337,19 +299,49 @@ impl InProcessDriver {
         let Some(sk_idx) = project.sketches.iter().position(|s| s.id == sketch_id) else {
             return Err(StepError::MissingState(format!("sketch '{sketch_id}'")));
         };
-        let next_idx = project.sketches[sk_idx].entities.len() + 1;
-        project.sketches[sk_idx].entities.push(SketchEntityEntry {
-            id: format!("ent_text_{next_idx}"),
+        let entry = SketchEntityEntry {
+            id: String::new(),
             name: "Typography".to_string(),
             sub_layer: None,
             is_construction: false,
             entity: SketchEntity::Text(spec.clone()),
-        });
-        let custom_fonts = project.load_custom_fonts(None);
+        };
+        let mut custom_fonts = project.load_custom_fonts(None);
+        if let SketchFontSource::CustomFile {
+            ref path,
+            ref sha256,
+            ..
+        } = spec.font
+            && !custom_fonts.contains_key(path)
+        {
+            let resolved = resolve_model_path(None, path);
+            if let Ok(bytes) = std::fs::read(&resolved) {
+                let arc = std::sync::Arc::new(bytes);
+                custom_fonts.insert(path.clone(), std::sync::Arc::clone(&arc));
+                if !sha256.is_empty() {
+                    custom_fonts.insert(sha256.clone(), arc);
+                }
+            }
+        }
         let font_ref = (!custom_fonts.is_empty()).then_some(&custom_fonts);
         let strokes = spec.evaluate_polylines(font_ref);
-        project.sketches[sk_idx].rebuild_regions(font_ref);
-        mark_sketch_dependent_ops_dirty(project, sketch_id);
+        let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        let qctx = QueryContext {
+            custom_fonts: font_ref,
+            ..QueryContext::default()
+        };
+        let res = session.execute_with_context(
+            ProjectCommand::AddSketchEntity {
+                sketch_idx: sk_idx,
+                entity: SketchEntityInsert::Entry {
+                    entry: Box::new(entry),
+                },
+                undo_label: None,
+            },
+            &qctx,
+        );
+        *project = session.into_document();
+        res.map_err(|e| StepError::Execution(format!("AddSketchEntity typography failed: {e}")))?;
         Ok(Ok(strokes))
     }
 

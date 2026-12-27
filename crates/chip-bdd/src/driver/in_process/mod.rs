@@ -16,6 +16,7 @@ mod p53_ops;
 mod p54_ops;
 mod p55_ops;
 pub(crate) mod p56_ops;
+pub(crate) mod p57_ops;
 mod sim_post_bundle;
 mod workholding;
 
@@ -65,6 +66,7 @@ pub struct InProcessDriver {
     pub(super) p54_session: Option<chip_project::ProjectSession>,
     pub(super) p55_session: Option<chip_project::ProjectSession>,
     pub(super) p56_session: Option<chip_project::ProjectSession>,
+    pub(super) p57_session: Option<chip_project::ProjectSession>,
     pub(super) p54_sim_results: std::collections::BTreeMap<String, chip_sim::SetupSimulationResult>,
 }
 
@@ -1498,11 +1500,24 @@ impl BddDriver for InProcessDriver {
         self.p56_execute_impl(project, model_files, cad_doc, req)
     }
 
+    fn p57_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+        cad_doc: Option<&CadDocument>,
+        _cad_revision: u64,
+        _cache: &mut ToolpathCache,
+        req: crate::driver::p57_types::P57CommandRequest,
+    ) -> Result<crate::driver::p57_types::P57CommandOutcome, StepError> {
+        self.p57_execute_impl(project, model_files, cad_doc, req)
+    }
+
     fn is_prefix_snapshot_eligible(&self) -> bool {
         self.p53_session.is_none()
             && self.p54_session.is_none()
             && self.p55_session.is_none()
             && self.p56_session.is_none()
+            && self.p57_session.is_none()
     }
 
     fn snapshot_driver_state(&self) -> Option<crate::prefix_cache::DriverPrefixState> {

@@ -163,7 +163,13 @@ impl ChipCutterApp {
         name: &str,
         args: Value,
     ) -> Result<CallToolResult, McpError> {
+        let is_cad_import_2d_new_project = name == "cad_import_2d"
+            && args
+                .get("new_project")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
         let is_project_replacement = matches!(name, "project_new" | "project_open")
+            || is_cad_import_2d_new_project
             || (name == "samples_manage"
                 && args
                     .get("action")
@@ -180,9 +186,15 @@ impl ChipCutterApp {
 
         let might_mutate = is_project_replacement || tool_requires_write(name, &args);
         let is_session_command_tool = might_mutate
+            && !is_project_replacement
             && matches!(
                 name,
-                "setup_manage"
+                "project_set_properties"
+                    | "project_swap_machine"
+                    | "tools_manage"
+                    | "sketch_manage"
+                    | "cad_import_2d"
+                    | "setup_manage"
                     | "setup_set_stock"
                     | "setup_set_wcs"
                     | "setup_set_rotary"
@@ -336,10 +348,7 @@ impl ChipCutterApp {
                 &inflight,
             );
         }
-        if matches!(
-            tool_name,
-            "sketch_manage" | "project_models" | "project_swap_machine" | "tools_manage"
-        ) {
+        if tool_name == "project_models" {
             for setup in &mut tab.legacy_doc_mut().setups {
                 for op in &mut setup.operations {
                     op.mark_dirty();

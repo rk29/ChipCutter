@@ -58,11 +58,8 @@ pub use document::{
 };
 pub use history::UndoHistory;
 pub use mutations::{
-    QuickFixturePreset, add_sketch_entity_preset_in_project, duplicate_sketch_entity_in_sketch,
-    duplicate_sketch_in_project, mark_sketch_dependent_ops_dirty,
-    move_sketch_entity_to_slot_in_project, move_sketch_to_slot_in_project,
-    next_unique_setup_id_with_base, next_work_offset_slot, pick_flat_endmill_id, pick_pin_tool,
-    remap_index_after_slot_move,
+    QuickFixturePreset, next_unique_setup_id_with_base, next_work_offset_slot,
+    pick_flat_endmill_id, pick_pin_tool, remap_index_after_slot_move,
 };
 pub use nesting::{NestError, SHEET_NEST_PATTERN_ID};
 pub use patterns::{PartPatternReport, PatternError, RemovePatternReport};

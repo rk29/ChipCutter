@@ -4,7 +4,6 @@ Feature: Project Properties, Material Presets, and Machine Swap Command Parity
   I want updating project properties, changing display units, applying matching workpiece material presets, and swapping target machines to enforce identical rotary post preservation, sketch expression evaluation, V-Carve clearing updates, rest and carryover invalidation, and Undo behavior across desktop, command-line, and automation interfaces
   So that project-level configuration changes stay synchronized across surfaces and never corrupt 4th-axis setups or leave stale machining toolpaths
 
-  @ignore
   Scenario: Updating project properties with setup synchronization preserves a 4th-axis rotary post profile and synchronizes rotary chuck dimensions
     Given a prismatic-block 3D model
     And a 4-axis-rotary setup with cylindrical stock
@@ -13,7 +12,6 @@ Feature: Project Properties, Material Presets, and Machine Swap Command Parity
     And the 4th-axis rotary setup retains a 4th-axis rotary post-processor profile
     And the 4th-axis rotary setup chuck dimensions match the updated machine profile
 
-  @ignore
   Scenario: Updating project properties without setup synchronization preserves existing setup post-processor profiles
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -22,7 +20,6 @@ Feature: Project Properties, Material Presets, and Machine Swap Command Parity
     Then the active project uses the updated alternate machine profile
     And the setup retains its custom post-processor profile override
 
-  @ignore
   Scenario: Switching project display units re-evaluates parametric sketch expressions and flags sketch-driven operations out of date
     Given a pure-2D project with a parametric sketch driven by unit-aware expressions
     And a 2d-contour operation cutting the parametric sketch
@@ -32,7 +29,6 @@ Feature: Project Properties, Material Presets, and Machine Swap Command Parity
     And the parametric sketch expressions evaluate consistently under inch display units
     And the contour operation is flagged out of date
 
-  @ignore
   Scenario: Applying matching workpiece material presets updates primary and V-Carve clearing operations and flags rest and carryover operations out of date
     Given a prismatic-block 3D model
     And a 3-axis setup with two-sided-allowance-box stock
@@ -52,7 +48,6 @@ Feature: Project Properties, Material Presets, and Machine Swap Command Parity
     And the downstream rest machining operation is flagged out of date
     And every operation in the downstream carryover setup is flagged out of date
 
-  @ignore
   Scenario: Swapping the target machine remaps primary and V-Carve clearing cutters, prunes unused cutters, and flags rest and carryover operations out of date
     Given a prismatic-block 3D model
     And a 3-axis setup with two-sided-allowance-box stock
@@ -73,7 +68,6 @@ Feature: Project Properties, Material Presets, and Machine Swap Command Parity
     And the downstream rest machining operation is flagged out of date
     And every operation in the downstream carryover setup is flagged out of date
 
-  @ignore
   Scenario Outline: Submitting an invalid <fault> project property or machine swap request leaves project configuration unchanged and reports a specific error
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -89,7 +83,6 @@ Feature: Project Properties, Material Presets, and Machine Swap Command Parity
       | invalid-swap-target-machine     |
       | unknown-swap-replacement-cutter |
 
-  @ignore
   Scenario: Undoing a target machine swap restores the previous machine profile, cutters, and operation assignments
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock

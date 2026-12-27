@@ -281,7 +281,8 @@ pub(crate) fn mark_sketch_dependent_ops_dirty_with_carryover(
 }
 
 /// Marks every operation across all Setups referencing `sketch_id` (plus downstream Rest ops) `Dirty`.
-pub fn mark_sketch_dependent_ops_dirty(project: &mut ProjectDocument, sketch_id: &str) {
+#[allow(dead_code)]
+pub(crate) fn mark_sketch_dependent_ops_dirty(project: &mut ProjectDocument, sketch_id: &str) {
     let _ = mark_sketch_dependent_ops_dirty_with_carryover(project, sketch_id);
 }
 
@@ -370,7 +371,7 @@ pub(crate) fn move_setup_to_slot_in_project(
 }
 
 /// Moves `project.sketches[from_idx]` to insertion slot `to_slot` (`0..=sketches.len()`).
-pub fn move_sketch_to_slot_in_project(
+pub(crate) fn move_sketch_to_slot_in_project(
     project: &mut ProjectDocument,
     from_idx: usize,
     to_slot: usize,
@@ -383,7 +384,8 @@ pub fn move_sketch_to_slot_in_project(
 
 /// Moves `project.sketches[sketch_idx].entities[from_idx]` to insertion slot `to_slot`,
 /// rebuilding sketch regions and dirtying dependent ops.
-pub fn move_sketch_entity_to_slot_in_project(
+#[allow(dead_code)]
+pub(crate) fn move_sketch_entity_to_slot_in_project(
     project: &mut ProjectDocument,
     sketch_idx: usize,
     from_idx: usize,
@@ -668,7 +670,8 @@ pub(crate) fn remove_setup_in_project(
 }
 
 /// Duplicates `project.sketches[sketch_idx]` immediately below it with a unique ID.
-pub fn duplicate_sketch_in_project(
+#[allow(dead_code)]
+pub(crate) fn duplicate_sketch_in_project(
     project: &mut ProjectDocument,
     sketch_idx: usize,
 ) -> Option<usize> {
@@ -688,7 +691,8 @@ pub fn duplicate_sketch_in_project(
 }
 
 /// Inserts a preset entity into `project.sketches[sketch_idx]`, rebuilds regions, and dirties ops.
-pub fn add_sketch_entity_preset_in_project(
+#[allow(dead_code)]
+pub(crate) fn add_sketch_entity_preset_in_project(
     project: &mut ProjectDocument,
     sketch_idx: usize,
     spec: u8,
@@ -712,7 +716,8 @@ pub fn add_sketch_entity_preset_in_project(
 }
 
 /// Duplicates `project.sketches[sketch_idx].entities[entity_idx]` directly beneath it.
-pub fn duplicate_sketch_entity_in_sketch(
+#[allow(dead_code)]
+pub(crate) fn duplicate_sketch_entity_in_sketch(
     project: &mut ProjectDocument,
     sketch_idx: usize,
     entity_idx: usize,

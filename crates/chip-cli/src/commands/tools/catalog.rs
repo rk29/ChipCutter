@@ -14,6 +14,9 @@ use chip_tools::{
 
 use crate::commands::author_util::save_project_to_dest;
 
+pub(super) type ToolStoreMutation<T> =
+    Result<(T, PathBuf, Vec<String>, Vec<String>), Box<dyn std::error::Error>>;
+
 pub(super) enum ToolStore {
     Project {
         source: PathBuf,
@@ -114,7 +117,7 @@ impl ToolStore {
         idx: usize,
         original_tool_id: ToolId,
         edited: Tool,
-    ) -> Result<(Tool, PathBuf), Box<dyn std::error::Error>> {
+    ) -> ToolStoreMutation<Tool> {
         match self {
             Self::Project {
                 source,
@@ -125,7 +128,7 @@ impl ToolStore {
                 if let Some(dir) = source.parent() {
                     qctx = qctx.with_project_dir(dir);
                 }
-                let saved_id = match session.execute_with_context(
+                let (saved_id, inv_setups, inv_ops) = match session.execute_with_context(
                     ProjectCommand::UpdateProjectTool {
                         tool_id: original_tool_id,
                         tool: Box::new(edited),
@@ -134,7 +137,12 @@ impl ToolStore {
                     },
                     &qctx,
                 )? {
-                    CommandOutcome::ProjectToolUpdated { new_tool_id, .. } => new_tool_id,
+                    CommandOutcome::ProjectToolUpdated {
+                        new_tool_id,
+                        invalidated_setup_ids,
+                        invalidated_op_ids,
+                        ..
+                    } => (new_tool_id, invalidated_setup_ids, invalidated_op_ids),
                     _ => return Err("unexpected command outcome for UpdateProjectTool".into()),
                 };
                 let saved_tool =
@@ -142,14 +150,14 @@ impl ToolStore {
                         format!("updated tool '{}' missing from project", saved_id.0)
                     })?;
                 let dest = save_project_to_dest(session.doc(), source, output.clone())?;
-                Ok((saved_tool, dest))
+                Ok((saved_tool, dest, inv_setups, inv_ops))
             }
             Self::Global { path, lib } => {
                 edited.validate()?;
                 lib.tools[idx] = edited.clone();
                 lib.sort_deterministically();
                 lib.save_to_path(path)?;
-                Ok((edited, path.clone()))
+                Ok((edited, path.clone(), Vec::new(), Vec::new()))
             }
         }
     }
@@ -233,7 +241,7 @@ impl ToolStore {
         idx: usize,
         tool_id: ToolId,
         force: bool,
-    ) -> Result<(usize, PathBuf), Box<dyn std::error::Error>> {
+    ) -> ToolStoreMutation<usize> {
         match self {
             Self::Project {
                 source,
@@ -244,17 +252,20 @@ impl ToolStore {
                 if let Some(dir) = source.parent() {
                     qctx = qctx.with_project_dir(dir);
                 }
-                let remaining = match session.execute_with_context(
+                let (remaining, inv_setups, inv_ops) = match session.execute_with_context(
                     ProjectCommand::RemoveProjectTool { tool_id, force },
                     &qctx,
                 )? {
                     CommandOutcome::ProjectToolRemoved {
-                        remaining_tools, ..
-                    } => remaining_tools,
+                        remaining_tools,
+                        invalidated_setup_ids,
+                        invalidated_op_ids,
+                        ..
+                    } => (remaining_tools, invalidated_setup_ids, invalidated_op_ids),
                     _ => return Err("unexpected command outcome for RemoveProjectTool".into()),
                 };
                 let dest = save_project_to_dest(session.doc(), source, output.clone())?;
-                Ok((remaining, dest))
+                Ok((remaining, dest, inv_setups, inv_ops))
             }
             Self::Global { path, lib } => {
                 let list = &mut lib.tools;
@@ -262,7 +273,7 @@ impl ToolStore {
                 let remaining = lib.tools.len();
                 lib.sort_deterministically();
                 lib.save_to_path(path)?;
-                Ok((remaining, path.clone()))
+                Ok((remaining, path.clone(), Vec::new(), Vec::new()))
             }
         }
     }
@@ -272,7 +283,7 @@ impl ToolStore {
         idx: usize,
         tool_id: ToolId,
         preset: CuttingPreset,
-    ) -> Result<(CuttingPreset, PathBuf), Box<dyn std::error::Error>> {
+    ) -> ToolStoreMutation<CuttingPreset> {
         match self {
             Self::Project {
                 source,
@@ -283,7 +294,7 @@ impl ToolStore {
                 if let Some(dir) = source.parent() {
                     qctx = qctx.with_project_dir(dir);
                 }
-                let saved_pid = match session.execute_with_context(
+                let (saved_pid, inv_setups, inv_ops) = match session.execute_with_context(
                     ProjectCommand::UpsertProjectToolPreset {
                         tool_id: tool_id.clone(),
                         preset: Box::new(preset.clone()),
@@ -291,7 +302,12 @@ impl ToolStore {
                     },
                     &qctx,
                 )? {
-                    CommandOutcome::ProjectToolPresetUpserted { preset_id, .. } => preset_id,
+                    CommandOutcome::ProjectToolPresetUpserted {
+                        preset_id,
+                        invalidated_setup_ids,
+                        invalidated_op_ids,
+                        ..
+                    } => (preset_id, invalidated_setup_ids, invalidated_op_ids),
                     _ => {
                         return Err("unexpected command outcome for UpsertProjectToolPreset".into());
                     }
@@ -303,7 +319,7 @@ impl ToolStore {
                     .cloned()
                     .unwrap_or(preset);
                 let dest = save_project_to_dest(session.doc(), source, output.clone())?;
-                Ok((saved_preset, dest))
+                Ok((saved_preset, dest, inv_setups, inv_ops))
             }
             Self::Global { path, lib } => {
                 let presets = &mut lib.tools[idx].presets;
@@ -314,7 +330,7 @@ impl ToolStore {
                 }
                 lib.sort_deterministically();
                 lib.save_to_path(path)?;
-                Ok((preset, path.clone()))
+                Ok((preset, path.clone(), Vec::new(), Vec::new()))
             }
         }
     }

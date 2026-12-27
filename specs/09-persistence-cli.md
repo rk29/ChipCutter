@@ -317,3 +317,12 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
   - Routes all `24` D4 + D5 CLI handlers (`workholding add-vise|add-vblock|add-parallels|add-123-block|add-plate|add-rotary|add-model|add-plate-pin|add-plate-clamp|remove|auto-avoid|wizard`, `setup pose|part-pose|arrange-parts|align-parts|pattern|clear-patterns|nest-sheet`, and `transform-model --setup`) exclusively through one-shot `ProjectSession::execute_with_context` sessions.
   - Fixes CLI `workholding add-rotary` chuck dimension synchronization onto `Setup.rotary`, unified `RemoveFixture` dangling-ref / `FixtureDatumPin` WCS cleanup and transitive carryover dirtying, pre-mutation fixture-plate slot/bounds validation, `clear-patterns` also clearing `Setup.sheet_nest`, and oversized zero-fit sheet rejection while keeping `cli_docs_parity` and `cli_skill_parity` green and `size_of::<Cli>() <= 64`.
 - **Zero-Slack Encapsulation Ratchet:** Drops `chip-cli` escape hatches from `42 -> 18` (`0` `legacy_doc_mut` / `0` `legacy_doc_and_history_mut` / `1` `&mut ProjectDocument` / `17` `let mut proj`), with `0` direct sites remaining in `commands/workholding*.rs` and `commands/setup/*.rs`.
+
+---
+
+## Project Properties, Tool Library, Machine Swap, & 2D Sketch CLI Command Parity (`p57-m3`, `p57-m5`)
+
+- **Zero Direct Sites in `commands/tools/*.rs`, `commands/sketch/*.rs`, `commands/import_2d.rs` (append), & `commands/project.rs` (mutations):**
+  - Routes `project set-properties|swap-machine|apply-presets`, `tools add|edit|remove|prune|sync|import-fusion|preset add|edit|remove` (project scope), `import-2d` (append mode), and `sketch create|add-entity|edit-entity|move-entity|remove-entity|remove|transform|rebuild|import-2d` exclusively through one-shot `ProjectSession::execute_with_context` sessions—eliminating all `6` counted D7/D6 CLI sites plus all `14` hidden `ToolStore::Project` and `let mut doc` sketch sites.
+  - Fixes CLI `display_units` parametric sketch expression re-evaluation, `tools remove --force` Rest/carryover dirtying, `sketch rebuild` (all-sketches mode) dependent-op dirtying, collision-free sketch/entity IDs after deletion, and emits additive `invalidated_setup_ids` / `invalidated_op_ids` fields in `--json` payloads while keeping `cli_docs_parity` and `cli_skill_parity` green and `size_of::<Cli>() <= 64`.
+- **Zero-Slack Encapsulation Ratchet:** Drops `chip-cli` escape hatches from `18 -> 12` (`0` `legacy_doc_mut` / `0` `legacy_doc_and_history_mut` / **`0` `&mut ProjectDocument`** / `12` `let mut proj`).

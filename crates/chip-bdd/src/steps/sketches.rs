@@ -261,7 +261,7 @@ fn given_pure_2d_project_with_stock(world: &mut BddWorld) -> Result<(), StepErro
     let mut project = ProjectDocument::new("Pure-2D Parametric Project");
     project.setups = vec![make_pure_2d_setup(stock_x, stock_y, stock_z)];
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(chip_cad::CadDocument::empty());
     world.sketches.pure_2d = Some(Pure2dParametricState {
         stock_x_mm: stock_x,
@@ -332,7 +332,7 @@ fn when_add_parametric_sketch_linked_to_stock(world: &mut BddWorld) -> Result<()
     };
     world.driver.author_parametric_sketch(&mut project, &spec)?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
 
     if let Some(st) = world.sketches.pure_2d.as_mut() {
         st.margin_mm = margin;
@@ -553,7 +553,7 @@ fn given_pure_2d_sketch_with_machinable_and_helper(world: &mut BddWorld) -> Resu
     }
     project.sketches.push(sk);
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(chip_cad::CadDocument::empty());
     world.sketches.construction = Some(ConstructionGeoState {
         sketch_id: "sk_constr_1".to_string(),
@@ -582,7 +582,7 @@ fn when_mark_helper_as_construction_and_rebuild(world: &mut BddWorld) -> Result<
         .driver
         .set_sketch_entity_construction(&mut project, &sketch_id, &helper_id, true)?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -769,7 +769,7 @@ fn build_face_anchored_project(
     sk.rebuild_regions(None);
     project.sketches.push(sk);
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(doc_v1);
     world.set_primary_model_bytes("bdd_face_sk_v1.step", step_v1.into_bytes());
     world.cad_revision = 1;
@@ -829,7 +829,7 @@ pub(crate) fn when_reload_step_with_changed_top_height(
     if let Some(m) = project.models.first_mut() {
         m.path = "bdd_face_sk_v2.step".to_string();
     }
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(outcome.cad_doc);
     world.model_files.clear();
     world.set_primary_model_bytes("bdd_face_sk_v2.step", step_v2.into_bytes());

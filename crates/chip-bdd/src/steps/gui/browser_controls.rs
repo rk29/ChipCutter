@@ -360,7 +360,7 @@ fn given_project_with_hidden_op_in_browser(world: &mut BddWorld) -> Result<(), S
         op_id: &op_id,
         op_name: &op_name,
     })?;
-    world.project = Some(project);
+    world.install_project(project);
     world.gui_state.op_hover = Some(OpHoverCapture {
         op_id,
         op_name,
@@ -515,7 +515,7 @@ fn given_project_with_keepout_and_setups_in_browser(world: &mut BddWorld) -> Res
         op_id: &format!("op_{suffix}"),
         op_name: &format!("Rough {suffix}"),
     })?;
-    world.project = Some(project);
+    world.install_project(project);
     world.gui_state.keepout_setup_hover = Some(KeepOutSetupHoverCapture {
         avoid_name,
         setup1_name,
@@ -731,7 +731,7 @@ fn given_project_with_named_op_for_rename(world: &mut BddWorld) -> Result<(), St
         op_id: "op_1",
         op_name: &original_name,
     })?;
-    world.project = Some(project);
+    world.install_project(project);
     world.gui_state.rename_capture = Some(InlineRenameCapture {
         original_name,
         cancelled_name,
@@ -966,7 +966,7 @@ fn given_rich_project_for_context_menus(world: &mut BddWorld) -> Result<(), Step
         op_id: "op_1",
         op_name: &op_name,
     })?;
-    world.project = Some(project);
+    world.install_project(project);
     world.gui_state.menu_capture = Some(ContextMenuCapture {
         project_name,
         avoid_id,
@@ -1047,6 +1047,13 @@ fn ensure_context_menu_browser(world: &mut BddWorld) -> Result<(), StepError> {
             .clone()
             .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
         let mut h = HeadlessBrowser::new(project);
+        // Simulate an updated machine-library revision of T1 so "Sync from Machine Library"
+        // performs a real non-no-op overwrite under idempotent `SyncProjectTools`.
+        if let Some(gt) = h.global_tools.tools.first_mut()
+            && let Some(p) = gt.presets.first_mut()
+        {
+            p.spindle_rpm += 500.0;
+        }
         let _ = h.step(Vec::new());
         world.gui_state.browser = Some(h);
     }

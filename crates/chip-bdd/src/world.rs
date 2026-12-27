@@ -161,6 +161,7 @@ pub struct BddWorld {
     pub p54: crate::driver::p54_types::P54MeasurementState,
     pub p55: crate::driver::p55_types::P55CommandState,
     pub p56: crate::driver::p56_types::P56CommandState,
+    pub p57: crate::driver::p57_types::P57CommandState,
 }
 
 impl BddWorld {
@@ -228,6 +229,7 @@ impl BddWorld {
             p54: Default::default(),
             p55: Default::default(),
             p56: Default::default(),
+            p57: Default::default(),
         }
     }
 
@@ -309,9 +311,13 @@ impl BddWorld {
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let part_cads =
             crate::driver::load_part_cads_from_files(&proj, &self.model_files).unwrap_or_default();
+        let custom_fonts = proj.load_custom_fonts(None);
         let mut qctx = chip_project::QueryContext::empty().with_cad_docs(&part_cads);
         if let Some(ref primary) = self.cad_doc {
             qctx = qctx.with_primary_cad(primary);
+        }
+        if !custom_fonts.is_empty() {
+            qctx = qctx.with_custom_fonts(&custom_fonts);
         }
         let mut session = ProjectSession::new(proj);
         let res = session.execute_with_context(cmd, &qctx);
@@ -332,6 +338,30 @@ impl BddWorld {
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let cad_doc = self.cad_doc.as_ref();
         let res = self.driver.p56_execute(
+            &mut project,
+            &self.model_files,
+            cad_doc,
+            self.cad_revision,
+            &mut self.toolpath_cache,
+            req,
+        );
+        self.project = Some(project);
+        self.driver_invoked = true;
+        res
+    }
+
+    /// Dispatches a Project/Tool or 2D Sketch command parity request through `self.driver` with
+    /// clean split borrows.
+    pub fn dispatch_p57(
+        &mut self,
+        req: crate::driver::p57_types::P57CommandRequest,
+    ) -> Result<crate::driver::p57_types::P57CommandOutcome, StepError> {
+        let mut project = self
+            .project
+            .take()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let cad_doc = self.cad_doc.as_ref();
+        let res = self.driver.p57_execute(
             &mut project,
             &self.model_files,
             cad_doc,

@@ -297,17 +297,24 @@ pub fn run_tools_edit(args: ToolsEditArgs) -> Result<CliExitCode, Box<dyn std::e
         edited.stickout_length_mm = st;
     }
     apply_geometry_edits(&mut edited.geometry, &args);
-    let (edited, dest) = store.update_tool(idx, original_id, edited)?;
+    let (edited, dest, invalidated_setup_ids, invalidated_op_ids) =
+        store.update_tool(idx, original_id, edited)?;
 
     if args.json {
         #[derive(Serialize)]
         struct Resp {
             output_path: String,
             tool: Tool,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            invalidated_setup_ids: Vec<String>,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            invalidated_op_ids: Vec<String>,
         }
         print_json(&Resp {
             output_path: dest.display().to_string(),
             tool: edited,
+            invalidated_setup_ids,
+            invalidated_op_ids,
         })?;
     } else {
         crate::cli_println!(
@@ -360,7 +367,8 @@ pub fn run_tools_remove(args: ToolsRemoveArgs) -> Result<CliExitCode, Box<dyn st
     let removed_id = store.tools()[idx].id.clone();
     let removed_name = store.tools()[idx].name.clone();
 
-    let (remaining, dest) = store.remove_tool(idx, removed_id.clone(), args.force)?;
+    let (remaining, dest, invalidated_setup_ids, invalidated_op_ids) =
+        store.remove_tool(idx, removed_id.clone(), args.force)?;
 
     if args.json {
         #[derive(Serialize)]
@@ -369,12 +377,18 @@ pub fn run_tools_remove(args: ToolsRemoveArgs) -> Result<CliExitCode, Box<dyn st
             removed_name: String,
             remaining_tools: usize,
             output_path: String,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            invalidated_setup_ids: Vec<String>,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            invalidated_op_ids: Vec<String>,
         }
         print_json(&Resp {
             removed_id: removed_id.0,
             removed_name,
             remaining_tools: remaining,
             output_path: dest.display().to_string(),
+            invalidated_setup_ids,
+            invalidated_op_ids,
         })?;
     } else {
         crate::cli_println!(
@@ -450,22 +464,30 @@ pub fn run_tools_sync_from_machine(
         qctx = qctx.with_project_dir(dir);
     }
     let mut session = ProjectSession::new(doc);
-    let (pruned_count, total_project_tools) = match session.execute_with_context(
-        ProjectCommand::SyncProjectTools {
-            tools: machine.tools.clone(),
-            overwrite_existing: true,
-            prune_unused: args.prune_unused,
-            undo_label: None,
-        },
-        &qctx,
-    )? {
-        CommandOutcome::ProjectToolsSynced {
-            pruned_ids,
-            tool_count,
-            ..
-        } => (pruned_ids.len(), tool_count),
-        _ => return Err("unexpected command outcome for SyncProjectTools".into()),
-    };
+    let (pruned_count, total_project_tools, invalidated_setup_ids, invalidated_op_ids) =
+        match session.execute_with_context(
+            ProjectCommand::SyncProjectTools {
+                tools: machine.tools.clone(),
+                overwrite_existing: true,
+                prune_unused: args.prune_unused,
+                undo_label: None,
+            },
+            &qctx,
+        )? {
+            CommandOutcome::ProjectToolsSynced {
+                pruned_ids,
+                tool_count,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } => (
+                pruned_ids.len(),
+                tool_count,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+            ),
+            _ => return Err("unexpected command outcome for SyncProjectTools".into()),
+        };
     let dest = save_project_to_dest(session.doc(), &args.project, args.output)?;
 
     if args.json {
@@ -476,6 +498,10 @@ pub fn run_tools_sync_from_machine(
             pruned_count: usize,
             total_project_tools: usize,
             output_path: String,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            invalidated_setup_ids: Vec<String>,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            invalidated_op_ids: Vec<String>,
         }
         print_json(&Resp {
             machine_id: machine.id,
@@ -483,6 +509,8 @@ pub fn run_tools_sync_from_machine(
             pruned_count,
             total_project_tools,
             output_path: dest.display().to_string(),
+            invalidated_setup_ids,
+            invalidated_op_ids,
         })?;
     } else {
         crate::cli_println!(

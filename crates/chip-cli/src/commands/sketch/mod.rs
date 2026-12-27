@@ -39,6 +39,10 @@ pub(super) struct EntityMutationJson {
     pub(super) entity_count: usize,
     pub(super) region_count: usize,
     pub(super) output_path: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) invalidated_setup_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) invalidated_op_ids: Vec<String>,
 }
 
 pub(super) struct CliSketchContext {

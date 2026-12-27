@@ -414,13 +414,44 @@ impl InProcessDriver {
         material_id: &str,
         apply_matching_presets: bool,
     ) -> Result<usize, StepError> {
-        self.undo_history
-            .record_before_edit("Apply Workpiece Material Presets", None, project);
-        project.workpiece_material = Some(ProjectMaterialSelection::builtin(material_id));
-        if apply_matching_presets {
-            Ok(project.apply_matching_presets_for_material())
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
+        );
+        let cmd = if apply_matching_presets {
+            ProjectCommand::ApplyMatchingMaterialPresets {
+                workpiece_material: Some(ProjectMaterialSelection::builtin(material_id)),
+                undo_label: Some("Apply Workpiece Material Presets".to_string()),
+            }
         } else {
-            Ok(0)
+            ProjectCommand::UpdateProjectProperties {
+                name: None,
+                display_units: None,
+                workpiece_material: Some(ProjectMaterialSelection::builtin(material_id)),
+                machine_id: None,
+                machine_definition: None,
+                sync_setups: false,
+                apply_matching_presets: false,
+                undo_label: Some("Update Workpiece Material".to_string()),
+                undo_coalesce_key: None,
+            }
+        };
+        let res = session.execute(cmd);
+        self.undo_history = std::mem::take(session.legacy_history_mut());
+        *project = session.into_document();
+        match res {
+            Ok(CommandOutcome::MaterialPresetsApplied {
+                updated_op_count, ..
+            }) => Ok(updated_op_count),
+            Ok(CommandOutcome::ProjectPropertiesUpdated {
+                presets_updated, ..
+            }) => Ok(presets_updated),
+            Ok(other) => Err(StepError::Execution(format!(
+                "unexpected outcome applying workpiece material: {other:?}"
+            ))),
+            Err(e) => Err(StepError::Execution(format!(
+                "apply workpiece material presets failed: {e}"
+            ))),
         }
     }
 

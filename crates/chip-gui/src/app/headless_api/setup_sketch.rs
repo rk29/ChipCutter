@@ -424,7 +424,36 @@ impl ChipCutterApp {
             let tab = self.ensure_active_tab_mut();
             let primary_cad = tab.effective_cad_arc().map(|(c, _)| c);
             let proj_dir = tab.active_project_dir().map(std::path::Path::to_path_buf);
-            let custom_fonts = tab.project().load_custom_fonts(proj_dir.as_deref());
+            let mut custom_fonts = tab.project().load_custom_fonts(proj_dir.as_deref());
+            let incoming_font = match &cmd {
+                ProjectCommand::AddSketchEntity {
+                    entity: chip_project::SketchEntityInsert::Entry { entry },
+                    ..
+                } => match &entry.entity {
+                    chip_sketch::SketchEntity::Text(txt) => Some(&txt.font),
+                    _ => None,
+                },
+                ProjectCommand::UpdateSketchEntity {
+                    entity: Some(ent), ..
+                } => match ent.as_ref() {
+                    chip_sketch::SketchEntity::Text(txt) => Some(&txt.font),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(chip_sketch::SketchFontSource::CustomFile { path, sha256, .. }) =
+                incoming_font
+                && !custom_fonts.contains_key(path)
+            {
+                let disk_path = chip_project::resolve_model_path(proj_dir.as_deref(), path);
+                if let Ok(bytes) = std::fs::read(&disk_path) {
+                    let arc_buf = std::sync::Arc::new(bytes);
+                    custom_fonts.insert(path.clone(), std::sync::Arc::clone(&arc_buf));
+                    if !sha256.is_empty() {
+                        custom_fonts.insert(sha256.clone(), arc_buf);
+                    }
+                }
+            }
             let mut qctx = chip_project::QueryContext::empty()
                 .with_cad_docs(&part_cads)
                 .with_tool_library(&global_tools);

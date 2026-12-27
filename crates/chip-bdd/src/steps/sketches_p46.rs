@@ -194,12 +194,12 @@ fn build_pure2d_multishape_project(with_circle: bool) -> ProjectDocument {
 }
 
 fn given_pure2d_multishape_with_circles(world: &mut BddWorld) -> Result<(), StepError> {
-    world.project = Some(build_pure2d_multishape_project(true));
+    world.install_project(build_pure2d_multishape_project(true));
     Ok(())
 }
 
 fn given_pure2d_multishape_disjoint(world: &mut BddWorld) -> Result<(), StepError> {
-    world.project = Some(build_pure2d_multishape_project(false));
+    world.install_project(build_pure2d_multishape_project(false));
     Ok(())
 }
 
@@ -833,7 +833,7 @@ fn then_verify_layer_rotated(world: &mut BddWorld, args: &StepArgs) -> Result<()
 fn given_multishape_svg_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
     let path = write_temp_multishape_svg(world)?;
     world.p46.vector_file_path = Some(path);
-    world.project = Some(ProjectDocument::new_pure_2d_sheet(
+    world.install_project(ProjectDocument::new_pure_2d_sheet(
         "Import 2D Group Scale",
         12.0,
         DisplayUnit::Millimeter,

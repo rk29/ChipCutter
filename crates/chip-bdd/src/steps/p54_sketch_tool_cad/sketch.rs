@@ -111,17 +111,26 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-fn init_pure_2d_sketch_project(world: &mut BddWorld, name: &str, sketch: SketchLayer) {
+fn init_pure_2d_sketch_project(
+    world: &mut BddWorld,
+    name: &str,
+    sketch: SketchLayer,
+) -> Result<(), StepError> {
     world.reset_contextual_project();
     let mut project = ProjectDocument::new(name);
     let mut setup = Setup::new("setup_1", "2D Sheet Setup", WorkOffsetSlot::G54);
     setup.stock = fixed_box_stock(160.0, 120.0, 12.0, 0.0);
     project.setups = vec![setup];
     project.display_units = DisplayUnit::Millimeter;
-    project.sketches.push(sketch);
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(chip_cad::CadDocument::empty());
     world.set_active_setup(0);
+    world.execute_project_command_with_context(chip_project::ProjectCommand::AddSketch {
+        sketch: Box::new(sketch),
+        initial_transform: None,
+        undo_label: None,
+    })?;
+    Ok(())
 }
 
 fn given_pure_2d_bolt_circle_sketch(
@@ -148,7 +157,7 @@ fn given_pure_2d_bolt_circle_sketch(
         }),
     });
     sk.rebuild_regions(None);
-    init_pure_2d_sketch_project(world, "P54 Bolt Circle Project", sk);
+    init_pure_2d_sketch_project(world, "P54 Bolt Circle Project", sk)?;
     Ok(())
 }
 
@@ -178,7 +187,7 @@ fn given_pure_2d_mirrored_single_line_text_sketch(
         }),
     });
     sk.rebuild_regions(None);
-    init_pure_2d_sketch_project(world, "P54 Mirrored Text Project", sk);
+    init_pure_2d_sketch_project(world, "P54 Mirrored Text Project", sk)?;
     Ok(())
 }
 
@@ -196,7 +205,7 @@ fn given_pure_2d_gap_healed_dxf_sketch(world: &mut BddWorld) -> Result<(), StepE
     let mut sk = rep.sketch;
     sk.id = "sk_p54_dxf".to_string();
     sk.name = "Gap-Healed DXF".to_string();
-    init_pure_2d_sketch_project(world, "P54 DXF Gap-Heal Project", sk);
+    init_pure_2d_sketch_project(world, "P54 DXF Gap-Heal Project", sk)?;
     Ok(())
 }
 
@@ -290,13 +299,13 @@ fn given_pure_2d_two_scaled_circles_sketch(
     )
     .map_err(|e| StepError::Execution(format!("scale sketch circles: {e}")))?;
     sk.rebuild_regions(None);
-    init_pure_2d_sketch_project(world, "P54 Scaled Circles Project", sk);
+    init_pure_2d_sketch_project(world, "P54 Scaled Circles Project", sk)?;
     Ok(())
 }
 
 fn given_pure_2d_empty_sketch_layer(world: &mut BddWorld) -> Result<(), StepError> {
     let sk = SketchLayer::new("sk_p54_empty", "Empty Sketch", "setup_1");
-    init_pure_2d_sketch_project(world, "P54 Empty Sketch Project", sk);
+    init_pure_2d_sketch_project(world, "P54 Empty Sketch Project", sk)?;
     Ok(())
 }
 

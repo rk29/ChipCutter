@@ -5,7 +5,9 @@ use std::path::Path;
 
 use chip_cad::{CadDocument, EdgeId, FaceId};
 use chip_math::DVec3;
-use chip_project::{ProjectDocument, ToolpathCache, move_sketch_to_slot_in_project};
+use chip_project::{
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, ToolpathCache,
+};
 use serde_json::json;
 
 use super::{McpDriver, McpSession, require_model_bytes};
@@ -83,10 +85,25 @@ impl McpDriver {
         } else {
             sketch_to
         };
-        if move_sketch_to_slot_in_project(project, sketch_from, sk_slot).is_none() {
-            return Err(StepError::Execution(format!(
-                "move_sketch_to_slot_in_project({sketch_from} -> slot {sk_slot}) returned None"
-            )));
+        let mut sk_session =
+            ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        let sk_res = sk_session.execute(ProjectCommand::ReorderSketch {
+            from_idx: sketch_from,
+            to_slot: sk_slot,
+        });
+        *project = sk_session.into_document();
+        match sk_res {
+            Ok(CommandOutcome::SketchReordered { changed: true, .. }) => {}
+            Ok(_) => {
+                return Err(StepError::Execution(format!(
+                    "ReorderSketch({sketch_from} -> slot {sk_slot}) did not change order"
+                )));
+            }
+            Err(e) => {
+                return Err(StepError::Execution(format!(
+                    "ReorderSketch({sketch_from} -> slot {sk_slot}) failed: {e}"
+                )));
+            }
         }
         let dir = self.alloc_workspace("bdd_mcp_reorder_p45")?;
         let cfg_dir = dir.join("cfg");

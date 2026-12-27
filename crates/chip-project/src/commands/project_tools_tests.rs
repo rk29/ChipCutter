@@ -1059,3 +1059,70 @@ fn sync_project_tools_and_preset_upsert_remove_dirty_primary_clearing_rest_and_c
         })
     );
 }
+
+#[test]
+fn apply_matching_material_presets_dirties_auto_material_preset_ops_on_material_switch() {
+    let mut s = rich_d7_session();
+    {
+        let doc = s.legacy_doc_mut();
+        doc.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
+        doc.setups[0].operations[0].preset_id = Some(chip_tools::AUTO_MATERIAL_PRESET_ID.into());
+        if let Some(StrategyParams::VCarve(vp)) = &mut doc.setups[0].operations[2].strategy {
+            vp.clearing_preset_id = Some(chip_tools::AUTO_MATERIAL_PRESET_ID.into());
+        }
+    }
+
+    let out = s
+        .execute(Cmd::ApplyMatchingMaterialPresets {
+            workpiece_material: Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID)),
+            undo_label: None,
+        })
+        .unwrap();
+    match out {
+        Out::MaterialPresetsApplied {
+            material_id,
+            changed,
+            invalidated_setup_ids,
+            invalidated_op_ids,
+            ..
+        } => {
+            assert_eq!(material_id, ALUMINUM_6061_T6_ID);
+            assert!(changed);
+            assert_eq!(
+                invalidated_setup_ids,
+                vec!["setup_1".to_string(), "setup_2".to_string()]
+            );
+            assert!(invalidated_op_ids.contains(&"op_rough".to_string()));
+            assert!(invalidated_op_ids.contains(&"op_rest".to_string()));
+            assert!(invalidated_op_ids.contains(&"op_vcarve".to_string()));
+            assert!(invalidated_op_ids.contains(&"op_carry".to_string()));
+            assert!(!invalidated_op_ids.contains(&"op_unrelated".to_string()));
+        }
+        other => panic!("unexpected outcome: {other:?}"),
+    }
+    // Auto-derived bindings stay bound to AUTO_MATERIAL_PRESET_ID and are dirtied
+    assert_eq!(
+        s.doc().setups[0].operations[0].preset_id.as_deref(),
+        Some(chip_tools::AUTO_MATERIAL_PRESET_ID)
+    );
+    assert_eq!(
+        s.doc().setups[0].operations[0].runtime_status,
+        OperationStatus::Dirty
+    );
+    assert_eq!(
+        s.doc().setups[0].operations[1].runtime_status,
+        OperationStatus::Dirty
+    );
+    assert_eq!(
+        s.doc().setups[0].operations[2].runtime_status,
+        OperationStatus::Dirty
+    );
+    assert_eq!(
+        s.doc().setups[1].operations[0].runtime_status,
+        OperationStatus::Dirty
+    );
+    assert_eq!(
+        s.doc().setups[2].operations[0].runtime_status,
+        OperationStatus::Clean
+    );
+}

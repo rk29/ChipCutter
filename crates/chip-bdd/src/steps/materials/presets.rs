@@ -140,7 +140,7 @@ pub(crate) fn when_invoke_undo_to_restore_prior_cutting_preset(
         .first()
         .and_then(|s| s.operations.first())
         .and_then(|o| o.preset_id.clone());
-    world.project = Some(project);
+    world.install_project(project);
     world.materials.preset_id_after_undo = restored_preset;
     Ok(())
 }
@@ -297,7 +297,7 @@ fn given_mixed_workpiece_material_project(world: &mut BddWorld) -> Result<(), St
     let doc = build_extrusion_bracket_preset_project(expected_doc_rpm, expected_doc_feed, true)?;
     world.materials.expected_doc_rpm = Some(expected_doc_rpm);
     world.materials.expected_doc_feed = Some(expected_doc_feed);
-    world.project = Some(doc);
+    world.install_project(doc);
     Ok(())
 }
 
@@ -327,7 +327,7 @@ fn when_add_standard_and_adaptive_ops_for_material(world: &mut BddWorld) -> Resu
         .first()
         .and_then(|s| s.operations.get(1))
         .and_then(|o| o.preset_id.clone());
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -377,7 +377,7 @@ fn when_switch_material_and_apply_matching_presets(world: &mut BddWorld) -> Resu
         .first()
         .and_then(|s| s.operations.first())
         .and_then(|o| o.feed_overrides.spindle_rpm);
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -413,7 +413,7 @@ fn when_apply_matching_presets_to_mixed_project(world: &mut BddWorld) -> Result<
     world.materials.doc_op0_feed_after = doc_op0.feed_overrides.cutting_feed_mm_min;
     world.materials.doc_op0_status_after = Some(doc_op0.runtime_status.clone());
     world.materials.doc_op1_status_after = Some(doc_op1.runtime_status.clone());
-    world.project = Some(doc);
+    world.install_project(doc);
     Ok(())
 }
 

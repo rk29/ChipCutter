@@ -4,14 +4,12 @@ Feature: 2D Sketch Authoring, Typography, Vector Import, and Layer Transform Com
   I want adding, editing, moving, reordering, transforming, rebinding, and rebuilding 2D sketches and vector layers to enforce identical collision-free identifiers, custom font region evaluation, normalized circle coordinates, dependent rest and carryover invalidation, and Undo behavior across desktop, command-line, and automation interfaces
   So that 2D sketches, lettering, and imported drawings stay accurate and synchronized across surfaces without losing custom fonts or leaving stale toolpaths
 
-  @ignore
   Scenario: Adding a new sketch after deleting an earlier sketch assigns a collision-free sketch identifier
     Given a pure-2D project with two parametric sketches
     And the first sketch layer has been removed from the project
     When I add a new empty sketch layer to the active setup
     Then the project contains 2 sketch layers with distinct identifiers
 
-  @ignore
   Scenario: Importing a 2D vector drawing with an initial scale transform creates a scaled sketch layer with closed machinable regions
     Given a variable "scale_factor" with an arbitrary value between 1.25 and 2.0
     And a pure-2D project with an existing sketch layer
@@ -19,7 +17,6 @@ Feature: 2D Sketch Authoring, Typography, Vector Import, and Layer Transform Com
     Then the project contains 2 sketch layers with distinct identifiers
     And the imported sketch layer reports at least 1 closed machinable region scaled by $scale_factor
 
-  @ignore
   Scenario: Adding custom font outline text to a sketch builds closed lettering regions and flags dependent operations out of date
     Given a variable "cap_height" with an arbitrary value between 10.0 and 22.0
     And a pure-2D project with a sketch layer and a custom font loaded
@@ -29,7 +26,6 @@ Feature: 2D Sketch Authoring, Typography, Vector Import, and Layer Transform Com
     Then the sketch layer reports closed lettering regions built from the custom font
     And the pocket operation is flagged out of date
 
-  @ignore
   Scenario: Moving a sketch circle shifts its center by the requested offsets and flags dependent, rest machining, and carryover operations out of date
     Given a variable "shift_x" with an arbitrary value between 4.0 and 12.0
     And a variable "shift_y" with an arbitrary value between 4.0 and 12.0 that is not equal to $shift_x
@@ -48,7 +44,6 @@ Feature: 2D Sketch Authoring, Typography, Vector Import, and Layer Transform Com
     And the downstream rest machining operation is flagged out of date
     And every operation in the downstream carryover setup is flagged out of date
 
-  @ignore
   Scenario: Rebinding a face-anchored sketch to another planar CAD face flags dependent operations out of date
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -59,7 +54,6 @@ Feature: 2D Sketch Authoring, Typography, Vector Import, and Layer Transform Com
     Then the sketch layer reports the updated planar face anchor
     And the contour operation is flagged out of date
 
-  @ignore
   Scenario: Toggling sketch visibility updates layer visibility without flagging clean dependent operations out of date
     Given a pure-2D project with a visible sketch layer
     And a 2d-contour operation referencing the sketch layer
@@ -68,7 +62,6 @@ Feature: 2D Sketch Authoring, Typography, Vector Import, and Layer Transform Com
     Then the sketch layer is marked hidden
     And the contour operation remains up to date
 
-  @ignore
   Scenario: Applying a 2D layer transform scales and translates every sketch entity atomically and flags dependent operations out of date
     Given a variable "scale_factor" with an arbitrary value between 1.25 and 1.75
     And a variable "shift_x" with an arbitrary value between 5.0 and 15.0
@@ -80,7 +73,6 @@ Feature: 2D Sketch Authoring, Typography, Vector Import, and Layer Transform Com
     And the sketch centroid shifts by $shift_x mm in X
     And the contour operation is flagged out of date
 
-  @ignore
   Scenario: Rebuilding sketches refreshes evaluated sketch regions and flags dependent operations out of date
     Given a pure-2D project with a parametric sketch layer
     And a 2d-contour operation referencing the sketch layer
@@ -89,7 +81,6 @@ Feature: 2D Sketch Authoring, Typography, Vector Import, and Layer Transform Com
     Then the parametric sketch reports evaluated closed regions
     And the contour operation is flagged out of date
 
-  @ignore
   Scenario Outline: Submitting an invalid <fault> sketch authoring request leaves sketch layers unchanged and reports a specific error
     Given a pure-2D project with a sketch containing a named circle entity
     When I submit an invalid <fault> sketch authoring request
@@ -104,7 +95,6 @@ Feature: 2D Sketch Authoring, Typography, Vector Import, and Layer Transform Com
       | zero-layer-scale-factor   |
       | out-of-range-sketch-index |
 
-  @ignore
   Scenario: Undoing a sketch visibility toggle restores the previous sketch visibility state
     Given a pure-2D project with a visible sketch layer
     And the sketch layer has been hidden

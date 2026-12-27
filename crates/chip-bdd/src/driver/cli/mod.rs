@@ -22,6 +22,7 @@ mod p53_ops;
 mod p54_ops;
 mod p55_ops;
 mod p56_ops;
+mod p57_ops;
 mod parity_surface;
 mod remediation_r2;
 mod sim_post_bundle;
@@ -1583,6 +1584,18 @@ impl BddDriver for CliDriver {
         req: crate::driver::p56_types::P56CommandRequest,
     ) -> Result<crate::driver::p56_types::P56CommandOutcome, StepError> {
         self.p56_execute_impl(project, model_files, req)
+    }
+
+    fn p57_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+        _cad_doc: Option<&CadDocument>,
+        _cad_revision: u64,
+        _cache: &mut ToolpathCache,
+        req: crate::driver::p57_types::P57CommandRequest,
+    ) -> Result<crate::driver::p57_types::P57CommandOutcome, StepError> {
+        self.p57_execute_impl(project, model_files, req)
     }
 
     fn apply_measured_operation_bottom_height(

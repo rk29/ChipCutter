@@ -16,8 +16,9 @@ use chip_math::{
     DVec3, DisplayUnit, EvalContext, MM_PER_INCH, ParamLength, Ray3, evaluate_length_mm,
 };
 use chip_project::{
-    MachineToolSwapPlan, MachineToolSwapSummary, ModelEntry, ProjectDocument, ToolSwapChoice,
-    ToolpathCache, UndoHistory, compute_sha256_hex,
+    CommandOutcome, MachineToolSwapPlan, MachineToolSwapSummary, ModelEntry, ProjectCommand,
+    ProjectDocument, ProjectSession, SwapToolChoice, ToolSwapChoice, ToolpathCache,
+    compute_sha256_hex,
 };
 use chip_tools::{CutterGeometry, ToolId};
 use egui::Pos2;
@@ -385,7 +386,7 @@ pub(super) fn given_project_for_machine_switch_tool_swap(
     world.gui_state.swap_original_tool_ids = vec![flat.id, ball.id];
     world.gui_state.swap_source_machine = Some(source_machine);
     world.gui_state.swap_target_machine = Some(target_machine);
-    world.project = Some(project);
+    world.install_project(project);
     world.cam_2d.expected_undo_check = Some(then_verify_tool_swap_undo_restored);
     Ok(())
 }
@@ -491,14 +492,35 @@ pub(super) fn when_confirm_machine_switch_tool_swap(world: &mut BddWorld) -> Res
         StepError::Execution("clicking confirm in MachineToolSwapModal did not commit".to_string())
     })?;
 
-    let mut history = UndoHistory::default();
-    history.record_before_edit("Switch Machine & Swap Tools", None, project);
-    let summary = project.apply_machine_tool_swap(
-        &commit.target_machine,
-        commit.sync_setups,
-        &commit.choices,
-        commit.prune_replaced_unused,
-    );
+    let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+    let cmd_choices = commit
+        .choices
+        .iter()
+        .map(|(tid, ch)| (tid.clone(), SwapToolChoice::from(ch.clone())))
+        .collect();
+    let res = session.execute(ProjectCommand::SwapProjectMachine {
+        target_machine_id: commit.target_machine.id.clone(),
+        target_machine_definition: Some(Box::new(commit.target_machine.clone())),
+        sync_setups: commit.sync_setups,
+        choices: cmd_choices,
+        prune_unused: commit.prune_replaced_unused,
+        undo_label: Some("Switch Machine & Swap Tools".to_string()),
+    });
+    let history = std::mem::take(session.legacy_history_mut());
+    *project = session.into_document();
+    let summary = match res {
+        Ok(CommandOutcome::ProjectMachineSwapped { summary, .. }) => summary,
+        Ok(other) => {
+            return Err(StepError::Execution(format!(
+                "unexpected SwapProjectMachine outcome: {other:?}"
+            )));
+        }
+        Err(e) => {
+            return Err(StepError::Execution(format!(
+                "SwapProjectMachine failed: {e}"
+            )));
+        }
+    };
 
     world.gui_state.swap_time = time;
     world.gui_state.swap_post_machine_id = project.machine_id.clone();

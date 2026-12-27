@@ -290,7 +290,8 @@ pub fn run_tools_preset_add(
     }
 
     let tool_id = store.tools()[idx].id.clone();
-    let (preset, dest) = store.upsert_preset(idx, tool_id.clone(), preset)?;
+    let (preset, dest, invalidated_setup_ids, invalidated_op_ids) =
+        store.upsert_preset(idx, tool_id.clone(), preset)?;
 
     if args.json {
         #[derive(Serialize)]
@@ -298,11 +299,17 @@ pub fn run_tools_preset_add(
             tool_id: String,
             output_path: String,
             preset: CuttingPreset,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            invalidated_setup_ids: Vec<String>,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            invalidated_op_ids: Vec<String>,
         }
         print_json(&Resp {
             tool_id: tool_id.0,
             output_path: dest.display().to_string(),
             preset,
+            invalidated_setup_ids,
+            invalidated_op_ids,
         })?;
     } else {
         let mid_note = preset

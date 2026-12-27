@@ -268,22 +268,27 @@ impl HeadlessBrowserSession {
                     InspectorFocus::Sketch { sketch_idx } => {
                         let mut snap = None;
                         let mut start_xy = None;
+                        let mut doc_session = ProjectSession::from_parts(
+                            std::mem::replace(project, ProjectDocument::new("")),
+                            std::mem::take(&mut self.history),
+                        );
                         let _ = show_sketch_inspector(
                             ui,
                             SketchInspectorCtx {
-                                project,
+                                doc_session: &mut doc_session,
                                 sketch_idx,
                                 active_setup_idx: self.active_setup_idx,
                                 selected_entity_idx: &mut self.sel_ent,
                                 snap_grid_mm: &mut snap,
                                 author_start_xy: &mut start_xy,
-                                history: &mut self.history,
                                 pick_mode: &mut self.pick_mode,
                                 eval_ctx: &eval_ctx,
                                 has_cad_model: false,
                                 project_file: None,
                             },
                         );
+                        self.history = std::mem::take(doc_session.legacy_history_mut());
+                        *project = doc_session.into_document();
                     }
                     InspectorFocus::KeepOutRegion { region_idx } => {
                         let mut doc_session = ProjectSession::from_parts(

@@ -280,8 +280,13 @@ fn collect_ops_referencing_tools(
 /// Applies matching material presets across BOTH primary `op.tool_id` AND V-Carve
 /// `clearing_tool_id` (regardless of whether `clearing_preset_id` was previously `Some` or `None`),
 /// and propagates Rest Machining + transitive carryover dirtying.
+///
+/// When `material_changed` is `true`, operations already bound to [`chip_tools::AUTO_MATERIAL_PRESET_ID`]
+/// (primary or V-Carve clearing) are also invalidated because their dynamically derived feeds/speeds
+/// depend on `doc.workpiece_material`.
 fn apply_matching_presets_with_invalidation(
     doc: &mut ProjectDocument,
+    material_changed: bool,
 ) -> (usize, Vec<String>, Vec<String>) {
     let material = doc.effective_workpiece_material();
     let tools_by_id: BTreeMap<ToolId, usize> = doc
@@ -298,34 +303,49 @@ fn apply_matching_presets_with_invalidation(
         let mut setup_changed_ops = Vec::new();
         for (op_idx, op) in setup.operations.iter_mut().enumerate() {
             let mut op_changed = false;
+            let mut op_dirty = false;
             if let Some(tid) = op.tool_id.as_ref()
                 && let Some(&t_idx) = tools_by_id.get(tid)
-                && let Some(target_pid) = recommend_preset_for_material(
+            {
+                if let Some(target_pid) = recommend_preset_for_material(
                     &doc.tools[t_idx],
                     op.preset_id.as_deref(),
                     &material,
-                )
-                && op.preset_id.as_deref() != Some(target_pid.as_str())
-            {
-                op.preset_id = Some(target_pid);
-                op_changed = true;
+                ) && op.preset_id.as_deref() != Some(target_pid.as_str())
+                {
+                    op.preset_id = Some(target_pid);
+                    op_changed = true;
+                    op_dirty = true;
+                } else if material_changed
+                    && chip_tools::is_auto_material_preset_id(op.preset_id.as_deref())
+                {
+                    op_dirty = true;
+                }
             }
             if let Some(StrategyParams::VCarve(vp)) = &mut op.strategy
                 && let Some(ctid) = vp.clearing_tool_id.as_ref()
                 && let Some(&ct_idx) = tools_by_id.get(ctid)
-                && let Some(target_pid) = recommend_preset_for_material(
+            {
+                if let Some(target_pid) = recommend_preset_for_material(
                     &doc.tools[ct_idx],
                     vp.clearing_preset_id.as_deref(),
                     &material,
-                )
-                && vp.clearing_preset_id.as_deref() != Some(target_pid.as_str())
-            {
-                vp.clearing_preset_id = Some(target_pid);
-                op_changed = true;
+                ) && vp.clearing_preset_id.as_deref() != Some(target_pid.as_str())
+                {
+                    vp.clearing_preset_id = Some(target_pid);
+                    op_changed = true;
+                    op_dirty = true;
+                } else if material_changed
+                    && chip_tools::is_auto_material_preset_id(vp.clearing_preset_id.as_deref())
+                {
+                    op_dirty = true;
+                }
             }
             if op_changed {
-                setup_changed_ops.push(op_idx);
                 updated_count += 1;
+            }
+            if op_dirty {
+                setup_changed_ops.push(op_idx);
             }
         }
         if !setup_changed_ops.is_empty() {
@@ -465,8 +485,11 @@ pub(crate) fn handle_update_project_properties(
         merge_unique_ids(&mut inv_ops, sk_ops);
     }
 
+    let material_changed =
+        candidate.effective_workpiece_material().id != doc.effective_workpiece_material().id;
     let presets_updated = if args.apply_matching_presets {
-        let (count, p_setups, p_ops) = apply_matching_presets_with_invalidation(&mut candidate);
+        let (count, p_setups, p_ops) =
+            apply_matching_presets_with_invalidation(&mut candidate, material_changed);
         merge_unique_ids(&mut inv_setups, p_setups);
         merge_unique_ids(&mut inv_ops, p_ops);
         count
@@ -512,13 +535,15 @@ pub(crate) fn handle_apply_matching_material_presets(
         .map(validate_material_selection)
         .transpose()?;
 
+    let before_mat_id = doc.effective_workpiece_material().id;
     let mut candidate = doc.clone();
     if let Some(mat) = validated_mat {
         candidate.workpiece_material = Some(mat);
     }
     let effective = candidate.effective_workpiece_material();
+    let material_changed = effective.id != before_mat_id;
     let (updated_op_count, inv_setups, inv_ops) =
-        apply_matching_presets_with_invalidation(&mut candidate);
+        apply_matching_presets_with_invalidation(&mut candidate, material_changed);
 
     if candidate == *doc {
         return Ok(CommandOutcome::MaterialPresetsApplied {

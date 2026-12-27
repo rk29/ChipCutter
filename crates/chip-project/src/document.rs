@@ -556,7 +556,8 @@ impl ProjectDocument {
     /// `Dirty`.
     ///
     /// Returns the number of operations whose preset changed.
-    pub fn apply_matching_presets_for_material(&mut self) -> usize {
+    #[allow(dead_code)]
+    pub(crate) fn apply_matching_presets_for_material(&mut self) -> usize {
         let material = self.effective_workpiece_material();
         let tools_by_id: BTreeMap<ToolId, usize> = self
             .tools
@@ -762,7 +763,7 @@ impl ProjectDocument {
         self.tools.iter().find(|t| &t.id == id)
     }
 
-    pub fn tool_mut(&mut self, id: &ToolId) -> Option<&mut Tool> {
+    pub(crate) fn tool_mut(&mut self, id: &ToolId) -> Option<&mut Tool> {
         self.tools.iter_mut().find(|t| &t.id == id)
     }
 
@@ -776,7 +777,8 @@ impl ProjectDocument {
 
     /// Explicitly overwrites an embedded project tool with an updated definition from the global library,
     /// marking any operations referencing that tool as `Dirty`.
-    pub fn sync_tool_from_global(&mut self, updated_tool: &Tool) {
+    #[allow(dead_code)]
+    pub(crate) fn sync_tool_from_global(&mut self, updated_tool: &Tool) {
         if let Some(existing) = self.tool_mut(&updated_tool.id) {
             *existing = updated_tool.clone();
         } else {
@@ -840,7 +842,8 @@ impl ProjectDocument {
     }
 
     /// Removes an embedded project tool if and only if no operation references it.
-    pub fn remove_tool_if_unused(&mut self, id: &ToolId) -> bool {
+    #[allow(dead_code)]
+    pub(crate) fn remove_tool_if_unused(&mut self, id: &ToolId) -> bool {
         let used = self.tool_usage_map();
         if used.contains_key(id) {
             return false;
@@ -851,7 +854,7 @@ impl ProjectDocument {
     }
 
     /// Removes all unreferenced embedded project tools and returns how many were removed.
-    pub fn prune_unused_tools(&mut self) -> usize {
+    pub(crate) fn prune_unused_tools(&mut self) -> usize {
         let used = self.tool_usage_map();
         let before = self.tools.len();
         self.tools.retain(|t| used.contains_key(&t.id));
@@ -913,7 +916,8 @@ impl ProjectDocument {
     /// Switches this project to `target_machine`, applies user-chosen tool replacements across all
     /// setups/operations (including V-Carve clearing tools), marks modified operations `Dirty`,
     /// and optionally prunes unreferenced tools.
-    pub fn apply_machine_tool_swap(
+    #[allow(dead_code)]
+    pub(crate) fn apply_machine_tool_swap(
         &mut self,
         target_machine: &MachineDefinition,
         sync_setups: bool,
@@ -1001,7 +1005,7 @@ impl ProjectDocument {
 
     /// Re-evaluates all parametric [`SketchLayer`] expressions (`stock_x`, `stock_y`, `stock_z`, etc.)
     /// against their associated [`Setup`]s and rebuilds closed [`chip_sketch::PlanarVectorRegion`]s.
-    pub fn reevaluate_sketches(
+    pub(crate) fn reevaluate_sketches(
         &mut self,
         cad_doc: &CadDocument,
         custom_fonts: Option<&CustomFontMap>,

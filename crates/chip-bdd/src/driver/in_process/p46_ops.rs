@@ -8,7 +8,7 @@ use chip_math::DVec3;
 use chip_project::{
     ArrangePartsOptions, CommandOutcome, LayFlatTarget, PartAlignMode, PartPosePatch,
     ProjectCommand, ProjectDocument, ProjectSession, QueryContext, SetupArrangeMode, ZGroundMode,
-    compose_setup_cad_document, mark_sketch_dependent_ops_dirty, parse_part_selector,
+    compose_setup_cad_document, parse_part_selector,
 };
 use chip_sketch::{
     DxfImportOptions, SketchEntity, SketchLayer, SketchTransform2D, SketchTransformAnchor,
@@ -365,10 +365,14 @@ fn apply_sketch_transform_in_process(
             SketchTransformAnchor::GroupCenter
         },
     };
-    project.sketches[idx]
-        .transform_entities(&xf, None)
-        .map_err(|e| StepError::Execution(e.to_string()))?;
-    mark_sketch_dependent_ops_dirty(project, &r.sketch_id);
+    let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+    let res = session.execute(ProjectCommand::TransformSketchLayer {
+        sketch_idx: idx,
+        transform: xf,
+        undo_label: None,
+    });
+    *project = session.into_document();
+    res.map_err(|e| StepError::Execution(e.to_string()))?;
     Ok(P46CoreOutcome::Sketch(summarize_sketch(
         &project.sketches[idx],
     )))
@@ -423,11 +427,23 @@ fn apply_import_2d_in_process(
         center_at_origin: r.center_at_origin,
         anchor: SketchTransformAnchor::GroupCenter,
     };
-    sketch
-        .transform_entities(&xf, None)
-        .map_err(|e| StepError::Execution(e.to_string()))?;
-    let report = summarize_sketch(&sketch);
-    project.sketches.push(sketch);
+    let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+    let res = session.execute(ProjectCommand::AddSketch {
+        sketch: Box::new(sketch),
+        initial_transform: Some(xf),
+        undo_label: None,
+    });
+    *project = session.into_document();
+    let idx = match res {
+        Ok(CommandOutcome::SketchAdded { sketch_idx, .. }) => sketch_idx,
+        Ok(other) => {
+            return Err(StepError::Execution(format!(
+                "unexpected AddSketch outcome: {other:?}"
+            )));
+        }
+        Err(e) => return Err(StepError::Execution(e.to_string())),
+    };
+    let report = summarize_sketch(&project.sketches[idx]);
     Ok(P46CoreOutcome::Sketch(report))
 }
 

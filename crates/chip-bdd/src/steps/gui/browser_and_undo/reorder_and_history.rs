@@ -88,7 +88,7 @@ pub(in crate::steps::gui) fn given_rich_project_in_browser(
     op.tool_id = project.tools.first().map(|t| t.id.clone());
     project.setups[0].operations.push(op);
 
-    world.project = Some(project);
+    world.install_project(project);
     world.gui_state.browser_names = names;
     Ok(())
 }
@@ -285,7 +285,7 @@ pub(in crate::steps::gui) fn given_project_with_multiple_reorderable_sections(
         SharedAvoidRegion::new("avoid_2", "Clamp South"),
     ];
 
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -340,7 +340,9 @@ pub(super) fn when_reorder_within_sections(world: &mut BddWorld) -> Result<(), S
 
     // 3. Reorder Sketches: move sk_1 (idx 0) to end (slot 2) -> focus tracks sk_1 to idx 1
     let mut sk_focus = InspectorFocus::Sketch { sketch_idx: 0 };
-    let _ = move_sketch_to_slot(project, 0, 2, &mut sk_focus);
+    let mut sk_session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+    let _ = move_sketch_to_slot(&mut sk_session, 0, 2, &mut sk_focus);
+    *project = sk_session.into_document();
     obs.sketch_order_after = project.sketches.iter().map(|s| s.id.clone()).collect();
     obs.expected_sketch_order = vec!["sk_2".to_string(), "sk_1".to_string()];
     obs.sketch_focus_after = Some(sk_focus);
@@ -531,7 +533,7 @@ pub(super) fn given_project_with_undo_history(world: &mut BddWorld) -> Result<()
     world.gui_state.history = Some(UndoHistory::new(32));
     world.gui_state.history_snaps = vec![project.clone()];
     world.gui_state.history_checks.clear();
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 

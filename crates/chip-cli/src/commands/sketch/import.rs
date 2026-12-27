@@ -110,6 +110,8 @@ pub fn run_sketch_move_entity(
     let qctx = sctx.as_query_context();
     let mut session = ProjectSession::new(doc);
 
+    let mut invalidated_setup_ids = Vec::new();
+    let mut invalidated_op_ids = Vec::new();
     if to_x.is_some() || to_y.is_some() {
         if let Some(dx) = args.dx
             && !dx.is_finite()
@@ -125,7 +127,11 @@ pub fn run_sketch_move_entity(
             .entity
             .clone();
         move_entity_xy(&mut updated_entity, args.dx, args.dy, to_x, to_y);
-        session.execute_with_context(
+        if let CommandOutcome::SketchEntityUpdated {
+            invalidated_setup_ids: s,
+            invalidated_op_ids: o,
+            ..
+        } = session.execute_with_context(
             ProjectCommand::UpdateSketchEntity {
                 sketch_idx: sk_idx,
                 entity_idx: ent_idx,
@@ -138,9 +144,16 @@ pub fn run_sketch_move_entity(
                 undo_coalesce_key: None,
             },
             &qctx,
-        )?;
-    } else if args.dx.is_some() || args.dy.is_some() {
-        session.execute_with_context(
+        )? {
+            invalidated_setup_ids = s;
+            invalidated_op_ids = o;
+        }
+    } else if (args.dx.is_some() || args.dy.is_some())
+        && let CommandOutcome::SketchEntityMoved {
+            invalidated_setup_ids: s,
+            invalidated_op_ids: o,
+            ..
+        } = session.execute_with_context(
             ProjectCommand::MoveSketchEntity {
                 sketch_idx: sk_idx,
                 entity_idx: ent_idx,
@@ -150,14 +163,22 @@ pub fn run_sketch_move_entity(
                 undo_coalesce_key: None,
             },
             &qctx,
-        )?;
+        )?
+    {
+        invalidated_setup_ids = s;
+        invalidated_op_ids = o;
     }
 
     let mut final_idx = ent_idx;
     if let Some(dst) = args.to_slot {
         let len = session.doc().sketches[sk_idx].entities.len();
         let slot = dest_index_to_slot(len, ent_idx, dst)?;
-        if let CommandOutcome::SketchEntityReordered { to_idx, .. } = session.execute_with_context(
+        if let CommandOutcome::SketchEntityReordered {
+            to_idx,
+            invalidated_setup_ids: s,
+            invalidated_op_ids: o,
+            ..
+        } = session.execute_with_context(
             ProjectCommand::ReorderSketchEntity {
                 sketch_idx: sk_idx,
                 from_idx: ent_idx,
@@ -166,6 +187,16 @@ pub fn run_sketch_move_entity(
             &qctx,
         )? {
             final_idx = to_idx;
+            for id in s {
+                if !invalidated_setup_ids.contains(&id) {
+                    invalidated_setup_ids.push(id);
+                }
+            }
+            for id in o {
+                if !invalidated_op_ids.contains(&id) {
+                    invalidated_op_ids.push(id);
+                }
+            }
         }
     }
 
@@ -185,6 +216,8 @@ pub fn run_sketch_move_entity(
             entity_count,
             region_count,
             output_path: dest.display().to_string(),
+            invalidated_setup_ids,
+            invalidated_op_ids,
         })?;
     } else {
         crate::cli_println!(
@@ -335,13 +368,20 @@ pub fn run_sketch_rebuild(
     let qctx = sctx.as_query_context();
     let mut session = ProjectSession::new(doc);
 
-    session.execute_with_context(
+    let (invalidated_setup_ids, invalidated_op_ids) = match session.execute_with_context(
         ProjectCommand::RebuildSketches {
             sketch_idx: target_idx,
             undo_label: None,
         },
         &qctx,
-    )?;
+    )? {
+        CommandOutcome::SketchesRebuilt {
+            invalidated_setup_ids,
+            invalidated_op_ids,
+            ..
+        } => (invalidated_setup_ids, invalidated_op_ids),
+        _ => (Vec::new(), Vec::new()),
+    };
 
     #[derive(Serialize)]
     struct RebuiltRow {
@@ -373,10 +413,16 @@ pub fn run_sketch_rebuild(
         struct Resp {
             output_path: String,
             sketches: Vec<RebuiltRow>,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            invalidated_setup_ids: Vec<String>,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            invalidated_op_ids: Vec<String>,
         }
         print_json(&Resp {
             output_path: dest.display().to_string(),
             sketches: rows,
+            invalidated_setup_ids,
+            invalidated_op_ids,
         })?;
     } else {
         crate::cli_println!("Rebuilt {} sketch(es) -> {}", rows.len(), dest.display());
@@ -418,23 +464,33 @@ pub fn run_sketch_transform(
     let qctx = sctx.as_query_context();
     let mut session = ProjectSession::new(doc);
 
-    let (sk_id, entity_count, region_count, bounds_mm) = match session.execute_with_context(
-        ProjectCommand::TransformSketchLayer {
-            sketch_idx: sk_idx,
-            transform: xform,
-            undo_label: None,
-        },
-        &qctx,
-    )? {
-        CommandOutcome::SketchLayerTransformed {
-            sketch_id,
-            entity_count,
-            region_count,
-            bounds_mm,
-            ..
-        } => (sketch_id, entity_count, region_count, bounds_mm),
-        _ => return Err("unexpected command outcome for TransformSketchLayer".into()),
-    };
+    let (sk_id, entity_count, region_count, bounds_mm, invalidated_setup_ids, invalidated_op_ids) =
+        match session.execute_with_context(
+            ProjectCommand::TransformSketchLayer {
+                sketch_idx: sk_idx,
+                transform: xform,
+                undo_label: None,
+            },
+            &qctx,
+        )? {
+            CommandOutcome::SketchLayerTransformed {
+                sketch_id,
+                entity_count,
+                region_count,
+                bounds_mm,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } => (
+                sketch_id,
+                entity_count,
+                region_count,
+                bounds_mm,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+            ),
+            _ => return Err("unexpected command outcome for TransformSketchLayer".into()),
+        };
     let dest = save_project_to_dest(session.doc(), &args.project, args.output)?;
 
     #[derive(Serialize)]
@@ -447,6 +503,10 @@ pub fn run_sketch_transform(
         entity_count: usize,
         region_count: usize,
         output_path: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        invalidated_setup_ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        invalidated_op_ids: Vec<String>,
     }
     let out = TransformOut {
         sketch_id: sk_id,
@@ -457,6 +517,8 @@ pub fn run_sketch_transform(
         entity_count,
         region_count,
         output_path: dest.display().to_string(),
+        invalidated_setup_ids,
+        invalidated_op_ids,
     };
     if args.json {
         print_json(&out)?;
