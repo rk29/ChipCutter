@@ -15,8 +15,8 @@ use chip_math::{DVec3, DisplayUnit, RigidFrame3};
 use chip_project::{
     AllSetupsSimRequest, ProjectDocument, ProjectQuery, ProjectSession, QueryContext, QueryError,
     QueryOutcome, SetupClearanceReport, SetupSimRequest, ToolpathCache, compose_setup_cad_document,
-    generate_project_blocking_with_parts, resolve_setup_kinematics, setup_requires_volumetric_sim,
-    simulate_all_setups_with_parts, simulate_project_setup_with_parts,
+    resolve_setup_kinematics, setup_requires_volumetric_sim, simulate_all_setups_with_parts,
+    simulate_project_setup_with_parts,
 };
 use chip_sim::{SimEngineKind, StockCaliperProbe, StockCaliperReport, chip_stock::RotaryUZoneSpec};
 use clap::Args;
@@ -1045,35 +1045,38 @@ fn run_simulated_stock_probe(args: MeasureArgs) -> Result<CliExitCode, Box<dyn s
         }
     };
 
-    let loaded = load_project_or_chipz(&args.target)?;
-    let mut doc = loaded.proj;
-    let proj_dir = loaded.dir.as_deref();
-    let setup_idx = resolve_setup_idx_allowing_oob(&doc, args.setup_filter.as_deref())?;
-    let part_cads = load_project_part_cads(&doc, proj_dir).unwrap_or_default();
+    let mut opened = ProjectSession::open_or_chipz(&args.target)?;
+    let proj_dir_owned = opened.dir.clone();
+    let proj_dir = proj_dir_owned.as_deref();
+    let setup_idx =
+        resolve_setup_idx_allowing_oob(opened.session.doc(), args.setup_filter.as_deref())?;
+    let part_cads = load_project_part_cads(opened.session.doc(), proj_dir).unwrap_or_default();
     let empty_cad = CadDocument::empty();
-    let primary_cad = doc
-        .primary_part_model()
-        .and_then(|m| part_cads.get(&m.id))
-        .unwrap_or(&empty_cad);
 
     let mut cache = ToolpathCache::new(128);
     let mut sim_results = BTreeMap::new();
 
-    if !args.require_existing_sim && setup_idx < doc.setups.len() {
-        let batch =
-            generate_project_blocking_with_parts(&mut doc, &part_cads, proj_dir, &mut cache, 1);
+    if !args.require_existing_sim && setup_idx < opened.session.doc().setups.len() {
+        let batch = opened
+            .session
+            .generate_blocking_with_parts(&part_cads, proj_dir, &mut cache, 1);
         if !batch.errors.is_empty() {
             for (scope, msg) in &batch.errors {
                 crate::cli_eprintln!("  [GEN ERROR] {scope}: {msg}");
             }
             return Ok(CliExitCode::FAILURE);
         }
+        let doc = opened.session.doc();
+        let primary_cad = doc
+            .primary_part_model()
+            .and_then(|m| part_cads.get(&m.id))
+            .unwrap_or(&empty_cad);
         let sim_res = parse_sim_resolution(&args.resolution);
         let sim_backend = parse_sim_backend(&args.backend)?;
         let chosen_engine = match args.engine.as_deref() {
             Some(raw) => parse_sim_engine(raw)?,
             None => {
-                if setup_requires_volumetric_sim(&doc, setup_idx)
+                if setup_requires_volumetric_sim(doc, setup_idx)
                     || matches!(probe, StockCaliperProbe::Ray { .. })
                     || doc.setups[setup_idx].carryover_from_setup_id.is_some()
                 {
@@ -1084,9 +1087,9 @@ fn run_simulated_stock_probe(args: MeasureArgs) -> Result<CliExitCode, Box<dyn s
             }
         };
         let sim = if args.initial_stock_from_part {
-            let composed = compose_setup_cad_document(&doc, setup_idx, &part_cads)?;
+            let composed = compose_setup_cad_document(doc, setup_idx, &part_cads)?;
             crate::commands::validate_sim_build::simulate_setup_from_part_solid(
-                &doc,
+                doc,
                 setup_idx,
                 &composed.doc,
                 proj_dir,
@@ -1102,7 +1105,7 @@ fn run_simulated_stock_probe(args: MeasureArgs) -> Result<CliExitCode, Box<dyn s
                     resolution: sim_res,
                     engine: SimEngineKind::TriDexel,
                     backend_choice: sim_backend,
-                    ..AllSetupsSimRequest::new(&doc, primary_cad, 1, &cache)
+                    ..AllSetupsSimRequest::new(doc, primary_cad, 1, &cache)
                 },
                 &part_cads,
             )?;
@@ -1112,19 +1115,19 @@ fn run_simulated_stock_probe(args: MeasureArgs) -> Result<CliExitCode, Box<dyn s
         } else {
             let req = SetupSimRequest {
                 project_dir: proj_dir,
-                kinematics: resolve_setup_kinematics(&doc, setup_idx, proj_dir),
+                kinematics: resolve_setup_kinematics(doc, setup_idx, proj_dir),
                 resolution: sim_res,
                 engine: chosen_engine,
                 backend_choice: sim_backend,
-                ..SetupSimRequest::new(&doc, setup_idx, primary_cad, 1, &cache)
+                ..SetupSimRequest::new(doc, setup_idx, primary_cad, 1, &cache)
             };
             simulate_project_setup_with_parts(&req, &part_cads)?
         };
         sim_results.insert(doc.setups[setup_idx].id.clone(), sim);
     }
 
-    let source = doc.project_name.clone();
-    let session = ProjectSession::new(doc);
+    let session = &opened.session;
+    let source = session.doc().project_name.clone();
     let mut ctx = QueryContext::empty()
         .with_toolpath_cache(&cache, 1)
         .with_sim_results(&sim_results);

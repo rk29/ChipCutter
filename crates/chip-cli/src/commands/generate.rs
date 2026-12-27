@@ -1,25 +1,18 @@
 //! `chipcutter generate` — headless parallel DAG toolpath generation & structured CL-data export.
 
-use std::{
-    collections::{BTreeMap, HashSet},
-    path::PathBuf,
-};
+use std::{collections::BTreeMap, path::PathBuf};
 
 use chip_cam::{
     GeneratedToolpath, MotionRole, SegmentMotion3D, TabMarker3D, ToolpathSummaryReport,
 };
 use chip_project::{
-    ProjectDocument, ProjectQuery, ProjectSession, QueryContext, QueryOutcome, ToolpathCache,
-    compute_operation_input_hash, generate_project_blocking_with_parts,
-    resolve_upstream_rest_op_indices,
+    CommandError, GenerationScope, ProjectQuery, ProjectSession, QueryContext, QueryOutcome,
+    ToolpathCache, compute_operation_input_hash,
 };
 use clap::Args;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    commands::{load_project_or_chipz, load_project_part_cads},
-    io::CliExitCode,
-};
+use crate::{commands::load_project_part_cads, io::CliExitCode};
 
 #[derive(Debug, Args)]
 pub struct GenerateArgs {
@@ -191,47 +184,6 @@ fn emit_generate_error(
     Ok(CliExitCode::FAILURE)
 }
 
-fn collect_required_coords(
-    proj_doc: &ProjectDocument,
-    target_coords: &HashSet<(usize, usize)>,
-) -> HashSet<(usize, usize)> {
-    let mut required = target_coords.clone();
-    let mut visited_setups: HashSet<usize> = HashSet::new();
-    let mut setup_stack: Vec<usize> = target_coords.iter().map(|&(s, _)| s).collect();
-
-    // Add transitive carryover source setups (all non-suppressed ops in upstream setups)
-    while let Some(s_idx) = setup_stack.pop() {
-        if !visited_setups.insert(s_idx) {
-            continue;
-        }
-        if let Some(ref src_id) = proj_doc.setups[s_idx].carryover_from_setup_id
-            && let Some(src_idx) = proj_doc.setups[..s_idx]
-                .iter()
-                .position(|s| &s.id == src_id)
-        {
-            for (o_idx, op) in proj_doc.setups[src_idx].operations.iter().enumerate() {
-                if !op.suppressed {
-                    required.insert((src_idx, o_idx));
-                }
-            }
-            setup_stack.push(src_idx);
-        }
-    }
-
-    // Add transitive in-setup upstream rest machining ops
-    let mut op_stack: Vec<(usize, usize)> = required.iter().copied().collect();
-    while let Some((s_idx, o_idx)) = op_stack.pop() {
-        let upstreams = resolve_upstream_rest_op_indices(&proj_doc.setups[s_idx], o_idx);
-        for u_idx in upstreams {
-            if required.insert((s_idx, u_idx)) {
-                op_stack.push((s_idx, u_idx));
-            }
-        }
-    }
-
-    required
-}
-
 fn build_op_summary_from_query(
     setup_id: &str,
     setup_name: &str,
@@ -341,8 +293,8 @@ fn empty_op_summary(
 
 #[inline(never)]
 pub fn run_generate(args: GenerateArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let loaded = match load_project_or_chipz(&args.project) {
-        Ok(l) => l,
+    let mut opened = match ProjectSession::open_or_chipz(&args.project) {
+        Ok(o) => o,
         Err(err) => {
             return emit_generate_error(
                 args.project
@@ -350,18 +302,17 @@ pub fn run_generate(args: GenerateArgs) -> Result<CliExitCode, Box<dyn std::erro
                     .and_then(|s| s.to_str())
                     .unwrap_or("project"),
                 "Project Load",
-                err.to_string(),
+                err,
                 args.json,
             );
         }
     };
-    let mut proj_doc = loaded.proj;
-    let proj_dir = loaded.dir.as_deref();
-    let part_cads = match load_project_part_cads(&proj_doc, proj_dir) {
+    let proj_dir = opened.dir.clone();
+    let part_cads = match load_project_part_cads(opened.session.doc(), proj_dir.as_deref()) {
         Ok(docs) => docs,
         Err(err) => {
             return emit_generate_error(
-                &proj_doc.project_name,
+                &opened.session.doc().project_name,
                 "CAD Load",
                 err.to_string(),
                 args.json,
@@ -369,81 +320,49 @@ pub fn run_generate(args: GenerateArgs) -> Result<CliExitCode, Box<dyn std::erro
         }
     };
 
-    let has_filter = args.setup_filter.is_some() || args.op_filter.is_some();
-    let mut target_coords: HashSet<(usize, usize)> = HashSet::new();
-    let mut matched_setup = false;
-
-    for (s_idx, setup) in proj_doc.setups.iter().enumerate() {
-        if let Some(sf) = args.setup_filter.as_deref()
-            && !matches_setup_filter(s_idx, &setup.id, &setup.name, sf)
-        {
-            continue;
+    let scope = match GenerationScope::from_filters(
+        opened.session.doc(),
+        args.setup_filter.as_deref(),
+        args.op_filter.as_deref(),
+    ) {
+        Ok(s) => s,
+        Err(CommandError::UnknownSetupId { .. }) => {
+            return emit_generate_error(
+                &opened.session.doc().project_name,
+                "Setup Filter",
+                format!("No Setup matched filter {:?}.", args.setup_filter),
+                args.json,
+            );
         }
-        matched_setup = true;
-        for (o_idx, op) in setup.operations.iter().enumerate() {
-            if let Some(of) = args.op_filter.as_deref()
-                && !matches_op_filter(&op.id, &op.name, of)
-            {
-                continue;
-            }
-            target_coords.insert((s_idx, o_idx));
+        Err(CommandError::OperationNotFound { .. }) => {
+            return emit_generate_error(
+                &opened.session.doc().project_name,
+                "Operation Filter",
+                format!("No Operation matched filter {:?}.", args.op_filter),
+                args.json,
+            );
         }
-    }
-
-    if args.setup_filter.is_some() && !matched_setup {
-        return emit_generate_error(
-            &proj_doc.project_name,
-            "Setup Filter",
-            format!("No Setup matched filter {:?}.", args.setup_filter),
-            args.json,
-        );
-    }
-    if args.op_filter.is_some() && target_coords.is_empty() {
-        return emit_generate_error(
-            &proj_doc.project_name,
-            "Operation Filter",
-            format!("No Operation matched filter {:?}.", args.op_filter),
-            args.json,
-        );
-    }
-
-    // Track original suppressed state and temporarily suppress out-of-scope non-dependency ops
-    let mut orig_suppressed: Vec<Vec<bool>> = proj_doc
-        .setups
-        .iter()
-        .map(|s| s.operations.iter().map(|o| o.suppressed).collect())
-        .collect();
-
-    if has_filter {
-        let non_suppressed_targets: HashSet<(usize, usize)> = target_coords
-            .iter()
-            .copied()
-            .filter(|&(s, o)| !orig_suppressed[s][o])
-            .collect();
-        let required = collect_required_coords(&proj_doc, &non_suppressed_targets);
-        for (s_idx, setup) in proj_doc.setups.iter_mut().enumerate() {
-            for (o_idx, op) in setup.operations.iter_mut().enumerate() {
-                if !required.contains(&(s_idx, o_idx)) {
-                    op.suppressed = true;
-                }
-            }
+        Err(err) => {
+            return emit_generate_error(
+                &opened.session.doc().project_name,
+                "Filter",
+                err.to_string(),
+                args.json,
+            );
         }
-    }
+    };
 
     let mut cache = ToolpathCache::new(256);
-    let batch =
-        generate_project_blocking_with_parts(&mut proj_doc, &part_cads, proj_dir, &mut cache, 1);
+    let batch = opened.session.generate_blocking_with_parts_filtered(
+        &part_cads,
+        proj_dir.as_deref(),
+        &mut cache,
+        1,
+        &scope,
+    );
 
-    // Restore original suppressed flags for reporting
-    for (s_idx, setup) in proj_doc.setups.iter_mut().enumerate() {
-        for (o_idx, op) in setup.operations.iter_mut().enumerate() {
-            op.suppressed = orig_suppressed[s_idx][o_idx];
-        }
-    }
-    orig_suppressed.clear();
-
-    let project_name = proj_doc.project_name.clone();
-    let session = ProjectSession::new(proj_doc);
+    let session = &opened.session;
+    let project_name = session.doc().project_name.clone();
     let qctx = QueryContext::empty()
         .with_cad_docs(&part_cads)
         .with_toolpath_cache(&cache, 1);
@@ -459,7 +378,7 @@ pub fn run_generate(args: GenerateArgs) -> Result<CliExitCode, Box<dyn std::erro
     for (s_idx, setup) in session.doc().setups.iter().enumerate() {
         let mut setup_op_ids = Vec::new();
         for (o_idx, op) in setup.operations.iter().enumerate() {
-            if has_filter && !target_coords.contains(&(s_idx, o_idx)) {
+            if !scope.contains(s_idx, o_idx) {
                 continue;
             }
             if op.suppressed {

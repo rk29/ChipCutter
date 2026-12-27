@@ -20,8 +20,8 @@ use chip_project::{
     ProjectQuery, ProjectSession, QueryContext, QueryOutcome, SetupPostRequest, SetupSimRequest,
     ToolpathCache, ValidationDiagnostic, analyze_project_machinability,
     collect_ready_setup_operations, compose_setup_cad_document, compute_operation_input_hash,
-    generate_project_blocking_with_parts, kinematics_for_post_profile, post_process_project_setup,
-    resolve_setup_kinematics, setup_requires_volumetric_sim, simulate_all_setups_with_parts,
+    kinematics_for_post_profile, post_process_project_setup, resolve_setup_kinematics,
+    setup_requires_volumetric_sim, simulate_all_setups_with_parts,
     simulate_project_setup_with_parts, validate_project_with_machine_and_parts,
     validate_project_with_parts,
 };
@@ -40,8 +40,7 @@ use crate::commands::{
     RotaryZoneMetricsJson, SetupSimReportJson, SmoothPreviewReportJson, TabCheckJson,
     TabVerificationJson,
     generate::{ClExportBundle, matches_setup_filter},
-    load_project_or_chipz, load_project_part_cads, parse_sim_backend, parse_sim_engine,
-    parse_sim_resolution,
+    load_project_part_cads, parse_sim_backend, parse_sim_engine, parse_sim_resolution,
 };
 
 #[derive(Debug)]
@@ -68,18 +67,19 @@ struct ValidateReportJson {
 
 #[inline(never)]
 pub fn run_validate(opts: ValidateOptions) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let loaded = load_project_or_chipz(&opts.project)?;
-    let mut proj_doc = loaded.proj;
-    let proj_dir = loaded.dir.as_deref();
-    let loaded_parts = load_project_part_cads(&proj_doc, proj_dir).ok();
+    let mut opened = ProjectSession::open_or_chipz(&opts.project)?;
+    let proj_dir_owned = opened.dir.clone();
+    let proj_dir = proj_dir_owned.as_deref();
+    let loaded_parts = load_project_part_cads(opened.session.doc(), proj_dir).ok();
     let loaded_cad = loaded_parts.as_ref().and_then(|parts| {
+        let proj_doc = opened.session.doc();
         if proj_doc.setups.is_empty() {
             proj_doc
                 .primary_part_model()
                 .and_then(|m| parts.get(&m.id))
                 .cloned()
         } else {
-            compose_setup_cad_document(&proj_doc, 0, parts)
+            compose_setup_cad_document(proj_doc, 0, parts)
                 .ok()
                 .map(|c| c.doc)
         }
@@ -90,17 +90,20 @@ pub fn run_validate(opts: ValidateOptions) -> Result<CliExitCode, Box<dyn std::e
     };
 
     let report = validate_project_with_machine_and_parts(
-        &proj_doc,
+        opened.session.doc(),
         proj_dir,
         loaded_parts.as_ref(),
         explicit_machine.as_ref(),
     );
     let active_machine_label = explicit_machine
         .as_ref()
-        .map_or(proj_doc.effective_machine_id(), |m| m.id.as_str())
+        .map_or(opened.session.doc().effective_machine_id(), |m| {
+            m.id.as_str()
+        })
         .to_string();
 
     if !opts.json {
+        let proj_doc = opened.session.doc();
         crate::cli_println!(
             "=== ChipCutter Project Validation: '{}' ===",
             proj_doc.project_name
@@ -126,13 +129,9 @@ pub fn run_validate(opts: ValidateOptions) -> Result<CliExitCode, Box<dyn std::e
     if opts.generate {
         if let Some(part_cads) = loaded_parts.as_ref() {
             let mut cache = ToolpathCache::new(64);
-            let batch = generate_project_blocking_with_parts(
-                &mut proj_doc,
-                part_cads,
-                proj_dir,
-                &mut cache,
-                1,
-            );
+            let batch = opened
+                .session
+                .generate_blocking_with_parts(part_cads, proj_dir, &mut cache, 1);
             if !opts.json {
                 crate::cli_println!("=== Toolpath Generation Summary ===");
                 for (scope, _id, tp) in &batch.generated {
@@ -168,13 +167,15 @@ pub fn run_validate(opts: ValidateOptions) -> Result<CliExitCode, Box<dyn std::e
         }
     }
 
+    let proj_doc = opened.session.doc();
+
     let physics_report = if opts.physics {
         let resolved_machine = match explicit_machine {
             Some(m) => m,
             None => resolve_machine_definition(proj_doc.effective_machine_id(), proj_dir)
                 .unwrap_or_else(|_| builtin_generic_machine()),
         };
-        let phys = analyze_project_machinability(&proj_doc, &resolved_machine, loaded_cad.as_ref());
+        let phys = analyze_project_machinability(proj_doc, &resolved_machine, loaded_cad.as_ref());
         if !opts.json {
             crate::cli_println!(
                 "=== Machinability & Cutting Physics (Material: {} | Machine: {}) ===",
@@ -518,24 +519,21 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
         verify_config.gouge_tol_mm = gt.abs().max(1e-4);
     }
 
-    let loaded = load_project_or_chipz(&args.project)?;
-    let mut proj_doc = loaded.proj;
-    let proj_dir = loaded.dir.as_deref();
-    let part_cads = load_project_part_cads(&proj_doc, proj_dir)?;
+    let mut opened = ProjectSession::open_or_chipz(&args.project)?;
+    let proj_dir_owned = opened.dir.clone();
+    let proj_dir = proj_dir_owned.as_deref();
+    let part_cads = load_project_part_cads(opened.session.doc(), proj_dir)?;
     let empty_cad = CadDocument::empty();
-    let primary_cad = proj_doc
-        .primary_part_model()
-        .and_then(|m| part_cads.get(&m.id))
-        .unwrap_or(&empty_cad);
 
     let mut cache = ToolpathCache::new(128);
     if let Some(cl_path) = &args.cl_bundle {
         let raw_cl = std::fs::read_to_string(cl_path)?;
         let bundle: ClExportBundle = serde_json::from_str(&raw_cl)?;
+        let proj_doc = opened.session.doc();
         for (s_idx, setup) in proj_doc.setups.iter().enumerate() {
             for (o_idx, op) in setup.operations.iter().enumerate() {
                 if let Some(entry) = bundle.operations.get(&op.id)
-                    && let Some(hash) = compute_operation_input_hash(&proj_doc, s_idx, o_idx, 1)
+                    && let Some(hash) = compute_operation_input_hash(proj_doc, s_idx, o_idx, 1)
                 {
                     cache.insert(
                         op.id.clone(),
@@ -546,7 +544,8 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
             }
         }
     } else {
-        let val_report = validate_project_with_parts(&proj_doc, proj_dir, Some(&part_cads));
+        let val_report =
+            validate_project_with_parts(opened.session.doc(), proj_dir, Some(&part_cads));
         if !val_report.is_valid() {
             for d in &val_report.diagnostics {
                 crate::cli_eprintln!(
@@ -563,13 +562,9 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
             return Ok(CliExitCode::FAILURE);
         }
 
-        let batch = generate_project_blocking_with_parts(
-            &mut proj_doc,
-            &part_cads,
-            proj_dir,
-            &mut cache,
-            1,
-        );
+        let batch = opened
+            .session
+            .generate_blocking_with_parts(&part_cads, proj_dir, &mut cache, 1);
         if !batch.errors.is_empty() {
             for (scope, msg) in &batch.errors {
                 crate::cli_eprintln!("  [GEN ERROR] {scope}: {msg}");
@@ -577,6 +572,13 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
             return Ok(CliExitCode::FAILURE);
         }
     }
+
+    let session = &opened.session;
+    let proj_doc = session.doc();
+    let primary_cad = proj_doc
+        .primary_part_model()
+        .and_then(|m| part_cads.get(&m.id))
+        .unwrap_or(&empty_cad);
 
     if !args.json {
         crate::cli_println!(
@@ -598,9 +600,9 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                 .map(|(idx, _)| idx)
                 .ok_or_else(|| format!("No Setup matched filter '{sf}'"))?;
             let sim = if args.initial_stock_from_part {
-                let composed = compose_setup_cad_document(&proj_doc, s_idx, &part_cads)?;
+                let composed = compose_setup_cad_document(proj_doc, s_idx, &part_cads)?;
                 simulate_setup_from_part_solid(
-                    &proj_doc,
+                    proj_doc,
                     s_idx,
                     &composed.doc,
                     proj_dir,
@@ -612,13 +614,13 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
             } else {
                 let req = SetupSimRequest {
                     project_dir: proj_dir,
-                    kinematics: resolve_setup_kinematics(&proj_doc, s_idx, proj_dir),
+                    kinematics: resolve_setup_kinematics(proj_doc, s_idx, proj_dir),
                     resolution: sim_res_enum,
                     engine: sim_engine,
                     backend_choice: sim_backend,
                     verify_config,
                     evaluate_surface_finish: args.surface_finish,
-                    ..SetupSimRequest::new(&proj_doc, s_idx, primary_cad, 1, &cache)
+                    ..SetupSimRequest::new(proj_doc, s_idx, primary_cad, 1, &cache)
                 };
                 simulate_project_setup_with_parts(&req, &part_cads)?
             };
@@ -626,9 +628,9 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
         } else if args.initial_stock_from_part {
             let mut pairs = Vec::with_capacity(proj_doc.setups.len());
             for s_idx in 0..proj_doc.setups.len() {
-                let composed = compose_setup_cad_document(&proj_doc, s_idx, &part_cads)?;
+                let composed = compose_setup_cad_document(proj_doc, s_idx, &part_cads)?;
                 let sim = simulate_setup_from_part_solid(
-                    &proj_doc,
+                    proj_doc,
                     s_idx,
                     &composed.doc,
                     proj_dir,
@@ -649,7 +651,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                     backend_choice: sim_backend,
                     verify_config,
                     evaluate_surface_finish: args.surface_finish,
-                    ..AllSetupsSimRequest::new(&proj_doc, primary_cad, 1, &cache)
+                    ..AllSetupsSimRequest::new(proj_doc, primary_cad, 1, &cache)
                 },
                 &part_cads,
             )?;
@@ -670,7 +672,6 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
     }
 
     let project_name = proj_doc.project_name.clone();
-    let session = ProjectSession::new(proj_doc);
     let qctx = QueryContext::empty()
         .with_cad_docs(&part_cads)
         .with_toolpath_cache(&cache, 1)
@@ -1167,17 +1168,13 @@ pub struct BuildArgs {
 
 #[inline(never)]
 pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let loaded = load_project_or_chipz(&args.project)?;
-    let mut proj_doc = loaded.proj;
-    let proj_dir = loaded.dir.as_deref();
-    let part_cads = load_project_part_cads(&proj_doc, proj_dir)?;
+    let mut opened = ProjectSession::open_or_chipz(&args.project)?;
+    let proj_dir_owned = opened.dir.clone();
+    let proj_dir = proj_dir_owned.as_deref();
+    let part_cads = load_project_part_cads(opened.session.doc(), proj_dir)?;
     let empty_cad = CadDocument::empty();
-    let primary_cad = proj_doc
-        .primary_part_model()
-        .and_then(|m| part_cads.get(&m.id))
-        .unwrap_or(&empty_cad);
 
-    let val_report = validate_project_with_parts(&proj_doc, proj_dir, Some(&part_cads));
+    let val_report = validate_project_with_parts(opened.session.doc(), proj_dir, Some(&part_cads));
     if !val_report.is_valid() {
         for d in &val_report.diagnostics {
             crate::cli_eprintln!("  [VALIDATION] {}: {}", d.scope, d.message);
@@ -1186,14 +1183,21 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
     }
 
     let mut cache = ToolpathCache::new(128);
-    let batch =
-        generate_project_blocking_with_parts(&mut proj_doc, &part_cads, proj_dir, &mut cache, 1);
+    let batch = opened
+        .session
+        .generate_blocking_with_parts(&part_cads, proj_dir, &mut cache, 1);
     if !batch.errors.is_empty() {
         for (scope, msg) in &batch.errors {
             crate::cli_eprintln!("  [GEN ERROR] {scope}: {msg}");
         }
         return Ok(CliExitCode::FAILURE);
     }
+
+    let proj_doc = opened.session.doc();
+    let primary_cad = proj_doc
+        .primary_part_model()
+        .and_then(|m| part_cads.get(&m.id))
+        .unwrap_or(&empty_cad);
 
     std::fs::create_dir_all(&args.output_dir)?;
 
@@ -1220,7 +1224,7 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
                 resolution: SimResolution::Standard,
                 engine: SimEngineKind::TriDexel,
                 backend_choice: SimComputeBackendChoice::Cpu,
-                ..AllSetupsSimRequest::new(&proj_doc, primary_cad, 1, &cache)
+                ..AllSetupsSimRequest::new(proj_doc, primary_cad, 1, &cache)
             },
             &part_cads,
         )?;
@@ -1251,7 +1255,7 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
             );
         }
         let kin = if proj_doc.machine_id.is_some() {
-            resolve_setup_kinematics(&proj_doc, s_idx, proj_dir)
+            resolve_setup_kinematics(proj_doc, s_idx, proj_dir)
         } else {
             kinematics_for_post_profile(&post_profile)
         };
@@ -1264,7 +1268,7 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
         {
             precomputed
         } else {
-            let needs_tridexel = setup_requires_volumetric_sim(&proj_doc, s_idx);
+            let needs_tridexel = setup_requires_volumetric_sim(proj_doc, s_idx);
             let sim_req = SetupSimRequest {
                 project_dir: proj_dir,
                 kinematics: kin,
@@ -1279,7 +1283,7 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
                 } else {
                     SimComputeBackendChoice::Cpu
                 },
-                ..SetupSimRequest::new(&proj_doc, s_idx, primary_cad, 1, &cache)
+                ..SetupSimRequest::new(proj_doc, s_idx, primary_cad, 1, &cache)
             };
             simulate_project_setup_with_parts(&sim_req, &part_cads)?
         };
@@ -1316,9 +1320,9 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
         } else {
             proj_stem.to_string()
         };
-        let composed_for_post = compose_setup_cad_document(&proj_doc, s_idx, &part_cads)?;
+        let composed_for_post = compose_setup_cad_document(proj_doc, s_idx, &part_cads)?;
         let nc_files = post_process_project_setup(&SetupPostRequest {
-            project: &proj_doc,
+            project: proj_doc,
             setup_idx: s_idx,
             cad_doc: &composed_for_post.doc,
             cad_revision: 1,
@@ -1367,7 +1371,7 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
 
     let summary_path = args.output_dir.join("build_summary.json");
     let summary = BuildSummaryJson {
-        project_name: proj_doc.project_name,
+        project_name: proj_doc.project_name.clone(),
         files: emitted_summaries,
         simulation: sim_summaries,
     };

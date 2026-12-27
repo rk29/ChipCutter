@@ -5,9 +5,7 @@ use crate::{
     io::CliExitCode,
 };
 
-use chip_project::{
-    CommandOutcome, ModelPosePatch, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
-};
+use chip_project::{CommandOutcome, ModelPosePatch, ProjectCommand, ProjectSession, QueryContext};
 use clap::Args;
 
 #[derive(Debug, Args)]
@@ -87,21 +85,24 @@ pub struct TransformModelArgs {
 pub fn run_transform_model(
     args: TransformModelArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let mut session = ProjectSession::open_from_path(&args.project)?;
     if let Some(setup_sel) = args.setup.clone() {
-        let proj = ProjectDocument::load_from_path(&args.project)?;
-        return run_transform_setup_model(proj, &setup_sel, args);
+        return run_transform_setup_model(session, &setup_sel, args);
     }
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let part_idx = if let Some(ref mid) = args.model {
-        proj.models
+        session
+            .doc()
+            .models
             .iter()
             .position(|m| m.id == *mid)
             .ok_or_else(|| format!("model '{mid}' not found in project"))?
     } else {
-        proj.primary_part_model_index()
+        session
+            .doc()
+            .primary_part_model_index()
             .ok_or("project contains no target part [[models]] entry to transform")?
     };
-    let first = proj.models[part_idx].clone();
+    let first = session.doc().models[part_idx].clone();
     let raw_doc =
         chip_project::load_raw_model_entry_cad_doc_from_project(args.project.parent(), &first)?;
 
@@ -131,7 +132,7 @@ pub fn run_transform_model(
         xf.rotate_deg[2] = rz;
     }
     if let Some(s) = args.scale {
-        xf = xf.with_uniform_scale(s);
+        xf.scale = [s, s, s];
     }
     if let Some(sx) = args.scale_x {
         xf.scale[0] = sx;
@@ -175,12 +176,19 @@ pub fn run_transform_model(
         xf = xf.aligned_top_to_z0_for_aabb(cur_doc.aabb_mm);
         cur_doc = raw_doc.transformed(&xf);
     }
-    xf.validate()?;
 
-    proj.apply_model_transform(part_idx, xf);
+    let CommandOutcome::ModelTransformed { .. } =
+        session.execute(ProjectCommand::TransformModel {
+            model_idx: part_idx,
+            transform: xf,
+            undo_label: Some("CLI Transform Model".to_string()),
+        })?
+    else {
+        return Err("unexpected command outcome for TransformModel".into());
+    };
 
-    let dest = args.output.unwrap_or(args.project);
-    proj.save_to_path(&dest)?;
+    let dest = args.output.unwrap_or_else(|| args.project.clone());
+    session.save_to_path(&dest, args.project.parent())?;
 
     let after_sz = cur_doc.aabb_mm.size();
     crate::cli_println!("Transformed model '{}' in {}", first.id, dest.display());
@@ -216,7 +224,7 @@ pub fn run_transform_model(
 }
 
 fn run_transform_setup_model(
-    proj: ProjectDocument,
+    mut session: ProjectSession,
     setup_sel: &str,
     args: TransformModelArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
@@ -235,11 +243,11 @@ fn run_transform_setup_model(
         );
     }
 
-    let idx = find_setup_index(&proj, Some(setup_sel))?;
-    let cad_doc = load_setup_cad_doc(&proj, idx, args.project.parent())?;
-    let target_bodies = proj.setups[idx].target_bodies.clone();
+    let idx = find_setup_index(session.doc(), Some(setup_sel))?;
+    let cad_doc = load_setup_cad_doc(session.doc(), idx, args.project.parent())?;
+    let target_bodies = session.doc().setups[idx].target_bodies.clone();
 
-    let before_pose = proj.setups[idx].model_transform;
+    let before_pose = session.doc().setups[idx].model_transform;
     let before_aabb = before_pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
     let before_sz = before_aabb.size();
 
@@ -260,7 +268,6 @@ fn run_transform_setup_model(
     };
 
     let qctx = QueryContext::empty().with_primary_cad(&cad_doc);
-    let mut session = ProjectSession::new(proj);
     let CommandOutcome::SetupModelPoseUpdated {
         transform: pose, ..
     } = session.execute_with_context(
@@ -275,15 +282,19 @@ fn run_transform_setup_model(
     else {
         return Err("unexpected command outcome for SetSetupModelPose".into());
     };
-    let proj = session.into_document();
 
     let after_aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
     let after_sz = after_aabb.size();
 
-    let _ = proj.setups[idx].resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)?;
+    let _ = session.doc().setups[idx].resolve_with_sketches(
+        &cad_doc,
+        &session.doc().sketches,
+        session.doc().display_units,
+    )?;
 
-    let dest = args.output.unwrap_or(args.project);
-    proj.save_to_path(&dest)?;
+    let dest = args.output.unwrap_or_else(|| args.project.clone());
+    session.save_to_path(&dest, args.project.parent())?;
+    let proj = session.doc();
 
     crate::cli_println!(
         "Transformed model pose for setup '{}' in {}",

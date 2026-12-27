@@ -4,10 +4,10 @@ use crate::io::CliExitCode;
 
 use chip_cad::{TopologyGraph, load_model_bytes_cad_doc};
 use chip_project::{
-    BundleError, CadReloadReport, OperationReloadOutcome, ProjectDocument,
-    builtin_sample_asset_filename, compute_sha256_hex, export_chipz_bundle,
-    external_or_suspicious_assets_referenced, is_builtin_asset_uri, portable_model_path,
-    read_project_asset_bytes, rebind_project_to_reloaded_cad, resolve_model_path,
+    BundleError, CadReloadReport, CommandError, CommandOutcome, OperationReloadOutcome,
+    ProjectCommand, ProjectDocument, ProjectSession, QueryContext, builtin_sample_asset_filename,
+    compute_sha256_hex, export_chipz_bundle, external_or_suspicious_assets_referenced,
+    is_builtin_asset_uri, portable_model_path, read_project_asset_bytes, resolve_model_path,
     unpack_chipz_bundle,
 };
 use chip_tools::import_fusion_library_path;
@@ -31,18 +31,19 @@ pub fn run_reload_step(
     allow_needs_repick: bool,
     json: bool,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj_doc = ProjectDocument::load_from_path(&project)?;
+    let mut session = ProjectSession::open_from_path(&project)?;
     let dest_proj = output.unwrap_or_else(|| project.clone());
     let part_idx = if let Some(ref mid) = model_id {
-        proj_doc
+        session
+            .doc()
             .models
             .iter()
             .position(|m| m.id == *mid)
             .ok_or_else(|| format!("model '{mid}' not found in project"))?
     } else {
-        proj_doc.primary_part_model_index().unwrap_or(0)
+        session.doc().primary_part_model_index().unwrap_or(0)
     };
-    let target_entry = proj_doc.models.get(part_idx).cloned();
+    let target_entry = session.doc().models.get(part_idx).cloned();
     let (step_bytes, name, new_rel) = match step {
         Some(step_path) => {
             let bytes = std::fs::read(&step_path)?;
@@ -51,7 +52,7 @@ pub fn run_reload_step(
                 .and_then(|s| s.to_str())
                 .unwrap_or("model.step")
                 .to_string();
-            let rel = portable_model_path(Some(&dest_proj), &step_path);
+            let rel = portable_model_path(Some(&project), &step_path);
             (bytes, fname, rel)
         }
         None => {
@@ -72,7 +73,7 @@ pub fn run_reload_step(
                     .and_then(|s| s.to_str())
                     .unwrap_or("model.step")
                     .to_string();
-                let rel = portable_model_path(Some(&dest_proj), &step_path);
+                let rel = portable_model_path(Some(&project), &step_path);
                 (bytes, fname, rel)
             }
         }
@@ -91,18 +92,32 @@ pub fn run_reload_step(
     };
     let topo = TopologyGraph::build(&new_doc);
 
-    let report = rebind_project_to_reloaded_cad(
-        &mut proj_doc,
-        part_idx,
-        &new_doc,
-        &topo,
-        &sha,
-        Some(new_rel),
-    );
-    proj_doc.save_to_path(&dest_proj)?;
+    let qctx = QueryContext::empty()
+        .with_primary_cad(&new_doc)
+        .with_reload_topo(&topo);
+    let (report, rejected) = match session.execute_with_context(
+        ProjectCommand::ReloadModelCad {
+            model_idx: part_idx,
+            new_sha256: sha,
+            new_stored_path: Some(new_rel),
+            allow_needs_repick,
+            undo_label: Some("CLI Reload Model CAD".to_string()),
+        },
+        &qctx,
+    ) {
+        Ok(CommandOutcome::ModelCadReloaded { report, .. }) => (report, false),
+        Ok(_) => return Err("unexpected command outcome for ReloadModelCad".into()),
+        Err(CommandError::ReloadNeedsRepickRejected { report, .. }) => (*report, true),
+        Err(err) => return Err(Box::new(err)),
+    };
 
-    let passed = !((report.needs_repick_count > 0 || !report.setup_wcs_warnings.is_empty())
-        && !allow_needs_repick);
+    let passed = !rejected
+        && !((report.needs_repick_count > 0 || !report.setup_wcs_warnings.is_empty())
+            && !allow_needs_repick);
+
+    if !rejected {
+        session.save_to_path(&dest_proj, project.parent())?;
+    }
 
     if json {
         let summary = report.summary_line();
@@ -148,7 +163,13 @@ pub fn run_reload_step(
                 }
             }
         }
-        crate::cli_println!("Saved updated project to {}", dest_proj.display());
+        if rejected {
+            crate::cli_println!(
+                "Reload rejected (--allow-needs-repick not set); project file was not modified."
+            );
+        } else {
+            crate::cli_println!("Saved updated project to {}", dest_proj.display());
+        }
     }
 
     if passed {

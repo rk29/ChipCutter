@@ -5,7 +5,7 @@ use crate::io::CliExitCode;
 use chip_cad::{
     MeshImportOptions, MeshUnitKind, ModelTransform, is_mesh_extension, load_mesh_bytes,
 };
-use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex, portable_model_path};
+use chip_project::{ModelEntry, ProjectSession, compute_sha256_hex, portable_model_path};
 use chip_tools::default_starter_tool_library;
 use clap::Args;
 
@@ -102,7 +102,7 @@ pub fn run_import_mesh(args: ImportMeshArgs) -> Result<CliExitCode, Box<dyn std:
         .unwrap_or("Mesh Job");
     let rel_path = portable_model_path(Some(&args.output), &args.input);
     let starter = default_starter_tool_library();
-    let proj = ProjectDocument::new_from_mesh(
+    let mut session = ProjectSession::from_mesh(
         stem,
         ModelEntry {
             id: "model_1".to_string(),
@@ -113,9 +113,11 @@ pub fn run_import_mesh(args: ImportMeshArgs) -> Result<CliExitCode, Box<dyn std:
             transform: xf,
         },
         &starter.tools,
-    );
+        None,
+    )?;
 
-    proj.save_to_path(&args.output)?;
+    session.save_to_path(&args.output, None)?;
+    let proj = session.doc();
     let sz = mesh.aabb_mm.size();
     crate::cli_println!(
         "Imported {} '{}' ({}, {} triangles, {} vertices, {:.2} × {:.2} × {:.2} mm, {}).",

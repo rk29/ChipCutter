@@ -5,7 +5,7 @@ use crate::io::CliExitCode;
 use chip_cad::load_model_bytes_cad_doc;
 use chip_demos::{SampleAssetKind, SampleBuildContext, SampleCatalog, SampleId};
 use chip_machines::resolve_machine_definition_cli_override;
-use chip_project::{compute_sha256_hex, portable_model_path};
+use chip_project::{ProjectSession, compute_sha256_hex, portable_model_path};
 use chip_tools::{default_starter_tool_library, starter_undercut_tools};
 use clap::Args;
 
@@ -96,7 +96,7 @@ pub fn run_generate_sample_step(
 
     // Pure-2D / procedural samples with no external geometry file write the project directly.
     let Some(asset_bytes) = sample_id.generate_asset_bytes()? else {
-        let mut proj = sample_id.build_project(&SampleBuildContext {
+        let doc = sample_id.build_project(&SampleBuildContext {
             doc: None,
             topo: None,
             asset_path: None,
@@ -104,16 +104,14 @@ pub fn run_generate_sample_step(
             available_tools: &available_tools,
             empty_project: args.empty_project,
         })?;
-        if let Some(m) = explicit_machine.as_ref() {
-            proj.apply_machine_defaults(m, false);
-        }
+        let mut session = ProjectSession::from_sample(doc, explicit_machine.as_ref(), false);
         let dest = args.project_out.unwrap_or(args.output);
         ensure_parent_dir(&dest)?;
-        proj.save_to_path(&dest)?;
+        session.save_to_path(&dest, None)?;
         crate::cli_println!(
             "Wrote {} project ({} setup(s)) to {}",
             spec.canonical_slug,
-            proj.setups.len(),
+            session.doc().setups.len(),
             dest.display()
         );
         return Ok(CliExitCode::SUCCESS);
@@ -151,7 +149,7 @@ pub fn run_generate_sample_step(
             SampleId::CamTortureBlock
         };
 
-        let mut proj = project_sample_id.build_project(&SampleBuildContext {
+        let doc = project_sample_id.build_project(&SampleBuildContext {
             doc: loaded_doc.as_ref(),
             topo: None,
             asset_path: Some(rel),
@@ -159,9 +157,7 @@ pub fn run_generate_sample_step(
             available_tools: &available_tools,
             empty_project: args.empty_project,
         })?;
-        if let Some(m) = explicit_machine.as_ref() {
-            proj.apply_machine_defaults(m, false);
-        }
+        let mut session = ProjectSession::from_sample(doc, explicit_machine.as_ref(), false);
         ensure_parent_dir(&proj_path)?;
         // Write any companion workholding fixture assets (`ModelRole::Fixture`) alongside the
         // project file so CLI validation, simulation, and build resolve `FixtureKind::ImportedModel`.
@@ -182,10 +178,14 @@ pub fn run_generate_sample_step(
                 );
             }
         }
-        proj.save_to_path(&proj_path)?;
+        session.save_to_path(&proj_path, None)?;
         crate::cli_println!(
             "Wrote seeded CAM project ({} operations) to {}",
-            proj.setups.first().map_or(0, |s| s.operations.len()),
+            session
+                .doc()
+                .setups
+                .first()
+                .map_or(0, |s| s.operations.len()),
             proj_path.display()
         );
     }

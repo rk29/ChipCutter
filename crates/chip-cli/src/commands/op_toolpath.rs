@@ -6,7 +6,7 @@ use std::{path::PathBuf, sync::Arc};
 use chip_cam::ToolpathInspectionReport;
 use chip_project::{
     ProjectQuery, ProjectSession, QueryContext, QueryError, QueryOutcome, ToolpathCache,
-    compute_operation_input_hash, generate_project_blocking_with_parts,
+    compute_operation_input_hash,
 };
 use clap::Args;
 use serde::Serialize;
@@ -15,7 +15,7 @@ use crate::{
     commands::{
         author_util::{find_op_indices, find_setup_index, print_json},
         generate::ClExportBundle,
-        load_project_or_chipz, load_project_part_cads,
+        load_project_part_cads,
         tools::load_cli_global_tool_catalog,
     },
     io::CliExitCode,
@@ -157,57 +157,64 @@ fn print_toolpath_inspection_text(rep: &ToolpathInspectionReport) {
 pub fn run_op_inspect_toolpath(
     args: OpInspectToolpathArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let loaded = load_project_or_chipz(&args.project)?;
-    let mut doc = loaded.proj;
-    let proj_dir = loaded.dir.as_deref();
+    let mut opened = ProjectSession::open_or_chipz(&args.project)?;
+    let proj_dir_owned = opened.dir.clone();
+    let proj_dir = proj_dir_owned.as_deref();
 
     // Resolve (setup_idx, op_idx), allowing out-of-range numeric indices to flow to ProjectQuery
-    let (setup_idx, op_idx) = match find_op_indices(&doc, &args.op, args.setup.as_deref()) {
-        Ok(pair) => pair,
-        Err(err) => {
-            if let Some(ref sf) = args.setup
-                && let Ok(raw_s) = sf.trim().parse::<usize>()
-                && raw_s >= doc.setups.len()
-            {
-                let raw_o = args.op.trim().parse::<usize>().unwrap_or(0);
-                (raw_s, raw_o)
-            } else if let Ok(raw_o) = args.op.trim().parse::<usize>() {
-                let s_idx = match args.setup.as_deref() {
-                    Some(sf) => find_setup_index(&doc, Some(sf))?,
-                    None => 0,
-                };
-                (s_idx, raw_o)
-            } else {
-                return Err(err.into());
+    let (setup_idx, op_idx) =
+        match find_op_indices(opened.session.doc(), &args.op, args.setup.as_deref()) {
+            Ok(pair) => pair,
+            Err(err) => {
+                if let Some(ref sf) = args.setup
+                    && let Ok(raw_s) = sf.trim().parse::<usize>()
+                    && raw_s >= opened.session.doc().setups.len()
+                {
+                    let raw_o = args.op.trim().parse::<usize>().unwrap_or(0);
+                    (raw_s, raw_o)
+                } else if let Ok(raw_o) = args.op.trim().parse::<usize>() {
+                    let s_idx = match args.setup.as_deref() {
+                        Some(sf) => find_setup_index(opened.session.doc(), Some(sf))?,
+                        None => 0,
+                    };
+                    (s_idx, raw_o)
+                } else {
+                    return Err(err.into());
+                }
             }
-        }
-    };
+        };
 
-    let part_cads = load_project_part_cads(&doc, proj_dir).unwrap_or_default();
-    let catalog = load_cli_global_tool_catalog(None, Some(doc.effective_machine_id()), proj_dir);
+    let part_cads = load_project_part_cads(opened.session.doc(), proj_dir).unwrap_or_default();
+    let catalog = load_cli_global_tool_catalog(
+        None,
+        Some(opened.session.doc().effective_machine_id()),
+        proj_dir,
+    );
     let mut cache = ToolpathCache::new(128);
 
     if let Some(cl_path) = &args.cl_bundle {
         let raw_cl = std::fs::read_to_string(cl_path)?;
         let bundle: ClExportBundle = serde_json::from_str(&raw_cl)?;
+        let doc = opened.session.doc();
         for (s_idx, setup) in doc.setups.iter().enumerate() {
             for (o_idx, op) in setup.operations.iter().enumerate() {
                 if let Some(entry) = bundle.operations.get(&op.id)
-                    && let Some(hash) = compute_operation_input_hash(&doc, s_idx, o_idx, 1)
+                    && let Some(hash) = compute_operation_input_hash(doc, s_idx, o_idx, 1)
                 {
                     cache.insert(op.id.clone(), hash, Arc::new(entry.toolpath.clone()));
                 }
             }
         }
     } else if !args.require_generated
-        && setup_idx < doc.setups.len()
-        && op_idx < doc.setups[setup_idx].operations.len()
+        && setup_idx < opened.session.doc().setups.len()
+        && op_idx < opened.session.doc().setups[setup_idx].operations.len()
     {
-        let _batch =
-            generate_project_blocking_with_parts(&mut doc, &part_cads, proj_dir, &mut cache, 1);
+        let _batch = opened
+            .session
+            .generate_blocking_with_parts(&part_cads, proj_dir, &mut cache, 1);
     }
 
-    let session = ProjectSession::new(doc);
+    let session = &opened.session;
     let mut ctx = QueryContext::empty()
         .with_toolpath_cache(&cache, 1)
         .with_tool_library(&catalog.library);

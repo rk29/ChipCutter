@@ -4,15 +4,13 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use chip_cad::load_model_bytes_cad_doc;
-use chip_cam::{BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, StockConfig, WcsOriginMode};
 use chip_machines::resolve_machine_definition_cli_override_in;
-use chip_math::ParamLength;
 use chip_project::{
-    CommandOutcome, ModelEntry, ModelRole, ProjectCommand, ProjectDocument,
-    ProjectPresetMatchSummary, ProjectSession, QueryContext, SwapToolChoice, ToolSwapChoice,
-    compute_sha256_hex, portable_model_path,
+    CommandOutcome, ModelEntry, ModelRole, NewProjectSpec, NewProjectStockSpec, ProjectCommand,
+    ProjectDocument, ProjectPresetMatchSummary, ProjectSession, QueryContext, SwapToolChoice,
+    ToolSwapChoice, compute_sha256_hex, portable_model_path,
 };
-use chip_tools::{ToolId, default_starter_tool_library};
+use chip_tools::ToolId;
 use clap::{Args, Subcommand};
 use serde::Serialize;
 
@@ -438,70 +436,40 @@ pub fn run_project_new(args: ProjectNewArgs) -> Result<CliExitCode, Box<dyn std:
         None
     };
 
-    let starter_tools = match &machine_def {
-        Some(m) if !m.tools.is_empty() => m.tools.clone(),
-        _ => default_starter_tool_library().tools,
-    };
-
-    let mut proj = if args.pure_2d {
-        let sz = args.stock_z.unwrap_or(12.0);
-        if !sz.is_finite() || sz <= 0.0 {
-            return Err("invalid --stock-z: must be finite and > 0 mm".into());
+    let stock = if args.pure_2d {
+        match (args.stock_x, args.stock_y) {
+            (Some(sx), Some(sy)) => Some(NewProjectStockSpec::FixedBox {
+                width_x_mm: sx,
+                depth_y_mm: sy,
+                height_z_mm: args.stock_z.unwrap_or(12.0),
+                z_align: None,
+            }),
+            _ => None,
         }
-        let mut p = ProjectDocument::new_pure_2d_sheet(&name, sz, units, &starter_tools);
-        if let (Some(sx), Some(sy)) = (args.stock_x, args.stock_y) {
-            if !sx.is_finite() || sx <= 0.0 || !sy.is_finite() || sy <= 0.0 {
-                return Err("invalid --stock-x / --stock-y: must be finite and > 0 mm".into());
-            }
-            p.setups[0].stock = StockConfig::FixedBox {
-                width_x: ParamLength::from_mm(sx),
-                depth_y: ParamLength::from_mm(sy),
-                height_z: ParamLength::from_mm(sz),
-                xy_align: FixedBoxXyAlign::CenterXy,
-                z_align: FixedBoxZAlign::OffsetFromTop {
-                    top_allowance: ParamLength::from_mm(0.0),
-                },
-            };
-            p.setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
-                anchor: BoxAnchor27::TOP_FRONT_LEFT,
-            };
-        }
-        p
     } else {
-        let mut p = ProjectDocument::new(&name);
-        p.display_units = units;
-        for t in &starter_tools {
-            p.ensure_tool_embedded(t);
+        match (args.stock_x, args.stock_y, args.stock_z) {
+            (Some(sx), Some(sy), Some(sz)) => Some(NewProjectStockSpec::FixedBox {
+                width_x_mm: sx,
+                depth_y_mm: sy,
+                height_z_mm: sz,
+                z_align: None,
+            }),
+            _ => None,
         }
-        if let (Some(sx), Some(sy), Some(sz)) = (args.stock_x, args.stock_y, args.stock_z) {
-            if !sx.is_finite()
-                || sx <= 0.0
-                || !sy.is_finite()
-                || sy <= 0.0
-                || !sz.is_finite()
-                || sz <= 0.0
-            {
-                return Err("invalid stock dimensions: must be finite and > 0 mm".into());
-            }
-            p.setups[0].stock = StockConfig::FixedBox {
-                width_x: ParamLength::from_mm(sx),
-                depth_y: ParamLength::from_mm(sy),
-                height_z: ParamLength::from_mm(sz),
-                xy_align: FixedBoxXyAlign::CenterXy,
-                z_align: FixedBoxZAlign::default(),
-            };
-        }
-        p
     };
 
-    if let Some(ref m) = machine_def {
-        proj.apply_machine_defaults(m, true);
-    }
-    if let Some(ref mat_id) = args.material {
-        proj.workpiece_material = Some(parse_material_selection(mat_id));
-    }
+    let mut spec = NewProjectSpec::new(name);
+    spec.display_units = units;
+    spec.machine_definition = machine_def.map(Box::new);
+    spec.workpiece_material = args.material.as_deref().map(parse_material_selection);
+    spec.pure_2d = args.pure_2d;
+    spec.pure_2d_sheet_thickness_mm = args.stock_z;
+    spec.stock = stock;
+    spec.config_dir = args.config_dir;
 
-    proj.save_to_path(&args.output)?;
+    let mut session = ProjectSession::create_new(spec)?;
+    session.save_to_path(&args.output, None)?;
+    let proj = session.doc();
 
     if args.json {
         #[derive(Serialize)]
@@ -511,7 +479,7 @@ pub fn run_project_new(args: ProjectNewArgs) -> Result<CliExitCode, Box<dyn std:
         }
         print_json(&NewResp {
             output_path: args.output.display().to_string(),
-            info: build_project_info(&proj),
+            info: build_project_info(proj),
         })?;
     } else {
         crate::cli_println!(
@@ -864,7 +832,7 @@ pub fn run_project_swap_machine(
 pub fn run_project_add_model(
     args: ProjectAddModelArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let mut session = ProjectSession::open_from_path(&args.project)?;
     let role = match args.role.trim().to_ascii_lowercase().as_str() {
         "part" | "target" => ModelRole::Part,
         "fixture" | "workholding" => ModelRole::Fixture,
@@ -882,49 +850,49 @@ pub fn run_project_add_model(
     // Validate model parses cleanly before attaching to project
     let cad_doc = load_model_bytes_cad_doc(file_name, &bytes, unit_override)?;
 
-    let model_id = if let Some(explicit) = args.id {
-        if explicit.trim().is_empty() {
-            return Err("--id must not be empty".into());
-        }
-        if proj.model_by_id(&explicit).is_some() {
-            return Err(format!("model ID '{explicit}' already exists in project").into());
-        }
-        explicit
-    } else {
-        let prefix = if role.is_fixture() {
-            "fixture_model"
-        } else {
-            "model"
-        };
-        let mut n = proj.models.len() + 1;
+    let explicit_id = if let Some(explicit) = args.id {
+        Some(explicit)
+    } else if role.is_fixture() {
+        let mut n = session.doc().models.len() + 1;
         loop {
-            let cand = format!("{prefix}_{n}");
-            if proj.model_by_id(&cand).is_none() {
-                break cand;
+            let cand = format!("fixture_model_{n}");
+            if session.doc().model_by_id(&cand).is_none() {
+                break Some(cand);
             }
             n += 1;
         }
+    } else {
+        None
     };
 
     let dest = args.output.unwrap_or_else(|| args.project.clone());
-    let rel_path = portable_model_path(Some(&dest), &args.model);
+    let rel_for_source = portable_model_path(Some(&args.project), &args.model);
     let sha = compute_sha256_hex(&bytes);
     let mut entry = if role.is_fixture() {
-        ModelEntry::new_fixture(model_id.clone(), rel_path.clone(), sha.clone())
+        ModelEntry::new_fixture(String::new(), rel_for_source, sha.clone())
     } else {
-        ModelEntry::new(model_id.clone(), rel_path.clone(), sha.clone())
+        ModelEntry::new(String::new(), rel_for_source, sha.clone())
     };
     entry.unit_override = unit_override;
-    proj.models.push(entry);
 
-    if role.is_part() {
-        for setup in &mut proj.setups {
-            for op in &mut setup.operations {
-                op.mark_dirty();
-            }
-        }
-    }
-    proj.save_to_path(&dest)?;
+    let CommandOutcome::ModelAdded {
+        model_idx,
+        model_id,
+        ..
+    } = session.execute(ProjectCommand::AddModel {
+        entry,
+        explicit_id,
+        insert_at: None,
+        upsert: false,
+        record_undo: false,
+        undo_label: Some("CLI Add Model".to_string()),
+    })?
+    else {
+        return Err("unexpected command outcome for AddModel".into());
+    };
+
+    session.save_to_path(&dest, args.project.parent())?;
+    let rel_path = session.doc().models[model_idx].path.clone();
 
     if args.json {
         #[derive(Serialize)]
@@ -1131,19 +1099,17 @@ pub fn run_project_list_models(
 pub fn run_project_remove_model(
     args: ProjectRemoveModelArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut proj = ProjectDocument::load_from_path(&args.project)?;
-    let before = proj.models.len();
-    proj.models.retain(|m| m.id != args.id);
-    if proj.models.len() == before {
-        return Err(format!("model '{}' not found in project", args.id).into());
-    }
-    for setup in &mut proj.setups {
-        setup.part_placements.retain(|p| p.model_id != args.id);
-        for op in &mut setup.operations {
-            op.mark_dirty();
-        }
-    }
-    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    let mut session = ProjectSession::open_from_path(&args.project)?;
+    let CommandOutcome::ModelRemoved {
+        model_id,
+        remaining_models,
+        ..
+    } = session.execute(ProjectCommand::RemoveModel { model_id: args.id })?
+    else {
+        return Err("unexpected command outcome for RemoveModel".into());
+    };
+    let dest = args.output.unwrap_or_else(|| args.project.clone());
+    session.save_to_path(&dest, args.project.parent())?;
 
     if args.json {
         #[derive(Serialize)]
@@ -1153,24 +1119,24 @@ pub fn run_project_remove_model(
             output_path: String,
         }
         print_json(&RemoveModelJson {
-            removed_id: args.id,
-            remaining_models: proj.models.len(),
+            removed_id: model_id,
+            remaining_models,
             output_path: dest.display().to_string(),
         })?;
     } else {
-        crate::cli_println!("Removed model '{}' from {}", args.id, dest.display());
+        crate::cli_println!("Removed model '{}' from {}", model_id, dest.display());
     }
     Ok(CliExitCode::SUCCESS)
 }
 
 #[inline(never)]
 pub fn run_project_save(args: ProjectSaveArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let loaded = load_project_or_chipz(&args.project)?;
-    let prev_schema = loaded.proj.schema_version;
-    let mut proj = loaded.proj;
-    proj.schema_version = ProjectDocument::CURRENT_SCHEMA_VERSION;
-    proj.sort_tools_deterministically();
-    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    let mut opened = ProjectSession::open_or_chipz(&args.project)?;
+    let prev_schema = opened.session.doc().schema_version;
+    let old_dir = opened.dir.clone();
+    let dest = args.output.unwrap_or_else(|| args.project.clone());
+    opened.session.save_to_path(&dest, old_dir.as_deref())?;
+    let proj = opened.session.doc();
 
     if args.json {
         #[derive(Serialize)]
