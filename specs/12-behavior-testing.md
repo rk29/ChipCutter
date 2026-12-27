@@ -16,7 +16,7 @@ The system is governed by seven crisp, orthogonal behavior testing rules in [beh
 
 ## Directory Layout
 
-The behavioral catalog comprises **1,569 Active scenarios** (**645** expanded `Scenario Outline:` rows), **0 `@ignore`**, and **0 `@disabled`** across **159 `.feature` files** organized into 9 stable domain directories (plus formal personas and authoring rules):
+The behavioral catalog comprises **1,569 Active scenarios** (**645** expanded `Scenario Outline:` rows), **21 incoming `@ignore` scenarios** (**8** expanded `Scenario Outline:` rows across `2` planned Phase 58 `.feature` files), and **0 `@disabled`** across **161 `.feature` files** organized into 9 stable domain directories (plus formal personas and authoring rules):
 
 ```text
 behavior/
@@ -152,6 +152,11 @@ To verify the **exact same `behavior/**/*.feature` scenarios** across every user
 
 #### Decomposed Atomic `BddDriver` Trait Surface
 `BddDriver` (`crates/chip-bdd/src/driver/mod.rs`) exposes atomic domain primitives across CAD/mesh/vector/measurement, setups/workholding/wizards/orientation, sketches/keep-outs, CAM/reach/advisor/tools/profiles, validation/simulation/timeline-scrub/posting/bundles, standalone G-code backplot, built-in samples, and MCP automation across all four drivers (`in-process`, `cli`, `gui`, `mcp`).
+
+#### Phase 58 Incoming `@ignore` Scenario Inventory (`1,569` Active + `21` `@ignore` = `1,590` Total Across `161` `.feature` Files; Planned — `p58-m1`–`p58-m5`)
+Committed at the Phase 58 planning baseline with `0` edits to all `159` pre-existing `.feature` files; all `21` incoming scenarios will be wired across `InProcess`, `CLI`, `GUI`, and `MCP` and untagged to `0` `@ignore` in `p58-m5` alongside deterministic negative-assertion verifiers (`crates/chip-bdd/src/p58_negative_tests.rs`):
+- [`behavior/project/model_management_and_reload_command_parity.feature`](../behavior/project/model_management_and_reload_command_parity.feature) (`9` blocks, `13` expanded `@ignore` scenarios — `5` outline rows): `AddModel` collision-free ID allocation & carryover dirtying, `RemoveModel` pruning `part_placements`/`FixtureKind::ImportedModel`/`part_patterns`, `TransformModel` randomized rigid translation, `UpdateModelMetadata` dirtying vs. clean no-op, `ReloadModelCad` compatible face rebind vs. strict `needs_repick` zero-mutation rejection, 5-fault rejection outline, and standalone Undo restoration.
+- [`behavior/project/persistence_and_filtered_generation_parity.feature`](../behavior/project/persistence_and_filtered_generation_parity.feature) (`6` blocks, `8` expanded `@ignore` scenarios — `3` outline rows): `project_new` 4-axis rotary & 3-axis fixed-box defaults without forced center-Z override, `save_to_path` cross-directory normalization of model/sketch/custom-font paths + deterministic sorted tools, read-only `GenerationScope` filtered generation preserving unrelated operations unsuppressed and ungenerated, 3-fault rejection outline, and standalone Undo after Save As verifying zero Undo push on save.
 
 #### Multi-Driver Parity Scoreboard (Phase 57 — Completed)
 Every applicable scenario across the **1,569-scenario** catalog (`159` `.feature` files, `645` expanded `Scenario Outline:` rows) runs and passes across all four drivers (**4,553 / 4,553** total executions per seed; **13,659 / 13,659** across 3 seeds via single-pass seed-0 LLVM coverage + parallel `4t / prefix-partitioned` `--seed-offset 1 --seeds 2`) with **0 failed**, **0 `@ignore`**, **0 `@disabled`**, and **0 `Not Yet Supported`** (`bdd-report --driver all --fail-on-unsupported --fail-on-ignored`), backed by **`18 / 18`** static `honesty_guards` passing with **`0` allowlist entries** (`0` unused bindings, `0` unused enum variants, `636` templates matching `711 / 2,672` unique steps at `26.61%` / `3.08×` template-aware reuse across `8,234` invocations):
