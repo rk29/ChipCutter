@@ -6,12 +6,10 @@ use chip_cam::{
     ParallelsSpec, Setup, SetupBlock123Spec, VisePreset,
 };
 use chip_math::{DVec2, DVec3};
+pub use chip_project::QuickFixturePreset;
 use chip_project::{
-    CommandOutcome, ModelEntry, ProjectCommand, ProjectDocument, ProjectSession,
-    add_sketch_entity_preset_in_project,
-};
-pub use chip_project::{
-    QuickFixturePreset, duplicate_sketch_entity_in_sketch, duplicate_sketch_in_project,
+    CommandOutcome, ModelEntry, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
+    SketchEntityInsert,
 };
 use chip_tools::ToolId;
 
@@ -362,12 +360,29 @@ pub(super) fn add_new_setup(
     }
 }
 
-/// Inserts a preset entity into `project.sketches[sketch_idx]`, rebuilds regions, and dirties ops.
+/// Inserts a preset entity into `doc_session.doc().sketches[sketch_idx]`, rebuilds regions, and
+/// dirties dependent operations via [`ProjectCommand::AddSketchEntity`].
 pub(super) fn add_sketch_entity_preset(
-    project: &mut ProjectDocument,
+    doc_session: &mut ProjectSession,
+    qctx: &QueryContext<'_>,
     sketch_idx: usize,
     preset: SketchEntityPreset,
 ) -> Option<usize> {
     let (spec, sub_layer) = preset.spec_index();
-    add_sketch_entity_preset_in_project(project, sketch_idx, spec, sub_layer)
+    let Ok(CommandOutcome::SketchEntityAdded { entity_idx, .. }) = doc_session
+        .execute_with_context(
+            ProjectCommand::AddSketchEntity {
+                sketch_idx,
+                entity: SketchEntityInsert::Preset {
+                    spec,
+                    sub_layer: sub_layer.map(str::to_string),
+                },
+                undo_label: Some(format!("Add Sketch {}", preset.menu_label())),
+            },
+            qctx,
+        )
+    else {
+        return None;
+    };
+    Some(entity_idx)
 }

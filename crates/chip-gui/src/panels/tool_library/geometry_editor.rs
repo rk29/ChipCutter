@@ -1049,9 +1049,13 @@ pub fn query_tool_profile(
     probe_dz_mm: &[f64],
 ) -> Result<ToolProfileReport, String> {
     let mut temp_doc = ProjectDocument::new(&project.project_name);
-    if let Some(t) = project.tools.iter().find(|t| t.id.0 == tool_id) {
-        temp_doc.tools.push(t.clone());
-    }
+    temp_doc.tools = project
+        .tools
+        .iter()
+        .find(|t| t.id.0 == tool_id)
+        .cloned()
+        .into_iter()
+        .collect();
     let session = ProjectSession::new(temp_doc);
     let qctx = QueryContext::empty().with_tool_library(global_lib);
     match session.query(

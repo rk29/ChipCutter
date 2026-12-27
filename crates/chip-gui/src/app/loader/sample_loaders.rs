@@ -85,7 +85,8 @@ impl ChipCutterApp {
         if let Some(tab) = self.tab_manager.active_tab_mut() {
             tab.session.project_file_path = None;
             tab.session.canonical_source_path = None;
-            tab.legacy_doc_mut().machine_id = None;
+            tab.doc_session
+                .replace_document(chip_project::ProjectDocument::new(spec.canonical_slug));
         }
         self.sync_active_machine_tools();
         let seed_tools = self.active_machine_preferred_tools();

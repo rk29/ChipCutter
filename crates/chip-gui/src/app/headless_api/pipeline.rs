@@ -11,8 +11,8 @@ use chip_cam::{
 use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
     BatchExportSummary, CommandOutcome, GenerationProgressSnapshot, ProjectCommand, ToolpathCache,
-    collect_ready_setup_operations, export_all_setups_to_dir, move_sketch_to_slot_in_project,
-    resolve_setup_kinematics, setup_requires_volumetric_sim,
+    collect_ready_setup_operations, export_all_setups_to_dir, resolve_setup_kinematics,
+    setup_requires_volumetric_sim,
 };
 use chip_sim::{
     SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice, SimEngineKind,
@@ -921,14 +921,17 @@ impl ChipCutterApp {
             } else {
                 sketch_to
             };
-            {
-                let (project, history) = tab.legacy_doc_and_history_mut();
-                history.record_before_edit("Reorder sketches & operations", None, project);
-                if move_sketch_to_slot_in_project(project, sketch_from, sk_slot).is_none() {
+            match tab.execute_command(ProjectCommand::ReorderSketch {
+                from_idx: sketch_from,
+                to_slot: sk_slot,
+            }) {
+                Ok(CommandOutcome::SketchReordered { changed: true, .. }) => {}
+                Ok(_) => {
                     return Err(format!(
-                        "move_sketch_to_slot_in_project({sketch_from} -> slot {sk_slot}) did not move sketch"
+                        "ReorderSketch({sketch_from} -> slot {sk_slot}) did not move sketch"
                     ));
                 }
+                Err(err) => return Err(err.to_string()),
             }
             let op_slot = if op_to > op_from { op_to + 1 } else { op_to };
             match tab.execute_command(ProjectCommand::ReorderOperation {

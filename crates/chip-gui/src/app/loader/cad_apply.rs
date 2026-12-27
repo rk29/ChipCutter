@@ -134,9 +134,19 @@ impl ChipCutterApp {
             LoadPurpose::SeedBlankSample(sample_id) => {
                 clear_other_parts = true;
                 self.prepare_tab_for_project_replacement(tab_id, None, None);
-                let mut proj = ProjectDocument::new("Untitled Job");
-                proj.display_units = self.session.prefs.default_units;
-                if self.session.prefs.default_machine_id != chip_machines::DEFAULT_MACHINE_ID
+                let mut boot_doc = ProjectDocument::new("Untitled Job");
+                boot_doc.display_units = self.session.prefs.default_units;
+                let spec = sample_id.spec();
+                boot_doc.models = vec![ModelEntry {
+                    id: "model_1".to_string(),
+                    path: format_builtin_sample_uri(spec.canonical_slug, spec.default_filename),
+                    sha256: sha256_hex.clone(),
+                    role: Default::default(),
+                    unit_override,
+                    transform: chip_cad::ModelTransform::IDENTITY,
+                }];
+                let final_doc = if self.session.prefs.default_machine_id
+                    != chip_machines::DEFAULT_MACHINE_ID
                     && let Some(m) = self
                         .machines
                         .iter()
@@ -145,21 +155,28 @@ impl ChipCutterApp {
                         })
                         .cloned()
                 {
-                    proj.apply_machine_defaults(&m, true);
-                }
-                let spec = sample_id.spec();
-                proj.models = vec![ModelEntry {
-                    id: "model_1".to_string(),
-                    path: format_builtin_sample_uri(spec.canonical_slug, spec.default_filename),
-                    sha256: sha256_hex.clone(),
-                    role: Default::default(),
-                    unit_override,
-                    transform: chip_cad::ModelTransform::IDENTITY,
-                }];
+                    let mut boot_session = chip_project::ProjectSession::new(boot_doc);
+                    let _ = boot_session.execute(
+                        chip_project::ProjectCommand::UpdateProjectProperties {
+                            name: None,
+                            display_units: None,
+                            workpiece_material: None,
+                            machine_id: Some(m.id.clone()),
+                            machine_definition: Some(Box::new(m)),
+                            sync_setups: true,
+                            apply_matching_presets: false,
+                            undo_label: None,
+                            undo_coalesce_key: None,
+                        },
+                    );
+                    boot_session.doc().clone()
+                } else {
+                    boot_doc
+                };
                 if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
                     tab.session.project_file_path = None;
                     tab.session.canonical_source_path = None;
-                    tab.doc_session.replace_document(proj);
+                    tab.doc_session.replace_document(final_doc);
                 }
                 if self.tab_manager.active_tab_id() == Some(tab_id) {
                     self.sync_active_machine_tools();
@@ -172,7 +189,8 @@ impl ChipCutterApp {
                 if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
                     tab.session.project_file_path = None;
                     tab.session.canonical_source_path = None;
-                    tab.legacy_doc_mut().machine_id = None;
+                    tab.doc_session
+                        .replace_document(ProjectDocument::new(spec.canonical_slug));
                 }
                 if self.tab_manager.active_tab_id() == Some(tab_id) {
                     self.sync_active_machine_tools();

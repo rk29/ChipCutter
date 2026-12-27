@@ -1014,10 +1014,9 @@ impl ChipCutterApp {
 
     /// Records a project rename edit into Undo history on the active tab for headless testing.
     pub fn record_project_rename_edit(&mut self, description: &str, new_name: String) {
-        let tab = self.ensure_active_tab_mut();
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit(description, None, project);
-        project.project_name = new_name;
+        let _ = self
+            .ensure_active_tab_mut()
+            .rename_project_with_label(description, new_name);
     }
 
     /// Requests closing the desktop application, activating the unsaved-changes prompt if any tab is dirty.
@@ -1375,28 +1374,9 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn create_new_setup_xy_sketch(&mut self) {
-        let Some(tab) = self.tab_manager.active_tab_mut() else {
-            return;
-        };
-        let active_setup_idx = tab.selection.active_setup_idx;
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit("New 2D Sketch", None, project);
-        let setup_id = project
-            .setups
-            .get(active_setup_idx)
-            .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
-        let n = project.sketches.len() + 1;
-        let sk = chip_sketch::SketchLayer::new(
-            format!("sketch_{n}"),
-            format!("Sketch {n} (Setup XY)"),
-            setup_id,
-        );
-        project.sketches.push(sk);
-        let sk_idx = project.sketches.len() - 1;
-        tab.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx: sk_idx };
-        tab.selection.selected_sketch_entity_idx = None;
-        tab.selection.pick_mode = ViewportPickMode::InspectEntity;
-        tab.workers.cached_frame_geo = None;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.create_new_setup_xy_sketch(Some(&self.global_tools));
+        }
     }
 
     pub(crate) fn trigger_simulation_for_tab_id(

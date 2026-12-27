@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use chip_machines::MachineDefinition;
 use chip_math::DisplayUnit;
-use chip_project::{ProjectDocument, UndoHistory};
+use chip_project::{ProjectCommand, ProjectSession, QueryContext};
 use chip_tools::{
     ALUMINUM_6061_T6_ID, CoolantMode, CutterGeometry, CuttingPreset, FusionImportError,
     FusionImportReport, SpindleDirection, SurfaceSpeedPresetSpec, Tool, ToolId, ToolLibrary,
@@ -109,11 +109,10 @@ impl ToolLibraryModalState {
         &mut self,
         ctx: &egui::Context,
         global_lib: &mut ToolLibrary,
-        project: &mut ProjectDocument,
-        history: &mut UndoHistory,
+        doc_session: &mut ProjectSession,
         logs: &mut Vec<String>,
     ) {
-        let _ = self.show_with_machine(ctx, global_lib, project, history, logs, None);
+        let _ = self.show_with_machine(ctx, global_lib, doc_session, logs, None);
     }
 
     /// Dialog-free headless Fusion 360 `.json` / `.tools` tool library import, merging imported
@@ -153,8 +152,7 @@ impl ToolLibraryModalState {
         &mut self,
         ctx: &egui::Context,
         global_lib: &mut ToolLibrary,
-        project: &mut ProjectDocument,
-        history: &mut UndoHistory,
+        doc_session: &mut ProjectSession,
         logs: &mut Vec<String>,
         mut machine_ctx: Option<ToolLibraryMachineContext<'_>>,
     ) -> ToolLibraryMachineActions {
@@ -448,7 +446,8 @@ impl ToolLibraryModalState {
                     {
                         let sel_idx = self.selected_tool_idx.min(global_lib.tools.len() - 1);
                         let target_id = global_lib.tools[sel_idx].id.clone();
-                        let refs = project
+                        let refs = doc_session
+                            .doc()
                             .tool_usage_map()
                             .remove(&target_id)
                             .unwrap_or_default();
@@ -706,7 +705,8 @@ impl ToolLibraryModalState {
                 let selected_id = global_lib.tools[self.selected_tool_idx].id.clone();
                 let active_refs: Vec<String> = {
                     let mut seen = std::collections::HashSet::new();
-                    project
+                    doc_session
+                        .doc()
                         .tool_usage_map()
                         .remove(&selected_id)
                         .unwrap_or_default()
@@ -804,7 +804,7 @@ impl ToolLibraryModalState {
                     .overall_length_mm()
                     .max(global_lib.tools[self.selected_tool_idx].stickout_length_mm + 20.0);
                 let caliper_report = query_tool_profile(
-                    project,
+                    doc_session.doc(),
                     global_lib,
                     &caliper_tool_id,
                     &[self.caliper_dz_mm],
@@ -965,12 +965,26 @@ impl ToolLibraryModalState {
                                     )
                                     .clicked()
                                 {
-                                    history.record_before_edit("Sync Tool into Project", None, project);
-                                    project.sync_tool_from_global(preview_tool);
-                                    self.status_banner = Some(format!(
-                                        "Synced T{} ('{}') into project.",
-                                        preview_tool.tool_number, preview_tool.name
-                                    ));
+                                    let qctx = QueryContext::empty().with_tool_library(global_lib);
+                                    if doc_session
+                                        .execute_with_context(
+                                            ProjectCommand::SyncProjectTools {
+                                                tools: vec![preview_tool.clone()],
+                                                overwrite_existing: true,
+                                                prune_unused: false,
+                                                undo_label: Some(
+                                                    "Sync Tool into Project".to_string(),
+                                                ),
+                                            },
+                                            &qctx,
+                                        )
+                                        .is_ok()
+                                    {
+                                        self.status_banner = Some(format!(
+                                            "Synced T{} ('{}') into project.",
+                                            preview_tool.tool_number, preview_tool.name
+                                        ));
+                                    }
                                 }
                             });
                         },
@@ -1314,6 +1328,8 @@ fn tool_matches_search(tool: &Tool, query: &str) -> bool {
     })
 }
 
+#[cfg(test)]
+mod project_tools_command_tests;
 #[cfg(test)]
 mod tapered_visuals_tests;
 #[cfg(test)]

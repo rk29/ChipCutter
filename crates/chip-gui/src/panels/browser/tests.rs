@@ -240,17 +240,15 @@ impl BrowserTestHarness {
                     InspectorFocus::Sketch { sketch_idx } => {
                         let mut snap = None;
                         let mut start_xy = None;
-                        let (project, history) = self.doc_session.legacy_doc_and_history_mut();
                         let _ = show_sketch_inspector(
                             ui,
                             SketchInspectorCtx {
-                                project,
+                                doc_session: &mut self.doc_session,
                                 sketch_idx,
                                 active_setup_idx: self.active_setup_idx,
                                 selected_entity_idx: &mut self.sel_ent,
                                 snap_grid_mm: &mut snap,
                                 author_start_xy: &mut start_xy,
-                                history,
                                 pick_mode: &mut self.pick_mode,
                                 eval_ctx: &eval_ctx,
                                 has_cad_model: false,
@@ -501,12 +499,13 @@ fn sketch_entity_reorder_and_same_section_drop_slot_resolution() {
             ParamLength::from_mm(6.0),
         ),
     });
+    let mut session = ProjectSession::new(project);
     let mut sel_ent = Some(1);
     assert_eq!(
-        move_sketch_entity_to_slot(&mut project, 0, 1, 0, &mut sel_ent),
+        move_sketch_entity_to_slot(&mut session, 0, 1, 0, &mut sel_ent),
         Some(0)
     );
-    assert_eq!(project.sketches[0].entities[0].id, "ent_2");
+    assert_eq!(session.doc().sketches[0].entities[0].id, "ent_2");
     assert_eq!(sel_ent, Some(0));
 
     // Positive same-section drop slot resolution

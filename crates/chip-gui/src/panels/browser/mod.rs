@@ -12,16 +12,13 @@ use chip_cad::CadDocument;
 use chip_cam::{OperationStatus, ResolvedSetup};
 use chip_machines::MachineDefinition;
 use chip_project::{
-    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, ToolpathCache,
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, QueryContext, ToolpathCache,
 };
 use chip_tools::ToolLibrary;
 use egui::Id;
 
 use crate::{
-    panels::{
-        InspectorFocus, OperationTab, SetupTab, ViewportPickMode,
-        sketch_inspector::mark_sketch_dependent_ops_dirty,
-    },
+    panels::{InspectorFocus, OperationTab, SetupTab, ViewportPickMode},
     theme::ThemeTokens,
     widgets::IconKind,
 };
@@ -40,10 +37,7 @@ pub use tree_widget::{
     resolve_tree_keyboard_nav, set_node_open,
 };
 
-use actions::{
-    add_new_setup, add_sketch_entity_preset, build_quick_fixture_body,
-    duplicate_sketch_entity_in_sketch, duplicate_sketch_in_project,
-};
+use actions::{add_new_setup, add_sketch_entity_preset, build_quick_fixture_body};
 use avoid_section::show_avoid_section;
 use context_menus::{
     DeferredBrowserMutations, InlineRenameState, apply_expand_collapse_all,
@@ -276,6 +270,7 @@ pub fn show_cam_browser_with_machinability(
     let CamBrowserCtx {
         doc_session,
         global_tools,
+        cad_doc,
         active_setup_idx,
         focus,
         setup_tab,
@@ -575,63 +570,67 @@ pub fn show_cam_browser_with_machinability(
         emitted_action = Some(BrowserAction::InvalidateFrameCache);
     }
 
-    // Unmigrated browser domains (Sketches, Project Tools)
+    // D6 (Sketches & Entities) and D7 (Project Tools) commands via `ProjectSession::execute_with_context`.
     {
-        let (project, history) = doc_session.legacy_doc_and_history_mut();
+        let custom_fonts = doc_session.doc().load_custom_fonts(None);
+        let mut qctx = QueryContext::empty().with_tool_library(global_tools);
+        if let Some(cad) = cad_doc {
+            qctx = qctx.with_primary_cad(cad);
+        }
+        if !custom_fonts.is_empty() {
+            qctx = qctx.with_custom_fonts(&custom_fonts);
+        }
 
         if let Some(ti) = pending.sketch_vis_toggle
-            && ti < project.sketches.len()
+            && let Some(cur_vis) = doc_session.doc().sketches.get(ti).map(|s| s.visible)
         {
-            history.record_before_edit("Toggle Sketch Visibility", None, project);
-            project.sketches[ti].visible = !project.sketches[ti].visible;
+            let _ = doc_session.execute_with_context(
+                ProjectCommand::UpdateSketchMetadata {
+                    sketch_idx: ti,
+                    name: None,
+                    visible: Some(!cur_vis),
+                    cut_depth_default: None,
+                    anchor: None,
+                    undo_label: Some("Toggle Sketch Visibility".to_string()),
+                    undo_coalesce_key: None,
+                },
+                &qctx,
+            );
         }
         if let Some((sk_idx, preset)) = pending.sketch_add_entity
-            && sk_idx < project.sketches.len()
+            && let Some(ent_idx) = add_sketch_entity_preset(doc_session, &qctx, sk_idx, preset)
         {
-            history.record_before_edit(
-                format!("Add Sketch {}", preset.menu_label()),
-                None,
-                project,
+            *focus = InspectorFocus::Sketch { sketch_idx: sk_idx };
+            *selected_sketch_entity_idx = Some(ent_idx);
+            *pick_mode = ViewportPickMode::InspectEntity;
+            set_node_open(
+                ui,
+                node_id_for(tree_scope, &TreeNodeKey::Sketch(sk_idx)),
+                true,
             );
-            if let Some(ent_idx) = add_sketch_entity_preset(project, sk_idx, preset) {
-                *focus = InspectorFocus::Sketch { sketch_idx: sk_idx };
-                *selected_sketch_entity_idx = Some(ent_idx);
-                *pick_mode = ViewportPickMode::InspectEntity;
-                set_node_open(
-                    ui,
-                    node_id_for(tree_scope, &TreeNodeKey::Sketch(sk_idx)),
-                    true,
-                );
-                emitted_action = Some(BrowserAction::InvalidateFrameCache);
-            }
+            emitted_action = Some(BrowserAction::InvalidateFrameCache);
         }
         if let Some(sk_idx) = pending.sketch_duplicate
-            && sk_idx < project.sketches.len()
+            && let Ok(CommandOutcome::SketchDuplicated { new_idx, .. }) = doc_session
+                .execute_with_context(
+                    ProjectCommand::DuplicateSketch { sketch_idx: sk_idx },
+                    &qctx,
+                )
         {
-            history.record_before_edit("Duplicate Sketch Layer", None, project);
-            if let Some(new_idx) = duplicate_sketch_in_project(project, sk_idx) {
-                *focus = InspectorFocus::Sketch {
-                    sketch_idx: new_idx,
-                };
-                *selected_sketch_entity_idx = None;
-                emitted_action = Some(BrowserAction::InvalidateFrameCache);
-            }
+            *focus = InspectorFocus::Sketch {
+                sketch_idx: new_idx,
+            };
+            *selected_sketch_entity_idx = None;
+            emitted_action = Some(BrowserAction::InvalidateFrameCache);
         }
-        if let Some((from_sk, to_slot)) = pending.sketch_move_slot
-            && from_sk < project.sketches.len()
-            && to_slot != from_sk
-            && to_slot != from_sk + 1
-        {
-            history.record_before_edit("Reorder Sketch Layer", None, project);
-            let _ = move_sketch_to_slot(project, from_sk, to_slot, focus);
+        if let Some((from_sk, to_slot)) = pending.sketch_move_slot {
+            let _ = move_sketch_to_slot(doc_session, from_sk, to_slot, focus);
         }
         if let Some(di) = pending.sketch_delete
-            && di < project.sketches.len()
+            && doc_session
+                .execute_with_context(ProjectCommand::RemoveSketch { sketch_idx: di }, &qctx)
+                .is_ok()
         {
-            history.record_before_edit("Delete Sketch Layer", None, project);
-            let del_sk_id = project.sketches[di].id.clone();
-            project.sketches.remove(di);
-            mark_sketch_dependent_ops_dirty(project, &del_sk_id);
             *selected_sketch_entity_idx = None;
             if matches!(*focus, InspectorFocus::Sketch { .. }) {
                 *focus = InspectorFocus::Setup {
@@ -642,58 +641,70 @@ pub fn show_cam_browser_with_machinability(
         }
 
         if let Some((sk_idx, ent_idx)) = pending.sketch_entity_toggle_construction
-            && sk_idx < project.sketches.len()
-            && ent_idx < project.sketches[sk_idx].entities.len()
+            && let Some(cur_const) = doc_session
+                .doc()
+                .sketches
+                .get(sk_idx)
+                .and_then(|s| s.entities.get(ent_idx))
+                .map(|e| e.is_construction)
+            && doc_session
+                .execute_with_context(
+                    ProjectCommand::UpdateSketchEntity {
+                        sketch_idx: sk_idx,
+                        entity_idx: ent_idx,
+                        id: None,
+                        name: None,
+                        sub_layer: None,
+                        is_construction: Some(!cur_const),
+                        entity: None,
+                        undo_label: Some("Toggle Sketch Entity Construction".to_string()),
+                        undo_coalesce_key: None,
+                    },
+                    &qctx,
+                )
+                .is_ok()
         {
-            history.record_before_edit("Toggle Sketch Entity Construction", None, project);
-            project.sketches[sk_idx].entities[ent_idx].is_construction =
-                !project.sketches[sk_idx].entities[ent_idx].is_construction;
-            project.sketches[sk_idx].rebuild_regions(None);
-            let sk_id = project.sketches[sk_idx].id.clone();
-            mark_sketch_dependent_ops_dirty(project, &sk_id);
             emitted_action = Some(BrowserAction::InvalidateFrameCache);
         }
         if let Some((sk_idx, ent_idx)) = pending.sketch_entity_duplicate
-            && sk_idx < project.sketches.len()
-            && ent_idx < project.sketches[sk_idx].entities.len()
+            && let Ok(CommandOutcome::SketchEntityDuplicated { new_idx, .. }) = doc_session
+                .execute_with_context(
+                    ProjectCommand::DuplicateSketchEntity {
+                        sketch_idx: sk_idx,
+                        entity_idx: ent_idx,
+                    },
+                    &qctx,
+                )
         {
-            history.record_before_edit("Duplicate Sketch Entity", None, project);
-            if let Some(new_idx) = duplicate_sketch_entity_in_sketch(project, sk_idx, ent_idx) {
-                *focus = InspectorFocus::Sketch { sketch_idx: sk_idx };
-                *selected_sketch_entity_idx = Some(new_idx);
-                emitted_action = Some(BrowserAction::InvalidateFrameCache);
-            }
+            *focus = InspectorFocus::Sketch { sketch_idx: sk_idx };
+            *selected_sketch_entity_idx = Some(new_idx);
+            emitted_action = Some(BrowserAction::InvalidateFrameCache);
         }
         if let Some((sk_idx, from_e, to_slot)) = pending.sketch_entity_move_slot
-            && sk_idx < project.sketches.len()
-            && to_slot != from_e
-            && to_slot != from_e + 1
-        {
-            history.record_before_edit("Reorder Sketch Entity", None, project);
-            if move_sketch_entity_to_slot(
-                project,
+            && move_sketch_entity_to_slot(
+                doc_session,
                 sk_idx,
                 from_e,
                 to_slot,
                 selected_sketch_entity_idx,
             )
             .is_some()
-            {
-                emitted_action = Some(BrowserAction::InvalidateFrameCache);
-            }
+        {
+            emitted_action = Some(BrowserAction::InvalidateFrameCache);
         }
         if let Some((sk_idx, ent_idx)) = pending.sketch_entity_delete
-            && sk_idx < project.sketches.len()
-            && ent_idx < project.sketches[sk_idx].entities.len()
+            && let Ok(CommandOutcome::SketchEntityRemoved {
+                remaining_entities, ..
+            }) = doc_session.execute_with_context(
+                ProjectCommand::RemoveSketchEntity {
+                    sketch_idx: sk_idx,
+                    entity_idx: ent_idx,
+                },
+                &qctx,
+            )
         {
-            history.record_before_edit("Delete Sketch Entity", None, project);
-            project.sketches[sk_idx].entities.remove(ent_idx);
-            project.sketches[sk_idx].rebuild_regions(None);
-            let sk_id = project.sketches[sk_idx].id.clone();
-            mark_sketch_dependent_ops_dirty(project, &sk_id);
-            let rem = project.sketches[sk_idx].entities.len();
-            *selected_sketch_entity_idx = if rem > 0 {
-                Some(ent_idx.min(rem - 1))
+            *selected_sketch_entity_idx = if remaining_entities > 0 {
+                Some(ent_idx.min(remaining_entities - 1))
             } else {
                 None
             };
@@ -701,58 +712,98 @@ pub fn show_cam_browser_with_machinability(
         }
 
         if let Some(new_tool) = pending.add_tool {
-            history.record_before_edit("Add Project Tool", None, project);
             let label = new_tool.summary_label();
-            project.ensure_tool_embedded(&new_tool);
-            emitted_action = Some(BrowserAction::Log(format!(
-                "Added tool to project: {label}."
-            )));
+            let already_present = doc_session.doc().tool(&new_tool.id).is_some();
+            let cmd = if already_present {
+                ProjectCommand::SyncProjectTools {
+                    tools: vec![new_tool],
+                    overwrite_existing: false,
+                    prune_unused: false,
+                    undo_label: Some("Add Project Tool".to_string()),
+                }
+            } else {
+                ProjectCommand::AddProjectTool {
+                    tool: Box::new(new_tool),
+                    undo_label: Some("Add Project Tool".to_string()),
+                }
+            };
+            if doc_session.execute_with_context(cmd, &qctx).is_ok() {
+                emitted_action = Some(BrowserAction::Log(format!(
+                    "Added tool to project: {label}."
+                )));
+            }
         }
         if let Some(sync_id) = pending.sync_tool_from_machine
             && let Some(gt) = global_tools.tool(&sync_id).cloned()
         {
-            history.record_before_edit("Sync Tool from Machine Library", None, project);
             let lbl = gt.summary_label();
-            project.sync_tool_from_global(&gt);
+            if doc_session
+                .execute_with_context(
+                    ProjectCommand::SyncProjectTools {
+                        tools: vec![gt],
+                        overwrite_existing: true,
+                        prune_unused: false,
+                        undo_label: Some("Sync Tool from Machine Library".to_string()),
+                    },
+                    &qctx,
+                )
+                .is_ok()
+            {
+                emitted_action = Some(BrowserAction::Log(format!(
+                    "Synced project tool from machine library: {lbl}."
+                )));
+            }
+        }
+        if let Some(rm_id) = pending.remove_tool
+            && let Ok(CommandOutcome::ProjectToolRemoved {
+                remaining_tools, ..
+            }) = doc_session.execute_with_context(
+                ProjectCommand::RemoveProjectTool {
+                    tool_id: rm_id.clone(),
+                    force: false,
+                },
+                &qctx,
+            )
+        {
+            if let InspectorFocus::ProjectTool { tool_idx } = *focus {
+                *focus = if remaining_tools > 0 {
+                    InspectorFocus::ProjectTool {
+                        tool_idx: tool_idx.min(remaining_tools - 1),
+                    }
+                } else {
+                    InspectorFocus::Project
+                };
+            }
             emitted_action = Some(BrowserAction::Log(format!(
-                "Synced project tool from machine library: {lbl}."
+                "Removed unused tool '{}' from project.",
+                rm_id.0
             )));
         }
-        if let Some(rm_id) = pending.remove_tool {
-            history.record_before_edit("Remove Project Tool", None, project);
-            if project.remove_tool_if_unused(&rm_id) {
-                if let InspectorFocus::ProjectTool { tool_idx } = *focus {
-                    *focus = if !project.tools.is_empty() {
-                        InspectorFocus::ProjectTool {
-                            tool_idx: tool_idx.min(project.tools.len() - 1),
-                        }
-                    } else {
-                        InspectorFocus::Project
-                    };
-                }
-                emitted_action = Some(BrowserAction::Log(format!(
-                    "Removed unused tool '{}' from project.",
-                    rm_id.0
-                )));
+        if pending.prune_unused_project_tools
+            && let Ok(CommandOutcome::UnusedProjectToolsPruned {
+                removed_tool_ids,
+                remaining_tools,
+            }) = doc_session.execute_with_context(
+                ProjectCommand::PruneUnusedProjectTools {
+                    undo_label: Some("Remove Unused Project Tools".to_string()),
+                },
+                &qctx,
+            )
+            && !removed_tool_ids.is_empty()
+        {
+            let removed = removed_tool_ids.len();
+            if let InspectorFocus::ProjectTool { tool_idx } = *focus {
+                *focus = if remaining_tools > 0 {
+                    InspectorFocus::ProjectTool {
+                        tool_idx: tool_idx.min(remaining_tools - 1),
+                    }
+                } else {
+                    InspectorFocus::Project
+                };
             }
-        }
-        if pending.prune_unused_tools {
-            history.record_before_edit("Remove Unused Project Tools", None, project);
-            let removed = project.prune_unused_tools();
-            if removed > 0 {
-                if let InspectorFocus::ProjectTool { tool_idx } = *focus {
-                    *focus = if !project.tools.is_empty() {
-                        InspectorFocus::ProjectTool {
-                            tool_idx: tool_idx.min(project.tools.len() - 1),
-                        }
-                    } else {
-                        InspectorFocus::Project
-                    };
-                }
-                emitted_action = Some(BrowserAction::Log(format!(
-                    "Removed {removed} unused tool(s) from project."
-                )));
-            }
+            emitted_action = Some(BrowserAction::Log(format!(
+                "Removed {removed} unused tool(s) from project."
+            )));
         }
 
         if let Some(vis_op_id) = pending.op_toggle_visibility
@@ -1022,29 +1073,63 @@ fn apply_inline_rename_commit(
             ))),
         };
     }
-    let (project, history) = doc_session.legacy_doc_and_history_mut();
     match *key {
-        TreeNodeKey::Sketch(sk_idx) if sk_idx < project.sketches.len() => {
-            history.record_before_edit("Rename Sketch", None, project);
-            project.sketches[sk_idx].name = new_name;
+        TreeNodeKey::Sketch(sk_idx) => {
+            if let Err(err) = doc_session.execute(ProjectCommand::UpdateSketchMetadata {
+                sketch_idx: sk_idx,
+                name: Some(new_name),
+                visible: None,
+                cut_depth_default: None,
+                anchor: None,
+                undo_label: Some("Rename Sketch".to_string()),
+                undo_coalesce_key: None,
+            }) {
+                return Some(BrowserAction::Log(format!("Rename Sketch rejected: {err}")));
+            }
         }
         TreeNodeKey::SketchEntity {
             sketch_idx,
             entity_idx,
-        } if sketch_idx < project.sketches.len()
-            && entity_idx < project.sketches[sketch_idx].entities.len() =>
-        {
-            history.record_before_edit("Rename Sketch Entity", None, project);
-            project.sketches[sketch_idx].entities[entity_idx].name = new_name;
+        } => {
+            if let Err(err) = doc_session.execute(ProjectCommand::UpdateSketchEntity {
+                sketch_idx,
+                entity_idx,
+                id: None,
+                name: Some(new_name),
+                sub_layer: None,
+                is_construction: None,
+                entity: None,
+                undo_label: Some("Rename Sketch Entity".to_string()),
+                undo_coalesce_key: None,
+            }) {
+                return Some(BrowserAction::Log(format!(
+                    "Rename Sketch Entity rejected: {err}"
+                )));
+            }
         }
         TreeNodeKey::Fixture {
             setup_idx,
             fixture_idx,
-        } if setup_idx < project.setups.len()
-            && fixture_idx < project.setups[setup_idx].fixtures.len() =>
-        {
-            history.record_before_edit("Rename Fixture", None, project);
-            project.setups[setup_idx].fixtures[fixture_idx].name = new_name;
+        } => {
+            if let Some(mut fixture) = doc_session
+                .doc()
+                .setups
+                .get(setup_idx)
+                .and_then(|s| s.fixtures.get(fixture_idx))
+                .cloned()
+            {
+                fixture.name = new_name;
+                if let Err(err) = doc_session.execute(ProjectCommand::UpdateFixture {
+                    setup_idx,
+                    fixture_idx,
+                    fixture: Box::new(fixture),
+                    undo_label: Some("Rename Fixture".to_string()),
+                }) {
+                    return Some(BrowserAction::Log(format!(
+                        "Rename Fixture rejected: {err}"
+                    )));
+                }
+            }
         }
         _ => {}
     }

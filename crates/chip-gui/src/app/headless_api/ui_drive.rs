@@ -337,20 +337,32 @@ impl ChipCutterApp {
         }
     }
 
-    /// Sets the visibility of the active tab's `project.sketches[sketch_idx]` and refreshes viewport state.
+    /// Sets the visibility of the active tab's `project.sketches[sketch_idx]` via
+    /// [`ProjectCommand::UpdateSketchMetadata`] (recording atomic Undo while keeping clean ops
+    /// `Clean`) and refreshes viewport state.
     pub fn set_sketch_visibility_headless(
         &mut self,
         sketch_idx: usize,
         visible: bool,
     ) -> Result<(), String> {
+        let global_tools = self.global_tools.clone();
         let tab = self
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        let Some(sk) = tab.legacy_doc_mut().sketches.get_mut(sketch_idx) else {
-            return Err(format!("invalid sketch index {sketch_idx}"));
-        };
-        sk.visible = visible;
+        tab.execute_command_with_context(
+            chip_project::ProjectCommand::UpdateSketchMetadata {
+                sketch_idx,
+                name: None,
+                visible: Some(visible),
+                cut_depth_default: None,
+                anchor: None,
+                undo_label: Some("Toggle Sketch Visibility".to_string()),
+                undo_coalesce_key: None,
+            },
+            Some(&global_tools),
+        )
+        .map_err(|e| e.to_string())?;
         tab.workers.cached_frame_geo = None;
         self.sync_viewport_scene_state();
         Ok(())

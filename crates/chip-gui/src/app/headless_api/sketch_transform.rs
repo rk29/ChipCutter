@@ -1,6 +1,6 @@
 //! Headless 2D vector import preview & sketch layer group transform hooks on [`ChipCutterApp`].
 
-use chip_project::{mark_sketch_dependent_ops_dirty, portable_model_path};
+use chip_project::{CommandOutcome, ProjectCommand, portable_model_path};
 use chip_sketch::SketchTransform2D;
 
 use crate::app::ChipCutterApp;
@@ -77,34 +77,28 @@ impl ChipCutterApp {
         sketch_idx: usize,
         transform: SketchTransform2D,
     ) -> Result<(f64, f64), String> {
-        let proj_file = self.virtual_project_file_path();
-        let dir = proj_file.as_deref().and_then(std::path::Path::parent);
+        let global_tools = self.global_tools.clone();
         let tab = self
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        if sketch_idx >= tab.project().sketches.len() {
-            return Err(format!("invalid sketch index {sketch_idx}"));
-        }
-        let fonts = tab.project().load_custom_fonts(dir);
-        let fonts_opt = (!fonts.is_empty()).then_some(&fonts);
-
-        let mut candidate = tab.project().sketches[sketch_idx].clone();
-        let post_bbox = candidate
-            .transform_entities(&transform, fonts_opt)
+        let outcome = tab
+            .execute_command_with_context(
+                ProjectCommand::TransformSketchLayer {
+                    sketch_idx,
+                    transform,
+                    undo_label: Some("Transform Sketch Layer".to_string()),
+                },
+                Some(&global_tools),
+            )
             .map_err(|e| e.to_string())?;
-
-        {
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit("Transform Sketch Layer", None, project);
-            let sk_id = project.sketches[sketch_idx].id.clone();
-            project.sketches[sketch_idx] = candidate;
-            mark_sketch_dependent_ops_dirty(project, &sk_id);
-        }
         self.invalidate_headless_preview_caches();
-
-        let sz = post_bbox.size();
-        Ok((sz.x, sz.y))
+        match outcome {
+            CommandOutcome::SketchLayerTransformed { bounds_mm, .. } => {
+                Ok((bounds_mm[2] - bounds_mm[0], bounds_mm[3] - bounds_mm[1]))
+            }
+            _ => Err("unexpected command outcome for TransformSketchLayer".to_string()),
+        }
     }
 
     /// Opens the 2D vector import modal for `path` in headless tests.

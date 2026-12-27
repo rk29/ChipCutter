@@ -8,15 +8,19 @@ pub mod dimension_inspector_card;
 mod entity_editors;
 mod group_transform_card;
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use chip_cam::{
-    ChamferTraceMode, ContourCompensation, GeometrySelectionItem, Operation, OperationKind,
-    StrategyParams,
+    ChamferTraceMode, ContourCompensation, GeometrySelectionItem, OperationKind, StrategyParams,
 };
 use chip_math::{EvalContext, ParamLength};
-use chip_project::{ProjectDocument, UndoHistory};
-use chip_sketch::{FaceSketchOriginMode, SketchAnchor, SketchEntityEntry, SketchPlaneRef};
+use chip_project::{
+    CommandError, CommandOutcome, ProjectCommand, ProjectSession, QueryContext, SelectionEditMode,
+    SelectionTarget, SketchEntityInsert, resolve_model_path,
+};
+use chip_sketch::{
+    FaceSketchOriginMode, SketchAnchor, SketchEntity, SketchFontSource, SketchPlaneRef,
+};
 
 use crate::{
     panels::{SketchAuthorTool, ViewportPickMode},
@@ -75,13 +79,12 @@ pub enum SketchInspectorAction {
 
 /// Context passed into [`show_sketch_inspector`].
 pub struct SketchInspectorCtx<'a> {
-    pub project: &'a mut ProjectDocument,
+    pub doc_session: &'a mut ProjectSession,
     pub sketch_idx: usize,
     pub active_setup_idx: usize,
     pub selected_entity_idx: &'a mut Option<usize>,
     pub snap_grid_mm: &'a mut Option<f64>,
     pub author_start_xy: &'a mut Option<chip_math::DVec2>,
-    pub history: &'a mut UndoHistory,
     pub pick_mode: &'a mut ViewportPickMode,
     pub eval_ctx: &'a EvalContext,
     pub has_cad_model: bool,
@@ -90,9 +93,48 @@ pub struct SketchInspectorCtx<'a> {
 
 pub(super) struct SketchUiState<'a> {
     pub(super) ctx: SketchInspectorCtx<'a>,
-    pub(super) undo_info: Option<(&'static str, Option<String>)>,
-    pub(super) rebuild_needed: bool,
     pub(super) action: Option<SketchInspectorAction>,
+}
+
+impl SketchUiState<'_> {
+    /// Executes a D6 sketch command with custom fonts (including any newly selected `CustomFile`
+    /// font on an incoming `UpdateSketchEntity` payload) and `project_dir` wired into
+    /// [`QueryContext`].
+    pub(super) fn execute_sketch_cmd(
+        &mut self,
+        cmd: ProjectCommand,
+    ) -> Result<CommandOutcome, CommandError> {
+        let proj_dir = self.ctx.project_file.and_then(Path::parent);
+        let mut fonts = self.ctx.doc_session.doc().load_custom_fonts(proj_dir);
+        if let ProjectCommand::UpdateSketchEntity {
+            entity: Some(ent), ..
+        } = &cmd
+            && let SketchEntity::Text(txt) = ent.as_ref()
+            && let SketchFontSource::CustomFile { path, sha256, .. } = &txt.font
+            && !fonts.contains_key(path)
+        {
+            let disk_path = resolve_model_path(proj_dir, path);
+            if let Ok(bytes) = std::fs::read(&disk_path) {
+                let arc_buf = Arc::new(bytes);
+                fonts.insert(path.clone(), Arc::clone(&arc_buf));
+                if !sha256.is_empty() {
+                    fonts.insert(sha256.clone(), arc_buf);
+                }
+            }
+        }
+        let mut qctx = QueryContext::empty();
+        if let Some(dir) = proj_dir {
+            qctx = qctx.with_project_dir(dir);
+        }
+        if !fonts.is_empty() {
+            qctx = qctx.with_custom_fonts(&fonts);
+        }
+        let res = self.ctx.doc_session.execute_with_context(cmd, &qctx);
+        if res.is_ok() && self.action.is_none() {
+            self.action = Some(SketchInspectorAction::InvalidateFrameCache);
+        }
+        res
+    }
 }
 
 /// Renders the parametric **2D Sketch & Entity Inspector** pane.
@@ -110,26 +152,28 @@ pub fn show_sketch_inspector_with_report(
     ctx: SketchInspectorCtx<'_>,
     sketch_inspection: Option<&Result<chip_sketch::SketchInspectionReport, String>>,
 ) -> Option<SketchInspectorAction> {
-    if ctx.sketch_idx >= ctx.project.sketches.len() {
+    if ctx.sketch_idx >= ctx.doc_session.doc().sketches.len() {
         empty_inspector_notice(ui, "No Sketch Layer selected.");
         return None;
     }
 
-    let pre_project = ctx.project.clone();
-    let mut st = SketchUiState {
-        ctx,
-        undo_info: None,
-        rebuild_needed: false,
-        action: None,
-    };
+    let mut st = SketchUiState { ctx, action: None };
     let idx = st.ctx.sketch_idx;
 
     static_card(ui, None, |ui| {
         ui.horizontal(|ui| {
             ui.strong("2D Sketch Layer");
-            let vis = &mut st.ctx.project.sketches[idx].visible;
-            if ui.checkbox(vis, "Visible").changed() {
-                st.undo_info = Some(("Toggle Sketch Visibility", None));
+            let mut vis = st.ctx.doc_session.doc().sketches[idx].visible;
+            if ui.checkbox(&mut vis, "Visible").changed() {
+                let _ = st.execute_sketch_cmd(ProjectCommand::UpdateSketchMetadata {
+                    sketch_idx: idx,
+                    name: None,
+                    visible: Some(vis),
+                    cut_depth_default: None,
+                    anchor: None,
+                    undo_label: Some("Toggle Sketch Visibility".to_string()),
+                    undo_coalesce_key: None,
+                });
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let tip = "Align orthographic camera perpendicular to this Sketch plane";
@@ -144,7 +188,7 @@ pub fn show_sketch_inspector_with_report(
         });
     });
 
-    let display_unit = st.ctx.project.display_units;
+    let display_unit = st.ctx.doc_session.doc().display_units;
     inspector_scroll_area(ui, ("sketch_inspector_scroll", idx), |ui| {
         render_sketch_scroll_body(ui, &mut st);
         dimension_inspector_card::show_sketch_dimension_inspector_card(
@@ -156,7 +200,7 @@ pub fn show_sketch_inspector_with_report(
         );
     });
 
-    commit_sketch_mutations(st, &pre_project)
+    st.action
 }
 
 fn render_sketch_scroll_body(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
@@ -175,7 +219,7 @@ fn render_sketch_scroll_body(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
     let t2 = "Interactive Authoring Tools";
     section_card(ui, c2, t2, true, |ui| render_authoring_card(ui, st));
 
-    let ent_len = st.ctx.project.sketches[idx].entities.len();
+    let ent_len = st.ctx.doc_session.doc().sketches[idx].entities.len();
     if st.ctx.selected_entity_idx.is_some_and(|s| s >= ent_len) {
         *st.ctx.selected_entity_idx = ent_len.checked_sub(1);
     } else if st.ctx.selected_entity_idx.is_none() && ent_len > 0 {
@@ -187,65 +231,100 @@ fn render_sketch_scroll_body(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
     section_card(ui, c3, &hdr, true, |ui| render_entities_card(ui, st));
 
     if let Some(ei) = *st.ctx.selected_entity_idx
-        && let Some(entry) = st.ctx.project.sketches[idx].entities.get_mut(ei)
+        && let Some(orig) = st
+            .ctx
+            .doc_session
+            .doc()
+            .sketches
+            .get(idx)
+            .and_then(|s| s.entities.get(ei))
+            .cloned()
     {
+        let mut draft = orig.clone();
         let (eval_ctx, project_file) = (st.ctx.eval_ctx, st.ctx.project_file);
         let ed = EntityEditorCtx {
             sketch_idx: idx,
             entity_idx: ei,
-            entry,
+            entry: &mut draft,
             eval_ctx,
             project_file,
         };
-        if let Some(info) = show_selected_entity_card(ui, ed) {
-            st.undo_info = Some(info);
-            st.rebuild_needed = true;
+        if let Some((lbl, coal)) = show_selected_entity_card(ui, ed) {
+            let id = (draft.id != orig.id).then_some(draft.id);
+            let name = (draft.name != orig.name).then_some(draft.name);
+            let sub_layer = (draft.sub_layer != orig.sub_layer).then_some(draft.sub_layer);
+            let is_construction =
+                (draft.is_construction != orig.is_construction).then_some(draft.is_construction);
+            let entity = (draft.entity != orig.entity).then(|| Box::new(draft.entity));
+            if id.is_some()
+                || name.is_some()
+                || sub_layer.is_some()
+                || is_construction.is_some()
+                || entity.is_some()
+            {
+                let _ = st.execute_sketch_cmd(ProjectCommand::UpdateSketchEntity {
+                    sketch_idx: idx,
+                    entity_idx: ei,
+                    id,
+                    name,
+                    sub_layer,
+                    is_construction,
+                    entity,
+                    undo_label: Some(lbl.to_string()),
+                    undo_coalesce_key: coal,
+                });
+            }
         }
     }
-}
-
-fn commit_sketch_mutations(
-    mut st: SketchUiState<'_>,
-    pre: &ProjectDocument,
-) -> Option<SketchInspectorAction> {
-    let idx = st.ctx.sketch_idx;
-    if let Some((lbl, coal)) = st.undo_info {
-        st.ctx.history.record_before_edit(lbl, coal.as_deref(), pre);
-        if st.rebuild_needed {
-            let dir = st.ctx.project_file.and_then(Path::parent);
-            let fonts = st.ctx.project.load_custom_fonts(dir);
-            st.ctx.project.sketches[idx].reevaluate(st.ctx.eval_ctx);
-            st.ctx.project.sketches[idx].rebuild_regions((!fonts.is_empty()).then_some(&fonts));
-            let sk_id = st.ctx.project.sketches[idx].id.clone();
-            mark_sketch_dependent_ops_dirty(st.ctx.project, &sk_id);
-        }
-        if st.action.is_none() {
-            st.action = Some(SketchInspectorAction::InvalidateFrameCache);
-        }
-    }
-    st.action
 }
 
 fn render_anchor_card(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
     let idx = st.ctx.sketch_idx;
+    let mut name_update: Option<String> = None;
+    let mut anchor_update: Option<(SketchAnchor, &'static str, Option<String>)> = None;
     let mut switch_to_setup_xy: Option<String> = None;
+
+    let orig_name = st.ctx.doc_session.doc().sketches[idx].name.clone();
+    let mut name_buf = orig_name.clone();
+    let mut anchor_draft = st.ctx.doc_session.doc().sketches[idx].anchor.clone();
+    let setups_list: Vec<(String, String)> = st
+        .ctx
+        .doc_session
+        .doc()
+        .setups
+        .iter()
+        .map(|s| {
+            (
+                s.id.clone(),
+                format!("{} [{}]", s.name, s.wcs_slot.short_code()),
+            )
+        })
+        .collect();
 
     inspector_grid(ui, ("sk_anchor_grid", idx), |ui| {
         let mut f = InspectorForm::new(ui, ("sk_anchor_form", idx), st.ctx.eval_ctx);
         if f.set_tip("Display label in the CAM Browser")
             .row("Sketch Name", |ui| {
-                let name = &mut st.ctx.project.sketches[idx].name;
-                let prev = name.clone();
-                ui.add(egui::TextEdit::singleline(name).desired_width(COMBO_COL_WIDTH))
+                ui.add(egui::TextEdit::singleline(&mut name_buf).desired_width(COMBO_COL_WIDTH))
                     .on_hover_text("Display label for this 2D sketch layer in the CAM Browser")
                     .changed()
-                    && *name != prev
+                    && name_buf != orig_name
             })
         {
-            st.undo_info = Some(("Rename Sketch", Some(format!("sk_name_{idx}"))));
+            name_update = Some(name_buf);
         }
 
-        render_anchor_variant_rows(&mut f, st, &mut switch_to_setup_xy);
+        if let Some((lbl, coal)) = render_anchor_variant_rows(
+            &mut f,
+            idx,
+            st.ctx.has_cad_model,
+            st.ctx.pick_mode,
+            &setups_list,
+            &mut anchor_draft,
+            &mut switch_to_setup_xy,
+        ) {
+            anchor_update = Some((anchor_draft.clone(), lbl, coal));
+        }
 
         f.set_tip("Cursor grid step during viewport drawing")
             .row("2D Snap Grid", |ui| {
@@ -262,23 +341,51 @@ fn render_anchor_card(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
             });
     });
 
+    if let Some(new_name) = name_update {
+        let _ = st.execute_sketch_cmd(ProjectCommand::UpdateSketchMetadata {
+            sketch_idx: idx,
+            name: Some(new_name),
+            visible: None,
+            cut_depth_default: None,
+            anchor: None,
+            undo_label: Some("Rename Sketch".to_string()),
+            undo_coalesce_key: Some(format!("sk_name_{idx}")),
+        });
+    }
     if let Some(sid) = switch_to_setup_xy {
-        st.ctx.project.sketches[idx].anchor = SketchAnchor::SetupXy {
-            setup_id: sid,
-            plane_ref: SketchPlaneRef::StockTop,
-            z_offset: ParamLength::from_mm(0.0),
-        };
-        st.undo_info = Some(("Switch Sketch to Setup XY", None));
+        anchor_update = Some((
+            SketchAnchor::SetupXy {
+                setup_id: sid,
+                plane_ref: SketchPlaneRef::StockTop,
+                z_offset: ParamLength::from_mm(0.0),
+            },
+            "Switch Sketch to Setup XY",
+            None,
+        ));
+    }
+    if let Some((new_anchor, lbl, coal)) = anchor_update {
+        let _ = st.execute_sketch_cmd(ProjectCommand::UpdateSketchMetadata {
+            sketch_idx: idx,
+            name: None,
+            visible: None,
+            cut_depth_default: None,
+            anchor: Some(new_anchor),
+            undo_label: Some(lbl.to_string()),
+            undo_coalesce_key: coal,
+        });
     }
 }
 
 fn render_anchor_variant_rows(
     f: &mut InspectorForm<'_>,
-    st: &mut SketchUiState<'_>,
+    sketch_idx: usize,
+    has_cad: bool,
+    pick_mode: &mut ViewportPickMode,
+    setups_list: &[(String, String)],
+    anchor: &mut SketchAnchor,
     switch_to_setup_xy: &mut Option<String>,
-) {
-    let sketch_idx = st.ctx.sketch_idx;
-    let has_cad = st.ctx.has_cad_model;
+) -> Option<(&'static str, Option<String>)> {
+    let mut edited: Option<(&'static str, Option<String>)> = None;
     let rebind = ViewportPickMode::RebindSketchHostFace { sketch_idx };
     let z_undo = || {
         Some((
@@ -287,23 +394,8 @@ fn render_anchor_variant_rows(
         ))
     };
 
-    if st.ctx.project.setups.len() > 1 {
-        let setups_list: Vec<(String, String)> = st
-            .ctx
-            .project
-            .setups
-            .iter()
-            .map(|s| {
-                (
-                    s.id.clone(),
-                    format!("{} [{}]", s.name, s.wcs_slot.short_code()),
-                )
-            })
-            .collect();
-        let cur_setup_id = st.ctx.project.sketches[sketch_idx]
-            .anchor
-            .setup_id()
-            .to_string();
+    if setups_list.len() > 1 {
+        let cur_setup_id = anchor.setup_id().to_string();
         let cur_label = setups_list
             .iter()
             .find(|(id, _)| id == &cur_setup_id)
@@ -318,7 +410,7 @@ fn render_anchor_variant_rows(
                 .truncate()
                 .selected_text(cur_label)
                 .show_ui(ui, |ui| {
-                    for (sid, slbl) in &setups_list {
+                    for (sid, slbl) in setups_list {
                         ui.selectable_value(&mut chosen_setup_id, sid.clone(), slbl)
                             .on_hover_text(format!("Anchor this 2D Sketch to {slbl}"));
                     }
@@ -327,15 +419,12 @@ fn render_anchor_variant_rows(
                 .on_hover_text("Choose which Setup WCS frame hosts this 2D Sketch");
         });
         if chosen_setup_id != cur_setup_id {
-            st.ctx.project.sketches[sketch_idx]
-                .anchor
-                .set_setup_id(chosen_setup_id);
-            st.undo_info = Some(("Reassign Sketch Setup", None));
-            st.rebuild_needed = true;
+            anchor.set_setup_id(chosen_setup_id);
+            edited = Some(("Reassign Sketch Setup", None));
         }
     }
 
-    match &mut st.ctx.project.sketches[sketch_idx].anchor {
+    match anchor {
         SketchAnchor::SetupXy {
             plane_ref,
             z_offset,
@@ -350,21 +439,21 @@ fn render_anchor_variant_rows(
                     "Change Sketch Plane",
                 )
             {
-                st.undo_info = Some(("Change Sketch Plane", None));
+                edited = Some(("Change Sketch Plane", None));
             }
             if f.set_tip("Signed normal offset from host plane").len(
                 "Z Offset",
                 z_offset,
                 "Edit Sketch Z Offset",
             ) {
-                st.undo_info = z_undo();
+                edited = z_undo();
             }
             if has_cad {
                 f.set_tip("Click a planar STEP face to anchor")
                     .row("3D Host Face", |ui| {
                         viewport_pick_toggle(
                             ui,
-                            st.ctx.pick_mode,
+                            pick_mode,
                             rebind,
                             "Attach to 3D Face…",
                             "Picking Host Face…",
@@ -386,7 +475,7 @@ fn render_anchor_variant_rows(
                     if has_cad {
                         viewport_pick_toggle(
                             ui,
-                            st.ctx.pick_mode,
+                            pick_mode,
                             rebind,
                             "Re-Pick…",
                             "Picking Face…",
@@ -412,7 +501,7 @@ fn render_anchor_variant_rows(
                     "Change Face Sketch Origin",
                 )
             {
-                st.undo_info = Some(("Change Face Sketch Origin", None));
+                edited = Some(("Change Face Sketch Origin", None));
             }
             if f.set_tip("Rotate the sketch +X axis in-plane around the host face normal (degrees)")
                 .angle_deg(
@@ -424,17 +513,18 @@ fn render_anchor_variant_rows(
                     "Clock Face Sketch +X",
                 )
             {
-                st.undo_info = Some(("Clock Face Sketch +X", Some(format!("sk_clk_{sketch_idx}"))));
+                edited = Some(("Clock Face Sketch +X", Some(format!("sk_clk_{sketch_idx}"))));
             }
             if f.set_tip("Signed normal offset from host plane").len(
                 "Z Offset",
                 z_offset,
                 "Edit Sketch Z Offset",
             ) {
-                st.undo_info = z_undo();
+                edited = z_undo();
             }
         }
     }
+    edited
 }
 
 fn render_authoring_card(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
@@ -454,8 +544,8 @@ fn render_authoring_card(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
 
     ui.add_space(4.0);
     ui.colored_label(tok.text_secondary, "Quick Insert at (0, 0):");
+    let mut clicked_preset: Option<(u8, &'static str, Option<&'static str>)> = None;
     ui.horizontal_wrapped(|ui| {
-        let sk = &mut st.ctx.project.sketches[sketch_idx];
         for (spec, btn_lbl, undo_lbl, sub_layer) in QUICK_SPECS {
             if ui
                 .small_button(btn_lbl)
@@ -464,22 +554,31 @@ fn render_authoring_card(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
                 ))
                 .clicked()
             {
-                let n = sk.entities.len() + 1;
-                sk.entities.push(ent_entry(n, spec, sub_layer));
-                *st.ctx.selected_entity_idx = Some(sk.entities.len() - 1);
-                st.undo_info = Some((undo_lbl, None));
-                st.rebuild_needed = true;
+                clicked_preset = Some((spec, undo_lbl, sub_layer));
             }
         }
     });
+    if let Some((spec, undo_lbl, sub_layer)) = clicked_preset
+        && let Ok(CommandOutcome::SketchEntityAdded { entity_idx, .. }) =
+            st.execute_sketch_cmd(ProjectCommand::AddSketchEntity {
+                sketch_idx,
+                entity: SketchEntityInsert::Preset {
+                    spec,
+                    sub_layer: sub_layer.map(str::to_string),
+                },
+                undo_label: Some(undo_lbl.to_string()),
+            })
+    {
+        *st.ctx.selected_entity_idx = Some(entity_idx);
+    }
 }
 
 fn render_entities_card(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
     let idx = st.ctx.sketch_idx;
     let tok = ThemeTokens::from_ui(ui);
-    let u = st.ctx.project.display_units;
+    let u = st.ctx.doc_session.doc().display_units;
 
-    if st.ctx.project.sketches[idx].entities.is_empty() {
+    if st.ctx.doc_session.doc().sketches[idx].entities.is_empty() {
         inline_banner(
             ui,
             BannerKind::Info,
@@ -491,7 +590,7 @@ fn render_entities_card(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
 
     ui.add_space(4.0);
     {
-        let sk = &st.ctx.project.sketches[idx];
+        let sk = &st.ctx.doc_session.doc().sketches[idx];
         let sz = sk.exact_aabb().size();
         let islands: usize = sk.regions.iter().map(|r| r.islands_cw.len()).sum();
         let (sx, sy, nr) = (
@@ -539,7 +638,11 @@ fn render_entity_scroll_list(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
         .id_salt(("sk_ent_scroll", idx))
         .max_height(155.0)
         .show(ui, |ui| {
-            for (ei, entry) in st.ctx.project.sketches[idx].entities.iter().enumerate() {
+            for (ei, entry) in st.ctx.doc_session.doc().sketches[idx]
+                .entities
+                .iter()
+                .enumerate()
+            {
                 let tag = if entry.is_construction { "[C] " } else { "" };
                 let lbl = format!("{tag}[{}] {}", entry.entity.kind_label(), entry.name);
                 match selectable_crud_row(
@@ -557,22 +660,24 @@ fn render_entity_scroll_list(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
             }
         });
 
-    if let Some(di) = dup_idx {
-        let sk = &mut st.ctx.project.sketches[idx];
-        let mut c = sk.entities[di].clone();
-        c.id = format!("{}_copy_{}", c.id, sk.entities.len() + 1);
-        c.name = format!("{} Copy", c.name);
-        sk.entities.push(c);
-        *st.ctx.selected_entity_idx = Some(sk.entities.len() - 1);
-        st.undo_info = Some(("Duplicate Sketch Entity", None));
-        st.rebuild_needed = true;
+    if let Some(di) = dup_idx
+        && let Ok(CommandOutcome::SketchEntityDuplicated { new_idx, .. }) =
+            st.execute_sketch_cmd(ProjectCommand::DuplicateSketchEntity {
+                sketch_idx: idx,
+                entity_idx: di,
+            })
+    {
+        *st.ctx.selected_entity_idx = Some(new_idx);
     }
-    if let Some(ri) = remove_idx {
-        let sk = &mut st.ctx.project.sketches[idx];
-        sk.entities.remove(ri);
-        *st.ctx.selected_entity_idx = sk.entities.len().checked_sub(1);
-        st.undo_info = Some(("Delete Sketch Entity", None));
-        st.rebuild_needed = true;
+    if let Some(ri) = remove_idx
+        && let Ok(CommandOutcome::SketchEntityRemoved {
+            remaining_entities, ..
+        }) = st.execute_sketch_cmd(ProjectCommand::RemoveSketchEntity {
+            sketch_idx: idx,
+            entity_idx: ri,
+        })
+    {
+        *st.ctx.selected_entity_idx = remaining_entities.checked_sub(1);
     }
 }
 
@@ -585,73 +690,97 @@ fn is_sketch_pick_mode(mode: ViewportPickMode, sketch_idx: usize) -> bool {
     )
 }
 
-pub(crate) use chip_project::mark_sketch_dependent_ops_dirty;
-pub(crate) use chip_sketch::create_default_sketch_entity;
-
-fn ent_entry(n: usize, spec: u8, sub_layer: Option<&str>) -> SketchEntityEntry {
-    create_default_sketch_entity(n, spec, sub_layer)
-}
-
 fn create_quick_sketch_op(
     ctx: &mut SketchInspectorCtx<'_>,
     kind: OperationKind,
 ) -> Option<SketchInspectorAction> {
     let (s_idx, sk_idx) = (ctx.active_setup_idx, ctx.sketch_idx);
-    if s_idx >= ctx.project.setups.len() || sk_idx >= ctx.project.sketches.len() {
+    let (sketch_id, sk_name, sel_item, op_label) = {
+        let doc = ctx.doc_session.doc();
+        let setup = doc.setups.get(s_idx)?;
+        let sk = doc.sketches.get(sk_idx)?;
+        let sketch_id = sk.id.clone();
+        let sk_name = sk.name.clone();
+        let sel_item = if let Some(ei) = *ctx.selected_entity_idx
+            && let Some(ent) = sk.entities.get(ei)
+        {
+            GeometrySelectionItem::SketchEntity {
+                sketch_id: sketch_id.clone(),
+                entity_id: ent.id.clone(),
+                reverse: false,
+                side_flip: false,
+            }
+        } else {
+            GeometrySelectionItem::SketchLayerAll {
+                sketch_id: sketch_id.clone(),
+                sub_layer: None,
+                reverse: false,
+                side_flip: false,
+            }
+        };
+        let n = setup.operations.len() + 1;
+        let op_label = match kind {
+            OperationKind::ChamferTrace => format!("2D Trace {n} ({sk_name})"),
+            _ => format!("{} {n} ({sk_name})", kind.default_name()),
+        };
+        (sketch_id, sk_name, sel_item, op_label)
+    };
+    let _ = (sketch_id, sk_name);
+
+    let Ok(CommandOutcome::OperationAdded { op_idx, .. }) =
+        ctx.doc_session.execute(ProjectCommand::AddOperation {
+            setup_idx: s_idx,
+            kind,
+            adaptive_2d: false,
+            name: Some(op_label),
+            tool_library: None,
+            explicit_id: None,
+            tool_id: None,
+        })
+    else {
         return None;
-    }
-    let undo_msg = format!("Add {} from Sketch", kind.label());
-    ctx.history.record_before_edit(undo_msg, None, ctx.project);
-    let sk = &ctx.project.sketches[sk_idx];
-    let (sketch_id, sk_name) = (sk.id.clone(), sk.name.clone());
-    let sel_item = if let Some(ei) = *ctx.selected_entity_idx
-        && let Some(ent) = sk.entities.get(ei)
-    {
-        GeometrySelectionItem::SketchEntity {
-            sketch_id,
-            entity_id: ent.id.clone(),
-            reverse: false,
-            side_flip: false,
-        }
-    } else {
-        GeometrySelectionItem::SketchLayerAll {
-            sketch_id,
-            sub_layer: None,
-            reverse: false,
-            side_flip: false,
-        }
     };
 
-    let n = ctx.project.setups[s_idx].operations.len() + 1;
-    let op_label = match kind {
-        OperationKind::ChamferTrace => format!("2D Trace {n} ({sk_name})"),
-        _ => format!("{} {n} ({sk_name})", kind.default_name()),
-    };
-    let mut op = Operation::new(format!("op_{s_idx}_{n}"), op_label, kind);
-    op.selections.push(sel_item);
-    if kind == OperationKind::ChamferTrace
-        && let StrategyParams::ChamferTrace(p) = op.strategy_mut()
-    {
-        p.mode = ChamferTraceMode::CurveTrace;
-        p.trace_compensation = ContourCompensation::CenterOff;
-        p.trace_axial_offset = ParamLength::from_mm(0.3);
+    if kind == OperationKind::ChamferTrace {
+        if let Some(mut op) = ctx
+            .doc_session
+            .doc()
+            .setups
+            .get(s_idx)
+            .and_then(|s| s.operations.get(op_idx))
+            .cloned()
+        {
+            op.selections.push(sel_item);
+            if let StrategyParams::ChamferTrace(p) = op.strategy_mut() {
+                p.mode = ChamferTraceMode::CurveTrace;
+                p.trace_compensation = ContourCompensation::CenterOff;
+                p.trace_axial_offset = ParamLength::from_mm(0.3);
+            }
+            let _ = ctx
+                .doc_session
+                .execute(ProjectCommand::UpdateOperationConfig {
+                    setup_idx: s_idx,
+                    op_idx,
+                    operation: Box::new(op),
+                    undo_label: Some("Configure 2D Trace from Sketch".to_string()),
+                    embed_tools: Vec::new(),
+                });
+        }
+    } else {
+        let _ = ctx
+            .doc_session
+            .execute(ProjectCommand::SetOperationSelections {
+                setup_idx: s_idx,
+                op_idx,
+                target: SelectionTarget::Machining,
+                mode: SelectionEditMode::Replace,
+                items: vec![sel_item],
+            });
     }
-    if let Some(t) = ctx
-        .project
-        .tools
-        .iter()
-        .find(|t| kind.is_compatible_with_tool(t))
-    {
-        let material = ctx.project.effective_workpiece_material();
-        op.tool_id = Some(t.id.clone());
-        op.preset_id =
-            chip_tools::match_best_preset_for_material(t, &material).map(|p| p.id.clone());
-    }
-    let ops = &mut ctx.project.setups[s_idx].operations;
-    ops.push(op);
+
     Some(SketchInspectorAction::FocusOperation {
         setup_idx: s_idx,
-        op_idx: ops.len() - 1,
+        op_idx,
     })
 }
 
@@ -662,7 +791,7 @@ mod tests {
         GeometrySelectionItem, Operation, OperationKind, OperationStatus, Setup, WorkOffsetSlot,
     };
     use chip_math::{DisplayUnit, EvalContext, ParamLength};
-    use chip_project::{ProjectDocument, UndoHistory};
+    use chip_project::{ProjectDocument, ProjectSession};
     use chip_sketch::{
         SketchAnchor, SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer,
         SketchPlaneRef, SketchTextSpec,
@@ -769,7 +898,7 @@ mod tests {
 
         let ctx = egui::Context::default();
         let eval_ctx = EvalContext::new(DisplayUnit::Millimeter);
-        let mut history = UndoHistory::default();
+        let mut session = ProjectSession::new(project);
         let mut sel_ent = Some(0);
         let mut snap = Some(1.0);
         let mut author_start = None;
@@ -790,13 +919,12 @@ mod tests {
                         let _ = show_sketch_inspector(
                             ui,
                             SketchInspectorCtx {
-                                project: &mut project,
+                                doc_session: &mut session,
                                 sketch_idx: 0,
                                 active_setup_idx: 0,
                                 selected_entity_idx: &mut sel_ent,
                                 snap_grid_mm: &mut snap,
                                 author_start_xy: &mut author_start,
-                                history: &mut history,
                                 pick_mode: &mut pick_mode,
                                 eval_ctx: &eval_ctx,
                                 has_cad_model: false,
@@ -837,17 +965,14 @@ mod tests {
             .expect("Setup 2 must appear in reassignment dropdown");
         let _ = run_frame(click(setup2_pt));
 
-        assert_eq!(project.sketches[0].anchor.setup_id(), "setup_2");
+        assert_eq!(session.doc().sketches[0].anchor.setup_id(), "setup_2");
         assert_eq!(
-            project.setups[0].operations[0].runtime_status,
+            session.doc().setups[0].operations[0].runtime_status,
             OperationStatus::Dirty,
             "sketch-dependent operation must be marked Dirty after Setup reassignment"
         );
-        assert_eq!(
-            history.undo(&mut project).as_deref(),
-            Some("Reassign Sketch Setup")
-        );
-        assert_eq!(project.sketches[0].anchor.setup_id(), "setup_1");
+        assert_eq!(session.undo().as_deref(), Some("Reassign Sketch Setup"));
+        assert_eq!(session.doc().sketches[0].anchor.setup_id(), "setup_1");
     }
 
     #[test]
@@ -908,7 +1033,7 @@ mod tests {
 
         let ctx = egui::Context::default();
         let eval_ctx = EvalContext::new(DisplayUnit::Millimeter);
-        let mut history = UndoHistory::default();
+        let mut session = ProjectSession::new(project);
         let mut sel_ent = Some(0);
         let mut snap = Some(1.0);
         let mut author_start = None;
@@ -929,13 +1054,12 @@ mod tests {
                         let _ = show_sketch_inspector(
                             ui,
                             SketchInspectorCtx {
-                                project: &mut project,
+                                doc_session: &mut session,
                                 sketch_idx: 0,
                                 active_setup_idx: 0,
                                 selected_entity_idx: &mut sel_ent,
                                 snap_grid_mm: &mut snap,
                                 author_start_xy: &mut author_start,
-                                history: &mut history,
                                 pick_mode: &mut pick_mode,
                                 eval_ctx: &eval_ctx,
                                 has_cad_model: false,
@@ -980,27 +1104,30 @@ mod tests {
             .expect("Center at Origin button must render");
         let _ = run_frame(click(center_btn));
 
-        let centered = project.sketches[0].bounding_box_2d().unwrap().center();
+        let centered = session.doc().sketches[0]
+            .bounding_box_2d()
+            .unwrap()
+            .center();
         assert!(
             centered.length() < 1e-4,
             "expected centered at (0,0), got {centered:?}"
         );
         assert_eq!(
-            project.setups[0].operations[0].runtime_status,
+            session.doc().setups[0].operations[0].runtime_status,
             OperationStatus::Dirty,
             "sketch-dependent operation must be marked Dirty"
         );
-        assert_eq!(
-            history.undo(&mut project).as_deref(),
-            Some("Transform Sketch Layer")
-        );
-        let restored = project.sketches[0].bounding_box_2d().unwrap().center();
+        assert_eq!(session.undo().as_deref(), Some("Transform Sketch Layer"));
+        let restored = session.doc().sketches[0]
+            .bounding_box_2d()
+            .unwrap()
+            .center();
         assert!((restored - orig_center).length() < 1e-4);
-        assert_eq!(
-            history.redo(&mut project).as_deref(),
-            Some("Transform Sketch Layer")
-        );
-        let re_centered = project.sketches[0].bounding_box_2d().unwrap().center();
+        assert_eq!(session.redo().as_deref(), Some("Transform Sketch Layer"));
+        let re_centered = session.doc().sketches[0]
+            .bounding_box_2d()
+            .unwrap()
+            .center();
         assert!(re_centered.length() < 1e-4);
     }
 
@@ -1037,7 +1164,7 @@ mod tests {
 
         let ctx = egui::Context::default();
         let eval_ctx = EvalContext::new(DisplayUnit::Millimeter);
-        let mut history = UndoHistory::default();
+        let mut session = ProjectSession::new(project);
         let mut sel_ent = Some(0);
         let mut snap = Some(1.0);
         let mut author_start = None;
@@ -1066,13 +1193,12 @@ mod tests {
                             let _ = show_sketch_inspector(
                                 ui,
                                 SketchInspectorCtx {
-                                    project: &mut project,
+                                    doc_session: &mut session,
                                     sketch_idx: 0,
                                     active_setup_idx: 0,
                                     selected_entity_idx: &mut sel_ent,
                                     snap_grid_mm: &mut snap,
                                     author_start_xy: &mut author_start,
-                                    history: &mut history,
                                     pick_mode: &mut pick_mode,
                                     eval_ctx: &eval_ctx,
                                     has_cad_model: false,
@@ -1133,3 +1259,6 @@ mod tests {
         assert!(settled_size.is_some());
     }
 }
+
+#[cfg(test)]
+mod sketch_command_tests;

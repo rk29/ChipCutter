@@ -1081,25 +1081,39 @@ mod tests {
         let (_, apply_acts) = run_modal(click_at(apply_btn_pos), &mut state, &project, &mut time);
         assert!(apply_acts.apply_matching_presets_to_ops);
 
-        history.record_before_edit("Apply Matching Material Presets", None, &project);
-        assert_eq!(project.apply_matching_presets_for_material(), 1);
+        let mut session = chip_project::ProjectSession::new(project.clone());
+        let outcome = session
+            .execute(chip_project::ProjectCommand::ApplyMatchingMaterialPresets {
+                workpiece_material: None,
+                undo_label: Some("Apply Matching Material Presets".to_string()),
+            })
+            .expect("apply matching presets");
+        assert!(matches!(
+            outcome,
+            chip_project::CommandOutcome::MaterialPresetsApplied {
+                updated_op_count: 1,
+                ..
+            }
+        ));
         assert_eq!(
-            project.setups[0].operations[0].preset_id.as_deref(),
+            session.doc().setups[0].operations[0].preset_id.as_deref(),
             Some("carvera_atc_al6063")
         );
         assert_eq!(
-            project.setups[0].operations[0].feed_overrides.spindle_rpm,
+            session.doc().setups[0].operations[0]
+                .feed_overrides
+                .spindle_rpm,
             Some(11_200.0),
             "Apply Matching Presets must preserve user feed_overrides"
         );
 
-        // Atomic Undo reverts Apply Matching Presets, then reverts Workpiece Material
+        // Atomic Undo reverts Apply Matching Presets, then history reverts Workpiece Material
         assert_eq!(
-            history.undo(&mut project).as_deref(),
+            session.undo().as_deref(),
             Some("Apply Matching Material Presets")
         );
         assert_eq!(
-            project.setups[0].operations[0].preset_id.as_deref(),
+            session.doc().setups[0].operations[0].preset_id.as_deref(),
             Some("carvera_atc_al6061")
         );
         assert_eq!(
@@ -1256,7 +1270,21 @@ mod tests {
         let (_, acts) = run_modal(click_at(apply_pos), &mut state, &project, &mut time);
         assert!(acts.apply_matching_presets_to_ops);
 
-        assert_eq!(project.apply_matching_presets_for_material(), 1);
+        let mut session = chip_project::ProjectSession::new(project);
+        let outcome = session
+            .execute(chip_project::ProjectCommand::ApplyMatchingMaterialPresets {
+                workpiece_material: None,
+                undo_label: None,
+            })
+            .expect("apply matching presets");
+        assert!(matches!(
+            outcome,
+            chip_project::CommandOutcome::MaterialPresetsApplied {
+                updated_op_count: 1,
+                ..
+            }
+        ));
+        project = session.doc().clone();
         assert_eq!(
             project.setups[0].operations[0].preset_id.as_deref(),
             Some(AUTO_MATERIAL_PRESET_ID)

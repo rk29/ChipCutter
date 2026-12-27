@@ -549,15 +549,26 @@ impl ChipCutterApp {
         let Some(tab) = self.tab_manager.active_tab_mut() else {
             return false;
         };
-        {
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit("Switch Machine (Keep Tools)", None, project);
-            let _ = project.apply_machine_tool_swap(
-                &commit.target_machine,
-                commit.sync_setups,
-                &commit.choices,
-                commit.prune_replaced_unused,
-            );
+        let choices = commit
+            .choices
+            .into_iter()
+            .map(|(k, v)| (k, chip_project::SwapToolChoice::from(v)))
+            .collect();
+        let ok = tab
+            .execute_command_with_context(
+                ProjectCommand::SwapProjectMachine {
+                    target_machine_id: commit.target_machine.id.clone(),
+                    target_machine_definition: Some(Box::new(commit.target_machine)),
+                    sync_setups: commit.sync_setups,
+                    choices,
+                    prune_unused: commit.prune_replaced_unused,
+                    undo_label: Some("Switch Machine (Keep Tools)".to_string()),
+                },
+                Some(&self.global_tools),
+            )
+            .is_ok();
+        if !ok {
+            return false;
         }
         tab.workers.cached_frame_geo = None;
         self.sync_active_machine_tools();

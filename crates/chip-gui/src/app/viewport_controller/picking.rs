@@ -8,7 +8,7 @@ use chip_cam::{
     resolve_sketch_world_frame_with_doc,
 };
 use chip_math::{DMat3, DMat4, DQuat, DVec2, DVec3, ParamLength, Ray3};
-use chip_project::{ProjectCommand, SelectionEditMode, SelectionTarget};
+use chip_project::{CommandOutcome, ProjectCommand, SelectionEditMode, SelectionTarget};
 use chip_sketch::{
     FaceSketchOriginMode, SketchAnchor, SketchLayer, SketchPickHit, pick_sketch_layer_2d,
 };
@@ -846,39 +846,47 @@ impl ProjectTab {
                     && matches!(face.surface, SurfaceKind::Plane { .. })
                     && let Some(bind) = self.bind_picked_face(fid)
                 {
-                    let (sk_idx, sk_name) = {
-                        let (project, history) = self.legacy_doc_and_history_mut();
-                        history.record_before_edit("Create Sketch on 3D Face", None, project);
-                        let setup_id = project
-                            .setups
-                            .get(setup_idx)
-                            .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
-                        let n = project.sketches.len() + 1;
-                        let mut sk = SketchLayer::new(
-                            format!("sketch_face_{n}"),
-                            format!("Sketch {n} (Face #{})", fid.0),
-                            setup_id.clone(),
-                        );
-                        sk.anchor = SketchAnchor::PlanarFace {
-                            setup_id,
-                            face_binding: cad_binding_to_sketch_face(&bind),
-                            origin_mode: FaceSketchOriginMode::FaceCentroid,
-                            x_axis_clock_deg: 0.0,
-                            z_offset: ParamLength::from_mm(0.0),
-                        };
-                        let name = sk.name.clone();
-                        project.sketches.push(sk);
-                        (project.sketches.len() - 1, name)
+                    let setup_id = self
+                        .project()
+                        .setups
+                        .get(setup_idx)
+                        .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
+                    let n = self.project().sketches.len() + 1;
+                    let mut sk = SketchLayer::new(
+                        String::new(),
+                        format!("Sketch {n} (Face #{})", fid.0),
+                        setup_id.clone(),
+                    );
+                    sk.anchor = SketchAnchor::PlanarFace {
+                        setup_id,
+                        face_binding: cad_binding_to_sketch_face(&bind),
+                        origin_mode: FaceSketchOriginMode::FaceCentroid,
+                        x_axis_clock_deg: 0.0,
+                        z_offset: ParamLength::from_mm(0.0),
                     };
-                    self.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx: sk_idx };
-                    self.selection.selected_sketch_entity_idx = None;
-                    self.selection.pick_mode = ViewportPickMode::InspectEntity;
-                    self.workers.cached_frame_geo = None;
-                    post.align_sketch = Some(sk_idx);
-                    self.logs.push(format!(
-                        "Attached associative 2D Sketch '{sk_name}' to planar B-Rep Face #{}.",
-                        fid.0
-                    ));
+                    if let Ok(CommandOutcome::SketchAdded {
+                        sketch_idx: sk_idx,
+                        name: sk_name,
+                        ..
+                    }) = self.execute_command_with_context(
+                        ProjectCommand::AddSketch {
+                            sketch: Box::new(sk),
+                            initial_transform: None,
+                            undo_label: Some("Create Sketch on 3D Face".to_string()),
+                        },
+                        None,
+                    ) {
+                        self.selection.inspector_focus =
+                            InspectorFocus::Sketch { sketch_idx: sk_idx };
+                        self.selection.selected_sketch_entity_idx = None;
+                        self.selection.pick_mode = ViewportPickMode::InspectEntity;
+                        self.workers.cached_frame_geo = None;
+                        post.align_sketch = Some(sk_idx);
+                        self.logs.push(format!(
+                            "Attached associative 2D Sketch '{sk_name}' to planar B-Rep Face #{}.",
+                            fid.0
+                        ));
+                    }
                 } else {
                     self.logs.push(
                         "Sketch on 3D Face requires clicking a planar B-Rep face.".to_string(),
@@ -892,21 +900,36 @@ impl ProjectTab {
                     && matches!(face.surface, SurfaceKind::Plane { .. })
                     && let Some(bind) = self.bind_picked_face(fid)
                 {
+                    let setup_id = self.project().sketches[sketch_idx]
+                        .anchor
+                        .setup_id()
+                        .to_string();
+                    let new_anchor = SketchAnchor::PlanarFace {
+                        setup_id,
+                        face_binding: cad_binding_to_sketch_face(&bind),
+                        origin_mode: FaceSketchOriginMode::FaceCentroid,
+                        x_axis_clock_deg: 0.0,
+                        z_offset: ParamLength::from_mm(0.0),
+                    };
+                    if self
+                        .execute_command_with_context(
+                            ProjectCommand::UpdateSketchMetadata {
+                                sketch_idx,
+                                name: None,
+                                visible: None,
+                                cut_depth_default: None,
+                                anchor: Some(new_anchor),
+                                undo_label: Some("Attach Sketch to 3D Face".to_string()),
+                                undo_coalesce_key: None,
+                            },
+                            None,
+                        )
+                        .is_ok()
                     {
-                        let (project, history) = self.legacy_doc_and_history_mut();
-                        history.record_before_edit("Attach Sketch to 3D Face", None, project);
-                        let setup_id = project.sketches[sketch_idx].anchor.setup_id().to_string();
-                        project.sketches[sketch_idx].anchor = SketchAnchor::PlanarFace {
-                            setup_id,
-                            face_binding: cad_binding_to_sketch_face(&bind),
-                            origin_mode: FaceSketchOriginMode::FaceCentroid,
-                            x_axis_clock_deg: 0.0,
-                            z_offset: ParamLength::from_mm(0.0),
-                        };
+                        self.selection.pick_mode = ViewportPickMode::InspectEntity;
+                        self.workers.cached_frame_geo = None;
+                        post.align_sketch = Some(sketch_idx);
                     }
-                    self.selection.pick_mode = ViewportPickMode::InspectEntity;
-                    self.workers.cached_frame_geo = None;
-                    post.align_sketch = Some(sketch_idx);
                 }
             }
             ViewportPickMode::PickKeepOutGeometry { region_idx } => match target {

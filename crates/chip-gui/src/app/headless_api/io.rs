@@ -400,12 +400,10 @@ impl ChipCutterApp {
             return Err("no active project tab".to_string());
         };
         let tab = &mut self.tab_manager.tabs[tab_idx];
-        let (project, history) = tab.doc_session.legacy_doc_and_history_mut();
         let rep = self.modals.vector_import.import_dxf_headless(
             bytes,
             opts,
-            project,
-            history,
+            &mut tab.doc_session,
             &mut tab.logs,
         )?;
         tab.workers.cached_frame_geo = None;
@@ -424,12 +422,10 @@ impl ChipCutterApp {
             return Err("no active project tab".to_string());
         };
         let tab = &mut self.tab_manager.tabs[tab_idx];
-        let (project, history) = tab.doc_session.legacy_doc_and_history_mut();
         let rep = self.modals.vector_import.import_svg_headless(
             bytes,
             opts,
-            project,
-            history,
+            &mut tab.doc_session,
             &mut tab.logs,
         )?;
         tab.workers.cached_frame_geo = None;

@@ -1,4 +1,6 @@
-use chip_project::{ProjectCommand, ProjectDocument, UndoHistory};
+use chip_project::{
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, SwapToolChoice,
+};
 
 use crate::{
     app::{ChipCutterApp, tabs::PendingCloseKind},
@@ -129,59 +131,88 @@ impl ChipCutterApp {
         pp_actions: crate::panels::project_properties::ProjectPropertiesActions,
     ) {
         if let Some(tab) = self.tab_manager.active_tab_mut() {
-            if let Some(new_name) = pp_actions.rename_project {
-                let trimmed = new_name.trim();
-                if !trimmed.is_empty() && trimmed != tab.project().project_name {
-                    let (project, history) = tab.legacy_doc_and_history_mut();
-                    history.record_before_edit("Rename Project", None, project);
-                    project.project_name = trimmed.to_string();
-                    let updated_name = project.project_name.clone();
-                    tab.logs
-                        .push(format!("Renamed project to '{updated_name}'."));
-                }
+            if let Some(new_name) = pp_actions.rename_project
+                && let Ok(CommandOutcome::ProjectPropertiesUpdated { changed: true, .. }) = tab
+                    .execute_command_with_context(
+                        ProjectCommand::UpdateProjectProperties {
+                            name: Some(new_name),
+                            display_units: None,
+                            workpiece_material: None,
+                            machine_id: None,
+                            machine_definition: None,
+                            sync_setups: false,
+                            apply_matching_presets: false,
+                            undo_label: Some("Rename Project".to_string()),
+                            undo_coalesce_key: None,
+                        },
+                        Some(&self.global_tools),
+                    )
+            {
+                let updated_name = tab.project().project_name.clone();
+                tab.logs
+                    .push(format!("Renamed project to '{updated_name}'."));
             }
             if let Some(new_units) = pp_actions.display_units_changed
-                && new_units != tab.project().display_units
+                && let Ok(CommandOutcome::ProjectPropertiesUpdated { changed: true, .. }) = tab
+                    .execute_command_with_context(
+                        ProjectCommand::UpdateProjectProperties {
+                            name: None,
+                            display_units: Some(new_units),
+                            workpiece_material: None,
+                            machine_id: None,
+                            machine_definition: None,
+                            sync_setups: false,
+                            apply_matching_presets: false,
+                            undo_label: Some("Change Display Units".to_string()),
+                            undo_coalesce_key: None,
+                        },
+                        Some(&self.global_tools),
+                    )
             {
-                {
-                    let (project, history) = tab.legacy_doc_and_history_mut();
-                    history.record_before_edit("Change Display Units", None, project);
-                    project.display_units = new_units;
-                }
                 tab.refresh_dependent_expressions();
             }
-            if let Some(new_mat) = pp_actions.workpiece_material_changed
-                && tab.project().workpiece_material.as_ref() != Some(&new_mat)
-            {
+            if let Some(new_mat) = pp_actions.workpiece_material_changed {
                 let coalesce_key = pp_actions
                     .workpiece_material_coalesce
-                    .then_some("project_workpiece_material_custom");
-                let mat_name = {
-                    let (project, history) = tab.legacy_doc_and_history_mut();
-                    history.record_before_edit("Change Workpiece Material", coalesce_key, project);
-                    project.workpiece_material = Some(new_mat);
-                    project.effective_workpiece_material().name
-                };
-                tab.logs
-                    .push(format!("Set project workpiece material to '{mat_name}'."));
-            }
-            if pp_actions.apply_matching_presets_to_ops {
-                let (needing, _) = tab.project().count_operations_needing_preset_match();
-                if needing > 0 {
-                    let (updated, mat_name) = {
-                        let (project, history) = tab.legacy_doc_and_history_mut();
-                        history.record_before_edit(
-                            "Apply Matching Material Presets",
-                            None,
-                            project,
-                        );
-                        let updated = project.apply_matching_presets_for_material();
-                        (updated, project.effective_workpiece_material().name)
-                    };
-                    tab.logs.push(format!(
-                        "Applied matching '{mat_name}' presets to {updated} operation(s) (user overrides preserved)."
-                    ));
+                    .then(|| "project_workpiece_material_custom".to_string());
+                if let Ok(CommandOutcome::ProjectPropertiesUpdated { changed: true, .. }) = tab
+                    .execute_command_with_context(
+                        ProjectCommand::UpdateProjectProperties {
+                            name: None,
+                            display_units: None,
+                            workpiece_material: Some(new_mat),
+                            machine_id: None,
+                            machine_definition: None,
+                            sync_setups: false,
+                            apply_matching_presets: false,
+                            undo_label: Some("Change Workpiece Material".to_string()),
+                            undo_coalesce_key: coalesce_key,
+                        },
+                        Some(&self.global_tools),
+                    )
+                {
+                    let mat_name = tab.project().effective_workpiece_material().name;
+                    tab.logs
+                        .push(format!("Set project workpiece material to '{mat_name}'."));
                 }
+            }
+            if pp_actions.apply_matching_presets_to_ops
+                && let Ok(CommandOutcome::MaterialPresetsApplied {
+                    material_name,
+                    updated_op_count,
+                    changed: true,
+                    ..
+                }) = tab.execute_command_with_context(
+                    ProjectCommand::ApplyMatchingMaterialPresets {
+                        workpiece_material: None,
+                        undo_label: Some("Apply Matching Material Presets".to_string()),
+                    },
+                    Some(&self.global_tools),
+                )
+            {
+                tab.logs.push(format!(
+                    "Applied matching '{material_name}' presets to {updated_op_count} operation(s) (user overrides preserved)."
+                ));
             }
         }
         if let Some(new_mid) = pp_actions.switch_machine_id {
@@ -249,10 +280,23 @@ impl ChipCutterApp {
             .find(|m| m.id.eq_ignore_ascii_case(&target_machine_id))
             .cloned()
         else {
-            if let Some(tab) = self.tab_manager.active_tab_mut() {
-                let (project, history) = tab.legacy_doc_and_history_mut();
-                history.record_before_edit("Change Target Machine", None, project);
-                project.machine_id = Some(target_machine_id);
+            if let Some(tab) = self.tab_manager.active_tab_mut()
+                && let Err(err) = tab.execute_command_with_context(
+                    ProjectCommand::UpdateProjectProperties {
+                        name: None,
+                        display_units: None,
+                        workpiece_material: None,
+                        machine_id: Some(target_machine_id),
+                        machine_definition: None,
+                        sync_setups,
+                        apply_matching_presets: false,
+                        undo_label: Some("Change Target Machine".to_string()),
+                        undo_coalesce_key: None,
+                    },
+                    Some(&self.global_tools),
+                )
+            {
+                tab.logs.push(format!("[MACHINES] Switch rejected: {err}"));
             }
             self.sync_active_machine_tools();
             return;
@@ -277,26 +321,39 @@ impl ChipCutterApp {
             );
         } else {
             if let Some(tab) = self.tab_manager.active_tab_mut() {
-                {
-                    let (project, history) = tab.legacy_doc_and_history_mut();
-                    let label = if same_machine {
-                        "Apply Machine Defaults"
-                    } else {
-                        "Change Target Machine"
-                    };
-                    history.record_before_edit(label, None, project);
-                    project.apply_machine_defaults(&target_machine, sync_setups);
-                }
-                tab.workers.cached_frame_geo = None;
-                let log_msg = if same_machine {
-                    format!("[MACHINES] Applied defaults for '{}'.", target_machine.name)
+                let label = if same_machine {
+                    "Apply Machine Defaults"
                 } else {
-                    format!(
-                        "[MACHINES] Switched project machine to '{}'.",
-                        target_machine.name
-                    )
+                    "Change Target Machine"
                 };
-                tab.logs.push(log_msg);
+                if tab
+                    .execute_command_with_context(
+                        ProjectCommand::UpdateProjectProperties {
+                            name: None,
+                            display_units: None,
+                            workpiece_material: None,
+                            machine_id: Some(target_machine.id.clone()),
+                            machine_definition: Some(Box::new(target_machine.clone())),
+                            sync_setups,
+                            apply_matching_presets: false,
+                            undo_label: Some(label.to_string()),
+                            undo_coalesce_key: None,
+                        },
+                        Some(&self.global_tools),
+                    )
+                    .is_ok()
+                {
+                    tab.workers.cached_frame_geo = None;
+                    let log_msg = if same_machine {
+                        format!("[MACHINES] Applied defaults for '{}'.", target_machine.name)
+                    } else {
+                        format!(
+                            "[MACHINES] Switched project machine to '{}'.",
+                            target_machine.name
+                        )
+                    };
+                    tab.logs.push(log_msg);
+                }
             }
             self.sync_active_machine_tools();
         }
@@ -305,12 +362,10 @@ impl ChipCutterApp {
     pub(crate) fn show_primary_modals(&mut self, ctx: &egui::Context) {
         let active_mid = self.active_machine_id_string();
         let tl_actions = if let Some(tab) = self.tab_manager.active_tab_mut() {
-            let (project, history) = tab.doc_session.legacy_doc_and_history_mut();
             self.modals.tool_library.show_with_machine(
                 ctx,
                 &mut self.global_tools,
-                project,
-                history,
+                &mut tab.doc_session,
                 &mut tab.logs,
                 Some(ToolLibraryMachineContext {
                     machines: &self.machines,
@@ -321,13 +376,11 @@ impl ChipCutterApp {
                 }),
             )
         } else if self.modals.tool_library.open {
-            let mut scratch_proj = ProjectDocument::new("Untitled Job");
-            let mut scratch_hist = UndoHistory::new(4);
+            let mut scratch_session = ProjectSession::new(ProjectDocument::new("Untitled Job"));
             self.modals.tool_library.show_with_machine(
                 ctx,
                 &mut self.global_tools,
-                &mut scratch_proj,
-                &mut scratch_hist,
+                &mut scratch_session,
                 &mut self.global_logs,
                 Some(ToolLibraryMachineContext {
                     machines: &self.machines,
@@ -401,7 +454,20 @@ impl ChipCutterApp {
                         self.push_log(format!("[MACHINES] {msg}"));
                         self.modals.tool_library.status_banner = Some(msg);
                         if let Some(tab) = self.tab_manager.active_tab_mut() {
-                            tab.legacy_doc_mut().machine_id = Some(cloned.id.clone());
+                            let _ = tab.execute_command_with_context(
+                                ProjectCommand::UpdateProjectProperties {
+                                    name: None,
+                                    display_units: None,
+                                    workpiece_material: None,
+                                    machine_id: Some(cloned.id.clone()),
+                                    machine_definition: Some(Box::new(cloned.clone())),
+                                    sync_setups: false,
+                                    apply_matching_presets: false,
+                                    undo_label: Some("Change Target Machine".to_string()),
+                                    undo_coalesce_key: None,
+                                },
+                                Some(&self.global_tools),
+                            );
                         }
                         self.machines.push(cloned);
                         self.sync_active_machine_tools();
@@ -461,8 +527,26 @@ impl ChipCutterApp {
             self.session.prefs.default_machine_id = def_mid;
         }
         if let Some(tl_mid) = mm_actions.open_tool_library_for_machine {
+            let target_def = self
+                .machines
+                .iter()
+                .find(|m| m.id.eq_ignore_ascii_case(&tl_mid))
+                .cloned();
             if let Some(tab) = self.tab_manager.active_tab_mut() {
-                tab.legacy_doc_mut().machine_id = Some(tl_mid);
+                let _ = tab.execute_command_with_context(
+                    ProjectCommand::UpdateProjectProperties {
+                        name: None,
+                        display_units: None,
+                        workpiece_material: None,
+                        machine_id: Some(tl_mid),
+                        machine_definition: target_def.map(Box::new),
+                        sync_setups: false,
+                        apply_matching_presets: false,
+                        undo_label: Some("Change Target Machine".to_string()),
+                        undo_coalesce_key: None,
+                    },
+                    Some(&self.global_tools),
+                );
             } else {
                 self.session.prefs.default_machine_id = tl_mid;
             }
@@ -511,24 +595,34 @@ impl ChipCutterApp {
 
         if let Some(commit) = self.modals.machine_tool_swap.show(ctx, self.theme) {
             if let Some(tab) = self.tab_manager.active_tab_mut() {
-                let summary = {
-                    let (project, history) = tab.legacy_doc_and_history_mut();
-                    history.record_before_edit("Switch Machine & Swap Tools", None, project);
-                    project.apply_machine_tool_swap(
-                        &commit.target_machine,
-                        commit.sync_setups,
-                        &commit.choices,
-                        commit.prune_replaced_unused,
-                    )
-                };
-                tab.workers.cached_frame_geo = None;
-                tab.logs.push(format!(
-                    "[MACHINES] Switched to '{}': swapped {} tool(s), updated {} op(s), removed {} unused tool(s).",
-                    commit.target_machine.name,
-                    summary.replaced_tool_count,
-                    summary.updated_operation_count,
-                    summary.pruned_unused_count
-                ));
+                let choices = commit
+                    .choices
+                    .into_iter()
+                    .map(|(k, v)| (k, SwapToolChoice::from(v)))
+                    .collect();
+                if let Ok(CommandOutcome::ProjectMachineSwapped {
+                    target_machine_name,
+                    summary,
+                    ..
+                }) = tab.execute_command_with_context(
+                    ProjectCommand::SwapProjectMachine {
+                        target_machine_id: commit.target_machine.id.clone(),
+                        target_machine_definition: Some(Box::new(commit.target_machine)),
+                        sync_setups: commit.sync_setups,
+                        choices,
+                        prune_unused: commit.prune_replaced_unused,
+                        undo_label: Some("Switch Machine & Swap Tools".to_string()),
+                    },
+                    Some(&self.global_tools),
+                ) {
+                    tab.workers.cached_frame_geo = None;
+                    tab.logs.push(format!(
+                        "[MACHINES] Switched to '{target_machine_name}': swapped {} tool(s), updated {} op(s), removed {} unused tool(s).",
+                        summary.replaced_tool_count,
+                        summary.updated_operation_count,
+                        summary.pruned_unused_count
+                    ));
+                }
             }
             self.sync_active_machine_tools();
         }
@@ -631,12 +725,25 @@ impl ChipCutterApp {
         }
         if let Some(new_units) = settings_actions.project_units_changed {
             if let Some(tab) = self.tab_manager.active_tab_mut() {
+                if tab
+                    .execute_command_with_context(
+                        ProjectCommand::UpdateProjectProperties {
+                            name: None,
+                            display_units: Some(new_units),
+                            workpiece_material: None,
+                            machine_id: None,
+                            machine_definition: None,
+                            sync_setups: false,
+                            apply_matching_presets: false,
+                            undo_label: Some("Change Display Units".to_string()),
+                            undo_coalesce_key: None,
+                        },
+                        Some(&self.global_tools),
+                    )
+                    .is_ok()
                 {
-                    let (project, history) = tab.legacy_doc_and_history_mut();
-                    history.record_before_edit("Change Display Units", None, project);
-                    project.display_units = new_units;
+                    tab.refresh_dependent_expressions();
                 }
-                tab.refresh_dependent_expressions();
             } else {
                 self.session.prefs.default_units = new_units;
             }
@@ -722,23 +829,23 @@ impl ChipCutterApp {
             if was_welcome {
                 let mut scratch_proj = ProjectDocument::new("Pure-2D Job");
                 scratch_proj.display_units = self.session.prefs.default_units;
-                let mut scratch_hist = UndoHistory::new(10);
+                let mut scratch_session = ProjectSession::new(scratch_proj);
                 let mut scratch_logs = Vec::new();
                 if let Some(vec_act) = self.modals.vector_import.show(
                     ctx,
                     VectorModalCtx {
-                        project: &mut scratch_proj,
+                        doc_session: &mut scratch_session,
                         project_file_path: None,
                         active_setup_idx: 0,
                         global_tools: &self.global_tools,
-                        history: &mut scratch_hist,
                         logs: &mut scratch_logs,
                     },
                 ) {
-                    let tab_name = scratch_proj.project_name.clone();
+                    let committed_doc = scratch_session.doc().clone();
+                    let tab_name = committed_doc.project_name.clone();
                     self.open_new_blank_tab(&tab_name);
                     if let Some(tab) = self.tab_manager.active_tab_mut() {
-                        tab.doc_session.replace_document(scratch_proj);
+                        tab.doc_session.replace_document(committed_doc);
                         tab.logs.extend(scratch_logs);
                         tab.workers.cached_frame_geo = None;
                         if matches!(vec_act, VectorModalAction::CreatedPure2dJob { .. }) {
@@ -753,20 +860,16 @@ impl ChipCutterApp {
             } else if let Some(tab) = self.tab_manager.active_tab_mut() {
                 let proj_path_clone = tab.session.project_file_path.clone();
                 let active_setup_idx = tab.selection.active_setup_idx;
-                let vec_act = {
-                    let (project, history) = tab.doc_session.legacy_doc_and_history_mut();
-                    self.modals.vector_import.show(
-                        ctx,
-                        VectorModalCtx {
-                            project,
-                            project_file_path: proj_path_clone.as_deref(),
-                            active_setup_idx,
-                            global_tools: &self.global_tools,
-                            history,
-                            logs: &mut tab.logs,
-                        },
-                    )
-                };
+                let vec_act = self.modals.vector_import.show(
+                    ctx,
+                    VectorModalCtx {
+                        doc_session: &mut tab.doc_session,
+                        project_file_path: proj_path_clone.as_deref(),
+                        active_setup_idx,
+                        global_tools: &self.global_tools,
+                        logs: &mut tab.logs,
+                    },
+                );
                 if let Some(vec_act) = vec_act {
                     match vec_act {
                         VectorModalAction::AppendedSketch { .. } => {

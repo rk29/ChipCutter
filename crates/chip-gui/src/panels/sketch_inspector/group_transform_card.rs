@@ -1,7 +1,6 @@
 //! Collapsible **Layer / Group Transform** card for [`super::show_sketch_inspector`].
 
-use std::path::Path;
-
+use chip_project::ProjectCommand;
 use chip_sketch::{SketchTransform2D, SketchTransformAnchor};
 
 use crate::{
@@ -83,14 +82,14 @@ impl GroupTransformCardState {
 
 pub(super) fn render_group_transform_card(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
     let idx = st.ctx.sketch_idx;
-    let display_unit = st.ctx.project.display_units;
+    let display_unit = st.ctx.doc_session.doc().display_units;
     let state_id = ui.make_persistent_id(("sk_grp_xform_state", idx));
     let mut card = ui
         .data_mut(|d| d.get_temp::<GroupTransformCardState>(state_id))
         .unwrap_or_default();
 
     let (bbox_opt, ent_count, reg_count) = {
-        let sk = &st.ctx.project.sketches[idx];
+        let sk = &st.ctx.doc_session.doc().sketches[idx];
         (sk.bounding_box_2d(), sk.entities.len(), sk.regions.len())
     };
 
@@ -282,18 +281,17 @@ pub(super) fn render_group_transform_card(ui: &mut egui::Ui, st: &mut SketchUiSt
     });
 
     if let Some(xform) = apply_xform {
-        let dir = st.ctx.project_file.and_then(Path::parent);
-        let fonts = st.ctx.project.load_custom_fonts(dir);
-        let fonts_opt = (!fonts.is_empty()).then_some(&fonts);
-        match st.ctx.project.sketches[idx].transform_entities(&xform, fonts_opt) {
+        match st.execute_sketch_cmd(ProjectCommand::TransformSketchLayer {
+            sketch_idx: idx,
+            transform: xform,
+            undo_label: Some("Transform Sketch Layer".to_string()),
+        }) {
             Ok(_) => {
                 if reset_after {
                     card.reset_deltas();
                 } else {
                     card.error = None;
                 }
-                st.undo_info = Some(("Transform Sketch Layer", None));
-                st.rebuild_needed = true;
             }
             Err(e) => {
                 card.error = Some(e.to_string());

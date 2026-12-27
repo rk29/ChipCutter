@@ -6,10 +6,10 @@ use chip_cam::{
     StrategyParams, WcsConfig, extract_selection_features_with_sketches,
 };
 use chip_math::{ArcPolyline2D, ParamLength};
-use chip_project::{CommandError, CommandOutcome, ProjectCommand, mark_sketch_dependent_ops_dirty};
+use chip_project::{CommandError, CommandOutcome, ProjectCommand, SketchEntityInsert};
 use chip_sketch::{
-    PointPatternSpec, SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer,
-    SketchTextSpec, validate_ttf_font_bytes,
+    SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer, SketchTextSpec,
+    validate_ttf_font_bytes,
 };
 
 use crate::{app::ChipCutterApp, panels::InspectorFocus};
@@ -379,17 +379,21 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        let Some(sk) = tab.project().sketches.get(sketch_idx) else {
-            return Err(format!("invalid sketch index {sketch_idx}"));
-        };
-        if entity_idx >= sk.entities.len() {
-            return Err(format!(
-                "invalid sketch entity index {entity_idx} for sketch {sketch_idx}"
-            ));
-        }
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit("Edit Sketch Entity Name", None, project);
-        project.sketches[sketch_idx].entities[entity_idx].name = new_name;
+        tab.execute_command_with_context(
+            ProjectCommand::UpdateSketchEntity {
+                sketch_idx,
+                entity_idx,
+                id: None,
+                name: Some(new_name),
+                sub_layer: None,
+                is_construction: None,
+                entity: None,
+                undo_label: Some("Edit Sketch Entity Name".to_string()),
+                undo_coalesce_key: None,
+            },
+            Some(&self.global_tools),
+        )
+        .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -407,19 +411,31 @@ impl ChipCutterApp {
     }
 
     /// Executes a CAD-aware typed [`ProjectCommand`] against the active tab's
-    /// [`chip_project::ProjectSession`] with loaded part CAD documents and primary CAD context,
-    /// invalidating composed setup & preview caches on success.
+    /// [`chip_project::ProjectSession`] with loaded part CAD documents, primary CAD, tool library,
+    /// custom fonts, and project directory context, invalidating composed setup & preview caches
+    /// on success.
     pub fn execute_project_command_with_context_headless(
         &mut self,
         cmd: ProjectCommand,
     ) -> Result<CommandOutcome, CommandError> {
         let part_cads = self.part_cad_docs_headless();
+        let global_tools = self.global_tools.clone();
         let outcome = {
             let tab = self.ensure_active_tab_mut();
             let primary_cad = tab.effective_cad_arc().map(|(c, _)| c);
-            let mut qctx = chip_project::QueryContext::empty().with_cad_docs(&part_cads);
+            let proj_dir = tab.active_project_dir().map(std::path::Path::to_path_buf);
+            let custom_fonts = tab.project().load_custom_fonts(proj_dir.as_deref());
+            let mut qctx = chip_project::QueryContext::empty()
+                .with_cad_docs(&part_cads)
+                .with_tool_library(&global_tools);
             if let Some(ref primary) = primary_cad {
                 qctx = qctx.with_primary_cad(primary.as_ref());
+            }
+            if !custom_fonts.is_empty() {
+                qctx = qctx.with_custom_fonts(&custom_fonts);
+            }
+            if let Some(dir) = proj_dir.as_deref() {
+                qctx = qctx.with_project_dir(dir);
             }
             let outcome = tab.doc_session.execute_with_context(cmd, &qctx)?;
             tab.assets.invalidate_composed_cache();
@@ -518,11 +534,19 @@ impl ChipCutterApp {
     /// Appends `sketch` to the active project with atomic Undo, focuses it in the inspector, and
     /// returns its index in the active tab's `project.sketches`.
     pub fn add_sketch_headless(&mut self, sketch: SketchLayer) -> usize {
+        let global_tools = self.global_tools.clone();
         let tab = self.ensure_active_tab_mut();
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit("Add 2D Sketch", None, project);
-        project.sketches.push(sketch);
-        let idx = project.sketches.len().saturating_sub(1);
+        let idx = match tab.execute_command_with_context(
+            ProjectCommand::AddSketch {
+                sketch: Box::new(sketch),
+                initial_transform: None,
+                undo_label: Some("Add 2D Sketch".to_string()),
+            },
+            Some(&global_tools),
+        ) {
+            Ok(CommandOutcome::SketchAdded { sketch_idx, .. }) => sketch_idx,
+            _ => tab.project().sketches.len().saturating_sub(1),
+        };
         tab.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx: idx };
         tab.selection.selected_sketch_entity_idx = None;
         tab.workers.cached_frame_geo = None;
@@ -541,20 +565,21 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        let Some(sk) = tab.project().sketches.get(sketch_idx) else {
-            return Err(format!("invalid sketch index {sketch_idx}"));
-        };
-        if entity_idx >= sk.entities.len() {
-            return Err(format!(
-                "invalid sketch entity index {entity_idx} for sketch {sketch_idx}"
-            ));
-        }
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit("Set Sketch Entity Construction", None, project);
-        project.sketches[sketch_idx].entities[entity_idx].is_construction = is_construction;
-        project.sketches[sketch_idx].rebuild_regions(None);
-        let sk_id = project.sketches[sketch_idx].id.clone();
-        mark_sketch_dependent_ops_dirty(project, &sk_id);
+        tab.execute_command_with_context(
+            ProjectCommand::UpdateSketchEntity {
+                sketch_idx,
+                entity_idx,
+                id: None,
+                name: None,
+                sub_layer: None,
+                is_construction: Some(is_construction),
+                entity: None,
+                undo_label: Some("Set Sketch Entity Construction".to_string()),
+                undo_coalesce_key: None,
+            },
+            Some(&self.global_tools),
+        )
+        .map_err(|e| e.to_string())?;
         tab.workers.cached_frame_geo = None;
         Ok(())
     }
@@ -566,38 +591,29 @@ impl ChipCutterApp {
         sketch_idx: usize,
         entry: SketchEntityEntry,
     ) -> Result<(), String> {
-        let (setup_idx_opt, sk_id) = {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
-            if sketch_idx >= tab.project().sketches.len() {
-                return Err(format!("invalid sketch index {sketch_idx}"));
-            }
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit("Add Sketch Entity", None, project);
-            project.sketches[sketch_idx].entities.push(entry);
-            let setup_id = project.sketches[sketch_idx].anchor.setup_id().to_string();
-            let sk_id = project.sketches[sketch_idx].id.clone();
-            let s_idx = project.setups.iter().position(|s| s.id == setup_id);
-            if let Some(idx) = s_idx {
-                tab.selection.active_setup_idx = idx;
-            }
-            (s_idx, sk_id)
-        };
-        if setup_idx_opt.is_some()
-            && let Ok(resolved) = self.resolve_active_setup_headless()
-            && let Some(tab) = self.tab_manager.active_tab_mut()
-        {
-            let eval_ctx = resolved.eval_context(tab.project().display_units);
-            tab.legacy_doc_mut().sketches[sketch_idx].reevaluate(&eval_ctx);
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        let owning_setup_idx = tab.project().sketches.get(sketch_idx).and_then(|sk| {
+            let sid = sk.anchor.setup_id();
+            tab.project().setups.iter().position(|s| s.id == sid)
+        });
+        tab.execute_command_with_context(
+            ProjectCommand::AddSketchEntity {
+                sketch_idx,
+                entity: SketchEntityInsert::Entry {
+                    entry: Box::new(entry),
+                },
+                undo_label: Some("Add Sketch Entity".to_string()),
+            },
+            Some(&self.global_tools),
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(s_idx) = owning_setup_idx {
+            tab.selection.active_setup_idx = s_idx;
         }
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
-            let project = tab.legacy_doc_mut();
-            project.sketches[sketch_idx].rebuild_regions(None);
-            mark_sketch_dependent_ops_dirty(project, &sk_id);
-            tab.workers.cached_frame_geo = None;
-        }
+        tab.workers.cached_frame_geo = None;
         Ok(())
     }
 
@@ -659,64 +675,18 @@ impl ChipCutterApp {
                 "entity '{entity_id}' not found in sketch {sketch_idx}"
             ));
         };
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit("Move Sketch Entity", None, project);
-        match &mut project.sketches[sketch_idx].entities[ent_idx].entity {
-            SketchEntity::Rectangle { x, y, .. } | SketchEntity::Slot { x, y, .. } => {
-                *x = ParamLength::from_mm(x.value_mm + dx_mm);
-                *y = ParamLength::from_mm(y.value_mm + dy_mm);
-            }
-            SketchEntity::Circle {
-                center_x,
-                center_y,
-                center_xy,
-                ..
-            } => {
-                if let Some(legacy) = center_xy.take() {
-                    *center_x = ParamLength::from_mm(legacy.x);
-                    *center_y = ParamLength::from_mm(legacy.y);
-                }
-                *center_x = ParamLength::from_mm(center_x.value_mm + dx_mm);
-                *center_y = ParamLength::from_mm(center_y.value_mm + dy_mm);
-            }
-            SketchEntity::RegularPolygon {
-                center_x, center_y, ..
-            } => {
-                *center_x = ParamLength::from_mm(center_x.value_mm + dx_mm);
-                *center_y = ParamLength::from_mm(center_y.value_mm + dy_mm);
-            }
-            SketchEntity::Polyline {
-                translate_x,
-                translate_y,
-                ..
-            } => {
-                *translate_x = ParamLength::from_mm(translate_x.value_mm + dx_mm);
-                *translate_y = ParamLength::from_mm(translate_y.value_mm + dy_mm);
-            }
-            SketchEntity::PointPattern(PointPatternSpec::Single { x, y, .. }) => {
-                *x = ParamLength::from_mm(x.value_mm + dx_mm);
-                *y = ParamLength::from_mm(y.value_mm + dy_mm);
-            }
-            SketchEntity::PointPattern(PointPatternSpec::LinearGrid {
-                origin_x, origin_y, ..
-            }) => {
-                *origin_x = ParamLength::from_mm(origin_x.value_mm + dx_mm);
-                *origin_y = ParamLength::from_mm(origin_y.value_mm + dy_mm);
-            }
-            SketchEntity::PointPattern(PointPatternSpec::BoltCircle {
-                center_x, center_y, ..
-            }) => {
-                *center_x = ParamLength::from_mm(center_x.value_mm + dx_mm);
-                *center_y = ParamLength::from_mm(center_y.value_mm + dy_mm);
-            }
-            SketchEntity::Text(spec) => {
-                spec.x = ParamLength::from_mm(spec.x.value_mm + dx_mm);
-                spec.y = ParamLength::from_mm(spec.y.value_mm + dy_mm);
-            }
-        }
-        let sk_id = project.sketches[sketch_idx].id.clone();
-        project.sketches[sketch_idx].rebuild_regions(None);
-        mark_sketch_dependent_ops_dirty(project, &sk_id);
+        tab.execute_command_with_context(
+            ProjectCommand::MoveSketchEntity {
+                sketch_idx,
+                entity_idx: ent_idx,
+                dx: dx_mm,
+                dy: dy_mm,
+                undo_label: Some("Move Sketch Entity".to_string()),
+                undo_coalesce_key: None,
+            },
+            Some(&self.global_tools),
+        )
+        .map_err(|e| e.to_string())?;
         tab.workers.cached_frame_geo = None;
         Ok(())
     }
@@ -735,19 +705,19 @@ impl ChipCutterApp {
         let Some(sk) = tab.project().sketches.get(sketch_idx) else {
             return Err(format!("invalid sketch index {sketch_idx}"));
         };
-        if !sk.entities.iter().any(|e| e.id == entity_id) {
+        let Some(ent_idx) = sk.entities.iter().position(|e| e.id == entity_id) else {
             return Err(format!(
                 "entity '{entity_id}' not found in sketch {sketch_idx}"
             ));
-        }
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit("Remove Sketch Entity", None, project);
-        project.sketches[sketch_idx]
-            .entities
-            .retain(|e| e.id != entity_id);
-        let sk_id = project.sketches[sketch_idx].id.clone();
-        project.sketches[sketch_idx].rebuild_regions(None);
-        mark_sketch_dependent_ops_dirty(project, &sk_id);
+        };
+        tab.execute_command_with_context(
+            ProjectCommand::RemoveSketchEntity {
+                sketch_idx,
+                entity_idx: ent_idx,
+            },
+            Some(&self.global_tools),
+        )
+        .map_err(|e| e.to_string())?;
         tab.workers.cached_frame_geo = None;
         Ok(())
     }
@@ -789,24 +759,27 @@ impl ChipCutterApp {
                 )
             })?;
         }
-        let ent_id = format!(
-            "ent_text_{}",
-            tab.project().sketches[sk_idx].entities.len() + 1
-        );
-        let (project, history) = tab.legacy_doc_and_history_mut();
-        history.record_before_edit("Add Typography Sketch Entity", None, project);
-        project.sketches[sk_idx].entities.push(SketchEntityEntry {
-            id: ent_id,
+        let entry = SketchEntityEntry {
+            id: String::new(),
             name: "Typography".to_string(),
             sub_layer: None,
             is_construction: false,
             entity: SketchEntity::Text(spec.clone()),
-        });
-        let custom_fonts = project.load_custom_fonts(active_dir.as_deref());
+        };
+        tab.execute_command_with_context(
+            ProjectCommand::AddSketchEntity {
+                sketch_idx: sk_idx,
+                entity: SketchEntityInsert::Entry {
+                    entry: Box::new(entry),
+                },
+                undo_label: Some("Add Typography Sketch Entity".to_string()),
+            },
+            Some(&self.global_tools),
+        )
+        .map_err(|e| e.to_string())?;
+        let custom_fonts = tab.project().load_custom_fonts(active_dir.as_deref());
         let font_ref = (!custom_fonts.is_empty()).then_some(&custom_fonts);
         let strokes = spec.evaluate_polylines(font_ref);
-        project.sketches[sk_idx].rebuild_regions(font_ref);
-        mark_sketch_dependent_ops_dirty(project, sketch_id);
         tab.workers.cached_frame_geo = None;
         Ok(strokes)
     }

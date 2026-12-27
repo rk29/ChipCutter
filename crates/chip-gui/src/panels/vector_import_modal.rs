@@ -2,7 +2,10 @@ use std::{collections::HashSet, path::PathBuf};
 
 use chip_fixtures::{sample_badge_logo_svg, sample_router_panel_dxf};
 use chip_math::{DisplayUnit, ParamLength};
-use chip_project::{ProjectDocument, UndoHistory, portable_model_path};
+use chip_project::{
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
+    portable_model_path,
+};
 use chip_sketch::{
     DxfImportOptions, DxfImportReport, SketchAnchor, SketchDiagnosticKind, SketchLayer,
     SketchPlaneRef, SketchTransform2D, SketchTransformAnchor, SvgImportOptions, SvgImportReport,
@@ -99,11 +102,10 @@ pub enum VectorModalAction {
 
 /// Mutable app references passed into [`VectorImportModalState::show`].
 pub struct VectorModalCtx<'a> {
-    pub project: &'a mut ProjectDocument,
+    pub doc_session: &'a mut ProjectSession,
     pub project_file_path: Option<&'a std::path::Path>,
     pub active_setup_idx: usize,
     pub global_tools: &'a ToolLibrary,
-    pub history: &'a mut UndoHistory,
     pub logs: &'a mut Vec<String>,
 }
 
@@ -422,18 +424,18 @@ impl VectorImportModalState {
             return None;
         }
         let VectorModalCtx {
-            project,
+            doc_session,
             project_file_path,
             active_setup_idx,
             global_tools,
-            history,
             logs,
         } = mctx;
 
-        let setup_id = project
+        let setup_id = doc_session
+            .doc()
             .setups
             .get(active_setup_idx)
-            .or_else(|| project.setups.first())
+            .or_else(|| doc_session.doc().setups.first())
             .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
         let stored_path = self
             .source_path
@@ -444,7 +446,7 @@ impl VectorImportModalState {
             self.recompute_preview(&setup_id, stored_path.clone());
         }
 
-        let display_unit = project.display_units;
+        let display_unit = doc_session.doc().display_units;
         let mut keep_open = self.open;
         let mut committed: Option<VectorModalAction> = None;
         let mut cancel_clicked = false;
@@ -970,17 +972,34 @@ impl VectorImportModalState {
 
         if let Some(sk) = &self.preview_sketch {
             if add_sketch_clicked {
-                history.record_before_edit("Import 2D Sketch Layer", None, project);
                 let mut final_sk = sk.clone();
-                final_sk.id = format!("sketch_{}", project.sketches.len() + 1);
-                let sk_name = final_sk.name.clone();
-                project.sketches.push(final_sk);
-                logs.push(format!("Imported 2D Sketch Layer '{sk_name}'."));
-                committed = Some(VectorModalAction::AppendedSketch {
-                    sketch_name: sk_name,
-                });
+                final_sk.id.clear();
+                let proj_dir = project_file_path.and_then(std::path::Path::parent);
+                let custom_fonts = doc_session.doc().load_custom_fonts(proj_dir);
+                let mut qctx = QueryContext::empty().with_tool_library(global_tools);
+                if let Some(dir) = proj_dir {
+                    qctx = qctx.with_project_dir(dir);
+                }
+                if !custom_fonts.is_empty() {
+                    qctx = qctx.with_custom_fonts(&custom_fonts);
+                }
+                if let Ok(CommandOutcome::SketchAdded { name: sk_name, .. }) = doc_session
+                    .execute_with_context(
+                        ProjectCommand::AddSketch {
+                            sketch: Box::new(final_sk),
+                            initial_transform: None,
+                            undo_label: Some("Import 2D Sketch Layer".to_string()),
+                        },
+                        &qctx,
+                    )
+                {
+                    logs.push(format!("Imported 2D Sketch Layer '{sk_name}'."));
+                    committed = Some(VectorModalAction::AppendedSketch {
+                        sketch_name: sk_name,
+                    });
+                }
             } else if new_pure_2d_clicked {
-                let mut fresh = ProjectDocument::new_pure_2d_sheet(
+                let fresh = ProjectDocument::new_pure_2d_sheet(
                     &self.sketch_name,
                     self.sheet_thickness_mm,
                     display_unit,
@@ -994,8 +1013,13 @@ impl VectorImportModalState {
                     z_offset: ParamLength::from_mm(0.0),
                 };
                 let job_name = fresh.project_name.clone();
-                fresh.sketches.push(final_sk);
-                *project = fresh;
+                let mut fresh_session = ProjectSession::new(fresh);
+                let _ = fresh_session.execute(ProjectCommand::AddSketch {
+                    sketch: Box::new(final_sk),
+                    initial_transform: None,
+                    undo_label: None,
+                });
+                *doc_session = ProjectSession::new(fresh_session.doc().clone());
                 logs.push(format!(
                     "Created Pure-2D CNC job '{job_name}' ({:.1} mm sheet).",
                     self.sheet_thickness_mm
@@ -1014,13 +1038,12 @@ impl VectorImportModalState {
     }
 
     /// Dialog-free headless DXF import routing through [`VectorImportModalState`] and appending
-    /// the resulting [`SketchLayer`] onto `project.sketches` with atomic Undo.
+    /// the resulting [`SketchLayer`] onto `doc_session` via [`ProjectCommand::AddSketch`].
     pub(crate) fn import_dxf_headless(
         &mut self,
         bytes: &[u8],
         opts: DxfImportOptions,
-        project: &mut ProjectDocument,
-        history: &mut UndoHistory,
+        doc_session: &mut ProjectSession,
         logs: &mut Vec<String>,
     ) -> Result<DxfImportReport, String> {
         let mut rep = import_dxf_bytes(bytes, &opts).map_err(|e| {
@@ -1051,19 +1074,18 @@ impl VectorImportModalState {
         self.preview_error = None;
         self.dirty_preview = false;
 
-        self.commit_sketch_headless(&mut rep.sketch, project, history, logs);
+        self.commit_sketch_headless(&mut rep.sketch, doc_session, logs)?;
         self.preview_sketch = Some(rep.sketch.clone());
         Ok(rep)
     }
 
     /// Dialog-free headless SVG import routing through [`VectorImportModalState`] and appending
-    /// the resulting [`SketchLayer`] onto `project.sketches` with atomic Undo.
+    /// the resulting [`SketchLayer`] onto `doc_session` via [`ProjectCommand::AddSketch`].
     pub(crate) fn import_svg_headless(
         &mut self,
         bytes: &[u8],
         opts: SvgImportOptions,
-        project: &mut ProjectDocument,
-        history: &mut UndoHistory,
+        doc_session: &mut ProjectSession,
         logs: &mut Vec<String>,
     ) -> Result<SvgImportReport, String> {
         let mut rep = import_svg_bytes(bytes, &opts).map_err(|e| {
@@ -1095,7 +1117,7 @@ impl VectorImportModalState {
         self.preview_error = None;
         self.dirty_preview = false;
 
-        self.commit_sketch_headless(&mut rep.sketch, project, history, logs);
+        self.commit_sketch_headless(&mut rep.sketch, doc_session, logs)?;
         self.preview_sketch = Some(rep.sketch.clone());
         Ok(rep)
     }
@@ -1103,25 +1125,39 @@ impl VectorImportModalState {
     fn commit_sketch_headless(
         &self,
         sketch: &mut SketchLayer,
-        project: &mut ProjectDocument,
-        history: &mut UndoHistory,
+        doc_session: &mut ProjectSession,
         logs: &mut Vec<String>,
-    ) {
-        history.record_before_edit("Import 2D Sketch Layer", None, project);
-        if sketch.id.trim().is_empty() || project.sketches.iter().any(|s| s.id == sketch.id) {
-            let mut n = project.sketches.len() + 1;
-            let unique_id = loop {
-                let cand = format!("sketch_{n}");
-                if !project.sketches.iter().any(|s| s.id == cand) {
-                    break cand;
-                }
-                n += 1;
-            };
-            sketch.id = unique_id;
+    ) -> Result<(), String> {
+        if sketch.id.trim().is_empty()
+            || doc_session.doc().sketches.iter().any(|s| s.id == sketch.id)
+        {
+            sketch.id.clear();
         }
-        let sk_name = sketch.name.clone();
-        project.sketches.push(sketch.clone());
-        logs.push(format!("Imported 2D Sketch Layer '{sk_name}'."));
+        let custom_fonts = doc_session.doc().load_custom_fonts(None);
+        let mut qctx = QueryContext::empty();
+        if !custom_fonts.is_empty() {
+            qctx = qctx.with_custom_fonts(&custom_fonts);
+        }
+        let outcome = doc_session
+            .execute_with_context(
+                ProjectCommand::AddSketch {
+                    sketch: Box::new(sketch.clone()),
+                    initial_transform: None,
+                    undo_label: Some("Import 2D Sketch Layer".to_string()),
+                },
+                &qctx,
+            )
+            .map_err(|e| e.to_string())?;
+        if let CommandOutcome::SketchAdded {
+            sketch_id,
+            name: sk_name,
+            ..
+        } = outcome
+        {
+            sketch.id = sketch_id;
+            logs.push(format!("Imported 2D Sketch Layer '{sk_name}'."));
+        }
+        Ok(())
     }
 }
 
@@ -1129,7 +1165,7 @@ impl VectorImportModalState {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use chip_math::DisplayUnit;
-    use chip_project::{ProjectDocument, UndoHistory};
+    use chip_project::{ProjectCommand, ProjectDocument, ProjectSession};
     use chip_tools::default_starter_tool_library;
 
     use super::{VectorImportModalState, VectorModalCtx};
@@ -1162,7 +1198,7 @@ mod tests {
         let mut project = ProjectDocument::new("Vector Modal Test");
         project.display_units = DisplayUnit::Millimeter;
         let tools = default_starter_tool_library();
-        let mut history = UndoHistory::default();
+        let mut session = ProjectSession::new(project);
         let mut logs = Vec::new();
 
         // Warmup frame so egui::Window completes initial auto-sizing before measuring text shapes
@@ -1178,11 +1214,10 @@ mod tests {
                 let _ = modal.show(
                     ui.ctx(),
                     VectorModalCtx {
-                        project: &mut project,
+                        doc_session: &mut session,
                         project_file_path: None,
                         active_setup_idx: 0,
                         global_tools: &tools,
-                        history: &mut history,
                         logs: &mut logs,
                     },
                 );
@@ -1202,11 +1237,10 @@ mod tests {
                 let _ = modal.show(
                     ui.ctx(),
                     VectorModalCtx {
-                        project: &mut project,
+                        doc_session: &mut session,
                         project_file_path: None,
                         active_setup_idx: 0,
                         global_tools: &tools,
-                        history: &mut history,
                         logs: &mut logs,
                     },
                 );
@@ -1225,7 +1259,19 @@ mod tests {
         );
 
         // Switch project display units to Inch and verify unit conversion at UI boundary
-        project.display_units = DisplayUnit::Inch;
+        session
+            .execute(ProjectCommand::UpdateProjectProperties {
+                name: None,
+                display_units: Some(DisplayUnit::Inch),
+                workpiece_material: None,
+                machine_id: None,
+                machine_definition: None,
+                sync_setups: false,
+                apply_matching_presets: false,
+                undo_label: None,
+                undo_coalesce_key: None,
+            })
+            .expect("switch units");
         let mut out_in = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -1238,11 +1284,10 @@ mod tests {
                 let _ = modal.show(
                     ui.ctx(),
                     VectorModalCtx {
-                        project: &mut project,
+                        doc_session: &mut session,
                         project_file_path: None,
                         active_setup_idx: 0,
                         global_tools: &tools,
-                        history: &mut history,
                         logs: &mut logs,
                     },
                 );
@@ -1268,7 +1313,7 @@ mod tests {
         let mut project = ProjectDocument::new("Vector Scale Test");
         project.display_units = DisplayUnit::Millimeter;
         let tools = default_starter_tool_library();
-        let mut history = UndoHistory::default();
+        let mut session = ProjectSession::new(project);
         let mut logs = Vec::new();
 
         let mut run_one = |m: &mut VectorImportModalState| {
@@ -1284,11 +1329,10 @@ mod tests {
                     let _ = m.show(
                         ui.ctx(),
                         VectorModalCtx {
-                            project: &mut project,
+                            doc_session: &mut session,
                             project_file_path: None,
                             active_setup_idx: 0,
                             global_tools: &tools,
-                            history: &mut history,
                             logs: &mut logs,
                         },
                     );
@@ -1360,7 +1404,7 @@ mod tests {
         let mut project = ProjectDocument::new("Vector Stability Test");
         project.display_units = DisplayUnit::Millimeter;
         let tools = default_starter_tool_library();
-        let mut history = UndoHistory::default();
+        let mut session = ProjectSession::new(project);
         let mut logs = Vec::new();
 
         let forbidden = ['☑', '☐', '▾', '▸', '↳', '✓', '\u{FFFD}'];
@@ -1379,11 +1423,10 @@ mod tests {
                     let _ = modal.show(
                         ui.ctx(),
                         VectorModalCtx {
-                            project: &mut project,
+                            doc_session: &mut session,
                             project_file_path: None,
                             active_setup_idx: 0,
                             global_tools: &tools,
-                            history: &mut history,
                             logs: &mut logs,
                         },
                     );
@@ -1462,7 +1505,7 @@ mod tests {
         let mut project = ProjectDocument::new("Fit Recovery Test");
         project.display_units = DisplayUnit::Millimeter;
         let tools = default_starter_tool_library();
-        let mut history = UndoHistory::default();
+        let mut session = ProjectSession::new(project);
         let mut logs = Vec::new();
 
         let mut run_frame = |m: &mut VectorImportModalState, events: Vec<egui::Event>| {
@@ -1479,11 +1522,10 @@ mod tests {
                     let _ = m.show(
                         ui.ctx(),
                         VectorModalCtx {
-                            project: &mut project,
+                            doc_session: &mut session,
                             project_file_path: None,
                             active_setup_idx: 0,
                             global_tools: &tools,
-                            history: &mut history,
                             logs: &mut logs,
                         },
                     );

@@ -8,9 +8,7 @@ use std::sync::Arc;
 
 use chip_cam::{Deburr3DParams, Operation, OperationKind, Setup, WorkOffsetSlot};
 use chip_math::DisplayUnit;
-use chip_project::{
-    BackplotRequest, BackplotToolBinding, ProjectDocument, UndoHistory, run_gcode_backplot,
-};
+use chip_project::{BackplotRequest, BackplotToolBinding, ProjectDocument, run_gcode_backplot};
 use chip_tools::{
     AnalyticCutterEnvelope, CoolantMode, CutterGeometry, ProfileZone, SpindleDirection, Tool,
     ToolId, ToolLibrary, default_starter_tool_library, starter_undercut_tools,
@@ -402,8 +400,8 @@ fn tool_library_tapered_ball_and_narrow_chamfer_10_frame_stability_and_zero_exot
 
         let mut modal = ToolLibraryModalState::new();
         modal.open = true;
-        let mut project = ProjectDocument::new("tapered_tl_stability");
-        let mut history = UndoHistory::new(8);
+        let mut session =
+            chip_project::ProjectSession::new(ProjectDocument::new("tapered_tl_stability"));
         let mut logs = Vec::new();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -421,7 +419,7 @@ fn tool_library_tapered_ball_and_narrow_chamfer_10_frame_stability_and_zero_exot
             // Warm up 2 frames for initial layout settlement
             for _ in 0..2 {
                 let mut out = ctx.run_ui(input.clone(), |ui| {
-                    modal.show(ui.ctx(), &mut lib, &mut project, &mut history, &mut logs);
+                    modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
                 });
                 out.textures_delta.clear();
             }
@@ -430,7 +428,7 @@ fn tool_library_tapered_ball_and_narrow_chamfer_10_frame_stability_and_zero_exot
             let mut max_drift = 0.0_f32;
             for frame in 0..10 {
                 let mut out = ctx.run_ui(input.clone(), |ui| {
-                    modal.show(ui.ctx(), &mut lib, &mut project, &mut history, &mut logs);
+                    modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
                 });
                 out.textures_delta.clear();
                 let texts = collect_texts_and_rects(&out.shapes);
@@ -474,7 +472,7 @@ fn tool_library_tapered_ball_and_narrow_chamfer_10_frame_stability_and_zero_exot
         }
         modal.selected_tool_idx = v20_idx;
         let mut out = ctx.run_ui(input.clone(), |ui| {
-            modal.show(ui.ctx(), &mut lib, &mut project, &mut history, &mut logs);
+            modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
         });
         out.textures_delta.clear();
         match lib.tools[v20_idx].geometry {
@@ -499,7 +497,7 @@ fn tool_library_tapered_ball_and_narrow_chamfer_10_frame_stability_and_zero_exot
 
         // Drive "+ New Cutter" -> Cutter Type ComboBox -> "Tapered Ball Endmill" via real egui clicks
         let mut out_cur = ctx.run_ui(next_input(Vec::new()), |ui| {
-            modal.show(ui.ctx(), &mut lib, &mut project, &mut history, &mut logs);
+            modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
         });
         out_cur.textures_delta.clear();
         let new_btn_pos = collect_texts_and_rects(&out_cur.shapes)
@@ -509,11 +507,11 @@ fn tool_library_tapered_ball_and_narrow_chamfer_10_frame_stability_and_zero_exot
             .1
             .center();
         let mut out_new = ctx.run_ui(next_input(click_events(new_btn_pos)), |ui| {
-            modal.show(ui.ctx(), &mut lib, &mut project, &mut history, &mut logs);
+            modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
         });
         out_new.textures_delta.clear();
         let mut out_settle = ctx.run_ui(next_input(Vec::new()), |ui| {
-            modal.show(ui.ctx(), &mut lib, &mut project, &mut history, &mut logs);
+            modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
         });
         out_settle.textures_delta.clear();
         let kind_cb_pos = collect_texts_and_rects(&out_settle.shapes)
@@ -523,11 +521,11 @@ fn tool_library_tapered_ball_and_narrow_chamfer_10_frame_stability_and_zero_exot
             .1
             .center();
         let mut out_cb_click = ctx.run_ui(next_input(click_events(kind_cb_pos)), |ui| {
-            modal.show(ui.ctx(), &mut lib, &mut project, &mut history, &mut logs);
+            modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
         });
         out_cb_click.textures_delta.clear();
         let mut out_cb = ctx.run_ui(next_input(Vec::new()), |ui| {
-            modal.show(ui.ctx(), &mut lib, &mut project, &mut history, &mut logs);
+            modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
         });
         out_cb.textures_delta.clear();
         let tb_choice_pos = collect_texts_and_rects(&out_cb.shapes)
@@ -537,7 +535,7 @@ fn tool_library_tapered_ball_and_narrow_chamfer_10_frame_stability_and_zero_exot
             .1
             .center();
         let mut out_picked = ctx.run_ui(next_input(click_events(tb_choice_pos)), |ui| {
-            modal.show(ui.ctx(), &mut lib, &mut project, &mut history, &mut logs);
+            modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
         });
         out_picked.textures_delta.clear();
         let created = &lib.tools[modal.selected_tool_idx];

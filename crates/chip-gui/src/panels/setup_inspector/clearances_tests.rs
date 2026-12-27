@@ -373,8 +373,8 @@ fn sim_hud_single_setup_volumes_and_stock_caliper_overlay_render_and_stabilize()
 #[test]
 fn tool_library_axial_dz_caliper_renders_zones_error_banner_and_stabilizes() {
     let mut lib = default_starter_tool_library();
-    let mut project = ProjectDocument::new("Tool Caliper Test");
-    let mut history = chip_project::UndoHistory::default();
+    let project = ProjectDocument::new("Tool Caliper Test");
+    let mut session = ProjectSession::new(project.clone());
     let mut logs = Vec::new();
 
     let tool_id = lib.tools[0].id.0.clone();
@@ -404,7 +404,7 @@ fn tool_library_axial_dz_caliper_renders_zones_error_banner_and_stabilizes() {
                 ..Default::default()
             },
             |ui| {
-                modal.show(ui.ctx(), &mut lib, &mut project, &mut history, &mut logs);
+                modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
             },
         );
         out.textures_delta.clear();

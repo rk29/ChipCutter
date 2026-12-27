@@ -3,10 +3,7 @@
 //! enforcing strict parent-container boundaries and preserving selection/focus & Rest/Carryover dirty state.
 
 pub use chip_project::remap_index_after_slot_move;
-use chip_project::{
-    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession,
-    move_sketch_entity_to_slot_in_project, move_sketch_to_slot_in_project,
-};
+use chip_project::{CommandOutcome, ProjectCommand, ProjectSession, QueryContext};
 use egui::{CursorIcon, Id, Pos2, Rect, Stroke};
 
 use crate::{
@@ -135,31 +132,58 @@ pub fn move_setup_to_slot(
     Some(dst_idx)
 }
 
-/// Moves `project.sketches[from_idx]` to insertion slot `to_slot` (`0..=sketches.len()`),
-/// updating `InspectorFocus::Sketch` cleanly.
+/// Moves `doc_session.doc().sketches[from_idx]` to insertion slot `to_slot` (`0..=sketches.len()`),
+/// recording an atomic Undo snapshot and updating `InspectorFocus::Sketch` cleanly.
 pub fn move_sketch_to_slot(
-    project: &mut ProjectDocument,
+    doc_session: &mut ProjectSession,
     from_idx: usize,
     to_slot: usize,
     focus: &mut InspectorFocus,
 ) -> Option<usize> {
-    let dst_idx = move_sketch_to_slot_in_project(project, from_idx, to_slot)?;
+    let Ok(CommandOutcome::SketchReordered {
+        to_idx: dst_idx,
+        changed: true,
+        ..
+    }) = doc_session.execute(ProjectCommand::ReorderSketch { from_idx, to_slot })
+    else {
+        return None;
+    };
     if let InspectorFocus::Sketch { sketch_idx } = focus {
         *sketch_idx = remap_index_after_slot_move(*sketch_idx, from_idx, dst_idx);
     }
     Some(dst_idx)
 }
 
-/// Moves `project.sketches[sketch_idx].entities[from_idx]` to insertion slot `to_slot`,
-/// rebuilding sketch regions, updating `selected_sketch_entity_idx`, and dirtying dependent ops.
+/// Moves `doc_session.doc().sketches[sketch_idx].entities[from_idx]` to insertion slot `to_slot`,
+/// rebuilding sketch regions, updating `selected_sketch_entity_idx`, recording an atomic Undo
+/// snapshot, and dirtying dependent ops.
 pub fn move_sketch_entity_to_slot(
-    project: &mut ProjectDocument,
+    doc_session: &mut ProjectSession,
     sketch_idx: usize,
     from_idx: usize,
     to_slot: usize,
     selected_sketch_entity_idx: &mut Option<usize>,
 ) -> Option<usize> {
-    let dst_idx = move_sketch_entity_to_slot_in_project(project, sketch_idx, from_idx, to_slot)?;
+    let custom_fonts = doc_session.doc().load_custom_fonts(None);
+    let mut qctx = QueryContext::empty();
+    if !custom_fonts.is_empty() {
+        qctx = qctx.with_custom_fonts(&custom_fonts);
+    }
+    let Ok(CommandOutcome::SketchEntityReordered {
+        to_idx: dst_idx,
+        changed: true,
+        ..
+    }) = doc_session.execute_with_context(
+        ProjectCommand::ReorderSketchEntity {
+            sketch_idx,
+            from_idx,
+            to_slot,
+        },
+        &qctx,
+    )
+    else {
+        return None;
+    };
     if let Some(sel) = selected_sketch_entity_idx {
         *sel = remap_index_after_slot_move(*sel, from_idx, dst_idx);
     }

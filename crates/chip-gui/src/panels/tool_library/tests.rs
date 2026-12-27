@@ -1,4 +1,5 @@
 use super::*;
+use chip_project::{ProjectDocument, UndoHistory};
 use chip_tools::default_starter_tool_library;
 
 fn collect_text_shapes(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
@@ -30,12 +31,14 @@ fn run_modal_frame(
     modal: &mut ToolLibraryModalState,
     global_lib: &mut ToolLibrary,
     project: &mut ProjectDocument,
-    history: &mut UndoHistory,
+    _history: &mut UndoHistory,
     logs: &mut Vec<String>,
 ) -> egui::FullOutput {
+    let mut session = ProjectSession::new(project.clone());
     let mut out = ctx.run_ui(input, |ui| {
-        modal.show(ui.ctx(), global_lib, project, history, logs);
+        modal.show(ui.ctx(), global_lib, &mut session, logs);
     });
+    *project = session.doc().clone();
     out.textures_delta.clear();
     out
 }
@@ -806,12 +809,12 @@ fn m87_tool_metadata_crud_and_presets_editor_regression() {
     let mut ro_lib = ro_catalog.library.clone();
     modal.selected_tool_idx = 0;
     let count_before_ro = ro_lib.tools.len();
+    let mut ro_session = ProjectSession::new(project.clone());
     let mut ro_out = ctx.run_ui(base_input(Vec::new(), &mut time), |ui| {
         let _ = modal.show_with_machine(
             ui.ctx(),
             &mut ro_lib,
-            &mut project,
-            &mut history,
+            &mut ro_session,
             &mut logs,
             Some(ToolLibraryMachineContext {
                 machines: &builtin_machines,
@@ -833,8 +836,7 @@ fn m87_tool_metadata_crud_and_presets_editor_regression() {
         let _ = modal.show_with_machine(
             ui.ctx(),
             &mut ro_lib,
-            &mut project,
-            &mut history,
+            &mut ro_session,
             &mut logs,
             Some(ToolLibraryMachineContext {
                 machines: &builtin_machines,
@@ -1317,8 +1319,7 @@ fn m127_tool_library_modal_with_machine_opening_stability_10_frames() {
     let mut global_lib = catalog.library.clone();
     let mut modal = ToolLibraryModalState::new();
     modal.open = true;
-    let mut project = ProjectDocument::new("m127_stability");
-    let mut history = UndoHistory::new(8);
+    let mut session = ProjectSession::new(ProjectDocument::new("m127_stability"));
     let mut logs = Vec::new();
     let win_id = egui::Id::unique("chipcutter_tool_library_modal");
 
@@ -1336,8 +1337,7 @@ fn m127_tool_library_modal_with_machine_opening_stability_10_frames() {
             let _ = modal.show_with_machine(
                 ui.ctx(),
                 &mut global_lib,
-                &mut project,
-                &mut history,
+                &mut session,
                 &mut logs,
                 Some(ToolLibraryMachineContext {
                     machines: &machines,
@@ -1403,11 +1403,12 @@ fn m127_global_tool_library_filters_clone_canonical_material_and_generate() {
                      global_lib: &mut ToolLibrary,
                      catalog: &mut chip_machines::GlobalToolCatalog,
                      project: &mut ProjectDocument,
-                     history: &mut UndoHistory,
+                     _history: &mut UndoHistory,
                      logs: &mut Vec<String>,
                      t: &mut f64| {
         *t += 0.2;
         let mut acts = ToolLibraryMachineActions::default();
+        let mut session = ProjectSession::new(project.clone());
         let mut out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -1422,8 +1423,7 @@ fn m127_global_tool_library_filters_clone_canonical_material_and_generate() {
                 acts = modal.show_with_machine(
                     ui.ctx(),
                     global_lib,
-                    project,
-                    history,
+                    &mut session,
                     logs,
                     Some(ToolLibraryMachineContext {
                         machines: &machines,
@@ -1435,6 +1435,7 @@ fn m127_global_tool_library_filters_clone_canonical_material_and_generate() {
                 );
             },
         );
+        *project = session.doc().clone();
         out.textures_delta.clear();
         (collect_text_shapes(&out.shapes), acts)
     };

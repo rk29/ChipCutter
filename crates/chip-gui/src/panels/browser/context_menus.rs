@@ -65,7 +65,7 @@ pub(super) struct DeferredBrowserMutations {
     pub add_tool: Option<chip_tools::Tool>,
     pub sync_tool_from_machine: Option<ToolId>,
     pub remove_tool: Option<ToolId>,
-    pub prune_unused_tools: bool,
+    pub prune_unused_project_tools: bool,
 
     pub fixture_toggle_enabled: Option<(usize, usize)>,
     pub fixture_duplicate: Option<(usize, usize)>,
@@ -629,7 +629,7 @@ pub(super) fn show_tools_folder_context_menu(
         .on_disabled_hover_text("All project tools are currently referenced by operations")
         .clicked()
     {
-        pending.prune_unused_tools = true;
+        pending.prune_unused_project_tools = true;
         ui.close();
     }
 }

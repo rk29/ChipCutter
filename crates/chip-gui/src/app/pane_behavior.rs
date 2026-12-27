@@ -1453,45 +1453,50 @@ impl PaneBehavior<'_> {
                                 if let Some(gt) = self.app.global_tools.tool(&tid).cloned() {
                                     let tab = &mut self.app.tab_manager.tabs[tab_idx];
                                     let lbl = gt.summary_label();
+                                    if tab
+                                        .execute_command_with_context(
+                                            ProjectCommand::SyncProjectTools {
+                                                tools: vec![gt],
+                                                overwrite_existing: true,
+                                                prune_unused: false,
+                                                undo_label: Some(
+                                                    "Sync Tool from Machine Library".to_string(),
+                                                ),
+                                            },
+                                            Some(&self.app.global_tools),
+                                        )
+                                        .is_ok()
                                     {
-                                        let (project, history) = tab.legacy_doc_and_history_mut();
-                                        history.record_before_edit(
-                                            "Sync Tool from Machine Library",
-                                            None,
-                                            project,
-                                        );
-                                        project.sync_tool_from_global(&gt);
+                                        tab.logs.push(format!(
+                                            "Synced project tool from machine: {lbl}."
+                                        ));
+                                        frame_geo = None;
                                     }
-                                    tab.logs
-                                        .push(format!("Synced project tool from machine: {lbl}."));
-                                    frame_geo = None;
                                 }
                             }
                             ProjectToolInspectorAction::RemoveFromProject(tid) => {
                                 let tab = &mut self.app.tab_manager.tabs[tab_idx];
-                                let removed = {
-                                    let (project, history) = tab.legacy_doc_and_history_mut();
-                                    history.record_before_edit(
-                                        "Remove Project Tool",
-                                        None,
-                                        project,
-                                    );
-                                    project.remove_tool_if_unused(&tid)
-                                };
-                                if removed {
+                                if let Ok(CommandOutcome::ProjectToolRemoved {
+                                    remaining_tools,
+                                    ..
+                                }) = tab.execute_command_with_context(
+                                    ProjectCommand::RemoveProjectTool {
+                                        tool_id: tid.clone(),
+                                        force: false,
+                                    },
+                                    Some(&self.app.global_tools),
+                                ) {
                                     tab.logs.push(format!(
                                         "Removed unused tool '{}' from project.",
                                         tid.0
                                     ));
-                                    tab.selection.inspector_focus =
-                                        if !tab.project().tools.is_empty() {
-                                            InspectorFocus::ProjectTool {
-                                                tool_idx: tool_idx
-                                                    .min(tab.project().tools.len() - 1),
-                                            }
-                                        } else {
-                                            InspectorFocus::Project
-                                        };
+                                    tab.selection.inspector_focus = if remaining_tools > 0 {
+                                        InspectorFocus::ProjectTool {
+                                            tool_idx: tool_idx.min(remaining_tools - 1),
+                                        }
+                                    } else {
+                                        InspectorFocus::Project
+                                    };
                                     frame_geo = None;
                                 }
                             }
@@ -1608,17 +1613,15 @@ impl PaneBehavior<'_> {
         };
         let act = {
             let tab = &mut self.app.tab_manager.tabs[tab_idx];
-            let (project, history) = tab.doc_session.legacy_doc_and_history_mut();
             show_sketch_inspector_with_report(
                 ui,
                 SketchInspectorCtx {
-                    project,
+                    doc_session: &mut tab.doc_session,
                     sketch_idx,
                     active_setup_idx: tab.selection.active_setup_idx,
                     selected_entity_idx: &mut tab.selection.selected_sketch_entity_idx,
                     snap_grid_mm: &mut tab.selection.sketch_snap_grid_mm,
                     author_start_xy: &mut tab.selection.sketch_author_start_xy,
-                    history,
                     pick_mode: &mut tab.selection.pick_mode,
                     eval_ctx: &eval_ctx,
                     has_cad_model,

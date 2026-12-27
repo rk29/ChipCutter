@@ -88,23 +88,20 @@ impl ChipCutterApp {
                     tab.selection.pick_mode = ViewportPickMode::InspectEntity;
                 }
             }
-            InspectorFocus::Sketch { sketch_idx } if sketch_idx < tab.project().sketches.len() => {
+            InspectorFocus::Sketch { sketch_idx } => {
                 if let Some(e_idx) = tab.selection.selected_sketch_entity_idx
-                    && e_idx < tab.project().sketches[sketch_idx].entities.len()
+                    && let Ok(CommandOutcome::SketchEntityRemoved {
+                        remaining_entities, ..
+                    }) = tab.execute_command_with_context(
+                        ProjectCommand::RemoveSketchEntity {
+                            sketch_idx,
+                            entity_idx: e_idx,
+                        },
+                        Some(&self.global_tools),
+                    )
                 {
-                    let eval_ctx = tab.eval_context();
-                    let project_dir = tab.active_project_dir().map(Path::to_path_buf);
-                    let font_map = tab.project().load_custom_fonts(project_dir.as_deref());
-                    let fonts_opt = (!font_map.is_empty()).then_some(&font_map);
-                    let (project, history) = tab.legacy_doc_and_history_mut();
-                    history.record_before_edit("Delete Sketch Entity", None, project);
-                    let sk = &mut project.sketches[sketch_idx];
-                    sk.entities.remove(e_idx);
-                    sk.reevaluate(&eval_ctx);
-                    sk.rebuild_regions(fonts_opt);
-                    let rem = sk.entities.len();
-                    tab.selection.selected_sketch_entity_idx = if rem > 0 {
-                        Some(e_idx.min(rem - 1))
+                    tab.selection.selected_sketch_entity_idx = if remaining_entities > 0 {
+                        Some(e_idx.min(remaining_entities - 1))
                     } else {
                         None
                     };
@@ -406,22 +403,46 @@ impl ChipCutterApp {
             CommandId::SwitchUnitsMillimeter => {
                 self.session.prefs.default_units = DisplayUnit::Millimeter;
                 if let Some(tab) = self.tab_manager.active_tab_mut()
-                    && tab.project().display_units != DisplayUnit::Millimeter
+                    && tab
+                        .execute_command_with_context(
+                            ProjectCommand::UpdateProjectProperties {
+                                name: None,
+                                display_units: Some(DisplayUnit::Millimeter),
+                                workpiece_material: None,
+                                machine_id: None,
+                                machine_definition: None,
+                                sync_setups: false,
+                                apply_matching_presets: false,
+                                undo_label: Some("Set Units to mm".to_string()),
+                                undo_coalesce_key: None,
+                            },
+                            Some(&self.global_tools),
+                        )
+                        .is_ok()
                 {
-                    let (project, history) = tab.legacy_doc_and_history_mut();
-                    history.record_before_edit("Set Units to mm", None, project);
-                    project.display_units = DisplayUnit::Millimeter;
                     tab.refresh_dependent_expressions();
                 }
             }
             CommandId::SwitchUnitsInch => {
                 self.session.prefs.default_units = DisplayUnit::Inch;
                 if let Some(tab) = self.tab_manager.active_tab_mut()
-                    && tab.project().display_units != DisplayUnit::Inch
+                    && tab
+                        .execute_command_with_context(
+                            ProjectCommand::UpdateProjectProperties {
+                                name: None,
+                                display_units: Some(DisplayUnit::Inch),
+                                workpiece_material: None,
+                                machine_id: None,
+                                machine_definition: None,
+                                sync_setups: false,
+                                apply_matching_presets: false,
+                                undo_label: Some("Set Units to in".to_string()),
+                                undo_coalesce_key: None,
+                            },
+                            Some(&self.global_tools),
+                        )
+                        .is_ok()
                 {
-                    let (project, history) = tab.legacy_doc_and_history_mut();
-                    history.record_before_edit("Set Units to in", None, project);
-                    project.display_units = DisplayUnit::Inch;
                     tab.refresh_dependent_expressions();
                 }
             }

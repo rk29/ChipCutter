@@ -194,7 +194,7 @@ pub(super) fn show_tools_section(
                             .button(format!("Remove Unused Tools ({unused_count})"))
                             .clicked()
                         {
-                            pending.prune_unused_tools = true;
+                            pending.prune_unused_project_tools = true;
                             ui.close();
                         }
                     }

@@ -32,9 +32,11 @@ use chip_cam::{
 use chip_math::EvalContext;
 use chip_project::{
     CommandError, CommandOutcome, JobDispatcher, ProjectCommand, ProjectDocument, ProjectQuery,
-    ProjectSession, QueryContext, QueryError, QueryOutcome, ToolpathCache, UndoHistory,
+    ProjectSession, QueryContext, QueryError, QueryOutcome, SketchEntityInsert, ToolpathCache,
+    UndoHistory, resolve_model_path,
 };
 use chip_sim::SetupSimulationResult;
+use chip_sketch::{CustomFontMap, SketchEntity, SketchFontSource};
 
 use crate::{
     app::{
@@ -148,6 +150,88 @@ impl ProjectTab {
         self.doc_session.execute(cmd)
     }
 
+    /// Executes a typed [`ProjectCommand`] transactionally against this tab's [`ProjectSession`],
+    /// wiring `primary_cad`, `tool_library`, `project_dir`, and `custom_fonts` (including any
+    /// newly referenced `CustomFile` font inside the command payload) into [`QueryContext`].
+    pub(crate) fn execute_command_with_context(
+        &mut self,
+        cmd: ProjectCommand,
+        tool_library: Option<&chip_tools::ToolLibrary>,
+    ) -> Result<CommandOutcome, CommandError> {
+        let proj_dir = self.active_project_dir().map(Path::to_path_buf);
+        let mut custom_fonts = self.project().load_custom_fonts(proj_dir.as_deref());
+        collect_cmd_custom_fonts(&cmd, proj_dir.as_deref(), &mut custom_fonts);
+        let mut qctx = QueryContext::empty();
+        if let Some(m) = &self.assets.model {
+            qctx = qctx.with_primary_cad(m.doc.as_ref());
+        }
+        if let Some(lib) = tool_library {
+            qctx = qctx.with_tool_library(lib);
+        }
+        if !custom_fonts.is_empty() {
+            qctx = qctx.with_custom_fonts(&custom_fonts);
+        }
+        if let Some(dir) = proj_dir.as_deref() {
+            qctx = qctx.with_project_dir(dir);
+        }
+        self.doc_session.execute_with_context(cmd, &qctx)
+    }
+
+    /// Renames the project with an explicit Undo label via [`ProjectCommand::UpdateProjectProperties`].
+    pub(crate) fn rename_project_with_label(
+        &mut self,
+        description: &str,
+        new_name: String,
+    ) -> Result<CommandOutcome, CommandError> {
+        self.execute_command_with_context(
+            ProjectCommand::UpdateProjectProperties {
+                name: Some(new_name),
+                display_units: None,
+                workpiece_material: None,
+                machine_id: None,
+                machine_definition: None,
+                sync_setups: false,
+                apply_matching_presets: false,
+                undo_label: Some(description.to_string()),
+                undo_coalesce_key: None,
+            },
+            None,
+        )
+    }
+
+    /// Appends a new Setup-XY 2D sketch anchored to the active setup via [`ProjectCommand::AddSketch`].
+    pub(crate) fn create_new_setup_xy_sketch(
+        &mut self,
+        tool_library: Option<&chip_tools::ToolLibrary>,
+    ) {
+        let setup_id = self
+            .project()
+            .setups
+            .get(self.selection.active_setup_idx)
+            .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
+        let n = self.project().sketches.len() + 1;
+        let sk = chip_sketch::SketchLayer::new(
+            String::new(),
+            format!("Sketch {n} (Setup XY)"),
+            setup_id,
+        );
+        if let Ok(CommandOutcome::SketchAdded { sketch_idx, .. }) = self
+            .execute_command_with_context(
+                ProjectCommand::AddSketch {
+                    sketch: Box::new(sk),
+                    initial_transform: None,
+                    undo_label: Some("New 2D Sketch".to_string()),
+                },
+                tool_library,
+            )
+        {
+            self.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx };
+            self.selection.selected_sketch_entity_idx = None;
+            self.selection.pick_mode = crate::panels::ViewportPickMode::InspectEntity;
+            self.workers.cached_frame_geo = None;
+        }
+    }
+
     /// Snapshots all available per-setup [`SetupSimulationResult`]s for this tab keyed by `setup.id`
     /// (covering both the active single-setup simulation and any cached multi-setup summary).
     ///
@@ -257,7 +341,7 @@ impl ProjectTab {
         self.doc_session.legacy_doc_and_history_mut()
     }
 
-    /// Returns `true` when this tab has unsaved document edits relative to its clean save/open point.
+    /// Returns whether this tab has any unsaved edits relative to its clean save/open point.
     #[must_use]
     pub fn is_dirty(&self) -> bool {
         self.session.clean_undo_len != Some(self.doc_session.undo_len())
@@ -1209,18 +1293,32 @@ impl ChipCutterApp {
             camera.toggle_projection();
         }
 
-        let mut project = ProjectDocument::new(name);
-        project.display_units = prefs.default_units;
+        let mut base_doc = ProjectDocument::new(name);
+        base_doc.display_units = prefs.default_units;
         let default_mid = &prefs.default_machine_id;
-        if let Some(m) = self
+        let project = if let Some(m) = self
             .machines
             .iter()
             .find(|m| m.id.eq_ignore_ascii_case(default_mid))
             .or_else(|| self.machines.first())
             && m.id != chip_machines::DEFAULT_MACHINE_ID
         {
-            project.apply_machine_defaults(m, true);
-        }
+            let mut boot_session = ProjectSession::new(base_doc);
+            let _ = boot_session.execute(ProjectCommand::UpdateProjectProperties {
+                name: None,
+                display_units: None,
+                workpiece_material: None,
+                machine_id: Some(m.id.clone()),
+                machine_definition: Some(Box::new(m.clone())),
+                sync_setups: true,
+                apply_matching_presets: false,
+                undo_label: None,
+                undo_coalesce_key: None,
+            });
+            boot_session.doc().clone()
+        } else {
+            base_doc
+        };
 
         #[cfg(feature = "gpu-compute")]
         let mut sim_panel = SimulationPanelState::with_prefs_and_gpu(
@@ -1562,5 +1660,51 @@ impl ChipCutterApp {
         self.invalidate_viewport_for_tab_change();
         self.sync_active_machine_tools();
         self.advance_close_queue(pending.kind, pending.remaining_tab_ids, ctx);
+    }
+}
+
+fn collect_entity_custom_font(
+    entity: &SketchEntity,
+    proj_dir: Option<&Path>,
+    fonts: &mut CustomFontMap,
+) {
+    if let SketchEntity::Text(txt) = entity
+        && let SketchFontSource::CustomFile { path, sha256, .. } = &txt.font
+        && !fonts.contains_key(path)
+    {
+        let disk_path = resolve_model_path(proj_dir, path);
+        if let Ok(bytes) = std::fs::read(&disk_path) {
+            let arc_buf = Arc::new(bytes);
+            fonts.insert(path.clone(), Arc::clone(&arc_buf));
+            if !sha256.is_empty() {
+                fonts.insert(sha256.clone(), arc_buf);
+            }
+        }
+    }
+}
+
+fn collect_cmd_custom_fonts(
+    cmd: &ProjectCommand,
+    proj_dir: Option<&Path>,
+    fonts: &mut CustomFontMap,
+) {
+    match cmd {
+        ProjectCommand::AddSketch { sketch, .. } => {
+            for ent in &sketch.entities {
+                collect_entity_custom_font(&ent.entity, proj_dir, fonts);
+            }
+        }
+        ProjectCommand::AddSketchEntity {
+            entity: SketchEntityInsert::Entry { entry },
+            ..
+        } => {
+            collect_entity_custom_font(&entry.entity, proj_dir, fonts);
+        }
+        ProjectCommand::UpdateSketchEntity {
+            entity: Some(ent), ..
+        } => {
+            collect_entity_custom_font(ent.as_ref(), proj_dir, fonts);
+        }
+        _ => {}
     }
 }
