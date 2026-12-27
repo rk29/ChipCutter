@@ -221,7 +221,7 @@ pub struct FixturePlateWorkflowPlan {
 }
 
 /// Summary returned by [`crate::apply_fixture_plate_workflow_plan`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FixturePlateApplyReport {
     pub vise_prep_setup_idx: Option<usize>,
     pub setup1_idx: usize,

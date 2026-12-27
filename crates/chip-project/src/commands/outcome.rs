@@ -2,10 +2,19 @@
 //! returned by [`crate::ProjectSession::execute`].
 
 use chip_cad::BodyId;
-use chip_cam::{HeightSpec, RotaryDriveMode, WorkOffsetSlot};
+use chip_cam::{
+    HeightSpec, RotaryDriveMode, SetupModelTransform, SetupPartPlacement, SheetNestReport,
+    WorkOffsetSlot,
+};
 use chip_tools::ToolId;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::{
+    patterns::{PartPatternReport, RemovePatternReport},
+    placement::{AlignPartsReport, ArrangePartsReport},
+    wizards::{FixturePlateApplyReport, FlipAxis},
+};
 
 /// Structured post-mutation result returned by [`crate::ProjectSession::execute`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -244,6 +253,266 @@ pub enum CommandOutcome {
         preset_id: String,
         invalidated_op_ids: Vec<String>,
     },
+
+    // ── D4: Workholding Fixtures, Modular Fixture-Plate Hardware, & Wizards ────────────────────
+    FixtureAdded {
+        setup_idx: usize,
+        setup_id: String,
+        fixture_idx: usize,
+        fixture_id: String,
+        name: String,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    FixtureUpdated {
+        setup_idx: usize,
+        setup_id: String,
+        fixture_idx: usize,
+        fixture_id: String,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SetupFixturesReplaced {
+        setup_idx: usize,
+        setup_id: String,
+        fixture_count: usize,
+        changed: bool,
+        cleared_wcs_pin_datum: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    FixtureRemoved {
+        setup_idx: usize,
+        setup_id: String,
+        removed_fixture_id: String,
+        removed_name: String,
+        remaining_fixtures: usize,
+        cleared_wcs_pin_datum: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    FixtureDuplicated {
+        setup_idx: usize,
+        setup_id: String,
+        source_idx: usize,
+        new_idx: usize,
+        new_fixture_id: String,
+        new_name: String,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    FixtureReordered {
+        setup_idx: usize,
+        setup_id: String,
+        from_idx: usize,
+        to_idx: usize,
+        changed: bool,
+    },
+    SetupAutoAvoidFixturesUpdated {
+        setup_idx: usize,
+        setup_id: String,
+        enabled: bool,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    PlateDowelPinAdded {
+        setup_idx: usize,
+        setup_id: String,
+        fixture_idx: usize,
+        fixture_id: String,
+        pin_idx: usize,
+        pin_id: String,
+        col: i32,
+        row: i32,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    PlateDowelPinUpdated {
+        setup_idx: usize,
+        setup_id: String,
+        fixture_idx: usize,
+        fixture_id: String,
+        pin_idx: usize,
+        pin_id: String,
+        col: i32,
+        row: i32,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    PlateClampAdded {
+        setup_idx: usize,
+        setup_id: String,
+        fixture_idx: usize,
+        fixture_id: String,
+        clamp_idx: usize,
+        clamp_id: String,
+        col: i32,
+        row: i32,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    PlateClampUpdated {
+        setup_idx: usize,
+        setup_id: String,
+        fixture_idx: usize,
+        fixture_id: String,
+        clamp_idx: usize,
+        clamp_id: String,
+        col: i32,
+        row: i32,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    PlateHardwareRemoved {
+        setup_idx: usize,
+        setup_id: String,
+        fixture_idx: usize,
+        fixture_id: String,
+        hardware_id: String,
+        cleared_wcs_pin_datum: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    FlipJigWizardApplied {
+        setup_idx: usize,
+        flip_setup_idx: usize,
+        flip_setup_id: String,
+        flip_setup_name: String,
+        spoilboard_setup_idx: Option<usize>,
+        spoilboard_setup_id: Option<String>,
+        pin_sketch_id: String,
+        pin_sketch_entity_count: usize,
+        flip_axis: FlipAxis,
+        flip_centerline_mm: f64,
+        hole_diameter_mm: f64,
+        pin_centers_setup1_wcs: Vec<[f64; 2]>,
+        pin_centers_setup2_wcs: Vec<[f64; 2]>,
+        max_symmetry_error_mm: f64,
+        min_part_clearance_mm: f64,
+        created_op_ids: Vec<String>,
+        invalidated_setup_ids: Vec<String>,
+    },
+    SoftJawWizardApplied {
+        setup_idx: usize,
+        jaw_setup_idx: Option<usize>,
+        jaw_setup_id: Option<String>,
+        jaw_setup_name: Option<String>,
+        sketch_id: Option<String>,
+        jaw_width_mm: f64,
+        jaw_depth_mm: f64,
+        jaw_height_mm: f64,
+        grip_depth_mm: f64,
+        part_clearance_mm: f64,
+        corner_relief_count: usize,
+        has_both_pockets: bool,
+        fixed_jaw_triangle_count: usize,
+        movable_jaw_triangle_count: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fixed_jaw_stl: Option<Vec<u8>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        movable_jaw_stl: Option<Vec<u8>>,
+        created_op_ids: Vec<String>,
+        invalidated_setup_ids: Vec<String>,
+    },
+    FixturePlateWizardApplied {
+        setup_idx: usize,
+        report: FixturePlateApplyReport,
+        fixture_id: String,
+        flip_setup_idx: usize,
+        flip_setup_id: String,
+        grid_pitch_mm: f64,
+        pin_spacing_mm: f64,
+        max_flip_alignment_error_mm: f64,
+        pin_grid_coords: Vec<[i32; 2]>,
+        setup2_pin_grid_coords: Vec<[i32; 2]>,
+        clamp_grid_coords: Vec<[i32; 2]>,
+        pin_count: usize,
+        clamp_count: usize,
+        invalidated_setup_ids: Vec<String>,
+    },
+
+    // ── D5: Part Placements, Model Pose, Arrange/Align, Patterns, & Sheet Nesting ──────────────
+    SetupModelPoseUpdated {
+        setup_idx: usize,
+        setup_id: String,
+        transform: SetupModelTransform,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SetupPartPlacementUpdated {
+        setup_idx: usize,
+        setup_id: String,
+        placement: SetupPartPlacement,
+        model_id: String,
+        body_index: Option<u32>,
+        instance_id: Option<String>,
+        mirror_x: bool,
+        mirror_y: bool,
+        included: bool,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SetupPartPlacementsReplaced {
+        setup_idx: usize,
+        setup_id: String,
+        placement_count: usize,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SetupPartsArranged {
+        setup_idx: usize,
+        setup_id: String,
+        report: ArrangePartsReport,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SetupPartsAligned {
+        setup_idx: usize,
+        setup_id: String,
+        report: AlignPartsReport,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    PartPatternApplied {
+        setup_idx: usize,
+        setup_id: String,
+        pattern_ids: Vec<String>,
+        total_generated_instances: usize,
+        reports: Vec<PartPatternReport>,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    PartPatternRemoved {
+        setup_idx: usize,
+        setup_id: String,
+        report: RemovePatternReport,
+        sheet_nest_cleared: bool,
+        changed: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    SetupSheetNested {
+        setup_idx: usize,
+        setup_id: String,
+        report: SheetNestReport,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
+    LegacyModelPoseMigrated {
+        setup_idx: usize,
+        setup_id: String,
+        migrated: bool,
+        cleared_only: bool,
+        invalidated_setup_ids: Vec<String>,
+        invalidated_op_ids: Vec<String>,
+    },
 }
 
 /// Validation errors returned by [`crate::ProjectSession::execute`] before any document or
@@ -356,4 +625,52 @@ pub enum CommandError {
         op_idx: usize,
         op_id: String,
     },
+    #[error(
+        "fixture index {fixture_idx} out of range in setup #{setup_idx} (setup has {fixture_count} fixture(s))"
+    )]
+    FixtureOutOfRange {
+        setup_idx: usize,
+        fixture_idx: usize,
+        fixture_count: usize,
+    },
+    #[error("fixture '{fixture_id}' (#{fixture_idx} in setup #{setup_idx}) is not a fixture plate")]
+    NotAFixturePlate {
+        setup_idx: usize,
+        fixture_idx: usize,
+        fixture_id: String,
+    },
+    #[error(
+        "plate hardware '{hardware_id}' not found on fixture #{fixture_idx} in setup #{setup_idx}"
+    )]
+    PlateHardwareNotFound {
+        setup_idx: usize,
+        fixture_idx: usize,
+        hardware_id: String,
+    },
+    #[error("invalid fixture plate slot: {reason}")]
+    InvalidPlateSlot { reason: String },
+    #[error("invalid fixture configuration: {reason}")]
+    InvalidFixtureConfig { reason: String },
+    #[error("{command} requires loaded CAD geometry in QueryContext")]
+    MissingCadContext { command: &'static str },
+    #[error("{wizard} wizard failed: {reason}")]
+    WizardFailed {
+        wizard: &'static str,
+        reason: String,
+    },
+    #[error("part '{selector}' not found in setup '{setup_id}'")]
+    PartNotFound { setup_id: String, selector: String },
+    #[error("part placement failed: {reason}")]
+    PlacementFailed { reason: String },
+    #[error("part pattern batch must contain at least one pattern specification")]
+    EmptyPatternBatch,
+    #[error("part pattern '{pattern_id}' not found in setup '{setup_id}'")]
+    PatternNotFound {
+        setup_id: String,
+        pattern_id: String,
+    },
+    #[error("part pattern failed: {reason}")]
+    PatternFailed { reason: String },
+    #[error("sheet nesting failed: {reason}")]
+    NestFailed { reason: String },
 }

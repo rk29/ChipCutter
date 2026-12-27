@@ -2,9 +2,10 @@
 //! [`ProjectDocument`] and [`UndoHistory`] (`chip-project`).
 //!
 //! All migrated Setup Lifecycle, Operation Lifecycle, Setup Configuration (`D1`), Keep-Out Region
-//! (`D3`), and Operation Configuration / Advisor (`D2`) mutations execute exclusively through
-//! [`ProjectSession::execute`], enforcing identical validation, invalidation, and atomic Undo/Redo
-//! snapshots across desktop GUI, CLI, and MCP.
+//! (`D3`), Operation Configuration / Advisor (`D2`), Workholding / Wizards (`D4`), and Part
+//! Placement / Pattern / Sheet Nesting (`D5`) mutations execute exclusively through
+//! [`ProjectSession::execute`] / [`ProjectSession::execute_with_context`], enforcing identical
+//! validation, invalidation, and atomic Undo/Redo snapshots across desktop GUI, CLI, and MCP.
 
 use crate::{
     commands::execute_project_command,
@@ -14,7 +15,8 @@ use crate::{
 };
 
 pub use crate::commands::{
-    CommandError, CommandOutcome, ProjectCommand, SelectionEditMode, SelectionTarget,
+    CommandError, CommandOutcome, LayFlatTarget, ModelPosePatch, PartPosePatch, ProjectCommand,
+    SelectionEditMode, SelectionTarget,
 };
 
 /// Single authoritative session owner pairing a private [`ProjectDocument`] with [`UndoHistory`].
@@ -150,11 +152,26 @@ impl ProjectSession {
         (&mut self.doc, &mut self.history)
     }
 
-    /// Validates and executes `cmd` atomically against the owned document and Undo history.
+    /// Validates and executes `cmd` atomically against the owned document and Undo history using
+    /// an empty [`QueryContext`].
     ///
     /// - Failed commands return [`Err`] without modifying `self.doc` or pushing any Undo snapshot.
     /// - True no-op commands return [`Ok`] with `changed: false` and record zero Undo snapshots.
     pub fn execute(&mut self, cmd: ProjectCommand) -> Result<CommandOutcome, CommandError> {
-        execute_project_command(&mut self.doc, &mut self.history, cmd)
+        self.execute_with_context(cmd, &QueryContext::empty())
+    }
+
+    /// Validates and executes `cmd` atomically against the owned document, Undo history, and
+    /// caller-supplied borrowed runtime [`QueryContext`] (e.g., loaded `CadDocument`s for
+    /// workholding wizards, part placement grounding, patterns, and 2D sheet nesting).
+    ///
+    /// Keeping runtime CAD assets in `ctx` allows [`ProjectCommand`] to remain 100% serializable
+    /// without embedding heavy geometry blobs.
+    pub fn execute_with_context(
+        &mut self,
+        cmd: ProjectCommand,
+        ctx: &QueryContext<'_>,
+    ) -> Result<CommandOutcome, CommandError> {
+        execute_project_command(&mut self.doc, &mut self.history, cmd, ctx)
     }
 }

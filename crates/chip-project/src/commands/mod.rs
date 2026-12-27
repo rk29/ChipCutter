@@ -8,29 +8,46 @@
 //! - `setup_config`: D1 Setup Configuration (Stock, WCS, Rotary, Post Profile, Target Bodies, Carryover)
 //! - `keepout`: D3 Keep-Out / Shared Avoid Regions (CRUD, Reorder, Link, Batch, Promote, Detach)
 //! - `op_config`: D2 Operation Configuration, Tool Assignment, Selections, Holding Tabs, Advisor Fixes, & Derived Presets
+//! - `workholding`: D4 Workholding Fixtures, Modular Fixture-Plate Hardware, & Workholding Wizards
+//! - `placement`: D5 Part Placements, Model Pose, Arrange/Align, Patterns, & 2D Sheet Nesting
 
 pub(crate) mod keepout;
 pub(crate) mod op_config;
 pub(crate) mod op_lifecycle;
 pub(crate) mod outcome;
+pub(crate) mod placement;
+#[cfg(test)]
+mod placement_tests;
 pub(crate) mod setup_config;
 pub(crate) mod setup_lifecycle;
 #[cfg(test)]
 mod tests;
+pub(crate) mod workholding;
+pub(crate) mod workholding_helpers;
+#[cfg(test)]
+mod workholding_tests;
 
 use chip_cad::BodyId;
 use chip_cam::{
-    GeometrySelectionItem, MachinabilityFix, ManualTabAnchor, Operation, OperationKind,
-    RotaryConfig, SetupHeights, StockConfig, StockTransform, TabPlacementMode, WcsConfig,
-    WorkOffsetSlot,
+    FixtureBody, FixturePlateClamp, FixturePlatePin, GeometrySelectionItem, MachinabilityFix,
+    ManualTabAnchor, Operation, OperationKind, PartPatternSpec, RotaryConfig, SetupHeights,
+    SetupModelTransform, SetupPartPlacement, SheetNestSpec, StockConfig, StockTransform,
+    TabPlacementMode, WcsConfig, WorkOffsetSlot,
 };
 use chip_math::ParamLength;
 use chip_tools::{Tool, ToolId, ToolLibrary};
 use serde::{Deserialize, Serialize};
 
-use crate::{document::ProjectDocument, history::UndoHistory};
+use crate::{
+    document::{ModelEntry, ProjectDocument},
+    history::UndoHistory,
+    placement::{ArrangePartsOptions, PartAlignMode, ZGroundMode},
+    query::QueryContext,
+    wizards::{FixturePlateWorkflowConfig, FlipJigConfig, SoftJawConfig},
+};
 
 pub use outcome::{CommandError, CommandOutcome};
+pub use placement::{LayFlatTarget, ModelPosePatch, PartPosePatch};
 
 /// Serde helper preserving the distinction between an omitted field (`None`) and an explicit
 /// `null` (`Some(None)`) for `Option<Option<T>>` patch fields in JSON round-trips.
@@ -358,13 +375,228 @@ pub enum ProjectCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_spindle_rpm: Option<f64>,
     },
+
+    // ── D4: Workholding Fixtures, Modular Fixture-Plate Hardware, & Wizards (15 commands) ──────
+    /// Appends a validated [`FixtureBody`] to `doc.setups[setup_idx].fixtures`, allocating a
+    /// collision-free fixture ID when empty, optionally registering a fixture [`ModelEntry`],
+    /// syncing `setup.rotary.{chuck_diameter, chuck_length}` for rotary fixtures, and running
+    /// transitive carryover invalidation.
+    AddFixture {
+        setup_idx: usize,
+        fixture: Box<FixtureBody>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        register_fixture_model: Option<ModelEntry>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Updates `doc.setups[setup_idx].fixtures[fixture_idx]` with validated name, sibling-unique
+    /// ID, finite dimensions, rotary chuck sync, zero-Undo no-op detection, and carryover dirtying.
+    UpdateFixture {
+        setup_idx: usize,
+        fixture_idx: usize,
+        fixture: Box<FixtureBody>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Replaces `doc.setups[setup_idx].fixtures` atomically, pruning dangling op/keep-out/WCS
+    /// datum-pin references for removed fixtures, syncing rotary chuck dimensions, and running
+    /// transitive carryover invalidation.
+    ReplaceSetupFixtures {
+        setup_idx: usize,
+        fixtures: Vec<FixtureBody>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Removes `doc.setups[setup_idx].fixtures[fixture_idx]`, pruning `op.avoid.fixture_ids` and
+    /// `doc.avoid_regions[*].fixture_ids` (dirtying linked ops + Rest dependents), resetting
+    /// matching `WcsOriginMode::FixtureDatumPin` to `StockBoxPoint`, and dirtying carryover setups.
+    RemoveFixture {
+        setup_idx: usize,
+        fixture_idx: usize,
+    },
+    /// Duplicates `doc.setups[setup_idx].fixtures[fixture_idx]` deterministically at
+    /// `fixture_idx + 1` with a collision-free ID, `"{name} (Copy)"` display title, duplicate
+    /// spatial offset, and transitive carryover invalidation.
+    DuplicateFixture {
+        setup_idx: usize,
+        fixture_idx: usize,
+    },
+    /// Moves `doc.setups[setup_idx].fixtures[from_idx]` to insertion slot `to_slot`
+    /// (`0..=fixtures.len()`) with zero-Undo no-op detection and without dirtying unrelated setups.
+    ReorderFixture {
+        setup_idx: usize,
+        from_idx: usize,
+        to_slot: usize,
+    },
+    /// Sets `setup.auto_avoid_fixtures_on_rapids` with zero-Undo no-op detection and transitive
+    /// carryover invalidation.
+    SetSetupAutoAvoidFixtures { setup_idx: usize, enabled: bool },
+    /// Adds a grid-validated [`FixturePlatePin`] to a `FixturePlate` fixture, enforcing slot kind,
+    /// occupancy, unique hardware ID, single `is_reference_datum`, and positive finite dimensions
+    /// before mutating or recording Undo.
+    AddPlateDowelPin {
+        setup_idx: usize,
+        fixture_idx: usize,
+        pin: FixturePlatePin,
+        #[serde(default)]
+        snap_to_nearest_valid: bool,
+    },
+    /// Updates an existing [`FixturePlatePin`] at `pin_idx` with pre-mutation slot & uniqueness
+    /// validation, zero-Undo no-op detection, and transitive carryover invalidation.
+    UpdatePlateDowelPin {
+        setup_idx: usize,
+        fixture_idx: usize,
+        pin_idx: usize,
+        pin: FixturePlatePin,
+        #[serde(default)]
+        snap_to_nearest_valid: bool,
+    },
+    /// Adds a grid-validated [`FixturePlateClamp`] to a `FixturePlate` fixture, validating tapped
+    /// slot occupancy, unique ID, and distinct positive finite bolt/strap dimensions pre-mutation.
+    AddPlateClamp {
+        setup_idx: usize,
+        fixture_idx: usize,
+        clamp: FixturePlateClamp,
+        #[serde(default)]
+        snap_to_nearest_valid: bool,
+    },
+    /// Updates an existing [`FixturePlateClamp`] at `clamp_idx` with pre-mutation slot & dimension
+    /// validation, zero-Undo no-op detection, and transitive carryover invalidation.
+    UpdatePlateClamp {
+        setup_idx: usize,
+        fixture_idx: usize,
+        clamp_idx: usize,
+        clamp: FixturePlateClamp,
+        #[serde(default)]
+        snap_to_nearest_valid: bool,
+    },
+    /// Removes a dowel pin or bolt-down clamp by `hardware_id` from a `FixturePlate` fixture,
+    /// resetting `WcsOriginMode::FixtureDatumPin` if the deleted pin was the WCS datum, and
+    /// running transitive carryover invalidation.
+    RemovePlateHardware {
+        setup_idx: usize,
+        fixture_idx: usize,
+        hardware_id: String,
+    },
+    /// Runs the Two-Sided Flip-Jig Dowel-Pin Wizard against loaded CAD in [`QueryContext`],
+    /// auto-picking compatible tools and globally unique IDs / WCS slots under one atomic Undo.
+    ApplyFlipJigWizard {
+        setup_idx: usize,
+        config: Box<FlipJigConfig>,
+    },
+    /// Runs the Auto Soft-Jaw Generator Wizard against loaded CAD in [`QueryContext`], returning
+    /// generated STL bytes & metrics and applying any CNC machining setup under one atomic Undo.
+    ApplySoftJawWizard {
+        setup_idx: usize,
+        config: Box<SoftJawConfig>,
+    },
+    /// Runs the Vise-to-Fixture-Plate Dowel Flip Wizard against loaded CAD in [`QueryContext`],
+    /// auto-picking compatible tools and globally unique IDs / WCS slots under one atomic Undo.
+    ApplyFixturePlateWizard {
+        setup_idx: usize,
+        config: Box<FixturePlateWorkflowConfig>,
+    },
+
+    // ── D5: Part Placements, Model Pose, Arrange/Align, Patterns, & Sheet Nesting (9 commands) ─
+    /// Updates `doc.setups[setup_idx].model_transform` via a direct [`SetupModelTransform`] and/or
+    /// incremental CAD-aware [`ModelPosePatch`] (`reset`, `y_up_to_z_up`, `rot_axis_angle`,
+    /// `center_xy`, `drop_z0`, `align_top_z0`) with zero-Undo no-op detection & carryover dirtying.
+    SetSetupModelPose {
+        setup_idx: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transform: Option<SetupModelTransform>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        patch: Option<ModelPosePatch>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Updates or seeds a per-part/per-body/per-instance [`SetupPartPlacement`] using direct
+    /// transform overrides, CAD-aware [`PartPosePatch`] ops, mirror/inclusion flags, and optional
+    /// [`ZGroundMode`], strictly computing mirrored AABBs via `posed_aabb_for_doc_mirrored`.
+    SetSetupPartPlacement {
+        setup_idx: usize,
+        model_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body_index: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instance_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transform: Option<SetupModelTransform>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        patch: Option<PartPosePatch>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mirror_x: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mirror_y: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        included: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        z_ground: Option<ZGroundMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Replaces `doc.setups[setup_idx].part_placements` atomically (e.g., viewport gizmo drag
+    /// commit) with finite transform validation, zero-Undo no-op detection, and carryover dirtying.
+    ReplaceSetupPartPlacements {
+        setup_idx: usize,
+        placements: Vec<SetupPartPlacement>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Arranges included or selected parts in `doc.setups[setup_idx]` transactionally against
+    /// `ctx.cad_docs` (zero Undo / zero mutation on error) with carryover invalidation.
+    ArrangeSetupParts {
+        setup_idx: usize,
+        options: ArrangePartsOptions,
+    },
+    /// Aligns included or selected parts in `doc.setups[setup_idx]` to a shared plane/axis
+    /// transactionally against `ctx.cad_docs` (zero Undo / zero mutation on error).
+    AlignSetupParts {
+        setup_idx: usize,
+        mode: PartAlignMode,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        part_keys: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reference_part: Option<String>,
+    },
+    /// Applies one or more [`PartPatternSpec`] entries atomically (supporting single patterns and
+    /// 4-quadrant `MirrorXY` batches) under one Undo snapshot, rolling back cleanly on any failure.
+    ApplyPartPattern {
+        setup_idx: usize,
+        specs: Vec<PartPatternSpec>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
+    /// Removes a specific `pattern_id` or all patterns from `doc.setups[setup_idx]`, optionally
+    /// clearing `setup.sheet_nest` in the same atomic Undo step with carryover invalidation.
+    RemovePartPattern {
+        setup_idx: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pattern_id: Option<String>,
+        #[serde(default)]
+        clear_sheet_nest: bool,
+    },
+    /// Runs deterministic true-shape 2D sheet nesting against `ctx.cad_docs` on a transactional
+    /// candidate before committing (zero phantom Undo on error) with carryover invalidation.
+    NestSetupSheet {
+        setup_idx: usize,
+        spec: Box<SheetNestSpec>,
+    },
+    /// Migrates (or clears when `clear_only == true`) a legacy project-level model transform onto
+    /// `doc.setups[setup_idx]` under one atomic Undo step and invalidates affected setups.
+    MigrateLegacyModelPose {
+        setup_idx: usize,
+        #[serde(default)]
+        clear_only: bool,
+    },
 }
 
-/// Validates and dispatches `cmd` transactionally against `doc` and `history`.
+/// Validates and dispatches `cmd` transactionally against `doc`, `history`, and `ctx`.
 pub(crate) fn execute_project_command(
     doc: &mut ProjectDocument,
     history: &mut UndoHistory,
     cmd: ProjectCommand,
+    ctx: &QueryContext<'_>,
 ) -> Result<CommandOutcome, CommandError> {
     match cmd {
         // Setup Lifecycle
@@ -652,6 +884,220 @@ pub(crate) fn execute_project_command(
             tool_fallback,
             max_spindle_rpm,
         ),
+
+        // D4: Workholding Fixtures, Modular Fixture-Plate Hardware, & Wizards
+        ProjectCommand::AddFixture {
+            setup_idx,
+            fixture,
+            register_fixture_model,
+            undo_label,
+        } => workholding::handle_add_fixture(
+            doc,
+            history,
+            setup_idx,
+            *fixture,
+            register_fixture_model,
+            undo_label,
+        ),
+        ProjectCommand::UpdateFixture {
+            setup_idx,
+            fixture_idx,
+            fixture,
+            undo_label,
+        } => workholding::handle_update_fixture(
+            doc,
+            history,
+            setup_idx,
+            fixture_idx,
+            *fixture,
+            undo_label,
+        ),
+        ProjectCommand::ReplaceSetupFixtures {
+            setup_idx,
+            fixtures,
+            undo_label,
+        } => workholding::handle_replace_setup_fixtures(
+            doc, history, setup_idx, fixtures, undo_label,
+        ),
+        ProjectCommand::RemoveFixture {
+            setup_idx,
+            fixture_idx,
+        } => workholding::handle_remove_fixture(doc, history, setup_idx, fixture_idx),
+        ProjectCommand::DuplicateFixture {
+            setup_idx,
+            fixture_idx,
+        } => workholding::handle_duplicate_fixture(doc, history, setup_idx, fixture_idx),
+        ProjectCommand::ReorderFixture {
+            setup_idx,
+            from_idx,
+            to_slot,
+        } => workholding::handle_reorder_fixture(doc, history, setup_idx, from_idx, to_slot),
+        ProjectCommand::SetSetupAutoAvoidFixtures { setup_idx, enabled } => {
+            workholding::handle_set_setup_auto_avoid_fixtures(doc, history, setup_idx, enabled)
+        }
+        ProjectCommand::AddPlateDowelPin {
+            setup_idx,
+            fixture_idx,
+            pin,
+            snap_to_nearest_valid,
+        } => workholding::handle_add_plate_dowel_pin(
+            doc,
+            history,
+            setup_idx,
+            fixture_idx,
+            pin,
+            snap_to_nearest_valid,
+        ),
+        ProjectCommand::UpdatePlateDowelPin {
+            setup_idx,
+            fixture_idx,
+            pin_idx,
+            pin,
+            snap_to_nearest_valid,
+        } => workholding::handle_update_plate_dowel_pin(
+            doc,
+            history,
+            setup_idx,
+            fixture_idx,
+            pin_idx,
+            pin,
+            snap_to_nearest_valid,
+        ),
+        ProjectCommand::AddPlateClamp {
+            setup_idx,
+            fixture_idx,
+            clamp,
+            snap_to_nearest_valid,
+        } => workholding::handle_add_plate_clamp(
+            doc,
+            history,
+            setup_idx,
+            fixture_idx,
+            clamp,
+            snap_to_nearest_valid,
+        ),
+        ProjectCommand::UpdatePlateClamp {
+            setup_idx,
+            fixture_idx,
+            clamp_idx,
+            clamp,
+            snap_to_nearest_valid,
+        } => workholding::handle_update_plate_clamp(
+            doc,
+            history,
+            setup_idx,
+            fixture_idx,
+            clamp_idx,
+            clamp,
+            snap_to_nearest_valid,
+        ),
+        ProjectCommand::RemovePlateHardware {
+            setup_idx,
+            fixture_idx,
+            hardware_id,
+        } => workholding::handle_remove_plate_hardware(
+            doc,
+            history,
+            setup_idx,
+            fixture_idx,
+            hardware_id,
+        ),
+        ProjectCommand::ApplyFlipJigWizard { setup_idx, config } => {
+            workholding::handle_apply_flip_jig_wizard(doc, history, setup_idx, *config, ctx)
+        }
+        ProjectCommand::ApplySoftJawWizard { setup_idx, config } => {
+            workholding::handle_apply_soft_jaw_wizard(doc, history, setup_idx, *config, ctx)
+        }
+        ProjectCommand::ApplyFixturePlateWizard { setup_idx, config } => {
+            workholding::handle_apply_fixture_plate_wizard(doc, history, setup_idx, *config, ctx)
+        }
+
+        // D5: Part Placements, Model Pose, Arrange/Align, Patterns, & Sheet Nesting
+        ProjectCommand::SetSetupModelPose {
+            setup_idx,
+            transform,
+            patch,
+            undo_label,
+        } => placement::handle_set_setup_model_pose(
+            doc, history, setup_idx, transform, patch, undo_label, ctx,
+        ),
+        ProjectCommand::SetSetupPartPlacement {
+            setup_idx,
+            model_id,
+            body_index,
+            instance_id,
+            transform,
+            patch,
+            mirror_x,
+            mirror_y,
+            included,
+            z_ground,
+            undo_label,
+        } => placement::handle_set_setup_part_placement(
+            doc,
+            history,
+            placement::SetPartPlacementArgs {
+                setup_idx,
+                model_id,
+                body_index,
+                instance_id,
+                transform,
+                patch,
+                mirror_x,
+                mirror_y,
+                included,
+                z_ground,
+                undo_label,
+            },
+            ctx,
+        ),
+        ProjectCommand::ReplaceSetupPartPlacements {
+            setup_idx,
+            placements,
+            undo_label,
+        } => placement::handle_replace_setup_part_placements(
+            doc, history, setup_idx, placements, undo_label,
+        ),
+        ProjectCommand::ArrangeSetupParts { setup_idx, options } => {
+            placement::handle_arrange_setup_parts(doc, history, setup_idx, options, ctx)
+        }
+        ProjectCommand::AlignSetupParts {
+            setup_idx,
+            mode,
+            part_keys,
+            reference_part,
+        } => placement::handle_align_setup_parts(
+            doc,
+            history,
+            setup_idx,
+            mode,
+            part_keys,
+            reference_part,
+            ctx,
+        ),
+        ProjectCommand::ApplyPartPattern {
+            setup_idx,
+            specs,
+            undo_label,
+        } => placement::handle_apply_part_pattern(doc, history, setup_idx, specs, undo_label, ctx),
+        ProjectCommand::RemovePartPattern {
+            setup_idx,
+            pattern_id,
+            clear_sheet_nest,
+        } => placement::handle_remove_part_pattern(
+            doc,
+            history,
+            setup_idx,
+            pattern_id,
+            clear_sheet_nest,
+        ),
+        ProjectCommand::NestSetupSheet { setup_idx, spec } => {
+            placement::handle_nest_setup_sheet(doc, history, setup_idx, *spec, ctx)
+        }
+        ProjectCommand::MigrateLegacyModelPose {
+            setup_idx,
+            clear_only,
+        } => placement::handle_migrate_legacy_model_pose(doc, history, setup_idx, clear_only),
     }
 }
 
