@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.56.0" date="2026-12-27">
+      <description>
+        <p>Workholding, fixture plate, wizard, &amp; part placement command architecture release completing Phase 56 Command-Based Core Architecture Slice 3: Workholding, Wizards, Part Placements, Patterns, &amp; Sheet Nesting (p56-m1–p56-m5):</p>
+        <ul>
+          <li>Added ProjectSession::execute_with_context(&amp;mut self, cmd, ctx: &amp;QueryContext) keeping ProjectCommand 100% serde-serializable and introduced 24 new typed ProjectCommand variants (55 total) across commands/workholding.rs (15 D4 commands: fixture CRUD/reorder/duplicate/auto-avoid, fixture plate dowel pins &amp; clamps, and Flip Jig, Soft Jaw, &amp; Fixture Plate wizards) and commands/placement.rs (9 D5 commands: model pose, mirrored part placement, arrange, align, atomic MirrorXY part patterns, pattern/nest removal, sheet nesting, and legacy pose migration).</li>
+          <li>Adopted all 24 commands across desktop GUI, headless CLI, and MCP (migrating 71 front-end direct sites and zeroing setup_inspector/mod.rs, workholding_wizards/, viewport_sync.rs, placement_modes.rs, headless_api/{mod,workholding,fixture_plate}.rs, CLI workholding*.rs &amp; commands/setup/*.rs, and MCP setups_workholding.rs &amp; nesting_patterns.rs), fixing unified RemoveFixture and RemovePlateHardware dangling reference &amp; WcsOriginMode::FixtureDatumPin cleanup, MCP plate_clamp bolt_diameter_mm/strap_height_mm mix-up, CLI add-rotary chuck sync, MCP model-fixture ID collisions &amp; wizard auto-tool/unique IDs, MCP mirrored AABB Z-drop parity, atomic MirrorXY patterns, zero-fit oversized sheet-nest rejection, and headless Undo recording defects.</li>
+          <li>Locked all 35 newly migrated pub helpers to pub(crate) (57 locked helpers total at zero external references, including ProjectDocument::mark_setup_and_carryover_dependents_dirty and next_pattern_id), expanded GUI mcp_bridge/dispatch.rs::is_session_command_tool to 19 command-routed MCP tools, tightened command_encapsulation_guard.rs (banning direct .fixtures.*/.part_placements.*/.part_patterns.* mutations in production front-ends with zero-slack ceilings GUI 88 / CLI 18 / MCP 19), and drove Command Architecture Burndown from 365 direct sites (70.4% routed) down to 266 direct sites / 1,081 command sites (80.3% routed, -27.1%).</li>
+          <li>Promoted all 35 incoming workholding, fixture-plate wizard, and part-placement/nesting command-parity BDD scenarios across 3 new .feature files with zero edits to all 153 pre-existing .feature files (1,532 Active scenarios across 156 features; 4,414/4,414 per seed / 13,242/13,242 over 3 seeds; 0 @ignore, 0 @disabled, 0 unsupported; 18/18 honesty_guards at 0 allowlists; 3/3 p56_negative_tests; 0 new external Rust crates; 0 .rs files over 2,500 LOC).</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.55.0" date="2026-12-27">
       <description>
         <p>Core CAM editing architecture &amp; cross-surface parity release completing Phase 55 Command-Based Core Architecture Slice 2: Core CAM Editing Commands (p55-m1–p55-m5):</p>
