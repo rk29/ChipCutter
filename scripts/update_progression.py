@@ -425,6 +425,16 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+16,084 Rust SLOC (+36 #[test] + +35 BDD -> 3,166 distinct tests: 1,634 #[test] + 1,532 Active BDD), "
         "104/104 Python tests, 0 new Rust deps, template-aware reuse 691/2,582 (26.76%, 3.08x across 7,949 inv, 613 templates), all-time low avg_fn_cx 4.21 (-0.02), max prod file 2,269 (+/-0), p95 1,719 (+/-0), 0 files >2.5k"
     ),
+    "v0.57.0": (
+        "Phase 57 (p57-m1\u2013p57-m5): Command-Based Core Architecture Slice 4: Project Properties, Tools, Presets, Machine Swap, & 2D Sketch Commands \u2014 "
+        "expanded ProjectCommand by 24 new typed, serde-serializable variants (79 total) across commands/project_tools.rs (11 D7 commands: project properties, material presets, machine swap, embedded tool CRUD/duplicate/prune/sync, & tool preset upsert/remove) and commands/sketches.rs (13 D6 commands: sketch CRUD/duplicate/reorder, entity CRUD/move/duplicate/reorder, layer transform, & rebuild) on top of ProjectSession::execute_with_context with zero QueryContext signature changes (p57-m1), "
+        "adopted all 24 commands in parallel across desktop GUI (53 sites, zeroing panels/browser/* & sketch_inspector/mod.rs, closing create_quick_sketch_op ops.push bypass, fixing modals.rs & set_sketch_visibility_headless Undo, picking.rs/sketch_authoring.rs dirtying, & custom_fonts preloading while keeping app/mod.rs net <= 0 LOC), CLI (6 counted + 14 hidden ToolStore/sketch sites, legacy_doc_mut == 0 & &mut ProjectDocument == 0), and MCP (6 sites after proactively splitting executor/project_cad.rs -> project_cad.rs + sketches.rs while preserving exact 56 core / 65 GUI tools), closing every audited D7/D6 cross-surface defect including 4-axis rotary post preservation & chuck sync on machine swap, display_units parametric sketch expression re-evaluation, V-Carve clearing_tool_id protection & dirtying, AUTO_MATERIAL_PRESET_ID invalidation, custom_fonts rebuilds, collision-free sketch/entity IDs, & legacy Circle::center_xy normalization (p57-m2\u2013p57-m4), "
+        "locked all 13 newly migrated D7/D6 helpers to pub(crate) (70 locked helpers total: 69 in LOCKED_COMMAND_HELPERS at 0 external refs + compile-time ProjectDocument::tool_mut, locking 100% of mutators in crates/chip-project/src/mutations.rs), extended GUI mcp_bridge/dispatch.rs::is_session_command_tool to 23 command-routed MCP tools plus append-mode cad_import_2d (trimming fallback 4 -> 1 leaving ONLY project_models), tightened command_encapsulation_guard.rs (4/4 PASS: banned direct .sketches.*/.entities.*/.tools.* mutations in production front-ends, zero-slack GUI 21/10/3/1 [35], CLI 0/0/0/12 [12], MCP 1/0/11/1 [13] ceilings), drove Command Architecture Burndown from 266 (80.3%) -> 169 direct / 1,300 cmd-query routed (88.5%, -97 direct / -36.5%), "
+        "and promoted all 37 incoming Phase 57 scenarios across 3 new .feature files (0 edits to 156 existing; 3/3 p57_negative_tests; 18/18 honesty_guards at 0 allowlists) to 1,569 Active BDD scenarios across 159 features (4,553/4,553 per seed = 13,659/13,659 over 3 seeds; 1,267 IP, 1,027 CLI, 1,300 GUI, 959 MCP; 0 NYS, 0 @ignore, 0 @disabled) (p57-m5), plus upgraded rfd 0.15.4 -> 0.18.0 & serde 1.0.229 -> 1.0.230 (eliminating ashpd/zbus & resolving RUSTSEC-2026-0724 with -46 transitive crates); "
+        "verified live 4-backend LLVM 23.1.8 (rustc 1.101.0) coverage at tagged v0.57.0 via single-pass NON_CODE_RELEASE_BUMP gate (Core 18: 80.00% L [175,976/219,959, +2,784 cov] / 60.39% B [28,235/46,752, +388 cov]; All 20: 80.06% L [185,127/231,230] / 60.26% B [28,948/48,036]; 13/20 >= 80.0%, 5/5 proofs, 0 double-counting, 27 history); "
+        "+18,117 Rust SLOC (+37 #[test] + +37 BDD -> 3,240 distinct tests: 1,671 #[test] + 1,569 Active BDD), "
+        "104/104 Python tests, template-aware reuse 711/2,672 (26.61%, 3.08x across 8,234 inv, 636 templates), all-time low avg_fn_cx 4.20 (-0.01), max prod file 2,269 (+/-0), p95 1,731 (+12), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -569,6 +579,7 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "2e3c196": [255],  # p57-m2
     "473e7ed": [256],  # p57-m3
     "fc805a5": [257],  # p57-m4
+    "7eef1ba": [258],  # p57-m5
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -738,6 +749,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798368432,
         "label": "Phase 56 \u00b7 v0.56.0 Workholding & Placement Commands",
         "detail": "p56-m1\u2013p56-m5: Added CAD-aware ProjectSession::execute_with_context & 24 typed ProjectCommand variants (55 total: 15 D4 Workholding/Fixture Plates/Wizards + 9 D5 Placements/Pose/Arrange/Align/Patterns/Nesting), adopted across GUI (38 sites, setup_inspector/tests.rs split), CLI (24 sites, all workholding*.rs & setup/*.rs zeroed), & MCP (9 sites, setups_workholding.rs & nesting_patterns.rs zeroed), locked 35 newly migrated helpers pub(crate) (57 total at 0 external refs incl. mark_setup_and_carryover_dependents_dirty), expanded GUI mcp_bridge to 19 command tools, tightened command_encapsulation_guard.rs (4/4 PASS, banned direct .fixtures.*/.part_placements.*/.part_patterns.*), & drove Command Architecture Burndown 365 (70.4%) -> 266 direct / 1,081 cmd-query routed (80.3%, -27.1%); +35 BDD (+3 .feature, 0 edits to 153 existing -> 1,532 Active across 156 features; 4,414/4,414 per seed = 13,242/13,242 over 3 seeds; 0 NYS, 0 @ignore, 18/18 honesty_guards at 0 allowlists, 3/3 p56_negative_tests); live 4-backend LLVM 23.1.8 at v0.56.0: Core 18 80.14% L (+2,441 cov) / 60.47% B (+236 cov), All 20 80.19% L / 60.34% B (14/20 >= 80%, 5/5 proofs, 0 double-counting, 25 history); +16,084 SLOC, 3,166 tests (+71) + 104 Py, reuse 691/2,582 (26.76%, 3.08x, 613 templates), all-time low Cx 4.21 (-0.02), max prod 2,269, p95 1,719, 0 >2.5k, 0 new deps",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798405570,
+        "label": "Phase 57 \u00b7 v0.57.0 Project, Tool, & 2D Sketch Commands",
+        "detail": "p57-m1\u2013p57-m5: Added 24 typed ProjectCommand variants (79 total: 11 D7 Project/Tool/Preset/Swap + 13 D6 2D Sketch/Typography/Vector/Transform) on ProjectSession::execute_with_context, adopted across GUI (53 sites, browser/* & sketch_inspector/mod.rs zeroed, app/mod.rs net <= 0), CLI (6 counted + 14 hidden sites, legacy_doc_mut == 0 & &mut ProjectDocument == 0), & MCP (6 sites, project_cad.rs split -> sketches.rs), locked 13 helpers pub(crate) (70 total: 69 in guard + tool_mut, 100% of mutations.rs mutators locked), extended GUI mcp_bridge to 23 cmd tools + append cad_import_2d (fallback 4 -> 1: project_models only), tightened command_encapsulation_guard.rs (4/4 PASS, banned direct .sketches.*/.entities.*/.tools.*), & drove Command Architecture Burndown 266 (80.3%) -> 169 direct / 1,300 cmd-query routed (88.5%, -36.5%); +37 BDD (+3 .feature, 0 edits to 156 existing -> 1,569 Active across 159 features; 4,553/4,553 per seed = 13,659/13,659 over 3 seeds; 0 NYS, 0 @ignore, 18/18 honesty_guards at 0 allowlists, 3/3 p57_negative_tests); upgraded rfd 0.18.0 & serde 1.0.230 (resolved RUSTSEC-2026-0724, -46 crates); live 4-backend LLVM 23.1.8 at v0.57.0: Core 18 80.00% L (+2,784 cov) / 60.39% B (+388 cov), All 20 80.06% L / 60.26% B (13/20 >= 80%, 5/5 proofs, 0 double-counting, 27 history); +18,117 SLOC, 3,240 tests (+74) + 104 Py, reuse 711/2,672 (26.61%, 3.08x, 636 templates), all-time low Cx 4.20 (-0.01), max prod 2,269, p95 1,731, 0 >2.5k",
         "kind": "milestone",
     },
 ]
