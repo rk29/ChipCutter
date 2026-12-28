@@ -185,6 +185,11 @@ fn then_pocket2d_closed_stays_inside_boundary(world: &mut BddWorld) -> Result<()
     let max_y = center.y + 0.5 * size.y;
 
     let rep = query_toolpath_inspection_ok(world, s_idx, o_idx, false)?;
+    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
+        return Err(StepError::Assertion(
+            "Closed pocket generated zero cutting segments".to_string(),
+        ));
+    }
     if rep.cutting_bounds_min_wcs[0] < min_x + r - 0.1
         || rep.cutting_bounds_max_wcs[0] > max_x - r + 0.1
         || rep.cutting_bounds_min_wcs[1] < min_y + r - 0.1

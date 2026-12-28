@@ -1318,8 +1318,6 @@ pub fn add_fixture_to_active_setup(
             world.cursor.adaptive_fixture = Some(AdaptiveFixtureContext {
                 fixture_id: "fix_toe_clamp".to_string(),
                 clearance_margin_mm: 0.0,
-                resolved_fixtures: Vec::new(),
-                expected_fixture_clearance_z_wcs: 0.0,
                 tool_radius_mm: 0.0,
             });
             clamp

@@ -56,10 +56,10 @@ pub struct SelectiveRegenObservation {
 }
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Reusable precondition step
+    // Reusable precondition step (unified onto canonical generation path)
     reg.given(
         "toolpaths have been generated for the setup",
-        given_toolpaths_generated_for_setup,
+        crate::steps::cam::when_generate_toolpaths_for_setup,
     );
 
     // Async background multi-op generation
@@ -103,17 +103,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "linking the keep-out region invalidates prior hashes and regenerates Clean non-empty toolpaths for every affected operation",
         then_keepout_regenerates_affected_ops_cleanly,
     );
-}
-
-fn given_toolpaths_generated_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let outcome = crate::steps::common::generate_project_for_world(world, None, None)?;
-    if !outcome.is_ok() {
-        return Err(StepError::Execution(format!(
-            "precondition toolpath generation failed: {:?}",
-            outcome.errors
-        )));
-    }
-    Ok(())
 }
 
 // ── Async background multi-operation generation ──────────────────────────────────────────────────

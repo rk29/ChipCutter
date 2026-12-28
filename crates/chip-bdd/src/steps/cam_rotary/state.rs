@@ -2,8 +2,8 @@
 //! scenarios.
 
 use chip_cad::CadDocument;
-use chip_cam::{GeneratedToolpath, Operation, ResolvedRotaryConfig, RotaryAxisKind, Setup};
-use chip_project::{ProjectDocument, ToolpathCache};
+use chip_cam::{GeneratedToolpath, ResolvedRotaryConfig, RotaryAxisKind, Setup};
+use chip_project::ProjectDocument;
 use chip_stock::StockErrorReport;
 use chip_tools::Tool;
 
@@ -36,19 +36,11 @@ pub struct SingleRotary4AxisState {
     pub resolved_rotary: ResolvedRotaryConfig,
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct SingleSteppedCeilingState {
     pub label: String,
-    pub doc: CadDocument,
-    pub stl_bytes: Vec<u8>,
-    pub tool: Tool,
-    pub setup_cfg: Setup,
-    pub op_full: Operation,
-    pub op_low: Operation,
-    pub pass_full: usize,
-    pub pass_low: usize,
-    pub proj_low: Option<ProjectDocument>,
-    pub cache_low: ToolpathCache,
+    pub low_setup_idx: usize,
+    pub full_setup_idx: usize,
     pub sim_checks: Vec<CeilingSimMetric>,
 }
 
@@ -57,24 +49,14 @@ pub struct CeilingSimMetric {
     pub label: String,
     pub max_gouge_mm: f64,
     pub max_allowed_mm: f64,
+    pub critical_error_count: usize,
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct RotaryCuspQualityState {
-    pub doc_4ax: CadDocument,
-    pub stl_4ax: Vec<u8>,
-    pub doc_2lin: CadDocument,
-    pub stl_2lin: Vec<u8>,
-    pub tool: Tool,
-    pub setup_4ax_cfg: Setup,
-    pub setup_2lin_cfg: Setup,
-    pub op_4ax: Operation,
-    pub op_2lin: Operation,
+    pub setup_4ax_idx: usize,
+    pub setup_2lin_idx: usize,
     pub gouge_tol_mm: f64,
-    pub proj_4ax: Option<ProjectDocument>,
-    pub cache_4ax: ToolpathCache,
-    pub proj_2lin: Option<ProjectDocument>,
-    pub cache_2lin: ToolpathCache,
     pub metrics_4ax: Option<RotaryZoneQualityMetrics>,
     pub metrics_2lin: Option<RotaryZoneQualityMetrics>,
 }

@@ -42,7 +42,7 @@ use crate::{
         tools::flat_endmill,
     },
     driver::{
-        BackplotRunObservation, DriverBackplotRequest, DriverPostRequest, DriverSimResult,
+        BackplotRunObservation, DriverBackplotRequest, DriverSimResult,
         p50_types::{
             P50Block123DupObs, P50CoreOutcome, P50CoreRequest, P50ParamRejectOutcome,
             P50SampleCatalogObs, P50SecondPartImportObs,
@@ -2140,46 +2140,8 @@ fn given_setup_exceeding_machine_travel_and_rpm(world: &mut BddWorld) -> Result<
 }
 
 fn given_toolpaths_generated_and_posted(world: &mut BddWorld) -> Result<(), StepError> {
-    let batch = crate::steps::common::generate_project_for_world(world, None, None)?;
-    if !batch.is_ok() {
-        return Err(StepError::Execution(format!(
-            "toolpath generation failed: {:?}",
-            batch.errors
-        )));
-    }
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let setup = &project.setups[world.active_setup_idx];
-    let profile = resolve_post_profile(&setup.post_profile, None)
-        .map_err(|e| StepError::Execution(format!("resolve post profile: {e}")))?;
-
-    let files = world
-        .driver
-        .post_project_setup(DriverPostRequest {
-            project,
-            setup_idx: world.active_setup_idx,
-            cad_doc,
-            cad_revision: world.cad_revision,
-            cache: &world.toolpath_cache,
-            model_bytes: model_ref,
-            extra_model_files: (!world.model_files.is_empty()).then_some(&world.model_files),
-            post_profile: &profile,
-            program_stem: "p50_limits_job",
-        })?
-        .map_err(|e| StepError::Execution(format!("post setup failed: {e}")))?;
-    world.mark_driver_exercised();
-    world.posted_files = files;
-    Ok(())
+    crate::steps::cam::when_generate_toolpaths_for_setup(world)?;
+    crate::steps::post::when_post_gcode_for_setup(world)
 }
 
 fn when_run_backplot_against_same_machine(world: &mut BddWorld) -> Result<(), StepError> {

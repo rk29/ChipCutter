@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 
-use chip_cam::ResolvedFixtureSolid;
 use chip_math::{DVec2, DVec3};
 use chip_sim::{SimEngineKind, SimResolution};
 
@@ -551,8 +550,6 @@ impl ModelFeatures {
 pub struct AdaptiveFixtureContext {
     pub fixture_id: String,
     pub clearance_margin_mm: f64,
-    pub resolved_fixtures: Vec<ResolvedFixtureSolid>,
-    pub expected_fixture_clearance_z_wcs: f64,
     pub tool_radius_mm: f64,
 }
 

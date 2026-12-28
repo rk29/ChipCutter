@@ -300,7 +300,7 @@ fn try_interceptor_count_never_regresses() {
     // Track every `fn try_` function in `steps/` on a strictly shrinking allowlist.
     // Phase 48 ratchet target: `MAX_TOTAL_TRY_FNS`: 49 -> <= 35 by `p48-m6` as legacy
     // dual-project and pass-hook interceptors are retired across `p48-m2`–`p48-m5`.
-    const MAX_TOTAL_TRY_FNS: usize = 14;
+    const MAX_TOTAL_TRY_FNS: usize = 13;
     const LEGACY_TRY_FN_ALLOWLIST: &[(&str, usize, &str)] = &[
         ("cam_boundaries/mod.rs", 4, "legacy hook (never extend)"),
         (
@@ -308,7 +308,7 @@ fn try_interceptor_count_never_regresses() {
             1,
             "legacy hook (never extend)",
         ),
-        ("cam_rotary/mod.rs", 3, "legacy hook (never extend)"),
+        ("cam_rotary/mod.rs", 2, "legacy hook (never extend)"),
         (
             "contextual/passes_setups_post.rs",
             2,

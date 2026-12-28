@@ -13,7 +13,6 @@ use chip_tools::Tool;
 
 use crate::{
     context::OpTag,
-    driver::DriverGenerateRequest,
     registry::{StepError, StepRegistry},
     steps::params::HoldingTabShape,
     world::BddWorld,
@@ -64,52 +63,13 @@ pub fn register(reg: &mut StepRegistry) {
 // ── Shared canonical toolpath generation (reusable step library) ────────────────────────────────────────────────
 
 pub(crate) fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::cam_rotary::try_generate_rotary_toolpaths(world) {
-        return res;
-    }
-
-    let mut project = world
-        .project
-        .take()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-
-    let extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
-    let outcome = world.driver.generate_project(DriverGenerateRequest {
-        project: &mut project,
-        cad_doc,
-        cad_revision: world.cad_revision,
-        cache: &mut world.toolpath_cache,
-        model_bytes: model_ref,
-        extra_model_files,
-        setup_filter: None,
-        op_filter: None,
-    })?;
+    let outcome = crate::steps::common::run_setup_toolpath_generation(world, None, None)?;
     if !outcome.is_ok() {
-        world.mark_driver_exercised();
-        world.install_project(project);
         return Err(StepError::Execution(format!(
             "toolpath generation errors: {:?}",
             outcome.errors
         )));
     }
-    if outcome.generated.is_empty() {
-        world.mark_driver_exercised();
-        world.install_project(project);
-        return Err(StepError::Execution(
-            "generate_project produced zero generated toolpaths".to_string(),
-        ));
-    }
-
-    world.mark_driver_exercised();
-    world.install_project(project);
     Ok(())
 }
 
@@ -942,4 +902,197 @@ fn then_vcarve_groove_stays_inside_boundary(world: &mut BddWorld) -> Result<(), 
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use chip_cam::{HeightReference, HeightSpec, Operation, OperationKind, Setup, WorkOffsetSlot};
+    use chip_project::compute_operation_input_hash;
+
+    use super::*;
+    use crate::{
+        builders::{
+            geometry::make_rect_sketch, project::make_single_setup_project, tools::flat_endmill,
+        },
+        gen_ctx::GenCtx,
+        registry::StepKind,
+        steps::{
+            common::{fixed_box_stock, sketch_layer_all},
+            p54_toolpath_inspector::{query_toolpath_inspection_ok, query_toolpath_summary_ok},
+        },
+    };
+
+    fn make_two_op_2d_world() -> BddWorld {
+        let mut world = BddWorld::new(GenCtx::new(42));
+        let tool = flat_endmill("t_unit_6", 1, 6.0).build();
+        let mut setup = Setup::new("s_unit", "Unit Setup", WorkOffsetSlot::G54);
+        setup.stock = fixed_box_stock(60.0, 40.0, 12.0);
+        let sk = make_rect_sketch("sk_unit", "Pocket Rect", "s_unit", -15.0, -10.0, 30.0, 20.0);
+
+        let mut op_face = Operation::new("op_face", "Face Top", OperationKind::Facing);
+        op_face.tool_id = Some(tool.id.clone());
+        op_face.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op_face.heights.bottom = HeightSpec::new(HeightReference::StockTop, -1.0);
+        op_face.passes.multiple_depths = false;
+
+        let mut op_pkt = Operation::new("op_pkt", "Pocket", OperationKind::Pocket2D);
+        op_pkt.tool_id = Some(tool.id.clone());
+        op_pkt.selections = vec![sketch_layer_all("sk_unit")];
+        op_pkt.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op_pkt.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
+        op_pkt.passes.multiple_depths = false;
+
+        let proj = make_single_setup_project(
+            "P59-M3 Unit Project",
+            None,
+            setup,
+            vec![sk],
+            vec![tool],
+            vec![op_face, op_pkt],
+        );
+        world.install_project(proj);
+        world.cad_doc = Some(chip_cad::CadDocument::empty());
+        world.set_active_setup(0);
+        world
+    }
+
+    #[test]
+    fn when_generate_with_all_ops_suppressed_succeeds_with_zero_generated_count()
+    -> Result<(), StepError> {
+        let mut world = make_two_op_2d_world();
+        if let Some(proj) = world.project.as_mut() {
+            for op in &mut proj.setups[0].operations {
+                op.suppressed = true;
+            }
+        }
+
+        when_generate_toolpaths_for_setup(&mut world)?;
+        let Some(summary) = world.last_generate_outcome.as_ref() else {
+            return Err(StepError::Assertion(
+                "last_generate_outcome must be recorded".to_string(),
+            ));
+        };
+        assert_eq!(summary.generated_count, 0);
+        assert_eq!(summary.error_count, 0);
+        assert!(summary.generated_ops.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn downstream_then_verifiers_fail_deterministically_on_zero_generated_toolpaths()
+    -> Result<(), StepError> {
+        let mut world = make_two_op_2d_world();
+        if let Some(proj) = world.project.as_mut() {
+            for op in &mut proj.setups[0].operations {
+                op.suppressed = true;
+            }
+        }
+        when_generate_toolpaths_for_setup(&mut world)?;
+
+        // Direct toolpath inspection and per-op summary verifiers must fail cleanly.
+        assert!(
+            query_toolpath_inspection_ok(&mut world, 0, 0, false).is_err(),
+            "query_toolpath_inspection_ok must fail when 0 toolpaths were generated"
+        );
+        assert!(
+            query_toolpath_summary_ok(&mut world, 0, Some(0)).is_err(),
+            "query_toolpath_summary_ok(Some(0)) must fail when 0 toolpaths were generated"
+        );
+        let setup_sum = query_toolpath_summary_ok(&mut world, 0, None)?;
+        assert!(setup_sum.operations.is_empty());
+
+        // Registered `Then` step verifiers must also reject zero generated toolpaths.
+        let reg = crate::build_default_registry();
+        let valid_tp_res = reg
+            .resolve(
+                StepKind::Then,
+                "every setup operation produces a valid toolpath",
+            )?
+            .invoke(&mut world);
+        assert!(
+            valid_tp_res.is_err(),
+            "Then every setup operation produces a valid toolpath must fail on 0 generated ops"
+        );
+
+        world.cursor.active_setup_idx = Some(0);
+        world.cursor.active_op_idx = Some(0);
+        let zero_warn_res = reg
+            .resolve(
+                StepKind::Then,
+                "the standard prismatic 2.5D operation emits zero overhang warnings",
+            )?
+            .invoke(&mut world);
+        assert!(
+            zero_warn_res.is_err(),
+            "Then standard prismatic 2.5D zero overhang warnings must fail on 0 generated toolpaths"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn given_and_when_toolpath_generation_produce_identical_cache_hashes_and_summaries()
+    -> Result<(), StepError> {
+        let reg = crate::build_default_registry();
+
+        let mut world_given = make_two_op_2d_world();
+        let mut world_when = make_two_op_2d_world();
+
+        reg.resolve(
+            StepKind::Given,
+            "toolpaths have been generated for the setup",
+        )?
+        .invoke(&mut world_given)?;
+        reg.resolve(StepKind::When, "I generate toolpaths for the setup")?
+            .invoke(&mut world_when)?;
+
+        assert_eq!(
+            world_given.last_generate_outcome,
+            world_when.last_generate_outcome
+        );
+        let Some(given_gen) = world_given.last_generate_outcome.as_ref() else {
+            return Err(StepError::Assertion(
+                "given summary must be present".to_string(),
+            ));
+        };
+        assert_eq!(given_gen.generated_count, 2);
+        assert_eq!(given_gen.error_count, 0);
+
+        let (Some(proj_given), Some(proj_when)) =
+            (world_given.project.as_ref(), world_when.project.as_ref())
+        else {
+            return Err(StepError::Assertion(
+                "both worlds must hold a project".to_string(),
+            ));
+        };
+        for op_idx in 0..2 {
+            let h_given =
+                compute_operation_input_hash(proj_given, 0, op_idx, world_given.cad_revision);
+            let h_when =
+                compute_operation_input_hash(proj_when, 0, op_idx, world_when.cad_revision);
+            assert_eq!(h_given, h_when, "op #{op_idx} input hash mismatch");
+            let cached_given = world_given.toolpath_cache.get_for_operation(
+                proj_given,
+                0,
+                op_idx,
+                world_given.cad_revision,
+            );
+            let cached_when = world_when.toolpath_cache.get_for_operation(
+                proj_when,
+                0,
+                op_idx,
+                world_when.cad_revision,
+            );
+            assert!(cached_given.is_some() && cached_when.is_some());
+            assert_eq!(
+                cached_given.map(|(h, _)| h),
+                cached_when.map(|(h, _)| h),
+                "op #{op_idx} cached ToolpathCache hash mismatch"
+            );
+        }
+
+        let sum_given = query_toolpath_summary_ok(&mut world_given, 0, None)?;
+        let sum_when = query_toolpath_summary_ok(&mut world_when, 0, None)?;
+        assert_eq!(sum_given, sum_when);
+        Ok(())
+    }
 }

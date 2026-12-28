@@ -317,6 +317,44 @@ impl DriverGenerateOutcome {
     }
 }
 
+/// Pure-data summary of the most recent driver toolpath generation run, stored on
+/// [`crate::world::BddWorld::last_generate_outcome`] so `Then` verifiers can inspect generation
+/// counts, errors, and warnings explicitly without implicit `When` assertions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DriverGenerateSummary {
+    /// `(scope_label, op_id)` pairs produced by the generation run.
+    pub generated_ops: Vec<(String, String)>,
+    /// Total number of generated toolpaths (`generated_ops.len()`).
+    pub generated_count: usize,
+    /// Number of operation generation errors returned by the driver.
+    pub error_count: usize,
+    /// Total number of diagnostic warnings across all generated toolpaths.
+    pub warning_count: usize,
+}
+
+impl DriverGenerateSummary {
+    /// Summarizes a [`DriverGenerateOutcome`] into cloneable pure-data counts and op IDs.
+    #[must_use]
+    pub fn from_outcome(outcome: &DriverGenerateOutcome) -> Self {
+        let generated_ops: Vec<(String, String)> = outcome
+            .generated
+            .iter()
+            .map(|(scope, op_id, _)| (scope.clone(), op_id.clone()))
+            .collect();
+        let warning_count: usize = outcome
+            .generated
+            .iter()
+            .map(|(_, _, tp)| tp.warnings.len())
+            .sum();
+        Self {
+            generated_count: generated_ops.len(),
+            generated_ops,
+            error_count: outcome.errors.len(),
+            warning_count,
+        }
+    }
+}
+
 /// Outcome of applying Machinability Advisor fixes through [`BddDriver::apply_machinability_fixes`].
 #[derive(Debug, Clone)]
 pub struct DriverAdvisorFixOutcome {

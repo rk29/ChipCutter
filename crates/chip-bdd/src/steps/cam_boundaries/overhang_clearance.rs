@@ -254,6 +254,11 @@ fn then_prismatic_bracket_op_emits_zero_overhang_warnings(
 ) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let op_sum = query_op_toolpath_summary(world, setup_idx, op_idx, "prismatic 2.5D op")?;
+    if op_sum.segment_count == 0 {
+        return Err(StepError::Assertion(
+            "Normal prismatic 2.5D operation generated zero toolpath segments".to_string(),
+        ));
+    }
     if op_sum.warnings.iter().any(|w| w.contains("overhanging")) {
         return Err(StepError::Assertion(format!(
             "Normal prismatic 2.5D operation emitted false overhang warning: {:?}",

@@ -2,20 +2,20 @@
 //! eccentric machining, and volumetric T-slot overhanging-roof verification
 //! (`cam_rotary`, `cam_3d/rotary`, `simulation`).
 
-use chip_cad::{MeshImportOptions, SurfaceKind, load_mesh_cad_document};
+use chip_cad::{ModelTransform, SurfaceKind};
 use chip_cam::{
     BoxAnchor27, GeometrySelectionItem, HeightReference, HeightSpec, MachiningBoundaryMode,
     MotionRole, Operation, OperationKind, OperationRotaryMode, PocketBoundaryMode,
     PocketStrategyKind, RestMachiningMode, Rotary4AxisPattern, Rotary4AxisSimParams,
     RotaryAxialBoundaryConfig, RotaryAxialBoundaryMode, RotaryAxisKind, RotaryCutDirection,
-    RotaryDriveMode, RotaryPatternMode, RotaryTiltMode, Setup, SlotUndercutMode,
-    SlotUndercutParams, SlotUndercutPreset, StockAxis, StockConfig, StrategyParams,
-    ToolContainmentMode, ToolpathBuilder, UndercutEntryMode, WcsOriginMode, WorkOffsetSlot,
-    rotary_chuck_guard_u,
+    RotaryDriveMode, RotaryPatternMode, RotaryTiltMode, Setup, SetupPartPlacement,
+    SlotUndercutMode, SlotUndercutParams, SlotUndercutPreset, StockAxis, StockConfig,
+    StrategyParams, ToolContainmentMode, ToolpathBuilder, UndercutEntryMode, WcsOriginMode,
+    WorkOffsetSlot, rotary_chuck_guard_u,
 };
 use chip_fixtures::sample_rotary_shaft_stl_bytes;
 use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
-use chip_project::ToolpathCache;
+use chip_project::{ModelEntry, ModelRole, compute_sha256_hex};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 use chip_tools::Tool;
 
@@ -614,10 +614,7 @@ fn apply_cusp_height_rotary_finishing(world: &mut BddWorld) -> Result<(), StepEr
     }));
 
     let stl_2lin = sample_rotary_shaft_stl_bytes();
-    let doc_2lin =
-        load_mesh_cad_document("rotary_shaft.stl", &stl_2lin, &MeshImportOptions::default())
-            .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
-    let mut setup_2lin = Setup::new("s_2lin_cusp", "2-Linear Quality", WorkOffsetSlot::G54);
+    let mut setup_2lin = Setup::new("s_2lin_cusp", "2-Linear Quality", WorkOffsetSlot::G55);
     setup_2lin.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::VOLUMETRIC_CENTER,
     };
@@ -648,21 +645,52 @@ fn apply_cusp_height_rotary_finishing(world: &mut BddWorld) -> Result<(), StepEr
         p.axial_boundary.axial_margin_end = ParamLength::from_mm(8.0);
     }
 
+    setup_4ax.part_placements = vec![SetupPartPlacement::new("model_4ax")];
+    setup_4ax.operations = vec![op_4ax];
+    setup_2lin.part_placements = vec![SetupPartPlacement::new("model_2lin")];
+    setup_2lin.operations = vec![op_2lin];
+
+    let sha_4ax = compute_sha256_hex(&stl_4ax);
+    let sha_2lin = compute_sha256_hex(&stl_2lin);
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.project_name = "Rotary Cusp Finishing Quality".to_string();
+        project.models = vec![
+            ModelEntry {
+                id: "model_4ax".to_string(),
+                path: "helical_flute.stl".to_string(),
+                sha256: sha_4ax,
+                role: ModelRole::Part,
+                unit_override: None,
+                transform: ModelTransform::default(),
+            },
+            ModelEntry {
+                id: "model_2lin".to_string(),
+                path: "rotary_shaft.stl".to_string(),
+                sha256: sha_2lin,
+                role: ModelRole::Part,
+                unit_override: None,
+                transform: ModelTransform::default(),
+            },
+        ];
+        project.ensure_tool_embedded(&ball_6);
+        project.setups = vec![setup_4ax, setup_2lin];
+    }
+    world.cad_doc = Some(doc_4ax);
+    world.model_files.clear();
+    world.set_primary_model_bytes("helical_flute.stl", stl_4ax);
+    world.register_model_bytes("rotary_shaft.stl", stl_2lin);
+    world.toolpath_cache.clear();
+    world.set_active_setup(0);
+    world.cursor.active_op_idx = Some(0);
+
     world.cam_rotary.rotary_cusp_quality = Some(RotaryCuspQualityState {
-        doc_4ax,
-        stl_4ax,
-        doc_2lin,
-        stl_2lin,
-        tool: ball_6,
-        setup_4ax_cfg: setup_4ax,
-        setup_2lin_cfg: setup_2lin,
-        op_4ax,
-        op_2lin,
+        setup_4ax_idx: 0,
+        setup_2lin_idx: 1,
         gouge_tol_mm: gouge_tol,
-        proj_4ax: None,
-        cache_4ax: ToolpathCache::new(8),
-        proj_2lin: None,
-        cache_2lin: ToolpathCache::new(8),
         metrics_4ax: None,
         metrics_2lin: None,
     });

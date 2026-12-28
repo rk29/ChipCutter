@@ -117,7 +117,7 @@ fn when_attempt_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepErr
     super::profile_guards::when_attempt_post_active_setup(world)
 }
 
-fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
         .as_ref()

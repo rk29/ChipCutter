@@ -45,18 +45,6 @@ pub fn register(reg: &mut StepRegistry) {
     open_pocket_stubs::register(reg);
 }
 
-/// Dispatches canonical `When I generate toolpaths for the setup` when a two-op stepped-ceiling
-/// comparison or dual-setup cusp-quality oracle is active.
-pub(crate) fn try_generate_rotary_toolpaths(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    if world.cam_rotary.stepped_ceiling.is_some() {
-        return Some(rotary_quality::when_gen_stepped_ceiling(world));
-    }
-    if world.cam_rotary.rotary_cusp_quality.is_some() {
-        return Some(rotary_quality::when_gen_rotary_cusp_finishing(world));
-    }
-    None
-}
-
 /// Dispatches canonical `When I run 4th-axis-rotary stock simulation` when a custom
 /// rotary simulation oracle or `cl_override` scenario is active.
 pub(crate) fn try_run_rotary_sim(world: &mut BddWorld) -> Option<Result<(), StepError>> {

@@ -37,10 +37,10 @@ use chip_sim::SetupSimulationResult;
 use crate::{
     context::WorldCursor,
     driver::{
-        DriverKind, DriverSimResult, p46_types::P46BddState, p47_types::P47BddState,
-        p49_types::P49BddState, p50_types::P50BddState, p52_types::P52BddState,
-        p53_types::P53LifecycleState, p54_types::P54MeasurementState, p55_types::P55CommandState,
-        p56_types::P56CommandState, p57_types::P57CommandState,
+        DriverGenerateSummary, DriverKind, DriverSimResult, p46_types::P46BddState,
+        p47_types::P47BddState, p49_types::P49BddState, p50_types::P50BddState,
+        p52_types::P52BddState, p53_types::P53LifecycleState, p54_types::P54MeasurementState,
+        p55_types::P55CommandState, p56_types::P56CommandState, p57_types::P57CommandState,
     },
     gen_ctx::GenCtx,
     registry::{StepError, StepSpec},
@@ -233,6 +233,7 @@ pub struct PrefixSnapshot {
     pub model_files: BTreeMap<String, Vec<u8>>,
     pub cad_revision: u64,
     pub toolpath_cache: ToolpathCache,
+    pub last_generate_outcome: Option<DriverGenerateSummary>,
     pub active_setup_idx: usize,
     pub cursor: Box<WorldCursor>,
     pub sim_results: Vec<SetupSimulationResult>,
@@ -311,6 +312,7 @@ impl PrefixSnapshot {
             model_files: world.model_files.clone(),
             cad_revision: world.cad_revision,
             toolpath_cache: world.toolpath_cache.clone(),
+            last_generate_outcome: world.last_generate_outcome.clone(),
             active_setup_idx: world.active_setup_idx,
             cursor: Box::new(world.cursor.clone()),
             sim_results: world.sim_results_slice().to_vec(),
@@ -377,6 +379,7 @@ impl PrefixSnapshot {
         world.model_files = self.model_files.clone();
         world.cad_revision = self.cad_revision;
         world.toolpath_cache = self.toolpath_cache.clone();
+        world.last_generate_outcome = self.last_generate_outcome.clone();
         world.active_setup_idx = self.active_setup_idx;
         world.cursor = (*self.cursor).clone();
         world.set_sim_results(self.sim_results.clone());

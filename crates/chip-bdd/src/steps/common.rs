@@ -18,7 +18,8 @@ pub use crate::builders::{
 };
 use crate::{
     driver::{
-        DriverGenerateOutcome, DriverGenerateRequest, DriverSimResult, DriverSimSetupRequest,
+        DriverGenerateOutcome, DriverGenerateRequest, DriverGenerateSummary, DriverSimResult,
+        DriverSimSetupRequest,
     },
     registry::StepError,
     world::BddWorld,
@@ -26,38 +27,62 @@ use crate::{
 
 // ── World & Driver Helpers ───────────────────────────────────────────────────────────────────────
 
-/// Runs [`crate::driver::BddDriver::generate_project`] against `world`'s active project,
-/// CAD document, primary model bytes, and toolpath cache, marking the driver exercised.
+/// Shared user-driver toolpath generation path used by every `Given` toolpath precondition and
+/// canonical `When I generate toolpaths for the setup` step.
+///
+/// Runs [`crate::driver::BddDriver::generate_project`] against `world`'s active project, CAD
+/// document, model files, and toolpath cache, marks the driver exercised, and records the
+/// structured [`DriverGenerateSummary`] on [`BddWorld::last_generate_outcome`].
+pub fn run_setup_toolpath_generation(
+    world: &mut BddWorld,
+    setup_filter: Option<&str>,
+    op_filter: Option<&str>,
+) -> Result<DriverGenerateOutcome, StepError> {
+    let outcome = {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let cad_doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let model_ref = world
+            .primary_model_bytes
+            .as_ref()
+            .map(|(n, b)| (n.as_str(), b.as_slice()));
+        let extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
+        world.driver.generate_project(DriverGenerateRequest {
+            project,
+            cad_doc,
+            cad_revision: world.cad_revision,
+            cache: &mut world.toolpath_cache,
+            model_bytes: model_ref,
+            extra_model_files,
+            setup_filter,
+            op_filter,
+        })?
+    };
+    world.mark_driver_exercised();
+    let summary = DriverGenerateSummary::from_outcome(&outcome);
+    world.record_observation(
+        "generated_toolpath_count",
+        summary.generated_count.to_string(),
+    );
+    world.record_observation("generation_error_count", summary.error_count.to_string());
+    world.last_generate_outcome = Some(summary);
+    Ok(outcome)
+}
+
+/// Runs [`run_setup_toolpath_generation`] against `world`'s active project, CAD document,
+/// primary model bytes, and toolpath cache, marking the driver exercised and recording
+/// [`BddWorld::last_generate_outcome`].
 pub fn generate_project_for_world(
     world: &mut BddWorld,
     setup_filter: Option<&str>,
     op_filter: Option<&str>,
 ) -> Result<DriverGenerateOutcome, StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_ref = world
-        .primary_model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
-    let outcome = world.driver.generate_project(DriverGenerateRequest {
-        project,
-        cad_doc,
-        cad_revision: world.cad_revision,
-        cache: &mut world.toolpath_cache,
-        model_bytes: model_ref,
-        extra_model_files,
-        setup_filter,
-        op_filter,
-    })?;
-    world.mark_driver_exercised();
-    Ok(outcome)
+    run_setup_toolpath_generation(world, setup_filter, op_filter)
 }
 
 /// Runs [`crate::driver::BddDriver::generate_project`] against a caller-owned project/cache
@@ -228,30 +253,4 @@ pub fn fixed_box_stock(width_x_mm: f64, depth_y_mm: f64, height_z_mm: f64) -> St
             top_allowance: ParamLength::from_mm(0.0),
         },
     }
-}
-
-/// Runs [`crate::driver::BddDriver::simulate_setup`] on a caller-owned single-setup project
-/// at `cad_revision = 1` with standard resolution and default verification config, marking
-/// the driver exercised.
-pub fn simulate_project_setup(
-    world: &mut BddWorld,
-    project: &ProjectDocument,
-    cad_doc: &CadDocument,
-    cache: &ToolpathCache,
-    model_bytes: Option<(&str, &[u8])>,
-    engine: SimEngineKind,
-) -> Result<DriverSimResult, StepError> {
-    let sim = world.driver.simulate_setup(DriverSimSetupRequest::new(
-        project,
-        0,
-        cad_doc,
-        1,
-        cache,
-        model_bytes,
-        SimResolution::Standard,
-        engine,
-        SimVerificationConfig::default(),
-    ))?;
-    world.mark_driver_exercised();
-    Ok(sim)
 }

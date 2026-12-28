@@ -13,7 +13,7 @@ use chip_sim::SetupSimulationResult;
 
 use crate::{
     context::WorldCursor,
-    driver::{BddDriver, DriverKind, DriverSimResult},
+    driver::{BddDriver, DriverGenerateSummary, DriverKind, DriverSimResult},
     gen_ctx::GenCtx,
     registry::{StepError, StepKind},
     steps::{
@@ -118,6 +118,8 @@ pub struct BddWorld {
     pub model_files: BTreeMap<String, Vec<u8>>,
     pub cad_revision: u64,
     pub toolpath_cache: ToolpathCache,
+    /// Structured summary of the most recent driver toolpath generation run.
+    pub last_generate_outcome: Option<DriverGenerateSummary>,
     pub active_setup_idx: usize,
     /// Composable contextual builder cursor, `ModelFeatures`, semantic tags, and `ContextSimPlan`.
     pub cursor: WorldCursor,
@@ -189,6 +191,7 @@ impl BddWorld {
             model_files: BTreeMap::new(),
             cad_revision: 1,
             toolpath_cache: ToolpathCache::new(64),
+            last_generate_outcome: None,
             active_setup_idx: 0,
             cursor: WorldCursor::default(),
             sim_results: Vec::new(),
@@ -569,6 +572,7 @@ impl BddWorld {
         self.model_files.clear();
         self.cad_revision = 1;
         self.toolpath_cache.clear();
+        self.last_generate_outcome = None;
         self.active_setup_idx = 0;
         self.sim_results.clear();
         self.driver_sim_results.clear();

@@ -21,6 +21,7 @@ pub use extended_controls::{
 };
 #[cfg(test)]
 pub use posting::verify_atc_tool_change_sequences;
+pub(crate) use posting::when_post_gcode_for_setup;
 pub(crate) use profile_guards::then_verify_travel_limit_warning;
 pub use state::PostState;
 
