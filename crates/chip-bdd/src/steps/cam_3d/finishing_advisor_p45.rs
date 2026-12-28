@@ -67,8 +67,7 @@ fn given_parallel_3d_cusp_height_enabled(world: &mut BddWorld) -> Result<(), Ste
 
     let (tool_d, corner_r) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let tid = project.setups[setup_idx].operations[op_idx]
             .tool_id
@@ -92,7 +91,7 @@ fn given_parallel_3d_cusp_height_enabled(world: &mut BddWorld) -> Result<(), Ste
     };
 
     let fallback_stepover = 0.70 * tool_d;
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     if let StrategyParams::Parallel3D(p) = op.strategy_mut() {
         p.use_cusp_height = true;
         p.cusp_height = ParamLength::from_mm(target_cusp);
@@ -103,6 +102,7 @@ fn given_parallel_3d_cusp_height_enabled(world: &mut BddWorld) -> Result<(), Ste
         ));
     }
 
+    drop(op);
     world.cam_3d.bull_nose_cusp = Some(BullNoseCuspState {
         op_idx,
         tool_d_mm: tool_d,
@@ -170,8 +170,7 @@ fn given_helical_bore_full_depth_uncompensated(world: &mut BddWorld) -> Result<(
 
     let (setup_id, tool_d) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = project
             .setups
@@ -212,14 +211,11 @@ fn given_helical_bore_full_depth_uncompensated(world: &mut BddWorld) -> Result<(
     sk.rebuild_regions(None);
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = vec![GeometrySelectionItem::SketchEntity {
         sketch_id: "sk_p45_deep_bore".to_string(),
         entity_id: "ent_deep_bore".to_string(),
@@ -236,6 +232,7 @@ fn given_helical_bore_full_depth_uncompensated(world: &mut BddWorld) -> Result<(
         ..DrillBoreParams::default()
     }));
 
+    drop(op);
     world.cam_3d.advisor = Some(MachinabilityAdvisorState {
         machine: builtin_carvera_air_machine(),
         initial_report: None,
@@ -253,7 +250,7 @@ fn given_helical_bore_full_depth_uncompensated(world: &mut BddWorld) -> Result<(
 fn given_deep_hole_non_pecking_plunge(world: &mut BddWorld) -> Result<(), StepError> {
     let features = world.cursor.require_model_features()?.clone();
     let bore_depth = features.size_mm.z.max(22.0);
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -bore_depth);
     op.strategy = Some(StrategyParams::DrillBore(DrillBoreParams {

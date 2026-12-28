@@ -263,8 +263,7 @@ pub(crate) fn when_switch_project_to_uncovered_material(
         .map(|r| r.uncovered_material_id.clone())
         .ok_or_else(|| StepError::MissingState("mismatch_req".to_string()))?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     let _ = world
@@ -277,8 +276,8 @@ pub(crate) fn when_switch_project_to_uncovered_material(
 
 fn when_inspect_preset_summary_and_advisor(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let machine = world
         .global_tools_derived_presets
@@ -287,7 +286,9 @@ fn when_inspect_preset_summary_and_advisor(world: &mut BddWorld) -> Result<(), S
         .ok_or_else(|| StepError::MissingState("mismatch_machine".to_string()))?;
 
     let summary_before = project.preset_match_summary();
-    let advisor_before = world.driver.check_machinability_advisor(project, machine)?;
+    let advisor_before = world
+        .driver
+        .check_machinability_advisor(&project, machine)?;
     world.mark_driver_exercised();
 
     let mismatch_finding = advisor_before
@@ -325,8 +326,7 @@ pub(crate) fn when_apply_matching_presets_to_existing_ops(
         .map(|r| r.uncovered_material_id.clone())
         .ok_or_else(|| StepError::MissingState("mismatch_req".to_string()))?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let pre_apply = project.clone();
 
@@ -659,21 +659,20 @@ fn given_project_with_presetless_cutter_for_material(
 }
 
 fn when_materialize_derived_preset_onto_tool(world: &mut BddWorld) -> Result<(), StepError> {
-    let machine = world
+    let max_rpm = world
         .global_tools_derived_presets
         .materialize_machine
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("materialize_machine".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("materialize_machine".to_string()))?
+        .spindle
+        .max_rpm;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let saved_preset_id = world.driver.materialize_derived_preset(
-        &mut project,
-        0,
-        0,
-        Some(machine.spindle.max_rpm),
-    )?;
+    let saved_preset_id =
+        world
+            .driver
+            .materialize_derived_preset(&mut project, 0, 0, Some(max_rpm))?;
     world.mark_driver_exercised();
 
     world.install_project(project);
@@ -992,8 +991,7 @@ fn when_assign_non_preferred_global_cutters_on_active_machine(
         .clone()
         .ok_or_else(|| StepError::MissingState("global_tools_foreign_builtin_id".to_string()))?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     let assigned_foreign = world.driver.assign_global_tool_to_new_op(
@@ -1045,8 +1043,7 @@ fn when_switch_machine_and_assign_custom_global_cutter(
         .clone()
         .ok_or_else(|| StepError::MissingState("global_tools_custom_tool".to_string()))?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     let assigned_after_switch = world.driver.assign_global_tool_to_new_op(

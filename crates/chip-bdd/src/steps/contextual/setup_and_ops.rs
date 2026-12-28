@@ -121,7 +121,7 @@ fn given_cam_operation_with_cavity_entry(
     super::passes_pocket2d::apply_cavity_entry_mode(world, entry)
 }
 
-fn append_configured_operation(
+pub(crate) fn append_configured_operation(
     world: &mut BddWorld,
     op_kind: CamOpKind,
     cutter: Option<CutterClass>,
@@ -149,8 +149,7 @@ fn append_configured_operation(
 
     let features = world.cursor.model_features.clone();
     let (is_cyl_stock, facing_allowance) = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(coords.0))
         .map_or((false, None), |s| match &s.stock {
             StockConfig::FixedCylinder { .. } => (true, None),
@@ -268,590 +267,608 @@ fn append_configured_operation(
         .as_ref()
         .is_some_and(chip_cad::CadDocument::has_3d_geometry);
 
-    let op = active_op_mut(world)?;
-    match op_kind {
-        CamOpKind::Parallel3D => {
-            if let Some(radius) = features.as_ref().and_then(|f| f.outer_radius_mm) {
-                op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -(radius - 2.0));
-            }
-            if features
-                .as_ref()
-                .is_some_and(|f| f.archetype == Some(ModelArchetype::OverhangingRoof))
-            {
-                op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.2);
-                op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-                op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-                op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-                if let StrategyParams::Parallel3D(p) = op.strategy_mut() {
-                    p.use_cusp_height = false;
-                    p.stepover = ParamLength::from_mm(0.55 * tool_d);
-                    p.pass_angle_deg = 0.0;
-                    p.cut_direction = ParallelCutDirection::ZigZag;
+    {
+        let mut op = active_op_mut(world)?;
+        match op_kind {
+            CamOpKind::Parallel3D => {
+                if let Some(radius) = features.as_ref().and_then(|f| f.outer_radius_mm) {
+                    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -(radius - 2.0));
                 }
-                let _ = op;
-                if let Some([roof_half_x, stem_half_x, base_h, roof_bot_z, roof_top_z]) =
-                    features.as_ref().and_then(|f| f.overhang_roof_spec)
-                    && let (Some(proj), Some(doc)) =
-                        (world.project.as_ref(), world.cad_doc.as_ref())
-                    && let Ok(resolved) =
-                        proj.setups[coords.0].resolve_immutable(doc, DisplayUnit::Millimeter)
-                {
-                    let z_shift = resolved.model_aabb_wcs.max.z - roof_top_z;
-                    let part_ly_mm = features.as_ref().map_or(32.0, |f| f.size_mm.y);
-                    world.cam_3d.overhang_protection =
-                        Some(crate::steps::cam_3d::OverhangProtectionState {
-                            roof_half_x_mm: roof_half_x,
-                            stem_half_x_mm: stem_half_x,
-                            part_ly_mm,
-                            base_top_z_wcs: base_h + z_shift,
-                            roof_bottom_z_wcs: roof_bot_z + z_shift,
-                            roof_top_z_wcs: roof_top_z + z_shift,
-                            finish_tool_d_mm: tool_d,
-                        });
-                }
-            } else if features
-                .as_ref()
-                .is_some_and(|f| f.archetype == Some(ModelArchetype::CurvedDome))
-            {
-                op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-                op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-                op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-                op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-                if let StrategyParams::Parallel3D(p) = op.strategy_mut() {
-                    p.use_cusp_height = false;
-                    p.stepover = ParamLength::from_mm(1.2);
-                    p.pass_angle_deg = 0.0;
-                    p.cut_direction = ParallelCutDirection::ZigZag;
-                }
-            } else if let StrategyParams::Parallel3D(p) = op.strategy_mut() {
-                p.use_cusp_height = false;
-                p.stepover = ParamLength::from_mm(2.0);
-                p.cut_direction = ParallelCutDirection::ZigZag;
-            }
-        }
-        CamOpKind::Scallop3D => {
-            if let Some(radius) = features.as_ref().and_then(|f| f.outer_radius_mm) {
-                op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -(radius - 2.0));
-            }
-            if let StrategyParams::Scallop3D(p) = op.strategy_mut() {
-                p.cusp_height = ParamLength::from_mm(0.15);
-                p.max_stepover = ParamLength::from_mm(2.0);
-                p.min_stepover = ParamLength::from_mm(0.5);
-            }
-        }
-        CamOpKind::Pencil3D => {
-            op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-            op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-        }
-        CamOpKind::Adaptive3D => match features.as_ref().and_then(|f| f.archetype) {
-            Some(ModelArchetype::OverhangingTFlange) => {
-                op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 2.0);
-                op.passes.stock_to_leave_radial = ParamLength::from_mm(0.2);
-                op.passes.stock_to_leave_axial = ParamLength::from_mm(0.1);
-                if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
-                    p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
-                    p.max_roughing_stepdown = ParamLength::from_mm(4.0);
-                    p.fine_stepdown = ParamLength::from_mm(2.0);
-                    p.adaptive.optimal_load = ParamLength::from_mm(1.5);
-                    p.detect_flats = true;
-                }
-                let _ = op;
-                if cutter == Some(CutterClass::ReducedFluteWiderShank) {
-                    world.cam_boundaries.overhang_reach_warn =
-                        Some(crate::steps::cam_boundaries::OverhangReachWarnKind::Shank);
-                }
-            }
-            Some(ModelArchetype::TallOverhangingTFlange) => {
-                op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 2.0);
-                op.passes.stock_to_leave_radial = ParamLength::from_mm(0.2);
-                op.passes.stock_to_leave_axial = ParamLength::from_mm(0.1);
-                if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
-                    p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
-                    p.max_roughing_stepdown = ParamLength::from_mm(6.0);
-                    p.fine_stepdown = ParamLength::from_mm(2.0);
-                    p.adaptive.optimal_load = ParamLength::from_mm(2.0);
-                    p.detect_flats = true;
-                }
-                let _ = op;
-                if cutter == Some(CutterClass::LimitedStickout) {
-                    world.cam_boundaries.overhang_reach_warn =
-                        Some(crate::steps::cam_boundaries::OverhangReachWarnKind::Holder);
-                }
-            }
-            Some(ModelArchetype::CircularDome) => {
-                let radius = features
-                    .as_ref()
-                    .and_then(|f| f.outer_radius_mm)
-                    .unwrap_or(18.0);
-                let bottom_off = if is_cyl_stock { -(radius - 2.0) } else { -12.0 };
-                op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, bottom_off);
-                op.passes.stock_to_leave_radial = ParamLength::from_mm(0.3);
-                op.passes.stock_to_leave_axial = ParamLength::from_mm(0.2);
-                if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
-                    p.max_roughing_stepdown =
-                        ParamLength::from_mm(if is_cyl_stock { 7.0 } else { 6.0 });
-                    p.fine_stepdown = ParamLength::from_mm(if is_cyl_stock { 3.5 } else { 3.0 });
-                    p.adaptive.optimal_load = ParamLength::from_mm(2.0);
-                }
-            }
-            Some(ModelArchetype::HollowRing) => {
-                op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-                op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-                if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
-                    p.max_roughing_stepdown = ParamLength::from_mm(5.0);
-                    p.fine_stepdown = ParamLength::from_mm(0.0);
-                }
-            }
-            Some(ModelArchetype::ConcaveWaisted) => {
-                op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-                op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-                if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
-                    p.max_roughing_stepdown = ParamLength::from_mm(5.0);
-                    p.fine_stepdown = ParamLength::from_mm(0.0);
-                }
-            }
-            Some(ModelArchetype::SteppedSlopedDome) => {
-                op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-                op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-                op.passes.stock_to_leave_radial = ParamLength::from_mm(0.2);
-                op.passes.stock_to_leave_axial = ParamLength::from_mm(0.2);
-                if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
-                    p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
-                    p.boundary.tool_containment = ToolContainmentMode::ToolCenterOnBoundary;
-                    p.max_roughing_stepdown = ParamLength::from_mm(5.0);
-                    p.fine_stepdown = ParamLength::from_mm(0.0);
-                    p.detect_flats = false;
-                    p.adaptive.optimal_load = ParamLength::from_mm((0.30 * tool_d).clamp(0.8, 2.5));
-                }
-            }
-            Some(ModelArchetype::ClosedCavityMold) => {
-                let cav_depth = features
-                    .as_ref()
-                    .and_then(|f| f.pocket_depth_mm)
-                    .unwrap_or(6.0);
-                op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-                op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cav_depth);
-                op.passes.stock_to_leave_radial = ParamLength::from_mm(0.2);
-                op.passes.stock_to_leave_axial = ParamLength::from_mm(0.2);
-                if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
-                    p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
-                    p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
-                    p.boundary.boundary_offset = ParamLength::from_mm(0.0);
-                    p.max_roughing_stepdown = ParamLength::from_mm(3.5);
-                    p.fine_stepdown = ParamLength::from_mm(0.0);
-                    p.detect_flats = false;
-                    p.adaptive.optimal_load = ParamLength::from_mm((0.30 * tool_d).clamp(0.8, 2.5));
-                }
-            }
-            _ => {
-                op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-                if has_3d_geometry {
-                    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-                } else {
-                    op.heights.bottom = HeightSpec::new(HeightReference::StockBottom, 0.0);
-                    let _ = op;
-                    world.cam_2d.expected_gen_error =
-                        Some(crate::steps::cam_3d::then_adaptive3d_empty_cad_error);
-                }
-            }
-        },
-        CamOpKind::Waterline3D => {
-            let is_tall = features
-                .as_ref()
-                .is_some_and(|f| f.archetype == Some(ModelArchetype::TallOverhangingTFlange));
-            op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 2.5);
-            op.passes.max_stepdown = ParamLength::from_mm(if is_tall { 3.0 } else { 2.5 });
-            if let StrategyParams::Waterline3D(p) = op.strategy_mut() {
-                p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
-                p.boundary.tool_containment = ToolContainmentMode::ToolOutsideBoundary;
-                p.adaptive_stepdown = false;
-                p.detect_flats = true;
-            }
-        }
-        CamOpKind::Facing => {
-            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-            op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
-            if let Some((side_allow, top_allow)) = facing_allowance {
-                op.passes.multiple_depths = false;
-                if let StrategyParams::Facing(p) = op.strategy_mut() {
-                    p.stepover = ParamLength::from_mm(tool_d * 0.65);
-                    p.pass_extension = ParamLength::from_mm(tool_d * 0.5);
-                }
-                if let Some(ref f) = features {
-                    world.cam_2d.facing_part_x_mm = f.size_mm.x;
-                    world.cam_2d.facing_part_y_mm = f.size_mm.y;
-                    world.cam_2d.facing_top_allow_mm = top_allow;
-                    world.cam_2d.facing_side_allow_mm = side_allow;
-                    world.cam_2d.facing_tool_r_mm = 0.5 * tool_d;
-                }
-            }
-        }
-        CamOpKind::Undercut3D => {
-            op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-            op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-            op.strategy = Some(StrategyParams::Undercut3D(Undercut3DParams {
-                z_stepdown: ParamLength::from_mm(0.5),
-                ..Undercut3DParams::default()
-            }));
-            if cutter == Some(CutterClass::ReducedFluteWiderShank) {
                 if features
                     .as_ref()
-                    .is_some_and(|f| f.archetype == Some(ModelArchetype::OverhangingTFlange))
+                    .is_some_and(|f| f.archetype == Some(ModelArchetype::OverhangingRoof))
                 {
-                    let roof_top_z = features.as_ref().map_or(16.0, |f| f.size_mm.z);
-                    let sloped_bytes = encode_sloped_t_flange_stl(roof_top_z);
-                    let sloped_doc = chip_cad::load_mesh_cad_document(
-                        "overhanging_t_flange.stl",
-                        &sloped_bytes,
-                        &chip_cad::MeshImportOptions::default(),
-                    )
-                    .map_err(|e| StepError::Execution(format!("load sloped T-flange STL: {e}")))?;
-                    let sha = chip_project::compute_sha256_hex(&sloped_bytes);
-                    let _ = op;
-                    world.cad_doc = Some(sloped_doc);
-                    world.set_primary_model_bytes("overhanging_t_flange.stl", sloped_bytes);
-                    if let Some(proj) = world.project.as_mut()
-                        && let Some(m) = proj.models.first_mut()
+                    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.2);
+                    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+                    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+                    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+                    if let StrategyParams::Parallel3D(p) = op.strategy_mut() {
+                        p.use_cusp_height = false;
+                        p.stepover = ParamLength::from_mm(0.55 * tool_d);
+                        p.pass_angle_deg = 0.0;
+                        p.cut_direction = ParallelCutDirection::ZigZag;
+                    }
+                    drop(op);
+                    if let Some([roof_half_x, stem_half_x, base_h, roof_bot_z, roof_top_z]) =
+                        features.as_ref().and_then(|f| f.overhang_roof_spec)
+                        && let (Some(proj), Some(doc)) =
+                            (world.project_doc(), world.cad_doc.as_ref())
+                        && let Ok(resolved) =
+                            proj.setups[coords.0].resolve_immutable(doc, DisplayUnit::Millimeter)
                     {
-                        m.sha256 = sha;
+                        let z_shift = resolved.model_aabb_wcs.max.z - roof_top_z;
+                        let part_ly_mm = features.as_ref().map_or(32.0, |f| f.size_mm.y);
+                        world.cam_3d.overhang_protection =
+                            Some(crate::steps::cam_3d::OverhangProtectionState {
+                                roof_half_x_mm: roof_half_x,
+                                stem_half_x_mm: stem_half_x,
+                                part_ly_mm,
+                                base_top_z_wcs: base_h + z_shift,
+                                roof_bottom_z_wcs: roof_bot_z + z_shift,
+                                roof_top_z_wcs: roof_top_z + z_shift,
+                                finish_tool_d_mm: tool_d,
+                            });
+                    }
+                } else if features
+                    .as_ref()
+                    .is_some_and(|f| f.archetype == Some(ModelArchetype::CurvedDome))
+                {
+                    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+                    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+                    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+                    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+                    if let StrategyParams::Parallel3D(p) = op.strategy_mut() {
+                        p.use_cusp_height = false;
+                        p.stepover = ParamLength::from_mm(1.2);
+                        p.pass_angle_deg = 0.0;
+                        p.cut_direction = ParallelCutDirection::ZigZag;
+                    }
+                } else if let StrategyParams::Parallel3D(p) = op.strategy_mut() {
+                    p.use_cusp_height = false;
+                    p.stepover = ParamLength::from_mm(2.0);
+                    p.cut_direction = ParallelCutDirection::ZigZag;
+                }
+            }
+            CamOpKind::Scallop3D => {
+                if let Some(radius) = features.as_ref().and_then(|f| f.outer_radius_mm) {
+                    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -(radius - 2.0));
+                }
+                if let StrategyParams::Scallop3D(p) = op.strategy_mut() {
+                    p.cusp_height = ParamLength::from_mm(0.15);
+                    p.max_stepover = ParamLength::from_mm(2.0);
+                    p.min_stepover = ParamLength::from_mm(0.5);
+                }
+            }
+            CamOpKind::Pencil3D => {
+                op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+                op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+            }
+            CamOpKind::Adaptive3D => match features.as_ref().and_then(|f| f.archetype) {
+                Some(ModelArchetype::OverhangingTFlange) => {
+                    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 2.0);
+                    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.2);
+                    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.1);
+                    if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+                        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+                        p.max_roughing_stepdown = ParamLength::from_mm(4.0);
+                        p.fine_stepdown = ParamLength::from_mm(2.0);
+                        p.adaptive.optimal_load = ParamLength::from_mm(1.5);
+                        p.detect_flats = true;
+                    }
+                    drop(op);
+                    if cutter == Some(CutterClass::ReducedFluteWiderShank) {
+                        world.cam_boundaries.overhang_reach_warn =
+                            Some(crate::steps::cam_boundaries::OverhangReachWarnKind::Shank);
                     }
                 }
-                let mut wide_lolli = chip_tools::starter_lollipop_6mm();
-                wide_lolli.id = chip_tools::ToolId("ctx_wide_shank_lollipop".to_string());
-                wide_lolli.name = "6.0mm Short-Neck Wide-Shank Lollipop".to_string();
-                wide_lolli.stickout_length_mm = 26.0;
-                if let chip_tools::CutterGeometry::LollipopEndmill {
-                    ref mut neck_diameter_mm,
-                    ref mut neck_length_mm,
-                    ref mut flute_length_mm,
-                    ref mut shank_diameter_mm,
-                    ref mut overall_length_mm,
-                    ..
-                } = wide_lolli.geometry
-                {
-                    *neck_diameter_mm = 2.5;
-                    *neck_length_mm = 8.0;
-                    *flute_length_mm = 4.0;
-                    *shank_diameter_mm = 10.0;
-                    *overall_length_mm = 56.0;
+                Some(ModelArchetype::TallOverhangingTFlange) => {
+                    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 2.0);
+                    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.2);
+                    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.1);
+                    if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+                        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+                        p.max_roughing_stepdown = ParamLength::from_mm(6.0);
+                        p.fine_stepdown = ParamLength::from_mm(2.0);
+                        p.adaptive.optimal_load = ParamLength::from_mm(2.0);
+                        p.detect_flats = true;
+                    }
+                    drop(op);
+                    if cutter == Some(CutterClass::LimitedStickout) {
+                        world.cam_boundaries.overhang_reach_warn =
+                            Some(crate::steps::cam_boundaries::OverhangReachWarnKind::Holder);
+                    }
                 }
-                let wide_id = wide_lolli.id.clone();
-                if let Some(proj) = world.project.as_mut() {
-                    proj.ensure_tool_embedded(&wide_lolli);
-                }
-                let op = active_op_mut(world)?;
-                op.tool_id = Some(wide_id);
-            }
-        }
-        CamOpKind::SlotUndercut => {
-            if cutter == Some(CutterClass::WideNeckSlotMill) {
-                let _ = op;
-                attach_invalid_undercut_slot_axis(world, coords, true)?;
-            }
-        }
-        CamOpKind::Dovetail => {
-            if cutter == Some(CutterClass::MismatchedAngleDovetailCutter) {
-                let _ = op;
-                attach_invalid_undercut_slot_axis(world, coords, false)?;
-            }
-        }
-        CamOpKind::Deburr3D => {
-            if features
-                .as_ref()
-                .is_some_and(|f| f.archetype == Some(ModelArchetype::TorusConeFilletHousing))
-            {
-                let _ = op;
-                let (loop_sel, edge_sel) = {
-                    let doc = world
-                        .cad_doc
+                Some(ModelArchetype::CircularDome) => {
+                    let radius = features
                         .as_ref()
-                        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-                    let top_z = doc.aabb_mm.max.z;
-                    let top_face = doc
-                        .faces
-                        .iter()
-                        .find(|f| {
-                            matches!(
-                                f.surface,
-                                SurfaceKind::Plane { origin_mm, normal }
-                                if normal.z > 0.99 && approx_eq(origin_mm.z, top_z, 0.05)
-                            )
-                        })
-                        .ok_or_else(|| {
-                            StepError::Execution(
-                                "missing top planar face on periodic housing".to_string(),
-                            )
-                        })?;
-                    let top_lp_id = top_face.outer_loop.ok_or_else(|| {
-                        StepError::Execution("top planar face missing outer loop".to_string())
-                    })?;
-                    let lp_binding = doc.bind_loop(top_lp_id).ok_or_else(|| {
-                        StepError::Execution("failed to bind top rim loop".to_string())
-                    })?;
-                    let lp = doc
-                        .brep_loop(top_lp_id)
-                        .ok_or_else(|| StepError::Execution("missing top rim loop".to_string()))?;
-                    let first_use = lp.edges.first().copied().ok_or_else(|| {
-                        StepError::Execution("top rim loop has zero edges".to_string())
-                    })?;
-                    let edge_binding = doc.bind_edge(first_use.edge_id).ok_or_else(|| {
-                        StepError::Execution("failed to bind top rim edge".to_string())
-                    })?;
-                    (
-                        GeometrySelectionItem::ClosedLoop {
-                            binding: lp_binding,
-                            reverse: false,
-                            side_flip: false,
-                        },
-                        GeometrySelectionItem::OpenChain {
-                            body_id: top_face.body_id,
-                            start_edge: edge_binding.clone(),
-                            end_edge: edge_binding,
-                            resolved_edges: vec![first_use],
-                            reverse: false,
-                            side_flip: false,
-                        },
-                    )
-                };
-                let op = active_op_mut(world)?;
-                op.selections.push(loop_sel);
-                op.selections.push(edge_sel);
-                op.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams {
-                    auto_detect_edges: false,
-                    ..Deburr3DParams::default()
-                }));
-            } else {
-                op.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams {
-                    auto_detect_edges: true,
-                    ..Deburr3DParams::default()
-                }));
+                        .and_then(|f| f.outer_radius_mm)
+                        .unwrap_or(18.0);
+                    let bottom_off = if is_cyl_stock { -(radius - 2.0) } else { -12.0 };
+                    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, bottom_off);
+                    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.3);
+                    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.2);
+                    if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+                        p.max_roughing_stepdown =
+                            ParamLength::from_mm(if is_cyl_stock { 7.0 } else { 6.0 });
+                        p.fine_stepdown =
+                            ParamLength::from_mm(if is_cyl_stock { 3.5 } else { 3.0 });
+                        p.adaptive.optimal_load = ParamLength::from_mm(2.0);
+                    }
+                }
+                Some(ModelArchetype::HollowRing) => {
+                    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+                    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+                    if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+                        p.max_roughing_stepdown = ParamLength::from_mm(5.0);
+                        p.fine_stepdown = ParamLength::from_mm(0.0);
+                    }
+                }
+                Some(ModelArchetype::ConcaveWaisted) => {
+                    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+                    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+                    if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+                        p.max_roughing_stepdown = ParamLength::from_mm(5.0);
+                        p.fine_stepdown = ParamLength::from_mm(0.0);
+                    }
+                }
+                Some(ModelArchetype::SteppedSlopedDome) => {
+                    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+                    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+                    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.2);
+                    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.2);
+                    if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+                        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+                        p.boundary.tool_containment = ToolContainmentMode::ToolCenterOnBoundary;
+                        p.max_roughing_stepdown = ParamLength::from_mm(5.0);
+                        p.fine_stepdown = ParamLength::from_mm(0.0);
+                        p.detect_flats = false;
+                        p.adaptive.optimal_load =
+                            ParamLength::from_mm((0.30 * tool_d).clamp(0.8, 2.5));
+                    }
+                }
+                Some(ModelArchetype::ClosedCavityMold) => {
+                    let cav_depth = features
+                        .as_ref()
+                        .and_then(|f| f.pocket_depth_mm)
+                        .unwrap_or(6.0);
+                    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+                    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cav_depth);
+                    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.2);
+                    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.2);
+                    if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+                        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+                        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
+                        p.boundary.boundary_offset = ParamLength::from_mm(0.0);
+                        p.max_roughing_stepdown = ParamLength::from_mm(3.5);
+                        p.fine_stepdown = ParamLength::from_mm(0.0);
+                        p.detect_flats = false;
+                        p.adaptive.optimal_load =
+                            ParamLength::from_mm((0.30 * tool_d).clamp(0.8, 2.5));
+                    }
+                }
+                _ => {
+                    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+                    if has_3d_geometry {
+                        op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+                    } else {
+                        op.heights.bottom = HeightSpec::new(HeightReference::StockBottom, 0.0);
+                        drop(op);
+                        world.cam_2d.expected_gen_error =
+                            Some(crate::steps::cam_3d::then_adaptive3d_empty_cad_error);
+                    }
+                }
+            },
+            CamOpKind::Waterline3D => {
+                let is_tall = features
+                    .as_ref()
+                    .is_some_and(|f| f.archetype == Some(ModelArchetype::TallOverhangingTFlange));
+                op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 2.5);
+                op.passes.max_stepdown = ParamLength::from_mm(if is_tall { 3.0 } else { 2.5 });
+                if let StrategyParams::Waterline3D(p) = op.strategy_mut() {
+                    p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+                    p.boundary.tool_containment = ToolContainmentMode::ToolOutsideBoundary;
+                    p.adaptive_stepdown = false;
+                    p.detect_flats = true;
+                }
             }
-        }
-        CamOpKind::Pocket2D => {
-            if let Some(sel) = pocket_floor_sel {
-                op.selections.push(sel);
+            CamOpKind::Facing => {
+                op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+                op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
+                if let Some((side_allow, top_allow)) = facing_allowance {
+                    op.passes.multiple_depths = false;
+                    if let StrategyParams::Facing(p) = op.strategy_mut() {
+                        p.stepover = ParamLength::from_mm(tool_d * 0.65);
+                        p.pass_extension = ParamLength::from_mm(tool_d * 0.5);
+                    }
+                    drop(op);
+                    if let Some(ref f) = features {
+                        world.cam_2d.facing_part_x_mm = f.size_mm.x;
+                        world.cam_2d.facing_part_y_mm = f.size_mm.y;
+                        world.cam_2d.facing_top_allow_mm = top_allow;
+                        world.cam_2d.facing_side_allow_mm = side_allow;
+                        world.cam_2d.facing_tool_r_mm = 0.5 * tool_d;
+                    }
+                }
+            }
+            CamOpKind::Undercut3D => {
                 op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-                op.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 0.0);
-                op.passes.multiple_depths = true;
-                op.passes.max_stepdown = ParamLength::from_mm(3.0);
-            } else {
-                op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-                op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -4.0);
-                op.passes.multiple_depths = false;
+                op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+                op.strategy = Some(StrategyParams::Undercut3D(Undercut3DParams {
+                    z_stepdown: ParamLength::from_mm(0.5),
+                    ..Undercut3DParams::default()
+                }));
+                if cutter == Some(CutterClass::ReducedFluteWiderShank) {
+                    drop(op);
+                    if features
+                        .as_ref()
+                        .is_some_and(|f| f.archetype == Some(ModelArchetype::OverhangingTFlange))
+                    {
+                        let roof_top_z = features.as_ref().map_or(16.0, |f| f.size_mm.z);
+                        let sloped_bytes = encode_sloped_t_flange_stl(roof_top_z);
+                        let sloped_doc = chip_cad::load_mesh_cad_document(
+                            "overhanging_t_flange.stl",
+                            &sloped_bytes,
+                            &chip_cad::MeshImportOptions::default(),
+                        )
+                        .map_err(|e| {
+                            StepError::Execution(format!("load sloped T-flange STL: {e}"))
+                        })?;
+                        let sha = chip_project::compute_sha256_hex(&sloped_bytes);
+                        world.cad_doc = Some(sloped_doc);
+                        world.set_primary_model_bytes("overhanging_t_flange.stl", sloped_bytes);
+                        world.with_project_setup(|proj| {
+                            if let Some(m) = proj.models.first_mut() {
+                                m.sha256 = sha;
+                            }
+                        });
+                    }
+                    let mut wide_lolli = chip_tools::starter_lollipop_6mm();
+                    wide_lolli.id = chip_tools::ToolId("ctx_wide_shank_lollipop".to_string());
+                    wide_lolli.name = "6.0mm Short-Neck Wide-Shank Lollipop".to_string();
+                    wide_lolli.stickout_length_mm = 26.0;
+                    if let chip_tools::CutterGeometry::LollipopEndmill {
+                        ref mut neck_diameter_mm,
+                        ref mut neck_length_mm,
+                        ref mut flute_length_mm,
+                        ref mut shank_diameter_mm,
+                        ref mut overall_length_mm,
+                        ..
+                    } = wide_lolli.geometry
+                    {
+                        *neck_diameter_mm = 2.5;
+                        *neck_length_mm = 8.0;
+                        *flute_length_mm = 4.0;
+                        *shank_diameter_mm = 10.0;
+                        *overall_length_mm = 56.0;
+                    }
+                    let wide_id = wide_lolli.id.clone();
+                    world.with_project_setup(|proj| {
+                        proj.ensure_tool_embedded(&wide_lolli);
+                    });
+                    let mut op = active_op_mut(world)?;
+                    op.tool_id = Some(wide_id);
+                }
             }
-            op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-            op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-            if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
-                p.strategy = PocketStrategyKind::ContourParallel;
-                p.stepover = ParamLength::from_mm(2.4);
+            CamOpKind::SlotUndercut => {
+                if cutter == Some(CutterClass::WideNeckSlotMill) {
+                    drop(op);
+                    attach_invalid_undercut_slot_axis(world, coords, true)?;
+                }
             }
-        }
-        CamOpKind::Adaptive2D => {
-            if let Some(sel) = pocket_floor_sel {
-                op.selections.push(sel);
-            } else {
-                op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-                op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -4.0);
-                op.passes.multiple_depths = false;
+            CamOpKind::Dovetail => {
+                if cutter == Some(CutterClass::MismatchedAngleDovetailCutter) {
+                    drop(op);
+                    attach_invalid_undercut_slot_axis(world, coords, false)?;
+                }
+            }
+            CamOpKind::Deburr3D => {
+                if features
+                    .as_ref()
+                    .is_some_and(|f| f.archetype == Some(ModelArchetype::TorusConeFilletHousing))
+                {
+                    drop(op);
+                    let (loop_sel, edge_sel) = {
+                        let doc = world
+                            .cad_doc
+                            .as_ref()
+                            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+                        let top_z = doc.aabb_mm.max.z;
+                        let top_face = doc
+                            .faces
+                            .iter()
+                            .find(|f| {
+                                matches!(
+                                    f.surface,
+                                    SurfaceKind::Plane { origin_mm, normal }
+                                    if normal.z > 0.99 && approx_eq(origin_mm.z, top_z, 0.05)
+                                )
+                            })
+                            .ok_or_else(|| {
+                                StepError::Execution(
+                                    "missing top planar face on periodic housing".to_string(),
+                                )
+                            })?;
+                        let top_lp_id = top_face.outer_loop.ok_or_else(|| {
+                            StepError::Execution("top planar face missing outer loop".to_string())
+                        })?;
+                        let lp_binding = doc.bind_loop(top_lp_id).ok_or_else(|| {
+                            StepError::Execution("failed to bind top rim loop".to_string())
+                        })?;
+                        let lp = doc.brep_loop(top_lp_id).ok_or_else(|| {
+                            StepError::Execution("missing top rim loop".to_string())
+                        })?;
+                        let first_use = lp.edges.first().copied().ok_or_else(|| {
+                            StepError::Execution("top rim loop has zero edges".to_string())
+                        })?;
+                        let edge_binding = doc.bind_edge(first_use.edge_id).ok_or_else(|| {
+                            StepError::Execution("failed to bind top rim edge".to_string())
+                        })?;
+                        (
+                            GeometrySelectionItem::ClosedLoop {
+                                binding: lp_binding,
+                                reverse: false,
+                                side_flip: false,
+                            },
+                            GeometrySelectionItem::OpenChain {
+                                body_id: top_face.body_id,
+                                start_edge: edge_binding.clone(),
+                                end_edge: edge_binding,
+                                resolved_edges: vec![first_use],
+                                reverse: false,
+                                side_flip: false,
+                            },
+                        )
+                    };
+                    let mut op = active_op_mut(world)?;
+                    op.selections.push(loop_sel);
+                    op.selections.push(edge_sel);
+                    op.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams {
+                        auto_detect_edges: false,
+                        ..Deburr3DParams::default()
+                    }));
+                } else {
+                    op.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams {
+                        auto_detect_edges: true,
+                        ..Deburr3DParams::default()
+                    }));
+                }
+            }
+            CamOpKind::Pocket2D => {
+                if let Some(sel) = pocket_floor_sel {
+                    op.selections.push(sel);
+                    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+                    op.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 0.0);
+                    op.passes.multiple_depths = true;
+                    op.passes.max_stepdown = ParamLength::from_mm(3.0);
+                } else {
+                    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+                    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -4.0);
+                    op.passes.multiple_depths = false;
+                }
                 op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
                 op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-            }
-            if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
-                p.strategy = PocketStrategyKind::Adaptive(AdaptiveClearingParams::default());
-                p.stepover = ParamLength::from_mm(2.4);
-            }
-        }
-        CamOpKind::Contour2D => {
-            if has_3d_geometry && op.selections.is_empty() {
-                op.selections
-                    .push(GeometrySelectionItem::PartOuterSilhouettes {
-                        part_keys: Vec::new(),
-                    });
-            }
-            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
-            op.passes.multiple_depths = false;
-            op.linking.lead_in.enabled = false;
-            if let StrategyParams::Contour2D(p) = op.strategy_mut() {
-                p.compensation = ContourCompensation::CenterOff;
-            }
-        }
-        CamOpKind::Drilling => {
-            op.selections = hole_sels;
-            op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-            op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-            if let StrategyParams::DrillBore(p) = op.strategy_mut() {
-                p.mode = HoleMachiningMode::Drill;
-            }
-            if cutter == Some(CutterClass::LargerTwistDrill) {
-                op.name = "Oversized Drill".to_string();
-                world.cam_2d.expected_gen_error =
-                    Some(crate::steps::cam_2d::then_undersized_hole_fails_for_both_ops);
-            }
-        }
-        CamOpKind::HelicalBore => {
-            op.selections = hole_sels;
-            op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-            op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-            if let StrategyParams::DrillBore(p) = op.strategy_mut() {
-                p.mode = HoleMachiningMode::HelicalBore;
-            }
-            if cutter == Some(CutterClass::LargerFlatEndmill) {
-                op.name = "Oversized Bore".to_string();
-                world.cam_2d.expected_gen_error =
-                    Some(crate::steps::cam_2d::then_undersized_hole_fails_for_both_ops);
-            }
-        }
-        CamOpKind::HelicalThreadMill => {
-            if let Some(first_hole) = hole_sels.into_iter().next() {
-                op.selections.push(first_hole);
-            }
-            let lz = features.as_ref().map_or(14.0, |f| f.size_mm.z);
-            op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-            op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -(lz * 0.75));
-            if let Some((major_d, _minor_d, pitch)) =
-                features.as_ref().and_then(|f| f.thread_spec_mm)
-                && let StrategyParams::ThreadMill(p) = op.strategy_mut()
-            {
-                p.major_diameter = ParamLength::from_mm(major_d);
-                p.pitch = ParamLength::from_mm(pitch);
-            }
-            match cutter {
-                Some(CutterClass::PitchMismatchedThreadMill) => {
-                    op.name = "Pitch Mismatch".to_string();
-                    world.cam_2d.expected_gen_error =
-                        Some(crate::steps::cam_2d::then_invalid_thread_mill_ops_fail);
+                if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+                    p.strategy = PocketStrategyKind::ContourParallel;
+                    p.stepover = ParamLength::from_mm(2.4);
                 }
-                Some(CutterClass::OversizedThreadMill) => {
-                    op.name = "Insufficient Pilot Clearance".to_string();
-                    world.cam_2d.expected_gen_error =
-                        Some(crate::steps::cam_2d::then_invalid_thread_mill_ops_fail);
-                }
-                Some(CutterClass::FlatEndmill) => {
-                    op.name = "Bad Thread Mill".to_string();
-                    let _ = op;
-                    world
-                        .cam_2d
-                        .incompatible_op_ids
-                        .push("Bad Thread Mill".to_string());
-                    world.cam_2d.expected_validation_error =
-                        Some(crate::steps::cam_2d::then_validation_rejects_incompatible_cutters);
-                    world.cam_2d.expected_gen_error =
-                        Some(crate::steps::cam_2d::then_generation_rejects_incompatible_cutters);
-                }
-                _ => {}
             }
-        }
-        CamOpKind::EdgeChamfer => {
-            if let Some(sel) = boss_top_sel {
-                op.selections.push(sel);
-            }
-            let chamfer_w = world.rng.f64_step("chamf_width_mm", 0.6, 1.4, 0.2);
-            let tip_offset = world.rng.f64_step("chamf_tip_offset_mm", 0.4, 1.0, 0.2);
-            let (boss_h, boss_hx, boss_hy) = features.as_ref().map_or((8.0, 20.0, 16.0), |f| {
-                let bh = f.boss_top_z_mm.unwrap_or(16.0) - f.deck_z_mm.unwrap_or(8.0);
-                let (hx, hy) = f.boss_bounds_xy.map_or((20.0, 16.0), |(lo, hi)| {
-                    (0.5 * (hi.x - lo.x), 0.5 * (hi.y - lo.y))
-                });
-                (bh, hx, hy)
-            });
-            let op = active_op_mut(world)?;
-            op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-            op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -boss_h);
-            if let StrategyParams::ChamferTrace(p) = op.strategy_mut() {
-                p.mode = ChamferTraceMode::EdgeChamfer;
-                p.chamfer_source = ChamferSourceMode::SharpEdge {
-                    width: ParamLength::from_mm(chamfer_w),
-                };
-                p.tip_offset = ParamLength::from_mm(tip_offset);
-                p.check_adjacent_walls = true;
-            }
-            let (tip_dia, included_deg) = world
-                .project
-                .as_ref()
-                .and_then(|proj| {
-                    let tid = proj.setups[coords.0].operations[coords.1]
-                        .tool_id
-                        .as_ref()?;
-                    let tool = proj.tool(tid)?;
-                    match tool.geometry {
-                        chip_tools::CutterGeometry::ChamferMill {
-                            tip_diameter_mm,
-                            included_angle_deg,
-                            ..
-                        } => Some((tip_diameter_mm, included_angle_deg)),
-                        _ => None,
-                    }
-                })
-                .unwrap_or((0.4, 90.0));
-            world.cam_2d.chamfer_width_mm = chamfer_w;
-            world.cam_2d.chamfer_tip_offset_mm = tip_offset;
-            world.cam_2d.chamfer_tip_dia_mm = tip_dia;
-            world.cam_2d.chamfer_included_deg = included_deg;
-            world.cam_2d.chamfer_upper_z_wcs = 0.0;
-            world.cam_2d.chamfer_lower_floor_z_wcs = -boss_h;
-            world.cam_2d.chamfer_boss_half_x_mm = boss_hx;
-            world.cam_2d.chamfer_boss_half_y_mm = boss_hy;
-        }
-        CamOpKind::CurveTrace => {
-            configure_curve_trace_operation(world, coords)?;
-        }
-        CamOpKind::VCarve => {
-            if cutter == Some(CutterClass::FlatEndmill) {
-                attach_incompatible_rect_selection(world, coords, "Bad VCarve")?;
-            }
-        }
-        CamOpKind::Rotary2Linear => {
-            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-            op.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
-            op.passes.multiple_depths = false;
-            if let StrategyParams::Rotary2Linear(p) = op.strategy_mut() {
-                p.pattern = RotaryPatternMode::ContinuousSpiral;
-                p.stepover = ParamLength::from_mm(2.0);
-                p.axial_sample_step = ParamLength::from_mm(0.25);
-                p.angular_sample_deg = 1.5;
-            }
-        }
-        CamOpKind::Rotary4AxisSim => {
-            op.passes.multiple_depths = false;
-            if let StrategyParams::Rotary4AxisSim(p) = op.strategy_mut() {
-                p.pattern = Rotary4AxisPattern::SimultaneousSpiral;
-                p.tilt_mode = RotaryTiltMode::SurfaceNormalAutoTilt;
-                p.max_tilt_deg = 12.0;
-                p.tilt_smoothing_window = 3;
-                p.stepover = ParamLength::from_mm(2.5);
-                p.axial_boundary.axial_margin_start = ParamLength::from_mm(14.0);
-                p.axial_boundary.axial_margin_end = ParamLength::from_mm(14.0);
-            }
-            let _ = op;
-            let is_2lin_setup = world
-                .project
-                .as_ref()
-                .and_then(|p| p.setups.get(coords.0))
-                .is_some_and(|s| s.rotary.mode == RotaryDriveMode::TwoLinearPlusRotary);
-            if is_2lin_setup {
-                let stock_diam = world.rng.f64_step("stock_diam_mm", 40.0, 46.0, 1.0);
-                let use_y = world.rng.bool_choice("use_y_rotary_axis");
-                let setup = active_setup_mut(world)?;
-                setup.id = "s_2lin_reject".to_string();
-                setup.stock = StockConfig::FixedCylinder {
-                    axis: if use_y { StockAxis::Y } else { StockAxis::X },
-                    diameter: ParamLength::from_mm(stock_diam),
-                    length: ParamLength::from_mm(80.0),
-                    axial_top_offset: ParamLength::from_mm(0.0),
-                };
-                setup.rotary.axis = if use_y {
-                    RotaryAxisKind::YAxis
+            CamOpKind::Adaptive2D => {
+                if let Some(sel) = pocket_floor_sel {
+                    op.selections.push(sel);
                 } else {
-                    RotaryAxisKind::XAxis
-                };
-                world.cam_2d.last_gen_errors.clear();
+                    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+                    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -4.0);
+                    op.passes.multiple_depths = false;
+                    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+                    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+                }
+                if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+                    p.strategy = PocketStrategyKind::Adaptive(AdaptiveClearingParams::default());
+                    p.stepover = ParamLength::from_mm(2.4);
+                }
             }
-        }
-        CamOpKind::RotaryWrap => {
-            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.0);
-            op.passes.multiple_depths = false;
+            CamOpKind::Contour2D => {
+                if has_3d_geometry && op.selections.is_empty() {
+                    op.selections
+                        .push(GeometrySelectionItem::PartOuterSilhouettes {
+                            part_keys: Vec::new(),
+                        });
+                }
+                op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+                op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
+                op.passes.multiple_depths = false;
+                op.linking.lead_in.enabled = false;
+                if let StrategyParams::Contour2D(p) = op.strategy_mut() {
+                    p.compensation = ContourCompensation::CenterOff;
+                }
+            }
+            CamOpKind::Drilling => {
+                op.selections = hole_sels;
+                op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+                op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+                if let StrategyParams::DrillBore(p) = op.strategy_mut() {
+                    p.mode = HoleMachiningMode::Drill;
+                }
+                if cutter == Some(CutterClass::LargerTwistDrill) {
+                    op.name = "Oversized Drill".to_string();
+                    drop(op);
+                    world.cam_2d.expected_gen_error =
+                        Some(crate::steps::cam_2d::then_undersized_hole_fails_for_both_ops);
+                }
+            }
+            CamOpKind::HelicalBore => {
+                op.selections = hole_sels;
+                op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+                op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+                if let StrategyParams::DrillBore(p) = op.strategy_mut() {
+                    p.mode = HoleMachiningMode::HelicalBore;
+                }
+                if cutter == Some(CutterClass::LargerFlatEndmill) {
+                    op.name = "Oversized Bore".to_string();
+                    drop(op);
+                    world.cam_2d.expected_gen_error =
+                        Some(crate::steps::cam_2d::then_undersized_hole_fails_for_both_ops);
+                }
+            }
+            CamOpKind::HelicalThreadMill => {
+                if let Some(first_hole) = hole_sels.into_iter().next() {
+                    op.selections.push(first_hole);
+                }
+                let lz = features.as_ref().map_or(14.0, |f| f.size_mm.z);
+                op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+                op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -(lz * 0.75));
+                if let Some((major_d, _minor_d, pitch)) =
+                    features.as_ref().and_then(|f| f.thread_spec_mm)
+                    && let StrategyParams::ThreadMill(p) = op.strategy_mut()
+                {
+                    p.major_diameter = ParamLength::from_mm(major_d);
+                    p.pitch = ParamLength::from_mm(pitch);
+                }
+                match cutter {
+                    Some(CutterClass::PitchMismatchedThreadMill) => {
+                        op.name = "Pitch Mismatch".to_string();
+                        drop(op);
+                        world.cam_2d.expected_gen_error =
+                            Some(crate::steps::cam_2d::then_invalid_thread_mill_ops_fail);
+                    }
+                    Some(CutterClass::OversizedThreadMill) => {
+                        op.name = "Insufficient Pilot Clearance".to_string();
+                        drop(op);
+                        world.cam_2d.expected_gen_error =
+                            Some(crate::steps::cam_2d::then_invalid_thread_mill_ops_fail);
+                    }
+                    Some(CutterClass::FlatEndmill) => {
+                        op.name = "Bad Thread Mill".to_string();
+                        drop(op);
+                        world
+                            .cam_2d
+                            .incompatible_op_ids
+                            .push("Bad Thread Mill".to_string());
+                        world.cam_2d.expected_validation_error = Some(
+                            crate::steps::cam_2d::then_validation_rejects_incompatible_cutters,
+                        );
+                        world.cam_2d.expected_gen_error = Some(
+                            crate::steps::cam_2d::then_generation_rejects_incompatible_cutters,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            CamOpKind::EdgeChamfer => {
+                if let Some(sel) = boss_top_sel {
+                    op.selections.push(sel);
+                }
+                drop(op);
+                let chamfer_w = world.rng.f64_step("chamf_width_mm", 0.6, 1.4, 0.2);
+                let tip_offset = world.rng.f64_step("chamf_tip_offset_mm", 0.4, 1.0, 0.2);
+                let (boss_h, boss_hx, boss_hy) = features.as_ref().map_or((8.0, 20.0, 16.0), |f| {
+                    let bh = f.boss_top_z_mm.unwrap_or(16.0) - f.deck_z_mm.unwrap_or(8.0);
+                    let (hx, hy) = f.boss_bounds_xy.map_or((20.0, 16.0), |(lo, hi)| {
+                        (0.5 * (hi.x - lo.x), 0.5 * (hi.y - lo.y))
+                    });
+                    (bh, hx, hy)
+                });
+                {
+                    let mut op = active_op_mut(world)?;
+                    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+                    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -boss_h);
+                    if let StrategyParams::ChamferTrace(p) = op.strategy_mut() {
+                        p.mode = ChamferTraceMode::EdgeChamfer;
+                        p.chamfer_source = ChamferSourceMode::SharpEdge {
+                            width: ParamLength::from_mm(chamfer_w),
+                        };
+                        p.tip_offset = ParamLength::from_mm(tip_offset);
+                        p.check_adjacent_walls = true;
+                    }
+                }
+                let (tip_dia, included_deg) = world
+                    .project_doc()
+                    .and_then(|proj| {
+                        let tid = proj.setups[coords.0].operations[coords.1]
+                            .tool_id
+                            .as_ref()?;
+                        let tool = proj.tool(tid)?;
+                        match tool.geometry {
+                            chip_tools::CutterGeometry::ChamferMill {
+                                tip_diameter_mm,
+                                included_angle_deg,
+                                ..
+                            } => Some((tip_diameter_mm, included_angle_deg)),
+                            _ => None,
+                        }
+                    })
+                    .unwrap_or((0.4, 90.0));
+                world.cam_2d.chamfer_width_mm = chamfer_w;
+                world.cam_2d.chamfer_tip_offset_mm = tip_offset;
+                world.cam_2d.chamfer_tip_dia_mm = tip_dia;
+                world.cam_2d.chamfer_included_deg = included_deg;
+                world.cam_2d.chamfer_upper_z_wcs = 0.0;
+                world.cam_2d.chamfer_lower_floor_z_wcs = -boss_h;
+                world.cam_2d.chamfer_boss_half_x_mm = boss_hx;
+                world.cam_2d.chamfer_boss_half_y_mm = boss_hy;
+            }
+            CamOpKind::CurveTrace => {
+                drop(op);
+                configure_curve_trace_operation(world, coords)?;
+            }
+            CamOpKind::VCarve => {
+                if cutter == Some(CutterClass::FlatEndmill) {
+                    drop(op);
+                    attach_incompatible_rect_selection(world, coords, "Bad VCarve")?;
+                }
+            }
+            CamOpKind::Rotary2Linear => {
+                op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+                op.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
+                op.passes.multiple_depths = false;
+                if let StrategyParams::Rotary2Linear(p) = op.strategy_mut() {
+                    p.pattern = RotaryPatternMode::ContinuousSpiral;
+                    p.stepover = ParamLength::from_mm(2.0);
+                    p.axial_sample_step = ParamLength::from_mm(0.25);
+                    p.angular_sample_deg = 1.5;
+                }
+            }
+            CamOpKind::Rotary4AxisSim => {
+                op.passes.multiple_depths = false;
+                if let StrategyParams::Rotary4AxisSim(p) = op.strategy_mut() {
+                    p.pattern = Rotary4AxisPattern::SimultaneousSpiral;
+                    p.tilt_mode = RotaryTiltMode::SurfaceNormalAutoTilt;
+                    p.max_tilt_deg = 12.0;
+                    p.tilt_smoothing_window = 3;
+                    p.stepover = ParamLength::from_mm(2.5);
+                    p.axial_boundary.axial_margin_start = ParamLength::from_mm(14.0);
+                    p.axial_boundary.axial_margin_end = ParamLength::from_mm(14.0);
+                }
+                drop(op);
+                let is_2lin_setup = world
+                    .project_doc()
+                    .and_then(|p| p.setups.get(coords.0))
+                    .is_some_and(|s| s.rotary.mode == RotaryDriveMode::TwoLinearPlusRotary);
+                if is_2lin_setup {
+                    let stock_diam = world.rng.f64_step("stock_diam_mm", 40.0, 46.0, 1.0);
+                    let use_y = world.rng.bool_choice("use_y_rotary_axis");
+                    let mut setup = active_setup_mut(world)?;
+                    setup.id = "s_2lin_reject".to_string();
+                    setup.stock = StockConfig::FixedCylinder {
+                        axis: if use_y { StockAxis::Y } else { StockAxis::X },
+                        diameter: ParamLength::from_mm(stock_diam),
+                        length: ParamLength::from_mm(80.0),
+                        axial_top_offset: ParamLength::from_mm(0.0),
+                    };
+                    setup.rotary.axis = if use_y {
+                        RotaryAxisKind::YAxis
+                    } else {
+                        RotaryAxisKind::XAxis
+                    };
+                    drop(setup);
+                    world.cam_2d.last_gen_errors.clear();
+                }
+            }
+            CamOpKind::RotaryWrap => {
+                op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+                op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.0);
+                op.passes.multiple_depths = false;
+            }
         }
     }
 
@@ -875,8 +892,7 @@ fn append_configured_operation(
 fn ensure_bridge_shelf_sketch(world: &mut BddWorld, setup_idx: usize) -> Result<String, StepError> {
     let sk_id = format!("sk_bridge_{}", setup_idx + 1);
     let already_exists = world
-        .project
-        .as_ref()
+        .project_doc()
         .is_some_and(|p| p.sketches.iter().any(|s| s.id == sk_id));
     if already_exists {
         return Ok(sk_id);
@@ -889,8 +905,7 @@ fn ensure_bridge_shelf_sketch(world: &mut BddWorld, setup_idx: usize) -> Result<
         .unwrap_or(5.0);
     let clear_hole_y = bridge_half_y + 6.5;
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
@@ -956,10 +971,7 @@ fn ensure_bridge_shelf_sketch(world: &mut BddWorld, setup_idx: usize) -> Result<
         },
     });
     layer.rebuild_regions(None);
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.sketches.push(layer);
     Ok(sk_id)
 }
@@ -982,14 +994,11 @@ fn configure_overhanging_bridge_op(
     let tool_id = tool.id.clone();
     let preset_id = tool.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
     op.passes.avoid_model_overhangs = true;
@@ -1163,17 +1172,14 @@ fn configure_prismatic_bracket_op(
             .flute_length(24.0)
             .build();
         let id = d.id.clone();
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&d);
         Some(id)
     } else {
         None
     };
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     if let Some(tid) = drill_tool_opt {
         op.tool_id = Some(tid);
     }
@@ -1216,7 +1222,7 @@ fn configure_curve_trace_operation(
     ]);
 
     let setup_id = {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.wcs.origin = WcsOriginMode::StockBoxPoint {
             anchor: BoxAnchor27::TOP_CENTER,
         };
@@ -1242,14 +1248,11 @@ fn configure_curve_trace_operation(
     });
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = vec![
         GeometrySelectionItem::SketchEntity {
             sketch_id: sk_id.clone(),
@@ -1273,6 +1276,7 @@ fn configure_curve_trace_operation(
         p.trace_compensation = ContourCompensation::CenterOff;
     }
 
+    drop(op);
     world.cam_2d.trace_strokes = vec![stroke_a, stroke_b];
     world.cam_2d.trace_depth_mm = depth;
     world.cam_2d.trace_retract_z_wcs = 5.0;
@@ -1285,8 +1289,7 @@ fn attach_incompatible_rect_selection(
     op_name: &str,
 ) -> Result<(), StepError> {
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(coords.0))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup {}", coords.0)))?;
@@ -1305,18 +1308,16 @@ fn attach_incompatible_rect_selection(
             StepError::Execution("missing incompatible sketch region".to_string())
         })?;
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
     }
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.name = op_name.to_string();
     op.selections = vec![GeometrySelectionItem::SketchRegion {
         sketch_id: sk_id,
         region_id: reg_id,
     }];
+    drop(op);
     world.cam_2d.incompatible_op_ids.push(op_name.to_string());
     world.cam_2d.expected_validation_error =
         Some(crate::steps::cam_2d::then_validation_rejects_incompatible_cutters);
@@ -1336,8 +1337,7 @@ fn attach_invalid_undercut_slot_axis(
         .as_ref()
         .map_or(70.0, |f| f.size_mm.x);
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(coords.0))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup {}", coords.0)))?;
@@ -1357,8 +1357,7 @@ fn attach_invalid_undercut_slot_axis(
     sk.rebuild_regions(None);
 
     let neck_d = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|proj| {
             let tid = proj.setups[coords.0].operations[coords.1]
                 .tool_id
@@ -1374,14 +1373,11 @@ fn attach_invalid_undercut_slot_axis(
         .unwrap_or(9.0);
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = vec![GeometrySelectionItem::SketchEntity {
         sketch_id: sk_id,
         entity_id: "ent_line".to_string(),
@@ -1407,6 +1403,7 @@ fn attach_invalid_undercut_slot_axis(
         }
     }
 
+    drop(op);
     world.cam_2d.validation_report = None;
     world.cam_2d.expected_validation_error =
         Some(crate::steps::cam_3d::then_validation_rejects_invalid_undercut_and_deburr_ops);

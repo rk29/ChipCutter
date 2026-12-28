@@ -783,8 +783,8 @@ fn when_exercise_browser_tree_keyboard_nav(world: &mut BddWorld) -> Result<(), S
     let screen = egui::vec2(380.0, 1100.0);
 
     let project = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("Project Browser hierarchy project".to_string()))?;
     let setup_name = project
         .setups
@@ -1063,8 +1063,8 @@ fn given_setup_row_focused_in_browser(world: &mut BddWorld) -> Result<(), StepEr
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(380.0, 1100.0);
     let project = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("Project Browser hierarchy project".to_string()))?;
     let setup_name = project
         .setups
@@ -1261,8 +1261,7 @@ fn then_verify_browser_child_ops_hidden(world: &mut BddWorld) -> Result<(), Step
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let op_name = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.first())
         .and_then(|s| s.operations.first())
         .map(|o| o.name.clone())
@@ -1289,8 +1288,7 @@ fn then_verify_browser_child_ops_visible(world: &mut BddWorld) -> Result<(), Ste
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let op_name = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.first())
         .and_then(|s| s.operations.first())
         .map(|o| o.name.clone())
@@ -2021,7 +2019,7 @@ fn when_draw_five_sketch_shapes_interactively(world: &mut BddWorld) -> Result<()
     let vp_screen = egui::vec2(1280.0, 800.0);
     let vp_rect = Rect::from_min_size(Pos2::ZERO, vp_screen);
 
-    let project_from_browser = world.project.clone().unwrap_or_else(|| {
+    let project_from_browser = world.project_doc().cloned().unwrap_or_else(|| {
         let mut p = ProjectDocument::new("Interactive 2D Sketch Job");
         let mut sk = SketchLayer::new("sk_draw", "Interactive Sketch", "setup_1");
         sk.entities.push(SketchEntityEntry {

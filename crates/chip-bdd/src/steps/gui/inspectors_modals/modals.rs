@@ -2151,7 +2151,7 @@ pub(super) fn then_verify_import_dialog_valid(
 // ── Scenario 9: Sketch Inspector & Interactive Authoring ─────────────────────────────────────────
 
 fn install_sketch_project_for_inspector(world: &mut BddWorld) -> Result<usize, StepError> {
-    let project_from_browser = world.project.clone().unwrap_or_else(|| {
+    let project_from_browser = world.project_doc().cloned().unwrap_or_else(|| {
         let mut p = ProjectDocument::new("Sketch Authoring Job");
         let mut sk = SketchLayer::new("sk_auth", "Authoring Sketch", "setup_1");
         sk.entities.push(SketchEntityEntry {

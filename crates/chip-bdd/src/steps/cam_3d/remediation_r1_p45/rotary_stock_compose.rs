@@ -121,7 +121,7 @@ fn given_rotary_spiral_coverage_mode(
                 let mid = 0.5 * (d.aabb_mm.min.x + d.aabb_mm.max.x);
                 (mid - 0.25 * span, mid + 0.25 * span)
             });
-            let op = active_op_mut(world)?;
+            let mut op = active_op_mut(world)?;
             let u_bounds = if let Some((sel, aabb)) = face_sel {
                 op.selections = vec![sel];
                 if let StrategyParams::Rotary4AxisSim(p) = op.strategy_mut() {
@@ -151,6 +151,7 @@ fn given_rotary_spiral_coverage_mode(
             op.passes.multiple_depths = true;
             op.passes.max_stepdown = ParamLength::from_mm(3.5);
 
+            drop(op);
             world.cam_r1.spiral_op_idx = Some(op_idx);
             world.cam_r1.spiral_u_bounds = Some(u_bounds);
             world.cam_r1.spiral_angle_bounds_deg = Some((start_deg, end_deg));
@@ -164,10 +165,7 @@ fn given_rotary_spiral_coverage_mode(
                 });
             let setup_idx = world.active_setup_idx;
             {
-                let project = world
-                    .project
-                    .as_mut()
-                    .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+                let mut project = world.edit_project_doc()?;
                 let cross = model_size.y.max(model_size.z) + 10.0;
                 project.setups[setup_idx].stock = StockConfig::FixedBox {
                     width_x: ParamLength::from_mm(model_size.x + 6.0),
@@ -177,7 +175,7 @@ fn given_rotary_spiral_coverage_mode(
                     z_align: FixedBoxZAlign::CenterZ,
                 };
             }
-            let op = active_op_mut(world)?;
+            let mut op = active_op_mut(world)?;
             if let StrategyParams::Rotary4AxisSim(p) = op.strategy_mut() {
                 p.pattern = Rotary4AxisPattern::SimultaneousSpiral;
                 p.cut_direction = RotaryCutDirection::Climb;
@@ -188,6 +186,7 @@ fn given_rotary_spiral_coverage_mode(
             }
             op.passes.multiple_depths = true;
             op.passes.max_stepdown = ParamLength::from_mm(3.0);
+            drop(op);
             world.cam_r1.spiral_op_idx = Some(op_idx);
             world.cam_r1.spiral_u_bounds = None;
             world.cam_r1.spiral_angle_bounds_deg = Some((0.0, 360.0));
@@ -402,10 +401,7 @@ fn given_aligned_fixed_box_rotated_stock(world: &mut BddWorld) -> Result<(), Ste
         .map_err(|e| StepError::Execution(format!("stock rotated_axis_angle_deg: {e}")))?
         .translated_by(DVec3::new(2.0, -1.5, 0.0));
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let setup = &mut project.setups[setup_idx];
     setup.stock = StockConfig::FixedBox {
         width_x: ParamLength::from_mm(stock_w),
@@ -424,6 +420,7 @@ fn given_aligned_fixed_box_rotated_stock(world: &mut BddWorld) -> Result<(), Ste
         },
     };
     setup.stock_transform = stock_xf;
+    drop(project);
     world.cam_r1.fixed_stock_expected_span_xy = (stock_w, stock_d);
     Ok(())
 }
@@ -714,7 +711,7 @@ fn given_rotary2linear_step_face_edge_axial_parallel(
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let doc = world
         .cad_doc
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
 
     let mut selections = Vec::new();
@@ -756,10 +753,7 @@ fn given_rotary2linear_step_face_edge_axial_parallel(
     let end_deg = 150.0_f64;
 
     let projected_u_bounds = {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         let setup = &mut project.setups[setup_idx];
         setup.rotary.axis = RotaryAxisKind::XAxis;
         setup.stock = StockConfig::FixedCylinder {
@@ -769,7 +763,7 @@ fn given_rotary2linear_step_face_edge_axial_parallel(
             axial_top_offset: ParamLength::from_mm(0.0),
         };
         let resolved = setup
-            .resolve_immutable(doc, DisplayUnit::Millimeter)
+            .resolve_immutable(&doc, DisplayUnit::Millimeter)
             .map_err(|e| StepError::Execution(format!("resolve STEP rotary setup: {e}")))?;
         let p0 = resolved.frame.world_to_local_point(face_aabb.min);
         let p1 = resolved.frame.world_to_local_point(face_aabb.max);
@@ -912,10 +906,7 @@ fn then_rotary2linear_step_window_verified(world: &mut BddWorld) -> Result<(), S
 
 fn given_setup_y_axis_relative_cylindrical_stock(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let setup = &mut project.setups[setup_idx];
     setup.rotary.axis = RotaryAxisKind::YAxis;
     setup.stock = StockConfig::RelativeCylinder {
@@ -930,7 +921,7 @@ fn given_setup_y_axis_relative_cylindrical_stock(world: &mut BddWorld) -> Result
 fn given_rotary2linear_coarse_single_depth_spiral(world: &mut BddWorld) -> Result<(), StepError> {
     let (_, op_idx) = world.cursor.require_op_coords()?;
     let tool_id = {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.passes.multiple_depths = false;
         if let StrategyParams::Rotary2Linear(p) = op.strategy_mut() {
             p.pattern = RotaryPatternMode::ContinuousSpiral;
@@ -941,17 +932,18 @@ fn given_rotary2linear_coarse_single_depth_spiral(world: &mut BddWorld) -> Resul
         }
         op.tool_id.clone()
     };
-    if let Some(ref tid) = tool_id
-        && let Some(project) = world.project.as_mut()
-        && let Some(tool) = project.tools.iter_mut().find(|t| &t.id == tid)
-    {
-        tool.stickout_length_mm = tool.stickout_length_mm.max(60.0);
-        if let CutterGeometry::FlatEndmill {
-            overall_length_mm, ..
-        } = &mut tool.geometry
-        {
-            *overall_length_mm = overall_length_mm.max(90.0);
-        }
+    if let Some(ref tid) = tool_id {
+        world.with_project_setup(|project| {
+            if let Some(tool) = project.tools.iter_mut().find(|t| &t.id == tid) {
+                tool.stickout_length_mm = tool.stickout_length_mm.max(60.0);
+                if let CutterGeometry::FlatEndmill {
+                    overall_length_mm, ..
+                } = &mut tool.geometry
+                {
+                    *overall_length_mm = overall_length_mm.max(90.0);
+                }
+            }
+        });
     }
     world.cam_r1.y_rotary_op_idx = Some(op_idx);
     Ok(())

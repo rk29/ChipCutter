@@ -24,6 +24,17 @@ pub struct ViewportHeatmapObservation {
     pub analyzed_vertex_count: usize,
 }
 
+/// Read-only per-operation toolpath count/bounds snapshot used to verify precondition vs. direct
+/// toolpath generation parity.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolpathParitySnapshot {
+    pub op_id: String,
+    pub segment_count: usize,
+    pub cutting_distance_mm: f64,
+    pub bounds_min_wcs: [f64; 3],
+    pub bounds_max_wcs: [f64; 3],
+}
+
 /// Stock simulation BDD scenario state stored on `BddWorld`.
 #[derive(Debug, Default)]
 pub struct SimulationState {
@@ -36,6 +47,9 @@ pub struct SimulationState {
     pub baseline_sim: Option<DriverSimResult>,
     pub last_sim_pass_count: usize,
     pub last_sim_resolution_tier: Option<SimResolutionTier>,
+    pub precondition_toolpath_summaries: Vec<ToolpathParitySnapshot>,
+    pub direct_toolpath_summaries: Vec<ToolpathParitySnapshot>,
+    pub last_config_error: Option<(String, String)>,
     pub baseline_sim_without_surface_finish: Option<DriverSimResult>,
     pub surface_finish_rerun_sim: Option<DriverSimResult>,
     pub viewport_heatmap_unit: Option<DisplayUnit>,
@@ -59,6 +73,9 @@ impl SimulationState {
             baseline_sim: self.baseline_sim.clone(),
             last_sim_pass_count: self.last_sim_pass_count,
             last_sim_resolution_tier: self.last_sim_resolution_tier,
+            precondition_toolpath_summaries: self.precondition_toolpath_summaries.clone(),
+            direct_toolpath_summaries: self.direct_toolpath_summaries.clone(),
+            last_config_error: self.last_config_error.clone(),
             baseline_sim_without_surface_finish: self.baseline_sim_without_surface_finish.clone(),
             surface_finish_rerun_sim: self.surface_finish_rerun_sim.clone(),
             viewport_heatmap_unit: self.viewport_heatmap_unit,

@@ -86,8 +86,7 @@ fn then_rotary_sim_within_gouge_tolerance(world: &mut BddWorld) -> Result<(), St
 fn given_stepped_radial_top_ceiling_single_mode(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let op_kind = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.get(op_idx))
         .map(|o| o.kind)
@@ -171,10 +170,7 @@ fn given_stepped_radial_top_ceiling_single_mode(world: &mut BddWorld) -> Result<
     setup_full.operations = vec![op_full];
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.project_name = label.clone();
         project.ensure_tool_embedded(&ball_6mm);
         project.setups = vec![setup_low, setup_full];
@@ -260,7 +256,7 @@ fn then_stepped_ceiling_within_gouge_tol(world: &mut BddWorld) -> Result<(), Ste
 
 fn given_rotary_chuck_end(world: &mut BddWorld, end: RotaryChuckEnd) -> Result<(), StepError> {
     let chuck_len = world.rng.f64_step("chuck_length_mm", 18.0, 24.0, 2.0);
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::VOLUMETRIC_CENTER,
     };
@@ -290,8 +286,7 @@ fn given_rotary_pocket_intruding_chuck(
 
     let (setup_id, chuck_pos) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let s = &project.setups[setup_idx];
         (s.id.clone(), s.rotary.chuck_end_positive)
@@ -307,15 +302,12 @@ fn given_rotary_pocket_intruding_chuck(
         14.0,
     );
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&flat_6mm);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.selections = vec![sketch_layer_all("sk_chuck_hit")];
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
@@ -330,6 +322,7 @@ fn given_rotary_pocket_intruding_chuck(
             angle_deg: idx_angle,
         },
     };
+    drop(op);
     world.cam_2d.last_gen_errors.clear();
     Ok(())
 }
@@ -487,8 +480,8 @@ fn when_eval_rotary_metrology_tolerances(world: &mut BddWorld) -> Result<(), Ste
         st.loose_report = full.compute_error_report_at_tolerance(st.loose_tol_mm);
     } else {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
+            .cloned()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let cad_doc = world
             .cad_doc
@@ -502,7 +495,7 @@ fn when_eval_rotary_metrology_tolerances(world: &mut BddWorld) -> Result<(), Ste
         let cl_override = world.cursor.sim_plan.cl_override.as_deref();
 
         let mut req_tight = DriverSimSetupRequest::new(
-            project,
+            &project,
             0,
             cad_doc,
             world.cad_revision,
@@ -517,7 +510,7 @@ fn when_eval_rotary_metrology_tolerances(world: &mut BddWorld) -> Result<(), Ste
         st.tight_report = world.driver.simulate_setup(req_tight)?.error_report;
 
         let mut req_loose = DriverSimSetupRequest::new(
-            project,
+            &project,
             0,
             cad_doc,
             world.cad_revision,

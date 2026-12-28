@@ -236,10 +236,7 @@ fn given_project_with_assets_and_unsorted_tools(world: &mut BddWorld) -> Result<
 
 fn given_independent_facing_op(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let flat_id = project
         .tools
         .iter()
@@ -264,8 +261,7 @@ fn given_independent_facing_op(world: &mut BddWorld) -> Result<(), StepError> {
 fn given_setup_renamed_for_undo(world: &mut BddWorld) -> Result<(), StepError> {
     world.prefix_cache_eligible = false;
     let orig_name = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.first())
         .map(|s| s.name.clone())
         .ok_or_else(|| StepError::MissingState("setup 0".to_string()))?;
@@ -368,8 +364,7 @@ fn when_save_project_as_sibling_dir(world: &mut BddWorld) -> Result<(), StepErro
 fn when_run_filtered_gen_downstream_rest(world: &mut BddWorld) -> Result<(), StepError> {
     let (upstream_id, target_id, unrelated_id) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = project
             .setups
@@ -727,40 +722,35 @@ pub fn verify_setup_name_equals(
 
 fn then_uses_rotary_machine(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_uses_rotary_machine(project)
 }
 
 fn then_uses_4axis_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_uses_4axis_post_profile(project)
 }
 
 fn then_rotary_chuck_dims_match_machine(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_rotary_chuck_dims_match_machine(project)
 }
 
 fn then_cylinder_stock_uses_default_origin_policy(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_cylinder_stock_default_origin(project)
 }
 
 fn then_uses_3axis_machine(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_uses_3axis_machine(project)
 }
@@ -770,16 +760,14 @@ fn then_fixed_box_stock_dims_equal(world: &mut BddWorld, args: &StepArgs) -> Res
     let by = args.var_num("box_y")?;
     let bz = args.var_num("box_z")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_fixed_box_stock_dims(project, bx, by, bz)
 }
 
 fn then_fixed_box_top_aligned_z(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_fixed_box_top_aligned_z(project)
 }
@@ -840,8 +828,7 @@ fn then_upstream_roughing_has_toolpath(world: &mut BddWorld) -> Result<(), StepE
 
 fn then_unrelated_facing_unsuppressed(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let obs = world
         .p58
@@ -853,8 +840,7 @@ fn then_unrelated_facing_unsuppressed(world: &mut BddWorld) -> Result<(), StepEr
 
 fn then_unrelated_facing_dirty_without_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let obs = world
         .p58
@@ -879,8 +865,7 @@ fn then_persistence_gen_fault_rejected(
 
 fn then_setup_name_reverts_to_original(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let orig = world
         .p58

@@ -94,111 +94,113 @@ pub(in crate::steps::gui) fn given_rich_project_in_browser(
 }
 
 pub(super) fn when_select_each_item_row_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
+    let (mut project, history) = world
+        .take_project_parts()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let names = world.gui_state.browser_names.clone();
-    let mut h = HeadlessBrowserSession::new()
-        .with_screen_size(380.0, 960.0)
-        .with_time_step(0.1);
+    let res = (|| -> Result<Vec<BrowserSelectObservation>, StepError> {
+        let mut h = HeadlessBrowserSession::new()
+            .with_screen_size(380.0, 960.0)
+            .with_time_step(0.1);
 
-    let shapes = h.step_browser(project, Vec::new());
-    // Expand Project Tools folder so tool row is visible
-    let tools_hdr = find_text_rect_containing(&shapes, "Project Tools (").ok_or_else(|| {
-        StepError::Execution("Project Tools folder not rendered in browser".to_string())
-    })?;
-    let _ = h.step_browser(
-        project,
-        click_primary(Pos2::new(tools_hdr.left() - 26.5, tools_hdr.center().y)),
-    );
-    let shapes = h.step_browser(project, Vec::new());
-
-    let tool_prefix = project
-        .tools
-        .first()
-        .map(|t| format!("T{} -", t.tool_number))
-        .ok_or_else(|| StepError::MissingState("embedded project tool".to_string()))?;
-
-    let targets: Vec<(String, bool, InspectorFocus, &str)> = vec![
-        (
-            names.project_name.clone(),
-            false,
-            InspectorFocus::Project,
-            "Project Properties",
-        ),
-        (
-            names.model_filename.clone(),
-            false,
-            InspectorFocus::Model { model_idx: 0 },
-            "model",
-        ),
-        (
-            names.sketch_name.clone(),
-            false,
-            InspectorFocus::Sketch { sketch_idx: 0 },
-            "2D Sketch Layer",
-        ),
-        (
-            names.avoid_name.clone(),
-            false,
-            InspectorFocus::KeepOutRegion { region_idx: 0 },
-            "Keep-Out Region",
-        ),
-        (
-            tool_prefix,
-            true,
-            InspectorFocus::ProjectTool { tool_idx: 0 },
-            "Cutter Profile",
-        ),
-        (
-            names.setup_name.clone(),
-            false,
-            InspectorFocus::Setup { setup_idx: 0 },
-            "Setup Name",
-        ),
-        (
-            names.fixture_name.clone(),
-            false,
-            InspectorFocus::Setup { setup_idx: 0 },
-            "Selected Fixture Settings",
-        ),
-        (
-            format!("1. {}", names.op_name),
-            false,
-            InspectorFocus::Operation {
-                setup_idx: 0,
-                op_idx: 0,
-            },
-            "Cutting Area / Machining Boundary",
-        ),
-    ];
-
-    let mut observations = Vec::with_capacity(targets.len());
-    for (needle, substring_match, expected_focus, expected_inspector_text) in targets {
-        let rect = if substring_match {
-            find_text_rect_containing(&shapes, &needle)
-        } else {
-            find_text_rect(&shapes, &needle)
-        }
-        .ok_or_else(|| {
-            StepError::Execution(format!(
-                "browser item row '{needle}' was not rendered in Project Browser"
-            ))
+        let shapes = h.step_browser(&mut project, Vec::new());
+        // Expand Project Tools folder so tool row is visible
+        let tools_hdr = find_text_rect_containing(&shapes, "Project Tools (").ok_or_else(|| {
+            StepError::Execution("Project Tools folder not rendered in browser".to_string())
         })?;
-        let _ = h.step_browser(project, click_primary(rect.center()));
-        let actual_focus = h.focus;
-        let inspector_texts = h.render_focused_inspector(project);
-        observations.push(BrowserSelectObservation {
-            label: needle,
-            expected_focus,
-            actual_focus,
-            expected_inspector_text: expected_inspector_text.to_string(),
-            inspector_texts,
-        });
-    }
+        let _ = h.step_browser(
+            &mut project,
+            click_primary(Pos2::new(tools_hdr.left() - 26.5, tools_hdr.center().y)),
+        );
+        let shapes = h.step_browser(&mut project, Vec::new());
 
-    world.gui_state.browser_observations = observations;
+        let tool_prefix = project
+            .tools
+            .first()
+            .map(|t| format!("T{} -", t.tool_number))
+            .ok_or_else(|| StepError::MissingState("embedded project tool".to_string()))?;
+
+        let targets: Vec<(String, bool, InspectorFocus, &str)> = vec![
+            (
+                names.project_name.clone(),
+                false,
+                InspectorFocus::Project,
+                "Project Properties",
+            ),
+            (
+                names.model_filename.clone(),
+                false,
+                InspectorFocus::Model { model_idx: 0 },
+                "model",
+            ),
+            (
+                names.sketch_name.clone(),
+                false,
+                InspectorFocus::Sketch { sketch_idx: 0 },
+                "2D Sketch Layer",
+            ),
+            (
+                names.avoid_name.clone(),
+                false,
+                InspectorFocus::KeepOutRegion { region_idx: 0 },
+                "Keep-Out Region",
+            ),
+            (
+                tool_prefix,
+                true,
+                InspectorFocus::ProjectTool { tool_idx: 0 },
+                "Cutter Profile",
+            ),
+            (
+                names.setup_name.clone(),
+                false,
+                InspectorFocus::Setup { setup_idx: 0 },
+                "Setup Name",
+            ),
+            (
+                names.fixture_name.clone(),
+                false,
+                InspectorFocus::Setup { setup_idx: 0 },
+                "Selected Fixture Settings",
+            ),
+            (
+                format!("1. {}", names.op_name),
+                false,
+                InspectorFocus::Operation {
+                    setup_idx: 0,
+                    op_idx: 0,
+                },
+                "Cutting Area / Machining Boundary",
+            ),
+        ];
+
+        let mut observations = Vec::with_capacity(targets.len());
+        for (needle, substring_match, expected_focus, expected_inspector_text) in targets {
+            let rect = if substring_match {
+                find_text_rect_containing(&shapes, &needle)
+            } else {
+                find_text_rect(&shapes, &needle)
+            }
+            .ok_or_else(|| {
+                StepError::Execution(format!(
+                    "browser item row '{needle}' was not rendered in Project Browser"
+                ))
+            })?;
+            let _ = h.step_browser(&mut project, click_primary(rect.center()));
+            let actual_focus = h.focus;
+            let inspector_texts = h.render_focused_inspector(&mut project);
+            observations.push(BrowserSelectObservation {
+                label: needle,
+                expected_focus,
+                actual_focus,
+                expected_inspector_text: expected_inspector_text.to_string(),
+                inspector_texts,
+            });
+        }
+        Ok(observations)
+    })();
+    world.restore_project_parts(project, history);
+    world.gui_state.browser_observations = res?;
     Ok(())
 }
 
@@ -290,18 +292,17 @@ pub(in crate::steps::gui) fn given_project_with_multiple_reorderable_sections(
 }
 
 pub(super) fn when_reorder_within_sections(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
+    let (doc_in, history) = world
+        .take_project_parts()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut doc_session = ProjectSession::from_parts(doc_in, history);
     let mut obs = DragReorderObservations::default();
 
     // 1. Reorder Setup: move setup_3 (idx 2) before setup_2 (slot 1) -> focus follows setup_2 to idx 2
     let mut active_setup = 1usize;
     let mut setup_focus = InspectorFocus::Setup { setup_idx: 1 };
-    let mut doc_session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
     if move_setup_to_slot(&mut doc_session, 2, 1, &mut active_setup, &mut setup_focus).is_none() {
-        *project = doc_session.into_document();
+        world.install_session(doc_session);
         return Err(StepError::Execution(
             "move_setup_to_slot(2 -> slot 1) returned None".to_string(),
         ));
@@ -328,41 +329,49 @@ pub(super) fn when_reorder_within_sections(world: &mut BddWorld) -> Result<(), S
         from_idx: 1,
         to_slot: 3,
     });
-    *project = doc_session.into_document();
-    op_reorder_res.map_err(|e| StepError::Execution(format!("ReorderOperation failed: {e}")))?;
-    obs.op_order_after = project.setups[0]
+    if let Err(e) = op_reorder_res {
+        world.install_session(doc_session);
+        return Err(StepError::Execution(format!(
+            "ReorderOperation failed: {e}"
+        )));
+    }
+    obs.op_order_after = doc_session.doc().setups[0]
         .operations
         .iter()
         .map(|o| o.id.clone())
         .collect();
     obs.expected_op_order = vec!["op_1".to_string(), "op_3".to_string(), "op_2".to_string()];
-    obs.rest_op_dirty = project.setups[0].operations[1].runtime_status == OperationStatus::Dirty;
+    obs.rest_op_dirty =
+        doc_session.doc().setups[0].operations[1].runtime_status == OperationStatus::Dirty;
 
     // 3. Reorder Sketches: move sk_1 (idx 0) to end (slot 2) -> focus tracks sk_1 to idx 1
     let mut sk_focus = InspectorFocus::Sketch { sketch_idx: 0 };
-    let mut sk_session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
-    let _ = move_sketch_to_slot(&mut sk_session, 0, 2, &mut sk_focus);
-    *project = sk_session.into_document();
-    obs.sketch_order_after = project.sketches.iter().map(|s| s.id.clone()).collect();
+    let _ = move_sketch_to_slot(&mut doc_session, 0, 2, &mut sk_focus);
+    obs.sketch_order_after = doc_session
+        .doc()
+        .sketches
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
     obs.expected_sketch_order = vec!["sk_2".to_string(), "sk_1".to_string()];
     obs.sketch_focus_after = Some(sk_focus);
 
     // 4. Reorder Keep-Out Regions: move avoid_2 (idx 1) to front (slot 0) -> focus tracks avoid_2 to idx 0
     let mut av_focus = InspectorFocus::KeepOutRegion { region_idx: 1 };
-    let mut avoid_session =
-        ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
-    let _ = move_avoid_region_to_slot(&mut avoid_session, 1, 0, &mut av_focus);
-    *project = avoid_session.into_document();
-    obs.avoid_order_after = project.avoid_regions.iter().map(|a| a.id.clone()).collect();
+    let _ = move_avoid_region_to_slot(&mut doc_session, 1, 0, &mut av_focus);
+    obs.avoid_order_after = doc_session
+        .doc()
+        .avoid_regions
+        .iter()
+        .map(|a| a.id.clone())
+        .collect();
     obs.expected_avoid_order = vec!["avoid_2".to_string(), "avoid_1".to_string()];
     obs.avoid_focus_after = Some(av_focus);
 
     // 5. Reorder Fixtures: move fix_1 (idx 0) to end (slot 2) -> selection tracks fix_1 to idx 1
     let mut sel_fix = Some(0usize);
-    let mut fix_session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
-    let _ = move_fixture_to_slot(&mut fix_session, 0, 0, 2, &mut sel_fix);
-    *project = fix_session.into_document();
-    obs.fixture_order_after = project.setups[0]
+    let _ = move_fixture_to_slot(&mut doc_session, 0, 0, 2, &mut sel_fix);
+    obs.fixture_order_after = doc_session.doc().setups[0]
         .fixtures
         .iter()
         .map(|f| f.id.clone())
@@ -370,6 +379,7 @@ pub(super) fn when_reorder_within_sections(world: &mut BddWorld) -> Result<(), S
     obs.expected_fixture_order = vec!["fix_2".to_string(), "fix_1".to_string()];
     obs.fixture_sel_after = sel_fix;
 
+    world.install_session(doc_session);
     world.gui_state.drag_obs = obs;
     Ok(())
 }
@@ -559,43 +569,46 @@ pub(super) fn when_perform_sequential_project_edits(world: &mut BddWorld) -> Res
     let suffix_a = world.rng.u32_range("undo_edit_a", 10, 99);
     let suffix_b = world.rng.u32_range("undo_edit_b", 100, 199);
     let suffix_c = world.rng.u32_range("undo_edit_c", 200, 299);
-    let project = world
-        .project
-        .as_mut()
+    let (mut project, proj_hist) = world
+        .take_project_parts()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let history = world
-        .gui_state
-        .history
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+    let res = (|| -> Result<(), StepError> {
+        let history = world
+            .gui_state
+            .history
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("history".to_string()))?;
 
-    // Edit 1: add a sketch
-    history.record_before_edit("Add Sketch", None, project);
-    project.sketches.push(SketchLayer::new(
-        "sk_u1",
-        format!("Sketch {suffix_a}"),
-        "setup_1",
-    ));
-    world.gui_state.history_snaps.push(project.clone());
+        // Edit 1: add a sketch
+        history.record_before_edit("Add Sketch", None, &project);
+        project.sketches.push(SketchLayer::new(
+            "sk_u1",
+            format!("Sketch {suffix_a}"),
+            "setup_1",
+        ));
+        world.gui_state.history_snaps.push(project.clone());
 
-    // Edit 2: add an operation
-    history.record_before_edit("Add Operation", None, project);
-    project.setups[0].operations.push(Operation::new(
-        "op_u2",
-        format!("Facing {suffix_b}"),
-        OperationKind::Facing,
-    ));
-    world.gui_state.history_snaps.push(project.clone());
+        // Edit 2: add an operation
+        history.record_before_edit("Add Operation", None, &project);
+        project.setups[0].operations.push(Operation::new(
+            "op_u2",
+            format!("Facing {suffix_b}"),
+            OperationKind::Facing,
+        ));
+        world.gui_state.history_snaps.push(project.clone());
 
-    // Edit 3: add a second setup
-    history.record_before_edit("Add Setup", None, project);
-    project.setups.push(Setup::new(
-        "setup_u3",
-        format!("Setup 2 {suffix_c}"),
-        WorkOffsetSlot::G55,
-    ));
-    world.gui_state.history_snaps.push(project.clone());
-    Ok(())
+        // Edit 3: add a second setup
+        history.record_before_edit("Add Setup", None, &project);
+        project.setups.push(Setup::new(
+            "setup_u3",
+            format!("Setup 2 {suffix_c}"),
+            WorkOffsetSlot::G55,
+        ));
+        world.gui_state.history_snaps.push(project.clone());
+        Ok(())
+    })();
+    world.restore_project_parts(project, proj_hist);
+    res
 }
 
 pub(super) fn when_invoke_history_action(
@@ -631,105 +644,115 @@ fn when_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_undo_recent_project_edits(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
+    let (mut project, proj_hist) = world
+        .take_project_parts()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let history = world
-        .gui_state
-        .history
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("history".to_string()))?;
-    if world.gui_state.history_snaps.len() < 4 {
-        return Err(StepError::MissingState("history_snaps".to_string()));
-    }
-    let snap_1 = &world.gui_state.history_snaps[1];
-    let snap_2 = &world.gui_state.history_snaps[2];
+    let res = (|| -> Result<(), StepError> {
+        let history = world
+            .gui_state
+            .history
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+        if world.gui_state.history_snaps.len() < 4 {
+            return Err(StepError::MissingState("history_snaps".to_string()));
+        }
+        let snap_1 = &world.gui_state.history_snaps[1];
+        let snap_2 = &world.gui_state.history_snaps[2];
 
-    if history.peek_undo_label() == Some("Rename Project Branch") {
-        let label = history.undo(project);
-        world.gui_state.history_undo_branch_restored =
-            label.as_deref() == Some("Rename Project Branch") && *project == *snap_2;
-        return Ok(());
-    }
+        if history.peek_undo_label() == Some("Rename Project Branch") {
+            let label = history.undo(&mut project);
+            world.gui_state.history_undo_branch_restored =
+                label.as_deref() == Some("Rename Project Branch") && project == *snap_2;
+            return Ok(());
+        }
 
-    // Undo Edit 3 -> must equal snap_2
-    let u3 = history.undo(project);
-    world.gui_state.history_checks.push((
-        "undo edit 3 label".to_string(),
-        u3.as_deref() == Some("Add Setup"),
-    ));
-    world
-        .gui_state
-        .history_checks
-        .push(("undo edit 3 state".to_string(), *project == *snap_2));
+        // Undo Edit 3 -> must equal snap_2
+        let u3 = history.undo(&mut project);
+        world.gui_state.history_checks.push((
+            "undo edit 3 label".to_string(),
+            u3.as_deref() == Some("Add Setup"),
+        ));
+        world
+            .gui_state
+            .history_checks
+            .push(("undo edit 3 state".to_string(), project == *snap_2));
 
-    // Undo Edit 2 -> must equal snap_1
-    let u2 = history.undo(project);
-    world.gui_state.history_checks.push((
-        "undo edit 2 label".to_string(),
-        u2.as_deref() == Some("Add Operation"),
-    ));
-    world
-        .gui_state
-        .history_checks
-        .push(("undo edit 2 state".to_string(), *project == *snap_1));
-    Ok(())
+        // Undo Edit 2 -> must equal snap_1
+        let u2 = history.undo(&mut project);
+        world.gui_state.history_checks.push((
+            "undo edit 2 label".to_string(),
+            u2.as_deref() == Some("Add Operation"),
+        ));
+        world
+            .gui_state
+            .history_checks
+            .push(("undo edit 2 state".to_string(), project == *snap_1));
+        Ok(())
+    })();
+    world.restore_project_parts(project, proj_hist);
+    res
 }
 
 fn when_redo_undone_project_edit(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
+    let (mut project, proj_hist) = world
+        .take_project_parts()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let history = world
-        .gui_state
-        .history
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("history".to_string()))?;
-    if world.gui_state.history_snaps.len() < 3 {
-        return Err(StepError::MissingState("history_snaps".to_string()));
-    }
-    let snap_2 = &world.gui_state.history_snaps[2];
+    let res = (|| -> Result<(), StepError> {
+        let history = world
+            .gui_state
+            .history
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+        if world.gui_state.history_snaps.len() < 3 {
+            return Err(StepError::MissingState("history_snaps".to_string()));
+        }
+        let snap_2 = &world.gui_state.history_snaps[2];
 
-    // Redo Edit 2 -> must equal snap_2 (while Edit 3 remains on redo stack!)
-    let r2 = history.redo(project);
-    world.gui_state.history_checks.push((
-        "redo edit 2 label".to_string(),
-        r2.as_deref() == Some("Add Operation"),
-    ));
-    world
-        .gui_state
-        .history_checks
-        .push(("redo edit 2 state".to_string(), *project == *snap_2));
-    world.gui_state.history_checks.push((
-        "redo edit 3 still pending before branch".to_string(),
-        history.can_redo() && history.peek_redo_label() == Some("Add Setup"),
-    ));
-    Ok(())
+        // Redo Edit 2 -> must equal snap_2 (while Edit 3 remains on redo stack!)
+        let r2 = history.redo(&mut project);
+        world.gui_state.history_checks.push((
+            "redo edit 2 label".to_string(),
+            r2.as_deref() == Some("Add Operation"),
+        ));
+        world
+            .gui_state
+            .history_checks
+            .push(("redo edit 2 state".to_string(), project == *snap_2));
+        world.gui_state.history_checks.push((
+            "redo edit 3 still pending before branch".to_string(),
+            history.can_redo() && history.peek_redo_label() == Some("Add Setup"),
+        ));
+        Ok(())
+    })();
+    world.restore_project_parts(project, proj_hist);
+    res
 }
 
 pub(super) fn when_apply_branching_project_edit(world: &mut BddWorld) -> Result<(), StepError> {
     let suffix_branch = world.rng.u32_range("undo_edit_branch", 200, 299);
-    let project = world
-        .project
-        .as_mut()
+    let (mut project, proj_hist) = world
+        .take_project_parts()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let history = world
-        .gui_state
-        .history
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("history".to_string()))?;
-    if world.gui_state.history_snaps.len() < 3 {
-        return Err(StepError::MissingState("history_snaps".to_string()));
-    }
+    let res = (|| -> Result<(), StepError> {
+        let history = world
+            .gui_state
+            .history
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+        if world.gui_state.history_snaps.len() < 3 {
+            return Err(StepError::MissingState("history_snaps".to_string()));
+        }
 
-    // New branching edit from snap_2 -> MUST clear remaining redo stack and stay at branched state!
-    history.record_before_edit("Rename Project Branch", None, project);
-    project.project_name = format!("Branched Job {suffix_branch}");
-    world.gui_state.history_can_redo_after_branch = history.can_redo();
-    world.gui_state.history_redo_label_after_branch = history.peek_redo_label().map(str::to_string);
-    Ok(())
+        // New branching edit from snap_2 -> MUST clear remaining redo stack and stay at branched state!
+        history.record_before_edit("Rename Project Branch", None, &project);
+        project.project_name = format!("Branched Job {suffix_branch}");
+        world.gui_state.history_can_redo_after_branch = history.can_redo();
+        world.gui_state.history_redo_label_after_branch =
+            history.peek_redo_label().map(str::to_string);
+        Ok(())
+    })();
+    world.restore_project_parts(project, proj_hist);
+    res
 }
 
 /// Verifies the current project document matches an expected snapshot.
@@ -823,8 +846,7 @@ pub(super) fn then_verify_current_project_matches_pre_edit(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let current = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let expected = world
         .gui_state
@@ -838,8 +860,7 @@ pub(super) fn then_verify_current_project_matches_reapplied_edit(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let current = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let expected = world
         .gui_state
@@ -875,8 +896,7 @@ pub(super) fn then_verify_current_project_matches_pre_branch(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let current = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let expected = world
         .gui_state

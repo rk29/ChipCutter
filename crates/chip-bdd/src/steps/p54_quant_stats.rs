@@ -244,10 +244,7 @@ fn given_setup_with_top_facing_allowance(
     let allowance = args.var_num("allowance")?;
 
     let setup_idx = add_contextual_setup(world, kind.to_context(), stock.to_context(), None)?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     let setup = &mut project.setups[setup_idx];
     setup.stock = StockConfig::RelativeBox {
         side_pos_x: ParamLength::from_mm(0.0),
@@ -263,6 +260,7 @@ fn given_setup_with_top_facing_allowance(
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
+    drop(project);
     world.record_observation("setup.top_facing_allowance_mm", format!("{allowance:.3}"));
     Ok(())
 }
@@ -293,7 +291,7 @@ fn given_rotary_cylinder_with_pocket_model(world: &mut BddWorld) -> Result<(), S
         .map_err(|e| StepError::Execution(format!("load rotary cylinder STEP: {e}")))?;
 
     let sha = compute_sha256_hex(&bytes);
-    let project = world.ensure_contextual_project();
+    let mut project = world.edit_contextual_project();
     project.models.push(ModelEntry::new(
         "model_rotary_cylinder_with_pocket",
         file_name,
@@ -317,6 +315,7 @@ fn given_rotary_cylinder_with_pocket_model(world: &mut BddWorld) -> Result<(), S
     ]);
     features.outer_radius_mm = Some(stock_radius);
 
+    drop(project);
     world.set_primary_model_bytes(file_name, bytes);
     world.cad_doc = Some(doc);
     world.cursor.active_model_id = Some("model_rotary_cylinder_with_pocket".to_string());
@@ -351,7 +350,7 @@ fn given_4axis_rotary_setup_with_stock(
             .unwrap_or(15.0);
         let stock_len = part_len_x + 2.0 * stub_len_x;
 
-        let project = world.ensure_contextual_project();
+        let mut project = world.edit_contextual_project();
         let setup_idx = project.setups.len();
         let mut setup = Setup::new(
             format!("setup_{}", setup_idx + 1),
@@ -376,6 +375,7 @@ fn given_4axis_rotary_setup_with_stock(
         setup.rotary.chuck_end_positive = false;
         setup.rotary.clearance_radial_offset = ParamLength::from_mm(12.0);
         project.setups.push(setup);
+        drop(project);
         world.set_active_setup(setup_idx);
         world.cursor.sim_plan.preferred_engine = Some(SimEngineKind::Heightmap);
         world.cursor.sim_plan.preferred_resolution = Some(SimResolution::Standard);
@@ -437,10 +437,7 @@ fn given_rotary_indexed_op_preserving_stubs(world: &mut BddWorld) -> Result<(), 
     let tool_id = tool.id.clone();
     let preset_id = tool.presets.first().map(|p| p.id.clone());
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
     let setup = &mut project.setups[setup_idx];
@@ -472,6 +469,7 @@ fn given_rotary_indexed_op_preserving_stubs(world: &mut BddWorld) -> Result<(), 
     }
 
     let _ = part_len_x;
+    drop(project);
     world.cursor.active_op_idx = Some(first_op_idx);
     world
         .cursor
@@ -483,8 +481,8 @@ fn given_rotary_indexed_op_preserving_stubs(world: &mut BddWorld) -> Result<(), 
 
 fn when_run_setup_sim_with_surface_finish(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".into()))?;
     let cad_doc = world
         .cad_doc
@@ -496,7 +494,7 @@ fn when_run_setup_sim_with_surface_finish(world: &mut BddWorld) -> Result<(), St
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let mut req = DriverSimSetupRequest::with_defaults(
-        project,
+        &project,
         world.active_setup_idx,
         cad_doc,
         world.cad_revision,

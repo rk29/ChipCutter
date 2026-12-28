@@ -119,8 +119,8 @@ pub fn register(reg: &mut StepRegistry) {
 
 pub(super) fn when_validate_project(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
@@ -129,7 +129,7 @@ pub(super) fn when_validate_project(world: &mut BddWorld) -> Result<(), StepErro
     let project_dir = world.project_state.active_validation_dir.as_deref();
     let has_target_machine = world.post_state.travel_target_machine.is_some();
     let report = world.driver.validate_project(
-        project,
+        &project,
         project_dir,
         world.cad_doc.as_ref(),
         model_ref,

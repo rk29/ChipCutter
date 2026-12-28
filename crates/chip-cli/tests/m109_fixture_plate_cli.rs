@@ -382,7 +382,7 @@ fn m109_cli_plate_flip_wizard_end_to_end_validate_generate_simulate_build() {
         "--engine",
         "tri-dexel",
         "--resolution",
-        "draft",
+        "standard",
         "--json",
     ]);
     assert_eq!(

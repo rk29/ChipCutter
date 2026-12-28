@@ -90,8 +90,7 @@ fn when_anchor_wcs_to_stock_box_with_offset(world: &mut BddWorld) -> Result<(), 
     let off_z = world.rng.f64_step("wcs_offset_z_mm", -6.0, 6.0, 0.5);
 
     let project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     let mut wcs = project.setups[0].wcs.clone();
@@ -244,10 +243,7 @@ fn then_part_bounds_match_generated_dims_in_wcs(world: &mut BddWorld) -> Result<
 fn when_configure_3d_cad_feature_wcs_on_pure_2d(world: &mut BddWorld) -> Result<(), StepError> {
     world.cam_2d.expected_validation_error = Some(then_validation_fails_with_wcs_error);
     let use_origin_mode = world.rng.bool_choice("pure2d_test_origin_feature_mode");
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
 
     let dummy_binding = SelectionBinding {
         model_id: None,

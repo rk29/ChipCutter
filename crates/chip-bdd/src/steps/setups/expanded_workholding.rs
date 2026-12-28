@@ -188,8 +188,7 @@ pub(crate) fn add_two_pocket_sketch_and_op(
 
 fn when_add_vblock_with_overhead_clamp(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
@@ -228,8 +227,7 @@ fn when_add_vblock_with_overhead_clamp(world: &mut BddWorld) -> Result<(), StepE
 fn then_cylindrical_stock_seats_in_v_cradle(world: &mut BddWorld) -> Result<(), StepError> {
     let (f_idx, expected_dia, v_angle_deg) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let f_idx = world
             .setups_state
@@ -323,8 +321,7 @@ fn then_rapids_clear_all_setup_fixtures(world: &mut BddWorld) -> Result<(), Step
 
 fn when_add_low_profile_vise_step_jaws(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
@@ -355,8 +352,7 @@ fn then_low_profile_vise_clamps_on_step_jaws_with_body(
 ) -> Result<(), StepError> {
     let f_idx = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let f_idx = world
             .setups_state
@@ -462,8 +458,7 @@ fn then_low_profile_vise_clamps_on_step_jaws_with_body(
 
 fn when_add_low_profile_vise_serrated(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
@@ -534,8 +529,7 @@ fn when_add_matched_parallels(world: &mut BddWorld) -> Result<(), StepError> {
         .ok_or_else(|| StepError::Execution("empty parallels preset choices".to_string()))?;
 
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
@@ -567,8 +561,7 @@ pub(crate) fn configure_encroaching_parallels_pass(world: &mut BddWorld) -> Resu
     world.driver_sim_results.clear();
     let [_, sy, _] = world.setups_state.expanded_workholding.stock_dims_xyz_mm;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
@@ -657,8 +650,7 @@ pub(crate) fn configure_encroaching_parallels_pass(world: &mut BddWorld) -> Resu
 fn then_parallels_elevate_stock_with_open_channel(world: &mut BddWorld) -> Result<(), StepError> {
     let expected_height_mm = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let f_idx = world
             .setups_state
@@ -747,8 +739,7 @@ fn add_block123_with_orientation(
         .ok_or_else(|| StepError::Execution("empty block123 standard choices".to_string()))?;
 
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc

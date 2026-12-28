@@ -93,8 +93,7 @@ fn init_tool_caliper_project(world: &mut BddWorld, tool: Tool) -> Result<(), Ste
 
 fn active_caliper_tool_id(world: &BddWorld) -> Result<String, StepError> {
     world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.tools.first())
         .map(|t| t.id.0.clone())
         .ok_or_else(|| StepError::MissingState("project tool for caliper".to_string()))

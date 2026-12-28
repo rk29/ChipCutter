@@ -212,8 +212,7 @@ pub fn verify_split_by_tool_output(
 
 fn then_split_by_tool_files_ordered_with_headers(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let setup = project
         .setups
@@ -280,14 +279,14 @@ fn given_deep_peck_drilling_on_unique_holes(world: &mut BddWorld) -> Result<(), 
         items
     };
     {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.post_profile = "linuxcnc".to_string();
         setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
             anchor: BoxAnchor27::TOP_CENTER,
         };
     }
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.selections = unique_holes;
         if let StrategyParams::DrillBore(p) = op.strategy_mut() {
             p.mode = HoleMachiningMode::Drill;
@@ -304,7 +303,7 @@ fn given_rotary_continuous_spiral_pass(world: &mut BddWorld) -> Result<(), StepE
     let stock_dia = world.rng.f64_step("rotary_stock_dia_mm", 36.0, 48.0, 4.0);
     let stock_len = world.rng.f64_step("rotary_stock_len_mm", 64.0, 88.0, 8.0);
     {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.post_profile = "linuxcnc_4axis".to_string();
         setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
             anchor: BoxAnchor27::VOLUMETRIC_CENTER,
@@ -323,7 +322,7 @@ fn given_rotary_continuous_spiral_pass(world: &mut BddWorld) -> Result<(), StepE
         setup.rotary.chuck_diameter = ParamLength::from_mm(stock_dia + 16.0);
     }
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.passes.multiple_depths = false;
         if let StrategyParams::Rotary2Linear(p) = op.strategy_mut() {
             p.pattern = RotaryPatternMode::ContinuousSpiral;
@@ -341,8 +340,7 @@ fn given_rotary_continuous_spiral_pass(world: &mut BddWorld) -> Result<(), StepE
 fn record_expected_drill_holes_from_cache(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let (_, tp) = world
         .toolpath_cache
@@ -378,8 +376,8 @@ fn when_post_drilling_inch(world: &mut BddWorld, mode: InchDrillMode) -> Result<
 
 fn when_post_drilling_native_inch(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -401,7 +399,7 @@ fn when_post_drilling_native_inch(world: &mut BddWorld) -> Result<(), StepError>
     let native_files = world
         .driver
         .post_project_setup(DriverPostRequest {
-            project,
+            project: &project,
             setup_idx: world.active_setup_idx,
             cad_doc,
             cad_revision: world.cad_revision,
@@ -420,8 +418,8 @@ fn when_post_drilling_native_inch(world: &mut BddWorld) -> Result<(), StepError>
 
 fn when_post_drilling_expanded_inch(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -443,7 +441,7 @@ fn when_post_drilling_expanded_inch(world: &mut BddWorld) -> Result<(), StepErro
     let expanded_files = world
         .driver
         .post_project_setup(DriverPostRequest {
-            project,
+            project: &project,
             setup_idx: world.active_setup_idx,
             cad_doc,
             cad_revision: world.cad_revision,
@@ -656,8 +654,8 @@ fn when_post_rotary_4axis(world: &mut BddWorld) -> Result<(), StepError> {
         .ok_or_else(|| StepError::Execution("failed to pick 4-axis post profile".to_string()))?;
 
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -674,7 +672,7 @@ fn when_post_rotary_4axis(world: &mut BddWorld) -> Result<(), StepError> {
     let sim_files = world
         .driver
         .post_project_setup(DriverPostRequest {
-            project,
+            project: &project,
             setup_idx: world.active_setup_idx,
             cad_doc,
             cad_revision: world.cad_revision,
@@ -701,8 +699,8 @@ fn when_post_rotary_wrap(world: &mut BddWorld) -> Result<(), StepError> {
         .ok_or_else(|| StepError::Execution("failed to pick rotary wrap axis".to_string()))?;
 
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -722,7 +720,7 @@ fn when_post_rotary_wrap(world: &mut BddWorld) -> Result<(), StepError> {
     let wrap_files = world
         .driver
         .post_project_setup(DriverPostRequest {
-            project,
+            project: &project,
             setup_idx: world.active_setup_idx,
             cad_doc,
             cad_revision: world.cad_revision,

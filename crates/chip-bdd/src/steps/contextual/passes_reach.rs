@@ -56,8 +56,7 @@ fn apply_auto_detect_sharp_upper_edges(world: &mut BddWorld) -> Result<(), StepE
             .as_ref()
             .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let resolved = project.setups[setup_idx]
             .resolve_immutable(doc, DisplayUnit::Millimeter)
@@ -65,7 +64,7 @@ fn apply_auto_detect_sharp_upper_edges(world: &mut BddWorld) -> Result<(), StepE
         resolved.model_aabb_wcs.max.z
     };
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams {
         chamfer_width: ParamLength::from_mm(chamfer_w),
         tip_offset: ParamLength::from_mm(tip_off),
@@ -76,6 +75,7 @@ fn apply_auto_detect_sharp_upper_edges(world: &mut BddWorld) -> Result<(), StepE
         ..Deburr3DParams::default()
     }));
 
+    drop(op);
     world.cam_boundaries.auto_deburr_expected_z_mm = top_z - chamfer_w - tip_off;
     Ok(())
 }
@@ -99,7 +99,7 @@ fn apply_positive_neck_clearance(world: &mut BddWorld) -> Result<(), StepError> 
         }
     };
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
     op.strategy = Some(StrategyParams::Undercut3D(Undercut3DParams {
@@ -114,6 +114,7 @@ fn apply_positive_neck_clearance(world: &mut BddWorld) -> Result<(), StepError> 
         ..Undercut3DParams::default()
     }));
 
+    drop(op);
     world.cam_boundaries.lollipop_wall_len_x_mm = len_x;
     world.cam_boundaries.lollipop_lip_y_mm = 20.0;
     world.cam_boundaries.lollipop_r_sphere_mm = r_sphere;
@@ -151,14 +152,11 @@ fn apply_pilot_hole_through_plate(world: &mut BddWorld) -> Result<(), StepError>
     let drill_preset = drill_8.presets.first().map(|p| p.id.clone());
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&drill_8);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(drill_id);
     op.preset_id = drill_preset;
     op.selections = vec![hole_sel];
@@ -171,7 +169,7 @@ fn apply_pre_drilled_internal_thread(world: &mut BddWorld) -> Result<(), StepErr
     let thread_depth = world.rng.f64_step("tm_depth_mm", 8.5, 11.5, 1.0);
     let radial_passes = world.rng.u32_range("tm_radial_passes", 1, 2);
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = vec![hole_sel];
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -thread_depth);
@@ -205,8 +203,7 @@ fn apply_thread_mill_fault_target(world: &mut BddWorld) -> Result<(), StepError>
 fn apply_missing_preslot_undercut(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let op_kind = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.get(op_idx))
         .map(|o| o.kind)
@@ -231,17 +228,14 @@ fn apply_missing_preslot_undercut(world: &mut BddWorld) -> Result<(), StepError>
         world.cad_doc = Some(doc);
 
         let setup_id = {
-            let setup = active_setup_mut(world)?;
+            let mut setup = active_setup_mut(world)?;
             setup.wcs.origin = WcsOriginMode::StockBoxPoint {
                 anchor: BoxAnchor27::TOP_CENTER,
             };
             setup.stock = fixed_box_stock(lx, ly, lz, 0.0);
             setup.id.clone()
         };
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.models.push(ModelEntry::new(
             "model_solid_undercut",
             "solid_undercut_block.stl",
@@ -250,8 +244,7 @@ fn apply_missing_preslot_undercut(world: &mut BddWorld) -> Result<(), StepError>
         (half_x, setup_id)
     } else {
         let (lx, sid) = world
-            .project
-            .as_ref()
+            .project_doc()
             .and_then(|p| p.setups.get(setup_idx))
             .map(|s| {
                 let lx = match &s.stock {
@@ -293,14 +286,11 @@ fn apply_missing_preslot_undercut(world: &mut BddWorld) -> Result<(), StepError>
             let tslot_tool = starter_tslot_12mm();
             let tool_id = tslot_tool.id.clone();
             {
-                let project = world
-                    .project
-                    .as_mut()
-                    .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+                let mut project = world.edit_project_doc()?;
                 project.sketches.push(sk);
                 project.ensure_tool_embedded(&tslot_tool);
             }
-            let op = active_op_mut(world)?;
+            let mut op = active_op_mut(world)?;
             op.id = "op_tslot_no_preslot".to_string();
             op.tool_id = Some(tool_id);
             op.selections = vec![GeometrySelectionItem::SketchEntity {
@@ -330,14 +320,11 @@ fn apply_missing_preslot_undercut(world: &mut BddWorld) -> Result<(), StepError>
             let dovetail_tool = starter_dovetail_60deg_12mm();
             let tool_id = dovetail_tool.id.clone();
             {
-                let project = world
-                    .project
-                    .as_mut()
-                    .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+                let mut project = world.edit_project_doc()?;
                 project.sketches.push(sk);
                 project.ensure_tool_embedded(&dovetail_tool);
             }
-            let op = active_op_mut(world)?;
+            let mut op = active_op_mut(world)?;
             op.id = "op_dovetail_no_preslot".to_string();
             op.tool_id = Some(tool_id);
             op.selections = vec![GeometrySelectionItem::SketchEntity {

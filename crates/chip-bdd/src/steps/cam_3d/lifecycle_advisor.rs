@@ -96,9 +96,8 @@ fn then_advisor_reports_hazard_outcome(
 // ── Operation Suppression & Upstream Rest Invalidation ───────────────────────────────────────────
 
 fn when_suppress_extra_op(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
+    let (mut project, history) = world
+        .take_project_parts()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let model_ref = world
         .primary_model_bytes
@@ -107,9 +106,14 @@ fn when_suppress_extra_op(world: &mut BddWorld) -> Result<(), StepError> {
     let suppress_id = project.setups[world.active_setup_idx].operations[2]
         .id
         .clone();
-    world
-        .driver
-        .suppress_operation(project, world.active_setup_idx, &suppress_id, model_ref)?;
+    let res = world.driver.suppress_operation(
+        &mut project,
+        world.active_setup_idx,
+        &suppress_id,
+        model_ref,
+    );
+    world.restore_project_parts(project, history);
+    res?;
     world.mark_driver_exercised();
     // Clear cache so the subsequent canonical generation cleanly records only active operations.
     world.toolpath_cache.clear();
@@ -122,8 +126,7 @@ fn when_edit_upstream_roughing_op(world: &mut BddWorld) -> Result<(), StepError>
     let summary = query_toolpath_summary_ok(world, setup_idx, None)?;
     let (op0_id, op1_id, op2_id) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let ops = &project.setups[setup_idx].operations;
         (ops[0].id.clone(), ops[1].id.clone(), ops[2].id.clone())
@@ -136,22 +139,23 @@ fn when_edit_upstream_roughing_op(world: &mut BddWorld) -> Result<(), StepError>
         st.suppressed_op_cached_before_edit = suppressed_cached;
     }
 
-    let project = world
-        .project
-        .as_mut()
+    let (mut project, history) = world
+        .take_project_parts()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let model_ref = world
         .primary_model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
     let rough_id = project.setups[setup_idx].operations[0].id.clone();
-    let _invalidated = world.driver.edit_operation_stepdown(
-        project,
+    let res = world.driver.edit_operation_stepdown(
+        &mut project,
         setup_idx,
         &rough_id,
         new_stepdown,
         model_ref,
-    )?;
+    );
+    world.restore_project_parts(project, history);
+    let _invalidated = res?;
     world.mark_driver_exercised();
     Ok(())
 }
@@ -220,8 +224,7 @@ fn then_suppressed_op_excluded_from_generated_toolpaths(
     let setup_idx = world.active_setup_idx;
     let (op0_id, op1_id, op2_id, sup_flag) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let ops = &project.setups[setup_idx].operations;
         (
@@ -273,8 +276,7 @@ fn then_edited_rough_and_downstream_rest_flagged_dirty(
     let setup_idx = world.active_setup_idx;
     {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = project
             .setups
@@ -350,13 +352,11 @@ fn when_enable_feed_optimization_for_setup(world: &mut BddWorld) -> Result<(), S
         chip_thinning_boost: false,
         max_thinning_multiplier: 1.5,
     };
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     for op in &mut project.setups[setup_idx].operations {
         op.passes.feed_optimization = opt_cfg.clone();
     }
+    drop(project);
     world.toolpath_cache.clear();
     Ok(())
 }
@@ -440,27 +440,31 @@ fn when_run_advisor_on_setup(world: &mut BddWorld) -> Result<(), StepError> {
         .machine
         .clone();
     let report = if world.keepout_reach.advisor_use_model {
-        let project = world
-            .project
-            .as_mut()
+        let (mut project, history) = world
+            .take_project_parts()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let cad_doc = world.cad_doc.as_ref();
         let model_ref = world
             .primary_model_bytes
             .as_ref()
             .map(|(n, b)| (n.as_str(), b.as_slice()));
-        world
-            .driver
-            .apply_machinability_fixes(project, &machine, cad_doc, model_ref, false)?
-            .before
+        let res = world.driver.apply_machinability_fixes(
+            &mut project,
+            &machine,
+            cad_doc,
+            model_ref,
+            false,
+        );
+        world.restore_project_parts(project, history);
+        res?.before
     } else {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
+            .cloned()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         world
             .driver
-            .check_machinability_advisor(project, &machine)?
+            .check_machinability_advisor(&project, &machine)?
     };
     world.mark_driver_exercised();
 
@@ -501,18 +505,23 @@ fn when_apply_recommended_advisor_fix(world: &mut BddWorld) -> Result<(), StepEr
         (st.machine.clone(), st.apply_all_fixes)
     };
     let outcome = {
-        let project = world
-            .project
-            .as_mut()
+        let (mut project, history) = world
+            .take_project_parts()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let cad_doc = world.cad_doc.as_ref();
         let model_ref = world
             .primary_model_bytes
             .as_ref()
             .map(|(n, b)| (n.as_str(), b.as_slice()));
-        world
-            .driver
-            .apply_machinability_fixes(project, &machine, cad_doc, model_ref, apply_all)?
+        let res = world.driver.apply_machinability_fixes(
+            &mut project,
+            &machine,
+            cad_doc,
+            model_ref,
+            apply_all,
+        );
+        world.restore_project_parts(project, history);
+        res?
     };
     world.mark_driver_exercised();
     if let Some(st) = world.cam_3d.advisor.as_mut() {
@@ -534,12 +543,12 @@ fn when_rerun_advisor_on_setup(world: &mut BddWorld) -> Result<(), StepError> {
         .clone();
     let report = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
+            .cloned()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         world
             .driver
-            .check_machinability_advisor(project, &machine)?
+            .check_machinability_advisor(&project, &machine)?
     };
     world.mark_driver_exercised();
 

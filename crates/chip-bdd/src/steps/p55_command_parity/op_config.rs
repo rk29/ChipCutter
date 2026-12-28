@@ -168,8 +168,7 @@ pub fn register(reg: &mut StepRegistry) {
 fn locate_rough_and_rest(world: &mut BddWorld) -> Result<(usize, usize), StepError> {
     let setup_idx = world.active_setup_idx;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let setup = proj
         .setups
@@ -206,8 +205,7 @@ fn configure_aggressive_cut_on_op(
     op_idx: usize,
 ) -> Result<(), StepError> {
     let mut draft = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.get(op_idx))
         .cloned()
@@ -233,8 +231,7 @@ fn configure_aggressive_cut_on_op(
 fn given_facing_stepover_modified_dirty(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let facing_idx = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| {
             s.operations
@@ -258,10 +255,7 @@ fn attach_default_pocket_sketch(
     sketch_id: &str,
 ) -> Result<(), StepError> {
     {
-        let proj = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut proj = world.edit_project_doc()?;
         if proj.sketch(sketch_id).is_none() {
             let setup_id = proj.setups[setup_idx].id.clone();
             let layer = make_rect_sketch(
@@ -289,8 +283,7 @@ fn attach_default_pocket_sketch(
         }],
     })?;
     let mut draft = world
-        .project
-        .as_ref()
+        .project_doc()
         .map(|p| p.setups[setup_idx].operations[op_idx].clone())
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     draft.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
@@ -357,15 +350,15 @@ fn given_pocket_with_auto_preset_and_overrides(world: &mut BddWorld) -> Result<(
     attach_default_pocket_sketch(world, setup_idx, op_idx, "sk_auto_preset_pocket")?;
     // Clear existing presets on the assigned cutter so materialization creates a fresh concrete
     // preset for the project workpiece material, then assign AUTO_MATERIAL_PRESET_ID + overrides.
-    if let Some(proj) = world.project.as_mut()
-        && let Some(tid) = proj.setups[setup_idx].operations[op_idx].tool_id.clone()
-        && let Some(tool) = proj.tools.iter_mut().find(|t| t.id == tid)
-    {
-        tool.presets.clear();
-    }
+    world.with_project_setup(|proj| {
+        if let Some(tid) = proj.setups[setup_idx].operations[op_idx].tool_id.clone()
+            && let Some(tool) = proj.tools.iter_mut().find(|t| t.id == tid)
+        {
+            tool.presets.clear();
+        }
+    });
     let mut draft = world
-        .project
-        .as_ref()
+        .project_doc()
         .map(|p| p.setups[setup_idx].operations[op_idx].clone())
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     draft.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
@@ -396,8 +389,7 @@ fn given_pocket_with_initial_stepdown(
         None,
     )?;
     let mut draft = world
-        .project
-        .as_ref()
+        .project_doc()
         .map(|p| p.setups[setup_idx].operations[op_idx].clone())
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     draft.passes.multiple_depths = true;
@@ -450,8 +442,7 @@ fn when_assign_compatible_alternate_cutter(world: &mut BddWorld) -> Result<(), S
     let (setup_idx, rough_idx) = locate_rough_and_rest(world)?;
     let (existing_tool_ids, machine_id) = {
         let proj = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let ids: Vec<ToolId> = proj.tools.iter().map(|t| t.id.clone()).collect();
         (ids, proj.machine_id.clone())
@@ -493,10 +484,7 @@ fn when_replace_roughing_pocket_selection(world: &mut BddWorld) -> Result<(), St
     let (setup_idx, rough_idx) = locate_rough_and_rest(world)?;
     let alt_sketch_id = "sk_alt_pocket_boundary".to_string();
     {
-        let proj = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut proj = world.edit_project_doc()?;
         if proj.sketch(&alt_sketch_id).is_none() {
             let setup_id = proj.setups[setup_idx].id.clone();
             let layer = make_rect_sketch(
@@ -525,8 +513,7 @@ fn when_place_manual_holding_tab(world: &mut BddWorld, args: &StepArgs) -> Resul
     let pos = args.var_num("pos")?;
     let setup_idx = world.active_setup_idx;
     let contour_idx = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| {
             s.operations
@@ -548,13 +535,16 @@ fn when_place_manual_holding_tab(world: &mut BddWorld, args: &StepArgs) -> Resul
 fn when_apply_safe_advisor_fixes(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, rough_idx) = locate_rough_and_rest(world)?;
     let contour_idx = world.p55.contour_op_idx.unwrap_or(2);
-    if let Some(proj) = world.project.as_ref() {
-        world.p55.active_rough_before_fix = Some(OperationConfigSnapshot::from_operation(
-            &proj.setups[setup_idx].operations[rough_idx],
-        ));
-        world.p55.suppressed_contour_before_fix = Some(OperationConfigSnapshot::from_operation(
-            &proj.setups[setup_idx].operations[contour_idx],
-        ));
+    if let Some((rough_snap, contour_snap)) = world.project_doc().map(|proj| {
+        (
+            OperationConfigSnapshot::from_operation(&proj.setups[setup_idx].operations[rough_idx]),
+            OperationConfigSnapshot::from_operation(
+                &proj.setups[setup_idx].operations[contour_idx],
+            ),
+        )
+    }) {
+        world.p55.active_rough_before_fix = Some(rough_snap);
+        world.p55.suppressed_contour_before_fix = Some(contour_snap);
     }
     match world.dispatch_p55(P55CommandRequest::ApplySafeMachinabilityFixes)? {
         P55CommandOutcome::AdvisorFixesApplied { applied_count } => {
@@ -977,8 +967,7 @@ fn then_roughing_pocket_stepdown_equals(
 ) -> Result<(), StepError> {
     let stepdown = args.var_num("stepdown")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_op_stepdown(
         proj,
@@ -990,8 +979,7 @@ fn then_roughing_pocket_stepdown_equals(
 
 fn then_roughing_pocket_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     super::keepout::verify_op_dirty(
         proj,
@@ -1003,8 +991,7 @@ fn then_roughing_pocket_out_of_date(world: &mut BddWorld) -> Result<(), StepErro
 
 fn then_unrelated_facing_remains_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     super::keepout::verify_op_dirty(
         proj,
@@ -1016,8 +1003,7 @@ fn then_unrelated_facing_remains_out_of_date(world: &mut BddWorld) -> Result<(),
 
 fn then_roughing_uses_assigned_embedded_cutter(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let tid = world
         .p55
@@ -1034,8 +1020,7 @@ fn then_roughing_uses_assigned_embedded_cutter(world: &mut BddWorld) -> Result<(
 
 fn then_roughing_preset_matches_material(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_op_preset_matches_material(
         proj,
@@ -1046,8 +1031,7 @@ fn then_roughing_preset_matches_material(world: &mut BddWorld) -> Result<(), Ste
 
 fn then_roughing_holds_updated_selection(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let sk = world
         .p55
@@ -1066,8 +1050,7 @@ fn then_contour_has_manual_tab_at(world: &mut BddWorld, args: &StepArgs) -> Resu
     let count = args.usize("count")?;
     let pos = args.var_num("pos")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_manual_holding_tab(
         proj,
@@ -1080,8 +1063,7 @@ fn then_contour_has_manual_tab_at(world: &mut BddWorld, args: &StepArgs) -> Resu
 
 fn then_contour_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     super::keepout::verify_op_dirty(
         proj,
@@ -1093,8 +1075,7 @@ fn then_contour_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn then_active_roughing_received_fix(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let before = world
         .p55
@@ -1113,8 +1094,7 @@ fn then_active_roughing_received_fix(world: &mut BddWorld) -> Result<(), StepErr
 
 fn then_active_roughing_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     super::keepout::verify_op_dirty(
         proj,
@@ -1126,8 +1106,7 @@ fn then_active_roughing_out_of_date(world: &mut BddWorld) -> Result<(), StepErro
 
 fn then_suppressed_contour_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let before = world
         .p55
@@ -1144,8 +1123,7 @@ fn then_suppressed_contour_unchanged(world: &mut BddWorld) -> Result<(), StepErr
 
 fn then_cutter_stores_concrete_preset(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let pid = world
         .p55
@@ -1162,8 +1140,7 @@ fn then_cutter_stores_concrete_preset(world: &mut BddWorld) -> Result<(), StepEr
 
 fn then_op_selects_saved_concrete_preset(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let pid = world
         .p55
@@ -1180,8 +1157,7 @@ fn then_op_selects_saved_concrete_preset(world: &mut BddWorld) -> Result<(), Ste
 
 fn then_op_feed_overrides_cleared(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_op_feed_overrides_cleared(
         proj,
@@ -1192,8 +1168,7 @@ fn then_op_feed_overrides_cleared(world: &mut BddWorld) -> Result<(), StepError>
 
 fn then_active_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     super::keepout::verify_op_dirty(
         proj,
@@ -1227,8 +1202,7 @@ fn then_active_op_config_unchanged(world: &mut BddWorld) -> Result<(), StepError
 fn then_op_stepdown_equals(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let stepdown = args.var_num("stepdown")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_op_stepdown(
         proj,

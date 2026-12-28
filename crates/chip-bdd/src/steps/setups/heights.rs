@@ -41,10 +41,7 @@ fn given_inverted_height_planes(world: &mut BddWorld) -> Result<(), StepError> {
         .rng
         .f64_step("height_inversion_delta_mm", 1.5, 6.0, 0.5);
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
 
     let op = project.setups[0]
         .operations
@@ -139,8 +136,7 @@ fn then_toolpath_generation_failed_without_toolpath(world: &mut BddWorld) -> Res
         )));
     }
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     if world
         .toolpath_cache

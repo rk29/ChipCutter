@@ -62,7 +62,7 @@ fn ensure_centered_pure2d_stock(
     stock_y: f64,
     stock_z: f64,
 ) -> Result<String, StepError> {
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
@@ -73,8 +73,7 @@ fn ensure_centered_pure2d_stock(
 fn active_tool_diameter_mm(world: &BddWorld) -> Result<f64, StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let op = project
         .setups
@@ -127,15 +126,12 @@ fn apply_enclosed_helical_pocket(world: &mut BddWorld) -> Result<(), StepError> 
         .ok_or_else(|| StepError::Execution("missing enclosed pocket region".to_string()))?;
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
     op.selections = vec![GeometrySelectionItem::SketchRegion {
@@ -155,6 +151,7 @@ fn apply_enclosed_helical_pocket(world: &mut BddWorld) -> Result<(), StepError> 
         p.stepover = ParamLength::from_mm(tool_d * 0.45);
     }
 
+    drop(op);
     world.cursor.tag_op(OpTag::ClosedPocket, setup_idx, op_idx);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
     params.tool_radius_mm = Some(0.5 * tool_d);
@@ -194,8 +191,7 @@ fn apply_outside_boss_to_stock(world: &mut BddWorld) -> Result<(), StepError> {
         ensure_centered_pure2d_stock(world, stock_x, stock_y, stock_z)?
     } else {
         world
-            .project
-            .as_ref()
+            .project_doc()
             .and_then(|p| p.setups.get(setup_idx))
             .map(|s| s.id.clone())
             .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?
@@ -218,8 +214,7 @@ fn apply_outside_boss_to_stock(world: &mut BddWorld) -> Result<(), StepError> {
         .ok_or_else(|| StepError::Execution("missing boss region".to_string()))?;
 
     let existing_tool = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.tool(&chip_tools::ToolId("ctx_pkt_flat".to_string())))
         .map(|t| (t.id.clone(), t.presets.first().map(|pr| pr.id.clone())));
 
@@ -231,23 +226,17 @@ fn apply_outside_boss_to_stock(world: &mut BddWorld) -> Result<(), StepError> {
             .build();
         let tid = tool.id.clone();
         let pid = tool.presets.first().map(|pr| pr.id.clone());
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
         (tid, pid)
     };
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tid);
     op.preset_id = pid;
     op.selections = vec![GeometrySelectionItem::SketchRegion {
@@ -263,6 +252,7 @@ fn apply_outside_boss_to_stock(world: &mut BddWorld) -> Result<(), StepError> {
         p.stepover = ParamLength::from_mm(tool_d * 0.5);
     }
 
+    drop(op);
     world.cursor.tag_op(OpTag::OutsideBoss, setup_idx, op_idx);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
     params.tool_radius_mm = Some(0.5 * tool_d);
@@ -304,15 +294,12 @@ fn apply_undersized_narrow_pocket(world: &mut BddWorld) -> Result<(), StepError>
         .ok_or_else(|| StepError::Execution("missing narrow pocket region".to_string()))?;
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
     op.selections = vec![GeometrySelectionItem::SketchRegion {
@@ -322,6 +309,7 @@ fn apply_undersized_narrow_pocket(world: &mut BddWorld) -> Result<(), StepError>
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -4.0);
 
+    drop(op);
     world.cam_2d.expected_gen_error =
         Some(crate::steps::cam_2d::then_narrow_pocket_generation_fails);
     Ok(())
@@ -361,15 +349,12 @@ fn apply_wide_inside_out_pocket(world: &mut BddWorld) -> Result<(), StepError> {
         })?;
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
     op.selections = vec![GeometrySelectionItem::SketchRegion {
@@ -390,6 +375,7 @@ fn apply_wide_inside_out_pocket(world: &mut BddWorld) -> Result<(), StepError> {
         p.finish_wall_stepover = ParamLength::from_mm(finish_step);
     }
 
+    drop(op);
     world.cursor.tag_op(OpTag::ClosedPocket, setup_idx, op_idx);
     world.cam_2d.pocket_enclosed_w_mm = enc_w;
     world.cam_2d.pocket_enclosed_h_mm = enc_h;
@@ -409,8 +395,7 @@ fn apply_sharp_corner_pocket(world: &mut BddWorld) -> Result<(), StepError> {
         ensure_centered_pure2d_stock(world, pw + 20.0, ph + 20.0, 14.0)?
     } else {
         world
-            .project
-            .as_ref()
+            .project_doc()
             .and_then(|p| p.setups.get(setup_idx))
             .map(|s| s.id.clone())
             .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?
@@ -432,14 +417,11 @@ fn apply_sharp_corner_pocket(world: &mut BddWorld) -> Result<(), StepError> {
         .ok_or_else(|| StepError::Execution("missing rest pocket region".to_string()))?;
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = vec![GeometrySelectionItem::SketchRegion {
         sketch_id: sk_id,
         region_id: reg_id,
@@ -451,6 +433,7 @@ fn apply_sharp_corner_pocket(world: &mut BddWorld) -> Result<(), StepError> {
         p.stepover = ParamLength::from_mm(d_rough * 0.45);
     }
 
+    drop(op);
     world.cursor.tag_op(OpTag::PrimaryRough, setup_idx, op_idx);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
     params.region_size_xy_mm = Some(DVec2::new(pw, ph));
@@ -479,8 +462,7 @@ fn apply_outer_perimeter_profile(world: &mut BddWorld) -> Result<(), StepError> 
     let preset_id = tool.presets.first().map(|p| p.id.clone());
 
     let use_silhouettes = world
-        .project
-        .as_ref()
+        .project_doc()
         .is_some_and(crate::driver::project_uses_multimodel_composition);
 
     let loop_binding =
@@ -516,26 +498,24 @@ fn apply_outer_perimeter_profile(world: &mut BddWorld) -> Result<(), StepError> 
 
     let xy_margin = tool_d + 4.0;
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
     }
 
     let part_bottom_z_wcs = {
-        let setup = active_setup_mut(world)?;
-        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-            anchor: BoxAnchor27::TOP_CENTER,
-        };
-        setup.stock = crate::steps::common::relative_box_stock_z(xy_margin, 0.0, 0.0, lz);
+        {
+            let mut setup = active_setup_mut(world)?;
+            setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+                anchor: BoxAnchor27::TOP_CENTER,
+            };
+            setup.stock = crate::steps::common::relative_box_stock_z(xy_margin, 0.0, 0.0, lz);
+        }
         let doc = world
             .cad_doc
             .as_ref()
             .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
         let setup_ref = world
-            .project
-            .as_ref()
+            .project_doc()
             .and_then(|p| p.setups.get(setup_idx))
             .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
         setup_ref
@@ -546,7 +526,7 @@ fn apply_outer_perimeter_profile(world: &mut BddWorld) -> Result<(), StepError> 
             .z
     };
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
     op.selections = if let Some(binding) = loop_binding {
@@ -573,6 +553,7 @@ fn apply_outer_perimeter_profile(world: &mut BddWorld) -> Result<(), StepError> 
         p.finish_passes = 0;
     }
 
+    drop(op);
     world.cursor.tag_op(OpTag::OuterContour, setup_idx, op_idx);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
     params.tool_radius_mm = Some(0.5 * tool_d);
@@ -587,7 +568,7 @@ fn apply_roughing_and_finishing_passes(world: &mut BddWorld) -> Result<(), StepE
         .f64_step("tabs_roughing_stepover_mm", 1.0, 1.6, 0.2);
     let finish_stepover = world.rng.f64_step("tabs_finish_stepover_mm", 0.2, 0.4, 0.1);
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     if let StrategyParams::Contour2D(p) = op.strategy_mut() {
         p.roughing_passes = rough_passes;
         p.roughing_stepover = ParamLength::from_mm(rough_stepover);
@@ -650,10 +631,7 @@ fn apply_automatic_seam_tabs(world: &mut BddWorld) -> Result<(), StepError> {
     let preset_id = tool.presets.first().map(|p| p.id.clone());
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.models.clear();
         project
             .models
@@ -671,15 +649,16 @@ fn apply_automatic_seam_tabs(world: &mut BddWorld) -> Result<(), StepError> {
     ));
 
     let part_bottom_z_wcs = {
-        let setup = active_setup_mut(world)?;
-        setup.stock = crate::steps::common::relative_box_stock_z(tool_d + 4.0, 0.0, 0.0, lz);
+        {
+            let mut setup = active_setup_mut(world)?;
+            setup.stock = crate::steps::common::relative_box_stock_z(tool_d + 4.0, 0.0, 0.0, lz);
+        }
         let doc_ref = world
             .cad_doc
             .as_ref()
             .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
         let setup_ref = world
-            .project
-            .as_ref()
+            .project_doc()
             .and_then(|p| p.setups.get(setup_idx))
             .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
         setup_ref
@@ -691,7 +670,7 @@ fn apply_automatic_seam_tabs(world: &mut BddWorld) -> Result<(), StepError> {
     };
 
     let op_clone = {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.tool_id = Some(tool_id);
         op.preset_id = preset_id;
         op.selections = vec![GeometrySelectionItem::ClosedLoop {
@@ -748,20 +727,17 @@ fn apply_fixture_avoidance_clearance(world: &mut BddWorld) -> Result<(), StepErr
     let preset_id = tool.presets.first().map(|p| p.id.clone());
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
     }
     {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         for fix in &mut setup.fixtures {
             fix.clearance_margin = ParamLength::from_mm(margin);
         }
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
     op.avoid.avoid_all_fixtures = true;
@@ -777,6 +753,7 @@ fn apply_fixture_avoidance_clearance(world: &mut BddWorld) -> Result<(), StepErr
         });
     }
 
+    drop(op);
     if let Some(af) = world.cursor.adaptive_fixture.as_mut() {
         af.clearance_margin_mm = margin;
         af.tool_radius_mm = 0.5 * tool_d;
@@ -813,7 +790,7 @@ fn apply_drilling_breakthrough(
         .op_by_tag(OpTag::DeepPeck)
         .ok()
         .and_then(|(s, o)| {
-            let proj = world.project.as_ref()?;
+            let proj = world.project_doc()?;
             let prev = proj.setups.get(s)?.operations.get(o)?;
             let tid = prev.tool_id.clone()?;
             let pid = prev.preset_id.clone();
@@ -828,14 +805,13 @@ fn apply_drilling_breakthrough(
         });
 
     let (drill_d, point_angle) = if let Some((tid, pid, d, angle)) = existing_drill {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.tool_id = Some(tid);
         op.preset_id = pid;
         (d, angle)
     } else {
         let proj = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let op_ref = proj
             .setups
@@ -856,7 +832,7 @@ fn apply_drilling_breakthrough(
         (tool.geometry.cutting_diameter_mm(), angle)
     };
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     if let StrategyParams::DrillBore(p) = op.strategy_mut() {
         p.mode = HoleMachiningMode::Drill;
         p.cycle_kind = cycle_kind;
@@ -870,6 +846,7 @@ fn apply_drilling_breakthrough(
         DrillCycleKind::DeepPeck => OpTag::DeepPeck,
         _ => OpTag::ChipBreak,
     };
+    drop(op);
     world.cursor.tag_op(tag, setup_idx, op_idx);
     world.cam_2d.drill_plate_thick_mm = features.size_mm.z;
     world.cam_2d.drill_dia_mm = drill_d;
@@ -891,8 +868,7 @@ fn apply_inner_arc_feed_and_chip_clear(world: &mut BddWorld) -> Result<(), StepE
 
     let (tool_d, base_cut_feed, base_ramp_feed) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let op = project
             .setups
@@ -912,7 +888,7 @@ fn apply_inner_arc_feed_and_chip_clear(world: &mut BddWorld) -> Result<(), StepE
         (tool.geometry.cutting_diameter_mm(), cut, ramp)
     };
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.feed = HeightSpec::new(HeightReference::ModelTop, 2.0);
     op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
     op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
@@ -923,6 +899,7 @@ fn apply_inner_arc_feed_and_chip_clear(world: &mut BddWorld) -> Result<(), StepE
         p.bore_finish_pass = false;
     }
 
+    drop(op);
     world.cam_2d.bore_depth_mm = features.size_mm.z;
     world.cam_2d.bore_hole_d_mm = hole_d;
     world.cam_2d.bore_tool_d_mm = tool_d;
@@ -942,8 +919,7 @@ fn apply_thread_centerline_feed_comp(world: &mut BddWorld) -> Result<(), StepErr
 
     let (tool_d, edge_feed) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let op = project
             .setups
@@ -962,7 +938,7 @@ fn apply_thread_centerline_feed_comp(world: &mut BddWorld) -> Result<(), StepErr
         (tool.geometry.cutting_diameter_mm(), feed)
     };
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     if let StrategyParams::ThreadMill(p) = op.strategy_mut() {
         p.form = ThreadFormKind::InternalHole;
         p.handedness = ThreadHandedness::RightHand;
@@ -974,6 +950,7 @@ fn apply_thread_centerline_feed_comp(world: &mut BddWorld) -> Result<(), StepErr
         p.compensate_centerline_feed = true;
     }
 
+    drop(op);
     world.cam_2d.thread_major_d_mm = major_d;
     world.cam_2d.thread_minor_d_mm = minor_d;
     world.cam_2d.thread_pitch_mm = pitch;
@@ -1027,16 +1004,13 @@ fn apply_two_stage_flat_vcarve(world: &mut BddWorld) -> Result<(), StepError> {
         .ok_or_else(|| StepError::Execution("missing wide V-Carve region".to_string()))?;
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&clear_mill);
         project.ensure_tool_embedded(&vbit);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(vbit_id);
     op.preset_id = vbit_preset;
     op.selections = vec![GeometrySelectionItem::SketchRegion {
@@ -1055,6 +1029,7 @@ fn apply_two_stage_flat_vcarve(world: &mut BddWorld) -> Result<(), StepError> {
         p.inlay_mode = VCarveInlayMode::Disabled;
     }
 
+    drop(op);
     world.cam_2d.vcarve_flat_depth_mm = flat_depth;
     world.cam_2d.vcarve_angle_deg = angle_deg;
     world.cam_2d.vcarve_tip_dia_mm = 0.1;
@@ -1120,15 +1095,12 @@ fn apply_male_inlay_plug(world: &mut BddWorld) -> Result<(), StepError> {
         .ok_or_else(|| StepError::Execution("missing inlay sketch region".to_string()))?;
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&vbit);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(vbit_id);
     op.preset_id = vbit_preset;
     op.selections = vec![GeometrySelectionItem::SketchRegion {
@@ -1149,6 +1121,7 @@ fn apply_male_inlay_plug(world: &mut BddWorld) -> Result<(), StepError> {
         };
     }
 
+    drop(op);
     world.cam_2d.inlay_start_depth_mm = start_depth;
     world.cam_2d.inlay_glue_gap_mm = glue_gap;
     world.cam_2d.inlay_border_margin_mm = border_margin;
@@ -1214,15 +1187,12 @@ fn apply_acute_corner_vcarve(world: &mut BddWorld) -> Result<(), StepError> {
     let vbit_preset = vbit.presets.first().map(|p| p.id.clone());
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&vbit);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(vbit_id);
     op.preset_id = vbit_preset;
     op.passes.multiple_depths = false;
@@ -1236,6 +1206,7 @@ fn apply_acute_corner_vcarve(world: &mut BddWorld) -> Result<(), StepError> {
         vp.flat_depth = None;
     }
 
+    drop(op);
     world.cursor.tag_op(OpTag::PrimaryRough, setup_idx, op_idx);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
     params.vcarve_angle_deg = Some(angle_deg);

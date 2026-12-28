@@ -697,7 +697,7 @@ pub fn run_verify_gcode(args: VerifyGcodeArgs) -> Result<CliExitCode, Box<dyn st
 
     let engine = parse_sim_engine(&args.engine)?;
     let backend_choice = parse_sim_backend(&args.backend)?;
-    let resolution = parse_sim_resolution(&args.resolution);
+    let resolution = parse_sim_resolution(&args.resolution)?;
 
     let arc_ijk_mode = match args.arc_ijk.as_str() {
         "absolute" => ArcCenterInputMode::Absolute,

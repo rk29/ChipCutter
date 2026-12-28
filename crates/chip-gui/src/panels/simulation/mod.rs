@@ -318,6 +318,10 @@ pub(crate) fn format_cusp_height(cusp_um: f64, unit: DisplayUnit) -> String {
 /// Interactive UI & background worker state for `[Simulation Timeline]` (`06-simulation.md`).
 pub struct SimulationPanelState {
     pub engine: SimEngineKind,
+    /// True when the user or headless settings explicitly selected a simulation engine (suppresses
+    /// default automatic promotion of `Heightmap` -> `TriDexel` for undercut setups so explicit
+    /// `Heightmap` requests still emit `HeightmapUndercutAdvisory`).
+    pub engine_explicit: bool,
     pub backend_choice: SimComputeBackendChoice,
     pub resolution: SimResolution,
     pub mesh_skinning: bool,
@@ -436,6 +440,7 @@ impl Default for SimulationPanelState {
         let (tx, rx) = unbounded();
         Self {
             engine: SimEngineKind::Heightmap,
+            engine_explicit: false,
             backend_choice: SimComputeBackendChoice::Auto,
             resolution: SimResolution::Standard,
             mesh_skinning: true,

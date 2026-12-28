@@ -190,8 +190,7 @@ fn top_planar_face_selection(world: &BddWorld) -> Result<GeometrySelectionItem, 
         })
         .ok_or_else(|| StepError::MissingState("top planar face on cad_doc".to_string()))?;
     let primary_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.primary_part_model())
         .map(|m| m.id.clone());
     Ok(GeometrySelectionItem::PlanarFace {
@@ -207,10 +206,7 @@ fn top_planar_face_selection(world: &BddWorld) -> Result<GeometrySelectionItem, 
 fn ensure_pocket_op_with_face_binding(world: &mut BddWorld) -> Result<(), StepError> {
     let sel = top_planar_face_selection(world)?;
     let setup_idx = world.active_setup_idx;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let flat_id = if let Some(existing) = project
         .tools
         .iter()
@@ -264,13 +260,13 @@ fn given_aux_model_added_and_removed(world: &mut BddWorld) -> Result<(), StepErr
     let _ = world.dispatch_p58(P58CommandRequest::RemoveModel { model_id: added_id })?;
     // Restore clean baseline on existing ops so the subsequent `When I add a new auxiliary part model`
     // proves AddModel itself flags Setup 1 and carryover Setup 2 out of date.
-    if let Some(project) = world.project.as_mut() {
+    world.with_project_setup(|project| {
         for setup in &mut project.setups {
             for op in &mut setup.operations {
                 op.runtime_status = OperationStatus::Clean;
             }
         }
-    }
+    });
     Ok(())
 }
 
@@ -284,7 +280,7 @@ fn given_aux_model_referenced_by_placement_fixture_and_pattern(
     world.model_files.insert(aux_file.clone(), aux_bytes);
 
     let aux_id = "aux_model_ref".to_string();
-    let needs_setup = world.project.as_ref().is_none_or(|p| p.setups.is_empty());
+    let needs_setup = world.project_doc().is_none_or(|p| p.setups.is_empty());
     if needs_setup {
         let _ = crate::builders::world_context::add_contextual_setup(
             world,
@@ -293,10 +289,7 @@ fn given_aux_model_referenced_by_placement_fixture_and_pattern(
             None,
         )?;
     }
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project
         .models
         .push(ModelEntry::new(&aux_id, &aux_file, &aux_sha));
@@ -334,6 +327,7 @@ fn given_aux_model_referenced_by_placement_fixture_and_pattern(
         spacing_y_mm: 0.0,
         alternating_mirror_x: false,
     });
+    drop(project);
     world.p58.auxiliary_model_id = Some(aux_id);
     world.record_observation("aux_model_id", "aux_model_ref");
     Ok(())
@@ -426,8 +420,7 @@ fn when_update_primary_model_metadata_fixture_inch(world: &mut BddWorld) -> Resu
 
 fn when_submit_noop_model_metadata_update(world: &mut BddWorld) -> Result<(), StepError> {
     let (cur_role, cur_unit) = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.models.first())
         .map(|m| (m.role, m.unit_override))
         .ok_or_else(|| StepError::MissingState("primary model".to_string()))?;
@@ -469,8 +462,7 @@ fn when_reload_primary_compatible(world: &mut BddWorld) -> Result<(), StepError>
 
 fn when_reload_primary_incompatible_strict(world: &mut BddWorld) -> Result<(), StepError> {
     let orig_sha = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.models.first())
         .map(|m| m.sha256.clone())
         .ok_or_else(|| StepError::MissingState("primary model sha256".to_string()))?;
@@ -499,8 +491,7 @@ fn when_submit_invalid_model_reload_fault(
     let fault = args.param::<P58ModelReloadFault>("fault")?;
     if fault == P58ModelReloadFault::ReloadNeedsRepickRejected {
         let has_sel = world
-            .project
-            .as_ref()
+            .project_doc()
             .and_then(|p| p.setups.first())
             .is_some_and(|s| s.operations.iter().any(|o| !o.selections.is_empty()));
         if !has_sel {
@@ -845,24 +836,21 @@ pub fn verify_restored_placement_and_pattern(
 
 fn then_two_part_models_distinct_ids(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_two_part_models_distinct_ids(project)
 }
 
 fn then_first_setup_facing_dirty(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_first_setup_facing_dirty(project)
 }
 
 fn then_aux_model_absent(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let aux_id = world
         .p58
@@ -874,8 +862,7 @@ fn then_aux_model_absent(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn then_no_part_placements_for_removed_model(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let aux_id = world
         .p58
@@ -887,8 +874,7 @@ fn then_no_part_placements_for_removed_model(world: &mut BddWorld) -> Result<(),
 
 fn then_no_imported_fixtures_for_removed_model(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let aux_id = world
         .p58
@@ -900,8 +886,7 @@ fn then_no_imported_fixtures_for_removed_model(world: &mut BddWorld) -> Result<(
 
 fn then_no_part_patterns_for_removed_model(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let aux_id = world
         .p58
@@ -918,8 +903,7 @@ fn then_primary_model_translation_equals(
     let sx = args.var_num("shift_x")?;
     let sy = args.var_num("shift_y")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_primary_model_translation_xy(project, sx, sy)
 }
@@ -927,24 +911,21 @@ fn then_primary_model_translation_equals(
 fn then_primary_model_role_equals(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let role = args.param::<P58ModelRole>("role")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_primary_model_role(project, role)
 }
 
 fn then_primary_model_unit_override_inch(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_primary_model_unit_override(project, Some(MeshUnitKind::Inch))
 }
 
 fn then_primary_checksum_matches_revised(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let expected = world
         .p58
@@ -956,8 +937,7 @@ fn then_primary_checksum_matches_revised(world: &mut BddWorld) -> Result<(), Ste
 
 fn then_pocket_op_retains_valid_face_bindings(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let needs_repick = world.p58.last_reload_needs_repick.unwrap_or(0);
     verify_pocket_op_valid_face_bindings(project, needs_repick)
@@ -978,8 +958,7 @@ fn then_model_reload_fault_rejected(
 
 fn then_primary_checksum_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let orig = world
         .p58
@@ -991,8 +970,7 @@ fn then_primary_checksum_unchanged(world: &mut BddWorld) -> Result<(), StepError
 
 fn then_pocket_op_remains_clean(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_pocket_op_clean(project)
 }
@@ -1008,8 +986,7 @@ fn then_models_and_transforms_unchanged(world: &mut BddWorld) -> Result<(), Step
 
 fn then_aux_model_present(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let aux_id = world
         .p58
@@ -1021,8 +998,7 @@ fn then_aux_model_present(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn then_setup_contains_restored_imported_fixture(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let aux_id = world
         .p58
@@ -1036,8 +1012,7 @@ fn then_setup_contains_restored_placement_and_pattern(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let aux_id = world
         .p58

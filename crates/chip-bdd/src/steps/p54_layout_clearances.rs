@@ -5,17 +5,12 @@
 //! `BddDriver::query_setup_inspection` and `BddDriver::query_setup_clearances` across all four
 //! drivers (`InProcess`, `CLI`, `GUI`, `MCP`), logging exact observed metrics to `world.value_log`.
 
-use std::collections::BTreeMap;
-
 use chip_cam::{
     FixtureBody, FixtureKind, GrainDirectionRule, PartPatternSpec, PartSelector, SheetNestQuantity,
     SheetNestSpec, StockConfig,
 };
 use chip_math::ParamLength;
-use chip_project::{
-    CommandOutcome, FlipAxis, FlipJigConfig, FlipJigPinCount, ProjectCommand, ProjectDocument,
-    ProjectSession, QueryContext,
-};
+use chip_project::{CommandOutcome, FlipAxis, FlipJigConfig, FlipJigPinCount, ProjectCommand};
 
 use crate::{
     builders::world_context::add_contextual_setup,
@@ -174,10 +169,7 @@ fn given_setup_with_relative_xy_margins(
         StockPreset::RectangularBox.to_context(),
         None,
     )?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     project.setups[setup_idx].stock = StockConfig::RelativeBox {
         side_pos_x: ParamLength::from_mm(mx),
         side_neg_x: ParamLength::from_mm(mx),
@@ -189,6 +181,7 @@ fn given_setup_with_relative_xy_margins(
         round_increment_mm: None,
         sheet_thickness_z: ParamLength::from_mm(0.0),
     };
+    drop(project);
     world.record_observation("setup.margin_x_mm", format!("{mx:.3}"));
     world.record_observation("setup.margin_y_mm", format!("{my:.3}"));
     Ok(())
@@ -212,23 +205,19 @@ fn given_setup_with_nested_sheet_layout(
         .cad_doc
         .clone()
         .ok_or_else(|| StepError::MissingState("cad_doc".into()))?;
-    let part_size = cad_doc.aabb_mm.size();
+    let part_size = world.cursor.require_model_features()?.size_mm;
     let sheet_w = (2.0 * part_size.x + part_gap + 2.0 * border_margin + 20.0).ceil();
     let sheet_h = (2.0 * part_size.y + part_gap + 2.0 * border_margin + 20.0).ceil();
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let model_id = project
+    let model_id = world
+        .project_doc()
+        .ok_or_else(|| StepError::MissingState("project".into()))?
         .models
         .iter()
         .find(|m| m.role.is_part())
         .map(|m| m.id.clone())
         .ok_or_else(|| StepError::MissingState("primary part model_id".into()))?;
-
-    let mut part_cads = BTreeMap::new();
-    part_cads.insert(model_id.clone(), cad_doc);
+    let _ = cad_doc;
 
     let spec = SheetNestSpec {
         sheet_width_mm: sheet_w,
@@ -244,18 +233,11 @@ fn given_setup_with_nested_sheet_layout(
             quantity: 4,
         }],
     };
-    let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
-    let ctx = QueryContext::empty().with_cad_docs(&part_cads);
-    let res = session.execute_with_context(
-        ProjectCommand::NestSetupSheet {
+    let report =
+        match world.execute_project_command_with_context(ProjectCommand::NestSetupSheet {
             setup_idx,
             spec: Box::new(spec),
-        },
-        &ctx,
-    );
-    *project = session.into_document();
-    let report =
-        match res.map_err(|e| StepError::Execution(format!("NestSetupSheet failed: {e}")))? {
+        })? {
             CommandOutcome::SetupSheetNested { report, .. } => report,
             other => {
                 return Err(StepError::Execution(format!(
@@ -305,19 +287,15 @@ fn given_setup_with_polar_part_pattern(
         .clone()
         .ok_or_else(|| StepError::MissingState("cad_doc".into()))?;
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let model_id = project
+    let model_id = world
+        .project_doc()
+        .ok_or_else(|| StepError::MissingState("project".into()))?
         .models
         .iter()
         .find(|m| m.role.is_part())
         .map(|m| m.id.clone())
         .ok_or_else(|| StepError::MissingState("primary part model_id".into()))?;
-
-    let mut part_cads = BTreeMap::new();
-    part_cads.insert(model_id.clone(), cad_doc);
+    let _ = cad_doc;
 
     let spec = PartPatternSpec::Polar2D {
         pattern_id: "pat_p54_polar".to_string(),
@@ -329,27 +307,19 @@ fn given_setup_with_polar_part_pattern(
         sweep_deg: 360.0,
         rotate_instances: true,
     };
-    let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
-    let ctx = QueryContext::empty().with_cad_docs(&part_cads);
-    let res = session.execute_with_context(
-        ProjectCommand::ApplyPartPattern {
+    let report =
+        match world.execute_project_command_with_context(ProjectCommand::ApplyPartPattern {
             setup_idx,
             specs: vec![spec],
             undo_label: None,
-        },
-        &ctx,
-    );
-    *project = session.into_document();
-    let report = match res
-        .map_err(|e| StepError::Execution(format!("ApplyPartPattern polar failed: {e}")))?
-    {
-        CommandOutcome::PartPatternApplied { mut reports, .. } => reports.remove(0),
-        other => {
-            return Err(StepError::Execution(format!(
-                "unexpected ApplyPartPattern outcome: {other:?}"
-            )));
-        }
-    };
+        })? {
+            CommandOutcome::PartPatternApplied { mut reports, .. } => reports.remove(0),
+            other => {
+                return Err(StepError::Execution(format!(
+                    "unexpected ApplyPartPattern outcome: {other:?}"
+                )));
+            }
+        };
     world.record_observation("polar_pattern.count", format!("{count}"));
     world.record_observation("polar_pattern.radius_mm", format!("{radius:.3}"));
     world.record_observation(
@@ -404,11 +374,7 @@ fn given_setup_with_two_sided_flip_jig(
         .cad_doc
         .clone()
         .ok_or_else(|| StepError::MissingState("cad_doc".into()))?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-
+    let _ = cad_doc;
     let cfg = FlipJigConfig {
         flip_axis: FlipAxis::XAxis,
         pin_diameter_mm: 6.0,
@@ -419,18 +385,11 @@ fn given_setup_with_two_sided_flip_jig(
         include_spoilboard_setup: false,
         ..FlipJigConfig::default()
     };
-    let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
-    let ctx = QueryContext::empty().with_primary_cad(&cad_doc);
-    let res = session.execute_with_context(
-        ProjectCommand::ApplyFlipJigWizard {
+    let setup2_idx =
+        match world.execute_project_command_with_context(ProjectCommand::ApplyFlipJigWizard {
             setup_idx,
             config: Box::new(cfg),
-        },
-        &ctx,
-    );
-    *project = session.into_document();
-    let setup2_idx =
-        match res.map_err(|e| StepError::Execution(format!("ApplyFlipJigWizard failed: {e}")))? {
+        })? {
             CommandOutcome::FlipJigWizardApplied { flip_setup_idx, .. } => flip_setup_idx,
             other => {
                 return Err(StepError::Execution(format!(

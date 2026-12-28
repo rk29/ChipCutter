@@ -198,8 +198,7 @@ fn when_p53_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
     }
     if world.p54.previous_op_bottom_height_mm.is_some() {
         let mut project = world
-            .project
-            .take()
+            .take_project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let res = world
             .driver
@@ -240,12 +239,14 @@ fn given_second_setup_with_stock(world: &mut BddWorld, args: &StepArgs) -> Resul
         stock.to_context(),
         Some(SetupTag::Secondary),
     )?;
-    if let Some(project) = world.project.as_mut()
-        && let Some(setup) = project.setups.get_mut(setup_idx)
-    {
-        // Assign the second distinct standard work offset so adding a 3rd setup must allocate G56+.
-        setup.wcs_slot = WorkOffsetSlot::G55;
-    }
+    // Assign the second distinct standard work offset so adding a 3rd setup must allocate G56+.
+    world.execute_project_command(chip_project::ProjectCommand::ConfigureSetupWcs {
+        setup_idx,
+        wcs_slot: Some(WorkOffsetSlot::G55),
+        wcs: None,
+        heights: None,
+        emit_probe_datum_macro: None,
+    })?;
     world.record_observation("second_setup_wcs", "G55");
     Ok(())
 }
@@ -272,8 +273,7 @@ fn given_facing_op_suppressed(world: &mut BddWorld) -> Result<(), StepError> {
     world.prefix_cache_eligible = false;
     let setup_idx = world.active_setup_idx;
     let facing_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.first())
         .map(|o| o.id.clone())
@@ -682,24 +682,21 @@ pub fn verify_facing_op_active(
 fn then_project_contains_n_setups(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let count: usize = args.usize("count")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_project_setup_count(project, count)
 }
 
 fn then_every_setup_has_distinct_work_offset(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_distinct_work_offsets(project)
 }
 
 fn then_duplicated_setup_ops_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let dup_idx = world.p53.duplicated_setup_idx.unwrap_or(1);
     verify_all_setup_ops_out_of_date(project, dup_idx, "duplicated")
@@ -707,24 +704,21 @@ fn then_duplicated_setup_ops_out_of_date(world: &mut BddWorld) -> Result<(), Ste
 
 fn then_remaining_setup_has_no_carryover(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_no_upstream_carryover(project, 0)
 }
 
 fn then_remaining_setup_ops_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_all_setup_ops_out_of_date(project, 0, "remaining")
 }
 
 fn then_active_setup_displays_updated_title(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let expected = world
         .p53
@@ -736,16 +730,14 @@ fn then_active_setup_displays_updated_title(world: &mut BddWorld) -> Result<(), 
 
 fn then_facing_op_remains_up_to_date(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_facing_op_clean(project, world.active_setup_idx)
 }
 
 fn then_downstream_rest_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let rest_id = world
         .p53
@@ -787,16 +779,14 @@ fn then_active_setup_contains_n_operations(
 ) -> Result<(), StepError> {
     let count: usize = args.usize("count")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_setup_op_count(project, world.active_setup_idx, count)
 }
 
 fn then_facing_op_is_active(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_facing_op_active(
         project,

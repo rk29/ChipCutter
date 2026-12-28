@@ -95,11 +95,9 @@ fn given_set_rapid_avoid_mode(
     toggle: EnableDisable,
 ) -> Result<(), StepError> {
     let enabled = matches!(toggle, EnableDisable::Enable);
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.setups[0].auto_avoid_fixtures_on_rapids = enabled;
+    drop(project);
     world.toolpath_cache.clear();
     Ok(())
 }
@@ -378,8 +376,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
 
     let (setup_id, op_kind, tool_r) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = project
             .setups
@@ -414,10 +411,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
             let cad_empty = CadDocument::empty();
 
             let (ox, oy) = {
-                let project = world
-                    .project
-                    .as_mut()
-                    .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+                let mut project = world.edit_project_doc()?;
                 let setup = &mut project.setups[setup_idx];
                 setup.wcs.origin = WcsOriginMode::StockBoxPoint {
                     anchor: BoxAnchor27::TOP_CENTER,
@@ -478,10 +472,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
             let cad_empty = CadDocument::empty();
 
             let (ox, oy) = {
-                let project = world
-                    .project
-                    .as_mut()
-                    .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+                let mut project = world.edit_project_doc()?;
                 let setup = &mut project.setups[setup_idx];
                 setup.wcs.origin = WcsOriginMode::StockBoxPoint {
                     anchor: BoxAnchor27::TOP_CENTER,
@@ -564,10 +555,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
                 hole_items.push(GeometrySelectionItem::CylindricalHole { binding });
             }
 
-            let project = world
-                .project
-                .as_mut()
-                .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            let mut project = world.edit_project_doc()?;
             let rs = project.setups[setup_idx]
                 .resolve(&doc, DisplayUnit::Millimeter)
                 .map_err(|e| StepError::Execution(format!("resolve bracket drill setup: {e}")))?;
@@ -603,6 +591,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
             }));
             op.avoid.selections.push(sketch_layer_all("sk_hole_avoid"));
 
+            drop(project);
             world
                 .keepout_reach
                 .sketched_keepouts
@@ -647,10 +636,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
                 .bind_face(r3_seed)
                 .ok_or_else(|| StepError::Execution("bind bracket hole failed".to_string()))?;
 
-            let project = world
-                .project
-                .as_mut()
-                .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            let mut project = world.edit_project_doc()?;
             let rs = project.setups[setup_idx]
                 .resolve(&doc, DisplayUnit::Millimeter)
                 .map_err(|e| StepError::Execution(format!("resolve bracket deburr setup: {e}")))?;
@@ -692,6 +678,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
                 .push(sketch_layer_all("sk_deburr_avoid"));
             op.avoid.radial_clearance = ParamLength::from_mm(radial_clr);
 
+            drop(project);
             world
                 .keepout_reach
                 .sketched_keepouts
@@ -725,10 +712,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
             let sk_right =
                 make_rect_sketch("sk_right", "Right Half Avoid", &setup_id, rx0, ry0, rw, rh);
 
-            let project = world
-                .project
-                .as_mut()
-                .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            let mut project = world.edit_project_doc()?;
             project.sketches.push(sk_right);
             let op = &mut project.setups[setup_idx].operations[op_idx];
             op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
@@ -737,6 +721,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
             op.strategy = Some(StrategyParams::Waterline3D(Waterline3DParams::default()));
             op.avoid.selections.push(sketch_layer_all("sk_right"));
 
+            drop(project);
             world
                 .keepout_reach
                 .sketched_keepouts

@@ -283,11 +283,9 @@ fn given_relative_box_stock_for_included_parts(world: &mut BddWorld) -> Result<(
     let top = world.rng.f64_step("mm1_stock_top", 1.0, 2.0, 0.5);
     let bottom = world.rng.f64_step("mm1_stock_bottom", 0.0, 2.0, 0.5);
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.setups[0].stock = relative_box_stock(side, top, bottom);
+    drop(project);
     world.setups_state.multi_model.stock_side_pad_mm = side;
     world.setups_state.multi_model.stock_top_pad_mm = top;
     world.setups_state.multi_model.stock_bottom_pad_mm = bottom;
@@ -472,8 +470,7 @@ fn when_exclude_second_part_from_setup1_include_in_setup2(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     // Setup 1: exclude part_b
     world.driver.set_setup_part_pose(
@@ -509,8 +506,7 @@ fn when_exclude_second_part_from_setup1_include_in_setup2(
 
 fn when_generate_toolpaths_for_all_setups(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -969,10 +965,7 @@ fn given_op_encroaching_into_sibling_part(world: &mut BddWorld) -> Result<(), St
         .bind_loop_for_model(Some("part_a"), top_loop_a)
         .ok_or_else(|| StepError::Execution("bind part_a outer loop".into()))?;
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let tool_id = project
         .tools
         .first()
@@ -1142,8 +1135,7 @@ fn when_alter_relative_placement_in_setup2(world: &mut BddWorld) -> Result<(), S
     );
 
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     world.driver.set_setup_part_pose(
         &mut project,

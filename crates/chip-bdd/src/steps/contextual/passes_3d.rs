@@ -100,14 +100,11 @@ fn apply_positive_gouge_tolerance(world: &mut BddWorld) -> Result<(), StepError>
     let ball_preset = ball.presets.first().map(|p| p.id.clone());
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&ball);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(ball_id);
     op.preset_id = ball_preset;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
@@ -119,6 +116,7 @@ fn apply_positive_gouge_tolerance(world: &mut BddWorld) -> Result<(), StepError>
         p.cut_direction = ParallelCutDirection::ZigZag;
     }
 
+    drop(op);
     world.cursor.sim_plan.gouge_tolerance_override_mm = Some(gouge_tol);
     Ok(())
 }
@@ -141,8 +139,7 @@ fn apply_shelf_wall_clearance(world: &mut BddWorld) -> Result<(), StepError> {
             .as_ref()
             .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = project
             .setups
@@ -208,14 +205,11 @@ fn apply_shelf_wall_clearance(world: &mut BddWorld) -> Result<(), StepError> {
     let preset_id = tool.presets.first().map(|p| p.id.clone());
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
     op.selections = vec![GeometrySelectionItem::OpenChain {
@@ -239,6 +233,7 @@ fn apply_shelf_wall_clearance(world: &mut BddWorld) -> Result<(), StepError> {
         p.edge_extension = ParamLength::from_mm(0.0);
     }
 
+    drop(op);
     world.cam_3d.deburr_wall = Some(DeburrWallClearanceState {
         wall_x_wcs,
         wall_top_z_wcs,
@@ -254,8 +249,7 @@ fn apply_shelf_wall_clearance(world: &mut BddWorld) -> Result<(), StepError> {
 fn apply_open_ended_undercut(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let op_kind = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.get(op_idx))
         .map(|o| o.kind)
@@ -264,8 +258,7 @@ fn apply_open_ended_undercut(world: &mut BddWorld) -> Result<(), StepError> {
     // Initialize shared centered box stock on the first open-ended undercut op in this setup.
     let (half_x, setup_id) = if let Some(ref st) = world.cam_3d.undercut_open_air {
         let sid = world
-            .project
-            .as_ref()
+            .project_doc()
             .and_then(|p| p.setups.get(setup_idx))
             .map(|s| s.id.clone())
             .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
@@ -274,7 +267,7 @@ fn apply_open_ended_undercut(world: &mut BddWorld) -> Result<(), StepError> {
         let lx = world.rng.f64_step("s4_stock_x_mm", 80.0, 110.0, 10.0);
         let ly = world.rng.f64_step("s4_stock_y_mm", 70.0, 90.0, 10.0);
         let lz = world.rng.f64_step("s4_stock_z_mm", 22.0, 28.0, 2.0);
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.wcs.origin = WcsOriginMode::StockBoxPoint {
             anchor: BoxAnchor27::TOP_CENTER,
         };
@@ -286,6 +279,7 @@ fn apply_open_ended_undercut(world: &mut BddWorld) -> Result<(), StepError> {
             z_align: FixedBoxZAlign::CenterZ,
         };
         let sid = setup.id.clone();
+        drop(setup);
         world.cam_3d.undercut_open_air = Some(UndercutOpenAirState {
             stock_half_x_mm: 0.5 * lx,
             stock_top_z_wcs: 0.0,
@@ -348,15 +342,12 @@ fn apply_open_ended_undercut(world: &mut BddWorld) -> Result<(), StepError> {
             let preset_id = tool.presets.first().map(|p| p.id.clone());
 
             {
-                let project = world
-                    .project
-                    .as_mut()
-                    .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+                let mut project = world.edit_project_doc()?;
                 project.ensure_tool_embedded(&tool);
                 project.sketches.push(sk);
             }
 
-            let op = active_op_mut(world)?;
+            let mut op = active_op_mut(world)?;
             op.tool_id = Some(tool_id);
             op.preset_id = preset_id;
             op.selections = vec![GeometrySelectionItem::SketchEntity {
@@ -375,6 +366,7 @@ fn apply_open_ended_undercut(world: &mut BddWorld) -> Result<(), StepError> {
                 p.entry_mode = entry_mode;
                 p.entry_extension = ParamLength::from_mm(0.5 * tslot_tool_d + 2.5);
             }
+            drop(op);
             if let Some(st) = world.cam_3d.undercut_open_air.as_mut() {
                 st.tslot_tool_r_mm = 0.5 * tslot_tool_d;
             }
@@ -407,15 +399,12 @@ fn apply_open_ended_undercut(world: &mut BddWorld) -> Result<(), StepError> {
             let preset_id = tool.presets.first().map(|p| p.id.clone());
 
             {
-                let project = world
-                    .project
-                    .as_mut()
-                    .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+                let mut project = world.edit_project_doc()?;
                 project.ensure_tool_embedded(&tool);
                 project.sketches.push(sk);
             }
 
-            let op = active_op_mut(world)?;
+            let mut op = active_op_mut(world)?;
             op.tool_id = Some(tool_id);
             op.preset_id = preset_id;
             op.selections = vec![GeometrySelectionItem::SketchEntity {
@@ -434,6 +423,7 @@ fn apply_open_ended_undercut(world: &mut BddWorld) -> Result<(), StepError> {
                 p.entry_mode = entry_mode;
                 p.entry_extension = ParamLength::from_mm(0.5 * dove_tool_d + 2.5);
             }
+            drop(op);
             if let Some(st) = world.cam_3d.undercut_open_air.as_mut() {
                 st.dovetail_tool_r_mm = 0.5 * dove_tool_d;
             }
@@ -448,7 +438,7 @@ fn apply_open_ended_undercut(world: &mut BddWorld) -> Result<(), StepError> {
 fn apply_underside_back_chamfer(world: &mut BddWorld) -> Result<(), StepError> {
     let chamfer_w = world.rng.f64_step("lolli_deburr_w_mm", 0.4, 0.6, 0.1);
     let wall_clr = world.rng.f64_step("lolli_deburr_clr_mm", 0.12, 0.20, 0.04);
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     if let StrategyParams::Deburr3D(p) = op.strategy_mut() {
         p.auto_detect_edges = true;
         p.chamfer_width = ParamLength::from_mm(chamfer_w);
@@ -470,15 +460,12 @@ fn apply_lifecycle_pregenerated_extra(world: &mut BddWorld) -> Result<(), StepEr
     let extra_preset = extra_tool.presets.first().map(|p| p.id.clone());
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&extra_tool);
     }
 
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.name = extra_name.clone();
         op.tool_id = Some(extra_tool_id);
         op.preset_id = extra_preset;
@@ -488,14 +475,16 @@ fn apply_lifecycle_pregenerated_extra(world: &mut BddWorld) -> Result<(), StepEr
 
     // Ensure the upstream roughing pocket has positive radial stock to leave and multiple depths
     // so editing its stepdown invalidates both roughing and downstream rest machining cleanly.
-    if let Some(project) = world.project.as_mut()
-        && let Some(setup) = project.setups.get_mut(world.active_setup_idx)
-        && let Some(rough_op) = setup.operations.first_mut()
-    {
-        rough_op.passes.multiple_depths = true;
-        rough_op.passes.max_stepdown = ParamLength::from_mm(2.5);
-        rough_op.passes.stock_to_leave_radial = ParamLength::from_mm(0.4);
-    }
+    let active_setup_idx = world.active_setup_idx;
+    world.with_project_setup(|project| {
+        if let Some(setup) = project.setups.get_mut(active_setup_idx)
+            && let Some(rough_op) = setup.operations.first_mut()
+        {
+            rough_op.passes.multiple_depths = true;
+            rough_op.passes.max_stepdown = ParamLength::from_mm(2.5);
+            rough_op.passes.stock_to_leave_radial = ParamLength::from_mm(0.4);
+        }
+    });
 
     let init_batch = crate::steps::common::generate_project_for_world(world, None, None)?;
     if !init_batch.errors.is_empty() {
@@ -528,8 +517,7 @@ fn apply_corner_and_concave_arc_pocket(world: &mut BddWorld) -> Result<(), StepE
     let fillet_r = (2.6 * tool_r).max(tool_r + 2.5);
 
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
@@ -585,15 +573,12 @@ fn apply_corner_and_concave_arc_pocket(world: &mut BddWorld) -> Result<(), StepE
     sk.rebuild_regions(None);
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&mill);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(mill_id);
     op.preset_id = mill_preset;
     op.feed_overrides.cutting_feed_mm_min = Some(nom_feed);
@@ -618,6 +603,7 @@ fn apply_corner_and_concave_arc_pocket(world: &mut BddWorld) -> Result<(), StepE
         p.stepover = ParamLength::from_mm(0.55 * tool_d);
     }
 
+    drop(op);
     world.cam_3d.feed_opt = Some(FeedOptComparisonState {
         nominal_cut_feed_mm_min: nom_feed,
         min_feed_fraction: min_frac,
@@ -661,17 +647,14 @@ fn apply_aggressive_low_power_cut(world: &mut BddWorld) -> Result<(), StepError>
     let tool_id = tool.id.clone();
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.machine_id = Some(machine.id.clone());
         project.workpiece_material = Some(ProjectMaterialSelection::builtin(material_id));
         project.ensure_tool_embedded(&tool);
     }
 
     {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.wcs.origin = WcsOriginMode::StockBoxPoint {
             anchor: BoxAnchor27::TOP_CENTER,
         };
@@ -684,7 +667,7 @@ fn apply_aggressive_low_power_cut(world: &mut BddWorld) -> Result<(), StepError>
         };
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.feed_overrides.spindle_rpm = Some(rpm);
     op.feed_overrides.cutting_feed_mm_min = Some(aggressive_feed);
@@ -694,6 +677,7 @@ fn apply_aggressive_low_power_cut(world: &mut BddWorld) -> Result<(), StepError>
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -10.0);
 
+    drop(op);
     world.cam_3d.advisor = Some(MachinabilityAdvisorState {
         machine,
         initial_report: None,
@@ -726,7 +710,7 @@ fn apply_coarse_only_no_flats_adaptive_3d(world: &mut BddWorld) -> Result<(), St
     let rough_step = (0.60 * span).clamp(5.5, 8.0);
     let flat_shelf_z_wcs = -(slope_h + top_extra);
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
     op.passes.stock_to_leave_radial = ParamLength::from_mm(radial_stl);
@@ -741,6 +725,7 @@ fn apply_coarse_only_no_flats_adaptive_3d(world: &mut BddWorld) -> Result<(), St
         p.adaptive.optimal_load = ParamLength::from_mm(1.8);
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::Adaptive3DCoarseNoFlats, setup_idx, op_idx);
@@ -776,7 +761,7 @@ fn apply_fine_stepup_and_detect_flats_adaptive_3d(world: &mut BddWorld) -> Resul
     let fine_step = world.rng.f64_step("a3d_fine_step_mm", 1.0, 1.4, 0.2);
     let flat_shelf_z_wcs = -(slope_h + top_extra);
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
     op.passes.stock_to_leave_radial = ParamLength::from_mm(radial_stl);
@@ -792,6 +777,7 @@ fn apply_fine_stepup_and_detect_flats_adaptive_3d(world: &mut BddWorld) -> Resul
         p.adaptive.optimal_load = ParamLength::from_mm(1.8);
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::Adaptive3DFineDetectFlats, setup_idx, op_idx);
@@ -817,7 +803,7 @@ fn apply_enclosed_cavity_helical_full_clearance(world: &mut BddWorld) -> Result<
     let clearance_z = retract_z + world.rng.f64_step("a3d_cav_clr_delta_mm", 6.0, 9.0, 1.0);
     let rough_step = (0.55 * cav_depth).clamp(2.5, 4.0);
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.clearance = HeightSpec::new(HeightReference::StockTop, clearance_z);
     op.heights.retract = HeightSpec::new(HeightReference::StockTop, retract_z);
     op.heights.feed = HeightSpec::new(HeightReference::StockTop, 2.0);
@@ -839,6 +825,7 @@ fn apply_enclosed_cavity_helical_full_clearance(world: &mut BddWorld) -> Result<
         p.adaptive.optimal_load = ParamLength::from_mm(0.9);
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::Adaptive3DEnclosedHelical, setup_idx, op_idx);
@@ -861,7 +848,7 @@ fn apply_full_clearing_adaptive_3d(world: &mut BddWorld) -> Result<(), StepError
     let radial_stl = 0.25;
     let axial_stl = 0.20;
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cav_depth);
     op.passes.stock_to_leave_radial = ParamLength::from_mm(radial_stl);
@@ -880,6 +867,7 @@ fn apply_full_clearing_adaptive_3d(world: &mut BddWorld) -> Result<(), StepError
         p.adaptive.optimal_load = ParamLength::from_mm(0.9);
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::Adaptive3DFullClearing, setup_idx, op_idx);
@@ -908,7 +896,7 @@ fn apply_analytical_previous_tool_rest_adaptive_3d(world: &mut BddWorld) -> Resu
     let radial_stl = 0.25;
     let axial_stl = 0.20;
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cav_depth);
     op.passes.stock_to_leave_radial = ParamLength::from_mm(radial_stl);
@@ -934,6 +922,7 @@ fn apply_analytical_previous_tool_rest_adaptive_3d(world: &mut BddWorld) -> Resu
         p.adaptive.optimal_load = ParamLength::from_mm(0.9);
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::Adaptive3DAnalyticalRest, setup_idx, op_idx);
@@ -960,7 +949,7 @@ fn apply_uniform_stepdown_no_flats_waterline(world: &mut BddWorld) -> Result<(),
     let z_bottom_wcs = -(total_h - 0.5);
     let flat_shelf_z_wcs = -slope_h;
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.5);
     op.passes.max_stepdown = ParamLength::from_mm(max_step);
@@ -977,6 +966,7 @@ fn apply_uniform_stepdown_no_flats_waterline(world: &mut BddWorld) -> Result<(),
         p.max_slope_deg = 90.0;
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::WaterlineUniformNoFlats, setup_idx, op_idx);
@@ -1007,7 +997,7 @@ fn apply_adaptive_cusp_and_detect_flats_waterline(world: &mut BddWorld) -> Resul
     let z_bottom_wcs = -(total_h - 0.5);
     let flat_shelf_z_wcs = -slope_h;
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.5);
     op.passes.max_stepdown = ParamLength::from_mm(max_step);
@@ -1026,6 +1016,7 @@ fn apply_adaptive_cusp_and_detect_flats_waterline(world: &mut BddWorld) -> Resul
         p.max_slope_deg = 90.0;
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::WaterlineAdaptiveFlats, setup_idx, op_idx);
@@ -1047,7 +1038,7 @@ fn apply_uniform_even_stepdown_waterline(world: &mut BddWorld) -> Result<(), Ste
     let span = full_steps as f64 * max_step + rem_step;
     let level_count = full_steps + 1;
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -span);
     op.passes.max_stepdown = ParamLength::from_mm(max_step);
@@ -1064,6 +1055,7 @@ fn apply_uniform_even_stepdown_waterline(world: &mut BddWorld) -> Result<(), Ste
         p.max_slope_deg = 90.0;
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::WaterlineUniformEven, setup_idx, op_idx);
@@ -1098,7 +1090,7 @@ fn apply_uniform_uneven_stepdown_waterline(world: &mut BddWorld) -> Result<(), S
         (max_step, rem_step, full_steps + 1, -span)
     };
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, z_bottom);
     op.passes.max_stepdown = ParamLength::from_mm(max_step);
@@ -1115,6 +1107,7 @@ fn apply_uniform_uneven_stepdown_waterline(world: &mut BddWorld) -> Result<(), S
         p.max_slope_deg = 90.0;
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::WaterlineUniformUneven, setup_idx, op_idx);
@@ -1137,7 +1130,7 @@ fn apply_steep_walls_only_waterline(world: &mut BddWorld) -> Result<(), StepErro
     let min_slope = world.rng.f64_step("wl_s3_min_slope_deg", 55.0, 65.0, 5.0);
     let max_step = 1.0;
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.5);
     op.passes.max_stepdown = ParamLength::from_mm(max_step);
@@ -1154,6 +1147,7 @@ fn apply_steep_walls_only_waterline(world: &mut BddWorld) -> Result<(), StepErro
         p.max_slope_deg = 90.0;
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::WaterlineSteepOnly, setup_idx, op_idx);
@@ -1175,7 +1169,7 @@ fn apply_excluded_slope_band_waterline(world: &mut BddWorld) -> Result<(), StepE
     // Slice strictly on the steep vertical skirt below the shelf with a shallow [1°, 6..10°]
     // slope band so 100% of mesh geometry in range is excluded and EmptyToolpath is triggered.
     let excl_max_slope = world.rng.f64_step("wl_s3_excl_max_deg", 6.0, 10.0, 2.0);
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.name = "3D Waterline Excluded Slope Band".to_string();
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, -(slope_h + 0.6));
     op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.5);
@@ -1193,6 +1187,7 @@ fn apply_excluded_slope_band_waterline(world: &mut BddWorld) -> Result<(), StepE
         p.max_slope_deg = excl_max_slope;
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::WaterlineExcludedSlope, setup_idx, op_idx);
@@ -1222,7 +1217,7 @@ fn apply_by_level_climb_waterline(world: &mut BddWorld) -> Result<(), StepError>
     let z_bottom_wcs = -(boss_h - 0.5);
     let max_step = world.rng.f64_step("wl_s4_max_step_mm", 2.0, 2.5, 0.5);
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, z_bottom_wcs);
     op.passes.max_stepdown = ParamLength::from_mm(max_step);
@@ -1241,6 +1236,7 @@ fn apply_by_level_climb_waterline(world: &mut BddWorld) -> Result<(), StepError>
         p.climb_milling = true;
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::WaterlineByLevelClimb, setup_idx, op_idx);
@@ -1274,7 +1270,7 @@ fn apply_by_depth_region_conventional_waterline(world: &mut BddWorld) -> Result<
         .and_then(|p| p.max_stepdown_mm)
         .unwrap_or(2.25);
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, z_bottom_wcs);
     op.passes.max_stepdown = ParamLength::from_mm(max_step);
@@ -1293,6 +1289,7 @@ fn apply_by_depth_region_conventional_waterline(world: &mut BddWorld) -> Result<
         p.climb_milling = false;
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::WaterlineByDepthRegionConventional, setup_idx, op_idx);
@@ -1312,8 +1309,7 @@ fn apply_waterline_ramped_with_stock_allowance(world: &mut BddWorld) -> Result<(
 
     let model_top_z_wcs = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let doc = world
             .cad_doc
@@ -1339,7 +1335,7 @@ fn apply_waterline_ramped_with_stock_allowance(world: &mut BddWorld) -> Result<(
     let cut_depth = (0.45 * radius).clamp(7.0, 10.0);
 
     // Preserve the ModelSilhouette + ToolInside boundary configured by the prior step!
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -cut_depth);
     op.passes.max_stepdown = ParamLength::from_mm(max_step);
@@ -1354,6 +1350,7 @@ fn apply_waterline_ramped_with_stock_allowance(world: &mut BddWorld) -> Result<(
         p.ramp_angle_deg = ramp_angle;
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::WaterlineRampedStockAllowance, setup_idx, op_idx);

@@ -178,8 +178,7 @@ pub(super) fn when_reload_revised_step_with_removed_bore(
         .clone();
 
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     let snapshot = project
@@ -303,8 +302,7 @@ pub(super) fn then_hole_op_flagged_needs_reselection(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let st = world
         .reload_rebind
@@ -324,8 +322,7 @@ pub(super) fn then_hole_op_flagged_needs_reselection(
 
 fn then_hole_op_preserves_machining_parameters(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let snap = world
         .cad_state

@@ -44,7 +44,7 @@ fn given_model_overhang_avoidance_toggle(
     world: &mut BddWorld,
     toggle: EnableDisable,
 ) -> Result<(), StepError> {
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.passes.avoid_model_overhangs = matches!(toggle, EnableDisable::Enable);
     Ok(())
 }

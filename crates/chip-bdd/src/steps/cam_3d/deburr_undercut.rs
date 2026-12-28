@@ -65,8 +65,7 @@ fn then_undercut_plunges_and_retracts_in_open_air(world: &mut BddWorld) -> Resul
         .clone();
     let setup_idx = world.active_setup_idx;
     let op_kind = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.first())
         .map(|o| o.kind)

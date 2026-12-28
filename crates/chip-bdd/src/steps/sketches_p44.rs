@@ -168,7 +168,7 @@ fn author_single_primitive(
     world: &mut BddWorld,
     primitive: SketchPrimitiveKind,
 ) -> Result<(), StepError> {
-    let mut project = match world.project.take() {
+    let mut project = match world.take_project_doc() {
         Some(p) => p,
         None => {
             let mut p = ProjectDocument::new("Sketch Primitives Project");
@@ -396,10 +396,8 @@ fn given_authored_closed_primitives_with_contour_op(world: &mut BddWorld) -> Res
         .primitives_sketch_id
         .clone()
         .ok_or_else(|| StepError::MissingState("primitives_sketch_id".to_string()))?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     let tool = flat_endmill("p44_sk_flat_3", 1, 3.0)
         .flute_length(12.0)
         .stickout(20.0)
@@ -433,7 +431,7 @@ fn given_authored_closed_primitives_with_contour_op(world: &mut BddWorld) -> Res
             region_id: rid,
         });
     }
-    if let Some(setup) = project.setups.get_mut(world.active_setup_idx) {
+    if let Some(setup) = project.setups.get_mut(active_setup_idx) {
         setup.operations.push(op);
     }
     Ok(())
@@ -455,8 +453,7 @@ fn when_move_active_sketch_entity(world: &mut BddWorld, args: &StepArgs) -> Resu
         .clone()
         .ok_or_else(|| StepError::MissingState("active_entity_id".to_string()))?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     world
@@ -555,8 +552,7 @@ fn when_remove_active_sketch_entity(world: &mut BddWorld) -> Result<(), StepErro
         .clone()
         .ok_or_else(|| StepError::MissingState("active_entity_id".to_string()))?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     world
@@ -641,7 +637,7 @@ pub(crate) fn given_corrupt_font_file_on_disk(world: &mut BddWorld) -> Result<()
 }
 
 fn ensure_lettering_project(world: &mut BddWorld) -> ProjectDocument {
-    world.project.take().unwrap_or_else(|| {
+    world.take_project_doc().unwrap_or_else(|| {
         let mut p = ProjectDocument::new("Custom Font Typography");
         let mut setup = Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54);
         setup.stock = fixed_box_stock(80.0, 60.0, 10.0, 0.0);
@@ -823,8 +819,7 @@ fn then_custom_font_typography_aligned_rotated_spaced(
 ) -> Result<(), StepError> {
     let (sketch_id, base) = {
         let proj = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let sid = proj
             .sketches
@@ -953,7 +948,7 @@ fn build_complex_svg_bytes() -> Vec<u8> {
 }
 
 fn ensure_complex_vector_project_setup(world: &mut BddWorld) {
-    if world.project.is_none() {
+    if world.project_doc().is_none() {
         let mut proj = ProjectDocument::new("Complex Vector Import Job");
         let mut setup = Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54);
         setup.stock = fixed_box_stock(100.0, 80.0, 12.0, 0.0);
@@ -1001,9 +996,9 @@ pub(crate) fn when_import_dxf_arcs_splines_blocks(world: &mut BddWorld) -> Resul
     };
     sk.rebuild_regions(None);
     world.record_observation("dxf_closed_regions", sk.regions.len().to_string());
-    if let Some(project) = world.project.as_mut() {
+    world.with_project_setup(|project| {
         project.sketches.push(sk);
-    }
+    });
     world.sketches.p44_m4.complex_dxf_report = Some(report);
     Ok(())
 }
@@ -1030,9 +1025,9 @@ pub(crate) fn when_import_svg_nested_transforms(world: &mut BddWorld) -> Result<
     };
     sk.rebuild_regions(None);
     world.record_observation("svg_closed_regions", sk.regions.len().to_string());
-    if let Some(project) = world.project.as_mut() {
+    world.with_project_setup(|project| {
         project.sketches.push(sk);
-    }
+    });
     world.sketches.p44_m4.complex_svg_report = Some(report);
     Ok(())
 }

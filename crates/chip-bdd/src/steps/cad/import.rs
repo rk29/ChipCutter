@@ -674,8 +674,7 @@ fn when_reload_revised_step_with_moved_bore(world: &mut BddWorld) -> Result<(), 
         .clone()
         .unwrap_or_else(|| ("bdd_reload_v1.step".to_string(), Vec::new()));
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     let outcome = world.driver.reload_step(
@@ -705,8 +704,7 @@ fn when_reload_revised_step_with_moved_bore(world: &mut BddWorld) -> Result<(), 
 fn then_hole_op_rebound_to_moved_bore(world: &mut BddWorld) -> Result<(), StepError> {
     let (rebound_face_id, target_xy, target_r) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let st = world
             .reload_rebind
@@ -798,8 +796,7 @@ fn then_hole_op_rebound_to_moved_bore(world: &mut BddWorld) -> Result<(), StepEr
 
 fn then_hole_op_flagged_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let st = world
         .reload_rebind

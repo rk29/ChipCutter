@@ -1665,6 +1665,48 @@ impl BddDriver for McpDriver {
         self.p58_execute_impl(project, model_files, req)
     }
 
+    fn apply_invalid_sim_config(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: Option<&std::collections::BTreeMap<String, Vec<u8>>>,
+        fault: crate::steps::params::InvalidSimConfigFault,
+    ) -> Result<Result<(), (String, String)>, StepError> {
+        use crate::steps::params::InvalidSimConfigFault;
+        let (_dir, _proj_path, mut session) = self.open_session_for_project(
+            "bdd_mcp_invalid_sim_cfg",
+            project,
+            model_bytes,
+            extra_model_files,
+        )?;
+        let setup_id = setup_id_at(project, setup_idx)?;
+        let args = match fault {
+            InvalidSimConfigFault::UnknownSimulationEngine => serde_json::json!({
+                "setup": setup_id,
+                "engine": "bogus-engine",
+            }),
+            InvalidSimConfigFault::UnknownComputeBackend => serde_json::json!({
+                "setup": setup_id,
+                "backend": "bogus-backend",
+            }),
+            InvalidSimConfigFault::UnknownResolutionTier => serde_json::json!({
+                "setup": setup_id,
+                "resolution": "bogus-resolution",
+            }),
+        };
+        let (is_err, payload) = session.call_tool("simulate", args)?;
+        if !is_err {
+            return Ok(Ok(()));
+        }
+        let msg = error_payload_text(&payload);
+        let code =
+            crate::steps::simulation::p59_routing_and_preconditions::classify_sim_config_error(
+                &msg,
+            );
+        Ok(Err((code, msg)))
+    }
+
     fn is_prefix_snapshot_eligible(&self) -> bool {
         self.active_http.is_none() && self.seed_dir.is_none() && self.last_sim_session.is_none()
     }

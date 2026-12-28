@@ -1619,6 +1619,56 @@ impl BddDriver for CliDriver {
         self.undo_measured_operation_bottom_height_impl(project)
     }
 
+    fn apply_invalid_sim_config(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: Option<&std::collections::BTreeMap<String, Vec<u8>>>,
+        fault: crate::steps::params::InvalidSimConfigFault,
+    ) -> Result<Result<(), (String, String)>, StepError> {
+        use crate::steps::params::InvalidSimConfigFault;
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_invalid_sim_cfg",
+            project,
+            model_bytes,
+            extra_model_files,
+        )?;
+        let setup_id = setup_id_at(project, setup_idx)?;
+        let mut owned_args = vec![
+            "simulate".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--setup".to_string(),
+            setup_id,
+        ];
+        match fault {
+            InvalidSimConfigFault::UnknownSimulationEngine => {
+                owned_args.push("--engine".to_string());
+                owned_args.push("bogus-engine".to_string());
+            }
+            InvalidSimConfigFault::UnknownComputeBackend => {
+                owned_args.push("--backend".to_string());
+                owned_args.push("bogus-backend".to_string());
+            }
+            InvalidSimConfigFault::UnknownResolutionTier => {
+                owned_args.push("--resolution".to_string());
+                owned_args.push("bogus-resolution".to_string());
+            }
+        }
+        owned_args.push("--json".to_string());
+        let arg_refs: Vec<&str> = owned_args.iter().map(String::as_str).collect();
+        let out = run_cli(&arg_refs);
+        if out.success() {
+            return Ok(Ok(()));
+        }
+        let msg = cli_error_text(&out);
+        let code =
+            crate::steps::simulation::p59_routing_and_preconditions::classify_sim_config_error(
+                &msg,
+            );
+        Ok(Err((code, msg)))
+    }
+
     fn is_prefix_snapshot_eligible(&self) -> bool {
         self.r2_seed_dir.is_none()
             && self.r2_seed_id.is_none()

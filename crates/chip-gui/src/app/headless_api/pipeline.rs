@@ -77,9 +77,28 @@ impl ChipCutterApp {
         self.session.prefs.sim_resolution = eff_resolution;
         if let Some(tab) = self.tab_manager.active_tab_mut() {
             tab.sim_panel.engine = eff_engine;
+            tab.sim_panel.engine_explicit = engine.is_some();
             tab.sim_panel.backend_choice = eff_backend;
             tab.sim_panel.resolution = eff_resolution;
         }
+    }
+
+    /// Parses string simulation preference inputs (`engine`, `backend`, `resolution`) using the
+    /// canonical `chip-sim` parsers and applies them to GUI Settings, returning an explicit error
+    /// on any unknown value without mutating settings.
+    pub fn apply_sim_settings_str_headless(
+        &mut self,
+        engine: Option<&str>,
+        backend: Option<&str>,
+        resolution: Option<&str>,
+    ) -> Result<(), String> {
+        let parsed_engine = engine.map(SimEngineKind::from_str_loose).transpose()?;
+        let parsed_backend = backend
+            .map(SimComputeBackendChoice::from_str_loose)
+            .transpose()?;
+        let parsed_resolution = resolution.map(SimResolution::from_str_loose).transpose()?;
+        self.apply_sim_settings_headless(parsed_engine, parsed_backend, parsed_resolution);
+        Ok(())
     }
 
     /// Read-only access to the active tab's content-addressed [`ToolpathCache`].

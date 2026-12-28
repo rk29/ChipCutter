@@ -432,8 +432,8 @@ fn when_post_thread_mill_for_mode(
 
 fn when_post_thread_mill_arc_splitting(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::Execution("missing thread mill project".to_string()))?;
     let doc = world
         .cad_doc
@@ -451,7 +451,7 @@ fn when_post_thread_mill_arc_splitting(world: &mut BddWorld) -> Result<(), StepE
         let files = world
             .driver
             .post_project_setup(DriverPostRequest {
-                project,
+                project: &project,
                 setup_idx: 1,
                 cad_doc: doc,
                 cad_revision: world.cad_revision,
@@ -471,8 +471,8 @@ fn when_post_thread_mill_arc_splitting(world: &mut BddWorld) -> Result<(), StepE
 
 fn when_post_thread_mill_native_helical(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::Execution("missing thread mill project".to_string()))?;
     let doc = world
         .cad_doc
@@ -484,7 +484,7 @@ fn when_post_thread_mill_native_helical(world: &mut BddWorld) -> Result<(), Step
     let lc_files = world
         .driver
         .post_project_setup(DriverPostRequest {
-            project,
+            project: &project,
             setup_idx: 1,
             cad_doc: doc,
             cad_revision: world.cad_revision,

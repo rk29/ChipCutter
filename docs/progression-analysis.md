@@ -6,7 +6,22 @@
 
 ---
 
-## 0. Latest Tagged Release Summary — `v0.58.0` (`7c08586` · Phase 58 `p58-m1`–`p58-m5` · Front-End Command Encapsulation Lockout: D8 Models/Reload/Persistence & D9 Runtime Pipeline)
+## 0. Latest Completed Phase Summary — Phase 59 (`p59-m1`–`p59-m5` · Pre-Tag · BDD 100% Query Completion & Simulation/Precondition Honesty)
+
+| Metric | Phase 59 (`p59-m5`) | `Δ` vs `v0.58.0` (`7c08586`) | Notes |
+|---|---:|---:|---|
+| **Gherkin `.feature` Specs** | **`162` files · `1,600` Active scenarios** | **`+1` file · `+10` scenarios** | `655` expanded `Scenario Outline:` rows (`+2`), **`0` `@ignore`**, **`0` `@disabled`**, `36` user-approved simulation-routing migrations in `p59-m4` + `0` edits to other `.feature` files in `p59-m5` |
+| **4-Driver BDD Parity (3 Seeds)** | **`4,670 / 4,670` per seed** (`14,010 / 14,010`) | **`+40` runs/seed** (`0` failed) | Live verified on AMD Radeon 780M RADV GPU (`rustc 1.101.0`): `1,298` IP · `1,053` CLI · `1,331` GUI · `988` MCP (`0` NYS, `0` `@ignore`); single-pass seed-0 LLVM coverage (`49.2%` cache hit / `42.2%` `Given` reuse) + parallel `4t / prefix-partitioned` `--seed-offset 1 --seeds 2` (`801.27s` exec) |
+| **Command Architecture Burndown** | **`0` direct · `1,448` cmd/query (`100.0%`)** | **`-54` direct · `+67` cmd/query (`+3.8 pp`)** | `v0.52.0` (`791` / `0.0%`) → `v0.58.0` (`54` / `96.2%`) → Phase 59 (**`0 / 1,448 = 100.0%`** across all 4 surfaces): GUI **`0 / 280` (`100.0%`)**, CLI **`0 / 86` (`100.0%`)**, MCP **`0 / 106` (`100.0%`)**, BDD Steps **`0 / 976` (`100.0%`, `0` `world_project_mut`, `0` `internal_peeks`)** |
+| **Ratchet & Honesty Guards** | **`6 / 6` encap · `18 / 18` honesty (`0` allowlists)** | **`+1` encap · `try_*` `14 → 6`** | `command_encapsulation_guard.rs`: permanent 4th-surface test `bdd_surface_has_zero_direct_peeks_or_project_mut` (`0 / 0 / 0`) + workspace-wide deletion of `simulate_setup_with_options_headless`; `harness_bypass_ratchet.rs`: all production `crates/chip-bdd/src/{steps,driver}/` locked at ceiling `0` + permanent bans on `StockSimMode`, `simulate_setup_with_options_headless`, `world.project.as_mut()`, `world.project = Some(`; `MAX_TOTAL_TRY_FNS == 6`; `7/7` `p59_negative_tests` |
+| **Automated Tests** | **`1,715` `#[test]` + `1,600` BDD + `104` Py** | **`+14`** / **`+10`** / `±0` | **`3,315`** distinct Rust/BDD tests (`1,267` shipped workspace pass `--exclude chip-bdd --test-threads=4` across `124` targets incl. `6/6` `command_encapsulation_guard`, `21/21` goldens, `cli_docs_parity`, `cli_skill_parity`, `docs_samples_parity`; `426/426` `chip-bdd` lib incl. `7/7` `p59_negative_tests`; **`18/18` `honesty_guards`** at `0` allowlists; `4/4` catalog meta-audits) + **`104/104`** Python script tests |
+| **BDD Step Reuse & Step Graph** | **`731 / 2,747` (`26.61%`)** · `8,553` steps · **`3.11×`** | **`+7` templates (`653`) · `+0.22 pp`** | `653` parameterized templates, `0` unused bindings/variants; exact Rust↔Python parity (`--check-step-stats-parity`) + refreshed [`bdd-step-graph.html`](./bdd-step-graph.html) (`1,236,710` bytes, `141` Rust step files, `--check` verified) |
+| **Live 4-Backend BDD Coverage (`Core 18` · LLVM `23.1.8`)** | **`80.09%` L · `60.54%` B** | **`+0.02 pp` (`+258` cov L) · `+0.06 pp` (`+50` cov B)** | **`177,459 / 221,566` lines** & **`28,442 / 46,984` branches** (`All 20`: **`80.15%` L** [`186,617/232,844`, `+0.03 pp`] / **`60.40%` B** [`29,155/48,268`, `+0.05 pp`]); `14/20` crates `>= 80.0%`, `5/5` exact proofs (`0` double-counting), `30` history entries |
+| **Modularity & Dependencies** | **`0` prod files `> 2,500` LOC · `0` new deps** | `±0` | `BddWorld::project` privatized behind `session: Option<ProjectSession>` (`UndoHistory` preserved in `PrefixCache`); `cargo clippy --all-targets` & `cargo deny check` clean across default & `flatpak-portal` |
+
+---
+
+## 0a. Latest Tagged Release Summary — `v0.58.0` (`7c08586` · Phase 58 `p58-m1`–`p58-m5` · Front-End Command Encapsulation Lockout: D8 Models/Reload/Persistence & D9 Runtime Pipeline)
 
 | Metric | `7c08586` (`v0.58.0`) | `Δ` vs `v0.57.0` (`47ce768`) | Notes |
 |---|---:|---:|---|

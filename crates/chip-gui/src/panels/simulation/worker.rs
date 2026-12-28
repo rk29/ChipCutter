@@ -791,7 +791,11 @@ impl SimulationPanelState {
         });
 
         let signature = self.compute_setup_sim_signature(project, setup_idx, cache, cad_revision);
-        let engine = if setup.stock_transform.has_xy_tilt() && resolved.rotary.is_none() {
+        let engine = if resolved.rotary.is_none()
+            && (setup.stock_transform.has_xy_tilt()
+                || (!self.engine_explicit
+                    && chip_project::setup_requires_volumetric_sim(project, setup_idx)))
+        {
             SimEngineKind::TriDexel
         } else {
             self.engine

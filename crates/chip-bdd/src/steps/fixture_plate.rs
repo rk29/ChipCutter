@@ -166,7 +166,7 @@ fn starter_milling_tools() -> Vec<Tool> {
 
 fn take_project_and_cad(world: &mut BddWorld) -> Result<(ProjectDocument, CadDocument), StepError> {
     Ok((
-        need(world.project.take(), "project")?,
+        need(world.take_project_doc(), "project")?,
         need(world.cad_doc.clone(), "cad_doc")?,
     ))
 }
@@ -415,7 +415,7 @@ fn when_attempt_single_incompatible_plate_slot(
         ),
     };
 
-    let project = need(world.project.as_ref(), "project")?;
+    let project = need(world.project_doc(), "project")?;
     let cad_doc = need(world.cad_doc.clone(), "cad_doc")?;
     let mut probe_project = project.clone();
     probe_project.setups[0].fixtures.clear();
@@ -823,7 +823,7 @@ fn verify_plate_holes_for_pattern(
 
 fn then_wizard_aligns_grid_spaced_pins_and_clamps(world: &mut BddWorld) -> Result<(), StepError> {
     let out = need(world.fixture_plate.flip_outcome.as_ref(), "flip_outcome")?;
-    let project = need(world.project.as_ref(), "project")?;
+    let project = need(world.project_doc(), "project")?;
     ensure(
         out.vise_prep_setup_idx == Some(0)
             && out.setup1_idx == 1
@@ -892,7 +892,7 @@ fn then_wizard_aligns_grid_spaced_pins_and_clamps(world: &mut BddWorld) -> Resul
 }
 
 fn then_wizard_prepares_vise_dowel_facing_and_tabs(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = need(world.project.as_ref(), "project")?;
+    let project = need(world.project_doc(), "project")?;
     let has_dowel = project.setups[0]
         .operations
         .iter()
@@ -919,7 +919,7 @@ fn then_three_setups_simulate_with_carryover(world: &mut BddWorld) -> Result<(),
             world.driver_sim_results.len()
         ),
     )?;
-    let s1 = &need(world.project.as_ref(), "project")?.setups[1];
+    let s1 = &need(world.project_doc(), "project")?.setups[1];
     let sim2 = &world.driver_sim_results[2];
     ensure(
         sim2.carried_over_from_setup.as_deref() == Some(s1.name.as_str())
@@ -974,7 +974,7 @@ fn then_probed_pin_wcs_places_pin_at_zero_for_datum(
     })?;
     verify_probed_pin_at_wcs_zero(pin_datum).map_err(StepError::Assertion)?;
 
-    let project = need(world.project.as_ref(), "project")?;
+    let project = need(world.project_doc(), "project")?;
     let pattern = active_plate_pattern(&project.setups[0]);
     let pitch = pin_datum.grid_pitch_mm;
     let pin_xy = grid_coord_to_xy_mm(DVec2::ZERO, pitch, pattern, grid);
@@ -1059,7 +1059,7 @@ fn then_setup_inspect_reports_exact_pin_to_origin_offset(
         "expected unanchored WCS with probe macro",
     )?;
 
-    let project = need(world.project.as_ref(), "project")?;
+    let project = need(world.project_doc(), "project")?;
     let pattern = active_plate_pattern(&project.setups[0]);
     let pitch = pin_datum.grid_pitch_mm;
     let pin_xy = grid_coord_to_xy_mm(DVec2::ZERO, pitch, pattern, grid);

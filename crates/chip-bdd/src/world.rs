@@ -1,13 +1,17 @@
 //! Typed scenario execution world (`BddWorld`) holding `GenCtx`, core ChipCutter documents,
 //! and domain-specific scenario state slots.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    ops::{Deref, DerefMut},
+};
 
 use chip_cad::CadDocument;
+use chip_cam::{Operation, Setup};
 use chip_math::DVec2;
 use chip_post::PostOutputFile;
 use chip_project::{
-    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, ToolpathCache,
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, ToolpathCache, UndoHistory,
 };
 use chip_sim::SetupSimulationResult;
 
@@ -109,7 +113,7 @@ pub struct BddWorld {
     /// Remains `true` while every executed `Given` step produces pure-data cloneable state; set
     /// to `false` as soon as a live GUI session or non-cloneable handle is allocated.
     pub prefix_cache_eligible: bool,
-    pub project: Option<ProjectDocument>,
+    session: Option<ProjectSession>,
     pub cad_doc: Option<CadDocument>,
     pub primary_model_bytes: Option<(String, Vec<u8>)>,
     /// All disk-backed CAD/fixture model files registered by this scenario, keyed by relative path.
@@ -185,7 +189,7 @@ impl BddWorld {
             driver: driver_kind.create_driver(),
             driver_invoked: false,
             prefix_cache_eligible: true,
-            project: None,
+            session: None,
             cad_doc: None,
             primary_model_bytes: None,
             model_files: BTreeMap::new(),
@@ -238,24 +242,237 @@ impl BddWorld {
         }
     }
 
-    /// Installs a freshly constructed or driver-returned [`ProjectDocument`] into this world.
-    pub fn install_project(&mut self, project: ProjectDocument) {
-        self.project = Some(project);
+    /// Returns a read-only reference to the active [`ProjectDocument`], if installed.
+    #[must_use]
+    pub fn project_doc(&self) -> Option<&ProjectDocument> {
+        self.session.as_ref().map(ProjectSession::doc)
     }
 
-    /// Executes a typed [`ProjectCommand`] against `self.project` via [`ProjectSession::execute`].
+    /// Returns a read-only reference to the active [`ProjectSession`], if installed.
+    #[must_use]
+    pub fn session(&self) -> Option<&ProjectSession> {
+        self.session.as_ref()
+    }
+
+    /// Installs a freshly constructed or driver-returned [`ProjectDocument`] into this world.
+    pub fn install_project(&mut self, project: ProjectDocument) {
+        self.session = Some(ProjectSession::new(project));
+    }
+
+    /// Installs a complete [`ProjectSession`] (preserving its [`chip_project::UndoHistory`]) into
+    /// this world.
+    pub fn install_session(&mut self, session: ProjectSession) {
+        self.session = Some(session);
+    }
+
+    /// Clears any installed [`ProjectSession`] from this world.
+    pub fn clear_project(&mut self) {
+        self.session = None;
+    }
+
+    /// Temporarily removes `(ProjectDocument, UndoHistory)` for split-borrow driver dispatches;
+    /// callers must restore via [`Self::restore_project_parts`].
+    pub(crate) fn take_project_parts(
+        &mut self,
+    ) -> Option<(ProjectDocument, chip_project::UndoHistory)> {
+        self.session.take().map(ProjectSession::into_parts)
+    }
+
+    /// Restores a `(ProjectDocument, UndoHistory)` pair previously taken by
+    /// [`Self::take_project_parts`].
+    pub(crate) fn restore_project_parts(
+        &mut self,
+        project: ProjectDocument,
+        history: chip_project::UndoHistory,
+    ) {
+        self.session = Some(ProjectSession::from_parts(project, history));
+    }
+
+    /// Takes the owned [`ProjectDocument`] out of `self.session` (if present); callers reinstall
+    /// via [`Self::install_project`].
+    pub(crate) fn take_project_doc(&mut self) -> Option<ProjectDocument> {
+        self.session.take().map(ProjectSession::into_document)
+    }
+
+    /// Executes `f` against the owned [`ProjectDocument`] while preserving
+    /// [`chip_project::UndoHistory`], returning `None` if no project is installed.
+    pub(crate) fn with_project_setup<T>(
+        &mut self,
+        f: impl FnOnce(&mut ProjectDocument) -> T,
+    ) -> Option<T> {
+        let (mut doc, history) = self.session.take()?.into_parts();
+        let out = f(&mut doc);
+        self.session = Some(ProjectSession::from_parts(doc, history));
+        Some(out)
+    }
+
+    /// Opens a scoped RAII [`ProjectDocGuard`] over `self.session`'s owned [`ProjectDocument`],
+    /// automatically restoring `(ProjectDocument, UndoHistory)` back into [`ProjectSession`] on
+    /// drop (including on early `?` returns).
+    pub(crate) fn edit_project_doc(&mut self) -> Result<ProjectDocGuard<'_>, StepError> {
+        let (doc, history) = self
+            .session
+            .take()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?
+            .into_parts();
+        Ok(ProjectDocGuard {
+            world: self,
+            doc,
+            history,
+        })
+    }
+
+    /// Opens a scoped RAII [`SetupGuard`] over `setup_idx` inside `self.session`.
+    pub(crate) fn edit_setup_doc(&mut self, setup_idx: usize) -> Result<SetupGuard<'_>, StepError> {
+        let setup_count = self
+            .project_doc()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?
+            .setups
+            .len();
+        if setup_idx >= setup_count {
+            return Err(StepError::MissingState(format!(
+                "active setup index {setup_idx} out of bounds (setups.len()={setup_count})"
+            )));
+        }
+        let guard = self.edit_project_doc()?;
+        Ok(SetupGuard { guard, setup_idx })
+    }
+
+    /// Opens a scoped RAII [`OpGuard`] over `(setup_idx, op_idx)` inside `self.session`.
+    pub(crate) fn edit_op_doc(
+        &mut self,
+        setup_idx: usize,
+        op_idx: usize,
+    ) -> Result<OpGuard<'_>, StepError> {
+        let (setup_count, op_count) = {
+            let proj = self
+                .project_doc()
+                .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            let sc = proj.setups.len();
+            let oc = proj.setups.get(setup_idx).map(|s| s.operations.len());
+            (sc, oc)
+        };
+        let Some(op_count) = op_count else {
+            return Err(StepError::MissingState(format!(
+                "active setup index {setup_idx} out of bounds (setups.len()={setup_count})"
+            )));
+        };
+        if op_idx >= op_count {
+            return Err(StepError::MissingState(format!(
+                "active operation index {op_idx} out of bounds in setup {setup_idx}"
+            )));
+        }
+        let guard = self.edit_project_doc()?;
+        Ok(OpGuard {
+            guard,
+            setup_idx,
+            op_idx,
+        })
+    }
+
+    /// Ensures a contextual project exists and returns a scoped RAII [`ProjectDocGuard`] over it.
+    pub(crate) fn edit_contextual_project(&mut self) -> ProjectDocGuard<'_> {
+        self.ensure_contextual_project();
+        let (doc, history) = self
+            .session
+            .take()
+            .map(ProjectSession::into_parts)
+            .unwrap_or_else(|| {
+                let mut fallback = ProjectDocument::new("Contextual BDD Project");
+                fallback.setups.clear();
+                (fallback, UndoHistory::default())
+            });
+        ProjectDocGuard {
+            world: self,
+            doc,
+            history,
+        }
+    }
+
+    /// Executes a typed [`ProjectCommand`] against `self.session` via [`ProjectSession::execute`].
     pub fn execute_project_command(
         &mut self,
         cmd: ProjectCommand,
     ) -> Result<CommandOutcome, StepError> {
-        let proj = self
-            .project
-            .take()
+        let session = self
+            .session
+            .as_mut()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let mut session = ProjectSession::new(proj);
-        let res = session.execute(cmd);
-        self.project = Some(session.into_document());
-        res.map_err(|e| StepError::Execution(format!("ProjectSession::execute failed: {e}")))
+        session
+            .execute(cmd)
+            .map_err(|e| StepError::Execution(format!("ProjectSession::execute failed: {e}")))
+    }
+
+    /// Dispatches a Phase 46 core workflow command through `self.driver` with clean split borrows.
+    pub fn dispatch_p46(
+        &mut self,
+        req: crate::driver::p46_types::P46CoreRequest,
+    ) -> Result<crate::driver::p46_types::P46CoreOutcome, StepError> {
+        let (mut project, history) = self
+            .session
+            .take()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?
+            .into_parts();
+        let res = self
+            .driver
+            .p46_execute(&mut project, &self.model_files, req);
+        self.session = Some(ProjectSession::from_parts(project, history));
+        self.driver_invoked = true;
+        res
+    }
+
+    /// Dispatches a Phase 47 core workflow command through `self.driver` with clean split borrows.
+    pub fn dispatch_p47(
+        &mut self,
+        req: crate::driver::p47_types::P47CoreRequest,
+    ) -> Result<crate::driver::p47_types::P47CoreOutcome, StepError> {
+        let (mut project, history) = self
+            .session
+            .take()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?
+            .into_parts();
+        let res = self
+            .driver
+            .p47_execute(&mut project, &self.model_files, req);
+        self.session = Some(ProjectSession::from_parts(project, history));
+        self.driver_invoked = true;
+        res
+    }
+
+    /// Dispatches a Phase 49 core workflow command through `self.driver` with clean split borrows.
+    pub fn dispatch_p49(
+        &mut self,
+        req: crate::driver::p49_types::P49CoreRequest,
+    ) -> Result<crate::driver::p49_types::P49CoreOutcome, StepError> {
+        let (mut project, history) = self
+            .session
+            .take()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?
+            .into_parts();
+        let res = self
+            .driver
+            .p49_execute(&mut project, &self.model_files, req);
+        self.session = Some(ProjectSession::from_parts(project, history));
+        self.driver_invoked = true;
+        res
+    }
+
+    /// Dispatches a Phase 50 core workflow command through `self.driver` with clean split borrows.
+    pub fn dispatch_p50(
+        &mut self,
+        req: crate::driver::p50_types::P50CoreRequest,
+    ) -> Result<crate::driver::p50_types::P50CoreOutcome, StepError> {
+        let (mut project, history) = self
+            .session
+            .take()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?
+            .into_parts();
+        let res = self
+            .driver
+            .p50_execute(&mut project, &self.model_files, req);
+        self.session = Some(ProjectSession::from_parts(project, history));
+        self.driver_invoked = true;
+        res
     }
 
     /// Dispatches a Phase 53 lifecycle command through `self.driver` with clean split borrows.
@@ -263,10 +480,11 @@ impl BddWorld {
         &mut self,
         req: crate::driver::p53_types::P53LifecycleRequest,
     ) -> Result<crate::driver::p53_types::P53LifecycleOutcome, StepError> {
-        let mut project = self
-            .project
+        let (mut project, history) = self
+            .session
             .take()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?
+            .into_parts();
         let cad_doc = self.cad_doc.as_ref();
         let res = self.driver.p53_execute(
             &mut project,
@@ -276,7 +494,7 @@ impl BddWorld {
             &mut self.toolpath_cache,
             req,
         );
-        self.project = Some(project);
+        self.session = Some(ProjectSession::from_parts(project, history));
         self.driver_invoked = true;
         res
     }
@@ -286,10 +504,11 @@ impl BddWorld {
         &mut self,
         req: crate::driver::p55_types::P55CommandRequest,
     ) -> Result<crate::driver::p55_types::P55CommandOutcome, StepError> {
-        let mut project = self
-            .project
+        let (mut project, history) = self
+            .session
             .take()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?
+            .into_parts();
         let cad_doc = self.cad_doc.as_ref();
         let res = self.driver.p55_execute(
             &mut project,
@@ -299,24 +518,27 @@ impl BddWorld {
             &mut self.toolpath_cache,
             req,
         );
-        self.project = Some(project);
+        self.session = Some(ProjectSession::from_parts(project, history));
         self.driver_invoked = true;
         res
     }
 
-    /// Executes a typed [`ProjectCommand`] against `self.project` via
+    /// Executes a typed [`ProjectCommand`] against `self.session` via
     /// [`ProjectSession::execute_with_context`] using loaded part CAD documents and primary CAD.
     pub fn execute_project_command_with_context(
         &mut self,
         cmd: ProjectCommand,
     ) -> Result<CommandOutcome, StepError> {
-        let proj = self
-            .project
-            .take()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let part_cads =
-            crate::driver::load_part_cads_from_files(&proj, &self.model_files).unwrap_or_default();
-        let custom_fonts = proj.load_custom_fonts(None);
+        let (part_cads, custom_fonts) = {
+            let proj = self
+                .project_doc()
+                .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            (
+                crate::driver::load_part_cads_from_files(proj, &self.model_files)
+                    .unwrap_or_default(),
+                proj.load_custom_fonts(None),
+            )
+        };
         let mut qctx = chip_project::QueryContext::empty().with_cad_docs(&part_cads);
         if let Some(ref primary) = self.cad_doc {
             qctx = qctx.with_primary_cad(primary);
@@ -324,10 +546,11 @@ impl BddWorld {
         if !custom_fonts.is_empty() {
             qctx = qctx.with_custom_fonts(&custom_fonts);
         }
-        let mut session = ProjectSession::new(proj);
-        let res = session.execute_with_context(cmd, &qctx);
-        self.project = Some(session.into_document());
-        res.map_err(|e| {
+        let session = self
+            .session
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        session.execute_with_context(cmd, &qctx).map_err(|e| {
             StepError::Execution(format!("ProjectSession::execute_with_context failed: {e}"))
         })
     }
@@ -337,10 +560,11 @@ impl BddWorld {
         &mut self,
         req: crate::driver::p56_types::P56CommandRequest,
     ) -> Result<crate::driver::p56_types::P56CommandOutcome, StepError> {
-        let mut project = self
-            .project
+        let (mut project, history) = self
+            .session
             .take()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?
+            .into_parts();
         let cad_doc = self.cad_doc.as_ref();
         let res = self.driver.p56_execute(
             &mut project,
@@ -350,7 +574,7 @@ impl BddWorld {
             &mut self.toolpath_cache,
             req,
         );
-        self.project = Some(project);
+        self.session = Some(ProjectSession::from_parts(project, history));
         self.driver_invoked = true;
         res
     }
@@ -361,10 +585,11 @@ impl BddWorld {
         &mut self,
         req: crate::driver::p57_types::P57CommandRequest,
     ) -> Result<crate::driver::p57_types::P57CommandOutcome, StepError> {
-        let mut project = self
-            .project
+        let (mut project, history) = self
+            .session
             .take()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?
+            .into_parts();
         let cad_doc = self.cad_doc.as_ref();
         let res = self.driver.p57_execute(
             &mut project,
@@ -374,7 +599,7 @@ impl BddWorld {
             &mut self.toolpath_cache,
             req,
         );
-        self.project = Some(project);
+        self.session = Some(ProjectSession::from_parts(project, history));
         self.driver_invoked = true;
         res
     }
@@ -385,10 +610,16 @@ impl BddWorld {
         &mut self,
         req: crate::driver::p58_types::P58CommandRequest,
     ) -> Result<crate::driver::p58_types::P58CommandOutcome, StepError> {
-        let mut project = self
-            .project
+        let (mut project, history) = self
+            .session
             .take()
-            .unwrap_or_else(|| ProjectDocument::new("Pending Project"));
+            .map(ProjectSession::into_parts)
+            .unwrap_or_else(|| {
+                (
+                    ProjectDocument::new("Pending Project"),
+                    chip_project::UndoHistory::default(),
+                )
+            });
         let cad_doc = self.cad_doc.as_ref();
         let res = self.driver.p58_execute(
             &mut project,
@@ -398,7 +629,7 @@ impl BddWorld {
             &mut self.toolpath_cache,
             req,
         );
-        self.project = Some(project);
+        self.session = Some(ProjectSession::from_parts(project, history));
         self.driver_invoked = true;
         res
     }
@@ -457,7 +688,7 @@ impl BddWorld {
         ) -> Result<T, StepError>,
     ) -> Result<T, StepError> {
         let env = crate::driver::p54_types::P54QueryEnv {
-            project: self.project.as_ref(),
+            project: self.session.as_ref().map(ProjectSession::doc),
             cad_doc: self.cad_doc.as_ref(),
             primary_model_bytes: self
                 .primary_model_bytes
@@ -558,10 +789,10 @@ impl BddWorld {
     /// Implicitly initializes a clean contextual [`ProjectDocument`] (starting with empty setups
     /// so explicit setup steps establish the active setup cursor), clearing toolpath/simulation
     /// caches, registered model files, and [`WorldCursor`].
-    pub fn reset_contextual_project(&mut self) -> &mut ProjectDocument {
+    pub fn reset_contextual_project(&mut self) {
         let mut project = ProjectDocument::new("Contextual BDD Project");
         project.setups.clear();
-        self.project = Some(project);
+        self.session = Some(ProjectSession::new(project));
         self.cad_doc = None;
         self.primary_model_bytes = None;
         self.model_files.clear();
@@ -573,23 +804,84 @@ impl BddWorld {
         self.driver_sim_results.clear();
         self.posted_files.clear();
         self.cursor.reset();
-        self.project.get_or_insert_with(|| {
-            let mut fallback = ProjectDocument::new("Contextual BDD Project");
-            fallback.setups.clear();
-            fallback
-        })
     }
 
     /// Ensures a contextual [`ProjectDocument`] exists on `self`, implicitly calling
     /// [`Self::reset_contextual_project`] when no project has been initialized yet.
-    pub fn ensure_contextual_project(&mut self) -> &mut ProjectDocument {
-        if self.project.is_none() {
-            return self.reset_contextual_project();
+    pub fn ensure_contextual_project(&mut self) {
+        if self.session.is_none() {
+            self.reset_contextual_project();
         }
-        self.project.get_or_insert_with(|| {
-            let mut fallback = ProjectDocument::new("Contextual BDD Project");
-            fallback.setups.clear();
-            fallback
-        })
+    }
+}
+
+/// Scoped RAII guard for mutating the owned [`ProjectDocument`] inside [`BddWorld::session`] while
+/// preserving [`UndoHistory`] on drop.
+pub(crate) struct ProjectDocGuard<'a> {
+    world: &'a mut BddWorld,
+    doc: ProjectDocument,
+    history: UndoHistory,
+}
+
+impl Deref for ProjectDocGuard<'_> {
+    type Target = ProjectDocument;
+
+    fn deref(&self) -> &Self::Target {
+        &self.doc
+    }
+}
+
+impl DerefMut for ProjectDocGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.doc
+    }
+}
+
+impl Drop for ProjectDocGuard<'_> {
+    fn drop(&mut self) {
+        let doc = std::mem::replace(&mut self.doc, ProjectDocument::new(""));
+        let history = std::mem::take(&mut self.history);
+        self.world.restore_project_parts(doc, history);
+    }
+}
+
+/// Scoped RAII guard for mutating a single validated [`Setup`] inside [`BddWorld::session`].
+pub(crate) struct SetupGuard<'a> {
+    guard: ProjectDocGuard<'a>,
+    setup_idx: usize,
+}
+
+impl Deref for SetupGuard<'_> {
+    type Target = Setup;
+
+    fn deref(&self) -> &Self::Target {
+        &self.guard.setups[self.setup_idx]
+    }
+}
+
+impl DerefMut for SetupGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.guard.setups[self.setup_idx]
+    }
+}
+
+/// Scoped RAII guard for mutating a single validated [`Operation`] inside [`BddWorld::session`].
+pub(crate) struct OpGuard<'a> {
+    guard: ProjectDocGuard<'a>,
+    setup_idx: usize,
+    op_idx: usize,
+}
+
+impl Deref for OpGuard<'_> {
+    type Target = Operation;
+
+    fn deref(&self) -> &Self::Target {
+        &self.guard.setups[self.setup_idx].operations[self.op_idx]
+    }
+}
+
+impl DerefMut for OpGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.guard.setups[self.setup_idx].operations[self.op_idx]
     }
 }

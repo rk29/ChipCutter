@@ -113,8 +113,8 @@ fn when_run_flip_jig_wizard(world: &mut BddWorld) -> Result<(), StepError> {
     };
 
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
@@ -138,14 +138,14 @@ fn when_run_flip_jig_wizard(world: &mut BddWorld) -> Result<(), StepError> {
 
     let outcome = world
         .driver
-        .run_flip_jig_wizard(project, doc, model_ref, &config)?;
+        .run_flip_jig_wizard(&project, doc, model_ref, &config)?;
     world.mark_driver_exercised();
 
     // Attach Setup 2 onto the active project so `query_setup_clearances(1)` inspects the real
     // generated flip-jig dowel keep-out bodies across all 4 drivers.
-    if let Some(proj_mut) = world.project.as_mut() {
+    world.with_project_setup(|proj_mut| {
         proj_mut.setups.push(outcome.setup2_flip.clone());
-    }
+    });
     world.setups_state.flip_jig_config = Some(config);
     world.setups_state.flip_jig_outcome = Some(outcome);
     Ok(())
@@ -280,8 +280,7 @@ fn then_flip_jig_pins_outside_part_and_flip_invariant(
 fn then_flip_jig_creates_paired_carryover_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup1_id, expected_pin_count, s2) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let config = world
             .setups_state
@@ -347,8 +346,8 @@ fn when_run_soft_jaw_wizard(world: &mut BddWorld) -> Result<(), StepError> {
         .f64_step("softjaw_corner_relief_mm", 1.0, 2.0, 0.5);
 
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
@@ -375,7 +374,7 @@ fn when_run_soft_jaw_wizard(world: &mut BddWorld) -> Result<(), StepError> {
 
     let outcome = world
         .driver
-        .run_soft_jaw_wizard(project, doc, model_ref, &config)?;
+        .run_soft_jaw_wizard(&project, doc, model_ref, &config)?;
     world.mark_driver_exercised();
 
     world.setups_state.soft_jaw_config = Some(config);

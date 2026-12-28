@@ -11,7 +11,7 @@ mod passes_pocket2d;
 mod passes_reach;
 mod passes_rotary;
 mod passes_setups_post;
-mod setup_and_ops;
+pub(crate) mod setup_and_ops;
 
 use crate::registry::StepRegistry;
 

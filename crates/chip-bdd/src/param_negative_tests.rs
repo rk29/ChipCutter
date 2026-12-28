@@ -763,7 +763,7 @@ fn negative_through_hole_fill_behavior_template_rejects_inverted_toolpath_state(
     let tp_cuts_center = Arc::new(b_inner.finish());
 
     let (fill_id, keep_id, hash_fill, hash_keep) = {
-        let Some(project) = world.project.as_ref() else {
+        let Some(project) = world.project_doc() else {
             panic!("missing hollow ring project");
         };
         let fill_id = project.setups[fill_s].operations[fill_o].id.clone();

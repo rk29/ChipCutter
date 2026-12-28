@@ -31,7 +31,7 @@ use std::{
 
 use chip_cad::CadDocument;
 use chip_post::PostOutputFile;
-use chip_project::{ProjectDocument, ToolpathCache, UndoHistory};
+use chip_project::{ProjectSession, ToolpathCache, UndoHistory};
 use chip_sim::SetupSimulationResult;
 
 use crate::{
@@ -227,7 +227,7 @@ pub struct PrefixSnapshot {
     pub vars: ScenarioVars,
     pub value_log: ExecutionValueLog,
     pub driver_invoked: bool,
-    pub project: Option<Box<ProjectDocument>>,
+    pub session: Option<Box<ProjectSession>>,
     pub cad_doc: Option<Arc<CadDocument>>,
     pub primary_model_bytes: Option<(String, Vec<u8>)>,
     pub model_files: BTreeMap<String, Vec<u8>>,
@@ -306,7 +306,7 @@ impl PrefixSnapshot {
             vars: world.vars.clone(),
             value_log: world.value_log.clone(),
             driver_invoked: world.driver_invoked,
-            project: world.project.clone().map(Box::new),
+            session: world.session().cloned().map(Box::new),
             cad_doc: world.cad_doc.clone().map(Arc::new),
             primary_model_bytes: world.primary_model_bytes.clone(),
             model_files: world.model_files.clone(),
@@ -373,7 +373,11 @@ impl PrefixSnapshot {
             .value_log
             .record_cache_restored(key.prefix_len, key.format_key());
         world.driver_invoked = self.driver_invoked;
-        world.project = self.project.as_deref().cloned();
+        if let Some(sess) = self.session.as_deref().cloned() {
+            world.install_session(sess);
+        } else {
+            world.clear_project();
+        }
         world.cad_doc = self.cad_doc.as_deref().cloned();
         world.primary_model_bytes = self.primary_model_bytes.clone();
         world.model_files = self.model_files.clone();
@@ -446,7 +450,7 @@ impl PrefixSnapshot {
 
         world.driver.restore_prefix_state(
             self.driver_state.as_ref(),
-            self.project.as_deref(),
+            self.session.as_deref().map(ProjectSession::doc),
             self.cad_doc.as_ref(),
             self.cad_revision,
             &self.toolpath_cache,

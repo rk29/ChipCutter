@@ -151,7 +151,7 @@ fn given_setup_uses_post_profile(
     world: &mut BddWorld,
     dialect: PostDialect,
 ) -> Result<(), StepError> {
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.post_profile = dialect.profile_id().to_string();
     Ok(())
 }
@@ -169,15 +169,12 @@ fn given_setup_uses_rotary_post_profile_with_unwind(
     let ball_preset = ball.presets.first().map(|p| p.id.clone());
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&ball);
     }
 
     {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.name = "Setup 1 - Carvera 4-Axis".to_string();
         setup.post_profile = dialect.profile_id().to_string();
         setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
@@ -187,7 +184,7 @@ fn given_setup_uses_rotary_post_profile_with_unwind(
     }
 
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.name = "Carvera 4-Axis Rotary".to_string();
         op.tool_id = Some(ball_id);
         op.preset_id = ball_preset;
@@ -356,8 +353,7 @@ fn then_posted_carvera_4axis_satisfies_unwind_mode(
 fn given_wear_comp_vertical_arc_contour_ops(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
@@ -393,10 +389,7 @@ fn given_wear_comp_vertical_arc_contour_ops(world: &mut BddWorld) -> Result<(), 
     sk.rebuild_regions(None);
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&flat_dry);
         project.sketches.push(sk);
     }
@@ -451,10 +444,13 @@ fn given_wear_comp_vertical_arc_contour_ops(world: &mut BddWorld) -> Result<(), 
         p.wear_comp_metadata = true;
     }
 
-    let setup = active_setup_mut(world)?;
-    setup.operations.push(op_g41_g18);
-    setup.operations.push(op_g42_g19);
-    world.cursor.active_op_idx = Some(setup.operations.len().saturating_sub(1));
+    let new_op_idx = {
+        let mut setup = active_setup_mut(world)?;
+        setup.operations.push(op_g41_g18);
+        setup.operations.push(op_g42_g19);
+        setup.operations.len().saturating_sub(1)
+    };
+    world.cursor.active_op_idx = Some(new_op_idx);
     Ok(())
 }
 
@@ -479,8 +475,7 @@ fn given_coolant_and_canned_cycle_drilling_ops(world: &mut BddWorld) -> Result<(
 
     let hole_sels = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         project.setups[setup_idx].operations[op_idx]
             .selections
@@ -488,17 +483,14 @@ fn given_coolant_and_canned_cycle_drilling_ops(world: &mut BddWorld) -> Result<(
     };
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&drill_flood);
         project.ensure_tool_embedded(&drill_mist);
     }
 
     // Op 0: Spot Drill with Dwell + Flood Coolant -> M8, G82 ... P0.5
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.name = "Spot Drill Dwell (M8)".to_string();
         op.tool_id = Some(drill_flood.id.clone());
         op.preset_id = drill_flood.presets.first().map(|p| p.id.clone());
@@ -547,7 +539,7 @@ fn given_coolant_and_canned_cycle_drilling_ops(world: &mut BddWorld) -> Result<(
         p.tip_breakthrough = false;
     }
 
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.operations.push(op_simple);
     setup.operations.push(op_chip);
     Ok(())
@@ -555,8 +547,8 @@ fn given_coolant_and_canned_cycle_drilling_ops(world: &mut BddWorld) -> Result<(
 
 fn when_post_extended_controls_profile(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -583,7 +575,7 @@ fn when_post_extended_controls_profile(world: &mut BddWorld) -> Result<(), StepE
     let files = world
         .driver
         .post_project_setup(DriverPostRequest {
-            project,
+            project: &project,
             setup_idx: world.active_setup_idx,
             cad_doc,
             cad_revision: world.cad_revision,
@@ -601,8 +593,7 @@ fn when_post_extended_controls_profile(world: &mut BddWorld) -> Result<(), StepE
 
 fn when_attempt_post_unsupported_extended_wcs(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc

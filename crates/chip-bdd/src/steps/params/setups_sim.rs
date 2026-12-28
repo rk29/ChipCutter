@@ -6,6 +6,8 @@ use crate::{registry::StepRegistry, template::StepParam};
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<UserSimEngine>();
     reg.register_param::<UserSimBackend>();
+    reg.register_param::<SimRoutingSetupKind>();
+    reg.register_param::<InvalidSimConfigFault>();
     reg.register_param::<SimScope>();
     reg.register_param::<SimDiagSeverity>();
     reg.register_param::<SimDiagnosticKind>();
@@ -1133,6 +1135,71 @@ impl StepParam for RotaryKeepoutOpKind {
         match token {
             "rotary-2-linear" => Some(Self::Rotary2Linear),
             "rotary-4-axis-sim" => Some(Self::Rotary4AxisSim),
+            _ => None,
+        }
+    }
+}
+
+// ── SimRoutingSetupKind ──────────────────────────────────────────────────────────────────────────
+
+/// Setup class tested for default automatic stock simulation engine selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SimRoutingSetupKind {
+    ThreeAxis25d,
+    ThreeDVolumetric,
+    FourthAxisRotary,
+}
+
+impl StepParam for SimRoutingSetupKind {
+    const TYPE_NAME: &'static str = "SimRoutingSetupKind";
+    const VARIANTS: &'static [&'static str] = &["3-axis-25d", "3d-volumetric", "4th-axis-rotary"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "3-axis-25d" => Some(Self::ThreeAxis25d),
+            "3d-volumetric" => Some(Self::ThreeDVolumetric),
+            "4th-axis-rotary" => Some(Self::FourthAxisRotary),
+            _ => None,
+        }
+    }
+}
+
+// ── InvalidSimConfigFault ────────────────────────────────────────────────────────────────────────
+
+/// Single-fault invalid stock simulation configuration error class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)]
+pub enum InvalidSimConfigFault {
+    UnknownSimulationEngine,
+    UnknownComputeBackend,
+    UnknownResolutionTier,
+}
+
+impl InvalidSimConfigFault {
+    /// Canonical structured error code string for this fault class.
+    #[must_use]
+    pub const fn as_code(self) -> &'static str {
+        match self {
+            Self::UnknownSimulationEngine => "unknown-simulation-engine",
+            Self::UnknownComputeBackend => "unknown-compute-backend",
+            Self::UnknownResolutionTier => "unknown-resolution-tier",
+        }
+    }
+}
+
+impl StepParam for InvalidSimConfigFault {
+    const TYPE_NAME: &'static str = "InvalidSimConfigFault";
+    const VARIANTS: &'static [&'static str] = &[
+        "unknown-simulation-engine",
+        "unknown-compute-backend",
+        "unknown-resolution-tier",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "unknown-simulation-engine" => Some(Self::UnknownSimulationEngine),
+            "unknown-compute-backend" => Some(Self::UnknownComputeBackend),
+            "unknown-resolution-tier" => Some(Self::UnknownResolutionTier),
             _ => None,
         }
     }

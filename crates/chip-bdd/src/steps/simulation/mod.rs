@@ -3,6 +3,7 @@
 
 pub mod backplot_extended;
 pub mod gpu_and_scrub;
+pub mod p59_routing_and_preconditions;
 mod setup_sim;
 pub mod standalone_backplot;
 pub mod state;
@@ -24,6 +25,7 @@ pub use volumetric_and_collision::{verify_diagnostics_contain, verify_diagnostic
 pub fn register(reg: &mut StepRegistry) {
     backplot_extended::register(reg);
     gpu_and_scrub::register(reg);
+    p59_routing_and_preconditions::register(reg);
     setup_sim::register(reg);
     standalone_backplot::register(reg);
     surface_finish::register(reg);

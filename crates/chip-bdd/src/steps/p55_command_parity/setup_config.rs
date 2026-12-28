@@ -255,8 +255,7 @@ fn when_change_upstream_setup_config(
 fn when_assign_alternate_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let current = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.post_profile.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
@@ -575,8 +574,7 @@ pub fn verify_setup_config_unchanged(obs: &P55SetupFaultObs) -> Result<(), StepE
 fn then_stock_uses_rel_cyl_radial(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let radial = args.var_num("radial")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_rel_cyl_radial(proj, world.active_setup_idx, radial)
 }
@@ -584,8 +582,7 @@ fn then_stock_uses_rel_cyl_radial(world: &mut BddWorld, args: &StepArgs) -> Resu
 fn then_stock_uses_rel_cyl_axial(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let axial = args.var_num("axial")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_rel_cyl_axial(proj, world.active_setup_idx, axial)
 }
@@ -593,8 +590,7 @@ fn then_stock_uses_rel_cyl_axial(world: &mut BddWorld, args: &StepArgs) -> Resul
 fn then_stock_top_allowance_equals(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let top = args.var_num("top")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_rel_box_top_allowance(proj, world.active_setup_idx, top)
 }
@@ -605,16 +601,14 @@ fn then_stock_side_allowances_equal(
 ) -> Result<(), StepError> {
     let margin = args.var_num("margin")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_rel_box_side_allowances(proj, world.active_setup_idx, margin)
 }
 
 fn then_rotary_drive_mode_simultaneous(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_rotary_simultaneous(proj, world.active_setup_idx)
 }
@@ -625,8 +619,7 @@ fn then_rotary_chuck_diameter_equals(
 ) -> Result<(), StepError> {
     let chuck_dia = args.var_num("chuck_dia")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_rotary_chuck_diameter(proj, world.active_setup_idx, chuck_dia)
 }
@@ -637,32 +630,28 @@ fn then_rotary_radial_clearance_equals(
 ) -> Result<(), StepError> {
     let clearance = args.var_num("clearance")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_rotary_clearance_offset(proj, world.active_setup_idx, clearance)
 }
 
 fn then_upstream_setup_ops_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_setup_ops_dirty(proj, 0, "upstream")
 }
 
 fn then_downstream_carryover_ops_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_setup_ops_dirty(proj, 1, "downstream carryover")
 }
 
 fn then_active_setup_displays_alternate_post(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let expected = world
         .p55

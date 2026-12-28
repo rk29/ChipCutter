@@ -1546,6 +1546,36 @@ impl BddDriver for InProcessDriver {
             && self.p58_session.is_none()
     }
 
+    fn apply_invalid_sim_config(
+        &mut self,
+        _project: &ProjectDocument,
+        _setup_idx: usize,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: Option<&std::collections::BTreeMap<String, Vec<u8>>>,
+        fault: crate::steps::params::InvalidSimConfigFault,
+    ) -> Result<Result<(), (String, String)>, StepError> {
+        use crate::steps::params::InvalidSimConfigFault;
+        let res = match fault {
+            InvalidSimConfigFault::UnknownSimulationEngine => {
+                chip_sim::SimEngineKind::from_str_loose("bogus-engine").map(|_| ())
+            }
+            InvalidSimConfigFault::UnknownComputeBackend => {
+                chip_sim::SimComputeBackendChoice::from_str_loose("bogus-backend").map(|_| ())
+            }
+            InvalidSimConfigFault::UnknownResolutionTier => {
+                chip_sim::SimResolution::from_str_loose("bogus-resolution").map(|_| ())
+            }
+        };
+        Ok(res.map_err(|msg| {
+            (
+                crate::steps::simulation::p59_routing_and_preconditions::classify_sim_config_error(
+                    &msg,
+                ),
+                msg,
+            )
+        }))
+    }
+
     fn snapshot_driver_state(&self) -> Option<crate::prefix_cache::DriverPrefixState> {
         Some(crate::prefix_cache::DriverPrefixState::InProcessUndo(
             self.undo_history.clone(),

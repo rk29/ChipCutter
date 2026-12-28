@@ -404,10 +404,7 @@ fn given_local_automation_server_readonly_mode(world: &mut BddWorld) -> Result<(
 }
 
 fn given_vise_fixture_exists_on_primary_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let setup = project
         .setups
         .first_mut()
@@ -426,8 +423,8 @@ fn given_packed_automation_bundle_exists(world: &mut BddWorld) -> Result<(), Ste
 
 fn run_surface_action(world: &mut BddWorld, action: McpSurfaceAction) -> Result<(), StepError> {
     let project = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let model_bytes = world
         .primary_model_bytes
@@ -454,8 +451,8 @@ fn when_read_automation_resource(
     kind: McpResourceKind,
 ) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let model_bytes = world
         .primary_model_bytes
@@ -464,7 +461,7 @@ fn when_read_automation_resource(
     let mut acc = world.mcp_automation.full_surface.resources.clone();
     world
         .driver
-        .mcp_read_resources(kind, project, model_bytes, &mut acc)?;
+        .mcp_read_resources(kind, &project, model_bytes, &mut acc)?;
     world.mark_driver_exercised();
     world.mcp_automation.full_surface.resources = acc;
     Ok(())
@@ -472,14 +469,14 @@ fn when_read_automation_resource(
 
 fn when_request_guided_machining_templates_prompt(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let model_bytes = world
         .primary_model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let cap = world.driver.mcp_get_guided_prompts(project, model_bytes)?;
+    let cap = world.driver.mcp_get_guided_prompts(&project, model_bytes)?;
     world.mark_driver_exercised();
     world.mcp_automation.full_surface.prompts = cap;
     Ok(())
@@ -505,8 +502,8 @@ fn when_request_path_traversal_readonly(world: &mut BddWorld) -> Result<(), Step
 
 fn when_send_readonly_stdio_queries(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let model_bytes = world
         .primary_model_bytes
@@ -514,7 +511,7 @@ fn when_send_readonly_stdio_queries(world: &mut BddWorld) -> Result<(), StepErro
         .map(|(n, b)| (n.as_str(), b.as_slice()));
     let cap = world
         .driver
-        .mcp_run_readonly_stdio_queries(project, model_bytes)?;
+        .mcp_run_readonly_stdio_queries(&project, model_bytes)?;
     world.mark_driver_exercised();
     world.mcp_automation.full_surface.stdio_transport = cap;
     Ok(())

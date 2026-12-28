@@ -4,7 +4,6 @@ Feature: User-Configured Stock Simulation Routing and Composable Preconditions
   I want stock simulation to follow my default or configured engine, compute backend, and resolution settings without hidden secondary passes, and toolpath generation preconditions to match direct generation with explicit outcome verification
   So that stock verification and toolpath generation behave identically across desktop settings, command-line options, and automation workflows
 
-  @ignore
   Scenario Outline: Default stock simulation selects the expected simulation engine for a <setup_kind> setup
     Given a stock-simulation-routing <setup_kind> project with default simulation settings
     And toolpaths have been generated for the setup
@@ -19,7 +18,6 @@ Feature: User-Configured Stock Simulation Routing and Composable Preconditions
       | 3d-volumetric   | volumetric-3d   |
       | 4th-axis-rotary | rotary-4-axis   |
 
-  @ignore
   Scenario: Explicit user simulation settings govern subsequent stock simulation runs
     Given a pocketed-plate 3D model
     And a 3-axis setup with exact-model-box stock
@@ -33,7 +31,6 @@ Feature: User-Configured Stock Simulation Routing and Composable Preconditions
     And stock simulation executed on the cpu compute backend at fine resolution
     And stock simulation reports positive material removal and zero critical errors
 
-  @ignore
   Scenario: Single-pass GPU compute backend configuration executes on GPU without an unrequested CPU pass
     Given a overhanging-roof 3D model
     And a 3-axis setup with exact-model-box stock
@@ -47,7 +44,6 @@ Feature: User-Configured Stock Simulation Routing and Composable Preconditions
     And stock simulation recorded exactly 1 simulation pass
     And stock simulation reports finite remaining-stock volume, removed volume, and surface deviation metrology
 
-  @ignore
   Scenario: Composable toolpath generation precondition matches direct toolpath generation output
     Given a pocketed-plate 3D model
     And a 3-axis setup with facing-allowance-box stock
@@ -58,7 +54,6 @@ Feature: User-Configured Stock Simulation Routing and Composable Preconditions
     Then every enabled operation in the setup has a generated toolpath with positive cutting distance
     And the toolpath generation precondition matches direct toolpath generation counts and bounds
 
-  @ignore
   Scenario: Generating toolpaths on a setup with zero enabled operations defers empty-output verification to assertions
     Given a pocketed-plate 3D model
     And a 3-axis setup with facing-allowance-box stock
@@ -68,7 +63,6 @@ Feature: User-Configured Stock Simulation Routing and Composable Preconditions
     Then toolpath generation completes with zero generated toolpaths
     And toolpath generation reports zero execution errors
 
-  @ignore
   Scenario Outline: Invalid simulation configuration value <fault_kind> is rejected with a specific error
     Given a pocketed-plate 3D model
     And a 3-axis setup with exact-model-box stock

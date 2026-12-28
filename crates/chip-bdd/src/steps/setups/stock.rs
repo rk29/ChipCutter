@@ -226,8 +226,7 @@ fn when_resolve_setup_with_stock_mode(
     };
 
     let saved_project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let mut proj_copy = saved_project.clone();
     proj_copy.setups[0].stock = cfg;
@@ -439,10 +438,7 @@ fn when_configure_fixed_stock_smaller_than_part(world: &mut BddWorld) -> Result<
     let shrink_axis = world.rng.usize_range("undersized_axis_idx", 0, 2);
     let shrink_mm = world.rng.f64_step("undersized_shrink_mm", 2.0, 8.0, 1.0);
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
 
     let (wx, dy, hz) = match shrink_axis {
         0 => ((lx - shrink_mm).max(1.0), ly + 6.0, lz + 4.0),
@@ -456,6 +452,7 @@ fn when_configure_fixed_stock_smaller_than_part(world: &mut BddWorld) -> Result<
         xy_align: FixedBoxXyAlign::CenterXy,
         z_align: FixedBoxZAlign::CenterZ,
     };
+    drop(project);
     world.cam_2d.expected_validation_error =
         Some(then_validation_fails_with_undersized_stock_error);
     Ok(())
@@ -481,10 +478,7 @@ fn when_configure_fixed_stock_non_positive(world: &mut BddWorld) -> Result<(), S
     let bad_axis = world.rng.usize_range("non_positive_axis_idx", 0, 2);
     let non_pos_val = -world.rng.f64_step("non_positive_stock_mm", 0.0, 6.0, 1.0);
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
 
     project.setups[0].stock = StockConfig::FixedBox {
         width_x: ParamLength::from_mm(if bad_axis == 0 { non_pos_val } else { lx + 6.0 }),
@@ -493,6 +487,7 @@ fn when_configure_fixed_stock_non_positive(world: &mut BddWorld) -> Result<(), S
         xy_align: FixedBoxXyAlign::CenterXy,
         z_align: FixedBoxZAlign::CenterZ,
     };
+    drop(project);
     world.cam_2d.expected_validation_error =
         Some(then_validation_fails_with_non_positive_stock_error);
     Ok(())
@@ -516,10 +511,7 @@ fn then_validation_fails_with_non_positive_stock_error(
 fn when_configure_carryover_self_reference(world: &mut BddWorld) -> Result<(), StepError> {
     world.cam_2d.expected_validation_error =
         Some(then_validation_fails_with_carryover_self_ref_error);
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let s1_id = project.setups[0].id.clone();
     project.setups[0].carryover_from_setup_id = Some(s1_id);
     Ok(())
@@ -543,10 +535,7 @@ fn then_validation_fails_with_carryover_self_ref_error(
 fn when_configure_carryover_later_setup(world: &mut BddWorld) -> Result<(), StepError> {
     world.cam_2d.expected_validation_error =
         Some(then_validation_fails_with_carryover_later_ref_error);
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let s2_id = project.setups[1].id.clone();
     project.setups[0].carryover_from_setup_id = Some(s2_id);
     Ok(())

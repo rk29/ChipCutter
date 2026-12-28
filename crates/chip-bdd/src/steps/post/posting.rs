@@ -70,10 +70,8 @@ fn given_setup_with_distinct_tool_operations(world: &mut BddWorld) -> Result<(),
         .rng
         .record_param("atc_tool_sequence", format!("{tool_numbers:?}"));
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
 
     let mut ops = Vec::with_capacity(op_count);
     for (idx, &tnum) in tool_numbers.iter().enumerate() {
@@ -98,10 +96,11 @@ fn given_setup_with_distinct_tool_operations(world: &mut BddWorld) -> Result<(),
 
     let setup = project
         .setups
-        .get_mut(world.active_setup_idx)
+        .get_mut(active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     setup.operations = ops;
 
+    drop(project);
     // Generate all toolpaths cleanly through the active driver so the setup is ready to post.
     let batch = crate::steps::common::generate_project_for_world(world, None, None)?;
     if !batch.errors.is_empty() {
@@ -119,8 +118,8 @@ fn when_attempt_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepErr
 
 pub(crate) fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -154,7 +153,7 @@ pub(crate) fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), Step
     let files = world
         .driver
         .post_project_setup(DriverPostRequest {
-            project,
+            project: &project,
             setup_idx: world.active_setup_idx,
             cad_doc,
             cad_revision: world.cad_revision,
@@ -253,8 +252,8 @@ fn strip_gcode_comments(line: &str) -> String {
 
 fn then_gcode_emits_valid_atc_tool_changes(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let setup = project
         .setups

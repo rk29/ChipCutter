@@ -214,7 +214,7 @@ pub(crate) fn when_add_rotary_module_fixture_to_setup(
         .ok_or_else(|| StepError::MissingState("rotary_req".to_string()))?;
     let cad_doc = world
         .cad_doc
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
@@ -223,13 +223,13 @@ pub(crate) fn when_add_rotary_module_fixture_to_setup(
 
     // Verify default preset chuck without chuck/jaw override (Carvera Air & Makera Z1 default 4-jaw).
     let mut default_proj = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let def_idx = world.driver.add_rotary_module_fixture(
         &mut default_proj,
         0,
-        cad_doc,
+        &cad_doc,
         model_ref,
         req.preset,
         None,
@@ -243,13 +243,12 @@ pub(crate) fn when_add_rotary_module_fixture_to_setup(
 
     // Apply requested rotary module fixture onto the active world project.
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let f_idx = world.driver.add_rotary_module_fixture(
         &mut project,
         0,
-        cad_doc,
+        &cad_doc,
         model_ref,
         req.preset,
         Some(req.chuck_kind),
@@ -271,7 +270,7 @@ pub(crate) fn when_add_rotary_module_fixture_to_setup(
             }
         };
     let (resolved_triangle_count, resolved_span_u_mm) =
-        inspect_rotary_fixture_geometry(&project.setups[0], cad_doc, project.display_units)?;
+        inspect_rotary_fixture_geometry(&project.setups[0], &cad_doc, project.display_units)?;
     world.mark_driver_exercised();
 
     world.install_project(project);
@@ -399,8 +398,8 @@ pub(crate) fn setup_part_for_metric_plate_flip(world: &mut BddWorld) -> Result<(
 
 pub(crate) fn when_add_default_metric_fixture_plate(world: &mut BddWorld) -> Result<(), StepError> {
     let mut plate_proj = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -452,8 +451,7 @@ pub(crate) fn when_run_modular_plate_flip_wizard_two_clamps(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -656,8 +654,7 @@ fn when_orient_part_in_setup1_axis_angle(world: &mut BddWorld) -> Result<(), Ste
         .clone()
         .ok_or_else(|| StepError::MissingState("model_pose_req".to_string()))?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -698,8 +695,7 @@ fn when_orient_part_in_setup2_euler(world: &mut BddWorld) -> Result<(), StepErro
         .setup1_pose_before_s2
         .ok_or_else(|| StepError::MissingState("setup1_pose_before_s2".to_string()))?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -755,8 +751,7 @@ fn when_invoke_undo_setup2_model_pose(world: &mut BddWorld) -> Result<(), StepEr
         .setup1_pose_applied
         .ok_or_else(|| StepError::MissingState("setup1_pose_applied".to_string()))?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -947,8 +942,7 @@ fn then_setup2_model_pose_is_identity(world: &mut BddWorld) -> Result<(), StepEr
         .pose_restored_after_undo
         .ok_or_else(|| StepError::MissingState("pose_restored_after_undo".to_string()))?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     if !restored || !project.setups[1].model_transform.is_identity() {
         return Err(StepError::Assertion(
@@ -964,8 +958,7 @@ fn then_setup1_model_pose_remains_unchanged(world: &mut BddWorld) -> Result<(), 
         .setup1_pose_applied
         .ok_or_else(|| StepError::MissingState("setup1_pose_applied".to_string()))?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     if project.setups[0].model_transform != s1_pose_applied {
         return Err(StepError::Assertion(
@@ -1022,8 +1015,7 @@ fn when_rotate_and_translate_raw_stock(world: &mut BddWorld) -> Result<(), StepE
         .oriented_stock_target_xf
         .ok_or_else(|| StepError::MissingState("oriented_stock_target_xf".to_string()))?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc

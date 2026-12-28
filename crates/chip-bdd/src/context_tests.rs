@@ -76,7 +76,7 @@ fn world_cursor_missing_state_diagnostics_and_lifecycle_transitions() {
         Ok(f) => f,
         Err(e) => panic!("attach CircularDome failed: {e}"),
     };
-    assert!(world.project.is_some());
+    assert!(world.project_doc().is_some());
     assert!(world.cad_doc.is_some());
     assert!(world.primary_model_bytes.is_some());
     assert!(world.model_files.contains_key(&features.file_name));
@@ -199,8 +199,7 @@ fn world_cursor_missing_state_diagnostics_and_lifecycle_transitions() {
 
     // Cylindrical stock diameter must auto-size strictly larger than 2 * dome_radius.
     let cyl_stock = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(1))
         .map(|s| &s.stock);
     let dome_r = match features.outer_radius_mm {
@@ -326,7 +325,7 @@ fn contextual_fixtures_faults_and_sim_plan_application() {
     world.cursor.sim_plan.preferred_engine = Some(SimEngineKind::TriDexel);
     world.cursor.sim_plan.preferred_resolution = Some(SimResolution::Fine);
 
-    let Some(project) = world.project.as_ref() else {
+    let Some(project) = world.project_doc() else {
         panic!("expected project");
     };
     let Some(cad_doc) = world.cad_doc.as_ref() else {
@@ -539,7 +538,7 @@ fn cli_driver_materializes_single_and_multi_model_workspaces_skipping_builtins()
         b"ignored".to_vec(),
     );
 
-    let Some(project) = world.project.as_ref() else {
+    let Some(project) = world.project_doc() else {
         panic!("expected project");
     };
     let primary_ref = world
@@ -928,7 +927,7 @@ fn pilot_contextual_params_enforce_kebab_case_and_resolve_with_implicit_init() {
             panic!("failed to invoke contextual Given `{text}`: {e}");
         }
     }
-    assert!(world_3d.project.is_some());
+    assert!(world_3d.project_doc().is_some());
     assert!(world_3d.cad_doc.is_some());
     assert_eq!(
         world_3d
@@ -1040,8 +1039,7 @@ fn pilot_contextual_params_enforce_kebab_case_and_resolve_with_implicit_init() {
         }
     }
     let rotary_chuck_len = world_rot
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.first())
         .map_or(0.0, |s| s.rotary.chuck_length.value_mm);
     assert!(

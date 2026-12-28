@@ -145,10 +145,7 @@ fn given_indexed_facing_op_at_angle_with_fixture_avoidance(
         .build();
     let tool_id = tool.id.clone();
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
     }
 
@@ -174,9 +171,13 @@ fn given_indexed_facing_op_at_angle_with_fixture_avoidance(
         ..AvoidRegionConfig::default()
     };
 
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.operations.push(op);
-    world.cursor.active_op_idx = Some(setup.operations.len().saturating_sub(1));
+    let op_idx_new = setup.operations.len().saturating_sub(1);
+
+    drop(setup);
+
+    world.cursor.active_op_idx = Some(op_idx_new);
     if let Some(st) = world.keepout_reach.indexed_fixture_avoid.as_mut() {
         st.min_clearance_mm = 3.0 + radial_clr - 0.15;
     }

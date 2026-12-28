@@ -226,10 +226,7 @@ fn given_2d_sketch_anchored_to_top_part_face(world: &mut BddWorld) -> Result<(),
     let face_binding = cad_binding_to_sketch_face(&cad_bind);
 
     let setup_idx = world.active_setup_idx;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let setup_id = project
         .setups
         .get(setup_idx)
@@ -311,8 +308,7 @@ fn given_pure_2d_empty_sketch_layer(world: &mut BddWorld) -> Result<(), StepErro
 
 fn active_sketch_id(world: &BddWorld) -> Result<String, StepError> {
     world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.sketches.last())
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState("active sketch".to_string()))
@@ -321,8 +317,7 @@ fn active_sketch_id(world: &BddWorld) -> Result<String, StepError> {
 fn when_inspect_active_2d_sketch(world: &mut BddWorld) -> Result<(), StepError> {
     let sketch_id = active_sketch_id(world)?;
     let setup_idx = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| (!p.setups.is_empty()).then_some(world.active_setup_idx));
     let outcome = world.query_with_driver(|drv, env| {
         drv.query_sketch_inspection(env, &sketch_id, None, setup_idx)

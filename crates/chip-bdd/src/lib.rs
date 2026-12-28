@@ -93,6 +93,8 @@ mod p57_negative_tests;
 #[cfg(test)]
 mod p58_negative_tests;
 #[cfg(test)]
+mod p59_negative_tests;
+#[cfg(test)]
 mod parallel_runner_tests;
 #[cfg(test)]
 mod param_negative_tests;

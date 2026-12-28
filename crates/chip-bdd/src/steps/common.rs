@@ -34,31 +34,31 @@ pub fn run_setup_toolpath_generation(
     setup_filter: Option<&str>,
     op_filter: Option<&str>,
 ) -> Result<DriverGenerateOutcome, StepError> {
-    let outcome = {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let cad_doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let model_ref = world
-            .primary_model_bytes
-            .as_ref()
-            .map(|(n, b)| (n.as_str(), b.as_slice()));
-        let extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
-        world.driver.generate_project(DriverGenerateRequest {
-            project,
-            cad_doc,
-            cad_revision: world.cad_revision,
-            cache: &mut world.toolpath_cache,
-            model_bytes: model_ref,
-            extra_model_files,
-            setup_filter,
-            op_filter,
-        })?
+    let (mut project, history) = world
+        .take_project_parts()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let outcome_res = match world.cad_doc.as_ref() {
+        Some(cad_doc) => {
+            let model_ref = world
+                .primary_model_bytes
+                .as_ref()
+                .map(|(n, b)| (n.as_str(), b.as_slice()));
+            let extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
+            world.driver.generate_project(DriverGenerateRequest {
+                project: &mut project,
+                cad_doc,
+                cad_revision: world.cad_revision,
+                cache: &mut world.toolpath_cache,
+                model_bytes: model_ref,
+                extra_model_files,
+                setup_filter,
+                op_filter,
+            })
+        }
+        None => Err(StepError::MissingState("cad_doc".to_string())),
     };
+    world.restore_project_parts(project, history);
+    let outcome = outcome_res?;
     world.mark_driver_exercised();
     let summary = DriverGenerateSummary::from_outcome(&outcome);
     world.record_observation(

@@ -304,8 +304,7 @@ fn then_toolpath_retracts_vertically_over_rectangular_tabs(
     let setup_idx = world.active_setup_idx;
     let tool_r = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let tool_id = project.setups[setup_idx].operations[0]
             .tool_id

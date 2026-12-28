@@ -1740,4 +1740,34 @@ impl BddDriver for GuiDriver {
         }
         Ok(())
     }
+
+    fn apply_invalid_sim_config(
+        &mut self,
+        _project: &ProjectDocument,
+        _setup_idx: usize,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: Option<&std::collections::BTreeMap<String, Vec<u8>>>,
+        fault: crate::steps::params::InvalidSimConfigFault,
+    ) -> Result<Result<(), (String, String)>, StepError> {
+        use crate::steps::params::InvalidSimConfigFault;
+        let res = match fault {
+            InvalidSimConfigFault::UnknownSimulationEngine => self
+                .app
+                .apply_sim_settings_str_headless(Some("bogus-engine"), None, None),
+            InvalidSimConfigFault::UnknownComputeBackend => self
+                .app
+                .apply_sim_settings_str_headless(None, Some("bogus-backend"), None),
+            InvalidSimConfigFault::UnknownResolutionTier => self
+                .app
+                .apply_sim_settings_str_headless(None, None, Some("bogus-resolution")),
+        };
+        Ok(res.map_err(|msg| {
+            (
+                crate::steps::simulation::p59_routing_and_preconditions::classify_sim_config_error(
+                    &msg,
+                ),
+                msg,
+            )
+        }))
+    }
 }

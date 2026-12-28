@@ -359,22 +359,20 @@ pub(crate) fn exec_simulate_mutation(
     }
     let project = session.doc();
 
-    let mut engine = match arg_str(args, "engine").unwrap_or("heightmap") {
-        "tri-dexel" | "tri_dexel" => SimEngineKind::TriDexel,
-        _ => SimEngineKind::Heightmap,
+    let mut engine = match arg_str(args, "engine") {
+        Some(raw) => SimEngineKind::from_str_loose(raw)?,
+        None => SimEngineKind::Heightmap,
     };
     if initial_stock_from_part {
         engine = SimEngineKind::TriDexel;
     }
-    let backend = match arg_str(args, "backend").unwrap_or("cpu") {
-        "auto" => SimComputeBackendChoice::Auto,
-        "gpu" => SimComputeBackendChoice::Gpu,
-        _ => SimComputeBackendChoice::Cpu,
+    let backend = match arg_str(args, "backend") {
+        Some(raw) => SimComputeBackendChoice::from_str_loose(raw)?,
+        None => SimComputeBackendChoice::Cpu,
     };
-    let resolution = match arg_str(args, "resolution").unwrap_or("standard") {
-        "fine" => SimResolution::Fine,
-        "ultra" => SimResolution::Ultra,
-        _ => SimResolution::Standard,
+    let resolution = match arg_str(args, "resolution") {
+        Some(raw) => SimResolution::from_str_loose(raw)?,
+        None => SimResolution::Standard,
     };
     let mut verify_config = SimVerificationConfig::default();
     if let Some(gt) = arg_f64(args, "gouge_tol_mm") {

@@ -212,8 +212,7 @@ pub(super) fn then_sim_reports_critical_target_gouge(
 
 fn when_configure_valid_rotary_cuts(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
@@ -255,8 +254,7 @@ fn when_configure_chuck_intruding_rotary_move(world: &mut BddWorld) -> Result<()
 
     let (ball_id, preset_id) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let ball_id = find_ball_endmill_id(project)?;
         let preset_id = project
@@ -294,11 +292,9 @@ fn when_configure_chuck_intruding_rotary_move(world: &mut BddWorld) -> Result<()
     );
     chuck_op.tool_id = Some(ball_id);
     chuck_op.preset_id = preset_id;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.setups[0].operations = vec![chuck_op];
+    drop(project);
     world.active_setup_idx = 0;
     world.cursor.sim_plan.cl_override = Some(vec![("op_chuck_hit".to_string(), bad_tp)]);
     Ok(())
@@ -310,8 +306,7 @@ pub(super) fn when_configure_clamp_strike_pass(world: &mut BddWorld) -> Result<(
     world.active_setup_idx = setup_idx;
 
     let mut proj = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
@@ -378,8 +373,7 @@ fn when_configure_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErr
     let (lx, ly) = (features.size_mm.x, features.size_mm.y);
 
     let mut proj = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc

@@ -111,7 +111,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
 // ── Scenario 1: One-Way Conventional Facing ──────────────────────────────────────────────────────
 
 fn given_facing_one_way_conventional(world: &mut BddWorld) -> Result<(), StepError> {
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     if let StrategyParams::Facing(p) = op.strategy_mut() {
         p.cut_mode = FacingCutMode::OneWayConventional;
         return Ok(());
@@ -151,8 +151,7 @@ fn given_slot_undercut_standard_preset(
 ) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
@@ -206,8 +205,7 @@ fn given_slot_undercut_standard_preset(
     let head_r = 0.5 * tool.geometry.cutting_diameter_mm();
 
     let stock_w = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map_or(64.0, |s| match &s.stock {
             chip_cam::StockConfig::FixedBox { width_x, .. } => width_x.value_mm,
@@ -233,15 +231,12 @@ fn given_slot_undercut_standard_preset(
     sk.rebuild_regions(None);
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
     op.selections = vec![GeometrySelectionItem::SketchEntity {
@@ -262,9 +257,11 @@ fn given_slot_undercut_standard_preset(
 
     match preset_kind {
         UndercutPresetKind::StandardMetricTSlot => {
+            drop(op);
             world.cam_2d.p45_tslot_preset = Some((op_idx, chosen));
         }
         UndercutPresetKind::StandardMetricKeyway => {
+            drop(op);
             world.cam_2d.p45_keyway_preset = Some((op_idx, chosen));
         }
     }
@@ -288,8 +285,7 @@ fn then_standard_metric_undercut_preset_cuts_groove(world: &mut BddWorld) -> Res
     let setup_idx = world.active_setup_idx;
     let cutter_d = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = &project.setups[setup_idx];
         let tid = setup.operations[op_idx]
@@ -338,8 +334,7 @@ fn given_thread_mill_external_boss(world: &mut BddWorld) -> Result<(), StepError
         .map_or(6.0, |(top, deck)| (top - deck).max(5.0));
 
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
@@ -384,15 +379,12 @@ fn given_thread_mill_external_boss(world: &mut BddWorld) -> Result<(), StepError
         .clone();
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tm_tool);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tm_tool_id);
     op.selections = vec![GeometrySelectionItem::SketchRegion {
         sketch_id: "sk_p45_ext_boss".to_string(),
@@ -410,6 +402,7 @@ fn given_thread_mill_external_boss(world: &mut BddWorld) -> Result<(), StepError
         ..ThreadMillParams::default()
     }));
 
+    drop(op);
     world.cam_2d.p45_ext_thread_op = Some((op_idx, major_d, pitch, tool_d, cx));
     Ok(())
 }
@@ -428,8 +421,7 @@ fn given_vcarve_adaptive_flat_clearing(world: &mut BddWorld) -> Result<(), StepE
         .map_or(6.0, |(top, deck)| (top - deck).max(5.0));
 
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
@@ -463,15 +455,12 @@ fn given_vcarve_adaptive_flat_clearing(world: &mut BddWorld) -> Result<(), StepE
     );
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&clear_flat);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = vec![sketch_layer_all("sk_p45_vcarve_adapt")];
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -(flat_depth + 1.0));
@@ -482,6 +471,7 @@ fn given_vcarve_adaptive_flat_clearing(world: &mut BddWorld) -> Result<(), StepE
         ..VCarveParams::default()
     }));
 
+    drop(op);
     world.cam_2d.p45_vcarve_adaptive_op = Some(op_idx);
     Ok(())
 }
@@ -528,8 +518,7 @@ fn then_vcarve_adaptive_clearing_valid(world: &mut BddWorld) -> Result<(), StepE
     let setup_idx = world.active_setup_idx;
     {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let op = &project.setups[setup_idx].operations[op_idx];
         let is_adaptive = matches!(
@@ -601,13 +590,18 @@ fn given_staggered_fixture_plate_attached(world: &mut BddWorld) -> Result<(), St
         invalid_pin_grid: None,
         invalid_clamp_grid: None,
     };
-    let project = world
-        .project
-        .as_mut()
+    let (mut project, history) = world
+        .take_project_parts()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let _summary = world
-        .driver
-        .add_fixture_plate_with_hardware(project, setup_idx, &cad_doc, model_ref, &req)?;
+    let res = world.driver.add_fixture_plate_with_hardware(
+        &mut project,
+        setup_idx,
+        &cad_doc,
+        model_ref,
+        &req,
+    );
+    world.restore_project_parts(project, history);
+    let _summary = res?;
     world.mark_driver_exercised();
     Ok(())
 }
@@ -618,8 +612,7 @@ fn given_pocket_with_narrow_slot_blocked(world: &mut BddWorld) -> Result<(), Ste
 
     let (setup_id, rough_tool_id, rough_tool_d, plate_top_z_wcs) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = &project.setups[setup_idx];
         let op = &setup.operations[op_idx];
@@ -686,14 +679,11 @@ fn given_pocket_with_narrow_slot_blocked(world: &mut BddWorld) -> Result<(), Ste
         .clone();
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = vec![GeometrySelectionItem::SketchRegion {
         sketch_id: "sk_p45_pocket_slot".to_string(),
         region_id: wide_reg_id,
@@ -707,6 +697,7 @@ fn given_pocket_with_narrow_slot_blocked(world: &mut BddWorld) -> Result<(), Ste
         ..Pocket2DParams::default()
     }));
 
+    drop(op);
     world.cam_2d.p45_narrow_slot_reach = Some(P45NarrowSlotReachState {
         rough_op_idx: op_idx,
         finish_op_idx: None,
@@ -732,8 +723,7 @@ fn given_rest_and_corner_feed_opt_on_finishing_pocket(
 
     let (rough_sels, rough_tool_d, nominal_feed) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = &project.setups[setup_idx];
         let rough_op = &setup.operations[rough_op_idx];
@@ -752,7 +742,7 @@ fn given_rest_and_corner_feed_opt_on_finishing_pocket(
         (rough_op.selections.clone(), r_d, fin_feed)
     };
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = rough_sels;
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
@@ -780,6 +770,7 @@ fn given_rest_and_corner_feed_opt_on_finishing_pocket(
         ..Pocket2DParams::default()
     }));
 
+    drop(op);
     // Ensure the setup stays cleanly configured with the active staggered fixture plate.
     let _ = active_setup_mut(world)?;
 

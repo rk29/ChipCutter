@@ -308,7 +308,7 @@ fn build_and_load_prismatic_pocket_block(
         .map_err(|e| StepError::Execution(format!("load prismatic pocket block STEP: {e}")))?;
 
     let sha = compute_sha256_hex(&bytes);
-    let project = world.ensure_contextual_project();
+    let mut project = world.edit_contextual_project();
     project
         .models
         .push(ModelEntry::new("model_prismatic_pocket", file_name, &sha));
@@ -328,6 +328,7 @@ fn build_and_load_prismatic_pocket_block(
         DVec2::new(lx - margin, ly - margin),
     ));
 
+    drop(project);
     world.set_primary_model_bytes(file_name, bytes);
     world.cad_doc = Some(doc);
     world.cursor.active_model_id = Some("model_prismatic_pocket".to_string());
@@ -366,10 +367,7 @@ fn configure_zero_allowance_top_center_setup(
     world: &mut BddWorld,
     setup_idx: usize,
 ) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     let setup = &mut project.setups[setup_idx];
     setup.stock = StockConfig::RelativeBox {
         side_pos_x: ParamLength::from_mm(0.0),
@@ -417,10 +415,7 @@ fn given_2d_pocket_with_max_stepdown(
     let tool_id = tool.id.clone();
     let preset_id = tool.presets.first().map(|p| p.id.clone());
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
     let setup = &mut project.setups[setup_idx];
@@ -450,6 +445,7 @@ fn given_2d_pocket_with_max_stepdown(
         p.stepover = ParamLength::from_mm(2.5);
     }
     setup.operations.push(op);
+    drop(project);
     world.cursor.active_op_idx = Some(op_idx);
     world.record_observation("pocket.max_stepdown_mm", format!("{max_stepdown:.3}"));
     Ok(())
@@ -510,10 +506,7 @@ fn given_2d_pocket_for_entry_mode(
     let tool_id = tool.id.clone();
     let preset_id = tool.presets.first().map(|p| p.id.clone());
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
     let setup = &mut project.setups[setup_idx];
@@ -550,6 +543,7 @@ fn given_2d_pocket_for_entry_mode(
         }
     }
     setup.operations.push(op);
+    drop(project);
     world.cursor.active_op_idx = Some(op_idx);
     Ok(())
 }
@@ -564,10 +558,7 @@ fn given_3axis_setup_with_box_stock_and_toe_clamps(world: &mut BddWorld) -> Resu
     let features = world.cursor.require_model_features()?.clone();
     let half_x = 0.5 * features.size_mm.x;
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     let setup = &mut project.setups[setup_idx];
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
@@ -616,10 +607,7 @@ fn given_keepout_region_with_margin(
     let half_x = 0.5 * features.size_mm.x;
     let half_y = 0.5 * features.size_mm.y;
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     let setup_id = project.setups[setup_idx].id.clone();
 
     // Place a rectangular keep-out zone on the west side (away from the east clamp)
@@ -640,6 +628,7 @@ fn given_keepout_region_with_margin(
     );
     project.sketches.push(sk_ko);
 
+    drop(project);
     world.record_observation("keepout.clearance_margin_mm", format!("{margin:.3}"));
     Ok(())
 }
@@ -656,10 +645,7 @@ fn given_facing_op_avoiding_fixtures_and_keepout(world: &mut BddWorld) -> Result
     let tool_id = tool.id.clone();
     let preset_id = tool.presets.first().map(|p| p.id.clone());
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
     let setup = &mut project.setups[setup_idx];
@@ -680,6 +666,7 @@ fn given_facing_op_avoiding_fixtures_and_keepout(world: &mut BddWorld) -> Result
     op.avoid.selections.push(sketch_layer_all("sk_p54_keepout"));
     setup.operations.push(op);
 
+    drop(project);
     world.cursor.active_op_idx = Some(op_idx);
     Ok(())
 }
@@ -709,10 +696,7 @@ fn given_2d_pocket_with_feed_opt(world: &mut BddWorld) -> Result<(), StepError> 
     let tool_id = tool.id.clone();
     let preset_id = tool.presets.first().map(|p| p.id.clone());
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
     let setup = &mut project.setups[setup_idx];
@@ -750,6 +734,7 @@ fn given_2d_pocket_with_feed_opt(world: &mut BddWorld) -> Result<(), StepError> 
         p.stepover = ParamLength::from_mm(2.5);
     }
     setup.operations.push(op);
+    drop(project);
     world.cursor.active_op_idx = Some(op_idx);
     Ok(())
 }
@@ -763,7 +748,7 @@ fn given_4axis_rotary_setup_with_chuck(world: &mut BddWorld) -> Result<(), StepE
     let stock_r = features.outer_radius_mm.unwrap_or(14.0);
     let stock_len = part_len_x + 2.0 * stub_len_x;
 
-    let project = world.ensure_contextual_project();
+    let mut project = world.edit_contextual_project();
     let setup_idx = project.setups.len();
     let mut setup = Setup::new(
         format!("setup_{}", setup_idx + 1),
@@ -790,6 +775,7 @@ fn given_4axis_rotary_setup_with_chuck(world: &mut BddWorld) -> Result<(), StepE
     setup.rotary.chuck_diameter = ParamLength::from_mm(50.0);
     setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
     project.setups.push(setup);
+    drop(project);
     world.set_active_setup(setup_idx);
     Ok(())
 }
@@ -810,10 +796,7 @@ fn given_rotary_indexed_op_flat_endmill(world: &mut BddWorld) -> Result<(), Step
     let tool_id = tool.id.clone();
     let preset_id = tool.presets.first().map(|p| p.id.clone());
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
     let setup = &mut project.setups[setup_idx];
@@ -835,6 +818,7 @@ fn given_rotary_indexed_op_flat_endmill(world: &mut BddWorld) -> Result<(), Step
         p.axial_boundary.end_angle_deg = 180.0;
     }
     setup.operations.push(op);
+    drop(project);
     world.cursor.active_op_idx = Some(op_idx);
     Ok(())
 }

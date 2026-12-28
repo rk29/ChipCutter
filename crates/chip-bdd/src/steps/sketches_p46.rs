@@ -252,24 +252,16 @@ fn when_scale_group_uniformly(world: &mut BddWorld, args: &StepArgs) -> Result<(
     let pre = inspect_pre_sketch(world)?;
     world.p46.sketch_pre_report = Some(pre);
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let out = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::TransformSketch(P46SketchTransformReq {
-            sketch_id: "sketch_1".into(),
-            scale_xy: (scale, scale),
-            fit_width_mm: None,
-            fit_height_mm: None,
-            rotation_deg: 0.0,
-            translate_mm: (0.0, 0.0),
-            center_at_origin: false,
-            anchor_origin: false,
-        }),
-    )?;
+    let out = world.dispatch_p46(P46CoreRequest::TransformSketch(P46SketchTransformReq {
+        sketch_id: "sketch_1".into(),
+        scale_xy: (scale, scale),
+        fit_width_mm: None,
+        fit_height_mm: None,
+        rotation_deg: 0.0,
+        translate_mm: (0.0, 0.0),
+        center_at_origin: false,
+        anchor_origin: false,
+    }))?;
     world.mark_driver_exercised();
     let P46CoreOutcome::Sketch(rep) = out else {
         return Err(StepError::Execution("expected Sketch outcome".into()));
@@ -424,24 +416,16 @@ fn when_fit_single_axis(world: &mut BddWorld, args: &StepArgs) -> Result<(), Ste
         }
     };
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let out = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::TransformSketch(P46SketchTransformReq {
-            sketch_id: "sketch_1".into(),
-            scale_xy: (1.0, 1.0),
-            fit_width_mm: fit_w,
-            fit_height_mm: fit_h,
-            rotation_deg: 0.0,
-            translate_mm: (0.0, 0.0),
-            center_at_origin: false,
-            anchor_origin: false,
-        }),
-    )?;
+    let out = world.dispatch_p46(P46CoreRequest::TransformSketch(P46SketchTransformReq {
+        sketch_id: "sketch_1".into(),
+        scale_xy: (1.0, 1.0),
+        fit_width_mm: fit_w,
+        fit_height_mm: fit_h,
+        rotation_deg: 0.0,
+        translate_mm: (0.0, 0.0),
+        center_at_origin: false,
+        anchor_origin: false,
+    }))?;
     world.mark_driver_exercised();
     let P46CoreOutcome::Sketch(rep) = out else {
         return Err(StepError::Execution(
@@ -560,24 +544,16 @@ fn when_translate_layer(world: &mut BddWorld, args: &StepArgs) -> Result<(), Ste
     let pre = inspect_pre_sketch(world)?;
     world.p46.sketch_pre_report = Some(pre);
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let out = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::TransformSketch(P46SketchTransformReq {
-            sketch_id: "sketch_1".into(),
-            scale_xy: (1.0, 1.0),
-            fit_width_mm: None,
-            fit_height_mm: None,
-            rotation_deg: 0.0,
-            translate_mm: (dx, dy),
-            center_at_origin: false,
-            anchor_origin: false,
-        }),
-    )?;
+    let out = world.dispatch_p46(P46CoreRequest::TransformSketch(P46SketchTransformReq {
+        sketch_id: "sketch_1".into(),
+        scale_xy: (1.0, 1.0),
+        fit_width_mm: None,
+        fit_height_mm: None,
+        rotation_deg: 0.0,
+        translate_mm: (dx, dy),
+        center_at_origin: false,
+        anchor_origin: false,
+    }))?;
     world.mark_driver_exercised();
     let P46CoreOutcome::Sketch(rep) = out else {
         return Err(StepError::Execution("expected Sketch outcome".into()));
@@ -648,24 +624,16 @@ fn when_center_layer_at_origin(world: &mut BddWorld) -> Result<(), StepError> {
     let pre = inspect_pre_sketch(world)?;
     world.p46.sketch_pre_report = Some(pre);
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let out = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::TransformSketch(P46SketchTransformReq {
-            sketch_id: "sketch_1".into(),
-            scale_xy: (1.0, 1.0),
-            fit_width_mm: None,
-            fit_height_mm: None,
-            rotation_deg: 0.0,
-            translate_mm: (0.0, 0.0),
-            center_at_origin: true,
-            anchor_origin: false,
-        }),
-    )?;
+    let out = world.dispatch_p46(P46CoreRequest::TransformSketch(P46SketchTransformReq {
+        sketch_id: "sketch_1".into(),
+        scale_xy: (1.0, 1.0),
+        fit_width_mm: None,
+        fit_height_mm: None,
+        rotation_deg: 0.0,
+        translate_mm: (0.0, 0.0),
+        center_at_origin: true,
+        anchor_origin: false,
+    }))?;
     world.mark_driver_exercised();
     let P46CoreOutcome::Sketch(rep) = out else {
         return Err(StepError::Execution("expected Sketch outcome".into()));
@@ -728,24 +696,16 @@ fn when_rotate_layer(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepEr
     let pre = inspect_pre_sketch(world)?;
     world.p46.sketch_pre_report = Some(pre);
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let out = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::TransformSketch(P46SketchTransformReq {
-            sketch_id: "sketch_1".into(),
-            scale_xy: (1.0, 1.0),
-            fit_width_mm: None,
-            fit_height_mm: None,
-            rotation_deg: rot,
-            translate_mm: (0.0, 0.0),
-            center_at_origin: false,
-            anchor_origin: false,
-        }),
-    )?;
+    let out = world.dispatch_p46(P46CoreRequest::TransformSketch(P46SketchTransformReq {
+        sketch_id: "sketch_1".into(),
+        scale_xy: (1.0, 1.0),
+        fit_width_mm: None,
+        fit_height_mm: None,
+        rotation_deg: rot,
+        translate_mm: (0.0, 0.0),
+        center_at_origin: false,
+        anchor_origin: false,
+    }))?;
     world.mark_driver_exercised();
     let P46CoreOutcome::Sketch(rep) = out else {
         return Err(StepError::Execution("expected Sketch outcome".into()));
@@ -852,14 +812,8 @@ fn when_import_2d_with_transform(world: &mut BddWorld, args: &StepArgs) -> Resul
         .vector_file_path
         .clone()
         .ok_or_else(|| StepError::MissingState("vector_file_path".into()))?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let out = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::Import2dTransformed(P46Import2dTransformReq {
+    let out = world.dispatch_p46(P46CoreRequest::Import2dTransformed(
+        P46Import2dTransformReq {
             file_path,
             setup_id: "setup_1".into(),
             scale: Some(scale),
@@ -867,8 +821,8 @@ fn when_import_2d_with_transform(world: &mut BddWorld, args: &StepArgs) -> Resul
             fit_height_mm: None,
             center_at_origin: true,
             rotation_deg: rot,
-        }),
-    )?;
+        },
+    ))?;
     world.mark_driver_exercised();
     let P46CoreOutcome::Sketch(rep) = out else {
         return Err(StepError::Execution("expected Sketch outcome".into()));
@@ -935,8 +889,7 @@ fn then_verify_imported_transformed_sketch(
         .map(|r| r.sketch_id.clone())
         .or_else(|| {
             world
-                .project
-                .as_ref()
+                .project_doc()
                 .and_then(|p| p.sketches.last().map(|s| s.id.clone()))
         })
         .ok_or_else(|| StepError::MissingState("imported sketch_id".into()))?;
@@ -955,24 +908,16 @@ fn when_attempt_invalid_scale(
         InvalidGroupScaleKind::ZeroScale => 0.0,
         InvalidGroupScaleKind::NegativeScale => -1.5,
     };
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let res = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::TransformSketch(P46SketchTransformReq {
-            sketch_id: "sketch_1".into(),
-            scale_xy: (bad_scale, bad_scale),
-            fit_width_mm: None,
-            fit_height_mm: None,
-            rotation_deg: 0.0,
-            translate_mm: (0.0, 0.0),
-            center_at_origin: false,
-            anchor_origin: false,
-        }),
-    );
+    let res = world.dispatch_p46(P46CoreRequest::TransformSketch(P46SketchTransformReq {
+        sketch_id: "sketch_1".into(),
+        scale_xy: (bad_scale, bad_scale),
+        fit_width_mm: None,
+        fit_height_mm: None,
+        rotation_deg: 0.0,
+        translate_mm: (0.0, 0.0),
+        center_at_origin: false,
+        anchor_origin: false,
+    }));
     world.mark_driver_exercised();
     match res {
         Err(e) => {

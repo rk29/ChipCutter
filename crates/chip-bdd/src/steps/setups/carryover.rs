@@ -30,8 +30,7 @@ pub fn register(reg: &mut StepRegistry) {
 
 fn then_setup2_begins_from_setup1_remaining_stock(world: &mut BddWorld) -> Result<(), StepError> {
     let expected_src_name = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.first())
         .map(|s| s.name.clone())
         .ok_or_else(|| StepError::MissingState("setup 1".to_string()))?;
@@ -168,8 +167,7 @@ pub fn verify_90_degree_indexed_carryover_start(
 
 fn then_setup2_begins_from_setup1_rotated_90_deg(world: &mut BddWorld) -> Result<(), StepError> {
     let expected_src_name = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.first())
         .map(|s| s.name.clone())
         .ok_or_else(|| StepError::MissingState("setup 1".to_string()))?;

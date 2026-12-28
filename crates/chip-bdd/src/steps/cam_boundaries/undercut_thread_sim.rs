@@ -170,8 +170,7 @@ pub(super) fn then_pre_drilled_thread_mill_zero_flute_reach(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let tm_op_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(world.active_setup_idx))
         .and_then(|s| {
             s.operations
@@ -425,8 +424,7 @@ pub(super) fn then_undercut_missing_preslot_flags_neck_collisions(
         ));
     }
     let op_ids: Vec<(String, &'static str)> = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(world.active_setup_idx))
         .map(|s| {
             s.operations

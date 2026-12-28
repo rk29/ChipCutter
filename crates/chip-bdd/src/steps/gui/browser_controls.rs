@@ -380,8 +380,8 @@ fn given_project_with_hidden_op_in_browser(world: &mut BddWorld) -> Result<(), S
 
 fn when_hover_hidden_op_visibility(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
     let cap = world
         .gui_state
@@ -537,8 +537,8 @@ fn given_project_with_keepout_and_setups_in_browser(world: &mut BddWorld) -> Res
 
 fn when_hover_keepout_suppression(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
     let cap = world
         .gui_state
@@ -649,8 +649,8 @@ fn when_hover_single_setup_row(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn when_add_second_setup_and_hover_first_setup_row(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
     let cap = world
         .gui_state
@@ -747,8 +747,8 @@ fn given_project_with_named_op_for_rename(world: &mut BddWorld) -> Result<(), St
 
 fn when_start_inline_rename_on_operation(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
     let original_name = world
         .gui_state
@@ -1043,8 +1043,8 @@ fn given_browser_context_menu_action_applied(
 fn ensure_context_menu_browser(world: &mut BddWorld) -> Result<(), StepError> {
     if world.gui_state.browser.is_none() {
         let project = world
-            .project
-            .clone()
+            .project_doc()
+            .cloned()
             .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
         let mut h = HeadlessBrowser::new(project);
         // Simulate an updated machine-library revision of T1 so "Sync from Machine Library"

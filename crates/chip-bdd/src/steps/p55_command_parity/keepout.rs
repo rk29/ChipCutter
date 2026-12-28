@@ -158,10 +158,7 @@ fn ensure_keepout_sketch(world: &mut BddWorld) -> Result<String, StepError> {
     if let Some(existing) = world.p55.keepout_sketch_id.clone() {
         return Ok(existing);
     }
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let setup_id = project
         .setups
         .first()
@@ -178,6 +175,7 @@ fn ensure_keepout_sketch(world: &mut BddWorld) -> Result<String, StepError> {
         4.0,
     );
     project.sketches.push(layer);
+    drop(project);
     world.p55.keepout_sketch_id = Some(sketch_id.clone());
     Ok(sketch_id)
 }
@@ -207,8 +205,7 @@ fn given_shared_keepout_linked_to_roughing(world: &mut BddWorld) -> Result<(), S
     let setup_idx = world.active_setup_idx;
     let (rough_idx, rest_id) = {
         let proj = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = &proj.setups[setup_idx];
         let rough_idx = setup
@@ -270,11 +267,13 @@ fn given_independent_second_setup_with_facing(world: &mut BddWorld) -> Result<()
         ContextStockPreset::RectangularBox,
         Some(SetupTag::Secondary),
     )?;
-    if let Some(proj) = world.project.as_mut()
-        && let Some(setup) = proj.setups.get_mut(second_idx)
-    {
-        setup.wcs_slot = WorkOffsetSlot::G55;
-    }
+    world.execute_project_command(chip_project::ProjectCommand::ConfigureSetupWcs {
+        setup_idx: second_idx,
+        wcs_slot: Some(WorkOffsetSlot::G55),
+        wcs: None,
+        heights: None,
+        emit_probe_datum_macro: None,
+    })?;
     let _ = append_contextual_operation(
         world,
         OperationKind::Facing,
@@ -320,8 +319,7 @@ fn given_local_keepout_on_contour(world: &mut BddWorld) -> Result<(), StepError>
     let setup_idx = world.active_setup_idx;
     let op_idx = {
         let proj = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         find_op_idx_by_kind(proj, setup_idx, OperationKind::Contour2D)?
     };
@@ -346,8 +344,7 @@ fn given_shared_keepout_linked_to_contour(world: &mut BddWorld) -> Result<(), St
     let setup_idx = world.active_setup_idx;
     let op_idx = {
         let proj = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         find_op_idx_by_kind(proj, setup_idx, OperationKind::Contour2D)?
     };
@@ -384,8 +381,7 @@ fn given_shared_keepout_linked_to_facing(world: &mut BddWorld) -> Result<(), Ste
     let setup_idx = world.active_setup_idx;
     let op_idx = {
         let proj = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         find_op_idx_by_kind(proj, setup_idx, OperationKind::Facing)?
     };
@@ -822,8 +818,7 @@ fn then_project_contains_n_keepouts(
 ) -> Result<(), StepError> {
     let count = args.usize("count")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_keepout_count(proj, count)
 }
@@ -834,8 +829,7 @@ fn then_keepout_has_radial_clearance(
 ) -> Result<(), StepError> {
     let radial = args.var_num("radial")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let rid = world
         .p55
@@ -851,8 +845,7 @@ fn then_keepout_has_axial_clearance(
 ) -> Result<(), StepError> {
     let axial = args.var_num("axial")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let rid = world
         .p55
@@ -864,8 +857,7 @@ fn then_keepout_has_axial_clearance(
 
 fn then_linked_roughing_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_op_dirty(
         proj,
@@ -877,8 +869,7 @@ fn then_linked_roughing_op_out_of_date(world: &mut BddWorld) -> Result<(), StepE
 
 fn then_unrelated_setup_op_clean(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let unrelated_idx = world.p55.unrelated_setup_idx.unwrap_or(1);
     verify_setup_ops_clean(proj, unrelated_idx, "unrelated")
@@ -886,8 +877,7 @@ fn then_unrelated_setup_op_clean(world: &mut BddWorld) -> Result<(), StepError> 
 
 fn then_every_active_setup_op_links_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let rid = world
         .p55
@@ -899,16 +889,14 @@ fn then_every_active_setup_op_links_keepout(world: &mut BddWorld) -> Result<(), 
 
 fn then_every_active_setup_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     super::setup_config::verify_setup_ops_dirty(proj, world.active_setup_idx, "active")
 }
 
 fn then_contour_links_promoted_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let rid = world
         .p55
@@ -926,8 +914,7 @@ fn then_contour_links_promoted_keepout(world: &mut BddWorld) -> Result<(), StepE
 
 fn then_contour_has_no_local_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_op_no_local_keepout(
         proj,
@@ -938,8 +925,7 @@ fn then_contour_has_no_local_keepout(world: &mut BddWorld) -> Result<(), StepErr
 
 fn then_contour_no_longer_links_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let rid = world
         .p55
@@ -957,8 +943,7 @@ fn then_contour_no_longer_links_keepout(world: &mut BddWorld) -> Result<(), Step
 
 fn then_contour_holds_copied_local_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_op_holds_local_keepout(
         proj,
@@ -991,8 +976,7 @@ fn then_project_keepout_list_unchanged(world: &mut BddWorld) -> Result<(), StepE
 
 fn then_facing_links_restored_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let rid = world
         .p55

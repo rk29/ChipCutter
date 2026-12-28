@@ -1963,6 +1963,20 @@ pub trait BddDriver {
         Err(unsupported(self.kind(), "p58_execute"))
     }
 
+    /// Attempts to apply an invalid stock simulation configuration (`engine`, `backend`, or
+    /// `resolution`) through the active surface (`InProcess`, `CLI`, `GUI`, `MCP`), returning
+    /// `Ok(Err((code, message)))` when rejected cleanly or `Ok(Ok(()))` if erroneously accepted.
+    fn apply_invalid_sim_config(
+        &mut self,
+        _project: &ProjectDocument,
+        _setup_idx: usize,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: Option<&BTreeMap<String, Vec<u8>>>,
+        _fault: crate::steps::params::InvalidSimConfigFault,
+    ) -> Result<Result<(), (String, String)>, StepError> {
+        Err(unsupported(self.kind(), "apply_invalid_sim_config"))
+    }
+
     /// Returns `true` iff this driver's state is eligible for pure-data `PrefixSnapshot` caching
     /// (bypassed for live loopback HTTP MCP sockets or live interactive GUI widget mutations).
     fn is_prefix_snapshot_eligible(&self) -> bool {

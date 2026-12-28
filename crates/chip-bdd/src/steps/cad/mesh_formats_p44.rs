@@ -663,8 +663,8 @@ fn when_sim_and_export_stock_binary_stl(world: &mut BddWorld) -> Result<(), Step
         .map_err(|e| StepError::Execution(format!("inspect setup for STL export: {e}")))?;
 
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -676,7 +676,7 @@ fn when_sim_and_export_stock_binary_stl(world: &mut BddWorld) -> Result<(), Step
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let mut req = DriverSimSetupRequest::with_defaults(
-        project,
+        &project,
         world.active_setup_idx,
         cad_doc,
         world.cad_revision,
@@ -792,8 +792,7 @@ pub(super) fn when_reload_revised_step_with_shifted_loop_edge(
         .ok_or_else(|| StepError::MissingState("primary_model_bytes".to_string()))?;
 
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     // Capture pre-reload ClosedLoop and OpenChain edge indices from the Deburr3D op.
@@ -1009,8 +1008,7 @@ fn then_associative_loop_and_edge_rematch_clean(world: &mut BddWorld) -> Result<
             ));
         }
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let op = project
             .setups

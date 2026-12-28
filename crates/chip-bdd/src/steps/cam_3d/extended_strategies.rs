@@ -323,16 +323,13 @@ fn apply_pencil_valley_cleanup(world: &mut BddWorld) -> Result<(), StepError> {
         .map_err(|e| StepError::Execution(format!("load pencil valley STEP: {e}")))?;
     let sha = compute_sha256_hex(step_text.as_bytes());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.models = vec![ModelEntry::new("model_pencil_valley", file_name, &sha)];
     }
     world.set_primary_model_bytes(file_name, step_text.into_bytes());
     world.cad_doc = Some(doc);
     {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
             anchor: BoxAnchor27::TOP_CENTER,
         };
@@ -347,10 +344,7 @@ fn apply_pencil_valley_cleanup(world: &mut BddWorld) -> Result<(), StepError> {
     let tool_id = tool.id.clone();
     let preset_id = tool.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
     }
 
@@ -364,10 +358,7 @@ fn apply_pencil_valley_cleanup(world: &mut BddWorld) -> Result<(), StepError> {
     let rough_id = rough_tool.id.clone();
     let rough_preset = rough_tool.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&rough_tool);
     }
 
@@ -390,7 +381,7 @@ fn apply_pencil_valley_cleanup(world: &mut BddWorld) -> Result<(), StepError> {
         p.detect_flats = true;
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
@@ -406,10 +397,12 @@ fn apply_pencil_valley_cleanup(world: &mut BddWorld) -> Result<(), StepError> {
         p.offset_stepover = ParamLength::from_mm(0.35);
     }
 
+    drop(op);
     // Prepend roughing op so pencil op moves to `op_idx + 1`.
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.operations.insert(op_idx, rough_op);
     let pencil_op_idx = op_idx + 1;
+    drop(setup);
     world.cursor.active_op_idx = Some(pencil_op_idx);
 
     world.cam_3d.extended.pencil = Some(PencilValleyState {
@@ -472,10 +465,7 @@ fn apply_parallel_cross_pass_slope(world: &mut BddWorld) -> Result<(), StepError
     let rough_id = rough_tool.id.clone();
     let rough_preset = rough_tool.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&rough_tool);
         project.ensure_tool_embedded(&ball);
     }
@@ -499,7 +489,7 @@ fn apply_parallel_cross_pass_slope(world: &mut BddWorld) -> Result<(), StepError
         p.detect_flats = true;
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(ball_id);
     op.preset_id = ball_preset;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
@@ -519,9 +509,11 @@ fn apply_parallel_cross_pass_slope(world: &mut BddWorld) -> Result<(), StepError
         p.max_slope_deg = max_slope;
     }
 
-    let setup = active_setup_mut(world)?;
+    drop(op);
+    let mut setup = active_setup_mut(world)?;
     setup.operations.insert(op_idx, rough_op);
     let par_idx = op_idx + 1;
+    drop(setup);
     world.cursor.active_op_idx = Some(par_idx);
 
     world.cam_3d.extended.parallel_scallop = Some(ParallelScallopExtendedState {
@@ -540,8 +532,7 @@ fn apply_scallop_constant_cusp(world: &mut BddWorld) -> Result<(), StepError> {
     // Ensure standalone 3D Scallop has both the ball endmill and a pre-roughing op so volumetric
     // simulation evaluates finishing against roughed stock cleanly.
     let has_prerough = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(world.active_setup_idx))
         .is_some_and(|s| s.operations.iter().any(|o| o.id == "op_dome_prerough"));
 
@@ -559,17 +550,14 @@ fn apply_scallop_constant_cusp(world: &mut BddWorld) -> Result<(), StepError> {
     let rough_id = rough_tool.id.clone();
     let rough_preset = rough_tool.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&ball);
         if !has_prerough {
             project.ensure_tool_embedded(&rough_tool);
         }
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(ball_id);
     op.preset_id = ball_preset;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
@@ -607,12 +595,15 @@ fn apply_scallop_constant_cusp(world: &mut BddWorld) -> Result<(), StepError> {
             p.fine_stepdown = ParamLength::from_mm(0.0);
             p.detect_flats = true;
         }
-        let setup = active_setup_mut(world)?;
+        drop(op);
+        let mut setup = active_setup_mut(world)?;
         setup.operations.insert(op_idx, rough_op);
         let idx = op_idx + 1;
+        drop(setup);
         world.cursor.active_op_idx = Some(idx);
         idx
     } else {
+        drop(op);
         op_idx
     };
 
@@ -697,7 +688,7 @@ fn apply_wrapped_cylindrical_sketch(world: &mut BddWorld) -> Result<(), StepErro
     let preset_id = flat_small.presets.first().map(|p| p.id.clone());
 
     let setup_id = {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.stock = StockConfig::FixedCylinder {
             axis: StockAxis::X,
             diameter: ParamLength::from_mm(2.0 * wrap_r),
@@ -719,15 +710,12 @@ fn apply_wrapped_cylindrical_sketch(world: &mut BddWorld) -> Result<(), StepErro
     });
     sk.rebuild_regions(None);
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&flat_small);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
     op.selections = vec![sketch_layer_all(&sk_id)];
@@ -740,6 +728,7 @@ fn apply_wrapped_cylindrical_sketch(world: &mut BddWorld) -> Result<(), StepErro
         angle_offset_deg: 0.0,
     };
 
+    drop(op);
     world.cam_3d.extended.rotary_wrap = Some(RotaryWrapExtendedState {
         op_idx,
         wrap_radius_mm: wrap_r,
@@ -804,8 +793,7 @@ fn ensure_undercut_suite_stock(world: &mut BddWorld) -> Result<(f64, f64, String
         && st.stock_half_x_mm > 0.0
     {
         let sid = world
-            .project
-            .as_ref()
+            .project_doc()
             .and_then(|p| p.setups.get(setup_idx))
             .map(|s| s.id.clone())
             .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
@@ -814,7 +802,7 @@ fn ensure_undercut_suite_stock(world: &mut BddWorld) -> Result<(f64, f64, String
     let lx = world.rng.f64_step("u4_stock_x_mm", 70.0, 90.0, 10.0);
     let ly = world.rng.f64_step("u4_stock_y_mm", 60.0, 80.0, 10.0);
     let lz = world.rng.f64_step("u4_stock_z_mm", 22.0, 26.0, 2.0);
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
@@ -826,6 +814,7 @@ fn ensure_undercut_suite_stock(world: &mut BddWorld) -> Result<(f64, f64, String
         z_align: FixedBoxZAlign::CenterZ,
     };
     let sid = setup.id.clone();
+    drop(setup);
     world.cam_3d.extended.undercuts = Some(ExtendedUndercutsState {
         stock_half_x_mm: 0.5 * lx,
         stock_half_y_mm: 0.5 * ly,
@@ -916,10 +905,7 @@ fn apply_keyway_entry_bore_center(world: &mut BddWorld) -> Result<(), StepError>
     let keyway_preset_id = keyway_tool.presets.first().map(|p| p.id.clone());
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&prep_flat);
         project.ensure_tool_embedded(&keyway_tool);
         project.sketches.push(sk);
@@ -948,7 +934,7 @@ fn apply_keyway_entry_bore_center(world: &mut BddWorld) -> Result<(), StepError>
     prep_op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
     prep_op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.name = "DIN 6885 Keyway".to_string();
     op.tool_id = Some(keyway_tool_id);
     op.preset_id = keyway_preset_id;
@@ -972,9 +958,11 @@ fn apply_keyway_entry_bore_center(world: &mut BddWorld) -> Result<(), StepError>
         p.spring_pass = true;
     }
 
-    let setup = active_setup_mut(world)?;
+    drop(op);
+    let mut setup = active_setup_mut(world)?;
     setup.operations.insert(op_idx, prep_op);
     let keyway_idx = op_idx + 1;
+    drop(setup);
     world.cursor.active_op_idx = Some(keyway_idx);
 
     if let Some(st) = world.cam_3d.extended.undercuts.as_mut() {
@@ -1009,15 +997,12 @@ fn apply_side_groove_undercut(world: &mut BddWorld) -> Result<(), StepError> {
     let tool_id = tool.id.clone();
     let preset_id = tool.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.name = "Side Groove Undercut".to_string();
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
@@ -1039,6 +1024,7 @@ fn apply_side_groove_undercut(world: &mut BddWorld) -> Result<(), StepError> {
         p.spring_pass = true;
     }
 
+    drop(op);
     if let Some(st) = world.cam_3d.extended.undercuts.as_mut() {
         st.side_groove_op_idx = Some(op_idx);
     }
@@ -1070,15 +1056,12 @@ fn apply_external_dovetail_rail(world: &mut BddWorld) -> Result<(), StepError> {
     let tool_id = tool.id.clone();
     let preset_id = tool.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.name = "External Dovetail Rail".to_string();
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
@@ -1099,6 +1082,7 @@ fn apply_external_dovetail_rail(world: &mut BddWorld) -> Result<(), StepError> {
         p.spring_pass = true;
     }
 
+    drop(op);
     if let Some(st) = world.cam_3d.extended.undercuts.as_mut() {
         st.external_rail_op_idx = Some(op_idx);
     }
@@ -1256,7 +1240,7 @@ fn apply_left_hand_metric_thread(world: &mut BddWorld) -> Result<(), StepError> 
     let pilot_preset = pilot_drill.presets.first().map(|p| p.id.clone());
 
     let setup_id = {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.post_profile = "linuxcnc".to_string();
         setup.id.clone()
     };
@@ -1281,10 +1265,7 @@ fn apply_left_hand_metric_thread(world: &mut BddWorld) -> Result<(), StepError> 
     sk.rebuild_regions(None);
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&pilot_drill);
         project.ensure_tool_embedded(&tm);
         project.sketches.push(sk);
@@ -1293,7 +1274,7 @@ fn apply_left_hand_metric_thread(world: &mut BddWorld) -> Result<(), StepError> 
     let lz = features.size_mm.z;
     let thread_depth = (lz * 0.70).max(looked_up.pitch_mm * 3.5);
     let internal_sels = {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.tool_id = Some(tm_id.clone());
         op.preset_id = tm_preset.clone();
         op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
@@ -1356,10 +1337,11 @@ fn apply_left_hand_metric_thread(world: &mut BddWorld) -> Result<(), StepError> 
         p.radial_passes = 1;
         p.spring_passes = 0;
     }
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.operations.insert(op_idx, pilot_op);
     let thread_op_idx = op_idx + 1;
     setup.operations.push(ext_op);
+    drop(setup);
     world.cursor.active_op_idx = Some(thread_op_idx);
 
     world.post_state.thread_tool = Some(tm);

@@ -287,9 +287,9 @@ pub struct SimulateArgs {
     /// Optional Setup filter (Setup ID, Setup name, or 0-based index).
     #[arg(long = "setup")]
     pub setup_filter: Option<String>,
-    /// Simulation engine (`heightmap` fast 2.5D Z-dexel, or `tri-dexel` true 3D volumetric).
-    #[arg(long, default_value = "heightmap")]
-    pub engine: String,
+    /// Optional simulation engine override (`heightmap` fast 2.5D Z-dexel, or `tri-dexel` true 3D volumetric; auto-selected when omitted).
+    #[arg(long)]
+    pub engine: Option<String>,
     /// Simulation compute backend (`auto` GPU with CPU fallback, `gpu`, or `cpu`).
     #[arg(long, default_value = "auto")]
     pub backend: String,
@@ -496,12 +496,9 @@ pub(crate) fn simulate_setup_from_part_solid(
 
 #[inline(never)]
 pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let mut sim_engine = parse_sim_engine(&args.engine)?;
-    if args.initial_stock_from_part {
-        sim_engine = SimEngineKind::TriDexel;
-    }
+    let explicit_engine = args.engine.as_deref().map(parse_sim_engine).transpose()?;
     let sim_backend = parse_sim_backend(&args.backend)?;
-    let sim_res_enum = parse_sim_resolution(&args.resolution);
+    let sim_res_enum = parse_sim_resolution(&args.resolution)?;
     let tolerance_mm = args.tolerance.abs().max(1e-4);
 
     let parsed_rays: Vec<([f64; 3], [f64; 3])> = args
@@ -580,13 +577,23 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
         .and_then(|m| part_cads.get(&m.id))
         .unwrap_or(&empty_cad);
 
+    let default_all_engine = if args.initial_stock_from_part {
+        SimEngineKind::TriDexel
+    } else if let Some(e) = explicit_engine {
+        e
+    } else if (0..proj_doc.setups.len()).any(|i| setup_requires_volumetric_sim(proj_doc, i)) {
+        SimEngineKind::TriDexel
+    } else {
+        SimEngineKind::Heightmap
+    };
+
     if !args.json {
         crate::cli_println!(
             "=== ChipCutter {} Simulation: '{}' [{:?} ({})] ===",
-            sim_engine.label(),
+            default_all_engine.label(),
             proj_doc.project_name,
             sim_res_enum,
-            sim_res_enum.max_grid_dim_for_engine(sim_engine),
+            sim_res_enum.max_grid_dim_for_engine(default_all_engine),
         );
     }
 
@@ -599,6 +606,15 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                 .find(|(idx, s)| matches_setup_filter(*idx, &s.id, &s.name, sf))
                 .map(|(idx, _)| idx)
                 .ok_or_else(|| format!("No Setup matched filter '{sf}'"))?;
+            let setup_engine = if args.initial_stock_from_part {
+                SimEngineKind::TriDexel
+            } else if let Some(e) = explicit_engine {
+                e
+            } else if setup_requires_volumetric_sim(proj_doc, s_idx) {
+                SimEngineKind::TriDexel
+            } else {
+                SimEngineKind::Heightmap
+            };
             let sim = if args.initial_stock_from_part {
                 let composed = compose_setup_cad_document(proj_doc, s_idx, &part_cads)?;
                 simulate_setup_from_part_solid(
@@ -616,7 +632,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                     project_dir: proj_dir,
                     kinematics: resolve_setup_kinematics(proj_doc, s_idx, proj_dir),
                     resolution: sim_res_enum,
-                    engine: sim_engine,
+                    engine: setup_engine,
                     backend_choice: sim_backend,
                     verify_config,
                     evaluate_surface_finish: args.surface_finish,
@@ -647,7 +663,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                 &AllSetupsSimRequest {
                     project_dir: proj_dir,
                     resolution: sim_res_enum,
-                    engine: sim_engine,
+                    engine: default_all_engine,
                     backend_choice: sim_backend,
                     verify_config,
                     evaluate_surface_finish: args.surface_finish,

@@ -203,8 +203,7 @@ fn build_plate_step_bytes(
 
 fn refresh_composed_cad_for_setup(world: &mut BddWorld, setup_idx: usize) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".into()))?;
     let part_cads = load_part_cads_from_files(project, &world.model_files)?;
     let composed = compose_setup_cad_document(project, setup_idx, &part_cads)
@@ -237,8 +236,7 @@ fn primary_model_id(project: &ProjectDocument) -> Result<String, StepError> {
 fn active_setup_id(world: &BddWorld) -> Result<(usize, String), StepError> {
     let idx = world.active_setup_idx;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".into()))?;
     let setup = project
         .setups
@@ -268,11 +266,11 @@ fn when_create_rectangular_array(world: &mut BddWorld, args: &StepArgs) -> Resul
     world.p47.rect_spacing_y_mm = spacing_y_mm;
 
     let out = {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".into()))?;
-        let src_id = primary_model_id(project)?;
+        let src_id = primary_model_id(
+            world
+                .project_doc()
+                .ok_or_else(|| StepError::MissingState("project".into()))?,
+        )?;
         let spec = PartPatternSpec::Rectangular2D {
             pattern_id: "pat_rect_1".to_string(),
             source: PartSelector::whole_model(src_id),
@@ -282,12 +280,8 @@ fn when_create_rectangular_array(world: &mut BddWorld, args: &StepArgs) -> Resul
             spacing_y_mm,
             alternating_mirror_x: false,
         };
-        let out = world.driver.p47_execute(
-            project,
-            &world.model_files,
-            P47CoreRequest::ApplyPartPattern { setup_id, spec },
-        )?;
-        switch_outer_contour_ops_to_silhouettes(project, setup_idx);
+        let out = world.dispatch_p47(P47CoreRequest::ApplyPartPattern { setup_id, spec })?;
+        world.with_project_setup(|p| switch_outer_contour_ops_to_silhouettes(p, setup_idx));
         out
     };
     world.mark_driver_exercised();
@@ -546,8 +540,7 @@ fn inspect_setup_toolpaths(
     setup_idx: usize,
 ) -> Result<Vec<ToolpathInspectionReport>, StepError> {
     let op_count = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.operations.len())
         .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
@@ -598,11 +591,11 @@ fn when_create_polar_array(world: &mut BddWorld) -> Result<(), StepError> {
     world.p47.polar_center_xy_mm = center_xy_mm;
     world.p47.polar_radius_mm = radius_mm;
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let src_id = primary_model_id(project)?;
+    let src_id = primary_model_id(
+        world
+            .project_doc()
+            .ok_or_else(|| StepError::MissingState("project".into()))?,
+    )?;
     let spec = PartPatternSpec::Polar2D {
         pattern_id: "pat_polar_1".to_string(),
         source: PartSelector::whole_model(src_id),
@@ -613,11 +606,7 @@ fn when_create_polar_array(world: &mut BddWorld) -> Result<(), StepError> {
         sweep_deg,
         rotate_instances: true,
     };
-    let out = world.driver.p47_execute(
-        project,
-        &world.model_files,
-        P47CoreRequest::ApplyPartPattern { setup_id, spec },
-    )?;
+    let out = world.dispatch_p47(P47CoreRequest::ApplyPartPattern { setup_id, spec })?;
     world.mark_driver_exercised();
     let P47CoreOutcome::PatternApplied(pat) = out else {
         return Err(StepError::Execution(
@@ -636,11 +625,11 @@ fn when_update_polar_array(world: &mut BddWorld) -> Result<(), StepError> {
     world.p47.polar_updated_count = updated_count;
     world.p47.polar_updated_sweep_deg = updated_sweep_deg;
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let src_id = primary_model_id(project)?;
+    let src_id = primary_model_id(
+        world
+            .project_doc()
+            .ok_or_else(|| StepError::MissingState("project".into()))?,
+    )?;
     let spec = PartPatternSpec::Polar2D {
         pattern_id: "pat_polar_1".to_string(),
         source: PartSelector::whole_model(src_id),
@@ -651,11 +640,7 @@ fn when_update_polar_array(world: &mut BddWorld) -> Result<(), StepError> {
         sweep_deg: updated_sweep_deg,
         rotate_instances: true,
     };
-    let out = world.driver.p47_execute(
-        project,
-        &world.model_files,
-        P47CoreRequest::ApplyPartPattern { setup_id, spec },
-    )?;
+    let out = world.dispatch_p47(P47CoreRequest::ApplyPartPattern { setup_id, spec })?;
     world.mark_driver_exercised();
     let P47CoreOutcome::PatternApplied(pat) = out else {
         return Err(StepError::Execution(
@@ -668,18 +653,10 @@ fn when_update_polar_array(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn when_clear_part_pattern(world: &mut BddWorld) -> Result<(), StepError> {
     let (_setup_idx, setup_id) = active_setup_id(world)?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let out = world.driver.p47_execute(
-        project,
-        &world.model_files,
-        P47CoreRequest::ClearPartPattern {
-            setup_id,
-            pattern_id: Some("pat_polar_1".to_string()),
-        },
-    )?;
+    let out = world.dispatch_p47(P47CoreRequest::ClearPartPattern {
+        setup_id,
+        pattern_id: Some("pat_polar_1".to_string()),
+    })?;
     world.mark_driver_exercised();
     let P47CoreOutcome::PatternCleared(clr) = out else {
         return Err(StepError::Execution(
@@ -981,11 +958,11 @@ fn when_create_mirrored_instance(world: &mut BddWorld) -> Result<(), StepError> 
     let (setup_idx, setup_id) = active_setup_id(world)?;
     let offset_mm = world.p47.mirror_axis_offset_mm;
     let out = {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".into()))?;
-        let src_id = primary_model_id(project)?;
+        let src_id = primary_model_id(
+            world
+                .project_doc()
+                .ok_or_else(|| StepError::MissingState("project".into()))?,
+        )?;
         let spec = PartPatternSpec::Mirror {
             pattern_id: "pat_mirror_1".to_string(),
             source: PartSelector::whole_model(src_id),
@@ -993,12 +970,8 @@ fn when_create_mirrored_instance(world: &mut BddWorld) -> Result<(), StepError> 
             offset_mm,
             keep_original: true,
         };
-        let out = world.driver.p47_execute(
-            project,
-            &world.model_files,
-            P47CoreRequest::ApplyPartPattern { setup_id, spec },
-        )?;
-        switch_outer_contour_ops_to_silhouettes(project, setup_idx);
+        let out = world.dispatch_p47(P47CoreRequest::ApplyPartPattern { setup_id, spec })?;
+        world.with_project_setup(|p| switch_outer_contour_ops_to_silhouettes(p, setup_idx));
         out
     };
     world.mark_driver_exercised();
@@ -1118,11 +1091,11 @@ fn when_attempt_single_part_pattern_fault(
     fault: PartPatternFault,
 ) -> Result<(), StepError> {
     let (_setup_idx, setup_id) = active_setup_id(world)?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let src_id = primary_model_id(project)?;
+    let src_id = primary_model_id(
+        world
+            .project_doc()
+            .ok_or_else(|| StepError::MissingState("project".into()))?,
+    )?;
     let bad_spec = match fault {
         PartPatternFault::NonPositiveCount => PartPatternSpec::Rectangular2D {
             pattern_id: "pat_invalid_count".to_string(),
@@ -1143,14 +1116,10 @@ fn when_attempt_single_part_pattern_fault(
             alternating_mirror_x: false,
         },
     };
-    let out = world.driver.p47_execute(
-        project,
-        &world.model_files,
-        P47CoreRequest::AttemptInvalidPartPattern {
-            setup_id,
-            spec: bad_spec,
-        },
-    )?;
+    let out = world.dispatch_p47(P47CoreRequest::AttemptInvalidPartPattern {
+        setup_id,
+        spec: bad_spec,
+    })?;
     world.mark_driver_exercised();
     let P47CoreOutcome::Rejected(rej) = out else {
         return Err(StepError::Execution("expected Rejected outcome".into()));
@@ -1316,15 +1285,7 @@ fn when_nest_parts_onto_fixed_sheet_with_stock_sync(
         ],
     };
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let out = world.driver.p47_execute(
-        project,
-        &world.model_files,
-        P47CoreRequest::NestSheet { setup_id, spec },
-    )?;
+    let out = world.dispatch_p47(P47CoreRequest::NestSheet { setup_id, spec })?;
     world.mark_driver_exercised();
     let P47CoreOutcome::SheetNested(nest) = out else {
         return Err(StepError::Execution("expected SheetNested outcome".into()));
@@ -1514,15 +1475,7 @@ fn when_nest_parts_with_grain_mode(
             },
         ],
     };
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let out = world.driver.p47_execute(
-        project,
-        &world.model_files,
-        P47CoreRequest::NestSheet { setup_id, spec },
-    )?;
+    let out = world.dispatch_p47(P47CoreRequest::NestSheet { setup_id, spec })?;
     world.mark_driver_exercised();
     let P47CoreOutcome::SheetNested(nest) = out else {
         return Err(StepError::Execution("expected SheetNested outcome".into()));
@@ -1638,15 +1591,7 @@ fn when_nest_parts_onto_fixed_sheet_overflow(world: &mut BddWorld) -> Result<(),
             },
         ],
     };
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let out = world.driver.p47_execute(
-        project,
-        &world.model_files,
-        P47CoreRequest::NestSheet { setup_id, spec },
-    )?;
+    let out = world.dispatch_p47(P47CoreRequest::NestSheet { setup_id, spec })?;
     world.mark_driver_exercised();
     let P47CoreOutcome::SheetNested(nest) = out else {
         return Err(StepError::Execution("expected SheetNested outcome".into()));
@@ -1765,10 +1710,7 @@ fn given_adjacent_nested_parts_setup(world: &mut BddWorld) -> Result<(), StepErr
 
 fn given_shared_holding_tabs_enabled(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     let tool_d = project
         .setups
         .get(setup_idx)
@@ -1811,6 +1753,7 @@ fn given_shared_holding_tabs_enabled(world: &mut BddWorld) -> Result<(), StepErr
             shared_tab_max_gap_mm: Some(ParamLength::from_mm(tool_d + 4.0)),
         };
     }
+    drop(project);
     world.p47.shared_tabs_enabled = true;
     refresh_composed_cad_for_setup(world, setup_idx)?;
     Ok(())
@@ -2007,18 +1950,10 @@ fn when_attempt_single_sheet_nest_fault(
         SheetNestFault::NegativeToolClearance => bad_spec.tool_diameter_mm = Some(-3.0),
         SheetNestFault::NegativeBorderMargin => bad_spec.border_margin_mm = -2.0,
     }
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let out = world.driver.p47_execute(
-        project,
-        &world.model_files,
-        P47CoreRequest::AttemptInvalidSheetNest {
-            setup_id,
-            spec: bad_spec,
-        },
-    )?;
+    let out = world.dispatch_p47(P47CoreRequest::AttemptInvalidSheetNest {
+        setup_id,
+        spec: bad_spec,
+    })?;
     world.mark_driver_exercised();
     let P47CoreOutcome::Rejected(rej) = out else {
         return Err(StepError::Execution("expected Rejected outcome".into()));

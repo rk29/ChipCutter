@@ -1071,7 +1071,7 @@ fn run_simulated_stock_probe(args: MeasureArgs) -> Result<CliExitCode, Box<dyn s
             .primary_part_model()
             .and_then(|m| part_cads.get(&m.id))
             .unwrap_or(&empty_cad);
-        let sim_res = parse_sim_resolution(&args.resolution);
+        let sim_res = parse_sim_resolution(&args.resolution)?;
         let sim_backend = parse_sim_backend(&args.backend)?;
         let chosen_engine = match args.engine.as_deref() {
             Some(raw) => parse_sim_engine(raw)?,

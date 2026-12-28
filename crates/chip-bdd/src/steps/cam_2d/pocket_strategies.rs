@@ -740,8 +740,7 @@ fn then_analytical_previous_tool_rest_verified(world: &mut BddWorld) -> Result<(
 
     {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = project
             .setups

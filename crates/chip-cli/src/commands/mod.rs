@@ -51,8 +51,8 @@ pub fn load_setup_cad_doc(
     Ok(compose_setup_cad_document(proj, idx, &part_cads)?.doc)
 }
 
-pub fn parse_sim_resolution(raw: &str) -> SimResolution {
-    SimResolution::from_str_loose(raw).unwrap_or(SimResolution::Standard)
+pub fn parse_sim_resolution(raw: &str) -> Result<SimResolution, String> {
+    SimResolution::from_str_loose(raw)
 }
 
 pub fn parse_sim_engine(raw: &str) -> Result<SimEngineKind, String> {

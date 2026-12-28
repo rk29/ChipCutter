@@ -88,8 +88,7 @@ fn when_enable_rotary_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let stock_len = lx.max(ly) + 12.0;
 
     let project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     let stock = StockConfig::FixedCylinder {
@@ -271,16 +270,15 @@ fn when_assign_rotary_op_to_3axis_setup(world: &mut BddWorld) -> Result<(), Step
         .copied()
         .ok_or_else(|| StepError::Execution("empty rotary op kinds".to_string()))?;
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    project.setups[0].rotary.mode = RotaryDriveMode::Disabled3Axis;
+    {
+        let mut project = world.edit_project_doc()?;
+        project.setups[0].rotary.mode = RotaryDriveMode::Disabled3Axis;
 
-    let tool_id = find_ball_endmill_id(project)?;
-    let mut op = Operation::new("op_rot_bad", "Rotary Op On 3-Axis Setup", op_kind);
-    op.tool_id = Some(tool_id);
-    project.setups[0].operations.push(op);
+        let tool_id = find_ball_endmill_id(&project)?;
+        let mut op = Operation::new("op_rot_bad", "Rotary Op On 3-Axis Setup", op_kind);
+        op.tool_id = Some(tool_id);
+        project.setups[0].operations.push(op);
+    }
     world.cam_2d.expected_validation_error =
         Some(then_validation_fails_with_rotary_requirement_error);
     Ok(())

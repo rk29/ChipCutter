@@ -77,8 +77,7 @@ fn then_circular_silhouette_no_corner_air_cuts(world: &mut BddWorld) -> Result<(
         .ok_or_else(|| StepError::MissingState(format!("{label} tool_radius_mm")))?;
 
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
@@ -177,8 +176,7 @@ fn then_adaptive3d_honors_box_containment_mode(
 
     let half_stock = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let doc = world
             .cad_doc
@@ -260,8 +258,7 @@ fn then_adaptive3d_honors_cylindrical_stock(world: &mut BddWorld) -> Result<(), 
     let cyl_off = params.boundary_offset_mm.unwrap_or(0.0);
 
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
@@ -300,8 +297,7 @@ fn then_hollow_ring_filled_machines_interior_void(world: &mut BddWorld) -> Resul
 
     {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let doc = world
             .cad_doc
@@ -366,8 +362,7 @@ fn then_hollow_ring_unfilled_skips_interior_void(world: &mut BddWorld) -> Result
 
     {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let doc = world
             .cad_doc

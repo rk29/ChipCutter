@@ -109,8 +109,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 fn when_start_background_toolpath_generation(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -208,8 +207,7 @@ fn then_background_generation_reports_progress_and_completes(
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p45_m3.bg_gen_outcome".to_string()))?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_background_generation_completed(
         outcome,
@@ -224,8 +222,7 @@ fn then_background_generation_reports_progress_and_completes(
 
 fn when_start_and_cancel_background_generation(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -346,8 +343,7 @@ fn then_background_cancel_stops_cleanly(world: &mut BddWorld) -> Result<(), Step
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p45_m3.bg_cancel_outcome".to_string()))?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_background_cancel_clean(
         outcome,
@@ -392,8 +388,7 @@ fn snapshot_cached_op(
 fn when_edit_cutting_params_on_second_op(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     let op0_before = snapshot_cached_op(world, &project, setup_idx, 0)?;
@@ -477,8 +472,7 @@ fn when_edit_cutting_params_on_second_op(world: &mut BddWorld) -> Result<(), Ste
 fn when_link_keepout_and_regenerate_toolpaths(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     let op0_before = snapshot_cached_op(world, &project, setup_idx, 0)?;
@@ -769,8 +763,7 @@ fn capture_selective_regen_gen2_if_needed(world: &mut BddWorld) -> Result<(), St
         return Ok(());
     }
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let setup_idx = world.active_setup_idx;
     let op0_after_gen2 = snapshot_cached_op(world, project, setup_idx, 0)?;

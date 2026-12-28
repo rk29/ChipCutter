@@ -604,10 +604,7 @@ fn given_op_bound_to_multibody_feature(world: &mut BddWorld) -> Result<(), StepE
         .bind_loop_for_model(Some("model_1"), outer_loop_id)
         .ok_or_else(|| StepError::Execution("bind outer loop on target body".into()))?;
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let tool_id = project
         .tools
         .first()
@@ -628,6 +625,7 @@ fn given_op_bound_to_multibody_feature(world: &mut BddWorld) -> Result<(), StepE
     op.passes.max_stepdown = chip_math::ParamLength::from_mm(4.0);
     op.heights.bottom = chip_cam::HeightSpec::new(chip_cam::HeightReference::ModelTop, -4.0);
     project.setups[0].operations.push(op);
+    drop(project);
     world.cad_state.multi_body.bound_op_id = "op_body_contour".to_string();
     Ok(())
 }
@@ -641,8 +639,7 @@ fn when_reposition_targeted_body(world: &mut BddWorld) -> Result<(), StepError> 
     let new_pose = SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [dx, dy, 0.0]);
 
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     world.driver.set_setup_part_pose(
         &mut project,
@@ -768,8 +765,7 @@ fn then_sibling_bodies_remain_at_prior_positions(world: &mut BddWorld) -> Result
 fn then_op_aligns_with_moved_body(world: &mut BddWorld) -> Result<(), StepError> {
     let (prior_aabb, shift, op_idx) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let prior_aabb = world
             .cad_state
@@ -984,8 +980,7 @@ fn when_reload_first_model_with_moved_feature(world: &mut BddWorld) -> Result<()
     let v2_bytes = step_v2.into_bytes();
 
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let outcome = world.driver.reload_project_model(
         &mut project,
@@ -1092,8 +1087,7 @@ pub fn verify_sibling_model_preserved_on_reload(
 
 fn then_reloaded_op_rebinds_and_flagged_dirty(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let st = &world.cad_state.multi_body;
     let doc_a = st
@@ -1117,8 +1111,7 @@ fn then_sibling_model_preserves_placement_and_selections(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let st = &world.cad_state.multi_body;
     let expected_pl = st

@@ -201,10 +201,8 @@ fn given_pure_2d_curved_text_setup(world: &mut BddWorld) -> Result<(), StepError
 }
 
 fn append_flat_depth_vcarve_op(world: &mut BddWorld, flat_depth_mm: f64) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     let vbit = project
         .tools
         .iter()
@@ -244,10 +242,11 @@ fn append_flat_depth_vcarve_op(world: &mut BddWorld, flat_depth_mm: f64) -> Resu
 
     let setup = project
         .setups
-        .get_mut(world.active_setup_idx)
+        .get_mut(active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     setup.operations.push(op);
 
+    drop(project);
     world.p52.vcarve_cutter_radius_mm = Some(cutter_r);
     world.record_observation("vcarve_flat_depth_mm", format!("{flat_depth_mm:.3}"));
     world.record_observation("vcarve_cutter_radius_mm", format!("{cutter_r:.3}"));
@@ -277,24 +276,24 @@ fn given_active_post_dialect_and_units(
     let mut profile = resolve_post_profile(base_id, None)
         .map_err(|e| StepError::Execution(format!("resolve post profile '{base_id}': {e}")))?;
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     let setup = project
         .setups
-        .get_mut(world.active_setup_idx)
+        .get_mut(active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     setup.post_profile = base_id.to_string();
 
     match units {
         P52PostUnits::Metric => {
+            drop(project);
             world.p52.custom_post_profile = None;
         }
         P52PostUnits::Inch => {
             profile.id = format!("{base_id}_p52_inch");
             profile.units = PostUnits::Inch;
             profile.is_builtin = false;
+            drop(project);
             world.p52.custom_post_profile = Some(profile);
         }
     }
@@ -311,8 +310,8 @@ fn when_post_gcode_for_dialect(
     let profile = resolve_post_profile(profile_id, None)
         .map_err(|e| StepError::Execution(format!("resolve post profile '{profile_id}': {e}")))?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -326,7 +325,7 @@ fn when_post_gcode_for_dialect(
     let files = world
         .driver
         .post_project_setup(DriverPostRequest {
-            project,
+            project: &project,
             setup_idx: world.active_setup_idx,
             cad_doc,
             cad_revision: world.cad_revision,

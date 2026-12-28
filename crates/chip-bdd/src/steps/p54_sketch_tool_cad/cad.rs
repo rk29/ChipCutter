@@ -133,7 +133,7 @@ fn install_step_model(
         .load_step_bytes(file_name, &bytes, DEFAULT_TESS_CHORD_TOL_MM)
         .map_err(|e| StepError::Execution(format!("load {file_name}: {e}")))?;
     let sha = compute_sha256_hex(&bytes);
-    let project = world.ensure_contextual_project();
+    let mut project = world.edit_contextual_project();
     project
         .models
         .push(ModelEntry::new(model_id, file_name, &sha));
@@ -145,6 +145,7 @@ fn install_step_model(
         doc.aabb_mm.min,
         doc.aabb_mm.max,
     );
+    drop(project);
     world.set_primary_model_bytes(file_name, bytes);
     world.cad_doc = Some(doc);
     world.cursor.active_model_id = Some(model_id.to_string());
@@ -428,10 +429,7 @@ fn apply_measured_pocket_floor_helper(world: &mut BddWorld) -> Result<(), StepEr
         .map_err(|e| StepError::Assertion(format!("query_setup_inspection failed: {e}")))?;
 
     let prev_z_wcs = {
-        let proj = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut proj = world.edit_project_doc()?;
         let op = proj
             .setups
             .get_mut(setup_idx)
@@ -449,8 +447,7 @@ fn apply_measured_pocket_floor_helper(world: &mut BddWorld) -> Result<(), StepEr
     };
 
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world.cad_doc.as_ref();
     let res = world.driver.apply_measured_operation_bottom_height(
@@ -765,8 +762,7 @@ fn resolve_active_op_bottom_z_wcs(world: &mut BddWorld) -> Result<f64, StepError
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, setup_idx))?
         .map_err(|e| StepError::Assertion(format!("query_setup_inspection failed: {e}")))?;
     let spec = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.get(op_idx))
         .map(|o| o.heights.bottom.clone())

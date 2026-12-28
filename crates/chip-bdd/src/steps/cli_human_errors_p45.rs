@@ -161,8 +161,8 @@ fn when_run_human_inspect_cmd(
     cmd: CliHumanInspectCmd,
 ) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let expected_setup_id = project
         .setups
@@ -182,7 +182,7 @@ fn when_run_human_inspect_cmd(
     let record =
         world
             .driver
-            .cli_run_human_inspect_cmd(cmd, project, model_bytes, &world.model_files)?;
+            .cli_run_human_inspect_cmd(cmd, &project, model_bytes, &world.model_files)?;
     world.mark_driver_exercised();
     world.cli_human_errors.inspect.expected_setup_id = expected_setup_id;
     world.cli_human_errors.inspect.expected_op_id = expected_op_id;
@@ -195,8 +195,8 @@ fn when_run_human_catalog_cmd(
     cmd: CliHumanCatalogCmd,
 ) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let model_bytes = world
         .primary_model_bytes
@@ -205,7 +205,7 @@ fn when_run_human_catalog_cmd(
     let record =
         world
             .driver
-            .cli_run_human_catalog_cmd(cmd, project, model_bytes, &world.model_files)?;
+            .cli_run_human_catalog_cmd(cmd, &project, model_bytes, &world.model_files)?;
     world.mark_driver_exercised();
     world.cli_human_errors.catalog.outputs.insert(cmd, record);
     Ok(())
@@ -216,8 +216,8 @@ fn when_run_human_pipeline_cmd(
     cmd: CliHumanPipelineCmd,
 ) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let model_bytes = world
         .primary_model_bytes
@@ -231,7 +231,7 @@ fn when_run_human_pipeline_cmd(
         .map(|p| p.gcode_text.as_str());
     let record = world.driver.cli_run_human_pipeline_cmd(
         cmd,
-        project,
+        &project,
         model_bytes,
         &world.model_files,
         gcode_text,
@@ -243,16 +243,17 @@ fn when_run_human_pipeline_cmd(
 
 fn when_run_cli_error_case(world: &mut BddWorld, case: CliErrorCase) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let model_bytes = world
         .primary_model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let record = world
-        .driver
-        .cli_run_error_case(case, project, model_bytes, &world.model_files)?;
+    let record =
+        world
+            .driver
+            .cli_run_error_case(case, &project, model_bytes, &world.model_files)?;
     world.mark_driver_exercised();
     world.cli_human_errors.errors.records.insert(case, record);
     Ok(())
@@ -265,8 +266,8 @@ fn when_add_custom_fixture_via_cli(world: &mut BddWorld) -> Result<(), StepError
         .clone()
         .ok_or_else(|| StepError::MissingState("custom fixture mesh file".to_string()))?;
     let mut project = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let model_bytes = world
         .primary_model_bytes
@@ -286,8 +287,8 @@ fn when_add_custom_fixture_via_cli(world: &mut BddWorld) -> Result<(), StepError
 
 fn when_remove_workholding_fixture_via_cli(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let mut cap = world
         .cli_human_errors

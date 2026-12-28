@@ -540,10 +540,7 @@ fn given_secondary_part_model_exists(world: &mut BddWorld) -> Result<(), StepErr
     world
         .model_files
         .insert("secondary_part.step".to_string(), bytes);
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.models.push(ModelEntry::new(
         SECONDARY_MODEL_ID,
         "secondary_part.step",
@@ -553,10 +550,7 @@ fn given_secondary_part_model_exists(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 fn given_secondary_setup_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.setups.push(Setup::new(
         SECONDARY_SETUP_ID,
         "Secondary Setup",
@@ -566,10 +560,7 @@ fn given_secondary_setup_exists(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn given_primary_operation_suppressed(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let op = project
         .setups
         .first_mut()
@@ -580,10 +571,7 @@ fn given_primary_operation_suppressed(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn given_second_operation_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let tool_id = project
         .setups
         .first()
@@ -600,10 +588,7 @@ fn given_second_operation_exists(world: &mut BddWorld) -> Result<(), StepError> 
 }
 
 fn given_shared_keepout_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.avoid_regions.push(SharedAvoidRegion {
         id: SHARED_KEEPOUT_ID.to_string(),
         name: "Clamp Zone".to_string(),
@@ -617,20 +602,14 @@ fn given_shared_keepout_exists(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn given_unused_spare_cutter_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let spare = flat_endmill(SPARE_TOOL_ID, 9, 4.0).build();
     project.ensure_tool_embedded(&spare);
     Ok(())
 }
 
 fn given_cutting_preset_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let tool_id: ToolId = project
         .setups
         .first()
@@ -679,10 +658,7 @@ fn given_custom_step_fixture_attached(world: &mut BddWorld) -> Result<(), StepEr
     world
         .model_files
         .insert("custom_fixture.step".to_string(), bytes);
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let mut entry = ModelEntry::new("fixture_model_cli", "custom_fixture.step", &sha);
     entry.role = ModelRole::Fixture;
     project.models.push(entry);
@@ -724,7 +700,7 @@ fn find_declared_gcode(world: &BddWorld, label: &str) -> Result<String, StepErro
 }
 
 fn resolve_pocket_face_id(world: &BddWorld) -> Result<u32, StepError> {
-    if let Some(proj) = world.project.as_ref()
+    if let Some(proj) = world.project_doc()
         && let Some(op) = proj.setups.first().and_then(|s| s.operations.first())
     {
         for sel in &op.selections {
@@ -746,8 +722,7 @@ fn resolve_pocket_face_id(world: &BddWorld) -> Result<u32, StepError> {
 
 fn verify_machine_swap_reload_identical(world: &mut BddWorld) -> Result<(), StepError> {
     let original = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let reloaded = world
         .project_state
@@ -779,8 +754,8 @@ where
     ) -> CliParityAction<'a>,
 {
     let project = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let model_bytes = world
         .primary_model_bytes
@@ -859,8 +834,8 @@ fn when_cli_model_add(world: &mut BddWorld) -> Result<(), StepError> {
         false,
     )?;
     let project_clone = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let owned_model = world
         .primary_model_bytes
@@ -1184,8 +1159,8 @@ fn when_cli_fixture_attach(world: &mut BddWorld) -> Result<(), StepError> {
         false,
     )?;
     let project_clone = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let owned_model = world
         .primary_model_bytes

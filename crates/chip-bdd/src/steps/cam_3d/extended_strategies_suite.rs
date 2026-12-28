@@ -69,10 +69,11 @@ pub(super) fn given_beveled_edge_plate_model(world: &mut BddWorld) -> Result<(),
         .load_step_bytes(file_name, step_text.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
         .map_err(|e| StepError::Execution(format!("load beveled plate STEP: {e}")))?;
     let sha = compute_sha256_hex(step_text.as_bytes());
-    let project = world.ensure_contextual_project();
+    let mut project = world.edit_contextual_project();
     project
         .models
         .push(ModelEntry::new("model_bevel_plate", file_name, &sha));
+    drop(project);
     world.set_primary_model_bytes(file_name, step_text.into_bytes());
     world.cad_doc = Some(doc);
     world.cursor.active_model_id = Some("model_bevel_plate".to_string());
@@ -94,7 +95,7 @@ pub(super) fn apply_angled_one_way_climb_facing(world: &mut BddWorld) -> Result<
     let pass_angle = world.rng.f64_step("face_angled_deg", 15.0, 45.0, 15.0);
     let lz = world.cursor.require_model_features()?.size_mm.z;
     {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
             anchor: BoxAnchor27::TOP_CENTER,
         };
@@ -105,14 +106,11 @@ pub(super) fn apply_angled_one_way_climb_facing(world: &mut BddWorld) -> Result<
     let fm_id = fm.id.clone();
     let fm_preset = fm.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&fm);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.name = "Angled Face Mill".to_string();
     op.tool_id = Some(fm_id);
     op.preset_id = fm_preset;
@@ -128,6 +126,7 @@ pub(super) fn apply_angled_one_way_climb_facing(world: &mut BddWorld) -> Result<
         p.finishing_stepdown = Some(ParamLength::from_mm(0.3));
     }
 
+    drop(op);
     let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
     st.facing_op_idx = Some(op_idx);
     st.facing_angle_deg = pass_angle;
@@ -139,7 +138,7 @@ pub(super) fn apply_angled_one_way_climb_facing(world: &mut BddWorld) -> Result<
 /// un-faced top collision.
 fn ensure_bevel_plate_margin_stock(world: &mut BddWorld) -> Result<String, StepError> {
     let lz = world.cursor.require_model_features()?.size_mm.z;
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
@@ -193,17 +192,14 @@ pub(super) fn given_margin_hole_drill_cycle(
     let drill_5_preset = drill_5.presets.first().map(|p| p.id.clone());
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         if !matches!(cycle, MarginDrillCycleKind::SpotDrillWithDwell) {
             project.ensure_tool_embedded(&drill_5);
         }
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     match cycle {
         MarginDrillCycleKind::SpotDrillWithDwell => {
             op.name = "Spot Drill with Dwell".to_string();
@@ -229,6 +225,7 @@ pub(super) fn given_margin_hole_drill_cycle(
                 p.dwell_seconds = 0.4;
                 p.tip_breakthrough = false;
             }
+            drop(op);
             let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
             st.spot_drill_op_idx = Some(op_idx);
         }
@@ -249,6 +246,7 @@ pub(super) fn given_margin_hole_drill_cycle(
                 p.cycle_kind = DrillCycleKind::Simple;
                 p.tip_breakthrough = false;
             }
+            drop(op);
             let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
             st.simple_drill_op_idx = Some(op_idx);
         }
@@ -272,6 +270,7 @@ pub(super) fn given_margin_hole_drill_cycle(
                 p.min_peck_depth = ParamLength::from_mm(1.0);
                 p.tip_breakthrough = false;
             }
+            drop(op);
             let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
             st.dec_peck_op_idx = Some(op_idx);
         }
@@ -293,15 +292,12 @@ pub(super) fn given_auto_by_tool_margin_bore(world: &mut BddWorld) -> Result<(),
     let flat_6_preset = flat_6.presets.first().map(|p| p.id.clone());
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&flat_6);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.name = "Auto-By-Tool Helical Bore".to_string();
     op.tool_id = Some(flat_6_id);
     op.preset_id = flat_6_preset;
@@ -319,6 +315,7 @@ pub(super) fn given_auto_by_tool_margin_bore(world: &mut BddWorld) -> Result<(),
         p.bore_spring_pass = true;
     }
 
+    drop(op);
     let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
     st.auto_bore_op_idx = Some(op_idx);
     Ok(())
@@ -349,7 +346,7 @@ pub(super) fn given_modeled_face_chamfer(world: &mut BddWorld) -> Result<(), Ste
     };
 
     {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
             anchor: BoxAnchor27::TOP_CENTER,
         };
@@ -363,14 +360,11 @@ pub(super) fn given_modeled_face_chamfer(world: &mut BddWorld) -> Result<(), Ste
     let chamf_id = chamf_tool.id.clone();
     let chamf_preset = chamf_tool.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&chamf_tool);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.name = "Modeled-Face Chamfer".to_string();
     op.tool_id = Some(chamf_id);
     op.preset_id = chamf_preset;
@@ -386,6 +380,7 @@ pub(super) fn given_modeled_face_chamfer(world: &mut BddWorld) -> Result<(), Ste
         p.check_adjacent_walls = true;
     }
 
+    drop(op);
     let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
     st.modeled_chamfer_op_idx = Some(op_idx);
     Ok(())
@@ -417,15 +412,12 @@ pub(super) fn given_compensated_margin_curve_trace(world: &mut BddWorld) -> Resu
     let chamf_id = chamf_tool.id.clone();
     let chamf_preset = chamf_tool.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&chamf_tool);
         project.sketches.push(sk_trace);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.name = "Compensated Curve Trace".to_string();
     op.tool_id = Some(chamf_id);
     op.preset_id = chamf_preset;
@@ -443,6 +435,7 @@ pub(super) fn given_compensated_margin_curve_trace(world: &mut BddWorld) -> Resu
         p.trace_axial_offset = ParamLength::from_mm(-0.4);
     }
 
+    drop(op);
     let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
     st.trace_op_idx = Some(op_idx);
     Ok(())
@@ -484,14 +477,11 @@ pub(super) fn given_spiral_wear_contour(world: &mut BddWorld) -> Result<(), Step
     let flat_6_id = flat_6.id.clone();
     let flat_6_preset = flat_6.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&flat_6);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.name = "Spiral Wear Contour".to_string();
     op.tool_id = Some(flat_6_id);
     op.preset_id = flat_6_preset;
@@ -519,6 +509,7 @@ pub(super) fn given_spiral_wear_contour(world: &mut BddWorld) -> Result<(), Step
         p.repeat_finish_pass = true;
     }
 
+    drop(op);
     let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
     st.contour_op_idx = Some(op_idx);
     Ok(())
@@ -699,7 +690,7 @@ pub(super) fn given_advisor_single_hazard(
         .ok_or_else(|| StepError::Execution("no built-in machine definitions found".to_string()))?;
 
     let setup_id = {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.wcs.origin = WcsOriginMode::StockBoxPoint {
             anchor: BoxAnchor27::TOP_CENTER,
         };
@@ -778,10 +769,7 @@ pub(super) fn given_advisor_single_hazard(
         }));
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.machine_id = Some(machine.id.clone());
         project.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
         match hazard {
@@ -800,7 +788,7 @@ pub(super) fn given_advisor_single_hazard(
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     match hazard {
         AdvisorSingleHazardKind::ToolDeflectionSnap => {
             op.name = "Hazard - Deflection".to_string();
@@ -894,6 +882,7 @@ pub(super) fn given_advisor_single_hazard(
         }
     }
 
+    drop(op);
     world.keepout_reach.advisor_use_model = false;
     world.cam_3d.advisor = Some(MachinabilityAdvisorState {
         machine,
@@ -1056,8 +1045,7 @@ fn ensure_stepped_shelf_overhang_and_prerough(
     op_idx: usize,
 ) -> Result<usize, StepError> {
     let has_prerough = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(world.active_setup_idx))
         .is_some_and(|s| s.operations.iter().any(|o| o.id == "op_s8_prerough"));
     if has_prerough {
@@ -1092,10 +1080,7 @@ fn ensure_stepped_shelf_overhang_and_prerough(
     let rough_preset = rough_tool.presets.first().map(|p| p.id.clone());
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.models = vec![ModelEntry::new("model_shelf_overhang", file_name, &sha)];
         project.ensure_tool_embedded(&rough_tool);
     }
@@ -1121,9 +1106,10 @@ fn ensure_stepped_shelf_overhang_and_prerough(
         p.detect_flats = true;
     }
 
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.operations.insert(op_idx, rough_op);
     let shifted = op_idx + 1;
+    drop(setup);
     world.cursor.active_op_idx = Some(shifted);
     Ok(shifted)
 }
@@ -1141,14 +1127,11 @@ pub(super) fn apply_multi_pass_spring_deburr(world: &mut BddWorld) -> Result<(),
     let chamf_id = chamf.id.clone();
     let chamf_preset = chamf.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&chamf);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(chamf_id);
     op.preset_id = chamf_preset;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
@@ -1164,6 +1147,7 @@ pub(super) fn apply_multi_pass_spring_deburr(world: &mut BddWorld) -> Result<(),
         ..Deburr3DParams::default()
     }));
 
+    drop(op);
     let st = world
         .cam_3d
         .extended
@@ -1197,14 +1181,11 @@ pub(super) fn apply_cusp_driven_undercut_leadout(world: &mut BddWorld) -> Result
     let lolli_id = lolli.id.clone();
     let lolli_preset = lolli.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&lolli);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(lolli_id);
     op.preset_id = lolli_preset;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
@@ -1218,6 +1199,7 @@ pub(super) fn apply_cusp_driven_undercut_leadout(world: &mut BddWorld) -> Result
         ..Undercut3DParams::default()
     }));
 
+    drop(op);
     let st = world
         .cam_3d
         .extended

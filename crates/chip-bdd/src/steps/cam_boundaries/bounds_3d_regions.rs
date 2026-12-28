@@ -93,8 +93,7 @@ fn resolve_model_bbox_boundary_pair(world: &BddWorld) -> Result<ModelBboxBoundar
         .ok_or_else(|| StepError::MissingState("FullPart per_side_offsets_mm".to_string()))?;
 
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
@@ -293,8 +292,7 @@ pub(super) fn then_collapsed_model_bounding_box_warns(
     let tool_r = params.tool_radius_mm.unwrap_or(3.0);
 
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc

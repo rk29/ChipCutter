@@ -198,8 +198,7 @@ fn then_vcarve_clearing_endmill_clears_interior_inset(
 
     {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let op = &project.setups[setup_idx].operations[0];
         let configured_clear_id = match op.resolved_strategy() {

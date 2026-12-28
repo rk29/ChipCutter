@@ -270,8 +270,7 @@ fn then_analytical_previous_tool_adaptive3d_rest_verified(
 
     {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let rest_op = project
             .setups

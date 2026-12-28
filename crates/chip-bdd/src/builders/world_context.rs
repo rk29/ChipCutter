@@ -39,7 +39,7 @@ use crate::{
     driver::DriverSimSetupRequest,
     gen_ctx::GenCtx,
     registry::StepError,
-    world::BddWorld,
+    world::{BddWorld, OpGuard, SetupGuard},
 };
 
 /// Setup axis / workflow kind used by contextual setup steps.
@@ -186,10 +186,12 @@ pub fn attach_model_archetype(
     let sha = compute_sha256_hex(&generated.bytes);
     let file_name = generated.features.file_name.clone();
 
-    let project = world.ensure_contextual_project();
-    project
-        .models
-        .push(ModelEntry::new(&model_id, &file_name, &sha));
+    {
+        let mut project = world.edit_contextual_project();
+        project
+            .models
+            .push(ModelEntry::new(&model_id, &file_name, &sha));
+    }
 
     world.set_primary_model_bytes(&file_name, generated.bytes);
     world.cad_doc = Some(generated.doc);
@@ -210,13 +212,15 @@ pub fn attach_secondary_model_bytes(
     is_fixture: bool,
 ) -> Result<(), StepError> {
     let sha = compute_sha256_hex(&bytes);
-    let project = world.ensure_contextual_project();
-    let entry = if is_fixture {
-        ModelEntry::new_fixture(model_id, rel_path, &sha)
-    } else {
-        ModelEntry::new(model_id, rel_path, &sha)
-    };
-    project.models.push(entry);
+    {
+        let mut project = world.edit_contextual_project();
+        let entry = if is_fixture {
+            ModelEntry::new_fixture(model_id, rel_path, &sha)
+        } else {
+            ModelEntry::new(model_id, rel_path, &sha)
+        };
+        project.models.push(entry);
+    }
     world.register_model_bytes(rel_path, bytes);
     Ok(())
 }
@@ -232,7 +236,7 @@ pub fn add_contextual_setup(
     stock_preset: ContextStockPreset,
     tag: Option<SetupTag>,
 ) -> Result<usize, StepError> {
-    if world.project.is_none() {
+    if world.project_doc().is_none() {
         world.reset_contextual_project();
     }
 
@@ -242,10 +246,12 @@ pub fn add_contextual_setup(
         let generated = build_prismatic_block(&mut world.rng, deep)?;
         let sha = compute_sha256_hex(&generated.bytes);
         let file_name = generated.features.file_name.clone();
-        let project = world.ensure_contextual_project();
-        project
-            .models
-            .push(ModelEntry::new("model_prismatic_block", &file_name, &sha));
+        {
+            let mut project = world.edit_contextual_project();
+            project
+                .models
+                .push(ModelEntry::new("model_prismatic_block", &file_name, &sha));
+        }
         world.set_primary_model_bytes(&file_name, generated.bytes);
         world.cad_doc = Some(generated.doc);
         world.cursor.active_model_id = Some("model_prismatic_block".to_string());
@@ -262,7 +268,7 @@ pub fn add_contextual_setup(
     }
 
     let features = world.cursor.model_features.clone();
-    let setup_num = world.project.as_ref().map_or(1, |p| p.setups.len() + 1);
+    let setup_num = world.project_doc().map_or(1, |p| p.setups.len() + 1);
     let setup_id = format!("setup_{setup_num}");
     let setup_name = format!("Setup {setup_num}");
     let mut setup = Setup::new(&setup_id, &setup_name, WorkOffsetSlot::G54);
@@ -343,7 +349,7 @@ pub fn add_contextual_setup(
     };
 
     let setup_idx = {
-        let project = world.ensure_contextual_project();
+        let mut project = world.edit_contextual_project();
         if stock_preset == ContextStockPreset::TwoSidedAllowanceBox {
             setup.wcs.orientation = WcsOrientationMode::ModelOrientation {
                 flip_z: false,
@@ -601,8 +607,7 @@ fn build_stock_and_wcs(
         }
         ContextStockPreset::Flipped180CarryoverBox => {
             let (xy_margin, op1_top, op1_bot) = world
-                .project
-                .as_ref()
+                .project_doc()
                 .and_then(|p| p.setups.first())
                 .map_or((3.0, 2.0, 3.0), |s| match &s.stock {
                     StockConfig::RelativeBox {
@@ -659,8 +664,7 @@ fn build_rotary_stock_and_wcs(
             let part_y = features.map_or(20.0, |f| f.size_mm.y.max(4.0));
             let mut xy_margin_override: Option<f64> = None;
             let (mut xy_margin, op1_top, op1_bot) = world
-                .project
-                .as_ref()
+                .project_doc()
                 .and_then(|p| p.setups.first())
                 .map_or((3.0, 2.0, 3.0), |s| match &s.stock {
                     StockConfig::RelativeBox {
@@ -680,20 +684,23 @@ fn build_rotary_stock_and_wcs(
                 xy_margin = m;
                 xy_margin_override = Some(m);
             }
-            if let Some(m) = xy_margin_override
-                && let Some(op1) = world.project.as_mut().and_then(|p| p.setups.first_mut())
-                && let StockConfig::RelativeBox {
-                    side_pos_x,
-                    side_neg_x,
-                    side_pos_y,
-                    side_neg_y,
-                    ..
-                } = &mut op1.stock
-            {
-                *side_pos_x = ParamLength::from_mm(m);
-                *side_neg_x = ParamLength::from_mm(m);
-                *side_pos_y = ParamLength::from_mm(m);
-                *side_neg_y = ParamLength::from_mm(m);
+            if let Some(m) = xy_margin_override {
+                world.with_project_setup(|p| {
+                    if let Some(op1) = p.setups.first_mut()
+                        && let StockConfig::RelativeBox {
+                            side_pos_x,
+                            side_neg_x,
+                            side_pos_y,
+                            side_neg_y,
+                            ..
+                        } = &mut op1.stock
+                    {
+                        *side_pos_x = ParamLength::from_mm(m);
+                        *side_neg_x = ParamLength::from_mm(m);
+                        *side_pos_y = ParamLength::from_mm(m);
+                        *side_neg_y = ParamLength::from_mm(m);
+                    }
+                });
             }
             // In Setup 2 (rotated +90 deg about X: +Z = model +Y, +Y = model -Z, +X = model +X):
             // - X margins remain `xy_margin`
@@ -835,8 +842,10 @@ pub fn resolve_or_embed_cutter(
     let features = world.cursor.model_features.clone();
     let tool = build_cutter_for_class(&mut world.rng, cutter_class, features.as_ref())?;
     let tool_id = tool.id.clone();
-    let project = world.ensure_contextual_project();
-    project.ensure_tool_embedded(&tool);
+    {
+        let mut project = world.edit_contextual_project();
+        project.ensure_tool_embedded(&tool);
+    }
     world.cursor.active_tool_id = Some(tool_id.0.clone());
     Ok(tool_id)
 }
@@ -1040,36 +1049,16 @@ fn build_cutter_for_class(
 
 // ── 4. Operation & Cursor Accessors ──────────────────────────────────────────────────────────────
 
-/// Returns a mutable reference to the active [`Setup`] pointed to by `world.cursor`.
-pub fn active_setup_mut(world: &mut BddWorld) -> Result<&mut Setup, StepError> {
+/// Returns a scoped mutable guard over the active [`Setup`] pointed to by `world.cursor`.
+pub fn active_setup_mut(world: &mut BddWorld) -> Result<SetupGuard<'_>, StepError> {
     let setup_idx = world.cursor.require_setup_idx()?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup_count = project.setups.len();
-    project.setups.get_mut(setup_idx).ok_or_else(|| {
-        StepError::MissingState(format!(
-            "active setup index {setup_idx} out of bounds (setups.len()={setup_count})"
-        ))
-    })
+    world.edit_setup_doc(setup_idx)
 }
 
-/// Returns a mutable reference to the active [`Operation`] pointed to by `world.cursor`.
-pub fn active_op_mut(world: &mut BddWorld) -> Result<&mut Operation, StepError> {
+/// Returns a scoped mutable guard over the active [`Operation`] pointed to by `world.cursor`.
+pub fn active_op_mut(world: &mut BddWorld) -> Result<OpGuard<'_>, StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup = project.setups.get_mut(setup_idx).ok_or_else(|| {
-        StepError::MissingState(format!("active setup index {setup_idx} out of bounds"))
-    })?;
-    setup.operations.get_mut(op_idx).ok_or_else(|| {
-        StepError::MissingState(format!(
-            "active operation index {op_idx} out of bounds in setup {setup_idx}"
-        ))
-    })
+    world.edit_op_doc(setup_idx, op_idx)
 }
 
 /// Appends a new operation of `kind` to the active setup, assigns `cutter` (defaulting to a
@@ -1099,8 +1088,7 @@ pub fn append_contextual_operation(
 
     let (tool_radius_mm, preset_id) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let tool = project.tool(&tool_id).ok_or_else(|| {
             StepError::MissingState(format!("embedded tool '{}' not found", tool_id.0))
@@ -1112,7 +1100,7 @@ pub fn append_contextual_operation(
     };
 
     let op_idx = {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         let next_idx = setup.operations.len();
         let op_id = format!("op_{}_{}", setup_idx + 1, next_idx + 1);
         let mut op = Operation::new(&op_id, name, kind);
@@ -1148,8 +1136,7 @@ pub fn apply_boundary_to_active_op(
 ) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
@@ -1166,12 +1153,12 @@ pub fn apply_boundary_to_active_op(
             size.x,
             size.y,
         );
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        project.sketches.push(sk);
-        world.cursor.active_sketch_idx = Some(project.sketches.len().saturating_sub(1));
+        let sk_idx = {
+            let mut project = world.edit_project_doc()?;
+            project.sketches.push(sk);
+            project.sketches.len().saturating_sub(1)
+        };
+        world.cursor.active_sketch_idx = Some(sk_idx);
         attached_sketch_id = Some(sketch_id);
     }
 
@@ -1185,7 +1172,7 @@ pub fn apply_boundary_to_active_op(
     }
 
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         if let Some(ref sk_id) = attached_sketch_id {
             op.selections.push(GeometrySelectionItem::SketchLayerAll {
                 sketch_id: sk_id.clone(),
@@ -1249,7 +1236,7 @@ pub fn add_fixture_to_active_setup(
             ),
             _ => (20.0, None, 10.0),
         };
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         let stock_d = match &setup.stock {
             StockConfig::FixedCylinder { diameter, .. } => diameter.value_mm,
             _ => 40.0,
@@ -1357,7 +1344,7 @@ pub fn add_fixture_to_active_setup(
         }
     };
 
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     match spec {
         ContextFixtureSpec::WorkholdingClampOverlappingCut => {
             setup.auto_avoid_fixtures_on_rapids = false;
@@ -1373,6 +1360,7 @@ pub fn add_fixture_to_active_setup(
     }
     setup.fixtures.push(fixture);
     let idx = setup.fixtures.len().saturating_sub(1);
+    drop(setup);
     world.cursor.active_fixture_idx = Some(idx);
     Ok(idx)
 }
@@ -1385,8 +1373,7 @@ pub fn apply_fault_to_active_op(
 ) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
@@ -1428,13 +1415,11 @@ pub fn apply_fault_to_active_op(
                     region_id: r.id.clone(),
                 })
                 .collect();
-            let project = world
-                .project
-                .as_mut()
-                .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            let mut project = world.edit_project_doc()?;
             project.sketches.push(sk);
 
-            let op = active_op_mut(world)?;
+            drop(project);
+            let mut op = active_op_mut(world)?;
             op.kind = OperationKind::Pocket2D;
             op.selections = selections;
             op.heights.clearance = HeightSpec::new(HeightReference::StockTop, -crash_depth);
@@ -1446,26 +1431,27 @@ pub fn apply_fault_to_active_op(
             if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
                 p.strategy = PocketStrategyKind::ContourParallel;
             }
+            drop(op);
             let params = world.cursor.op_params_mut((setup_idx, op_idx));
             params.fault_kind = Some(SimFaultKind::RapidBelowStockTop);
             params.fault_depth_mm = Some(crash_depth);
         }
         ContextFaultSpec::OverTolerancePartGouge => {
             let gouge_depth = world.rng.f64_step("ctx_gouge_excess_mm", 0.6, 2.0, 0.2);
-            let op = active_op_mut(world)?;
+            let mut op = active_op_mut(world)?;
             op.kind = OperationKind::Facing;
             op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
             op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -gouge_depth);
             op.passes.multiple_depths = false;
             op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+            drop(op);
             let params = world.cursor.op_params_mut((setup_idx, op_idx));
             params.fault_kind = Some(SimFaultKind::OverTolerancePartGouge);
             params.fault_depth_mm = Some(gouge_depth);
         }
         ContextFaultSpec::ShortStickoutDeepPocket => {
             let existing_tool = world
-                .project
-                .as_ref()
+                .project_doc()
                 .and_then(|p| p.setups.get(setup_idx))
                 .and_then(|s| s.operations.get(op_idx))
                 .and_then(|op| op.tool_id.clone())
@@ -1475,8 +1461,7 @@ pub fn apply_fault_to_active_op(
                 None => resolve_or_embed_cutter(world, ContextCutterClass::ShortStickoutEndmill)?,
             };
             let stickout = world
-                .project
-                .as_ref()
+                .project_doc()
                 .and_then(|p| p.tool(&tool_id))
                 .map_or(8.0, |t| t.stickout_length_mm);
             let cut_depth = stickout + world.rng.f64_step("ctx_holder_extra_mm", 4.0, 7.0, 1.0);
@@ -1508,13 +1493,11 @@ pub fn apply_fault_to_active_op(
                 })?
                 .id
                 .clone();
-            let project = world
-                .project
-                .as_mut()
-                .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            let mut project = world.edit_project_doc()?;
             project.sketches.push(sk);
 
-            let op = active_op_mut(world)?;
+            drop(project);
+            let mut op = active_op_mut(world)?;
             op.kind = OperationKind::Pocket2D;
             op.tool_id = Some(tool_id);
             op.selections = vec![GeometrySelectionItem::SketchRegion {
@@ -1528,14 +1511,14 @@ pub fn apply_fault_to_active_op(
             if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
                 p.strategy = PocketStrategyKind::ContourParallel;
             }
+            drop(op);
             let params = world.cursor.op_params_mut((setup_idx, op_idx));
             params.fault_kind = Some(SimFaultKind::ShortStickoutHolderCollision);
             params.fault_depth_mm = Some(cut_depth);
         }
         ContextFaultSpec::ExceedingFluteDepth => {
             let existing_tool = world
-                .project
-                .as_ref()
+                .project_doc()
                 .and_then(|p| p.setups.get(setup_idx))
                 .and_then(|s| s.operations.get(op_idx))
                 .and_then(|op| op.tool_id.clone())
@@ -1545,20 +1528,20 @@ pub fn apply_fault_to_active_op(
                 None => resolve_or_embed_cutter(world, ContextCutterClass::ShortFluteEndmill)?,
             };
             let flute_len = world
-                .project
-                .as_ref()
+                .project_doc()
                 .and_then(|p| p.tool(&tool_id))
                 .map_or(5.0, |t| t.geometry.flute_length_mm());
             let excess = world.rng.f64_step("ctx_flute_excess_mm", 2.0, 4.0, 0.5);
             let cut_depth = flute_len + excess;
             ensure_min_relative_stock_top_extra(world, cut_depth + 2.0)?;
 
-            let op = active_op_mut(world)?;
+            let mut op = active_op_mut(world)?;
             op.kind = OperationKind::Facing;
             op.tool_id = Some(tool_id);
             op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
             op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cut_depth);
             op.passes.multiple_depths = false;
+            drop(op);
             let params = world.cursor.op_params_mut((setup_idx, op_idx));
             params.fault_kind = Some(SimFaultKind::ExceedingFluteDepth);
             params.fault_depth_mm = Some(cut_depth);
@@ -1578,7 +1561,7 @@ fn ensure_min_relative_stock_top_extra(
         .model_features
         .as_ref()
         .map_or(16.0, |f| f.size_mm.z.max(4.0));
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     if let StockConfig::RelativeBox {
         top_offset_z,
         bottom_offset_z,

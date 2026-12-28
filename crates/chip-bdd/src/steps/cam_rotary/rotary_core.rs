@@ -89,7 +89,7 @@ fn given_rotary_setup_axis(world: &mut BddWorld, axis: RotaryAxisChoice) -> Resu
     let clearance_offset = world
         .rng
         .f64_step("clearance_radial_offset_mm", 10.0, 14.0, 1.0);
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::VOLUMETRIC_CENTER,
     };
@@ -140,16 +140,13 @@ fn given_rotary_2linear_pattern(
     let stepdown = world.rng.f64_step("max_stepdown_mm", 2.5, 3.5, 0.5);
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&ball_6mm);
     }
 
     let is_spiral = matches!(pattern, Rotary2LinearPattern::ContinuousSpiral);
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.tool_id = Some(tool_id);
         match pattern {
             Rotary2LinearPattern::ContinuousSpiral => {
@@ -185,8 +182,7 @@ fn given_rotary_2linear_pattern(
             .as_ref()
             .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = &project.setups[setup_idx];
         let rot = setup
@@ -213,15 +209,12 @@ fn given_rotary_4axis_auto_tilt_spiral(world: &mut BddWorld) -> Result<(), StepE
     let stepover = world.rng.f64_step("spiral_stepover_mm", 1.8, 2.2, 0.2);
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&ball_6mm);
     }
 
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.tool_id = Some(tool_id);
         op.passes.multiple_depths = true;
         op.passes.max_stepdown = ParamLength::from_mm(3.0);
@@ -242,8 +235,7 @@ fn given_rotary_4axis_auto_tilt_spiral(world: &mut BddWorld) -> Result<(), StepE
             .as_ref()
             .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = &project.setups[setup_idx];
         let rot = setup
@@ -270,15 +262,12 @@ fn given_rotary_4axis_fixed_offset_flowline(world: &mut BddWorld) -> Result<(), 
     let lateral_off = world.rng.f64_step("lateral_offset_mm", 2.0, 3.0, 0.25);
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&ball_6mm);
     }
 
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.tool_id = Some(tool_id);
         op.passes.multiple_depths = false;
         if let StrategyParams::Rotary4AxisSim(p) = op.strategy_mut() {
@@ -298,8 +287,7 @@ fn given_rotary_4axis_fixed_offset_flowline(world: &mut BddWorld) -> Result<(), 
             .as_ref()
             .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         project.setups[setup_idx]
             .resolve_immutable(doc, DisplayUnit::Millimeter)

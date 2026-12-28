@@ -402,8 +402,7 @@ pub(super) fn when_initiate_machine_switch_tool_swap(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let source_machine = world
         .gui_state
@@ -456,10 +455,6 @@ pub(super) fn when_initiate_machine_switch_tool_swap(
 }
 
 pub(super) fn when_confirm_machine_switch_tool_swap(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let ctx = world
         .gui_state
         .swap_egui_ctx
@@ -469,30 +464,34 @@ pub(super) fn when_confirm_machine_switch_tool_swap(world: &mut BddWorld) -> Res
         .gui_state
         .swap_confirm_rect
         .ok_or_else(|| StepError::MissingState("swap_confirm_rect".to_string()))?;
-    let modal = world
-        .gui_state
-        .swap_modal
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("swap_modal".to_string()))?;
-
     let screen_size = egui::vec2(1024.0, 768.0);
     let time = world.gui_state.swap_time + 0.1;
     let mut commit_opt = None;
-    let _ = pump_ui_frame(
-        &ctx,
-        screen_size,
-        time,
-        click_primary(confirm_rect.center()),
-        |ui| {
-            commit_opt = modal.show(ui.ctx(), AppTheme::Dark);
-        },
-    );
+    {
+        let modal = world
+            .gui_state
+            .swap_modal
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("swap_modal".to_string()))?;
+        let _ = pump_ui_frame(
+            &ctx,
+            screen_size,
+            time,
+            click_primary(confirm_rect.center()),
+            |ui| {
+                commit_opt = modal.show(ui.ctx(), AppTheme::Dark);
+            },
+        );
+    }
 
     let commit = commit_opt.ok_or_else(|| {
         StepError::Execution("clicking confirm in MachineToolSwapModal did not commit".to_string())
     })?;
 
-    let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+    let (doc_in, _old_hist) = world
+        .take_project_parts()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut session = ProjectSession::new(doc_in);
     let cmd_choices = commit
         .choices
         .iter()
@@ -506,8 +505,21 @@ pub(super) fn when_confirm_machine_switch_tool_swap(world: &mut BddWorld) -> Res
         prune_unused: commit.prune_replaced_unused,
         undo_label: Some("Switch Machine & Swap Tools".to_string()),
     });
-    let (doc, history) = session.into_parts();
-    *project = doc;
+    let (project, history) = session.into_parts();
+    world.gui_state.swap_time = time;
+    world.gui_state.swap_post_machine_id = project.machine_id.clone();
+    world.gui_state.swap_post_op_tool_ids = project.setups[0]
+        .operations
+        .iter()
+        .map(|o| o.tool_id.clone())
+        .collect();
+    world.gui_state.swap_post_ops_all_dirty = project.setups[0]
+        .operations
+        .iter()
+        .all(|o| o.runtime_status == OperationStatus::Dirty);
+    world.gui_state.swap_post_remaining_tool_ids =
+        project.tools.iter().map(|t| t.id.clone()).collect();
+    world.install_project(project);
     let summary = match res {
         Ok(CommandOutcome::ProjectMachineSwapped { summary, .. }) => summary,
         Ok(other) => {
@@ -522,19 +534,6 @@ pub(super) fn when_confirm_machine_switch_tool_swap(world: &mut BddWorld) -> Res
         }
     };
 
-    world.gui_state.swap_time = time;
-    world.gui_state.swap_post_machine_id = project.machine_id.clone();
-    world.gui_state.swap_post_op_tool_ids = project.setups[0]
-        .operations
-        .iter()
-        .map(|o| o.tool_id.clone())
-        .collect();
-    world.gui_state.swap_post_ops_all_dirty = project.setups[0]
-        .operations
-        .iter()
-        .all(|o| o.runtime_status == OperationStatus::Dirty);
-    world.gui_state.swap_post_remaining_tool_ids =
-        project.tools.iter().map(|t| t.id.clone()).collect();
     world.gui_state.swap_history = Some(history);
     world.gui_state.swap_commit = Some(commit);
     world.gui_state.swap_summary = Some(summary);
@@ -542,23 +541,22 @@ pub(super) fn when_confirm_machine_switch_tool_swap(world: &mut BddWorld) -> Res
 }
 
 pub(super) fn when_undo_machine_switch_tool_swap(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
+    let (mut project, proj_hist) = world
+        .take_project_parts()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let history = world
-        .gui_state
-        .swap_history
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("swap_history".to_string()))?;
+    let Some(history) = world.gui_state.swap_history.as_mut() else {
+        world.restore_project_parts(project, proj_hist);
+        return Err(StepError::MissingState("swap_history".to_string()));
+    };
 
-    let _ = history.undo(project);
+    let _ = history.undo(&mut project);
     world.gui_state.swap_after_undo_machine_id = project.machine_id.clone();
     world.gui_state.swap_after_undo_op_tool_ids = project.setups[0]
         .operations
         .iter()
         .map(|o| o.tool_id.clone())
         .collect();
+    world.restore_project_parts(project, proj_hist);
     Ok(())
 }
 

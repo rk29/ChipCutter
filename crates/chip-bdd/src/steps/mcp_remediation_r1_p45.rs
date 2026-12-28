@@ -367,8 +367,8 @@ where
     ) -> McpEdgeWorkflowRequest<'a>,
 {
     let project_clone = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let owned_model = world
         .primary_model_bytes
@@ -547,10 +547,7 @@ fn when_author_sketch_primitives(world: &mut BddWorld) -> Result<(), StepError> 
 }
 
 fn given_two_entity_parametric_sketch(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let setup_id = project
         .setups
         .first()

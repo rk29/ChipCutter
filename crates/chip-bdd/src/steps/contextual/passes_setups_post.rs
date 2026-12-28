@@ -54,9 +54,10 @@ pub(super) fn try_apply_special_setup_preset(
                 ContextStockPreset::TwoSidedAllowanceBox,
                 Some(SetupTag::Op1Top),
             )?;
-            if let Some(setup) = world.project.as_mut().and_then(|p| p.setups.get_mut(idx)) {
-                setup.name = "Setup 1 — Top Side".to_string();
-            }
+            world.execute_project_command(chip_project::ProjectCommand::RenameSetup {
+                setup_idx: idx,
+                name: "Setup 1 — Top Side".to_string(),
+            })?;
             Ok(true)
         }
         StockPreset::Flipped180CarryoverBox => {
@@ -66,9 +67,10 @@ pub(super) fn try_apply_special_setup_preset(
                 ContextStockPreset::Flipped180CarryoverBox,
                 Some(SetupTag::Op2Flipped),
             )?;
-            if let Some(setup) = world.project.as_mut().and_then(|p| p.setups.get_mut(idx)) {
-                setup.name = "Setup 2 — Flipped 180°".to_string();
-            }
+            world.execute_project_command(chip_project::ProjectCommand::RenameSetup {
+                setup_idx: idx,
+                name: "Setup 2 — Flipped 180°".to_string(),
+            })?;
             Ok(true)
         }
         StockPreset::CarryoverBox => {
@@ -153,13 +155,13 @@ fn setup_oversized_stock_for_target_machine(world: &mut BddWorld) -> Result<(), 
         ContextStockPreset::RectangularBox,
         Some(SetupTag::Primary),
     )?;
-    if let Some(proj) = world.project.as_mut() {
+    world.with_project_setup(|proj| {
         proj.machine_id = Some(machine.id.clone());
         if let Some(setup) = proj.setups.get_mut(setup_idx) {
             setup.name = "Setup 1 — Oversized".to_string();
             setup.stock = crate::steps::common::fixed_box_stock(stock_x, stock_y, stock_z);
         }
-    }
+    });
     world.cam_2d.expected_validation_warning =
         Some(crate::steps::post::then_verify_travel_limit_warning);
     Ok(())
@@ -372,7 +374,7 @@ pub(super) fn apply_machine_class(
                 .as_ref()
                 .map_or(14.0, |f| f.size_mm.z);
             let setup_idx = world.active_setup_idx;
-            let project = world.ensure_contextual_project();
+            let mut project = world.edit_contextual_project();
             project.project_name = "ATC Multi-Tool Project".to_string();
             project.machine_id = Some(machine.id.clone());
             if let Some(setup) = project.setups.get_mut(setup_idx) {
@@ -380,6 +382,7 @@ pub(super) fn apply_machine_class(
                 setup.post_profile = post_profile.id.clone();
                 setup.stock = relative_box_stock_with_sheet(2.0, 1.5, 0.0, part_z + 1.5);
             }
+            drop(project);
             world.cursor.target_machine_id = Some(machine.id);
             world.cursor.target_post_profile_id = Some(post_profile.id);
             Ok(())
@@ -405,13 +408,14 @@ pub(super) fn apply_machine_class(
                 .as_ref()
                 .map_or(14.0, |f| f.size_mm.z);
             let setup_idx = world.active_setup_idx;
-            let project = world.ensure_contextual_project();
+            let mut project = world.edit_contextual_project();
             project.project_name = format!("Split Tool Job {suffix}");
             if let Some(setup) = project.setups.get_mut(setup_idx) {
                 setup.name = format!("Setup 1 Split {suffix}");
                 setup.post_profile = profile.id.clone();
                 setup.stock = relative_box_stock_with_sheet(2.0, 1.5, 0.0, part_z + 1.5);
             }
+            drop(project);
             world.cursor.target_post_profile_id = Some(profile.id);
             Ok(())
         }
@@ -462,7 +466,7 @@ fn attach_bridge_toe_clamp_across_rapids(world: &mut BddWorld) -> Result<(), Ste
     let stud_h = world.rng.f64_step("stud_height_mm", 8.0, 12.0, 1.0);
 
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.heights.retract = HeightSpec::new(HeightReference::StockTop, retract_z);
         op.heights.feed = HeightSpec::new(HeightReference::StockTop, 2.0);
         op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
@@ -471,8 +475,7 @@ fn attach_bridge_toe_clamp_across_rapids(world: &mut BddWorld) -> Result<(), Ste
 
     let longest_rapid = {
         let mut project = world
-            .project
-            .take()
+            .take_project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let cad_doc = world
             .cad_doc
@@ -563,9 +566,13 @@ fn attach_bridge_toe_clamp_across_rapids(world: &mut BddWorld) -> Result<(), Ste
         *stud_height_above_strap = ParamLength::from_mm(stud_h);
     }
 
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.fixtures.push(clamp);
-    world.cursor.active_fixture_idx = Some(setup.fixtures.len().saturating_sub(1));
+    let fix_idx = setup.fixtures.len().saturating_sub(1);
+
+    drop(setup);
+
+    world.cursor.active_fixture_idx = Some(fix_idx);
     world.cursor.sim_plan.preferred_resolution = Some(SimResolution::Standard);
     world.cursor.sim_plan.preferred_engine = Some(SimEngineKind::Heightmap);
     world.keepout_reach.rapid_avoid = Some(RapidAvoidState { clamp_id });
@@ -585,13 +592,13 @@ fn attach_top_side_indexed_clamp(world: &mut BddWorld) -> Result<(), StepError> 
     let sha = chip_project::compute_sha256_hex(&box_bytes);
     world.set_primary_model_bytes("indexed_block.stl", box_bytes);
     world.cad_doc = Some(cad_doc);
-    if let Some(proj) = world.project.as_mut() {
+    world.with_project_setup(|proj| {
         proj.models = vec![chip_project::ModelEntry::new(
             "model_1",
             "indexed_block.stl",
             &sha,
         )];
-    }
+    });
 
     let mut top_fix =
         FixtureBody::default_box_keepout("top_blk", "Top Clamp Block", DVec3::new(0.0, 0.0, 15.0));
@@ -603,7 +610,7 @@ fn attach_top_side_indexed_clamp(world: &mut BddWorld) -> Result<(), StepError> 
         ];
     }
 
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::VOLUMETRIC_CENTER,
     };
@@ -619,7 +626,11 @@ fn attach_top_side_indexed_clamp(world: &mut BddWorld) -> Result<(), StepError> 
     setup.rotary.chuck_diameter = ParamLength::from_mm(50.0);
     setup.rotary.clearance_radial_offset = ParamLength::from_mm(9.0);
     setup.fixtures.push(top_fix);
-    world.cursor.active_fixture_idx = Some(setup.fixtures.len().saturating_sub(1));
+    let fix_idx = setup.fixtures.len().saturating_sub(1);
+
+    drop(setup);
+
+    world.cursor.active_fixture_idx = Some(fix_idx);
     world.keepout_reach.indexed_fixture_avoid = Some(IndexedFixtureAvoidState {
         clamp_half_xy_mm: 0.5 * clamp_w,
         min_clearance_mm: 3.0,
@@ -647,8 +658,7 @@ pub(super) fn apply_keepout_preset(
 
             let setup_idx = world.cursor.require_setup_idx()?;
             let setup_id = world
-                .project
-                .as_ref()
+                .project_doc()
                 .and_then(|p| p.setups.get(setup_idx))
                 .map(|s| s.id.clone())
                 .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
@@ -677,10 +687,7 @@ pub(super) fn apply_keepout_preset(
                 .id
                 .clone();
 
-            let project = world
-                .project
-                .as_mut()
-                .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            let mut project = world.edit_project_doc()?;
             project.sketches.push(keep_sk);
 
             let mut shared = SharedAvoidRegion::new("shared_keepout_1", "Reusable Clamp Keep-Out");
@@ -691,6 +698,7 @@ pub(super) fn apply_keepout_preset(
             shared.radial_clearance = Some(ParamLength::from_mm(clearance));
             project.avoid_regions.push(shared);
 
+            drop(project);
             world.setups_state.keepout_box_aabb_wcs = Some(Aabb2 {
                 min: DVec2::new(min_x, min_y),
                 max: DVec2::new(max_x, max_y),
@@ -699,10 +707,7 @@ pub(super) fn apply_keepout_preset(
             Ok(())
         }
         ContextKeepoutSpec::BareReusable => {
-            let project = world
-                .project
-                .as_mut()
-                .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            let mut project = world.edit_project_doc()?;
             let shared = SharedAvoidRegion::new("shared_keepout_neg", "Keep-Out Negative Test");
             project.avoid_regions.push(shared);
             Ok(())
@@ -716,8 +721,7 @@ pub(super) fn apply_keepout_preset(
             let span_x = features.size_mm.x.max(70.0) + 2.0 * margin;
             let span_y = features.size_mm.y.max(70.0) + 2.0 * margin;
             let setup_id = world
-                .project
-                .as_ref()
+                .project_doc()
                 .and_then(|p| p.setups.get(setup_idx))
                 .map(|s| s.id.clone())
                 .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
@@ -732,15 +736,14 @@ pub(super) fn apply_keepout_preset(
                 span_y,
             );
             {
-                let project = world
-                    .project
-                    .as_mut()
-                    .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+                let mut project = world.edit_project_doc()?;
                 project.sketches.push(sk_full);
             }
-            let op = active_op_mut(world)?;
-            op.avoid.selections.push(sketch_layer_all("sk_full"));
-            op.avoid.radial_clearance = ParamLength::from_mm(radial_clr);
+            {
+                let mut op = active_op_mut(world)?;
+                op.avoid.selections.push(sketch_layer_all("sk_full"));
+                op.avoid.radial_clearance = ParamLength::from_mm(radial_clr);
+            }
             world.cam_2d.expected_gen_error =
                 Some(crate::steps::keepout_reach::then_fully_blocked_empty_toolpath);
             Ok(())
@@ -764,7 +767,7 @@ pub(super) fn apply_keepout_preset(
                     });
 
             let setup_id = {
-                let setup = active_setup_mut(world)?;
+                let mut setup = active_setup_mut(world)?;
                 setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
                     anchor: BoxAnchor27::VOLUMETRIC_CENTER,
                 };
@@ -792,10 +795,7 @@ pub(super) fn apply_keepout_preset(
                 30.0,
             );
             {
-                let project = world
-                    .project
-                    .as_mut()
-                    .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+                let mut project = world.edit_project_doc()?;
                 project.sketches.push(sk_band);
                 if let Some(setup) = project.setups.get_mut(setup_idx) {
                     for op in &mut setup.operations {
@@ -858,10 +858,7 @@ fn apply_shared_face_pocket_region(world: &mut BddWorld) -> Result<(), StepError
     let lz = features.size_mm.z;
 
     let (setup_id, region_id, tool_r) = {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         let setup_id = project.setups[setup_idx].id.clone();
 
         let existing_reg = project
@@ -911,7 +908,7 @@ fn apply_shared_face_pocket_region(world: &mut BddWorld) -> Result<(), StepError
     };
     let _ = setup_id;
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = vec![GeometrySelectionItem::SketchRegion {
         sketch_id: "sk_mach_area".to_string(),
         region_id,
@@ -927,6 +924,7 @@ fn apply_shared_face_pocket_region(world: &mut BddWorld) -> Result<(), StepError
         p.strategy = PocketStrategyKind::Adaptive(AdaptiveClearingParams::default());
     }
 
+    drop(op);
     world.setups_state.part_size_xyz_mm = [lx, ly, lz];
     world.setups_state.keepout_tool_radius_mm = tool_r;
     Ok(())
@@ -936,8 +934,7 @@ fn apply_two_zone_across_stock_pockets(world: &mut BddWorld) -> Result<(), StepE
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let (sketch_id, left_c, right_c, pkt_w, pkt_h) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         match &project.setups[setup_idx].stock {
             StockConfig::FixedCylinder { length, .. } => {
@@ -972,26 +969,29 @@ fn apply_two_zone_across_stock_pockets(world: &mut BddWorld) -> Result<(), StepE
     };
 
     // Replace the placeholder op appended by `a 2d-pocket operation` with the two-zone pocket op.
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    project.setups[setup_idx].operations.remove(op_idx);
-    crate::steps::setups::add_two_pocket_sketch_and_op(
-        project, sketch_id, left_c, right_c, pkt_w, pkt_h, 2.0,
-    )?;
-    world.cursor.active_op_idx = Some(project.setups[setup_idx].operations.len().saturating_sub(1));
+    let op_idx_new = {
+        let mut project = world.edit_project_doc()?;
+        project.setups[setup_idx].operations.remove(op_idx);
+        crate::steps::setups::add_two_pocket_sketch_and_op(
+            &mut project,
+            sketch_id,
+            left_c,
+            right_c,
+            pkt_w,
+            pkt_h,
+            2.0,
+        )?;
+        project.setups[setup_idx].operations.len().saturating_sub(1)
+    };
+    world.cursor.active_op_idx = Some(op_idx_new);
     Ok(())
 }
 
 fn apply_central_through_cut_pocket(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let setup_id = project.setups[setup_idx].id.clone();
-    let (tool_id, preset_id) = find_smallest_flat_endmill_with_preset(project)?;
+    let (tool_id, preset_id) = find_smallest_flat_endmill_with_preset(&project)?;
 
     let mut sk = SketchLayer::new("sk_par_through", "Central Through Pocket", setup_id.clone());
     sk.anchor = SketchAnchor::SetupXy {

@@ -306,7 +306,7 @@ fn given_locating_pin_removed(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn ensure_wizard_tools_embedded(world: &mut BddWorld) {
-    if let Some(proj) = world.project.take() {
+    if let Some(proj) = world.take_project_doc() {
         let mut p = proj;
         if p.tools.is_empty() {
             for t in default_starter_tool_library().tools {
@@ -424,8 +424,7 @@ fn when_submit_invalid_plate_hardware_fault(
 fn then_plate_clamp_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = args.usize("count")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let fixture_idx = world.p56.plate_fixture_idx.unwrap_or(0);
     verify_plate_clamp_count(project, world.active_setup_idx, fixture_idx, expected)
@@ -434,8 +433,7 @@ fn then_plate_clamp_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), S
 fn then_plate_clamp_bolt_diameter(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = args.var_num("bolt_dia")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let fixture_idx = world.p56.plate_fixture_idx.unwrap_or(0);
     verify_plate_clamp_bolt_diameter(project, world.active_setup_idx, fixture_idx, 0, expected)
@@ -444,8 +442,7 @@ fn then_plate_clamp_bolt_diameter(world: &mut BddWorld, args: &StepArgs) -> Resu
 fn then_plate_clamp_strap_height(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = args.var_num("strap_h")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let fixture_idx = world.p56.plate_fixture_idx.unwrap_or(0);
     verify_plate_clamp_strap_height(project, world.active_setup_idx, fixture_idx, 0, expected)
@@ -455,8 +452,7 @@ fn then_locating_pin_grid_position(world: &mut BddWorld, args: &StepArgs) -> Res
     let col = args.var_int("col")? as i32;
     let row = args.var_int("row")? as i32;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let fixture_idx = world.p56.plate_fixture_idx.unwrap_or(0);
     verify_plate_pin_grid(project, 0, fixture_idx, 0, col, row)
@@ -465,8 +461,7 @@ fn then_locating_pin_grid_position(world: &mut BddWorld, args: &StepArgs) -> Res
 fn then_plate_pin_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = args.usize("count")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let fixture_idx = world.p56.plate_fixture_idx.unwrap_or(0);
     let setup_idx = if world.active_setup_idx < project.setups.len()
@@ -484,16 +479,14 @@ fn then_plate_pin_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), Ste
 
 fn then_unique_setup_and_sketch_ids(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_unique_setup_and_sketch_ids(project)
 }
 
 fn then_wizard_ops_have_compatible_cutters(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_wizard_ops_have_compatible_cutters(project, &world.p56.wizard_created_op_ids)
 }
@@ -501,8 +494,7 @@ fn then_wizard_ops_have_compatible_cutters(world: &mut BddWorld) -> Result<(), S
 fn then_project_at_least_setups(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let min_count = args.usize("count")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_project_at_least_setups(project, min_count)
 }
@@ -530,8 +522,7 @@ fn then_plate_hardware_list_unchanged(world: &mut BddWorld) -> Result<(), StepEr
 
 fn then_active_wcs_references_restored_pin(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let fixture_id = world
         .p56

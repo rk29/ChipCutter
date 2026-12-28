@@ -307,8 +307,7 @@ fn when_add_parametric_sketch_linked_to_stock(world: &mut BddWorld) -> Result<()
         .record_param("sketch_bc_dia_mm", format!("{bc_dia:.4}"));
 
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let setup_id = project
         .setups
@@ -575,8 +574,7 @@ fn when_mark_helper_as_construction_and_rebuild(world: &mut BddWorld) -> Result<
         (st.sketch_id.clone(), st.helper_entity_id.clone())
     };
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     world
         .driver
@@ -812,8 +810,7 @@ pub(crate) fn when_reload_step_with_changed_top_height(
         .clone()
         .ok_or_else(|| StepError::MissingState("primary_model_bytes".to_string()))?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     let outcome = world.driver.reload_step(
@@ -950,8 +947,8 @@ fn given_project_with_side_face_anchored_sketch(world: &mut BddWorld) -> Result<
 
 fn when_attempt_extract_misaligned_sketch(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
@@ -982,7 +979,7 @@ fn when_attempt_extract_misaligned_sketch(world: &mut BddWorld) -> Result<(), St
 
     let res = world
         .driver
-        .extract_sketch_features(project, 0, doc, model_ref, &sketch_id, &region_id)?;
+        .extract_sketch_features(&project, 0, doc, model_ref, &sketch_id, &region_id)?;
     world.mark_driver_exercised();
     if let Some(st) = world.sketches.face_anchored.as_mut() {
         st.misalignment_error = res.err();

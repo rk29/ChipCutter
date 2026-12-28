@@ -135,8 +135,7 @@ pub(super) fn apply_boundary_modifier(
         }
         (BoundaryMode::StockBox, Some(BoundaryModifier::ToolOutside)) => {
             let cyl_radius = world
-                .project
-                .as_ref()
+                .project_doc()
                 .and_then(|p| p.setups.get(setup_idx))
                 .and_then(|s| match &s.stock {
                     StockConfig::FixedCylinder { diameter, .. } => Some(0.5 * diameter.value_mm),
@@ -344,8 +343,7 @@ fn apply_half_part_selected_region(world: &mut BddWorld) -> Result<(), StepError
     let shift_x = world.rng.f64_step("deburr_split_shift_mm", -4.0, 4.0, 2.0);
     let aabb = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let doc = world
             .cad_doc
@@ -400,8 +398,7 @@ fn apply_l_shaped_deck_selected_region(world: &mut BddWorld) -> Result<(), StepE
     let full = 2.0 * arm;
 
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
@@ -447,14 +444,15 @@ fn apply_l_shaped_deck_selected_region(world: &mut BddWorld) -> Result<(), StepE
         .id
         .clone();
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.sketches.push(sk);
-    world.cursor.active_sketch_idx = Some(project.sketches.len().saturating_sub(1));
+    let sk_idx = project.sketches.len().saturating_sub(1);
 
-    let op = active_op_mut(world)?;
+    drop(project);
+
+    world.cursor.active_sketch_idx = Some(sk_idx);
+
+    let mut op = active_op_mut(world)?;
     op.selections.push(GeometrySelectionItem::SketchRegion {
         sketch_id: sk_id,
         region_id: l_region_id,
@@ -474,6 +472,7 @@ fn apply_l_shaped_deck_selected_region(world: &mut BddWorld) -> Result<(), StepE
         p.finishing_stepdown = Some(ParamLength::from_mm(0.4));
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::RestrictedRegion, setup_idx, op_idx);
@@ -508,7 +507,7 @@ fn apply_inset_boss_selected_region(world: &mut BddWorld) -> Result<(), StepErro
         Some(OpTag::PrimaryRough),
     )?;
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
     op.passes.stock_to_leave_radial = ParamLength::from_mm(radial_stl);
@@ -518,6 +517,7 @@ fn apply_inset_boss_selected_region(world: &mut BddWorld) -> Result<(), StepErro
         p.fine_stepdown = ParamLength::from_mm(0.0);
     }
 
+    drop(op);
     world.cam_3d.surface_boundary_rest = Some(crate::steps::cam_3d::SurfaceBoundaryRestState {
         boundary_half_x_mm: bx,
         boundary_half_y_mm: by,
@@ -630,8 +630,7 @@ fn apply_2d_pocket_outer_boundary(world: &mut BddWorld, open_outer: bool) -> Res
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let (setup_id, stock_w, stock_h) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = project
             .setups
@@ -669,17 +668,18 @@ fn apply_2d_pocket_outer_boundary(world: &mut BddWorld, open_outer: bool) -> Res
             pkt_w,
             pkt_h,
         );
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
-        world.cursor.active_sketch_idx = Some(project.sketches.len().saturating_sub(1));
+        let sk_idx = project.sketches.len().saturating_sub(1);
+
+        drop(project);
+
+        world.cursor.active_sketch_idx = Some(sk_idx);
         (DVec2::new(cx, cy), DVec2::new(pkt_w, pkt_h))
     };
 
     let is_adaptive = {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.selections.push(GeometrySelectionItem::SketchEntity {
             sketch_id: shared_sketch_id,
             entity_id: "rect_1".to_string(),
@@ -720,7 +720,7 @@ fn apply_inside_out_island_sliver(world: &mut BddWorld) -> Result<(), StepError>
     let outer_h = outer_w + 6.0;
 
     let setup_id = {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.wcs.origin = WcsOriginMode::StockBoxPoint {
             anchor: BoxAnchor27::TOP_CENTER,
         };
@@ -764,17 +764,15 @@ fn apply_inside_out_island_sliver(world: &mut BddWorld) -> Result<(), StepError>
         .build();
     let tool_id = tool.id.clone();
 
-    {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let sk_idx = {
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
-        world.cursor.active_sketch_idx = Some(project.sketches.len().saturating_sub(1));
         project.ensure_tool_embedded(&tool);
-    }
+        project.sketches.len().saturating_sub(1)
+    };
+    world.cursor.active_sketch_idx = Some(sk_idx);
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = Some("al_flat".to_string());
     op.selections.push(GeometrySelectionItem::SketchRegion {
@@ -794,6 +792,7 @@ fn apply_inside_out_island_sliver(world: &mut BddWorld) -> Result<(), StepError>
         p.finish_wall_pass = false;
     }
 
+    drop(op);
     world.cursor.tag_op(OpTag::PrimaryRough, setup_idx, op_idx);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
     params.island_half_mm = Some(island_half);
@@ -804,8 +803,7 @@ fn apply_inside_out_island_sliver(world: &mut BddWorld) -> Result<(), StepError>
 fn apply_radial_stock_to_leave(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let is_adaptive_3d = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.get(op_idx))
         .is_some_and(|o| o.kind == chip_cam::OperationKind::Adaptive3D);
@@ -816,7 +814,7 @@ fn apply_radial_stock_to_leave(world: &mut BddWorld) -> Result<(), StepError> {
     } else {
         world.rng.f64_step("rest_rough_stl_mm", 0.15, 0.30, 0.05)
     };
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.passes.stock_to_leave_radial = ParamLength::from_mm(rough_stl);
     if is_adaptive_3d {
         op.name = "3D Adaptive Rough".to_string();
@@ -830,6 +828,7 @@ fn apply_radial_stock_to_leave(world: &mut BddWorld) -> Result<(), StepError> {
             p.adaptive.optimal_load = ParamLength::from_mm(3.5);
         }
     }
+    drop(op);
     world.cursor.tag_op(OpTag::PrimaryRough, setup_idx, op_idx);
     world
         .cursor
@@ -847,8 +846,7 @@ fn apply_rest_machining_from_previous(world: &mut BddWorld) -> Result<(), StepEr
         )
     })?;
     let (prev_op_id, prev_selections, prev_heights, prev_multi_depths, prev_3d_boundary) = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.get(prev_op_idx))
         .map(|o| {
@@ -872,7 +870,7 @@ fn apply_rest_machining_from_previous(world: &mut BddWorld) -> Result<(), StepEr
         .and_then(|p| p.tool_radius_mm)
         .map_or(3.0, |r| 2.0 * r);
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     let is_3d_parallel = matches!(op.strategy, Some(StrategyParams::Parallel3D(_)))
         || op.kind == chip_cam::OperationKind::Parallel3D;
     let is_3d_adaptive = matches!(op.strategy, Some(StrategyParams::Adaptive3D(_)))
@@ -926,6 +924,7 @@ fn apply_rest_machining_from_previous(world: &mut BddWorld) -> Result<(), StepEr
         rest_overlap: ParamLength::from_mm(0.30),
         min_rest_thickness: ParamLength::from_mm(if inherited_2d_pocket { 0.05 } else { 0.08 }),
     };
+    drop(op);
     if is_3d_parallel && let Some(st) = world.cam_3d.surface_boundary_rest.as_mut() {
         st.finish_tool_d_mm = finish_d;
     }
@@ -956,8 +955,7 @@ fn apply_contour_open_chain(world: &mut BddWorld, clip_to_stock: bool) -> Result
     };
 
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
@@ -976,14 +974,15 @@ fn apply_contour_open_chain(world: &mut BddWorld, clip_to_stock: bool) -> Result
     });
     sk.rebuild_regions(None);
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.sketches.push(sk);
-    world.cursor.active_sketch_idx = Some(project.sketches.len().saturating_sub(1));
+    let sk_idx = project.sketches.len().saturating_sub(1);
 
-    let op = active_op_mut(world)?;
+    drop(project);
+
+    world.cursor.active_sketch_idx = Some(sk_idx);
+
+    let mut op = active_op_mut(world)?;
     op.selections = vec![GeometrySelectionItem::SketchEntity {
         sketch_id: sk_id,
         entity_id: "e_line".to_string(),
@@ -996,6 +995,7 @@ fn apply_contour_open_chain(world: &mut BddWorld, clip_to_stock: bool) -> Result
         p.clip_to_stock_bounds = clip_to_stock;
     }
 
+    drop(op);
     world.cursor.tag_op(OpTag::PrimaryRough, setup_idx, op_idx);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
     params.open_line_x_span_mm = Some((x0, x1));

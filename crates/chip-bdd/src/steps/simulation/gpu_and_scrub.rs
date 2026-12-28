@@ -172,8 +172,7 @@ fn when_scrub_simulation_timeline(
     world.simulation.p44_m4.requested_scrub_points.push(point);
 
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?
         .clone();
     let cad_doc = world
@@ -565,8 +564,7 @@ fn given_single_shaped_cutter_operation(
     let half_y = 0.5 * features.size_mm.y;
 
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
@@ -795,17 +793,16 @@ fn given_single_shaped_cutter_operation(
         }
     };
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.sketches.extend(sketches_to_add);
     let setup = project
         .setups
         .get_mut(setup_idx)
         .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
     setup.operations.push(op);
-    world.cursor.active_op_idx = Some(setup.operations.len().saturating_sub(1));
+    let new_op_idx = setup.operations.len().saturating_sub(1);
+    drop(project);
+    world.cursor.active_op_idx = Some(new_op_idx);
     world.simulation.p44_m4.shaped_cutters_active = true;
     Ok(())
 }
@@ -911,8 +908,7 @@ fn then_gpu_volumetric_matches_cpu_for_single_shaped_cutter(
 ) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let op_count = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?
         .setups
         .get(setup_idx)

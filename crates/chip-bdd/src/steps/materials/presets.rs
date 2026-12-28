@@ -106,10 +106,7 @@ fn given_apply_manual_spindle_override_to_operation(world: &mut BddWorld) -> Res
         .materials
         .manual_rpm_override
         .ok_or_else(|| StepError::MissingState("manual_rpm_override".to_string()))?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let op0 = project
         .setups
         .first_mut()
@@ -128,8 +125,7 @@ pub(crate) fn when_invoke_undo_to_restore_prior_cutting_preset(
         .clone()
         .ok_or_else(|| StepError::MissingState("pre_apply_project".to_string()))?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let _ = world
         .driver
@@ -356,8 +352,7 @@ fn when_apply_matching_cutting_presets(world: &mut BddWorld) -> Result<(), StepE
 
 fn when_switch_material_and_apply_matching_presets(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let pre_apply = project.clone();
     let _ =
@@ -383,8 +378,7 @@ fn when_switch_material_and_apply_matching_presets(world: &mut BddWorld) -> Resu
 
 fn when_apply_matching_presets_to_mixed_project(world: &mut BddWorld) -> Result<(), StepError> {
     let mut doc = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("mixed project".to_string()))?;
     let doc_unmatched_before = doc.count_operations_needing_preset_match();
     let doc_updated_count =

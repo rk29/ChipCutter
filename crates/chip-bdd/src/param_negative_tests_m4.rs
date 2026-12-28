@@ -421,7 +421,7 @@ fn negative_m4_operation_flag_status_template_rejects_clean_operations() {
     let mut op = Operation::new("op_hole", "Drill Bore", OperationKind::DrillBore);
     op.runtime_status = OperationStatus::Clean;
     project.setups[0].operations.push(op);
-    w.project = Some(project);
+    w.install_project(project);
     w.reload_rebind = Some(ReloadRebindState {
         plate_length_x_mm: 60.0,
         plate_width_y_mm: 40.0,
@@ -497,7 +497,7 @@ fn negative_m4_browser_hover_toggle_and_inline_rename_templates_reject_defects()
     let mut proj = ProjectDocument::new("Sketch Neg");
     proj.sketches
         .push(SketchLayer::new("sk_0", "Sketch 1", "setup_1"));
-    w.project = Some(proj);
+    w.install_project(proj);
     w.browser_hover = Some(BrowserHoverState {
         browser: HeadlessBrowserSession::new(),
         sketch_idx: 0,
@@ -699,7 +699,7 @@ fn negative_m4_history_measurement_and_validation_zero_errors_reject_defects() {
 
     // Family 14: Undo current-snapshot check fails when current project diverges from snapshot.
     let mut w_hist = fresh_world("neg_m4/history");
-    w_hist.project = Some(chip_project::ProjectDocument::new("Diverged Job"));
+    w_hist.install_project(chip_project::ProjectDocument::new("Diverged Job"));
     w_hist.gui_state.history_snaps = vec![
         chip_project::ProjectDocument::new("Snap 0"),
         chip_project::ProjectDocument::new("Snap 1"),

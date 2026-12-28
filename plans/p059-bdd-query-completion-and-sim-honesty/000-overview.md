@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 59 — BDD 100% Query Completion & Simulation/Precondition Honesty (Planned — p59-m1–p59-m5)
+# Phase 59 — BDD 100% Query Completion & Simulation/Precondition Honesty (Completed — p59-m1–p59-m5)
 
 **Bottom Line:** Phase 59 completes ChipCutter's Command-Based Core Architecture across the fourth and final surface (`chip-bdd`) and closes all structural BDD simulation and precondition harness debt in one 5-milestone pass (`p59-m1`–`p59-m5`). Retiring all **`54` remaining BDD read-only `internal_peeks`** (`54 -> 0`) permanently locks **`0 / 0 / 0 / 0` direct sites (`100.0%` Command/Query routing across GUI, CLI, MCP, and BDD)**; unifying `Given`/`When` toolpath generation removes hidden side-work and moves implicit non-empty assertions into explicit `Then` verifiers; and routing stock simulation through real user configuration across **`36` user-approved pre-existing `.feature` files (`302` lines)** deletes all `11` harness-injected `StockSimMode` overrides, `11` `simulate_setup_with_options_headless` GUI Settings bypasses, `2` hidden dual CPU+GPU `When` passes, and `6` `fn try_*` interceptors (`14 -> <= 7`).
 
@@ -32,25 +32,26 @@ All work stays within the existing 21-crate workspace with **zero new external R
 
 ---
 
-## Verified Post-`v0.58.0` Baseline (`90148fbb`) vs. Phase 59 Targets
+## Verified Post-`v0.58.0` Baseline (`90148fbb`) vs. Verified Phase 59 Completion (`p59-m5`)
 
-| Metric | Verified Baseline (`v0.58.0` / `90148fbb`) | Phase 59 Target (`p59-m5`) |
+| Metric | Verified Baseline (`v0.58.0` / `90148fbb`) | Verified Phase 59 Completion (`p59-m5`) |
 | :--- | :--- | :--- |
-| GUI direct sites (`chip-gui`) | `0` (`280` cmd/query; `100.0%`) | **`0` (`100.0%`)** |
-| CLI direct sites (`chip-cli`) | `0` (`86` cmd/query; `100.0%`) | **`0` (`100.0%`)** |
-| MCP direct sites (`chip-mcp`) | `0` (`106` cmd/query; `100.0%`; `56` core / `65` GUI tools) | **`0` (`100.0%`; exact `56` core / `65` GUI tools)** |
-| BDD direct sites (`chip-bdd`) | `54` (`0` `world_project_mut` + `54` `internal_peeks`; `909` cmd/query = `94.4%`) | **`0` (`0` `world_project_mut` + `0` `internal_peeks`; `100.0%`)** |
-| **Total Command Architecture Burndown** | **`54` direct / `1,381` cmd-query (`96.2%` routed)** | **`0` direct (`100.0%` routed across all 4 surfaces)** |
-| `BddWorld::{sim_results, project}` visibility | `pub` (`18` `world.sim_results` peeks; `16` `world.project.as_mut()` sites) | **Private** (`BddWorld::project` backed by `Option<ProjectSession>`) |
+| GUI direct sites (`chip-gui`) | `0` (`280` cmd/query; `100.0%`) | **`0` (`280` cmd/query; `100.0%`)** |
+| CLI direct sites (`chip-cli`) | `0` (`86` cmd/query; `100.0%`) | **`0` (`86` cmd/query; `100.0%`)** |
+| MCP direct sites (`chip-mcp`) | `0` (`106` cmd/query; `100.0%`; `56` core / `65` GUI tools) | **`0` (`106` cmd/query; `100.0%`; exact `56` core / `65` GUI tools)** |
+| BDD direct sites (`chip-bdd`) | `54` (`0` `world_project_mut` + `54` `internal_peeks`; `909` cmd/query = `94.4%`) | **`0` (`0` `world_project_mut` + `0` `internal_peeks`; `976` cmd/query = `100.0%`)** |
+| **Total Command Architecture Burndown** | **`54` direct / `1,381` cmd-query (`96.2%` routed)** | **`0` direct / `1,448` cmd-query (`100.0%` routed across all 4 surfaces)** |
+| `BddWorld::{sim_results, project}` visibility | `pub` (`18` `world.sim_results` peeks; `16` `world.project.as_mut()` sites) | **Private** (`session: Option<ProjectSession>` + private `sim_results`) |
 | `BddDriver::resolve_setup` trait method | Present (`9` callers in `steps/`) | **Deleted** (migrated to `driver.query_setup_inspection`) |
 | `StockSimMode` harness overrides | `11` variants across `36` `.feature` files (`302` lines) | **`0` variants** (`When I run stock simulation` + declarative `Given` settings) |
-| `simulate_setup_with_options_headless` callsites | `11` callsites (`chip-bdd` -> `chip-gui`) | **`0` callsites** (deleted; GUI Settings drives simulation) |
+| `simulate_setup_with_options_headless` callsites | `11` callsites (`chip-bdd` -> `chip-gui`) | **`0` callsites** (deleted workspace-wide; GUI Settings drives simulation) |
 | Hidden dual CPU+GPU `When` passes | `2` (`gpu_and_scrub.rs`) | **`0`** |
-| `fn try_*` side-channel interceptors (`MAX_TOTAL_TRY_FNS`) | `14` (`MAX_TOTAL_TRY_FNS = 14`) | **`<= 7`** (`MAX_TOTAL_TRY_FNS` ratcheted to exact count `<= 7`) |
+| `fn try_*` side-channel interceptors (`MAX_TOTAL_TRY_FNS`) | `14` (`MAX_TOTAL_TRY_FNS = 14`) | **`6`** (`MAX_TOTAL_TRY_FNS == 6` zero-slack ceiling) |
 | `harness_bypass_ratchet.rs` enforcement scope | `Then` handlers only (`steps/`) | **All production `crates/chip-bdd/src/{steps,driver}/` at ceiling `0`** |
-| Active BDD scenarios (`behavior/`) | `1,590` Active across `161` `.feature` files (`0` `@ignore`) | **`1,600` Active across `162` `.feature` files** (`+10` incoming expanded scenarios across `1` new file; `36` user-approved sim-routing migrations in `p59-m4`; `0` `@ignore`, `0` `@disabled`, `0` NYS) |
-| Static Honesty Guards (`honesty_guards/`) | `18 / 18` passing (`0` allowlists) | **`18 / 18` passing (`0` allowlists; expanded ratchet + tightened `MAX_TOTAL_TRY_FNS`)** |
-| Production `.rs` file size ceiling (`<= 2,500` LOC) | `0` files `> 2,500` LOC | **`0` files `> 2,500` LOC** |
+| Active BDD scenarios (`behavior/`) | `1,590` Active across `161` `.feature` files (`0` `@ignore`) | **`1,600` Active across `162` `.feature` files** (`4,670/4,670` per seed = `14,010/14,010` over 3 seeds; `0` `@ignore`, `0` `@disabled`, `0` NYS) |
+| Live 4-Backend LLVM Coverage (`Core 18` / `All 20`) | `80.07%` L / `60.48%` B (`All 20`: `80.12%` L / `60.35%` B) | **`80.09%` L (`+0.02 pp`) / `60.54%` B (`+0.06 pp`)** (`All 20`: **`80.15%` L / `60.40%` B**, `14/20 >= 80%`, `5/5` proofs) |
+| Static Honesty & Encapsulation Guards | `18 / 18` honesty (`0` allowlists) · `5 / 5` encap | **`18 / 18` honesty (`0` allowlists) · `6 / 6` encap (4-surface `0`-direct lock)** |
+| Production `.rs` file size ceiling (`<= 2,500` LOC) | `0` files `> 2,500` LOC | **`0` production `.rs` files `> 2,500` LOC** |
 | External Rust dependencies (`cargo deny check`) | `0` new deps | **`0` new external Rust dependencies** |
 
 ---
@@ -200,10 +201,10 @@ All `36` pre-existing `.feature` files below (`151` `When`/`And I run <mode> sto
 
 ## Phase Exit Criteria
 
-- [ ] Additive read-only query fields (`chuck_u_{min,max}`, `fixture_plate_wcs_shift_xy_mm`, `longest_horizontal_rapid_wcs`), `ResolvedBoundary2D::{nominal_bounds_xy, effective_bounds_xy}`, and read-only `ProjectSession` reach/sketch-region/override-sim helpers ship with full unit and serde-compatibility coverage (`p59-m1`).
-- [ ] All `54` remaining BDD `internal_peeks` (`24` `.resolve_with_sketches`, `18` `world.sim_results`, `8` `.exact_aabb(`, `4` `.segments_wcs`) are retired (`54 -> 0`), `BddDriver::resolve_setup` is deleted, `BddWorld::sim_results` and `BddWorld::project` (behind `Option<ProjectSession>`) are private, and Command Architecture Burndown reaches **`0 / 0 / 0 / 0` direct sites (`100.0%` Command/Query routing across GUI, CLI, MCP, and BDD)** (`p59-m2`, `p59-m5`).
-- [ ] All `85` `Given` toolpath-precondition lines (`26` files) and `184` `When I generate toolpaths...` lines (`51` files) route through one shared user-driver generation path with zero hidden side-work (`try_generate_rotary_toolpaths` and adaptive-fixture capture deleted) and implicit non-empty assertions moved into explicit `Then` verifiers across all verified scenarios (`p59-m3`).
-- [ ] All `36` user-approved pre-existing `.feature` files (`302` lines, including the `4` GPU-vs-CPU parity files / `15` scenarios) route stock simulation through `When I run stock simulation` + real GUI Settings / CLI flags / MCP options; all `11` `StockSimMode` overrides, `11` `simulate_setup_with_options_headless` bypasses, `2` hidden dual CPU+GPU `When` passes, and `5` simulation `fn try_*` interceptors are deleted (`p59-m4`).
-- [ ] Permanent guards lock all invariants: `harness_bypass_ratchet.rs` enforces ceiling `0` across all production `crates/chip-bdd/src/{steps,driver}/`, `MAX_TOTAL_TRY_FNS` ratchets to exact count `<= 7`, and `command_encapsulation_guard.rs` locks `0 / 0 / 0 / 0` across all 4 surfaces (`chip-gui`, `chip-cli`, `chip-mcp`, `chip-bdd`) (`p59-m5`).
-- [ ] All `10` incoming Phase 59 `@ignore` scenarios in `behavior/simulation/user_configured_simulation_and_precondition_parity.feature` are wired and untagged across all 4 drivers (`1,600` Active scenarios across `162` `.feature` files; `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported`), backed by deterministic negative-assertion verifiers in `crates/chip-bdd/src/p59_negative_tests.rs` and `18 / 18` `honesty_guards` at `0` allowlists (`p59-m5`).
-- [ ] Streamlined single-pass verification gate passes (`cargo fmt`, dual `cargo clippy`, dual `cargo deny`, `command_encapsulation_guard`, deduplicated workspace tests, `chip-bdd` unit / meta / `honesty_guards`, single-pass `scripts/bdd_coverage.py --update-ledger`, `--seed-offset 1 --seeds 2` 4-driver sweep, progression + command-burndown + step-graph `--check`, Python unit suite), with `0` production `.rs` files `> 2,500` LOC, `0` new external crates, and synchronized `specs/{01,06,10,12}` (`p59-m5`).
+- [x] Additive read-only query fields (`chuck_u_{min,max}`, `fixture_plate_wcs_shift_xy_mm`, `longest_horizontal_rapid_wcs`), `ResolvedBoundary2D::{nominal_bounds_xy, effective_bounds_xy}`, and read-only `ProjectSession` reach/sketch-region/override-sim helpers ship with full unit and serde-compatibility coverage (`p59-m1`).
+- [x] All `54` remaining BDD `internal_peeks` (`24` `.resolve_with_sketches`, `18` `world.sim_results`, `8` `.exact_aabb(`, `4` `.segments_wcs`) are retired (`54 -> 0`), `BddDriver::resolve_setup` is deleted, `BddWorld::sim_results` and `BddWorld::project` (behind `Option<ProjectSession>`) are private, and Command Architecture Burndown reaches **`0 / 0 / 0 / 0` direct sites (`100.0%` Command/Query routing across GUI, CLI, MCP, and BDD)** (`p59-m2`, `p59-m5`).
+- [x] All `85` `Given` toolpath-precondition lines (`26` files) and `184` `When I generate toolpaths...` lines (`51` files) route through one shared user-driver generation path with zero hidden side-work (`try_generate_rotary_toolpaths` and adaptive-fixture capture deleted) and implicit non-empty assertions moved into explicit `Then` verifiers across all verified scenarios (`p59-m3`).
+- [x] All `36` user-approved pre-existing `.feature` files (`302` lines, including the `4` GPU-vs-CPU parity files / `15` scenarios) route stock simulation through `When I run stock simulation` + real GUI Settings / CLI flags / MCP options; all `11` `StockSimMode` overrides, `11` `simulate_setup_with_options_headless` bypasses, `2` hidden dual CPU+GPU `When` passes, and `8` `fn try_*` interceptors (`14 -> 6`) are deleted (`p59-m4`).
+- [x] Permanent guards lock all invariants: `harness_bypass_ratchet.rs` enforces ceiling `0` across all production `crates/chip-bdd/src/{steps,driver}/`, `MAX_TOTAL_TRY_FNS` ratchets to exact count `6`, and `command_encapsulation_guard.rs` (`6/6` PASS) locks `0 / 0 / 0 / 0` across all 4 surfaces (`chip-gui`, `chip-cli`, `chip-mcp`, `chip-bdd`) plus workspace-wide deletion of `simulate_setup_with_options_headless` (`p59-m5`).
+- [x] All `10` incoming Phase 59 `@ignore` scenarios in `behavior/simulation/user_configured_simulation_and_precondition_parity.feature` are wired and untagged across all 4 drivers (`1,600` Active scenarios across `162` `.feature` files; `4,670/4,670` per seed = `14,010/14,010` over 3 seeds; `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported`), backed by `7/7` deterministic negative-assertion verifiers in `crates/chip-bdd/src/p59_negative_tests.rs` and `18 / 18` `honesty_guards` at `0` allowlists (`p59-m5`).
+- [x] Streamlined single-pass verification gate passes (`cargo fmt`, dual `cargo clippy`, dual `cargo deny`, `6/6` `command_encapsulation_guard`, `1,267` deduplicated workspace tests, `426/426` `chip-bdd` unit + `4/4` meta + `18/18` `honesty_guards`, single-pass `scripts/bdd_coverage.py --update-ledger` [`Core 18: 80.09%` L / `60.54%` B, `All 20: 80.15%` L / `60.40%` B], `--seed-offset 1 --seeds 2` 4-driver sweep, progression + command-burndown + step-graph `--check`, `104/104` Python unit suite), with `0` production `.rs` files `> 2,500` LOC, `0` new external crates, and synchronized `specs/{01,06,10,12}` (`p59-m5`).

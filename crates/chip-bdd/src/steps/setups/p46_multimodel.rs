@@ -96,21 +96,13 @@ fn build_box_step_bytes(name: &str, dims: [f64; 3]) -> Result<Vec<u8>, StepError
 fn when_arrange_linear_row(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let gap_mm = args.var_num("gap")?;
     world.p46.arrange_gap_mm = gap_mm;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let out = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::ArrangeParts(P46ArrangeReq {
-            setup_id: "setup_1".to_string(),
-            mode: P46ArrangeMode::LinearX,
-            gap_mm,
-            ground_z: P46ZGroundMode::StockBottom,
-            part_selectors: Vec::new(),
-        }),
-    )?;
+    let out = world.dispatch_p46(P46CoreRequest::ArrangeParts(P46ArrangeReq {
+        setup_id: "setup_1".to_string(),
+        mode: P46ArrangeMode::LinearX,
+        gap_mm,
+        ground_z: P46ZGroundMode::StockBottom,
+        part_selectors: Vec::new(),
+    }))?;
     world.mark_driver_exercised();
     let P46CoreOutcome::Arrange(rep) = out else {
         return Err(StepError::Execution("expected Arrange outcome".into()));
@@ -123,18 +115,10 @@ fn when_arrange_linear_row(world: &mut BddWorld, args: &StepArgs) -> Result<(), 
 fn when_arrange_wrapped_grid(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let gap_mm = args.var_num("gap")?;
     world.p46.arrange_gap_mm = gap_mm;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
     // Inspect first part width so max_row_width_mm guarantees wrapping into >= 2 rows.
-    let pre = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::InspectSetupParts {
-            setup_id: "setup_1".into(),
-        },
-    )?;
+    let pre = world.dispatch_p46(P46CoreRequest::InspectSetupParts {
+        setup_id: "setup_1".into(),
+    })?;
     let first_width = match pre {
         P46CoreOutcome::SetupParts(ref parts) => {
             parts.first().map_or(30.0, |p| p.max_mm[0] - p.min_mm[0])
@@ -143,17 +127,13 @@ fn when_arrange_wrapped_grid(world: &mut BddWorld, args: &StepArgs) -> Result<()
     };
     let max_row_width_mm = first_width + 2.0;
 
-    let out = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::ArrangeParts(P46ArrangeReq {
-            setup_id: "setup_1".to_string(),
-            mode: P46ArrangeMode::GridXY { max_row_width_mm },
-            gap_mm,
-            ground_z: P46ZGroundMode::StockBottom,
-            part_selectors: Vec::new(),
-        }),
-    )?;
+    let out = world.dispatch_p46(P46CoreRequest::ArrangeParts(P46ArrangeReq {
+        setup_id: "setup_1".to_string(),
+        mode: P46ArrangeMode::GridXY { max_row_width_mm },
+        gap_mm,
+        ground_z: P46ZGroundMode::StockBottom,
+        part_selectors: Vec::new(),
+    }))?;
     world.mark_driver_exercised();
     let P46CoreOutcome::Arrange(rep) = out else {
         return Err(StepError::Execution("expected Arrange outcome".into()));
@@ -369,21 +349,13 @@ fn then_verify_wrapped_grid_arranged_parts(
 fn when_arrange_linear_y_column(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let gap_mm = args.var_num("gap")?;
     world.p46.arrange_gap_mm = gap_mm;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let out = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::ArrangeParts(P46ArrangeReq {
-            setup_id: "setup_1".to_string(),
-            mode: P46ArrangeMode::LinearY,
-            gap_mm,
-            ground_z: P46ZGroundMode::StockBottom,
-            part_selectors: Vec::new(),
-        }),
-    )?;
+    let out = world.dispatch_p46(P46CoreRequest::ArrangeParts(P46ArrangeReq {
+        setup_id: "setup_1".to_string(),
+        mode: P46ArrangeMode::LinearY,
+        gap_mm,
+        ground_z: P46ZGroundMode::StockBottom,
+        part_selectors: Vec::new(),
+    }))?;
     world.mark_driver_exercised();
     let P46CoreOutcome::Arrange(rep) = out else {
         return Err(StepError::Execution("expected Arrange outcome".into()));
@@ -537,17 +509,9 @@ fn when_align_subset_to_plane(
     world: &mut BddWorld,
     plane: MultiModelAlignPlane,
 ) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let pre = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::InspectSetupParts {
-            setup_id: "setup_1".into(),
-        },
-    )?;
+    let pre = world.dispatch_p46(P46CoreRequest::InspectSetupParts {
+        setup_id: "setup_1".into(),
+    })?;
     if let P46CoreOutcome::SetupParts(parts) = pre {
         world.p46.align_pre_parts = parts;
     }
@@ -560,16 +524,12 @@ fn when_align_subset_to_plane(
         MultiModelAlignPlane::Top => P46AlignMode::Tops,
         MultiModelAlignPlane::Center => P46AlignMode::CenterX,
     };
-    let out = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::AlignParts(P46AlignReq {
-            setup_id: "setup_1".into(),
-            mode,
-            reference: Some("part_b".into()),
-            part_selectors: subset,
-        }),
-    )?;
+    let out = world.dispatch_p46(P46CoreRequest::AlignParts(P46AlignReq {
+        setup_id: "setup_1".into(),
+        mode,
+        reference: Some("part_b".into()),
+        part_selectors: subset,
+    }))?;
     world.mark_driver_exercised();
     let P46CoreOutcome::Align(rep) = out else {
         return Err(StepError::Execution("expected Align outcome".into()));
@@ -751,17 +711,9 @@ fn when_apply_single_pose_op(world: &mut BddWorld, op: MultiModelPoseOp) -> Resu
     let angle = world.rng.f64_step("p46_pose_angle", 15.0, 75.0, 15.0);
     world.p46.pose_rot_angle_deg = angle;
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let pre = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::InspectSetupParts {
-            setup_id: "setup_1".into(),
-        },
-    )?;
+    let pre = world.dispatch_p46(P46CoreRequest::InspectSetupParts {
+        setup_id: "setup_1".into(),
+    })?;
     if let P46CoreOutcome::SetupParts(parts) = pre {
         world.p46.pose_pre_bounds = parts.into_iter().find(|p| p.model_id == "part_a");
     }
@@ -792,11 +744,7 @@ fn when_apply_single_pose_op(world: &mut BddWorld, op: MultiModelPoseOp) -> Resu
             drop_z0: true,
         },
     };
-    let out = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::SetPartPose(req),
-    )?;
+    let out = world.dispatch_p46(P46CoreRequest::SetPartPose(req))?;
     world.mark_driver_exercised();
     let P46CoreOutcome::Pose(rep) = out else {
         return Err(StepError::Execution("expected Pose outcome".into()));
@@ -970,17 +918,9 @@ fn when_attempt_single_arrange_fault(
     world: &mut BddWorld,
     fault: MultiModelArrangeFault,
 ) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let pre = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::InspectSetupParts {
-            setup_id: "setup_1".into(),
-        },
-    )?;
+    let pre = world.dispatch_p46(P46CoreRequest::InspectSetupParts {
+        setup_id: "setup_1".into(),
+    })?;
     if let P46CoreOutcome::SetupParts(parts) = pre {
         world.p46.pre_error_parts = parts;
     }
@@ -1001,11 +941,7 @@ fn when_attempt_single_arrange_fault(
             part_selectors: vec!["nonexistent_part_xyz".into()],
         },
     };
-    let res = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::ArrangeParts(req),
-    );
+    let res = world.dispatch_p46(P46CoreRequest::ArrangeParts(req));
     world.mark_driver_exercised();
     world.p46.error_msg = match res {
         Err(e) => Some(e.to_string()),
@@ -1072,17 +1008,9 @@ fn then_verify_single_arrange_fault_rejected(
     world: &mut BddWorld,
     fault: MultiModelArrangeFault,
 ) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let post = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::InspectSetupParts {
-            setup_id: "setup_1".into(),
-        },
-    )?;
+    let post = world.dispatch_p46(P46CoreRequest::InspectSetupParts {
+        setup_id: "setup_1".into(),
+    })?;
     let P46CoreOutcome::SetupParts(post_parts) = post else {
         return Err(StepError::Execution("expected SetupParts outcome".into()));
     };

@@ -154,7 +154,7 @@ fn given_prismatic_pocket_block_with_depth(
         .map_err(|e| StepError::Execution(format!("load prismatic pocket block STEP: {e}")))?;
 
     let sha = compute_sha256_hex(&bytes);
-    let project = world.ensure_contextual_project();
+    let mut project = world.edit_contextual_project();
     project
         .models
         .push(ModelEntry::new("model_prismatic_pocket", file_name, &sha));
@@ -174,6 +174,7 @@ fn given_prismatic_pocket_block_with_depth(
         DVec2::new(lx - margin, ly - margin),
     ));
 
+    drop(project);
     world.set_primary_model_bytes(file_name, bytes);
     world.cad_doc = Some(doc);
     world.cursor.active_model_id = Some("model_prismatic_pocket".to_string());
@@ -199,7 +200,7 @@ fn given_tslot_block_with_slot_height(
         .map_err(|e| StepError::Execution(format!("load T-slot block STEP: {e}")))?;
 
     let sha = compute_sha256_hex(&bytes);
-    let project = world.ensure_contextual_project();
+    let mut project = world.edit_contextual_project();
     project
         .models
         .push(ModelEntry::new("model_tslot_block", file_name, &sha));
@@ -219,6 +220,7 @@ fn given_tslot_block_with_slot_height(
     let roof_bot_z = base_h + slot_height;
     features.overhang_roof_spec = Some([slot_w, throat_w, base_h, roof_bot_z, lz]);
 
+    drop(project);
     world.set_primary_model_bytes(file_name, bytes);
     world.cad_doc = Some(doc);
     world.cursor.active_model_id = Some("model_tslot_block".to_string());
@@ -242,10 +244,7 @@ fn given_slot_undercut_op_with_tslot_cutter(world: &mut BddWorld) -> Result<(), 
     let lx = features.size_mm.x;
     let half_x = 0.5 * lx;
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
     let setup_id = project.setups[setup_idx].id.clone();
 
@@ -315,6 +314,7 @@ fn given_slot_undercut_op_with_tslot_cutter(world: &mut BddWorld) -> Result<(), 
     }));
     setup.operations.push(op);
 
+    drop(project);
     world.cursor.active_op_idx = Some(op_idx);
     world.cursor.sim_plan.preferred_engine = Some(SimEngineKind::TriDexel);
     world.cursor.sim_plan.preferred_resolution = Some(SimResolution::Fine);
@@ -352,10 +352,7 @@ fn given_2d_contour_with_holding_tabs(
         .bind_loop(loop_id)
         .ok_or_else(|| StepError::Execution("bind outer bottom loop".into()))?;
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
     let setup = &mut project.setups[setup_idx];
     setup.stock = StockConfig::RelativeBox {
@@ -373,16 +370,13 @@ fn given_2d_contour_with_holding_tabs(
         anchor: BoxAnchor27::TOP_CENTER,
     };
 
+    drop(project);
     let setup_rep = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, setup_idx))?
         .map_err(|e| StepError::Execution(format!("resolve setup for contour tabs: {e}")))?;
     let part_bottom_z = setup_rep.model_aabb_min_wcs[2];
 
-    let setup = &mut world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?
-        .setups[setup_idx];
+    let mut setup = world.edit_setup_doc(setup_idx)?;
 
     let op_idx = setup.operations.len();
     let mut op = Operation::new(
@@ -415,6 +409,7 @@ fn given_2d_contour_with_holding_tabs(
     }
     setup.operations.push(op);
 
+    drop(setup);
     world.cursor.active_op_idx = Some(op_idx);
     world.cursor.tag_op(OpTag::OuterContour, setup_idx, op_idx);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
@@ -439,7 +434,7 @@ fn given_flat_plaque_model(world: &mut BddWorld) -> Result<(), StepError> {
         .map_err(|e| StepError::Execution(format!("load flat plaque STEP: {e}")))?;
 
     let sha = compute_sha256_hex(&bytes);
-    let project = world.ensure_contextual_project();
+    let mut project = world.edit_contextual_project();
     project
         .models
         .push(ModelEntry::new("model_flat_plaque", file_name, &sha));
@@ -451,6 +446,7 @@ fn given_flat_plaque_model(world: &mut BddWorld) -> Result<(), StepError> {
         doc.aabb_mm.min,
         doc.aabb_mm.max,
     );
+    drop(project);
     world.set_primary_model_bytes(file_name, bytes);
     world.cad_doc = Some(doc);
     world.cursor.active_model_id = Some("model_flat_plaque".to_string());
@@ -468,10 +464,7 @@ fn given_engraving_vbit_at_depth(world: &mut BddWorld, args: &StepArgs) -> Resul
     let tool_id = tool.id.clone();
     let preset_id = tool.presets.first().map(|p| p.id.clone());
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
     let setup = &mut project.setups[setup_idx];
@@ -536,6 +529,7 @@ fn given_engraving_vbit_at_depth(world: &mut BddWorld, args: &StepArgs) -> Resul
     }));
     project.setups[setup_idx].operations.push(op);
 
+    drop(project);
     world.cursor.active_op_idx = Some(op_idx);
     world.cursor.sim_plan.preferred_engine = Some(SimEngineKind::Heightmap);
     world.cursor.sim_plan.preferred_resolution = Some(SimResolution::Fine);
@@ -544,8 +538,8 @@ fn given_engraving_vbit_at_depth(world: &mut BddWorld, args: &StepArgs) -> Resul
 
 fn given_setup_stock_sim_completed(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".into()))?;
     let cad_doc = world
         .cad_doc
@@ -557,7 +551,7 @@ fn given_setup_stock_sim_completed(world: &mut BddWorld) -> Result<(), StepError
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let mut req = DriverSimSetupRequest::new(
-        project,
+        &project,
         world.active_setup_idx,
         cad_doc,
         world.cad_revision,
@@ -704,8 +698,7 @@ fn when_submit_invalid_stock_caliper_query(
             .as_ref()
             .map(|(n, b)| (n.as_str(), b.as_slice()));
         let mut project = world
-            .project
-            .take()
+            .take_project_doc()
             .ok_or_else(|| StepError::MissingState("project".into()))?;
         let gen_out = world.driver.generate_project(DriverGenerateRequest {
             project: &mut project,

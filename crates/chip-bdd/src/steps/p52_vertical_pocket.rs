@@ -150,10 +150,12 @@ fn attach_step_model_to_world(
         .load_step_bytes(file_name, &bytes, DEFAULT_TESS_CHORD_TOL_MM)
         .map_err(|e| StepError::Execution(format!("load STEP '{file_name}': {e}")))?;
     let sha = compute_sha256_hex(&bytes);
-    let project = world.reset_contextual_project();
+    world.reset_contextual_project();
+    let mut project = world.edit_contextual_project();
     project
         .models
         .push(ModelEntry::new("model_p52_1", file_name, &sha));
+    drop(project);
     world.set_primary_model_bytes(file_name, bytes);
     world.cad_doc = Some(doc);
     world.cursor.active_model_id = Some("model_p52_1".to_string());
@@ -256,11 +258,9 @@ fn given_setup_stock_extending_overhang(
         .map_err(|e| StepError::Execution(format!("resolve step setup: {e}")))?;
     let stock_aabb = resolved.stock.aabb_wcs();
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.setups = vec![setup];
+    drop(project);
     world.set_active_setup(0);
     world.p52.vertical_wall_stock_aabb_wcs = Some(stock_aabb);
     Ok(())
@@ -313,16 +313,15 @@ fn given_pocket_selecting_vertical_planar_face(world: &mut BddWorld) -> Result<(
         p.finish_wall_pass = true;
     }
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
     let setup = project
         .setups
-        .get_mut(world.active_setup_idx)
+        .get_mut(active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     setup.operations = vec![op];
+    drop(project);
     world.cursor.active_op_idx = Some(0);
     world.p52.vertical_wall_op_id = Some("op_p52_vw_planar".to_string());
     world.p52.vertical_wall_tool_radius_mm = Some(3.0);
@@ -392,11 +391,9 @@ pub(crate) fn given_setup_stock_enclosing_bar(world: &mut BddWorld) -> Result<()
         .map_err(|e| StepError::Execution(format!("resolve rounded bar setup: {e}")))?;
     let stock_aabb = resolved.stock.aabb_wcs();
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.setups = vec![setup];
+    drop(project);
     world.set_active_setup(0);
     world.p52.vertical_wall_stock_aabb_wcs = Some(stock_aabb);
     Ok(())
@@ -456,16 +453,15 @@ pub(crate) fn configure_convex_bar_end_pocket_op(
         p.finish_wall_pass = true;
     }
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
     let setup = project
         .setups
-        .get_mut(world.active_setup_idx)
+        .get_mut(active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     setup.operations = vec![op];
+    drop(project);
     world.cursor.active_op_idx = Some(0);
     world.p52.vertical_wall_op_id = Some("op_p52_bar_end".to_string());
     world.p52.vertical_wall_tool_radius_mm = Some(3.0);
@@ -528,15 +524,13 @@ fn given_op_uses_vertical_wall_strategy(
     world: &mut BddWorld,
     strategy: P52VerticalWallStrategy,
 ) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let op_idx = world.cursor.active_op_idx.unwrap_or(0);
+    let mut project = world.edit_project_doc()?;
     let setup = project
         .setups
-        .get_mut(world.active_setup_idx)
+        .get_mut(active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    let op_idx = world.cursor.active_op_idx.unwrap_or(0);
     let op = setup
         .operations
         .get_mut(op_idx)
@@ -556,6 +550,7 @@ fn given_op_uses_vertical_wall_strategy(
             }
         };
     }
+    drop(project);
     world.record_observation("vertical_wall_strategy", format!("{strategy:?}"));
     Ok(())
 }
@@ -568,7 +563,7 @@ fn given_open_cylindrical_notch_model(world: &mut BddWorld) -> Result<(), StepEr
 fn given_pocket_selecting_concave_notch_face(world: &mut BddWorld) -> Result<(), StepError> {
     let doc = world
         .cad_doc
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
     let notch_fid: FaceId = doc
         .faces
@@ -591,15 +586,13 @@ fn given_pocket_selecting_concave_notch_face(world: &mut BddWorld) -> Result<(),
         .ok_or_else(|| StepError::Execution("bind concave notch face failed".to_string()))?;
 
     let tool = make_p52_flat_endmill("p52_notch_em6", 1, 6.0);
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
     let setup = project
         .setups
-        .get_mut(world.active_setup_idx)
+        .get_mut(active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     // Normalize box stock tightly around the notch block so the open notch mouth is flush with stock +X.
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
@@ -620,7 +613,7 @@ fn given_pocket_selecting_concave_notch_face(world: &mut BddWorld) -> Result<(),
     };
 
     let resolved = setup
-        .resolve(doc, DisplayUnit::Millimeter)
+        .resolve(&doc, DisplayUnit::Millimeter)
         .map_err(|e| StepError::Execution(format!("resolve notch setup: {e}")))?;
     let stock_aabb = resolved.stock.aabb_wcs();
 
@@ -646,6 +639,7 @@ fn given_pocket_selecting_concave_notch_face(world: &mut BddWorld) -> Result<(),
         p.finish_wall_pass = true;
     }
     setup.operations = vec![op];
+    drop(project);
     world.cursor.active_op_idx = Some(0);
     world.p52.vertical_wall_op_id = Some("op_p52_notch".to_string());
     world.p52.vertical_wall_stock_aabb_wcs = Some(stock_aabb);
@@ -721,24 +715,22 @@ fn given_pocket_selecting_sloped_face(world: &mut BddWorld) -> Result<(), StepEr
     op.selections
         .push(GeometrySelectionItem::PlanarFace { binding });
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
     let setup = project
         .setups
-        .get_mut(world.active_setup_idx)
+        .get_mut(active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     setup.operations = vec![op];
+    drop(project);
     world.cursor.active_op_idx = Some(0);
     Ok(())
 }
 
 fn active_vertical_wall_op_idx(world: &BddWorld) -> Result<usize, StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let setup = project
         .setups

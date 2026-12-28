@@ -89,8 +89,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
 fn active_op_uses_oversized_cutter(world: &BddWorld) -> Result<bool, StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let tid = project.setups[setup_idx].operations[op_idx]
         .tool_id
@@ -121,15 +120,13 @@ fn given_reach_targets_3d_filleted_pocket(world: &mut BddWorld) -> Result<(), St
         .build();
     let tool_id = tool.id.clone();
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
     }
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
 
+    drop(op);
     world.keepout_reach.single_tool_reach = Some(SingleToolReachState {
         tool,
         fillet_face_id: Some(fillet_face_id),
@@ -157,8 +154,7 @@ fn given_reach_targets_2d_rounded_pocket_and_hole(world: &mut BddWorld) -> Resul
     let tool_id = tool.id.clone();
 
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
@@ -192,15 +188,13 @@ fn given_reach_targets_2d_rounded_pocket_and_hole(world: &mut BddWorld) -> Resul
     });
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
         project.sketches = vec![sk];
     }
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
+    drop(op);
     world.cad_doc = Some(CadDocument::empty());
 
     world.keepout_reach.single_tool_reach = Some(SingleToolReachState {
@@ -234,15 +228,13 @@ fn given_deep_pocket_reach_cutter(
     };
     let tool_id = tool.id.clone();
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
     }
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
 
+    drop(op);
     world.keepout_reach.single_tool_reach = Some(SingleToolReachState {
         tool,
         fillet_face_id: None,
@@ -263,8 +255,8 @@ fn when_inspect_tool_reach_for_setup(world: &mut BddWorld) -> Result<(), StepErr
         .map(|s| s.tool.clone())
     {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
+            .cloned()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let empty = CadDocument::empty();
         let cad_doc = world.cad_doc.as_ref().unwrap_or(&empty);
@@ -273,7 +265,7 @@ fn when_inspect_tool_reach_for_setup(world: &mut BddWorld) -> Result<(), StepErr
             .as_ref()
             .map(|(n, b)| (n.as_str(), b.as_slice()));
         let reach = world.driver.analyze_tool_reach(
-            project,
+            &project,
             world.active_setup_idx,
             cad_doc,
             model_ref,
@@ -292,8 +284,8 @@ fn when_inspect_tool_reach_for_setup(world: &mut BddWorld) -> Result<(), StepErr
         .map(|s| s.rough_tool_id.clone())
     {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
+            .cloned()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let cad_doc = world
             .cad_doc
@@ -308,7 +300,7 @@ fn when_inspect_tool_reach_for_setup(world: &mut BddWorld) -> Result<(), StepErr
             .as_ref()
             .map(|(n, b)| (n.as_str(), b.as_slice()));
         let reach = world.driver.analyze_tool_reach(
-            project,
+            &project,
             world.active_setup_idx,
             cad_doc,
             model_ref,
@@ -467,7 +459,7 @@ fn given_facing_excessive_router_cut_depth(world: &mut BddWorld) -> Result<(), S
         .f64_step("red_facing_stepover_mm", 0.26, 0.30, 0.02);
 
     {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.wcs.origin = WcsOriginMode::StockBoxPoint {
             anchor: BoxAnchor27::TOP_CENTER,
         };
@@ -475,16 +467,13 @@ fn given_facing_excessive_router_cut_depth(world: &mut BddWorld) -> Result<(), S
     }
     let t2_id = t2.id.clone();
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.machine_id = Some(air.id.clone());
         project.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
         project.ensure_tool_embedded(&t2);
     }
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.name = "Face Stock".to_string();
         op.tool_id = Some(t2_id);
         op.preset_id = Some("carvera_al6061_deep".to_string());
@@ -520,7 +509,7 @@ fn when_reduce_facing_cut_depth(world: &mut BddWorld) -> Result<(), StepError> {
         .keepout_reach
         .facing_depth_reduction
         .ok_or_else(|| StepError::MissingState("facing_depth_reduction".to_string()))?;
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.passes.max_stepdown = ParamLength::from_mm(red.reduced_stepdown_mm);
     if let StrategyParams::Facing(p) = op.strategy_mut() {
         p.stepover = ParamLength::from_mm(red.reduced_stepover_mm);
@@ -549,16 +538,13 @@ fn given_contour_heavy_slotting_on_tier(
 
     let em6_id = em6.id.clone();
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.machine_id = Some(machine.id.clone());
         project.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
         project.ensure_tool_embedded(&em6);
     }
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.name = "Full Slot".to_string();
         op.tool_id = Some(em6_id);
         op.preset_id = None;
@@ -650,7 +636,7 @@ fn given_helical_bore_uncompensated_deep_params(world: &mut BddWorld) -> Result<
     let bore_depth = world.rng.f64_step("bore_depth_mm", 19.6, 21.6, 0.4);
 
     let setup_id = {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.wcs.origin = WcsOriginMode::StockBoxPoint {
             anchor: BoxAnchor27::TOP_CENTER,
         };
@@ -673,17 +659,14 @@ fn given_helical_bore_uncompensated_deep_params(world: &mut BddWorld) -> Result<
 
     let t2_id = t2.id.clone();
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.machine_id = Some(machine.id.clone());
         project.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
         project.tools = machine.tools.clone();
         project.sketches = vec![sk];
     }
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.name = "Deep Helical Bore".to_string();
         op.tool_id = Some(t2_id);
         op.preset_id = Some("carvera_al6061_deep".to_string());

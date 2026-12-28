@@ -197,8 +197,7 @@ fn given_vise_referenced_by_roughing_and_keepout(world: &mut BddWorld) -> Result
 
     // Reference the vise directly on the roughing operation (op 0) via UpdateOperationConfig.
     let mut op0 = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.first())
         .cloned()
@@ -235,8 +234,7 @@ fn given_vise_referenced_by_roughing_and_keepout(world: &mut BddWorld) -> Result
     world.p56.removed_fixture_id = Some(fixture_id);
     world.p56.shared_keepout_id = Some(region_id);
     if let Some(rest_id) = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.get(1))
         .map(|o| o.id.clone())
@@ -294,8 +292,7 @@ pub(crate) fn given_plate_with_locating_pin_wcs(world: &mut BddWorld) -> Result<
     };
 
     let mut wcs = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.wcs.clone())
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
@@ -539,8 +536,7 @@ fn when_submit_invalid_fixture_fault(
 fn then_active_setup_fixture_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = args.usize("count")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_setup_fixture_count(project, world.active_setup_idx, expected)
 }
@@ -551,8 +547,7 @@ fn then_upstream_setup_fixture_count(
 ) -> Result<(), StepError> {
     let expected = args.usize("count")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_setup_fixture_count(project, 0, expected)
 }
@@ -563,8 +558,7 @@ fn then_setup_rotary_chuck_length_equals(
 ) -> Result<(), StepError> {
     let expected = args.var_num("chuck_len")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_rotary_chuck_length(project, world.active_setup_idx, expected)
 }
@@ -575,24 +569,21 @@ fn then_active_setup_fixtures_distinct_ids(
 ) -> Result<(), StepError> {
     let expected = args.usize("count")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_setup_fixtures_distinct_ids(project, world.active_setup_idx, expected)
 }
 
 fn then_facing_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_op_dirty(project, world.active_setup_idx, 0, "facing")
 }
 
 fn then_roughing_op_no_dangling_fixture_refs(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let removed_id = world
         .p56
@@ -604,8 +595,7 @@ fn then_roughing_op_no_dangling_fixture_refs(world: &mut BddWorld) -> Result<(),
 
 fn then_shared_keepout_no_dangling_fixture_refs(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let removed_id = world
         .p56
@@ -622,24 +612,21 @@ fn then_shared_keepout_no_dangling_fixture_refs(world: &mut BddWorld) -> Result<
 
 fn then_roughing_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_op_dirty(project, 0, 0, "roughing")
 }
 
 fn then_upstream_wcs_reverted_to_stock_box(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_wcs_reverted_to_stock_box(project, 0)
 }
 
 fn then_duplicated_fixture_sits_after_first(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let first_id = world
         .p56
@@ -656,8 +643,7 @@ fn then_duplicated_fixture_sits_after_first(world: &mut BddWorld) -> Result<(), 
 
 fn then_moved_fixture_appears_first(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let moved_id = world
         .p56
@@ -690,8 +676,7 @@ fn then_active_setup_fixtures_unchanged(world: &mut BddWorld) -> Result<(), Step
 
 fn then_shared_keepout_references_restored_vise(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let region_id = world
         .p56

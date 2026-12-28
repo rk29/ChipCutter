@@ -3059,7 +3059,7 @@ chipcutter simulate [OPTIONS] <PROJECT>
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
 | `--setup <SETUP_FILTER>` | value | — | Optional Setup filter (Setup ID, Setup name, or 0-based index) |
-| `--engine <ENGINE>` | value | Default: `heightmap` | Simulation engine (`heightmap` fast 2.5D Z-dexel, or `tri-dexel` true 3D volumetric) |
+| `--engine <ENGINE>` | value | — | Optional simulation engine override (`heightmap` fast 2.5D Z-dexel, or `tri-dexel` true 3D volumetric; auto-selected when omitted) |
 | `--backend <BACKEND>` | value | Default: `auto` | Simulation compute backend (`auto` GPU with CPU fallback, `gpu`, or `cpu`) |
 | `--resolution <RESOLUTION>` | value | Default: `standard` | Simulation resolution (`standard`, `fine`, `ultra`) |
 | `--tolerance <TOLERANCE>` | value | Default: `0.05` | Surface deviation pass tolerance band in millimeters for error metrics (`±tolerance`) |

@@ -348,8 +348,7 @@ fn when_save_and_reload_project(world: &mut BddWorld) -> Result<(), StepError> {
     let path = dir.join("job.chip.toml");
 
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     project
         .save_to_path(&path)
@@ -452,8 +451,7 @@ pub fn verify_project_roundtrip_deterministic(
 
 fn then_verify_project_persistence_roundtrip(world: &mut BddWorld) -> Result<(), StepError> {
     let original = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let reloaded = world
         .project_state
@@ -1425,8 +1423,7 @@ fn then_every_setup_operation_produces_valid_toolpath(
     let setup_idx = world.active_setup_idx;
     let active_ops: Vec<(usize, String, String)> = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = project
             .setups

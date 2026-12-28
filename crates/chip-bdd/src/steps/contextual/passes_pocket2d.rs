@@ -101,20 +101,14 @@ pub(super) fn apply_cavity_entry_mode(
         let depth = world.rng.f64_step("entry_pkt_depth_mm", 4.0, 6.0, 1.0);
         let setup_id = ensure_centered_pure2d_stock(world, 68.0, 54.0, 14.0)?;
         let sk = make_rect_region_sketch(&shared_sk_id, "Entry Pocket", &setup_id, pw, ph);
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
         project.sketches.push(sk);
         (pw, ph, depth)
     };
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
     }
 
@@ -127,11 +121,9 @@ pub(super) fn apply_cavity_entry_mode(
             let sk =
                 make_rect_region_sketch(&narrow_sk_id, "Narrow Slot", &setup_id, slot_w, slot_h);
             let reg_id = first_region_id(&sk)?;
-            let project = world
-                .project
-                .as_mut()
-                .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            let mut project = world.edit_project_doc()?;
             project.sketches.push(sk);
+            drop(project);
             world.cam_boundaries.boundary_gen_warn =
                 Some(BoundaryGenWarnKind::NarrowSlotHelicalFallback);
             (
@@ -168,7 +160,7 @@ pub(super) fn apply_cavity_entry_mode(
         }
     };
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
     op.selections = vec![sel];
@@ -195,6 +187,7 @@ pub(super) fn apply_cavity_entry_mode(
         p.finish_wall_pass = false;
     }
 
+    drop(op);
     world.cursor.tag_op(tag, setup_idx, op_idx);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
     params.tool_radius_mm = Some(0.5 * tool_d);
@@ -249,8 +242,7 @@ fn apply_open_channel_strategy(
             .bind_face(floor_face.id)
             .ok_or_else(|| StepError::Execution("bind U-channel floor face".to_string()))?;
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let resolved = project.setups[setup_idx]
             .resolve_immutable(doc, DisplayUnit::Millimeter)
@@ -266,7 +258,7 @@ fn apply_open_channel_strategy(
     let tool_d = active_tool_diameter_mm(world)?;
     let tool_r = 0.5 * tool_d;
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = vec![GeometrySelectionItem::PlanarFace {
         binding: floor_binding,
     }];
@@ -299,6 +291,7 @@ fn apply_open_channel_strategy(
         OpenChannelKind::ZigZag => OpTag::OpenChannelZigZag,
         OpenChannelKind::Adaptive => OpTag::OpenChannelAdaptive,
     };
+    drop(op);
     world.cursor.tag_op(tag, setup_idx, op_idx);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
     params.tool_radius_mm = Some(tool_r);
@@ -331,10 +324,7 @@ fn apply_zig_zag_pocket(world: &mut BddWorld, angled: bool) -> Result<(), StepEr
         let setup_id = ensure_centered_pure2d_stock(world, 68.0, 56.0, 14.0)?;
         let sk = make_rect_region_sketch(&shared_sk_id, "ZigZag Pocket", &setup_id, pw, ph);
         let reg_id = first_region_id(&sk)?;
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
         (pw, ph, depth, reg_id)
     };
@@ -345,7 +335,7 @@ fn apply_zig_zag_pocket(world: &mut BddWorld, angled: bool) -> Result<(), StepEr
         0.0
     };
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = vec![GeometrySelectionItem::SketchRegion {
         sketch_id: shared_sk_id,
         region_id: reg_id,
@@ -367,6 +357,7 @@ fn apply_zig_zag_pocket(world: &mut BddWorld, angled: bool) -> Result<(), StepEr
     } else {
         OpTag::ZigZagAxisAligned
     };
+    drop(op);
     world.cursor.tag_op(tag, setup_idx, op_idx);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
     params.tool_radius_mm = Some(0.5 * tool_d);
@@ -398,10 +389,7 @@ fn apply_wall_finish_pocket(world: &mut BddWorld, with_finish: bool) -> Result<(
         let setup_id = ensure_centered_pure2d_stock(world, 70.0, 58.0, 14.0)?;
         let sk = make_rect_region_sketch(&shared_sk_id, "Wall Finish Pocket", &setup_id, pw, ph);
         let reg_id = first_region_id(&sk)?;
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
         (pw, ph, depth, reg_id)
     };
@@ -417,7 +405,7 @@ fn apply_wall_finish_pocket(world: &mut BddWorld, with_finish: bool) -> Result<(
         (0.0, 0.0, 0.0, 0.0)
     };
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = vec![GeometrySelectionItem::SketchRegion {
         sketch_id: shared_sk_id,
         region_id: reg_id,
@@ -449,6 +437,7 @@ fn apply_wall_finish_pocket(world: &mut BddWorld, with_finish: bool) -> Result<(
     } else {
         OpTag::RoughOnlyPocket
     };
+    drop(op);
     world.cursor.tag_op(tag, setup_idx, op_idx);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
     params.tool_radius_mm = Some(0.5 * tool_d);
@@ -517,15 +506,12 @@ fn apply_multi_depth_pocket(world: &mut BddWorld, even_min_retract: bool) -> Res
                         .to_string(),
                 ));
             }
-            let project = world
-                .project
-                .as_mut()
-                .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            let mut project = world.edit_project_doc()?;
             project.sketches.push(sk);
             (max_sd, rem, dep, rz, cz, sels)
         };
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = selections;
     op.heights.clearance = HeightSpec::new(HeightReference::StockTop, clearance_z);
     op.heights.retract = HeightSpec::new(HeightReference::StockTop, retract_z);
@@ -554,6 +540,7 @@ fn apply_multi_depth_pocket(world: &mut BddWorld, even_min_retract: bool) -> Res
     } else {
         OpTag::UnevenStepdownFullClearance
     };
+    drop(op);
     world.cursor.tag_op(tag, setup_idx, op_idx);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
     params.tool_radius_mm = Some(0.5 * tool_d);
@@ -581,14 +568,11 @@ fn apply_analytical_previous_tool_rest_pocket(world: &mut BddWorld) -> Result<()
     let sk = make_rect_region_sketch(&sk_id, "Analytical Rest Pocket", &setup_id, pw, ph);
     let reg_id = first_region_id(&sk)?;
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = vec![GeometrySelectionItem::SketchRegion {
         sketch_id: sk_id,
         region_id: reg_id,
@@ -613,6 +597,7 @@ fn apply_analytical_previous_tool_rest_pocket(world: &mut BddWorld) -> Result<()
         p.finish_wall_pass = false;
     }
 
+    drop(op);
     world
         .cursor
         .tag_op(OpTag::AnalyticalRestPocket, setup_idx, op_idx);
@@ -660,10 +645,7 @@ fn apply_adaptive_option_pocket(
         let sk =
             make_rect_region_sketch(&shared_sk_id, "Adaptive Options Pocket", &setup_id, pw, ph);
         let reg_id = first_region_id(&sk)?;
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
         (pw, ph, depth, ae, reg_id)
     };
@@ -675,7 +657,7 @@ fn apply_adaptive_option_pocket(
     };
     let retract_z = 5.0;
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = vec![GeometrySelectionItem::SketchRegion {
         sketch_id: shared_sk_id,
         region_id: reg_id,
@@ -709,6 +691,7 @@ fn apply_adaptive_option_pocket(
         AdaptiveOptionCase::ConventionalNominal => OpTag::AdaptiveConventionalNominal,
         AdaptiveOptionCase::BothWaysMicroLift => OpTag::AdaptiveBothWaysMicroLift,
     };
+    drop(op);
     world.cursor.tag_op(tag, setup_idx, op_idx);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
     params.tool_radius_mm = Some(0.5 * tool_d);
@@ -724,9 +707,10 @@ fn apply_adaptive_option_pocket(
 // ── Scenario 8: Invalid Inputs (Empty Selection & Oversized Stepover) ────────────────────────────
 
 fn apply_empty_selection_pocket(world: &mut BddWorld) -> Result<(), StepError> {
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.name = "Empty Selection Pocket".to_string();
     op.selections.clear();
+    drop(op);
     world.cam_2d.expected_gen_error = Some(crate::steps::cam_2d::then_invalid_pocket_ops_fail);
     Ok(())
 }
@@ -742,14 +726,11 @@ fn apply_oversized_stepover_pocket(world: &mut BddWorld) -> Result<(), StepError
     let sk = make_rect_region_sketch(&sk_id, "Oversized Stepover Pocket", &setup_id, 30.0, 24.0);
     let reg_id = first_region_id(&sk)?;
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.name = "Oversized Stepover Pocket".to_string();
     op.selections = vec![GeometrySelectionItem::SketchRegion {
         sketch_id: sk_id,
@@ -758,6 +739,7 @@ fn apply_oversized_stepover_pocket(world: &mut BddWorld) -> Result<(), StepError
     if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
         p.stepover = ParamLength::from_mm(bad_stepover);
     }
+    drop(op);
     world.cam_2d.expected_gen_error = Some(crate::steps::cam_2d::then_invalid_pocket_ops_fail);
     Ok(())
 }
@@ -770,7 +752,7 @@ fn ensure_centered_pure2d_stock(
     stock_y: f64,
     stock_z: f64,
 ) -> Result<String, StepError> {
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
@@ -780,8 +762,7 @@ fn ensure_centered_pure2d_stock(
 
 fn active_setup_id(world: &BddWorld, setup_idx: usize) -> Result<String, StepError> {
     world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))
@@ -795,8 +776,7 @@ fn active_tool_diameter_mm(world: &BddWorld) -> Result<f64, StepError> {
 fn active_tool_diameter_and_feed(world: &BddWorld) -> Result<(f64, f64), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let op = project
         .setups
@@ -845,8 +825,7 @@ fn first_region_id(sk: &SketchLayer) -> Result<String, StepError> {
 
 fn find_sketch_first_region_id(world: &BddWorld, sketch_id: &str) -> Result<String, StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let sk = project
         .sketches
@@ -861,8 +840,7 @@ fn find_sketch_all_region_selections(
     sketch_id: &str,
 ) -> Result<Vec<GeometrySelectionItem>, StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let sk = project
         .sketches

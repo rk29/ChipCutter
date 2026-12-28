@@ -871,10 +871,7 @@ pub fn register(reg: &mut StepRegistry) {
 // ── Prerequisite Given Handlers ──────────────────────────────────────────────────────────────────
 
 fn given_r2_sketch_sk_edit_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let setup_id = project.setups[0].id.clone();
     let mut sk = SketchLayer::new("sk_edit", "Edit Sketch", &setup_id);
     sk.entities.push(SketchEntityEntry {
@@ -898,10 +895,7 @@ fn given_r2_sketch_sk_edit_exists(world: &mut BddWorld) -> Result<(), StepError>
 }
 
 fn given_r2_flat_cutter_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let tool = flat_endmill("t_flat_r2", 1, 6.0).build();
     project.ensure_tool_embedded(&tool);
     Ok(())
@@ -928,10 +922,7 @@ fn make_r2_preset(id: &str, rpm: f64) -> CuttingPreset {
 }
 
 fn given_r2_manual_preset_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let tool = project
         .tools
         .first_mut()
@@ -941,10 +932,7 @@ fn given_r2_manual_preset_exists(world: &mut BddWorld) -> Result<(), StepError> 
 }
 
 fn given_r2_derived_preset_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let tool = project
         .tools
         .first_mut()
@@ -954,10 +942,7 @@ fn given_r2_derived_preset_exists(world: &mut BddWorld) -> Result<(), StepError>
 }
 
 fn given_r2_second_setup_carry(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project
         .setups
         .push(Setup::new("s_carry", "Op 2 Carry", WorkOffsetSlot::G55));
@@ -965,10 +950,7 @@ fn given_r2_second_setup_carry(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn given_r2_second_setup_carry_linked(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let s0_id = project.setups[0].id.clone();
     let mut s2 = Setup::new("s_carry", "Op 2 Carry", WorkOffsetSlot::G55);
     s2.carryover_from_setup_id = Some(s0_id);
@@ -977,28 +959,19 @@ fn given_r2_second_setup_carry_linked(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn given_r2_setup0_indexed_rotary(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.setups[0].rotary.mode = RotaryDriveMode::Indexed3Plus1;
     Ok(())
 }
 
 fn given_r2_setup0_target_bodies_0(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.setups[0].target_bodies = vec![chip_cad::BodyId(0)];
     Ok(())
 }
 
 fn given_r2_op_life_1_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.setups[0].operations.push(Operation::new(
         "op_life_1",
         "Life Op 1",
@@ -1008,10 +981,7 @@ fn given_r2_op_life_1_exists(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn given_r2_ops_life_1_and_2_exist(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.setups[0].operations.push(Operation::new(
         "op_life_1",
         "Life Op 1",
@@ -1026,10 +996,7 @@ fn given_r2_ops_life_1_and_2_exist(world: &mut BddWorld) -> Result<(), StepError
 }
 
 fn given_r2_keepout_ko_box_1_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     project.avoid_regions.push(SharedAvoidRegion {
         id: "ko_box_1".to_string(),
         name: "Clamp Zone".to_string(),
@@ -1043,10 +1010,7 @@ fn given_r2_keepout_ko_box_1_exists(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn given_r2_facing_op_aggressive(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let op = project
         .setups
         .first_mut()
@@ -1059,10 +1023,7 @@ fn given_r2_facing_op_aggressive(world: &mut BddWorld) -> Result<(), StepError> 
 }
 
 fn given_r2_facing_op_missing_tool(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let op = project
         .setups
         .first_mut()
@@ -1076,8 +1037,8 @@ fn given_r2_facing_op_missing_tool(world: &mut BddWorld) -> Result<(), StepError
 
 fn dispatch_store(world: &mut BddWorld, action: CliR2Action) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .clone()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let model_bytes = world
         .primary_model_bytes

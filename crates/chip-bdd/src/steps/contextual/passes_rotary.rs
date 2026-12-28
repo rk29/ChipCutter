@@ -121,8 +121,7 @@ fn apply_explicit_axial_sector_toward_chuck(world: &mut BddWorld) -> Result<(), 
             .as_ref()
             .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let resolved = project.setups[setup_idx]
             .resolve_immutable(doc, DisplayUnit::Millimeter)
@@ -151,14 +150,11 @@ fn apply_explicit_axial_sector_toward_chuck(world: &mut BddWorld) -> Result<(), 
     let tool_id = tool.id.clone();
     let preset_id = tool.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
@@ -175,6 +171,7 @@ fn apply_explicit_axial_sector_toward_chuck(world: &mut BddWorld) -> Result<(), 
         p.axial_boundary.end_angle_deg = end_ang;
     }
 
+    drop(op);
     world.cam_3d.rotary_bounds = Some(RotaryBoundsState {
         explicit_u_start_mm: u_start_req,
         explicit_u_end_mm: u_end_req,
@@ -199,10 +196,7 @@ fn apply_indexed_carryover_angle(world: &mut BddWorld, is_rest: bool) -> Result<
             .build();
         let tid = tool.id.clone();
         let pid = tool.presets.first().map(|p| p.id.clone());
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
         if let Some(setup) = project.setups.get_mut(setup_idx) {
             setup.rotary.clearance_radial_offset = ParamLength::from_mm(5.0);
@@ -210,8 +204,7 @@ fn apply_indexed_carryover_angle(world: &mut BddWorld, is_rest: bool) -> Result<
         (tool_d, tid, pid, None)
     } else {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let prev = project.setups[setup_idx]
             .operations
@@ -237,7 +230,7 @@ fn apply_indexed_carryover_angle(world: &mut BddWorld, is_rest: bool) -> Result<
             .unwrap_or(90.0)
     };
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
     op.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg };
@@ -259,6 +252,7 @@ fn apply_indexed_carryover_angle(world: &mut BddWorld, is_rest: bool) -> Result<
     }
 
     if is_rest {
+        drop(op);
         world.cam_3d.rotary_indexed = Some(RotaryIndexedCarryoverState {
             angle_first_deg: 0.0,
             angle_second_deg: angle_deg,
@@ -275,18 +269,16 @@ fn apply_inverted_angular_span(world: &mut BddWorld) -> Result<(), StepError> {
         .build();
     let tool_id = tool.id.clone();
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
     }
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     if let StrategyParams::Rotary2Linear(p) = op.strategy_mut() {
         p.axial_boundary.start_angle_deg = start_ang;
         p.axial_boundary.end_angle_deg = end_ang;
     }
+    drop(op);
     world.cam_2d.validation_report = None;
     world.cam_2d.expected_validation_error =
         Some(crate::steps::cam_3d::then_validation_fails_for_inverted_rotary_span);
@@ -301,8 +293,7 @@ fn apply_wrapped_chuck_intrusion(world: &mut BddWorld) -> Result<(), StepError> 
             .as_ref()
             .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = &project.setups[setup_idx];
         let stock_d = match &setup.stock {
@@ -338,15 +329,12 @@ fn apply_wrapped_chuck_intrusion(world: &mut BddWorld) -> Result<(), StepError> 
         .build();
     let tool_id = tool.id.clone();
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.rotary = OperationRotaryMode::WrapCylinder {
         wrap_radius: ParamLength::from_mm(0.5 * stock_d),
@@ -362,6 +350,7 @@ fn apply_wrapped_chuck_intrusion(world: &mut BddWorld) -> Result<(), StepError> 
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.0);
 
+    drop(op);
     world.cam_2d.expected_validation_warning =
         Some(crate::steps::cam_3d::then_validation_warns_wrapped_chuck_intrusion);
     Ok(())
@@ -380,7 +369,7 @@ fn apply_wrapped_cylindrical_pocket(world: &mut BddWorld) -> Result<(), StepErro
     let tool_id = flat_small.id.clone();
 
     let setup_id = {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.stock = StockConfig::FixedCylinder {
             axis: StockAxis::X,
             diameter: ParamLength::from_mm(2.0 * wrap_r),
@@ -401,15 +390,12 @@ fn apply_wrapped_cylindrical_pocket(world: &mut BddWorld) -> Result<(), StepErro
         pocket_h,
     );
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&flat_small);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.selections = vec![sketch_layer_all("sk_wrap_slot")];
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
@@ -420,6 +406,7 @@ fn apply_wrapped_cylindrical_pocket(world: &mut BddWorld) -> Result<(), StepErro
         angle_offset_deg: 0.0,
     };
 
+    drop(op);
     let setup_rep = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, setup_idx))?
         .map_err(|e| StepError::Execution(format!("resolve wrap setup: {e}")))?;
@@ -447,7 +434,7 @@ fn apply_indexed_four_shaft_flats(world: &mut BddWorld) -> Result<(), StepError>
     let cut_depth = world.rng.f64_step("flat_cut_depth_mm", 4.4, 5.0, 0.2);
 
     let setup_id = {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.stock = StockConfig::FixedCylinder {
             axis: StockAxis::X,
             diameter: ParamLength::from_mm(40.0),
@@ -486,10 +473,7 @@ fn apply_indexed_four_shaft_flats(world: &mut BddWorld) -> Result<(), StepError>
     }
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&flat_6mm);
         project.sketches.push(sk);
         project.setups[setup_idx].operations = ops;
@@ -521,7 +505,7 @@ fn apply_over_360_wrapped_contour(world: &mut BddWorld) -> Result<(), StepError>
     let cut_depth = world.rng.f64_step("cut_depth_mm", 1.2, 2.0, 0.2);
 
     let setup_id = {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.stock = StockConfig::FixedCylinder {
             axis: StockAxis::X,
             diameter: ParamLength::from_mm(2.0 * wrap_r),
@@ -541,16 +525,13 @@ fn apply_over_360_wrapped_contour(world: &mut BddWorld) -> Result<(), StepError>
         wide_h,
     );
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.project_name = "Over 360 Wrap".to_string();
         project.ensure_tool_embedded(&flat_6mm);
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.selections = vec![sketch_layer_all("sk_wide")];
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
@@ -651,10 +632,7 @@ fn apply_cusp_height_rotary_finishing(world: &mut BddWorld) -> Result<(), StepEr
     let sha_4ax = compute_sha256_hex(&stl_4ax);
     let sha_2lin = compute_sha256_hex(&stl_2lin);
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.project_name = "Rotary Cusp Finishing Quality".to_string();
         project.models = vec![
             ModelEntry {
@@ -774,18 +752,15 @@ fn apply_eccentric_multi_depth_roughing(world: &mut BddWorld) -> Result<(), Step
     let tool_id = rough_tool.id.clone();
 
     {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
     }
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&rough_tool);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
@@ -808,14 +783,11 @@ fn apply_eccentric_auto_tilt_finishing(world: &mut BddWorld) -> Result<(), StepE
     let finish_tool = make_ball_3175_tool("t_ball_ecc", 2);
     let tool_id = finish_tool.id.clone();
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&finish_tool);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
@@ -834,6 +806,7 @@ fn apply_eccentric_auto_tilt_finishing(world: &mut BddWorld) -> Result<(), StepE
         p.smoothing_tolerance = ParamLength::from_mm(0.008);
     }
 
+    drop(op);
     world.cam_rotary.rotary_offaxis_reach = Some(RotaryOffAxisReachState::default());
     Ok(())
 }
@@ -977,14 +950,14 @@ fn apply_indexed_open_flat_preserving_stubs(world: &mut BddWorld) -> Result<(), 
     let tool_r = 0.5 * tool_d;
 
     {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.rotary.mode = RotaryDriveMode::Indexed3Plus1;
         setup.rotary.axis = RotaryAxisKind::XAxis;
         setup.rotary.chuck_end_positive = false;
         setup.rotary.clearance_radial_offset = ParamLength::from_mm(12.0);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg: 0.0 };
     op.selections = vec![GeometrySelectionItem::PlanarFace {
         binding: top_binding,
@@ -1007,6 +980,7 @@ fn apply_indexed_open_flat_preserving_stubs(world: &mut BddWorld) -> Result<(), 
     let stock_half_x = 0.5 * part_len_x + stub_len_x;
     let stock_half_y = 0.5 * part_w_y + cross_margin_y;
 
+    drop(op);
     world.cursor.sim_plan.preferred_engine = Some(chip_sim::SimEngineKind::TriDexel);
     world.cursor.sim_plan.preferred_resolution = Some(chip_sim::SimResolution::Standard);
 

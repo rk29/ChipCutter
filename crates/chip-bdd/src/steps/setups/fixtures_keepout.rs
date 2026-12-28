@@ -56,8 +56,7 @@ fn when_add_workholding_fixtures_and_fixture_model(world: &mut BddWorld) -> Resu
     let fix_model_id = "fixture_tombstone_1".to_string();
 
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
@@ -187,8 +186,7 @@ fn then_target_part_bounds_unpolluted_by_fixtures(world: &mut BddWorld) -> Resul
 
 fn then_validation_recognizes_fixture_role_model(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let fix_id = world
         .setups_state
@@ -237,8 +235,7 @@ fn then_validation_recognizes_fixture_role_model(world: &mut BddWorld) -> Result
 
 fn when_link_reusable_keepout_to_both_ops(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
@@ -339,8 +336,7 @@ fn then_linked_ops_cutting_passes_stay_outside_keepout(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let op_count = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?
         .setups[0]
         .operations
@@ -387,10 +383,7 @@ fn when_set_negative_keepout_clearance(world: &mut BddWorld) -> Result<(), StepE
         .f64_step("neg_keepout_clearance_mm", 0.25, 4.0, 0.25);
     let test_axial = world.rng.bool_choice("neg_keepout_test_axial");
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
 
     let shared = project
         .avoid_regions

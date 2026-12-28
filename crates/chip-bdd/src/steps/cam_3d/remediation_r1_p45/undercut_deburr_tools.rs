@@ -138,10 +138,7 @@ fn given_blind_slot_with_verified_entry_bore(world: &mut BddWorld) -> Result<(),
     let t_rough_preset = t_rough.presets.first().map(|p| p.id.clone());
 
     let setup_id = {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         let setup = &mut project.setups[setup_idx];
         setup.stock = StockConfig::FixedBox {
             width_x: ParamLength::from_mm(80.0),
@@ -282,10 +279,7 @@ fn given_blind_slot_with_verified_entry_bore(world: &mut BddWorld) -> Result<(),
     op_clear_throat.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
 
     let new_slot_idx = {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&t_slot);
         project.ensure_tool_embedded(&t_rough);
         project.sketches.push(sk_slot.clone());
@@ -466,10 +460,7 @@ fn given_blind_slot_rejection_fault(
     let t_slot_preset = t_slot.presets.first().map(|p| p.id.clone());
 
     let setup_id = {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         let setup = &mut project.setups[setup_idx];
         setup.stock = StockConfig::FixedBox {
             width_x: ParamLength::from_mm(80.0),
@@ -520,15 +511,12 @@ fn given_blind_slot_rejection_fault(
     let bore_region_id = sk.regions.first().map(|r| r.id.clone());
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&t_slot);
         project.sketches.push(sk.clone());
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(t_slot_id);
     op.preset_id = t_slot_preset;
     let mut sels = vec![GeometrySelectionItem::SketchEntity {
@@ -557,6 +545,7 @@ fn given_blind_slot_rejection_fault(
             UndercutEntryMode::OpenEnd
         };
     }
+    drop(op);
     world.cam_2d.last_gen_errors.clear();
     Ok(())
 }
@@ -599,7 +588,7 @@ fn given_explicit_deburr_bore_and_open_chain(world: &mut BddWorld) -> Result<(),
     let (_, op_idx) = world.cursor.require_op_coords()?;
     let doc = world
         .cad_doc
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
 
     let top_face = doc
@@ -655,14 +644,12 @@ fn given_explicit_deburr_bore_and_open_chain(world: &mut BddWorld) -> Result<(),
     let body_id = top_face.body_id;
 
     let bore_center_wcs = {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let active_setup_idx = world.active_setup_idx;
+        let mut project = world.edit_project_doc()?;
         let display_units = project.display_units;
-        let setup = &mut project.setups[world.active_setup_idx];
+        let setup = &mut project.setups[active_setup_idx];
         let resolved = setup
-            .resolve(doc, display_units)
+            .resolve(&doc, display_units)
             .map_err(|e| StepError::Execution(format!("resolve setup: {e}")))?;
         let p = resolved.frame.world_to_local_point(bore_center_world);
         DVec2::new(p.x, p.y)
@@ -672,14 +659,11 @@ fn given_explicit_deburr_bore_and_open_chain(world: &mut BddWorld) -> Result<(),
     let small_chamfer_id = small_chamfer.id.clone();
     let small_chamfer_preset = small_chamfer.presets.first().map(|p| p.id.clone());
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&small_chamfer);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.tool_id = Some(small_chamfer_id);
     op.preset_id = small_chamfer_preset;
     op.selections = vec![
@@ -707,6 +691,7 @@ fn given_explicit_deburr_bore_and_open_chain(world: &mut BddWorld) -> Result<(),
         p.spring_pass = true;
     }
 
+    drop(op);
     world.cam_r1.explicit_deburr_op_idx = Some(op_idx);
     world.cam_r1.explicit_deburr_bore_center_xy = bore_center_wcs;
     world.cam_r1.explicit_deburr_bore_radius_mm = bore_radius;
@@ -812,10 +797,7 @@ fn then_explicit_deburr_traced(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn given_intervening_toe_clamp_with_auto_avoid(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let setup = &mut project.setups[setup_idx];
     setup.auto_avoid_fixtures_on_rapids = true;
     setup.heights.clearance = HeightSpec::new(HeightReference::StockTop, 6.0);
@@ -839,6 +821,7 @@ fn given_intervening_toe_clamp_with_auto_avoid(world: &mut BddWorld) -> Result<(
         *strap_height = ParamLength::from_mm(14.0);
     }
     setup.fixtures.push(clamp);
+    drop(project);
     world.cam_r1.clamp_top_z_wcs = 14.0;
     Ok(())
 }
@@ -847,8 +830,7 @@ fn given_two_separated_pocket_cavities_across_clamp(world: &mut BddWorld) -> Res
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let setup_id = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         project.setups[setup_idx].id.clone()
     };
@@ -906,17 +888,15 @@ fn given_two_separated_pocket_cavities_across_clamp(world: &mut BddWorld) -> Res
     }
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
     }
 
-    let op = active_op_mut(world)?;
+    let mut op = active_op_mut(world)?;
     op.selections = selections;
     op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.5);
+    drop(op);
     world.cam_r1.fixture_bridge_op_idx = Some(op_idx);
     Ok(())
 }
@@ -1010,7 +990,7 @@ fn given_cad_face_avoid_region_on_boss(world: &mut BddWorld) -> Result<(), StepE
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let doc = world
         .cad_doc
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
 
     let boss_face = doc
@@ -1024,10 +1004,7 @@ fn given_cad_face_avoid_region_on_boss(world: &mut BddWorld) -> Result<(), StepE
         .ok_or_else(|| StepError::Execution("failed to bind boss top face".to_string()))?;
 
     let (boss_min_xy, boss_max_xy, tool_r) = {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         let display_units = project.display_units;
         let tid = project.setups[setup_idx].operations[op_idx]
             .tool_id
@@ -1037,7 +1014,7 @@ fn given_cad_face_avoid_region_on_boss(world: &mut BddWorld) -> Result<(), StepE
             .tool(&tid)
             .map_or(4.0, |t| t.geometry.cutting_diameter_mm());
         let resolved = project.setups[setup_idx]
-            .resolve(doc, display_units)
+            .resolve(&doc, display_units)
             .map_err(|e| StepError::Execution(format!("resolve setup: {e}")))?;
         let p0 = resolved.frame.world_to_local_point(boss_face.aabb_mm.min);
         let p1 = resolved.frame.world_to_local_point(boss_face.aabb_mm.max);
@@ -1055,10 +1032,7 @@ fn given_cad_face_avoid_region_on_boss(world: &mut BddWorld) -> Result<(), StepE
     avoid.radial_clearance = Some(ParamLength::from_mm(1.5));
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.avoid_regions.push(avoid);
         let op = &mut project.setups[setup_idx].operations[op_idx];
         op.avoid

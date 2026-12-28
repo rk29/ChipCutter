@@ -673,12 +673,13 @@ fn zero_duplicated_simulated_stock_probers_outside_stock_and_sim() {
 #[test]
 fn legacy_escape_hatches_and_project_mut_deleted_workspace_wide() {
     // Permanent compile-time lockout invariant: `legacy_doc_mut`, `legacy_doc_and_history_mut`,
-    // `legacy_history_mut`, and `.project_mut(` / `fn project_mut` must never reappear anywhere
-    // under `crates/`.
+    // `legacy_history_mut`, `simulate_setup_with_options_headless`, and `.project_mut(` /
+    // `fn project_mut` must never reappear anywhere under `crates/`.
     const DELETED_IDENTIFIERS: &[&str] = &[
         "legacy_doc_mut",
         "legacy_doc_and_history_mut",
         "legacy_history_mut",
+        "simulate_setup_with_options_headless",
     ];
 
     let root = workspace_root();
@@ -718,6 +719,159 @@ fn legacy_escape_hatches_and_project_mut_deleted_workspace_wide() {
     assert!(
         violations.is_empty(),
         "Deleted escape-hatch symbol(s) reappeared in workspace:\n  - {}",
+        violations.join("\n  - ")
+    );
+}
+
+fn contains_bdd_world_project_mut(code: &str) -> bool {
+    let bytes = code.as_bytes();
+    let amp_needle = "&mut world.project";
+    let mut amp_start = 0usize;
+    while let Some(rel) = code[amp_start..].find(amp_needle) {
+        let after = amp_start + rel + amp_needle.len();
+        if after >= bytes.len() || !is_ident_byte(bytes[after]) {
+            return true;
+        }
+        amp_start = after;
+    }
+    let needle = "world.project";
+    let mut start = 0usize;
+    while let Some(rel) = code[start..].find(needle) {
+        let pos = start + rel;
+        let before_ok = pos == 0 || !is_ident_byte(bytes[pos - 1]);
+        let after = pos + needle.len();
+        let after_ok = after >= bytes.len() || !is_ident_byte(bytes[after]);
+        if before_ok && after_ok {
+            let tail = &code[after..];
+            if tail.contains(".as_mut(")
+                || tail.trim_start().starts_with('=') && !tail.trim_start().starts_with("==")
+            {
+                return true;
+            }
+            for mut_prefix in [
+                ".push(",
+                ".remove(",
+                ".clear(",
+                ".retain(",
+                ".insert(",
+                ".swap(",
+                ".sort(",
+                ".truncate(",
+                ".ensure_",
+                ".mark_",
+                ".set_",
+                ".apply_",
+                ".update_",
+                ".toggle_",
+                ".add_",
+                ".delete_",
+                ".duplicate_",
+                ".move_",
+                ".rename_",
+            ] {
+                if tail.contains(mut_prefix) {
+                    return true;
+                }
+            }
+        }
+        start = after;
+    }
+    false
+}
+
+fn contains_bdd_internal_peek(code: &str) -> Option<&'static str> {
+    if count_identifier_occurrences(code, "world.sim_results") > 0 {
+        return Some("world.sim_results");
+    }
+    [
+        "final_stock.sample_stock_z",
+        "sample_stock_z(",
+        "final_stock.ray_intersect",
+        "ray_intersect(",
+        "world.toolpath_cache.get_for_operation",
+        ".segments_wcs",
+        "world.cad_doc.aabb_mm",
+        ".resolve_with_sketches",
+        ".exact_aabb(",
+        "radius_at_z(",
+        "sim_plan.probe_rays",
+        "sim_plan.verify_tabs",
+        "sim_plan.rotary_u_zones",
+        "in_process_verify_tabs",
+    ]
+    .into_iter()
+    .find(|pat| code.contains(pat))
+}
+
+#[test]
+fn bdd_surface_has_zero_direct_peeks_or_project_mut() {
+    // Permanent 4th-surface (`chip-bdd`) lockout matching `scripts/command_burndown.py`:
+    // `world_project_mut == 0`, `internal_peeks == 0`, and `locked_lifecycle_helpers == 0`
+    // across all production `crates/chip-bdd/src/{steps,driver}/`.
+    const LIFECYCLE_HELPERS: &[&str] = &[
+        "add_setup_in_project",
+        "duplicate_setup_in_project",
+        "move_setup_to_slot_in_project",
+        "create_default_operation_in_setup",
+        "create_adaptive_2d_operation_in_setup",
+        "duplicate_operation_in_setup",
+        "delete_operation_in_setup",
+        "move_operation_to_slot",
+    ];
+
+    let root = workspace_root();
+    let mut files = Vec::new();
+    collect_rs_files(&root.join("crates/chip-bdd/src/steps"), &mut files);
+    collect_rs_files(&root.join("crates/chip-bdd/src/driver"), &mut files);
+
+    let mut world_project_mut = 0usize;
+    let mut internal_peeks = 0usize;
+    let mut locked_lifecycle_helpers = 0usize;
+    let mut violations = Vec::new();
+
+    for file in files {
+        if is_test_source_file(&file) {
+            continue;
+        }
+        let src = fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("failed to read '{}': {e}", file.display()));
+        let rel = rel_path(&root, &file);
+        for (line_no, code) in production_code_lines(&src) {
+            if contains_bdd_world_project_mut(code) {
+                world_project_mut += 1;
+                violations.push(format!(
+                    "[world_project_mut] {rel}:{line_no}: {}",
+                    code.trim()
+                ));
+            }
+            if let Some(pat) = contains_bdd_internal_peek(code) {
+                internal_peeks += 1;
+                violations.push(format!(
+                    "[internal_peek `{pat}`] {rel}:{line_no}: {}",
+                    code.trim()
+                ));
+            }
+            for &helper in LIFECYCLE_HELPERS {
+                let n = count_identifier_occurrences(code, helper);
+                if n > 0 {
+                    locked_lifecycle_helpers += n;
+                    violations.push(format!(
+                        "[locked_lifecycle_helper `{helper}`] {rel}:{line_no}: {}",
+                        code.trim()
+                    ));
+                }
+            }
+        }
+    }
+
+    eprintln!(
+        "[encapsulation-ratchet] chip-bdd: world_project_mut={world_project_mut}/0 internal_peeks={internal_peeks}/0 locked_lifecycle_helpers={locked_lifecycle_helpers}/0"
+    );
+
+    assert!(
+        violations.is_empty(),
+        "4th-surface (`chip-bdd`) 0-direct-site lockout breached ({} violation(s)):\n  - {}",
+        violations.len(),
         violations.join("\n  - ")
     );
 }

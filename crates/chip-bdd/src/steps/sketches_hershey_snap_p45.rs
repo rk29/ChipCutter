@@ -155,7 +155,7 @@ pub fn register(reg: &mut StepRegistry) {
 // ── Helper: Ensure a clean Pure-2D lettering project exists on `world` ───────────────────────────
 
 fn take_or_init_lettering_project(world: &mut BddWorld) -> (ProjectDocument, String) {
-    let mut project = world.project.take().unwrap_or_else(|| {
+    let mut project = world.take_project_doc().unwrap_or_else(|| {
         let mut p = ProjectDocument::new("Hershey Typography Project");
         let mut setup = Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54);
         setup.stock = fixed_box_stock(160.0, 100.0, 12.0, 0.0);
@@ -332,8 +332,7 @@ fn then_single_hershey_font_produces_open_strokes(
     let font = args.param::<HersheyFontChoice>("font")?;
     let expected_h = args.var_num("height")?;
     let sketch_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.sketches.first())
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState("Hershey sketch".to_string()))?;
@@ -493,8 +492,7 @@ fn then_mirrored_multiline_strokes_verified(
             .as_ref()
             .ok_or_else(|| StepError::MissingState("mirrored_multiline observation".to_string()))?;
         let sid = world
-            .project
-            .as_ref()
+            .project_doc()
             .and_then(|p| p.sketches.first())
             .map(|s| s.id.clone())
             .ok_or_else(|| StepError::MissingState("mirrored Hershey sketch".to_string()))?;

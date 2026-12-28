@@ -52,7 +52,7 @@ impl<'a> P54QueryEnv<'a> {
     #[must_use]
     pub fn from_world(world: &'a crate::world::BddWorld) -> Self {
         Self {
-            project: world.project.as_ref(),
+            project: world.project_doc(),
             cad_doc: world.cad_doc.as_ref(),
             primary_model_bytes: world
                 .primary_model_bytes

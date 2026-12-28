@@ -343,8 +343,8 @@ fn then_deleted_custom_post_profile_no_longer_listed(
 
 fn when_attempt_post_empty_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -360,7 +360,7 @@ fn when_attempt_post_empty_setup(world: &mut BddWorld) -> Result<(), StepError> 
     world.post_state.empty_setup_post_err = world
         .driver
         .post_project_setup(DriverPostRequest {
-            project,
+            project: &project,
             setup_idx: world.active_setup_idx,
             cad_doc,
             cad_revision: world.cad_revision,
@@ -377,8 +377,8 @@ fn when_attempt_post_empty_setup(world: &mut BddWorld) -> Result<(), StepError> 
 
 fn when_attempt_post_with_unsafe_control_chars(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -397,7 +397,7 @@ fn when_attempt_post_with_unsafe_control_chars(world: &mut BddWorld) -> Result<(
     world.post_state.ctrl_char_post_err = world
         .driver
         .post_project_setup(DriverPostRequest {
-            project,
+            project: &project,
             setup_idx: world.active_setup_idx,
             cad_doc,
             cad_revision: world.cad_revision,
@@ -465,8 +465,7 @@ fn then_post_rejects_unsafe_control_chars(world: &mut BddWorld) -> Result<(), St
 fn when_run_cli_build_for_project(world: &mut BddWorld) -> Result<(), StepError> {
     if world.post_state.cli_project_path.is_none() {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let temp_dir = create_private_temp_extract_dir("bdd_cli_crash")
             .map_err(|e| StepError::Execution(format!("create cli temp dir: {e}")))?;

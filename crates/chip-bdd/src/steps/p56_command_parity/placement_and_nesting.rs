@@ -268,8 +268,7 @@ fn given_mirror_xy_pattern_applied(world: &mut BddWorld) -> Result<(), StepError
 
 fn primary_part_model_id(world: &BddWorld) -> Result<String, StepError> {
     world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.primary_part_model())
         .map(|m| m.id.clone())
         .ok_or_else(|| StepError::MissingState("primary part model".to_string()))
@@ -291,8 +290,7 @@ fn part_xy_size_mm(world: &BddWorld) -> (f64, f64) {
 
 fn load_world_part_cads(world: &BddWorld) -> Result<BTreeMap<String, CadDocument>, StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     if !world.model_files.is_empty()
         && let Ok(map) = load_part_cads_from_files(project, &world.model_files)
@@ -448,16 +446,14 @@ fn then_upstream_part_mirrored_shift(
     let shift_x = args.var_num("shift_x")?;
     let shift_y = args.var_num("shift_y")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_part_mirrored_shift(project, 0, shift_x, shift_y)
 }
 
 fn then_mirrored_part_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let part_cads = load_world_part_cads(world)?;
     verify_mirrored_part_bounds(
@@ -473,8 +469,7 @@ fn then_upstream_model_pose_equals(world: &mut BddWorld, args: &StepArgs) -> Res
     let pose_x = args.var_num("pose_x")?;
     let pose_y = args.var_num("pose_y")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_setup_model_pose_xy(project, 0, pose_x, pose_y)
 }
@@ -485,8 +480,7 @@ fn then_arranged_parts_non_overlapping_gap(
 ) -> Result<(), StepError> {
     let min_gap = args.var_num("part_gap")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let part_cads = load_world_part_cads(world)?;
     verify_arranged_parts_gap(project, world.active_setup_idx, &part_cads, min_gap)
@@ -494,8 +488,7 @@ fn then_arranged_parts_non_overlapping_gap(
 
 fn then_all_parts_share_min_y(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let part_cads = load_world_part_cads(world)?;
     verify_parts_share_min_y(project, world.active_setup_idx, &part_cads)
@@ -503,8 +496,7 @@ fn then_all_parts_share_min_y(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn then_4_mirrored_quadrant_instances(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_4_mirrored_quadrant_instances(project, world.active_setup_idx)
 }
@@ -512,16 +504,14 @@ fn then_4_mirrored_quadrant_instances(world: &mut BddWorld) -> Result<(), StepEr
 fn then_active_setup_pattern_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = args.usize("count")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_setup_pattern_count(project, world.active_setup_idx, expected)
 }
 
 fn then_no_sheet_nesting_summary(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_sheet_nest_summary_presence(project, world.active_setup_idx, false)
 }
@@ -532,8 +522,7 @@ fn then_nested_placements_inside_sheet(
 ) -> Result<(), StepError> {
     let copy_count = args.var_int("copy_count")? as usize;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let part_cads = load_world_part_cads(world)?;
     let sheet_w = world.p56.sheet_width_mm.unwrap_or(400.0);
@@ -550,8 +539,7 @@ fn then_nested_placements_inside_sheet(
 
 fn then_has_sheet_nesting_summary(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_sheet_nest_summary_presence(project, world.active_setup_idx, true)
 }
@@ -583,8 +571,7 @@ fn then_active_setup_placement_count(
 ) -> Result<(), StepError> {
     let expected = args.usize("count")?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_setup_placement_count(project, world.active_setup_idx, expected)
 }

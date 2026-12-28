@@ -360,8 +360,7 @@ fn given_populated_pure_2d_sheet_project(world: &mut BddWorld) -> Result<(), Ste
 
 fn when_reorder_sketches_and_ops(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let setup_idx = world.active_setup_idx;
 
@@ -440,8 +439,7 @@ pub fn verify_pure_2d_reordered_sequence(
 
 fn then_reordered_sketches_and_ops_match_sequence(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let obs = world
         .project_state
@@ -494,8 +492,7 @@ fn given_multi_setup_project_for_batch_export(world: &mut BddWorld) -> Result<()
 
 fn when_export_all_setups_gcode(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -733,10 +730,7 @@ fn given_project_with_local_keepout_and_fixture_plate(
 
 fn given_project_with_linked_shared_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     given_project_with_local_keepout_and_fixture_plate(world)?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let local_sels = std::mem::take(&mut project.setups[0].operations[0].avoid.selections);
     let shared_id = "shared_ko_linked".to_string();
     project.avoid_regions.push(SharedAvoidRegion {
@@ -752,6 +746,7 @@ fn given_project_with_linked_shared_keepout(world: &mut BddWorld) -> Result<(), 
         .avoid
         .shared_region_ids
         .push(shared_id.clone());
+    drop(project);
     if let Some(st) = world.project_state.p45_m3.keepout_plate_mutation.as_mut() {
         st.outcome = Some(DriverKeepoutPlateMutationOutcome {
             promoted_shared_id: shared_id,
@@ -763,8 +758,7 @@ fn given_project_with_linked_shared_keepout(world: &mut BddWorld) -> Result<(), 
 
 fn when_promote_local_keepout_to_shared(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let res = world
         .driver
@@ -783,8 +777,7 @@ fn when_promote_local_keepout_to_shared(world: &mut BddWorld) -> Result<(), Step
 
 fn when_detach_shared_keepout_to_local(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let shared_id = world
         .project_state
@@ -816,8 +809,7 @@ fn when_detach_shared_keepout_to_local(world: &mut BddWorld) -> Result<(), StepE
 
 fn when_update_fixture_plate_hardware(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let (fixture_idx, new_protrusion, new_yaw) = {
         let st = world
@@ -869,8 +861,7 @@ fn when_update_fixture_plate_hardware(world: &mut BddWorld) -> Result<(), StepEr
 
 fn when_remove_fixture_plate_stop_pin(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let (fixture_idx, remove_id) = {
         let st = world
@@ -1184,8 +1175,7 @@ fn keepout_plate_obs(
     world: &BddWorld,
 ) -> Result<(&ProjectDocument, &KeepoutPlateMutationObservation), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let obs = world
         .project_state

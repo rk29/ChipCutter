@@ -1,45 +1,59 @@
-//! Permanent BDD Harness-Bypass Ratchet Guard (`p54-m10`).
+//! Permanent BDD Harness-Bypass Ratchet Guard (`p54-m10`, expanded workspace-wide in `p59-m5`).
 //!
 //! Mechanically enforces two zero-allowlist behavioral-honesty invariants across `chip-bdd`:
-//! 1. **Zero retired simulation-plan & in-process prober bypasses** anywhere in production
-//!    `crates/chip-bdd/src/` (`sim_plan.probe_rays`, `sim_plan.verify_tabs`,
-//!    `sim_plan.rotary_u_zones`, `in_process_verify_tabs`, `in_process_probe_ray`).
-//! 2. **Zero direct geometric/simulation internal peeks inside `Then` handlers** in production
-//!    `crates/chip-bdd/src/steps/` (`world.sim_results`, `final_stock.sample_stock_z`,
-//!    `final_stock.ray_intersect`, `world.toolpath_cache.get_for_operation`, `.segments_wcs`,
-//!    `world.cad_doc.aabb_mm`, `setup.resolve_with_sketches`, `sketch.exact_aabb`,
-//!    `CutterGeometry::radius_at_z`). Every geometric and simulation `Then` verifier must route
-//!    exclusively through `BddDriver::query_*` / `ProjectSession::query`.
+//! 1. **Zero retired simulation-plan, headless-bypass, or direct `world.project` mutation tokens**
+//!    anywhere in production `crates/chip-bdd/src/` (`sim_plan.probe_rays`, `sim_plan.verify_tabs`,
+//!    `sim_plan.rotary_u_zones`, `in_process_verify_tabs`, `in_process_probe_ray`, `StockSimMode`,
+//!    `simulate_setup_with_options_headless`, `world.project.as_mut()`, `world.project = Some(`).
+//! 2. **Zero direct geometric/simulation internal peeks anywhere in production**
+//!    `crates/chip-bdd/src/steps/` and `crates/chip-bdd/src/driver/` (`world.sim_results`,
+//!    `sample_stock_z(`, `ray_intersect(`, `toolpath_cache.get_for_operation`, `.segments_wcs`,
+//!    `cad_doc.aabb_mm`, `.resolve_with_sketches(`, `.exact_aabb(`, `radius_at_z(`) at ceiling `0`.
 
 use std::path::{Path, PathBuf};
 
 use crate::{collect_rs_files, read_source, rel_path_from, steps_root};
 
-const RETIRED_SIM_PLAN_BYPASS_TOKENS: &[&str] = &[
+const RETIRED_BYPASS_TOKENS: &[&str] = &[
     "sim_plan.probe_rays",
     "sim_plan.verify_tabs",
     "sim_plan.rotary_u_zones",
     "in_process_verify_tabs",
     "in_process_probe_ray",
+    "StockSimMode",
+    "simulate_setup_with_options_headless",
+    "world.project.as_mut()",
+    "world.project = Some(",
 ];
 
-const FORBIDDEN_THEN_PEEK_TOKENS: &[(&str, &str)] = &[
-    ("world.sim_results", "world.sim_results"),
-    ("final_stock.sample_stock_z", "sample_stock_z("),
-    ("final_stock.ray_intersect", "ray_intersect("),
+/// Forbidden direct internal peeks across ALL production code in `crates/chip-bdd/src/steps/` and
+/// `crates/chip-bdd/src/driver/` (ceiling = 0, allowlist = 0).
+const FORBIDDEN_INTERNAL_PEEK_TOKENS: &[(&str, &str, bool)] = &[
+    ("world.sim_results", "world.sim_results", true),
+    ("final_stock.sample_stock_z", "sample_stock_z(", false),
+    ("final_stock.ray_intersect", "ray_intersect(", false),
     (
         "world.toolpath_cache.get_for_operation",
         "toolpath_cache.get_for_operation",
+        false,
     ),
-    (".segments_wcs", ".segments_wcs"),
-    ("world.cad_doc.aabb_mm", "cad_doc.aabb_mm"),
-    ("setup.resolve_with_sketches", ".resolve_with_sketches("),
-    ("sketch.exact_aabb", "sketch.exact_aabb("),
-    ("CutterGeometry::radius_at_z", "radius_at_z("),
+    (".segments_wcs", ".segments_wcs", false),
+    ("cad_doc.aabb_mm", "cad_doc.aabb_mm", false),
+    (
+        "setup.resolve_with_sketches",
+        ".resolve_with_sketches(",
+        false,
+    ),
+    ("sketch.exact_aabb", ".exact_aabb(", false),
+    ("CutterGeometry::radius_at_z", "radius_at_z(", false),
 ];
 
 fn bdd_src_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+}
+
+fn driver_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/driver")
 }
 
 fn is_test_source_file(path: &Path) -> bool {
@@ -47,6 +61,24 @@ fn is_test_source_file(path: &Path) -> bool {
         return false;
     };
     name == "tests.rs" || name.ends_with("_tests.rs")
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn contains_token(code: &str, needle: &str, require_ident_end: bool) -> bool {
+    let bytes = code.as_bytes();
+    let mut start = 0usize;
+    while let Some(rel) = code[start..].find(needle) {
+        let pos = start + rel;
+        let end = pos + needle.len();
+        if !require_ident_end || end >= bytes.len() || !is_ident_byte(bytes[end]) {
+            return true;
+        }
+        start = end;
+    }
+    false
 }
 
 /// Strips trailing `//` line comments while ignoring `//` inside simple double-quoted strings.
@@ -127,24 +159,6 @@ fn production_code_lines(source: &str) -> Vec<(usize, &str)> {
     out
 }
 
-/// Extracts function name from a top-level `fn <name>` declaration line, if present.
-fn parse_fn_decl_name(trimmed: &str) -> Option<&str> {
-    let rest = trimmed
-        .strip_prefix("pub(crate) fn ")
-        .or_else(|| trimmed.strip_prefix("pub(super) fn "))
-        .or_else(|| trimmed.strip_prefix("pub fn "))
-        .or_else(|| trimmed.strip_prefix("fn "))?;
-    let end = rest
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .unwrap_or(rest.len());
-    (end > 0).then_some(&rest[..end])
-}
-
-/// Returns `true` for functions that implement `Then` step handlers or `Then` verification helpers.
-fn is_then_verifier_fn(name: &str) -> bool {
-    name.starts_with("then_") || name.starts_with("verify_")
-}
-
 #[test]
 fn zero_geometric_and_simulation_harness_bypasses() {
     let src_root = bdd_src_root();
@@ -153,7 +167,8 @@ fn zero_geometric_and_simulation_harness_bypasses() {
 
     let mut violations = Vec::new();
 
-    // 1. Zero retired sim_plan / in_process prober bypass references anywhere in production src/.
+    // 1. Zero retired bypass, StockSimMode, headless Settings bypass, or direct world.project
+    //    mutation references anywhere in production `crates/chip-bdd/src/`.
     for file in &all_src_files {
         if is_test_source_file(file) {
             continue;
@@ -161,7 +176,7 @@ fn zero_geometric_and_simulation_harness_bypasses() {
         let src = read_source(file);
         let rel = rel_path_from(&src_root, file);
         for (line_no, code) in production_code_lines(&src) {
-            for &token in RETIRED_SIM_PLAN_BYPASS_TOKENS {
+            for &token in RETIRED_BYPASS_TOKENS {
                 if code.contains(token) {
                     violations.push(format!(
                         "[retired-bypass] src/{rel}:{line_no}: forbidden `{token}` -> {}",
@@ -172,80 +187,25 @@ fn zero_geometric_and_simulation_harness_bypasses() {
         }
     }
 
-    // 2. Zero direct geometric/simulation internal peeks inside `Then` handlers (`fn then_*` /
-    //    `fn verify_*` or inline `reg.then*(` closures) across `crates/chip-bdd/src/steps/`.
-    let steps_dir = steps_root();
-    let mut step_files = Vec::new();
-    collect_rs_files(&steps_dir, &mut step_files);
+    // 2. Zero direct geometric/simulation internal peeks anywhere in production
+    //    `crates/chip-bdd/src/steps/` and `crates/chip-bdd/src/driver/`.
+    let mut surface_files = Vec::new();
+    collect_rs_files(&steps_root(), &mut surface_files);
+    collect_rs_files(&driver_root(), &mut surface_files);
 
-    for file in &step_files {
+    for file in &surface_files {
         if is_test_source_file(file) {
             continue;
         }
         let src = read_source(file);
-        let rel = rel_path_from(&steps_dir, file);
-
-        let mut in_then_fn: Option<String> = None;
-        let mut fn_brace_depth: i32 = 0;
-        let mut seen_fn_open_brace = false;
-
-        let mut in_inline_then_reg = false;
-        let mut reg_paren_depth: i32 = 0;
-
+        let rel = rel_path_from(&src_root, file);
         for (line_no, code) in production_code_lines(&src) {
-            let trimmed = code.trim();
-
-            if in_then_fn.is_none()
-                && let Some(fn_name) = parse_fn_decl_name(trimmed)
-                && is_then_verifier_fn(fn_name)
-            {
-                in_then_fn = Some(fn_name.to_string());
-                fn_brace_depth = 0;
-                seen_fn_open_brace = false;
-            }
-
-            if !in_inline_then_reg
-                && (trimmed.contains("reg.then(")
-                    || trimmed.contains("reg.then_param(")
-                    || trimmed.contains("reg.then_template("))
-            {
-                in_inline_then_reg = true;
-                reg_paren_depth = 0;
-            }
-
-            let active_scope = in_then_fn
-                .as_deref()
-                .or(in_inline_then_reg.then_some("<inline reg.then>"));
-
-            if let Some(scope) = active_scope {
-                for &(label, needle) in FORBIDDEN_THEN_PEEK_TOKENS {
-                    if code.contains(needle) {
-                        violations.push(format!(
-                            "[then-internal-peek] steps/{rel}:{line_no} ({scope}): forbidden `{label}` -> {}",
-                            trimmed
-                        ));
-                    }
-                }
-            }
-
-            if in_then_fn.is_some() {
-                let opens = code.bytes().filter(|&b| b == b'{').count() as i32;
-                let closes = code.bytes().filter(|&b| b == b'}').count() as i32;
-                if opens > 0 {
-                    seen_fn_open_brace = true;
-                }
-                fn_brace_depth += opens - closes;
-                if seen_fn_open_brace && fn_brace_depth <= 0 {
-                    in_then_fn = None;
-                }
-            }
-
-            if in_inline_then_reg {
-                let opens = code.bytes().filter(|&b| b == b'(').count() as i32;
-                let closes = code.bytes().filter(|&b| b == b')').count() as i32;
-                reg_paren_depth += opens - closes;
-                if reg_paren_depth <= 0 {
-                    in_inline_then_reg = false;
+            for &(label, needle, require_ident_end) in FORBIDDEN_INTERNAL_PEEK_TOKENS {
+                if contains_token(code, needle, require_ident_end) {
+                    violations.push(format!(
+                        "[bdd-internal-peek] src/{rel}:{line_no}: forbidden `{label}` -> {}",
+                        code.trim()
+                    ));
                 }
             }
         }

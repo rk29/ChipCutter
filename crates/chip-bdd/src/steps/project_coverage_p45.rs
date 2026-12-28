@@ -245,8 +245,7 @@ fn given_two_setup_rest_and_carryover_project(world: &mut BddWorld) -> Result<()
 
 fn when_start_background_generation_all_setups(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -264,7 +263,7 @@ fn when_start_background_generation_all_setups(world: &mut BddWorld) -> Result<(
     let outcome = res?;
     world.mark_driver_exercised();
     // Also exercise `AllSetupsSimRequest::new` + `run_all_setups_simulation` on Setups 1-2.
-    if let (Some(proj), Some(doc)) = (world.project.as_ref(), world.cad_doc.as_ref()) {
+    if let (Some(proj), Some(doc)) = (world.project_doc(), world.cad_doc.as_ref()) {
         let mut two_setup_proj = proj.clone();
         two_setup_proj.setups.truncate(2);
         let sim_req = AllSetupsSimRequest::new(
@@ -367,8 +366,7 @@ fn then_background_carryover_and_rest_completed(world: &mut BddWorld) -> Result<
         .as_ref()
         .ok_or_else(|| StepError::MissingState("bg_carryover_outcome".to_string()))?;
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_background_carryover_and_rest_completed(
         outcome,
@@ -852,8 +850,7 @@ fn given_mesh_project_with_fixture_and_svg_asset(world: &mut BddWorld) -> Result
 
 fn when_pack_and_unpack_mesh_fixture_svg_bundle(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?
         .clone();
     let src_dir = world

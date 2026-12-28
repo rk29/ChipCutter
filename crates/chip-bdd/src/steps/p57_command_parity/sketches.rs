@@ -290,8 +290,7 @@ fn given_pure2d_with_sketch_and_custom_font(world: &mut BddWorld) -> Result<(), 
 fn given_pocket_op_referencing_sketch_layer(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let sketch_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.sketches.first())
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState("sketch layer".to_string()))?;
@@ -322,8 +321,7 @@ fn given_pocket_op_referencing_sketch_layer(world: &mut BddWorld) -> Result<(), 
         }],
     })?;
     if let Some(mut op) = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.get(op_idx))
         .cloned()
@@ -347,8 +345,7 @@ fn given_pocket_op_referencing_sketch_layer(world: &mut BddWorld) -> Result<(), 
 fn given_sketch_containing_circle(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
@@ -377,8 +374,7 @@ fn given_sketch_containing_circle(world: &mut BddWorld) -> Result<(), StepError>
 fn given_pocket_op_larger_flat_referencing_sketch(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let sketch_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.sketches.first())
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState("circle sketch".to_string()))?;
@@ -421,8 +417,7 @@ fn given_pocket_op_larger_flat_referencing_sketch(world: &mut BddWorld) -> Resul
         }],
     })?;
     if let Some(mut op) = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.get(op_idx))
         .cloned()
@@ -446,8 +441,7 @@ fn given_pocket_op_larger_flat_referencing_sketch(world: &mut BddWorld) -> Resul
 fn given_contour_op_referencing_sketch_layer(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let sketch_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.sketches.first())
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState("sketch layer".to_string()))?;
@@ -556,8 +550,7 @@ fn given_sketch_layer_hidden(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn when_add_empty_sketch_layer(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(world.active_setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
@@ -571,8 +564,7 @@ fn when_add_empty_sketch_layer(world: &mut BddWorld) -> Result<(), StepError> {
 fn when_import_2d_vector_scaled(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let scale = args.var_num("scale")?;
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(world.active_setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
@@ -624,8 +616,7 @@ fn when_move_sketch_circle(world: &mut BddWorld, args: &StepArgs) -> Result<(), 
 fn when_rebind_sketch_to_alternate_face(world: &mut BddWorld) -> Result<(), StepError> {
     sync_shared_op_cursors(world);
     let current_face = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.sketches.first())
         .and_then(|s| match &s.anchor {
             SketchAnchor::PlanarFace { face_binding, .. } => Some(face_binding.last_face_index),
@@ -685,8 +676,7 @@ fn when_submit_invalid_sketch_fault(
     fault: P57SketchAuthoringFault,
 ) -> Result<(), StepError> {
     let existing_entity_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.sketches.first())
         .and_then(|s| s.entities.first())
         .map(|e| e.id.clone())
@@ -716,8 +706,7 @@ fn then_project_contains_n_distinct_sketches(
 ) -> Result<(), StepError> {
     let expected = args.usize("count")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_distinct_sketch_count(proj, expected)
 }
@@ -729,8 +718,7 @@ fn then_imported_sketch_has_scaled_regions(
     let min_regions = args.usize("min")?;
     let scale = args.var_num("scale")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let baseline_area = world
         .p57
@@ -742,16 +730,14 @@ fn then_imported_sketch_has_scaled_regions(
 
 fn then_sketch_has_custom_font_lettering_regions(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_sketch_custom_font_regions(proj, 0)
 }
 
 fn then_pocket_op_flagged_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let op_idx = world.p55.rough_op_idx.unwrap_or(0);
     verify_op_dirty(proj, 0, op_idx, "pocket")
@@ -764,8 +750,7 @@ fn then_sketch_circle_center_shifted(
     let dx = args.var_num("dx")?;
     let dy = args.var_num("dy")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let before = world
         .p57
@@ -776,8 +761,7 @@ fn then_sketch_circle_center_shifted(
 
 fn then_sketch_reports_updated_planar_face_anchor(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let target = world
         .p57
@@ -788,16 +772,14 @@ fn then_sketch_reports_updated_planar_face_anchor(world: &mut BddWorld) -> Resul
 
 fn then_sketch_marked_hidden(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_sketch_visibility(proj, 0, false)
 }
 
 fn then_contour_op_remains_clean(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let op_idx = world.p55.contour_op_idx.unwrap_or(0);
     verify_op_clean(proj, 0, op_idx, "contour")
@@ -809,8 +791,7 @@ fn then_sketch_entity_spacing_scaled(
 ) -> Result<(), StepError> {
     let scale = args.var_num("scale")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let before_spacing = world
         .p57
@@ -822,8 +803,7 @@ fn then_sketch_entity_spacing_scaled(
 fn then_sketch_centroid_shifted_x(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let dx = args.var_num("dx")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let before = world
         .p57
@@ -834,8 +814,7 @@ fn then_sketch_centroid_shifted_x(world: &mut BddWorld, args: &StepArgs) -> Resu
 
 fn then_parametric_sketch_has_closed_regions(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_sketch_has_closed_regions(proj, 0, 1)
 }
@@ -863,8 +842,7 @@ fn then_project_sketches_unchanged(world: &mut BddWorld) -> Result<(), StepError
 
 fn then_sketch_marked_visible(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_sketch_visibility(proj, 0, true)
 }

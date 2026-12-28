@@ -168,11 +168,13 @@ pub(crate) fn in_process_measure_extended_pair_targets(
         let _ = c2c.format_copy_text(DisplayUnit::Inch);
     }
     let picker = CadPicker::build(cad_doc);
-    let top_z = cad_doc.aabb_mm.max.z;
+    let cad_summary = chip_cad::inspect_cad_document(cad_doc, false, None)
+        .map_err(|fid| StepError::Execution(format!("inspect CAD face {fid:?} failed")))?;
+    let top_z = cad_summary.aabb_max_mm[2];
     if let Some(ray) = Ray3::new(
         DVec3::new(
-            cad_doc.aabb_mm.min.x + 5.0,
-            cad_doc.aabb_mm.min.y + 5.0,
+            cad_summary.aabb_min_mm[0] + 5.0,
+            cad_summary.aabb_min_mm[1] + 5.0,
             top_z + 20.0,
         ),
         DVec3::NEG_Z,

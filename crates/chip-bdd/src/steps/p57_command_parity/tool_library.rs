@@ -158,8 +158,7 @@ fn given_vcarve_sharing_larger_flat_as_clearing(world: &mut BddWorld) -> Result<
     let setup_idx = world.active_setup_idx;
     let (setup_id, shared_flat_id) = {
         let proj = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = proj
             .setups
@@ -170,8 +169,7 @@ fn given_vcarve_sharing_larger_flat_as_clearing(world: &mut BddWorld) -> Result<
     };
 
     let sketch_id = if let Some(existing) = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.sketches.first())
         .map(|s| s.id.clone())
     {
@@ -210,8 +208,7 @@ fn given_vcarve_sharing_larger_flat_as_clearing(world: &mut BddWorld) -> Result<
 
     let vbit = starter_vbit_tool()?;
     let has_vbit = world
-        .project
-        .as_ref()
+        .project_doc()
         .is_some_and(|p| p.tool(&vbit.id).is_some());
     if !has_vbit {
         let _ = world.execute_project_command(ProjectCommand::AddProjectTool {
@@ -235,8 +232,7 @@ fn given_vcarve_sharing_larger_flat_as_clearing(world: &mut BddWorld) -> Result<
         )));
     };
     let mut op = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.get(op_idx))
         .cloned()
@@ -274,8 +270,7 @@ fn given_global_copy_has_flute_length(
 ) -> Result<(), StepError> {
     let flute_len = args.var_num("flute_len")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let tid = world
         .p57
@@ -392,8 +387,7 @@ fn when_upsert_material_preset_on_roughing_cutter(
     let feed = args.var_num("feed")?;
     let (tool_id, preset_id) = {
         let proj = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let tid = find_roughing_tool_id(proj)?;
         let pid = proj
@@ -408,8 +402,7 @@ fn when_upsert_material_preset_on_roughing_cutter(
     // Ensure roughing operation explicitly references `preset_id` so upsert invalidates it and
     // downstream Rest ops deterministically across all 4 drivers.
     let setup0_op0 = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.first())
         .and_then(|s| s.operations.first())
         .cloned();
@@ -426,7 +419,7 @@ fn when_upsert_material_preset_on_roughing_cutter(
             embed_tools: Vec::new(),
         })?;
         // Preserve baseline generated Clean state before the `When` upsert runs.
-        if let Some(mut proj) = world.project.take() {
+        if let Some(mut proj) = world.take_project_doc() {
             for op in &mut proj.setups[0].operations {
                 op.runtime_status = prev_status.clone();
             }
@@ -451,8 +444,7 @@ fn when_submit_invalid_tool_library_fault(
 ) -> Result<(), StepError> {
     let primary_tool_id = {
         let proj = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         find_roughing_tool_id(proj)?
     };
@@ -486,8 +478,7 @@ fn then_project_contains_added_cutter_dia(
 ) -> Result<(), StepError> {
     let expected_dia = args.var_num("dia")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let tid = world
         .p57
@@ -499,16 +490,14 @@ fn then_project_contains_added_cutter_dia(
 
 fn then_project_tool_library_sorted(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_project_tools_sorted(proj)
 }
 
 fn then_unrelated_facing_op_clean(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_facing_op_up_to_date(proj, 0)
 }
@@ -519,8 +508,7 @@ fn then_larger_flat_diameter_equals(
 ) -> Result<(), StepError> {
     let expected_dia = args.var_num("dia")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let tid = world
         .p57
@@ -532,8 +520,7 @@ fn then_larger_flat_diameter_equals(
 
 fn then_vcarve_op_flagged_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_vcarve_op_dirty(proj, 0)
 }
@@ -544,8 +531,7 @@ fn then_larger_flat_flute_len_equals(
 ) -> Result<(), StepError> {
     let expected_flute = args.var_num("flute_len")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let tid = world
         .p57
@@ -557,8 +543,7 @@ fn then_larger_flat_flute_len_equals(
 
 fn then_removed_clearing_cutter_absent(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let tid = world
         .p57
@@ -570,16 +555,14 @@ fn then_removed_clearing_cutter_absent(world: &mut BddWorld) -> Result<(), StepE
 
 fn then_vcarve_has_no_clearing_cutter(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_vcarve_clearing_tool_is(proj, 0, None)
 }
 
 fn then_unused_ball_nose_absent(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let tid = world
         .p57
@@ -591,8 +574,7 @@ fn then_unused_ball_nose_absent(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn then_project_retains_vcarve_clearing_cutter(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let tid = world
         .p57
@@ -609,8 +591,7 @@ fn then_roughing_cutter_stores_preset(
     let expected_rpm = args.var_int("rpm")? as f64;
     let expected_feed = args.var_num("feed")?;
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let tid = world
         .p57
@@ -648,8 +629,7 @@ fn then_tool_library_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn then_vcarve_references_restored_clearing_cutter(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let tid = world
         .p57

@@ -156,8 +156,7 @@ fn execute_stock_simulation(
 
     if sim_config.all_setups || sim_plan.multi_setup {
         let mut project = world
-            .project
-            .take()
+            .take_project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let cad_doc = world
             .cad_doc
@@ -210,8 +209,8 @@ fn execute_stock_simulation(
 
     let (mut sim, has_p49_rotary_op) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
+            .cloned()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let cad_doc = world
             .cad_doc
@@ -230,7 +229,7 @@ fn execute_stock_simulation(
         });
 
         let mut req = DriverSimSetupRequest::with_defaults(
-            project,
+            &project,
             setup_idx,
             cad_doc,
             world.cad_revision,
@@ -462,8 +461,7 @@ fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), Ste
     // verify via ToolpathInspectionReport that TabRamp lifts reach `tab_top_z` and align with
     // holding tab markers across all radial passes.
     let check_triangular_radial_tabs = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.first())
         .and_then(|op| match &op.strategy {
@@ -633,7 +631,7 @@ pub fn verify_zero_rapid_into_stock_in_results(
 fn query_simulated_setups_metrics(
     world: &mut BddWorld,
 ) -> Result<Vec<crate::driver::p54_types::SimulationMetricsReport>, StepError> {
-    let setup_count = world.project.as_ref().map_or(0, |p| p.setups.len());
+    let setup_count = world.project_doc().map_or(0, |p| p.setups.len());
     let indices: Vec<usize> =
         if world.driver_sim_results.len() > 1 && setup_count >= world.driver_sim_results.len() {
             (0..world.driver_sim_results.len()).collect()

@@ -13,8 +13,8 @@ use chip_cam::{
 };
 use chip_math::{DisplayUnit, ParamLength};
 use chip_project::{
-    CommandOutcome, ModelEntry, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
-    compose_setup_cad_document, compute_sha256_hex,
+    CommandOutcome, ModelEntry, ProjectCommand, ProjectDocument, compose_setup_cad_document,
+    compute_sha256_hex,
 };
 use chip_tools::{
     CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
@@ -194,7 +194,7 @@ fn given_prismatic_stl_file_on_disk(
     let bore_dia = args.var_num("bore_dia")?;
     let boss_dia = args.var_num("boss_dia")?;
     let stl_bytes = build_prismatic_feature_inspection_stl(bore_dia, boss_dia);
-    let _ = world.reset_contextual_project();
+    world.reset_contextual_project();
     world.p52.pending_stl_file = Some(("p52_prismatic_inspect.stl".to_string(), stl_bytes));
     world.p52.mesh_feature_summary = None;
     world.record_observation("stl_bore_dia_mm", format!("{bore_dia:.3}"));
@@ -209,8 +209,7 @@ fn when_import_prismatic_stl_mesh(world: &mut BddWorld) -> Result<(), StepError>
         .clone()
         .ok_or_else(|| StepError::MissingState("pending_stl_file".to_string()))?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .unwrap_or_else(|| ProjectDocument::new("P52 STL Import"));
     let outcome = world.driver.p52_execute(
         &mut project,
@@ -240,8 +239,7 @@ fn when_inspect_imported_model_feature_summary(world: &mut BddWorld) -> Result<(
         .or_else(|| world.primary_model_bytes.clone())
         .ok_or_else(|| StepError::MissingState("imported STL file bytes".to_string()))?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let outcome = world.driver.p52_execute(
         &mut project,
@@ -373,11 +371,13 @@ fn attach_imported_stl_model(
     world.mark_driver_exercised();
 
     let sha = compute_sha256_hex(&stl_bytes);
-    let project = world.reset_contextual_project();
+    world.reset_contextual_project();
+    let mut project = world.edit_contextual_project();
     let mut entry = ModelEntry::new("model_1", file_name, &sha);
     entry.unit_override = Some(MeshUnitKind::Millimeter);
     project.models.push(entry);
 
+    drop(project);
     world.set_primary_model_bytes(file_name, stl_bytes);
     world.cad_doc = Some(doc);
     world.cursor.active_model_id = Some("model_1".to_string());
@@ -401,7 +401,7 @@ fn given_stl_mesh_cam_operation(world: &mut BddWorld, args: &StepArgs) -> Result
     let cutter: P52MeshCamCutter = args.param("cutter")?;
     let doc = world
         .cad_doc
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
 
     let tool = match cutter {
@@ -410,15 +410,13 @@ fn given_stl_mesh_cam_operation(world: &mut BddWorld, args: &StepArgs) -> Result
         P52MeshCamCutter::TwistDrill => make_twist_drill("p52_stl_dr8", 1, 8.0),
     };
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
     let setup = project
         .setups
-        .get_mut(world.active_setup_idx)
+        .get_mut(active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27 {
@@ -618,6 +616,7 @@ fn given_stl_mesh_cam_operation(world: &mut BddWorld, args: &StepArgs) -> Result
     };
 
     setup.operations = vec![op];
+    drop(project);
     world.cursor.active_op_idx = Some(0);
     world.p52.mesh_cam_strategy = Some(strategy);
     world.p52.mesh_cam_op_id = Some(op_id);
@@ -632,8 +631,7 @@ fn then_stl_op_generates_non_empty_toolpath(
     let setup_idx = world.active_setup_idx;
     let op_idx = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = project
             .setups
@@ -718,37 +716,28 @@ fn given_rotated_and_patterned_stl_setup(
         SetupModelTransform::with_euler_deg([0.0, 0.0, 90.0], [0.0, 0.0, 0.0]);
     setup.part_placements = vec![base_placement];
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    project.setups = vec![setup];
+    {
+        let mut project = world.edit_project_doc()?;
+        project.setups = vec![setup];
+    }
 
     let mut part_cads = BTreeMap::new();
     part_cads.insert("model_1".to_string(), doc);
 
-    let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
-    let ctx = QueryContext::empty().with_cad_docs(&part_cads);
-    let res = session.execute_with_context(
-        ProjectCommand::ApplyPartPattern {
-            setup_idx: 0,
-            specs: vec![PartPatternSpec::Rectangular2D {
-                pattern_id: "pat_p52_1".to_string(),
-                source: PartSelector::whole_model("model_1"),
-                count_x: 2,
-                count_y: 1,
-                spacing_x_mm: pitch_x,
-                spacing_y_mm: 0.0,
-                alternating_mirror_x: false,
-            }],
-            undo_label: None,
-        },
-        &ctx,
-    );
-    *project = session.into_document();
-    let pat_rep = match res
-        .map_err(|e| StepError::Execution(format!("apply rectangular STL pattern: {e}")))?
-    {
+    let outcome = world.execute_project_command_with_context(ProjectCommand::ApplyPartPattern {
+        setup_idx: 0,
+        specs: vec![PartPatternSpec::Rectangular2D {
+            pattern_id: "pat_p52_1".to_string(),
+            source: PartSelector::whole_model("model_1"),
+            count_x: 2,
+            count_y: 1,
+            spacing_x_mm: pitch_x,
+            spacing_y_mm: 0.0,
+            alternating_mirror_x: false,
+        }],
+        undo_label: None,
+    })?;
+    let pat_rep = match outcome {
         CommandOutcome::PartPatternApplied { mut reports, .. } => reports.remove(0),
         other => {
             return Err(StepError::Execution(format!(
@@ -763,7 +752,10 @@ fn given_rotated_and_patterned_stl_setup(
         )));
     }
 
-    let composed = compose_setup_cad_document(project, 0, &part_cads)
+    let project_ref = world
+        .project_doc()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let composed = compose_setup_cad_document(project_ref, 0, &part_cads)
         .map_err(|e| StepError::Execution(format!("compose patterned STL setup: {e}")))?;
     world.cad_doc = Some(composed.doc);
     world.set_active_setup(0);
@@ -775,8 +767,7 @@ fn given_rotated_and_patterned_stl_setup(
 fn given_drill_bore_targeting_stl_holes(world: &mut BddWorld) -> Result<(), StepError> {
     let part_cads = crate::driver::load_part_cads_from_files(
         world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?,
         &world.model_files,
     )?;
@@ -818,16 +809,15 @@ fn given_drill_bore_targeting_stl_holes(world: &mut BddWorld) -> Result<(), Step
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 0.0);
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&drill);
     let setup = project
         .setups
-        .get_mut(world.active_setup_idx)
+        .get_mut(active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     setup.operations = vec![op];
+    drop(project);
     world.cursor.active_op_idx = Some(0);
     world.p52.patterned_drill_op_id = Some("op_p52_pat_drill".to_string());
     Ok(())
@@ -841,8 +831,7 @@ fn then_patterned_drill_spacing_matches(
     let setup_idx = world.active_setup_idx;
     let op_idx = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = project
             .setups

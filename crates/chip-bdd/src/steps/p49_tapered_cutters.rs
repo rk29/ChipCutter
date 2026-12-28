@@ -228,8 +228,10 @@ pub fn register(reg: &mut StepRegistry) {
 // ════════════════════════════════════════════════════════════════════════════════════════════════
 
 fn given_new_empty_project(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.reset_contextual_project();
+    world.reset_contextual_project();
+    let mut project = world.edit_contextual_project();
     project.tools.clear();
+    drop(project);
     world.p49.added_tool = None;
     world.p49.tool_reject = None;
     Ok(())
@@ -244,21 +246,13 @@ fn when_add_tapered_ball_cutter(world: &mut BddWorld, args: &StepArgs) -> Result
         .max(tip_dia + 1.0);
     let overall_len = (flute_len + 24.0).max(50.0);
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let outcome = world.driver.p49_execute(
-        project,
-        &world.model_files,
-        P49CoreRequest::AddTaperedBallTool {
-            tip_diameter_mm: tip_dia,
-            taper_angle_deg: taper_deg,
-            flute_length_mm: flute_len,
-            shank_diameter_mm: shank_dia,
-            overall_length_mm: overall_len,
-        },
-    )?;
+    let outcome = world.dispatch_p49(P49CoreRequest::AddTaperedBallTool {
+        tip_diameter_mm: tip_dia,
+        taper_angle_deg: taper_deg,
+        flute_length_mm: flute_len,
+        shank_diameter_mm: shank_dia,
+        overall_length_mm: overall_len,
+    })?;
     world.mark_driver_exercised();
     match outcome {
         P49CoreOutcome::ToolAdded(tool) => {
@@ -465,21 +459,13 @@ fn when_attempt_add_invalid_tapered_ball(
         TaperedBallFault::TaperAngleOutOfRange => (1.0, 50.0, 15.0, 6.0, 50.0),
         TaperedBallFault::TipWiderThanShank => (8.0, 5.0, 15.0, 6.0, 50.0),
     };
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let outcome = world.driver.p49_execute(
-        project,
-        &world.model_files,
-        P49CoreRequest::AttemptInvalidTaperedBallTool {
-            tip_diameter_mm: tip_dia,
-            taper_angle_deg: taper_deg,
-            flute_length_mm: flute_len,
-            shank_diameter_mm: shank_dia,
-            overall_length_mm: overall_len,
-        },
-    )?;
+    let outcome = world.dispatch_p49(P49CoreRequest::AttemptInvalidTaperedBallTool {
+        tip_diameter_mm: tip_dia,
+        taper_angle_deg: taper_deg,
+        flute_length_mm: flute_len,
+        shank_diameter_mm: shank_dia,
+        overall_length_mm: overall_len,
+    })?;
     world.mark_driver_exercised();
     match outcome {
         P49CoreOutcome::ToolRejected(rej) => {
@@ -806,12 +792,10 @@ fn given_parallel_3d_tapered_ball_op(
     };
     let tool_id = tool.id.clone();
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
-    let setup_idx = world.active_setup_idx;
+    let setup_idx = active_setup_idx;
     let setup = project
         .setups
         .get_mut(setup_idx)
@@ -835,6 +819,7 @@ fn given_parallel_3d_tapered_ball_op(
     }));
     setup.operations.push(op);
     let op_idx = setup.operations.len() - 1;
+    drop(project);
     world.cursor.active_op_idx = Some(op_idx);
     world.cursor.tag_op(OpTag::PrimaryFinish, setup_idx, op_idx);
     world.p49.steep_wall_taper_deg = Some(taper_deg);
@@ -879,8 +864,7 @@ fn then_no_tapered_ball_wall_gouge(world: &mut BddWorld) -> Result<(), StepError
         .unwrap_or((world.active_setup_idx, 0));
     let (tool_id, boss_h) = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let features = world
             .cursor
@@ -965,8 +949,10 @@ fn then_no_tapered_ball_wall_gouge(world: &mut BddWorld) -> Result<(), StepError
 // ════════════════════════════════════════════════════════════════════════════════════════════════
 
 fn given_builtin_carvera_machine_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.reset_contextual_project();
+    world.reset_contextual_project();
+    let mut project = world.edit_contextual_project();
     project.machine_id = Some(CARVERA_MACHINE_ID.to_string());
+    drop(project);
     world.p49.active_machine_id = Some(CARVERA_MACHINE_ID.to_string());
     world.p49.preferred_tools = None;
     Ok(())
@@ -978,16 +964,9 @@ fn when_inspect_preferred_tools_for_machine(world: &mut BddWorld) -> Result<(), 
         .active_machine_id
         .clone()
         .unwrap_or_else(|| CARVERA_MACHINE_ID.to_string());
-    let _ = world.ensure_contextual_project();
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let outcome = world.driver.p49_execute(
-        project,
-        &world.model_files,
-        P49CoreRequest::InspectMachinePreferredTools { machine_id },
-    )?;
+    world.ensure_contextual_project();
+    let outcome =
+        world.dispatch_p49(P49CoreRequest::InspectMachinePreferredTools { machine_id })?;
     world.mark_driver_exercised();
     match outcome {
         P49CoreOutcome::PreferredTools(tools) => {
@@ -1141,10 +1120,7 @@ fn given_single_slot_tapered_engraving_pass(
 
     let setup_idx = world.active_setup_idx;
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
 
         let setup_id = project.setups[setup_idx].id.clone();
@@ -1592,7 +1568,7 @@ fn given_4th_axis_rotary_cylindrical_setup(world: &mut BddWorld) -> Result<(), S
         (len, r)
     });
     let stock_dia = (2.0 * (outer_r + 1.5)).ceil();
-    let setup = active_setup_mut(world)?;
+    let mut setup = active_setup_mut(world)?;
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::VOLUMETRIC_CENTER,
     };
@@ -1611,6 +1587,7 @@ fn given_4th_axis_rotary_cylindrical_setup(world: &mut BddWorld) -> Result<(), S
     setup.rotary.axis = RotaryAxisKind::XAxis;
     setup.rotary.mode = RotaryDriveMode::TwoLinearPlusRotary;
     setup.rotary.clearance_radial_offset = ParamLength::from_mm(12.0);
+    drop(setup);
     world.set_active_setup(setup_idx);
     Ok(())
 }
@@ -1618,12 +1595,10 @@ fn given_4th_axis_rotary_cylindrical_setup(world: &mut BddWorld) -> Result<(), S
 fn given_rotary_finishing_tapered_ball_op(world: &mut BddWorld) -> Result<(), StepError> {
     let tool = build_groove_metrology_tool(TaperedGrooveCutter::TaperedBallNose);
     let tool_id = tool.id.clone();
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
-    let setup_idx = world.active_setup_idx;
+    let setup_idx = active_setup_idx;
     let setup = &mut project.setups[setup_idx];
     let mut op = Operation::new(
         "p49_rotary_tapered_ball",
@@ -1642,7 +1617,9 @@ fn given_rotary_finishing_tapered_ball_op(world: &mut BddWorld) -> Result<(), St
         },
     ));
     setup.operations.push(op);
-    world.cursor.active_op_idx = Some(setup.operations.len() - 1);
+    let new_op_idx = setup.operations.len() - 1;
+    drop(project);
+    world.cursor.active_op_idx = Some(new_op_idx);
     world.p49.rotary_cpu_sim = None;
     world.p49.rotary_gpu_sim = None;
     Ok(())

@@ -271,11 +271,13 @@ fn sample_plate_bytes_and_doc() -> Result<(Vec<u8>, chip_cad::CadDocument), Step
 }
 
 fn attach_pure_2d_project(world: &mut BddWorld, name: &str) {
-    let project = world.reset_contextual_project();
+    world.reset_contextual_project();
+    let mut project = world.edit_contextual_project();
     project.project_name = name.to_string();
     let mut setup = chip_cam::Setup::new("p50_setup_1", "Setup 1", WorkOffsetSlot::G54);
     setup.post_profile = "grbl".to_string();
     project.setups.push(setup);
+    drop(project);
     world.cad_doc = Some(chip_cad::CadDocument::empty());
     world.set_active_setup(0);
 }
@@ -283,7 +285,8 @@ fn attach_pure_2d_project(world: &mut BddWorld, name: &str) {
 fn attach_plate_project(world: &mut BddWorld, name: &str) -> Result<String, StepError> {
     let (bytes, doc) = sample_plate_bytes_and_doc()?;
     let sha256 = compute_sha256_hex(&bytes);
-    let project = world.reset_contextual_project();
+    world.reset_contextual_project();
+    let mut project = world.edit_contextual_project();
     project.project_name = name.to_string();
     let model_id = "p50_plate_model".to_string();
     project.models.push(ModelEntry {
@@ -297,6 +300,7 @@ fn attach_plate_project(world: &mut BddWorld, name: &str) -> Result<String, Step
     let mut setup = chip_cam::Setup::new("p50_setup_1", "Setup 1", WorkOffsetSlot::G54);
     setup.post_profile = "grbl".to_string();
     project.setups.push(setup);
+    drop(project);
     world.cad_doc = Some(doc);
     world.set_primary_model_bytes("p50_plate.step", bytes);
     world.set_active_setup(0);
@@ -355,15 +359,13 @@ fn given_setup_for_holder_sim_mode(
     let total_wall_z = stickout + wall_height; // 42..46 mm above tool tip
 
     let tool = make_flat_tool_with_preset("p50_holder_flat6", 1, 6.0, stickout);
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
     let setup = project
         .setups
-        .get_mut(world.active_setup_idx)
+        .get_mut(active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     setup.operations.clear();
 
@@ -428,12 +430,10 @@ fn given_operation_encroaching_upper_holder_cone(world: &mut BddWorld) -> Result
     let stickout = world.p50.holder_stickout_mm.unwrap_or(20.0);
     let total_wall_z = stickout + wall_height;
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup_id = project.setups[world.active_setup_idx].id.clone();
-    let is_rotary = project.setups[world.active_setup_idx].rotary.is_enabled();
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
+    let setup_id = project.setups[active_setup_idx].id.clone();
+    let is_rotary = project.setups[active_setup_idx].rotary.is_enabled();
 
     let (line_pts, cut_z_from_wcs) = if is_rotary {
         // Rotary cylindrical: cylinder sits at X in [0..30], center Y=0, Z=0, radius = total_wall_z.
@@ -486,7 +486,7 @@ fn given_operation_encroaching_upper_holder_cone(world: &mut BddWorld) -> Result
         compensation: ContourCompensation::CenterOff,
         ..Contour2DParams::default()
     }));
-    project.setups[world.active_setup_idx].operations.push(op);
+    project.setups[active_setup_idx].operations.push(op);
     Ok(())
 }
 
@@ -502,10 +502,8 @@ fn given_4th_axis_indexed_setup_with_overhead_obstruction(
     world.record_observation("indexed_extra_height_mm", format!("{extra_height:.3}"));
 
     let tool = make_flat_tool_with_preset("p50_idx_flat6", 1, 6.0, stickout);
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
     // Indexed 4th-axis setup rotated A = 37 deg (non-cardinal -> exercises oriented Tri-Dexel!).
@@ -522,7 +520,7 @@ fn given_4th_axis_indexed_setup_with_overhead_obstruction(
 
     let setup = project
         .setups
-        .get_mut(world.active_setup_idx)
+        .get_mut(active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     setup.rotary.mode = RotaryDriveMode::Indexed3Plus1;
     setup.rotary.axis = RotaryAxisKind::XAxis;
@@ -549,11 +547,9 @@ fn given_4th_axis_indexed_setup_with_overhead_obstruction(
 }
 
 fn given_indexed_3plus1_holder_body_operation(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup_id = project.setups[world.active_setup_idx].id.clone();
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
+    let setup_id = project.setups[active_setup_idx].id.clone();
 
     let mut sk = SketchLayer::new("sk_p50_idx_body", "Indexed Body Pass", setup_id.clone());
     sk.anchor = SketchAnchor::SetupXy {
@@ -597,7 +593,7 @@ fn given_indexed_3plus1_holder_body_operation(world: &mut BddWorld) -> Result<()
         compensation: ContourCompensation::CenterOff,
         ..Contour2DParams::default()
     }));
-    project.setups[world.active_setup_idx].operations.push(op);
+    project.setups[active_setup_idx].operations.push(op);
     Ok(())
 }
 
@@ -687,12 +683,10 @@ fn given_3axis_setup_with_specialty_cutter(
     });
     tool.presets.push(preset);
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
-    let setup = &mut project.setups[world.active_setup_idx];
+    let setup = &mut project.setups[active_setup_idx];
     setup.stock = match cutter {
         P50SpecialtyCutter::ThreadMill => StockConfig::FixedCylinder {
             axis: StockAxis::Z,
@@ -721,6 +715,7 @@ fn given_3axis_setup_with_specialty_cutter(
         anchor: BoxAnchor27::TOP_CENTER,
     };
 
+    drop(project);
     world.p50.specialty_cutter = Some(cutter);
     world.record_observation("specialty_cutter_kind", kind.label());
     world.record_observation("specialty_cutter_dia_mm", format!("{dia:.4}"));
@@ -734,16 +729,14 @@ fn given_compatible_specialty_op_generated(world: &mut BddWorld) -> Result<(), S
         .ok_or_else(|| StepError::MissingState("p50.specialty_cutter".to_string()))?;
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let active_setup_idx = world.active_setup_idx;
+        let mut project = world.edit_project_doc()?;
         let tool = project
             .tool(&ToolId("p50_spec_tool".to_string()))
             .cloned()
             .ok_or_else(|| StepError::MissingState("p50_spec_tool".to_string()))?;
         let dia = tool.geometry.cutting_diameter_mm();
-        let setup_id = project.setups[world.active_setup_idx].id.clone();
+        let setup_id = project.setups[active_setup_idx].id.clone();
 
         let op = match cutter {
             P50SpecialtyCutter::ThreadMill => {
@@ -863,9 +856,7 @@ fn given_compatible_specialty_op_generated(world: &mut BddWorld) -> Result<(), S
                 clr_op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
                 clr_op.heights.bottom = HeightSpec::new(HeightReference::StockTop, bottom_z - 0.5);
                 clr_op.strategy = Some(StrategyParams::Pocket2D(Pocket2DParams::default()));
-                project.setups[world.active_setup_idx]
-                    .operations
-                    .push(clr_op);
+                project.setups[active_setup_idx].operations.push(clr_op);
 
                 let mut sk = SketchLayer::new("sk_p50_slot", "Slot Path", setup_id.clone());
                 sk.anchor = SketchAnchor::SetupXy {
@@ -962,9 +953,7 @@ fn given_compatible_specialty_op_generated(world: &mut BddWorld) -> Result<(), S
                 clr_op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
                 clr_op.heights.bottom = HeightSpec::new(HeightReference::StockTop, bottom_z - 0.5);
                 clr_op.strategy = Some(StrategyParams::Pocket2D(Pocket2DParams::default()));
-                project.setups[world.active_setup_idx]
-                    .operations
-                    .push(clr_op);
+                project.setups[active_setup_idx].operations.push(clr_op);
 
                 let mut sk = SketchLayer::new("sk_p50_dove", "Dovetail Path", setup_id.clone());
                 sk.anchor = SketchAnchor::SetupXy {
@@ -1006,7 +995,7 @@ fn given_compatible_specialty_op_generated(world: &mut BddWorld) -> Result<(), S
                 op
             }
         };
-        project.setups[world.active_setup_idx].operations.push(op);
+        project.setups[active_setup_idx].operations.push(op);
     }
 
     let batch = crate::steps::common::generate_project_for_world(world, None, None)?;
@@ -1138,14 +1127,12 @@ fn given_3axis_setup_with_inch_stock(
     attach_pure_2d_project(world, "P50 Inch Header Roundtrip");
 
     let tool = make_flat_tool_with_preset("p50_inch_flat6", 1, 6.0, 24.0);
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.display_units = DisplayUnit::Inch;
     project.ensure_tool_embedded(&tool);
 
-    let setup = &mut project.setups[world.active_setup_idx];
+    let setup = &mut project.setups[active_setup_idx];
     setup.stock = StockConfig::FixedBox {
         width_x: ParamLength::from_mm(stock_x_in * MM_PER_INCH),
         depth_y: ParamLength::from_mm(stock_y_in * MM_PER_INCH),
@@ -1156,6 +1143,7 @@ fn given_3axis_setup_with_inch_stock(
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
+    drop(project);
     world.record_observation(
         "inch_stock_x_mm",
         format!("{:.4}", stock_x_in * MM_PER_INCH),
@@ -1184,11 +1172,9 @@ fn given_inch_post_profile_with_generated_toolpaths(world: &mut BddWorld) -> Res
     world.p50.expected_safe_retract_z_mm = Some(retract_z_mm);
 
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let setup_id = project.setups[world.active_setup_idx].id.clone();
+        let active_setup_idx = world.active_setup_idx;
+        let mut project = world.edit_project_doc()?;
+        let setup_id = project.setups[active_setup_idx].id.clone();
         let mut sk = SketchLayer::new("sk_p50_inch_pkt", "Inch Pocket", setup_id.clone());
         sk.anchor = SketchAnchor::SetupXy {
             setup_id,
@@ -1223,7 +1209,7 @@ fn given_inch_post_profile_with_generated_toolpaths(world: &mut BddWorld) -> Res
         op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
         op.strategy = Some(StrategyParams::Pocket2D(Pocket2DParams::default()));
-        project.setups[world.active_setup_idx].operations.push(op);
+        project.setups[active_setup_idx].operations.push(op);
     }
 
     let batch = crate::steps::common::generate_project_for_world(world, None, None)?;
@@ -1324,13 +1310,11 @@ fn given_3axis_setup_with_plate_and_datum_pin(world: &mut BddWorld) -> Result<()
     let tool = make_flat_tool_with_preset("p50_pin_flat6", 1, 6.0, 24.0);
     let pin_name = "Datum Dowel Pin A".to_string();
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
-    let setup = &mut project.setups[world.active_setup_idx];
+    let setup = &mut project.setups[active_setup_idx];
     setup.stock = StockConfig::FixedBox {
         width_x: ParamLength::from_mm(80.0),
         depth_y: ParamLength::from_mm(60.0),
@@ -1361,17 +1345,16 @@ fn given_3axis_setup_with_plate_and_datum_pin(world: &mut BddWorld) -> Result<()
         pin_id,
         z_datum: PinWcsZDatum::StockTop,
     };
+    drop(project);
     world.p50.expected_datum_pin_name = Some(pin_name);
     Ok(())
 }
 
 fn given_2d_pocket_with_generated_toolpaths(world: &mut BddWorld) -> Result<(), StepError> {
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let setup_id = project.setups[world.active_setup_idx].id.clone();
+        let active_setup_idx = world.active_setup_idx;
+        let mut project = world.edit_project_doc()?;
+        let setup_id = project.setups[active_setup_idx].id.clone();
         let mut sk = SketchLayer::new("sk_p50_pin_pkt", "Datum Pocket", setup_id.clone());
         sk.anchor = SketchAnchor::SetupXy {
             setup_id,
@@ -1403,7 +1386,7 @@ fn given_2d_pocket_with_generated_toolpaths(world: &mut BddWorld) -> Result<(), 
         op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
         op.strategy = Some(StrategyParams::Pocket2D(Pocket2DParams::default()));
-        project.setups[world.active_setup_idx].operations.push(op);
+        project.setups[active_setup_idx].operations.push(op);
     }
 
     let batch = crate::steps::common::generate_project_for_world(world, None, None)?;
@@ -1482,30 +1465,21 @@ fn given_multimodel_project_with_explicit_first_placement(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let first_id = attach_plate_project(world, "P50 Explicit Multi-Model")?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup = &mut project.setups[world.active_setup_idx];
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
+    let setup = &mut project.setups[active_setup_idx];
     setup.part_placements = vec![SetupPartPlacement::new(first_id)];
+    drop(project);
     world.p50.second_part_import = None;
     Ok(())
 }
 
 fn when_import_second_part_model(world: &mut BddWorld) -> Result<(), StepError> {
     let (step_bytes, _) = sample_plate_bytes_and_doc()?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let outcome = world.driver.p50_execute(
-        project,
-        &world.model_files,
-        P50CoreRequest::ImportSecondPartModel {
-            file_name: "p50_second_part.step".to_string(),
-            step_bytes: step_bytes.clone(),
-        },
-    )?;
+    let outcome = world.dispatch_p50(P50CoreRequest::ImportSecondPartModel {
+        file_name: "p50_second_part.step".to_string(),
+        step_bytes: step_bytes.clone(),
+    })?;
     world.mark_driver_exercised();
     world.register_model_bytes("p50_second_part.step", step_bytes);
     match outcome {
@@ -1581,18 +1555,10 @@ fn then_placement_list_shows_second_excluded(world: &mut BddWorld) -> Result<(),
 fn when_add_default_cutter(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let cutter: P50DefaultCutter = args.param("cutter")?;
     let dia = args.var_num("dia")?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let outcome = world.driver.p50_execute(
-        project,
-        &world.model_files,
-        P50CoreRequest::AddDefaultCutter {
-            cutter,
-            diameter_mm: dia,
-        },
-    )?;
+    let outcome = world.dispatch_p50(P50CoreRequest::AddDefaultCutter {
+        cutter,
+        diameter_mm: dia,
+    })?;
     world.mark_driver_exercised();
     match outcome {
         P50CoreOutcome::DefaultCutterAdded(tool) => {
@@ -1762,13 +1728,11 @@ fn given_setup_containing_stepover_strategy(
 ) -> Result<(), StepError> {
     let _ = attach_plate_project(world, "P50 Stepover Persistence")?;
     let tool = make_flat_tool_with_preset("p50_so_flat6", 1, 6.0, 24.0);
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
-    let setup = &mut project.setups[world.active_setup_idx];
+    let setup = &mut project.setups[active_setup_idx];
     if matches!(
         strategy,
         P50StepoverStrategy::Rotary2Linear | P50StepoverStrategy::Rotary4AxisSim
@@ -1808,6 +1772,7 @@ fn given_setup_containing_stepover_strategy(
         P50StepoverStrategy::Dovetail => StrategyParams::Dovetail(DovetailParams::default()),
     });
     setup.operations.push(op);
+    drop(project);
     world.p50.stepover_strategy = Some(strategy);
     world.p50.observed_stepover_mm = None;
     Ok(())
@@ -1820,20 +1785,12 @@ fn when_set_operation_stepover(world: &mut BddWorld, args: &StepArgs) -> Result<
         .stepover_strategy
         .ok_or_else(|| StepError::MissingState("p50.stepover_strategy".to_string()))?;
     let setup_idx = world.active_setup_idx;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let outcome = world.driver.p50_execute(
-        project,
-        &world.model_files,
-        P50CoreRequest::SetOperationStepover {
-            setup_idx,
-            op_idx: 0,
-            strategy,
-            stepover_mm: stepover,
-        },
-    )?;
+    let outcome = world.dispatch_p50(P50CoreRequest::SetOperationStepover {
+        setup_idx,
+        op_idx: 0,
+        strategy,
+        stepover_mm: stepover,
+    })?;
     world.mark_driver_exercised();
     match outcome {
         P50CoreOutcome::OperationStepoverUpdated {
@@ -1883,15 +1840,14 @@ fn then_operation_records_effective_stepover(
 fn given_setup_with_2d_pocket_op(world: &mut BddWorld) -> Result<(), StepError> {
     let _ = attach_plate_project(world, "P50 Invalid Param Rejection")?;
     let tool = make_flat_tool_with_preset("p50_badp_flat6", 1, 6.0, 24.0);
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
     let mut op = Operation::new("op_p50_badp", "Pocket Target", OperationKind::Pocket2D);
     op.tool_id = Some(tool.id.clone());
     op.strategy = Some(StrategyParams::Pocket2D(Pocket2DParams::default()));
-    project.setups[world.active_setup_idx].operations.push(op);
+    project.setups[active_setup_idx].operations.push(op);
+    drop(project);
     world.p50.invalid_param_reject = None;
     Ok(())
 }
@@ -1900,15 +1856,7 @@ fn when_submit_invalid_param(
     world: &mut BddWorld,
     kind: P50InvalidParamKind,
 ) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let outcome = world.driver.p50_execute(
-        project,
-        &world.model_files,
-        P50CoreRequest::SubmitInvalidParam { kind },
-    )?;
+    let outcome = world.dispatch_p50(P50CoreRequest::SubmitInvalidParam { kind })?;
     world.mark_driver_exercised();
     match outcome {
         P50CoreOutcome::InvalidParamRejected(rej) => {
@@ -1992,16 +1940,8 @@ fn then_param_validation_rejects_parse_error(
 
 fn when_query_sample_catalog_slugs(world: &mut BddWorld) -> Result<(), StepError> {
     world.p50.sample_catalog_obs = None;
-    let _ = world.ensure_contextual_project();
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let outcome = world.driver.p50_execute(
-        project,
-        &world.model_files,
-        P50CoreRequest::QuerySampleCatalogSlugs,
-    )?;
+    world.ensure_contextual_project();
+    let outcome = world.dispatch_p50(P50CoreRequest::QuerySampleCatalogSlugs)?;
     world.mark_driver_exercised();
     match outcome {
         P50CoreOutcome::SampleCatalogQueried(obs) => {
@@ -2071,15 +2011,13 @@ fn given_setup_exceeding_machine_travel_and_rpm(world: &mut BddWorld) -> Result<
         p.spindle_rpm = overspeed_rpm;
     }
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
     project.machine_id = Some(machine.id.clone());
     project.ensure_tool_embedded(&tool);
 
-    let setup_id = project.setups[world.active_setup_idx].id.clone();
-    let setup = &mut project.setups[world.active_setup_idx];
+    let setup_id = project.setups[active_setup_idx].id.clone();
+    let setup = &mut project.setups[active_setup_idx];
     setup.stock = StockConfig::FixedBox {
         width_x: ParamLength::from_mm(exceed_x_mm),
         depth_y: ParamLength::from_mm(40.0),
@@ -2131,8 +2069,9 @@ fn given_setup_exceeding_machine_travel_and_rpm(world: &mut BddWorld) -> Result<
         compensation: ContourCompensation::CenterOff,
         ..Contour2DParams::default()
     }));
-    project.setups[world.active_setup_idx].operations.push(op);
+    project.setups[active_setup_idx].operations.push(op);
 
+    drop(project);
     world.record_observation("machine_id", &machine.id);
     world.record_observation("exceed_x_mm", format!("{exceed_x_mm:.2}"));
     world.record_observation("overspeed_rpm", format!("{overspeed_rpm:.0}"));
@@ -2258,28 +2197,19 @@ fn then_backplot_reports_matching_travel_and_rpm_warnings(
 
 fn when_duplicate_block123_fixture(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let fixture_idx = project
-        .setups
-        .get(setup_idx)
+    let fixture_idx = world
+        .project_doc()
+        .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| {
             s.fixtures
                 .iter()
                 .position(|f| matches!(f.kind, FixtureKind::SetupBlock123 { .. }))
         })
         .ok_or_else(|| StepError::MissingState("setup-blocks-1-2-3 fixture".to_string()))?;
-
-    let outcome = world.driver.p50_execute(
-        project,
-        &world.model_files,
-        P50CoreRequest::DuplicateBlock123Fixture {
-            setup_idx,
-            fixture_idx,
-        },
-    )?;
+    let outcome = world.dispatch_p50(P50CoreRequest::DuplicateBlock123Fixture {
+        setup_idx,
+        fixture_idx,
+    })?;
     world.mark_driver_exercised();
     match outcome {
         P50CoreOutcome::Block123Duplicated(obs) => {
@@ -2359,11 +2289,9 @@ fn then_duplicated_block123_offset_clear_by_10mm(world: &mut BddWorld) -> Result
 
 fn given_3axis_setup_with_modular_plate(world: &mut BddWorld) -> Result<(), StepError> {
     let _ = attach_plate_project(world, "P50 Plate Clamp Overhang")?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup = &mut project.setups[world.active_setup_idx];
+    let active_setup_idx = world.active_setup_idx;
+    let mut project = world.edit_project_doc()?;
+    let setup = &mut project.setups[active_setup_idx];
     setup.stock = StockConfig::FixedBox {
         width_x: ParamLength::from_mm(80.0),
         depth_y: ParamLength::from_mm(60.0),
@@ -2381,30 +2309,21 @@ fn given_3axis_setup_with_modular_plate(world: &mut BddWorld) -> Result<(), Step
 
 fn when_add_out_of_range_plate_clamp(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let fixture_idx = project
-        .setups
-        .get(setup_idx)
+    let fixture_idx = world
+        .project_doc()
+        .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| {
             s.fixtures
                 .iter()
                 .position(|f| matches!(f.kind, FixtureKind::FixturePlate { .. }))
         })
         .ok_or_else(|| StepError::MissingState("modular fixture plate".to_string()))?;
-
-    let outcome = world.driver.p50_execute(
-        project,
-        &world.model_files,
-        P50CoreRequest::AddOutOfRangePlateClamp {
-            setup_idx,
-            fixture_idx,
-            strap_length_mm: 30.0,
-            nose_overhang_mm: 35.0, // strictly >= strap_length - margin -> out-of-range!
-        },
-    )?;
+    let outcome = world.dispatch_p50(P50CoreRequest::AddOutOfRangePlateClamp {
+        setup_idx,
+        fixture_idx,
+        strap_length_mm: 30.0,
+        nose_overhang_mm: 35.0, // strictly >= strap_length - margin -> out-of-range!
+    })?;
     world.mark_driver_exercised();
     match outcome {
         P50CoreOutcome::OutOfRangePlateClampAdded { clamp_count } => {

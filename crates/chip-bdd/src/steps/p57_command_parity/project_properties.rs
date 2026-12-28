@@ -150,35 +150,44 @@ pub fn register(reg: &mut StepRegistry) {
 /// Synchronizes `world.p53.rest_op_id`, `world.p55.rough_op_idx`, and `world.p55.contour_op_idx`
 /// from `project` so shared `Then` verifiers target the exact setup 0 operations.
 pub(crate) fn sync_shared_op_cursors(world: &mut BddWorld) {
-    let Some(proj) = world.project.as_ref() else {
-        return;
+    let (rough_idx, rest_id, contour_idx) = {
+        let Some(proj) = world.project_doc() else {
+            return;
+        };
+        let Some(setup0) = proj.setups.first() else {
+            return;
+        };
+        let rough = setup0.operations.iter().position(|o| {
+            o.kind == OperationKind::Pocket2D
+                && !matches!(
+                    o.passes.rest_machining.mode,
+                    RestMachiningMode::FromPrecedingOperations { .. }
+                )
+        });
+        let rest = setup0
+            .operations
+            .iter()
+            .find(|o| {
+                matches!(
+                    o.passes.rest_machining.mode,
+                    RestMachiningMode::FromPrecedingOperations { .. }
+                )
+            })
+            .map(|o| o.id.clone());
+        let contour = setup0
+            .operations
+            .iter()
+            .position(|o| o.kind == OperationKind::Contour2D);
+        (rough, rest, contour)
     };
-    let Some(setup0) = proj.setups.first() else {
-        return;
-    };
-    if let Some(rough_idx) = setup0.operations.iter().position(|o| {
-        o.kind == OperationKind::Pocket2D
-            && !matches!(
-                o.passes.rest_machining.mode,
-                RestMachiningMode::FromPrecedingOperations { .. }
-            )
-    }) {
+    if let Some(rough_idx) = rough_idx {
         world.p55.rough_op_idx = Some(rough_idx);
         world.active_setup_idx = 0;
     }
-    if let Some(rest_op) = setup0.operations.iter().find(|o| {
-        matches!(
-            o.passes.rest_machining.mode,
-            RestMachiningMode::FromPrecedingOperations { .. }
-        )
-    }) {
-        world.p53.rest_op_id = Some(rest_op.id.clone());
+    if let Some(rest_id) = rest_id {
+        world.p53.rest_op_id = Some(rest_id);
     }
-    if let Some(contour_idx) = setup0
-        .operations
-        .iter()
-        .position(|o| o.kind == OperationKind::Contour2D)
-    {
+    if let Some(contour_idx) = contour_idx {
         world.p55.contour_op_idx = Some(contour_idx);
     }
 }
@@ -290,8 +299,7 @@ fn given_pure2d_parametric_unit_expr_sketch(world: &mut BddWorld) -> Result<(), 
 fn given_contour_op_cutting_parametric_sketch(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let sketch_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.sketches.first())
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState("parametric sketch".to_string()))?;
@@ -330,16 +338,14 @@ fn given_contour_op_cutting_parametric_sketch(world: &mut BddWorld) -> Result<()
 fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let setup_id = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
 
     // Ensure a closed sketch exists for V-Carve baseline toolpath generation.
     let sketch_id = if let Some(existing) = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.sketches.first())
         .map(|s| s.id.clone())
     {
@@ -378,8 +384,7 @@ fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), 
 
     let vbit = starter_vbit_tool()?;
     let primary_existing = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.first())
         .and_then(|o| o.tool_id.as_ref())
@@ -395,8 +400,7 @@ fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), 
 
     // Embed both cutters via AddProjectTool when not already present.
     let has_vbit = world
-        .project
-        .as_ref()
+        .project_doc()
         .is_some_and(|p| p.tool(&vbit.id).is_some());
     if !has_vbit {
         let _ = world.execute_project_command(ProjectCommand::AddProjectTool {
@@ -405,8 +409,7 @@ fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), 
         })?;
     }
     let has_clearing = world
-        .project
-        .as_ref()
+        .project_doc()
         .is_some_and(|p| p.tool(&clearing_flat.id).is_some());
     if !has_clearing {
         let _ = world.execute_project_command(ProjectCommand::AddProjectTool {
@@ -430,8 +433,7 @@ fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), 
         )));
     };
     let mut op = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.get(op_idx))
         .cloned()
@@ -476,7 +478,7 @@ fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), 
 
     // Start on a non-Al6061 material (Mild Steel 1018) so switching to aluminum-6061 transitions
     // BOTH explicit presets and auto-derived presets deterministically.
-    if world.project.as_ref().is_some_and(|p| {
+    if world.project_doc().is_some_and(|p| {
         p.workpiece_material
             .as_ref()
             .is_none_or(|m| m.material_id.eq_ignore_ascii_case(ALUMINUM_6061_T6_ID))
@@ -499,8 +501,7 @@ fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), 
     // Set initial non-Al6061 material preset on any roughing pocket op so switching to Al-6061
     // causes a real preset transition.
     if let Some(rough_idx) = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| {
             s.operations.iter().position(|o| {
@@ -512,8 +513,7 @@ fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), 
             })
         })
         && let Some(mut rough_op) = world
-            .project
-            .as_ref()
+            .project_doc()
             .and_then(|p| p.setups.get(setup_idx))
             .and_then(|s| s.operations.get(rough_idx))
             .cloned()
@@ -521,7 +521,7 @@ fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), 
         let non_al6061 = rough_op
             .tool_id
             .as_ref()
-            .and_then(|tid| world.project.as_ref().and_then(|p| p.tool(tid)))
+            .and_then(|tid| world.project_doc().and_then(|p| p.tool(tid)))
             .and_then(|t| {
                 t.presets
                     .iter()
@@ -547,8 +547,7 @@ fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), 
 fn given_unused_ball_nose_cutter_in_project(world: &mut BddWorld) -> Result<(), StepError> {
     let tool = {
         let proj = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         build_unused_ball_nose_tool(proj)
     };
@@ -564,13 +563,11 @@ fn given_unused_ball_nose_cutter_in_project(world: &mut BddWorld) -> Result<(), 
 fn given_project_machine_swapped_to_alternate(world: &mut BddWorld) -> Result<(), StepError> {
     world.prefix_cache_eligible = false;
     let orig_machine = world
-        .project
-        .as_ref()
+        .project_doc()
         .map(|p| p.effective_machine_id().to_string())
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let orig_tool = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.first())
         .and_then(|s| s.operations.first())
         .and_then(|o| o.tool_id.as_ref())
@@ -670,8 +667,7 @@ fn when_submit_invalid_project_property_fault(
 
 fn then_project_uses_target_machine(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let expected = world
         .p57
@@ -683,16 +679,14 @@ fn then_project_uses_target_machine(world: &mut BddWorld) -> Result<(), StepErro
 
 fn then_rotary_setup_retains_4axis_post(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_rotary_setup_post_is_4axis(proj, 0)
 }
 
 fn then_rotary_setup_chuck_matches_machine(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let target = world
         .p57
@@ -704,8 +698,7 @@ fn then_rotary_setup_chuck_matches_machine(world: &mut BddWorld) -> Result<(), S
 
 fn then_setup_retains_custom_post_override(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let expected = world
         .p57
@@ -717,40 +710,35 @@ fn then_setup_retains_custom_post_override(world: &mut BddWorld) -> Result<(), S
 
 fn then_project_display_units_inch(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_display_units(proj, DisplayUnit::Inch)
 }
 
 fn then_parametric_sketch_evaluates_under_inch(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_parametric_sketch_evaluated_in_inches(proj, 0)
 }
 
 fn then_project_material_is_al6061(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_workpiece_material(proj, ALUMINUM_6061_T6_ID)
 }
 
 fn then_roughing_pocket_uses_al6061_preset(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_roughing_pocket_uses_material_preset(proj, 0, ALUMINUM_6061_T6_ID)
 }
 
 fn then_vcarve_clearing_uses_al6061_preset(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     verify_vcarve_clearing_uses_material_preset(proj, 0, ALUMINUM_6061_T6_ID)
 }
@@ -759,8 +747,7 @@ fn then_roughing_and_clearing_use_target_machine_cutters(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let target = world
         .p57
@@ -772,8 +759,7 @@ fn then_roughing_and_clearing_use_target_machine_cutters(
 
 fn then_unused_ball_nose_removed(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let tid = world
         .p57
@@ -806,8 +792,7 @@ fn then_project_props_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn then_project_uses_original_machine(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let orig = world
         .p57
@@ -819,8 +804,7 @@ fn then_project_uses_original_machine(world: &mut BddWorld) -> Result<(), StepEr
 
 fn then_pocket_op_uses_original_cutter(world: &mut BddWorld) -> Result<(), StepError> {
     let proj = world
-        .project
-        .as_ref()
+        .project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let orig = world
         .p57

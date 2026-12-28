@@ -72,8 +72,8 @@ pub fn register(reg: &mut StepRegistry) {
 
 fn given_baseline_setup_sim_without_surface_finish(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
-        .project
-        .as_ref()
+        .project_doc()
+        .cloned()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
@@ -85,7 +85,7 @@ fn given_baseline_setup_sim_without_surface_finish(world: &mut BddWorld) -> Resu
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let mut req = DriverSimSetupRequest::with_defaults(
-        project,
+        &project,
         world.active_setup_idx,
         cad_doc,
         world.cad_revision,
@@ -381,7 +381,7 @@ fn given_completed_stock_simulation_result(world: &mut BddWorld) -> Result<(), S
         None,
     )?;
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
         op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
@@ -404,8 +404,7 @@ fn given_completed_stock_simulation_result(world: &mut BddWorld) -> Result<(), S
         None,
     )?;
     let mut project = world
-        .project
-        .take()
+        .take_project_doc()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     project.display_units = display_unit;
     let cad_doc = world

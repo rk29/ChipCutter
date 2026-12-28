@@ -352,25 +352,22 @@ pub(crate) fn attach_manual_holding_tabs(
 
     let doc = world
         .cad_doc
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = world.edit_project_doc()?;
     let setup = project
         .setups
         .get_mut(setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     let resolved = setup
-        .resolve_immutable(doc, DisplayUnit::Millimeter)
+        .resolve_immutable(&doc, DisplayUnit::Millimeter)
         .map_err(|e| StepError::Execution(format!("resolve contour tabs setup: {e}")))?;
     let op = setup
         .operations
         .get_mut(op_idx)
         .ok_or_else(|| StepError::MissingState("contour operation".to_string()))?;
     let extracted =
-        chip_cam::extract_selection_features_with_sketches(doc, &[], &resolved, &op.selections)
+        chip_cam::extract_selection_features_with_sketches(&doc, &[], &resolved, &op.selections)
             .map_err(|e| StepError::Execution(format!("extract outer contour for tabs: {e}")))?;
     let contour_poly = extracted
         .features
@@ -409,6 +406,7 @@ pub(crate) fn attach_manual_holding_tabs(
         p.tabs.height = ParamLength::from_mm(tab_height);
     }
 
+    drop(project);
     let params = world.cursor.op_params_mut((setup_idx, op_idx));
     params.tab_count = Some(tab_count);
     params.tab_width_mm = Some(tab_width);
@@ -733,8 +731,7 @@ fn then_tab_markers_align_with_ramp_centers(world: &mut BddWorld) -> Result<(), 
     let setup_idx = world.active_setup_idx;
     let ops_meta: Vec<(String, bool)> = {
         let project = world
-            .project
-            .as_ref()
+            .project_doc()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = project
             .setups
@@ -960,11 +957,11 @@ mod tests {
     fn when_generate_with_all_ops_suppressed_succeeds_with_zero_generated_count()
     -> Result<(), StepError> {
         let mut world = make_two_op_2d_world();
-        if let Some(proj) = world.project.as_mut() {
+        world.with_project_setup(|proj| {
             for op in &mut proj.setups[0].operations {
                 op.suppressed = true;
             }
-        }
+        });
 
         when_generate_toolpaths_for_setup(&mut world)?;
         let Some(summary) = world.last_generate_outcome.as_ref() else {
@@ -982,11 +979,11 @@ mod tests {
     fn downstream_then_verifiers_fail_deterministically_on_zero_generated_toolpaths()
     -> Result<(), StepError> {
         let mut world = make_two_op_2d_world();
-        if let Some(proj) = world.project.as_mut() {
+        world.with_project_setup(|proj| {
             for op in &mut proj.setups[0].operations {
                 op.suppressed = true;
             }
-        }
+        });
         when_generate_toolpaths_for_setup(&mut world)?;
 
         // Direct toolpath inspection and per-op summary verifiers must fail cleanly.
@@ -1058,7 +1055,7 @@ mod tests {
         assert_eq!(given_gen.error_count, 0);
 
         let (Some(proj_given), Some(proj_when)) =
-            (world_given.project.as_ref(), world_when.project.as_ref())
+            (world_given.project_doc(), world_when.project_doc())
         else {
             return Err(StepError::Assertion(
                 "both worlds must hold a project".to_string(),

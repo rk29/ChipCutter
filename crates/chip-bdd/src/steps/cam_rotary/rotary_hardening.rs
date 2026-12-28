@@ -197,8 +197,7 @@ fn underside_excess_from_z_ray(probe: &DriverRayProbeResult, cz: f64, r: f64) ->
 fn given_box_stock_circumscribed_spiral(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let op_kind = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.get(op_idx))
         .map(|o| o.kind)
@@ -211,7 +210,7 @@ fn given_box_stock_circumscribed_spiral(world: &mut BddWorld) -> Result<(), Step
     let r_stock = 20.0_f64.hypot(20.0);
 
     {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.wcs.origin = WcsOriginMode::StockBoxPoint {
             anchor: BoxAnchor27::VOLUMETRIC_CENTER,
         };
@@ -230,15 +229,12 @@ fn given_box_stock_circumscribed_spiral(world: &mut BddWorld) -> Result<(), Step
         setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
     }
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&tool);
     }
 
     let label = {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.tool_id = Some(tool_id);
         op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
@@ -512,7 +508,7 @@ fn configure_rotary_advisor_setup(
     }
 
     {
-        let setup = active_setup_mut(world)?;
+        let mut setup = active_setup_mut(world)?;
         setup.wcs.origin = WcsOriginMode::StockBoxPoint {
             anchor: BoxAnchor27::VOLUMETRIC_CENTER,
         };
@@ -532,10 +528,7 @@ fn configure_rotary_advisor_setup(
         };
     }
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.machine_id = Some(machine.id.clone());
         project.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
         project.tools = if include_roughing {
@@ -574,14 +567,11 @@ fn given_rotary_cycle_time_parity_op(world: &mut BddWorld) -> Result<(), StepErr
     let ball_6_id = ball_6.id.clone();
     let parity_stepover = world.rng.f64_step("parity_stepover_mm", 4.0, 5.0, 0.5);
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&ball_6);
     }
     {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.tool_id = Some(ball_6_id);
         op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
@@ -610,8 +600,7 @@ fn then_rotary_advisor_unroughed_fixed(world: &mut BddWorld) -> Result<(), StepE
         .as_ref()
         .ok_or_else(|| StepError::MissingState("after_setup_report".to_string()))?;
     let multi_depths_after = world
-        .project
-        .as_ref()
+        .project_doc()
         .and_then(|p| p.setups.get(world.active_setup_idx))
         .and_then(|s| s.operations.first())
         .is_some_and(|op| op.passes.multiple_depths);
@@ -684,18 +673,20 @@ fn given_eccentric_polar_void_setup(world: &mut BddWorld) -> Result<(), StepErro
     let y_max = (0.5 * pin_y + 11.0).max(pin_y + 5.0);
     let y_min = (-8.0_f64).min(0.5 * pin_y - 11.0);
     {
-        let setup = active_setup_mut(world)?;
-        configure_box_stub_setup(setup, (20.0 - y_max).max(1.0), (20.0 + y_min).max(1.0), 9.0);
+        let mut setup = active_setup_mut(world)?;
+        configure_box_stub_setup(
+            &mut setup,
+            (20.0 - y_max).max(1.0),
+            (20.0 + y_min).max(1.0),
+            9.0,
+        );
     }
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.ensure_tool_embedded(&flat_6);
     }
     let op_id = {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.id = "op_air".to_string();
         op.name = "Rotary Air Check".to_string();
         op.tool_id = Some(tool_id);
@@ -807,19 +798,16 @@ fn given_stubbed_shaft_metrology_setup(world: &mut BddWorld) -> Result<(), StepE
 
     let pad = 20.0 - stub_r;
     {
-        let setup = active_setup_mut(world)?;
-        configure_box_stub_setup(setup, pad, pad, pad);
+        let mut setup = active_setup_mut(world)?;
+        configure_box_stub_setup(&mut setup, pad, pad, pad);
     }
     {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = world.edit_project_doc()?;
         project.models = vec![ModelEntry::new("model_stub_shaft", "stub_shaft.stl", &sha)];
         project.ensure_tool_embedded(&flat_6);
     }
     let op_id = {
-        let op = active_op_mut(world)?;
+        let mut op = active_op_mut(world)?;
         op.id = "op_turn".to_string();
         op.name = "Rotary Turn Part".to_string();
         op.tool_id = Some(tool_id);
