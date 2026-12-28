@@ -50,6 +50,18 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.59.0" date="2026-12-28">
+      <description>
+        <p>BDD 100% query completion &amp; simulation/precondition honesty release completing Phase 59 (p59-m1–p59-m5):</p>
+        <ul>
+          <li>Extended read-only query reports and session helpers in chip-project and chip-cam (SetupRotaryInspection::chuck_u_min/max, SetupInspectionReport::fixture_plate_wcs_shift_xy_mm, ToolpathInspectionReport::longest_horizontal_rapid_wcs, ResolvedBoundary2D nominal/effective bounds, and read-only ProjectSession reach-analysis, sketch-region extraction, and override-simulation helpers) with zero new external Rust crates and zero breaking .chip.toml schema changes.</li>
+          <li>Retired all 54 remaining BDD read-only internal_peeks (54 to 0), deleted BddDriver::resolve_setup, privatized BddWorld::sim_results and BddWorld::project behind Option&lt;ProjectSession&gt;, and locked 0/0/0/0 direct sites (1,448 command/query calls, 100.0% 4-surface Command/Query routing across GUI, CLI, MCP, and BDD) in command_encapsulation_guard.rs (6/6 checks) and harness_bypass_ratchet.rs (ceiling 0 across all production chip-bdd steps and drivers).</li>
+          <li>Unified Given and When toolpath generation onto one shared user-driver path, deleted try_generate_rotary_toolpaths and hidden adaptive-fixture capture, and moved implicit empty-output assertions out of When handlers into explicit Then verifiers.</li>
+          <li>Routed stock simulation through real user configuration across 36 migrated .feature files—GUI Settings (prefs.sim_engine/backend/resolution), CLI flags (--engine/--backend/--resolution with auto-volumetric promotion when --engine is omitted), and MCP simulate arguments—while retaining all 4 GPU-vs-CPU parity feature files (15 scenarios) and deleting all 11 StockSimMode overrides, 11 simulate_setup_with_options_headless bypasses, 2 hidden dual CPU+GPU When passes, and 8 fn try_* interceptors (14 to 6).</li>
+          <li>Promoted all 10 incoming Phase 59 user-configured simulation and precondition parity scenarios across all 4 drivers (1,600 Active scenarios across 162 features; 4,670/4,670 per seed / 14,010/14,010 over 3 seeds; 0 @ignore, 0 @disabled, 0 unsupported; 18/18 honesty_guards at 0 allowlists; 7/7 p59_negative_tests; 0 production .rs files over 2,500 LOC).</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.58.0" date="2026-12-28">
       <description>
         <p>Front-end command encapsulation lockout release completing Phase 58 CAD Models, Reload, Persistence (D8), &amp; Runtime Pipeline Lockout (D9) (p58-m1–p58-m5):</p>

@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 59 — BDD 100% Query Completion & Simulation/Precondition Honesty (Completed — p59-m1–p59-m5)
+# Phase 59 — BDD 100% Query Completion & Simulation/Precondition Honesty (Shipped — v0.59.0, p59-m1–p59-m5)
 
 **Bottom Line:** Phase 59 completes ChipCutter's Command-Based Core Architecture across the fourth and final surface (`chip-bdd`) and closes all structural BDD simulation and precondition harness debt in one 5-milestone pass (`p59-m1`–`p59-m5`). Retiring all **`54` remaining BDD read-only `internal_peeks`** (`54 -> 0`) permanently locks **`0 / 0 / 0 / 0` direct sites (`100.0%` Command/Query routing across GUI, CLI, MCP, and BDD)**; unifying `Given`/`When` toolpath generation removes hidden side-work and moves implicit non-empty assertions into explicit `Then` verifiers; and routing stock simulation through real user configuration across **`36` user-approved pre-existing `.feature` files (`302` lines)** deletes all `11` harness-injected `StockSimMode` overrides, `11` `simulate_setup_with_options_headless` GUI Settings bypasses, `2` hidden dual CPU+GPU `When` passes, and `6` `fn try_*` interceptors (`14 -> <= 7`).
 
