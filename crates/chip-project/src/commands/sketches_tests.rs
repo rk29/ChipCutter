@@ -512,12 +512,16 @@ fn add_sketch_entity_uses_custom_fonts_from_query_context_and_rejects_duplicate_
 fn move_sketch_entity_normalizes_legacy_circle_center_xy_rejects_non_finite_and_dirties() {
     let mut s = rich_sketch_session();
     // Simulate legacy M7 Circle using `center_xy: Some(...)` while `center_x/center_y == 0`
-    s.legacy_doc_mut().sketches[0].entities[0].entity = SketchEntity::Circle {
-        center_x: ParamLength::from_mm(0.0),
-        center_y: ParamLength::from_mm(0.0),
-        center_xy: Some(DVec2::new(10.0, 20.0)),
-        diameter: ParamLength::from_mm(12.0),
-    };
+    {
+        let (mut doc, hist) = s.into_parts();
+        doc.sketches[0].entities[0].entity = SketchEntity::Circle {
+            center_x: ParamLength::from_mm(0.0),
+            center_y: ParamLength::from_mm(0.0),
+            center_xy: Some(DVec2::new(10.0, 20.0)),
+            diameter: ParamLength::from_mm(12.0),
+        };
+        s = ProjectSession::from_parts(doc, hist);
+    }
 
     // Non-finite offset rejected with zero mutation / zero Undo
     assert_eq!(
@@ -612,9 +616,9 @@ fn transform_sketch_layer_atomic_scale_translate_zero_scale_rejection_and_undo()
     })
     .unwrap();
     // Mark ops Clean again to verify transform dirtying cleanly
-    for setup in &mut s.legacy_doc_mut().setups {
-        for op in &mut setup.operations {
-            op.runtime_status = OperationStatus::Clean;
+    for s_idx in 0..s.doc().setups.len() {
+        for o_idx in 0..s.doc().setups[s_idx].operations.len() {
+            s.set_operation_runtime_status(s_idx, o_idx, OperationStatus::Clean);
         }
     }
     s.clear_history();

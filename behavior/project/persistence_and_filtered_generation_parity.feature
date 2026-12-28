@@ -1,4 +1,4 @@
-@ignore @project @persistence
+@project @persistence
 Feature: Project Creation, Save As Path Normalization, and Filtered Generation Parity
   As a CNC Machinist
   I want creating new projects with machine defaults, saving projects to another directory, and running filtered single-operation toolpath generation to behave identically across desktop, command-line, and automation interfaces

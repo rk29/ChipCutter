@@ -211,7 +211,14 @@ pub(super) fn run_m8_specialty_inspector_card(
 
     let starter = default_starter_tool_library();
     for t in &starter.tools {
-        app.project_mut().ensure_tool_embedded(t);
+        if app.project().tool(&t.id).is_none() {
+            let _ = app.execute_project_command_headless(
+                chip_project::ProjectCommand::AddProjectTool {
+                    tool: Box::new(t.clone()),
+                    undo_label: None,
+                },
+            );
+        }
     }
     let find_tool = |pred: fn(&CutterGeometry) -> bool| -> Option<ToolId> {
         starter
@@ -224,19 +231,32 @@ pub(super) fn run_m8_specialty_inspector_card(
     match card {
         SpecialtyInspectorCardParam::IndexedRotary
         | SpecialtyInspectorCardParam::FeedOptimization => {
-            app.project_mut().setups[0].rotary = RotaryConfig {
-                mode: RotaryDriveMode::Indexed3Plus1,
-                axis: RotaryAxisKind::XAxis,
-                ..RotaryConfig::default()
-            };
+            app.set_setup_rotary_headless(
+                0,
+                RotaryConfig {
+                    mode: RotaryDriveMode::Indexed3Plus1,
+                    axis: RotaryAxisKind::XAxis,
+                    ..RotaryConfig::default()
+                },
+            )
+            .map_err(StepError::Execution)?;
             app.add_operation(OperationKind::Contour2D);
             let idx_op = app.project().setups[0].operations.len() - 1;
             {
-                let op = &mut app.project_mut().setups[0].operations[idx_op];
+                let mut op = app.project().setups[0].operations[idx_op].clone();
                 op.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg: 90.0 };
                 op.passes.feed_optimization.enabled = true;
                 op.passes.feed_optimization.corner_slowdown = true;
                 op.passes.feed_optimization.internal_arc_scaling = true;
+                let _ = app.execute_project_command_headless(
+                    chip_project::ProjectCommand::UpdateOperationConfig {
+                        setup_idx: 0,
+                        op_idx: idx_op,
+                        operation: Box::new(op),
+                        undo_label: None,
+                        embed_tools: Vec::new(),
+                    },
+                );
             }
             app.set_inspector_focus(InspectorFocus::Operation {
                 setup_idx: 0,
@@ -258,21 +278,16 @@ pub(super) fn run_m8_specialty_inspector_card(
         SpecialtyInspectorCardParam::AvoidKeepOut => {
             app.add_operation(OperationKind::Contour2D);
             let idx_op = app.project().setups[0].operations.len() - 1;
-            app.project_mut()
-                .avoid_regions
-                .push(chip_cam::SharedAvoidRegion {
-                    id: "m8_keepout_1".to_string(),
-                    name: "Clamp Keep-Out".to_string(),
-                    selections: Vec::new(),
-                    fixture_ids: Vec::new(),
-                    radial_clearance: Some(ParamLength::from_mm(2.0)),
-                    axial_clearance: Some(ParamLength::from_mm(5.0)),
-                    suppressed: false,
-                });
-            app.project_mut().setups[0].operations[idx_op]
-                .avoid
-                .shared_region_ids
-                .push("m8_keepout_1".to_string());
+            let _ = app.add_shared_avoid_region_headless(chip_cam::SharedAvoidRegion {
+                id: "m8_keepout_1".to_string(),
+                name: "Clamp Keep-Out".to_string(),
+                selections: Vec::new(),
+                fixture_ids: Vec::new(),
+                radial_clearance: Some(ParamLength::from_mm(2.0)),
+                axial_clearance: Some(ParamLength::from_mm(5.0)),
+                suppressed: false,
+            });
+            let _ = app.link_shared_keepout_headless(0, idx_op, "m8_keepout_1");
             app.set_inspector_focus(InspectorFocus::Operation {
                 setup_idx: 0,
                 op_idx: idx_op,
@@ -291,7 +306,17 @@ pub(super) fn run_m8_specialty_inspector_card(
             let slot_tid = find_tool(|g| matches!(g, CutterGeometry::SlotMill { .. }));
             app.add_operation(OperationKind::SlotUndercut);
             let slot_idx = app.project().setups[0].operations.len() - 1;
-            app.project_mut().setups[0].operations[slot_idx].tool_id = slot_tid;
+            let mut op = app.project().setups[0].operations[slot_idx].clone();
+            op.tool_id = slot_tid;
+            let _ = app.execute_project_command_headless(
+                chip_project::ProjectCommand::UpdateOperationConfig {
+                    setup_idx: 0,
+                    op_idx: slot_idx,
+                    operation: Box::new(op),
+                    undo_label: None,
+                    embed_tools: Vec::new(),
+                },
+            );
             app.set_inspector_focus(InspectorFocus::Operation {
                 setup_idx: 0,
                 op_idx: slot_idx,
@@ -310,7 +335,17 @@ pub(super) fn run_m8_specialty_inspector_card(
             let dove_tid = find_tool(|g| matches!(g, CutterGeometry::DovetailCutter { .. }));
             app.add_operation(OperationKind::Dovetail);
             let dove_idx = app.project().setups[0].operations.len() - 1;
-            app.project_mut().setups[0].operations[dove_idx].tool_id = dove_tid;
+            let mut op = app.project().setups[0].operations[dove_idx].clone();
+            op.tool_id = dove_tid;
+            let _ = app.execute_project_command_headless(
+                chip_project::ProjectCommand::UpdateOperationConfig {
+                    setup_idx: 0,
+                    op_idx: dove_idx,
+                    operation: Box::new(op),
+                    undo_label: None,
+                    embed_tools: Vec::new(),
+                },
+            );
             app.set_inspector_focus(InspectorFocus::Operation {
                 setup_idx: 0,
                 op_idx: dove_idx,
@@ -329,13 +364,21 @@ pub(super) fn run_m8_specialty_inspector_card(
             let chamf_tid = find_tool(|g| matches!(g, CutterGeometry::ChamferMill { .. }));
             app.add_operation(OperationKind::Deburr3D);
             let deb_idx = app.project().setups[0].operations.len() - 1;
-            app.project_mut().setups[0].operations[deb_idx].tool_id = chamf_tid;
-            if let Some(StrategyParams::Deburr3D(ref mut dp)) =
-                app.project_mut().setups[0].operations[deb_idx].strategy
-            {
+            let mut op = app.project().setups[0].operations[deb_idx].clone();
+            op.tool_id = chamf_tid;
+            if let Some(StrategyParams::Deburr3D(ref mut dp)) = op.strategy {
                 dp.tip_offset = ParamLength::from_mm(0.8);
                 dp.chamfer_width = ParamLength::from_mm(0.6);
             }
+            let _ = app.execute_project_command_headless(
+                chip_project::ProjectCommand::UpdateOperationConfig {
+                    setup_idx: 0,
+                    op_idx: deb_idx,
+                    operation: Box::new(op),
+                    undo_label: None,
+                    embed_tools: Vec::new(),
+                },
+            );
             app.set_inspector_focus(InspectorFocus::Operation {
                 setup_idx: 0,
                 op_idx: deb_idx,
@@ -386,8 +429,15 @@ pub(super) fn run_m8_browser_models_and_tools(
     // Apply a non-identity transform on model 0 (`Xf` badge) and add a Fixture-role model entry
     // (`Fixture` badge) plus an extra custom tool so `tools_section.rs` renders both preferred
     // and non-preferred tool sections.
-    if let Some(m0) = app.project_mut().models.first_mut() {
-        m0.transform.translate_mm = [10.0, 0.0, 0.0];
+    if let Some(m0) = app.project().models.first() {
+        let mut xf = m0.transform;
+        xf.translate_mm = [10.0, 0.0, 0.0];
+        let _ =
+            app.execute_project_command_headless(chip_project::ProjectCommand::TransformModel {
+                model_idx: 0,
+                transform: xf,
+                undo_label: None,
+            });
     }
     let fix_entry = chip_project::ModelEntry {
         id: "m8_fixture_model".to_string(),
@@ -397,13 +447,24 @@ pub(super) fn run_m8_browser_models_and_tools(
         unit_override: None,
         transform: chip_cad::ModelTransform::default(),
     };
-    app.project_mut().models.push(fix_entry);
+    let _ = app.execute_project_command_headless(chip_project::ProjectCommand::AddModel {
+        entry: fix_entry,
+        explicit_id: Some("m8_fixture_model".to_string()),
+        insert_at: None,
+        upsert: true,
+        record_undo: true,
+        undo_label: None,
+    });
 
     if let Some(mut custom_tool) = default_starter_tool_library().tools.into_iter().next() {
         custom_tool.id = ToolId("m8_other_tool".to_string());
         custom_tool.tool_number = 42;
         custom_tool.name = "10mm Custom Rougher".to_string();
-        app.project_mut().ensure_tool_embedded(&custom_tool);
+        let _ =
+            app.execute_project_command_headless(chip_project::ProjectCommand::AddProjectTool {
+                tool: Box::new(custom_tool.clone()),
+                undo_label: None,
+            });
         app.global_tools_mut().tools.push(custom_tool);
     }
 
@@ -528,12 +589,24 @@ pub(super) fn run_m8_settings_mcp_and_custom_material(
     }
     app.close_all_modals();
 
-    app.project_mut().workpiece_material = Some(ProjectMaterialSelection::custom(
-        "Custom Billet 7075",
-        0.95,
-        850.0,
-        0.015,
-    ));
+    let _ = app.execute_project_command_headless(
+        chip_project::ProjectCommand::UpdateProjectProperties {
+            name: None,
+            display_units: None,
+            workpiece_material: Some(ProjectMaterialSelection::custom(
+                "Custom Billet 7075",
+                0.95,
+                850.0,
+                0.015,
+            )),
+            machine_id: None,
+            machine_definition: None,
+            sync_setups: false,
+            apply_matching_presets: false,
+            undo_label: None,
+            undo_coalesce_key: None,
+        },
+    );
     app.set_inspector_focus(InspectorFocus::Project);
     let (_, prop_texts, v_prop) =
         pump_checked_frame(ctx, egui::vec2(520.0, 2000.0), &mut ft, Vec::new(), |ui| {
@@ -692,7 +765,11 @@ pub(super) fn run_m8_gcode_split_preview_export(
 
     app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
         .map_err(StepError::Execution)?;
-    app.project_mut().setups[0].post_profile = "grbl_split".to_string();
+    let _ =
+        app.execute_project_command_headless(chip_project::ProjectCommand::SetSetupPostProfile {
+            setup_idx: 0,
+            post_profile: "grbl_split".to_string(),
+        });
     if app.project().setups[0].operations.len() < 2 {
         app.add_operation(OperationKind::Facing);
         app.add_operation(OperationKind::Contour2D);

@@ -25,7 +25,7 @@ use chip_fixtures::{
 };
 use chip_math::DEFAULT_TESS_CHORD_TOL_MM;
 use chip_project::{
-    ModelEntry, ProjectDocument, compute_sha256_hex, rebind_project_to_reloaded_cad,
+    ModelEntry, ProjectCommand, ProjectDocument, ProjectSession, QueryContext, compute_sha256_hex,
 };
 use chip_tools::Tool;
 
@@ -1023,7 +1023,7 @@ impl SampleId {
                     .map_err(|e| e.to_string())?;
                 let v1_topo = TopologyGraph::build(&v1_doc);
                 let v1_sha = compute_sha256_hex(v1_step.as_bytes());
-                let mut p = build_revision_v1_demo_project(
+                let p = build_revision_v1_demo_project(
                     &v1_doc,
                     &v1_topo,
                     "14-bracket-v1.step".to_string(),
@@ -1038,14 +1038,21 @@ impl SampleId {
                         &owned_topo
                     }
                 };
-                let _ = rebind_project_to_reloaded_cad(
-                    &mut p,
-                    0,
-                    doc,
-                    v2_topo,
-                    ctx.sha256_hex,
-                    Some(model_path()),
+                let mut session = ProjectSession::new(p);
+                let mut qctx = QueryContext::empty();
+                qctx.primary_cad = Some(doc);
+                qctx.reload_topo = Some(v2_topo);
+                let _ = session.execute_with_context(
+                    ProjectCommand::ReloadModelCad {
+                        model_idx: 0,
+                        new_sha256: ctx.sha256_hex.to_string(),
+                        new_stored_path: Some(model_path()),
+                        allow_needs_repick: true,
+                        undo_label: None,
+                    },
+                    &qctx,
                 );
+                let mut p = session.into_document();
                 if ctx.empty_project {
                     if let Some(setup) = p.setups.first_mut() {
                         setup.operations.clear();

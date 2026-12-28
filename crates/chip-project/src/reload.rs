@@ -73,7 +73,7 @@ impl CadReloadReport {
 /// 3. Re-binds every Operation's `GeometrySelectionItem`s (including `OpenChain` healing via `topo`),
 ///    marking matched operations `Dirty` and flagging missing/ambiguous selections `NeedsRepick`
 ///    without losing tool, feed/speed, height, pass, or holding-tab parameters!
-pub fn rebind_project_to_reloaded_cad(
+pub(crate) fn rebind_project_to_reloaded_cad(
     project: &mut ProjectDocument,
     model_idx: usize,
     new_doc: &CadDocument,

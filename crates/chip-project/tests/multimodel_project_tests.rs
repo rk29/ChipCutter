@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
 use std::collections::BTreeMap;
 
 use chip_cad::{CadKernel, MonstertruckKernel, SurfaceKind, TopologyGraph};
@@ -13,7 +15,7 @@ use chip_project::{
     DiagnosticSeverity, ModelEntry, ProjectCommand, ProjectDocument, ProjectSession, ToolpathCache,
     compose_setup_cad_document, compute_operation_input_hash, compute_sha256_hex,
     create_private_temp_extract_dir, load_project_part_cads, pack_chipz_bundle_bytes,
-    rebind_project_to_reloaded_cad, unpack_chipz_bytes, validate_project,
+    unpack_chipz_bytes, validate_project,
 };
 use chip_tools::default_starter_tool_library;
 
@@ -140,8 +142,7 @@ fn scoped_reload_rebinds_only_target_model_leaving_sibling_model_clean() {
     proj.setups[0].operations = vec![op_a, op_b];
 
     let new_sha = compute_sha256_hex(v2_b.as_bytes());
-    let report =
-        rebind_project_to_reloaded_cad(&mut proj, 1, &doc_b_v2, &topo_b_v2, &new_sha, None);
+    let report = common::run_reload_cad(&mut proj, 1, &doc_b_v2, &topo_b_v2, &new_sha, None);
 
     assert_eq!(report.model_id, "model_b");
     assert_eq!(report.rebound_dirty_count, 1);

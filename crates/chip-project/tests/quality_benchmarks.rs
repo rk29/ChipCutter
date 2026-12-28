@@ -6,6 +6,8 @@
 //! across ChipCutter's 4th-axis rotary, 3-axis surface, 2.5D adaptive/rest, helical thread
 //! milling, and engagement-aware feedrate optimization workflows.
 
+mod common;
+
 use chip_cad::{
     CadDocument, CadKernel, MeshImportOptions, MonstertruckKernel, load_mesh_cad_document,
 };
@@ -23,7 +25,7 @@ use chip_fixtures::{
 };
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, ParamLength};
 use chip_project::{
-    ProjectDocument, SetupSimRequest, ToolpathCache, compute_sha256_hex, generate_project_blocking,
+    ProjectDocument, SetupSimRequest, ToolpathCache, compute_sha256_hex,
     resolve_kinematics_for_key, simulate_project_setup,
 };
 use chip_sim::{SetupSimulationResult, SimComputeBackendChoice, SimEngineKind, SimResolution};
@@ -37,7 +39,7 @@ fn run_quality_sim(
     resolution: SimResolution,
 ) -> SetupSimulationResult {
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(proj, cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(proj, cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "{label}: toolpath generation failed: {:?}",

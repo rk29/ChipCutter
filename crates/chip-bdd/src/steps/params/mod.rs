@@ -21,6 +21,7 @@ mod p54_params;
 mod p55_params;
 mod p56_params;
 mod p57_params;
+mod p58_params;
 mod remediation_r1_p45;
 mod remediation_r2_p45;
 mod remediation_r3_p45;
@@ -45,6 +46,7 @@ pub use p54_params::*;
 pub use p55_params::*;
 pub use p56_params::*;
 pub use p57_params::*;
+pub use p58_params::*;
 pub use remediation_r1_p45::*;
 pub use remediation_r2_p45::*;
 pub use remediation_r3_p45::*;
@@ -74,4 +76,5 @@ pub fn register_all(reg: &mut StepRegistry) {
     p55_params::register(reg);
     p56_params::register(reg);
     p57_params::register(reg);
+    p58_params::register(reg);
 }

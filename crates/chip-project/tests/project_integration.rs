@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
 use chip_cad::{CadKernel, MonstertruckKernel, SurfaceKind, load_model_bytes_cad_doc};
 use chip_cam::{
     GeometrySelectionItem, HeightReference, HeightSpec, Operation, OperationKind,
@@ -96,8 +98,15 @@ fn dispatcher_generates_in_parallel_invalidates_on_edit_and_restores_clean_on_un
     let mut dispatcher = JobDispatcher::new(None);
     let mut history = UndoHistory::new(50);
 
-    let spawned =
-        dispatcher.dispatch_operations(&mut proj, Arc::clone(&cad_doc), 1, &cache, None, None);
+    let spawned = common::run_dispatch_operations(
+        &mut proj,
+        &mut dispatcher,
+        Arc::clone(&cad_doc),
+        1,
+        &cache,
+        None,
+        None,
+    );
     assert_eq!(spawned, 2);
     assert_eq!(
         proj.setups[0].operations[0].runtime_status,
@@ -107,10 +116,10 @@ fn dispatcher_generates_in_parallel_invalidates_on_edit_and_restores_clean_on_un
     // Wait briefly for rayon background tasks to complete
     let start_wait = Instant::now();
     while dispatcher.is_busy() && start_wait.elapsed().as_secs() < 60 {
-        dispatcher.poll_events(&mut proj, &mut cache, 1);
+        common::run_poll_events(&mut proj, &mut dispatcher, &mut cache, 1);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    dispatcher.poll_events(&mut proj, &mut cache, 1);
+    common::run_poll_events(&mut proj, &mut dispatcher, &mut cache, 1);
 
     assert_eq!(
         proj.setups[0].operations[0].runtime_status,
@@ -124,7 +133,7 @@ fn dispatcher_generates_in_parallel_invalidates_on_edit_and_restores_clean_on_un
     // Mutate stepdown on op_2_pkt -> reconciles immediately to Dirty while op_1_face stays Clean!
     history.record_before_edit("Change Stepdown", None, &proj);
     proj.setups[0].operations[1].passes.max_stepdown = ParamLength::from_mm(1.25);
-    cache.reconcile_project_statuses(&mut proj, 1, &HashSet::new());
+    common::run_reconcile_statuses(&mut proj, &cache, 1, &HashSet::new());
     assert_eq!(
         proj.setups[0].operations[0].runtime_status,
         OperationStatus::Clean
@@ -137,7 +146,7 @@ fn dispatcher_generates_in_parallel_invalidates_on_edit_and_restores_clean_on_un
     // Undo (`Ctrl+Z`) -> restores Clean status + cached GeneratedToolpath without re-dispatching!
     let t_undo = Instant::now();
     history.undo(&mut proj).unwrap();
-    cache.reconcile_project_statuses(&mut proj, 1, &HashSet::new());
+    common::run_reconcile_statuses(&mut proj, &cache, 1, &HashSet::new());
     let undo_ms = t_undo.elapsed().as_millis();
     assert!(
         undo_ms < 500,
@@ -253,18 +262,18 @@ fn associative_step_reload_rebinds_resized_pocket_floor_and_open_chain_chamfer()
 
     let mut cache = ToolpathCache::new(16);
     assert!(
-        generate_project_blocking(&mut proj, &doc_v1, &mut cache, 1)
+        common::run_generate_blocking(&mut proj, &doc_v1, &mut cache, 1)
             .errors
             .is_empty()
     );
 
     let sha_v2 = compute_sha256_hex(v2_step.as_bytes());
-    let reload_rep = rebind_project_to_reloaded_cad(&mut proj, 0, &doc_v2, &topo_v2, &sha_v2, None);
+    let reload_rep = common::run_reload_cad(&mut proj, 0, &doc_v2, &topo_v2, &sha_v2, None);
     assert_eq!(reload_rep.rebound_dirty_count, 2);
     assert_eq!(reload_rep.needs_repick_count, 0);
     assert!(reload_rep.setup_wcs_warnings.is_empty());
 
-    let batch_v2 = generate_project_blocking(&mut proj, &doc_v2, &mut cache, 2);
+    let batch_v2 = common::run_generate_blocking(&mut proj, &doc_v2, &mut cache, 2);
     assert!(
         batch_v2.errors.is_empty(),
         "v2 generation errors: {:?}",
@@ -384,7 +393,7 @@ fn rest_machining_dag_invalidates_downstream_cache_hash_and_restores_on_undo() {
 
     let mut cache = ToolpathCache::new(32);
     let mut history = UndoHistory::new(32);
-    let batch = generate_project_blocking(&mut proj, &doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &doc, &mut cache, 1);
     assert!(batch.is_ok(), "batch errors: {:?}", batch.errors);
 
     let h_rest_before = compute_operation_input_hash(&proj, 0, 3, 1).unwrap();
@@ -403,7 +412,7 @@ fn rest_machining_dag_invalidates_downstream_cache_hash_and_restores_on_undo() {
         h_indep_before
     );
 
-    cache.reconcile_project_statuses(&mut proj, 1, &std::collections::HashSet::new());
+    common::run_reconcile_statuses(&mut proj, &cache, 1, &std::collections::HashSet::new());
     assert_eq!(
         proj.setups[0].operations[3].runtime_status,
         OperationStatus::Dirty
@@ -419,7 +428,7 @@ fn rest_machining_dag_invalidates_downstream_cache_hash_and_restores_on_undo() {
         compute_operation_input_hash(&proj, 0, 3, 1).unwrap(),
         h_rest_before
     );
-    cache.reconcile_project_statuses(&mut proj, 1, &std::collections::HashSet::new());
+    common::run_reconcile_statuses(&mut proj, &cache, 1, &std::collections::HashSet::new());
     assert!(
         proj.setups[0]
             .operations
@@ -553,7 +562,7 @@ fn rebound_planar_face_sketch_curve_trace_text_passes_sim() {
     }
     proj.setups[0].operations.push(op_trace);
 
-    let reload_rep = rebind_project_to_reloaded_cad(
+    let reload_rep = common::run_reload_cad(
         &mut proj,
         0,
         &doc_v2,
@@ -564,7 +573,7 @@ fn rebound_planar_face_sketch_curve_trace_text_passes_sim() {
     assert_eq!(reload_rep.needs_repick_count, 0);
 
     let mut cache = ToolpathCache::new(16);
-    let batch_v2 = generate_project_blocking(&mut proj, &doc_v2, &mut cache, 2);
+    let batch_v2 = common::run_generate_blocking(&mut proj, &doc_v2, &mut cache, 2);
     assert!(batch_v2.is_ok(), "v2 errors: {:?}", batch_v2.errors);
 
     let sim_v2 = simulate_project_setup(&SetupSimRequest {
@@ -596,7 +605,7 @@ fn engraved_nameplate_demo_passes_sim_and_chipz_bundles_custom_ttf_fonts() {
 
     let empty_cad = CadDocument::empty();
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &empty_cad, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &empty_cad, &mut cache, 1);
     assert!(batch.is_ok(), "nameplate batch errors: {:?}", batch.errors);
     assert_eq!(batch.generated.len(), 5);
 
@@ -670,7 +679,7 @@ fn vcarve_sign_and_inlay_demo_passes_sim_and_posts_atc_and_grbl_split_files() {
     );
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &empty_cad, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &empty_cad, &mut cache, 1);
     assert!(batch.is_ok(), "vcarve batch errors: {:?}", batch.errors);
     assert_eq!(batch.generated.len(), 4);
 
@@ -822,7 +831,7 @@ fn minimal_tutorial_projects_pass_heightmap_sim_with_zero_crashes() {
         assert_eq!(proj.setups[0].operations.len(), expected_ops);
 
         let mut cache = ToolpathCache::new(32);
-        let report = generate_project_blocking(&mut proj, &doc, &mut cache, 1);
+        let report = common::run_generate_blocking(&mut proj, &doc, &mut cache, 1);
         assert!(
             report.errors.is_empty(),
             "tutorial '{slug}' generation failed: {:?}",
@@ -868,7 +877,7 @@ fn minimal_tutorial_projects_pass_heightmap_sim_with_zero_crashes() {
     for medial_only in [true, false] {
         let mut vc_proj = build_tutorial_vcarve_inlay_project(&starter.tools, medial_only);
         let mut cache = ToolpathCache::new(32);
-        let report = generate_project_blocking(&mut vc_proj, &empty_cad, &mut cache, 1);
+        let report = common::run_generate_blocking(&mut vc_proj, &empty_cad, &mut cache, 1);
         assert!(
             report.errors.is_empty(),
             "tutorial 07 (medial_only={medial_only}) generation failed: {:?}",
@@ -1012,7 +1021,7 @@ fn sculpted_mesh_dome_3d_adaptive_and_waterline_roundtrips_simulates_and_posts_g
 
     // 3. Parallel generation & 5-rule heightmap simulation pass with 0 critical errors
     let mut cache = ToolpathCache::new(16);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(batch.is_ok(), "dome generation errors: {:?}", batch.errors);
     assert_eq!(batch.generated.len(), 3);
 
@@ -1106,7 +1115,7 @@ fn relief_wave_mesh_sample_round_trips_simulates_and_posts_cleanly() {
 
     // 3. Generation & 5-rule heightmap simulation pass with 0 critical errors
     let mut cache = ToolpathCache::new(16);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(batch.is_ok(), "wave generation errors: {:?}", batch.errors);
     assert_eq!(batch.generated.len(), 3);
 
@@ -1210,7 +1219,7 @@ fn tutorial_3d_surfacing_projects_roundtrip_simulate_crash_free_and_post() {
     );
 
     let mut cache_08 = ToolpathCache::new(16);
-    let batch_08 = generate_project_blocking(&mut proj_08, &dome_doc, &mut cache_08, 1);
+    let batch_08 = common::run_generate_blocking(&mut proj_08, &dome_doc, &mut cache_08, 1);
     assert!(
         batch_08.is_ok(),
         "Tutorial 08 generation errors: {:?}",
@@ -1301,7 +1310,7 @@ fn tutorial_3d_surfacing_projects_roundtrip_simulate_crash_free_and_post() {
     );
 
     let mut cache_09 = ToolpathCache::new(16);
-    let batch_09 = generate_project_blocking(&mut proj_09, &wave_doc, &mut cache_09, 1);
+    let batch_09 = common::run_generate_blocking(&mut proj_09, &wave_doc, &mut cache_09, 1);
     assert!(
         batch_09.is_ok(),
         "Tutorial 09 generation errors: {:?}",
@@ -1405,7 +1414,7 @@ fn rotary_setup_roundtrips_toml_omits_when_disabled_and_validates_post_compatibi
 
     // 3. Generate all 5 ops (Rotary Spiral + 4 Indexed 3+1 Flats), verify 0 sim crashes, and post-process!
     let mut cache = ToolpathCache::new(16);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok() && batch.generated.len() == 5,
         "Expected all 5 rotary shaft ops to generate cleanly, got errors={:?}, gen={}",
@@ -1485,7 +1494,7 @@ fn rotary_setup_roundtrips_toml_omits_when_disabled_and_validates_post_compatibi
         wrap_val.diagnostics
     );
     let mut wrap_cache = ToolpathCache::new(16);
-    let wrap_batch = generate_project_blocking(&mut wrap_proj, &empty_cad, &mut wrap_cache, 1);
+    let wrap_batch = common::run_generate_blocking(&mut wrap_proj, &empty_cad, &mut wrap_cache, 1);
     assert!(
         wrap_batch.is_ok() && wrap_batch.generated.len() == 2,
         "Expected both wrapped rotary ops to generate cleanly, got errors={:?}, gen={}",
@@ -1579,7 +1588,8 @@ fn rotary_setup_roundtrips_toml_omits_when_disabled_and_validates_post_compatibi
         flute_val.diagnostics
     );
     let mut flute_cache = ToolpathCache::new(16);
-    let flute_batch = generate_project_blocking(&mut flute_proj, &flute_doc, &mut flute_cache, 1);
+    let flute_batch =
+        common::run_generate_blocking(&mut flute_proj, &flute_doc, &mut flute_cache, 1);
     assert!(
         flute_batch.is_ok() && flute_batch.generated.len() == 2,
         "Expected both simultaneous 4-axis ops to generate cleanly: {:?}",
@@ -1686,7 +1696,8 @@ fn tutorial_rotary_projects_roundtrip_simulate_crash_free_and_post() {
         axial_val.diagnostics
     );
     let mut axial_cache = ToolpathCache::new(16);
-    let axial_batch = generate_project_blocking(&mut axial_proj, &shaft_doc, &mut axial_cache, 1);
+    let axial_batch =
+        common::run_generate_blocking(&mut axial_proj, &shaft_doc, &mut axial_cache, 1);
     assert!(
         axial_batch.is_ok() && axial_batch.generated.len() == 2,
         "Tutorial 10 Axial Parallel generation errors: {:?}",
@@ -1780,7 +1791,7 @@ fn tutorial_rotary_projects_roundtrip_simulate_crash_free_and_post() {
         idx_val.diagnostics
     );
     let mut idx_cache = ToolpathCache::new(16);
-    let idx_batch = generate_project_blocking(&mut idx_proj, &block_doc, &mut idx_cache, 1);
+    let idx_batch = common::run_generate_blocking(&mut idx_proj, &block_doc, &mut idx_cache, 1);
     assert!(
         idx_batch.is_ok() && idx_batch.generated.len() == 5,
         "Tutorial 11 Indexed STEP generation errors: {:?}",
@@ -1855,7 +1866,7 @@ fn tutorial_rotary_projects_roundtrip_simulate_crash_free_and_post() {
         flow_val.diagnostics
     );
     let mut flow_cache = ToolpathCache::new(16);
-    let flow_batch = generate_project_blocking(&mut flow_proj, &flute_doc, &mut flow_cache, 1);
+    let flow_batch = common::run_generate_blocking(&mut flow_proj, &flute_doc, &mut flow_cache, 1);
     assert!(
         flow_batch.is_ok() && flow_batch.generated.len() == 3,
         "Tutorial 12 4-Axis Flowline generation errors: {:?}",
@@ -1990,7 +2001,7 @@ fn milo_1_5_and_carvera_air_end_to_end_machining_simulates_crash_free_with_zero_
     milo_proj.setups[0].operations[0].tool_id = Some(milo_t1.id.clone());
     milo_proj.setups[0].operations[0].preset_id = Some(milo_t1.presets[0].id.clone());
     milo_proj.setups[0].operations[0].feed_overrides.clear_all();
-    milo_proj.apply_machine_defaults(&milo, true);
+    common::run_apply_machine_defaults(&mut milo_proj, &milo, true);
 
     let milo_val = validate_project(&milo_proj, None, Some(&plate_doc));
     assert!(
@@ -1999,7 +2010,7 @@ fn milo_1_5_and_carvera_air_end_to_end_machining_simulates_crash_free_with_zero_
         milo_val.diagnostics
     );
     let mut milo_cache = ToolpathCache::new(16);
-    let milo_batch = generate_project_blocking(&mut milo_proj, &plate_doc, &mut milo_cache, 1);
+    let milo_batch = common::run_generate_blocking(&mut milo_proj, &plate_doc, &mut milo_cache, 1);
     assert!(
         milo_batch.errors.is_empty(),
         "Milo gen errors: {:?}",
@@ -2041,7 +2052,7 @@ fn milo_1_5_and_carvera_air_end_to_end_machining_simulates_crash_free_with_zero_
     if let StrategyParams::Rotary2Linear(p) = rot_op.strategy_mut() {
         p.stepover = ParamLength::from_mm(4.0);
     }
-    carvera_proj.apply_machine_defaults(&carvera, true);
+    common::run_apply_machine_defaults(&mut carvera_proj, &carvera, true);
 
     let carvera_val = validate_project(&carvera_proj, None, Some(&shaft_doc));
     assert!(
@@ -2051,7 +2062,7 @@ fn milo_1_5_and_carvera_air_end_to_end_machining_simulates_crash_free_with_zero_
     );
     let mut carvera_cache = ToolpathCache::new(16);
     let carvera_batch =
-        generate_project_blocking(&mut carvera_proj, &shaft_doc, &mut carvera_cache, 1);
+        common::run_generate_blocking(&mut carvera_proj, &shaft_doc, &mut carvera_cache, 1);
     assert!(
         carvera_batch.errors.is_empty(),
         "Carvera gen errors: {:?}",
@@ -2178,7 +2189,7 @@ fn milestone_35_model_transform_toml_omission_chipz_roundtrip_and_reload_preserv
     let t_doc = raw_doc.transformed(&xf);
     let topo = chip_cad::TopologyGraph::build(&t_doc);
     let mut reloaded_proj = unpacked.project.clone();
-    let _rep = rebind_project_to_reloaded_cad(
+    let _rep = common::run_reload_cad(
         &mut reloaded_proj,
         0,
         &t_doc,
@@ -2230,7 +2241,7 @@ fn milestone_37_tutorial_16_yup_stl_and_tilted_step_simulate_crash_free() {
         val_stl.diagnostics
     );
     let mut cache_stl = ToolpathCache::new(32);
-    let gen_stl = generate_project_blocking(&mut stl_proj, &transformed_stl, &mut cache_stl, 1);
+    let gen_stl = common::run_generate_blocking(&mut stl_proj, &transformed_stl, &mut cache_stl, 1);
     assert!(
         gen_stl.errors.is_empty(),
         "STL generation errors: {gen_stl:?}"
@@ -2284,7 +2295,7 @@ fn milestone_37_tutorial_16_yup_stl_and_tilted_step_simulate_crash_free() {
         val_step.diagnostics
     );
     let mut cache_step = ToolpathCache::new(32);
-    let gen_step = generate_project_blocking(&mut step_proj, &step_doc, &mut cache_step, 1);
+    let gen_step = common::run_generate_blocking(&mut step_proj, &step_doc, &mut cache_step, 1);
     assert!(
         gen_step.errors.is_empty(),
         "STEP generation errors: {gen_step:?}"
@@ -2381,7 +2392,7 @@ fn pure2d_sketch_thread_mill_posts_grbl_helical_arcs_within_80_chars() {
 
     let empty_cad = chip_cad::CadDocument::empty();
     let mut cache = ToolpathCache::new(16);
-    let batch = generate_project_blocking(&mut proj, &empty_cad, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &empty_cad, &mut cache, 1);
     assert!(
         batch.errors.is_empty(),
         "thread mill errors: {:?}",
@@ -2455,7 +2466,7 @@ fn milestone_47_thread_mill_manifold_generates_and_simulates_cleanly_in_heightma
     );
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "thread-mill manifold generation errors: {:?}",
@@ -2847,7 +2858,7 @@ fn milestone_62_two_sided_carryover_cache_invalidation_cpu_gpu_parity_and_async_
     );
 
     let mut cache_carry = ToolpathCache::new(32);
-    let batch_carry = generate_project_blocking(&mut proj_carry, &cad_doc, &mut cache_carry, 1);
+    let batch_carry = common::run_generate_blocking(&mut proj_carry, &cad_doc, &mut cache_carry, 1);
     assert!(
         batch_carry.is_ok(),
         "carry gen errors: {:?}",
@@ -2911,8 +2922,9 @@ fn milestone_62_two_sided_carryover_cache_invalidation_cpu_gpu_parity_and_async_
     let mut proj_async = make_project();
     let mut cache_async = ToolpathCache::new(32);
     let mut dispatcher = JobDispatcher::new(None);
-    let queued = dispatcher.dispatch_operations(
+    let queued = common::run_dispatch_operations(
         &mut proj_async,
+        &mut dispatcher,
         std::sync::Arc::new(cad_doc),
         1,
         &cache_async,
@@ -2922,10 +2934,10 @@ fn milestone_62_two_sided_carryover_cache_invalidation_cpu_gpu_parity_and_async_
     assert_eq!(queued, 4);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while dispatcher.is_busy() && std::time::Instant::now() < deadline {
-        let _ = dispatcher.poll_events(&mut proj_async, &mut cache_async, 1);
+        let _ = common::run_poll_events(&mut proj_async, &mut dispatcher, &mut cache_async, 1);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let _ = dispatcher.poll_events(&mut proj_async, &mut cache_async, 1);
+    let _ = common::run_poll_events(&mut proj_async, &mut dispatcher, &mut cache_async, 1);
     assert!(!dispatcher.is_busy(), "JobDispatcher timed out");
     let (_, tp2_async) = cache_async
         .get_for_operation(&proj_async, 1, 1, 1)

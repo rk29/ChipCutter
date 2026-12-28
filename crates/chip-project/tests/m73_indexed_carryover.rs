@@ -7,6 +7,8 @@
 //! - Exact swept Z-slab target masking & cache invalidation
 //! - Torture project sanity check (`torture/TripleHelix-Indexed.chip.toml` & `DoubleHelix-Indexed.chip.toml`)
 
+mod common;
+
 use std::{
     collections::HashSet,
     path::PathBuf,
@@ -26,8 +28,7 @@ use chip_cam::{
 use chip_math::{DVec3, DisplayUnit, ParamLength};
 use chip_project::{
     JobDispatcher, ModelEntry, ProjectDocument, SetupSimRequest, ToolpathCache,
-    compute_operation_input_hash, compute_sha256_hex, generate_project_blocking,
-    generate_project_blocking_in_dir, op_needs_in_setup_rotary_carryover,
+    compute_operation_input_hash, compute_sha256_hex, op_needs_in_setup_rotary_carryover,
     resolve_kinematics_for_key, simulate_project_setup,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
@@ -243,7 +244,7 @@ fn three_angle_indexed_carryover_isolates_2d_rest_verifies_tridexel_invalidates_
     assert!(op_needs_in_setup_rotary_carryover(&proj_rest.setups[0], 2));
 
     let mut cache_rest = ToolpathCache::new(32);
-    let rep_rest = generate_project_blocking(&mut proj_rest, &cad_doc, &mut cache_rest, 1);
+    let rep_rest = common::run_generate_blocking(&mut proj_rest, &cad_doc, &mut cache_rest, 1);
     assert!(
         rep_rest.is_ok(),
         "carryover generation errors: {:?}",
@@ -301,15 +302,16 @@ fn three_angle_indexed_carryover_isolates_2d_rest_verifies_tridexel_invalidates_
         compute_operation_input_hash(&proj_rest, 0, 2, 1).unwrap()
     );
 
-    cache_rest.reconcile_project_statuses(&mut proj_rest, 1, &HashSet::new());
+    common::run_reconcile_statuses(&mut proj_rest, &cache_rest, 1, &HashSet::new());
     for op in &proj_rest.setups[0].operations {
         assert_eq!(op.runtime_status, OperationStatus::Dirty);
     }
 
     // 4. Async JobDispatcher wave execution completes all 3 ops cleanly
     let mut dispatcher = JobDispatcher::new(None);
-    let queued = dispatcher.dispatch_operations(
+    let queued = common::run_dispatch_operations(
         &mut proj_rest,
+        &mut dispatcher,
         std::sync::Arc::new(cad_doc),
         1,
         &cache_rest,
@@ -327,10 +329,10 @@ fn three_angle_indexed_carryover_isolates_2d_rest_verifies_tridexel_invalidates_
             started.elapsed().as_secs_f64(),
             dispatcher.in_flight_count(),
         );
-        let _ = dispatcher.poll_events(&mut proj_rest, &mut cache_rest, 1);
+        let _ = common::run_poll_events(&mut proj_rest, &mut dispatcher, &mut cache_rest, 1);
         std::thread::sleep(Duration::from_millis(10));
     }
-    let _ = dispatcher.poll_events(&mut proj_rest, &mut cache_rest, 1);
+    let _ = common::run_poll_events(&mut proj_rest, &mut dispatcher, &mut cache_rest, 1);
     for (o_idx, op) in proj_rest.setups[0].operations.iter().enumerate() {
         assert_eq!(
             op.runtime_status,
@@ -416,7 +418,7 @@ fn same_angle_indexed_2d_rest_preserves_exact_2d_swept_coverage() {
 
     let mut proj_full = make_proj(false);
     let mut cache_full = ToolpathCache::new(16);
-    let rep_full = generate_project_blocking(&mut proj_full, &cad_doc, &mut cache_full, 1);
+    let rep_full = common::run_generate_blocking(&mut proj_full, &cad_doc, &mut cache_full, 1);
     assert!(rep_full.is_ok(), "full errors: {:?}", rep_full.errors);
     let full_3_cut = cache_full
         .get_for_operation(&proj_full, 0, 1, 1)
@@ -430,7 +432,7 @@ fn same_angle_indexed_2d_rest_preserves_exact_2d_swept_coverage() {
     assert!(!op_needs_in_setup_rotary_carryover(&proj_rest.setups[0], 1));
 
     let mut cache_rest = ToolpathCache::new(16);
-    let rep_rest = generate_project_blocking(&mut proj_rest, &cad_doc, &mut cache_rest, 1);
+    let rep_rest = common::run_generate_blocking(&mut proj_rest, &cad_doc, &mut cache_rest, 1);
     assert!(rep_rest.is_ok(), "rest errors: {:?}", rep_rest.errors);
     let rest_3_cut = cache_rest
         .get_for_operation(&proj_rest, 0, 1, 1)
@@ -501,7 +503,7 @@ fn torture_triple_and_double_helix_indexed_projects_sanity_check() {
         }
 
         let mut cache = ToolpathCache::new(32);
-        let rep = generate_project_blocking_in_dir(
+        let rep = common::run_generate_blocking_in_dir(
             &mut proj,
             &cad_doc,
             Some(&torture_dir),
@@ -575,8 +577,13 @@ fn torture_triple_helix_full_4angle_indexed_carryover() {
     }
 
     let mut cache = ToolpathCache::new(32);
-    let rep =
-        generate_project_blocking_in_dir(&mut proj, &cad_doc, Some(&torture_dir), &mut cache, 1);
+    let rep = common::run_generate_blocking_in_dir(
+        &mut proj,
+        &cad_doc,
+        Some(&torture_dir),
+        &mut cache,
+        1,
+    );
     assert!(
         rep.is_ok(),
         "TripleHelix generation errors: {:?}",

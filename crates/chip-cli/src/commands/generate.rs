@@ -107,6 +107,8 @@ pub struct GenerateReportJson {
     pub emitted_cl_path: Option<String>,
     pub operations: Vec<GenerateOpSummaryJson>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub executed_op_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<GenerateErrorJson>,
 }
 
@@ -170,6 +172,7 @@ fn emit_generate_error(
             total_est_time_sec: 0.0,
             emitted_cl_path: None,
             operations: Vec::new(),
+            executed_op_ids: Vec::new(),
             errors: vec![GenerateErrorJson {
                 setup_id: None,
                 op_id: None,
@@ -505,6 +508,11 @@ pub fn run_generate(args: GenerateArgs) -> Result<CliExitCode, Box<dyn std::erro
         total_est_time_sec,
         emitted_cl_path: emitted_cl_path.clone(),
         operations: op_summaries,
+        executed_op_ids: batch
+            .generated
+            .iter()
+            .map(|(_, op_id, _)| op_id.clone())
+            .collect(),
         errors,
     };
 

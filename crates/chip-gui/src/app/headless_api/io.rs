@@ -1044,4 +1044,98 @@ impl ChipCutterApp {
         self.sync_viewport_scene_state();
         Ok(report)
     }
+
+    /// Creates a new project via [`chip_project::ProjectSession::create_new`] and installs it on
+    /// the active tab without touching Undo history when creation succeeds.
+    pub fn create_new_project_headless(
+        &mut self,
+        spec: chip_project::NewProjectSpec,
+    ) -> Result<(), chip_project::CommandError> {
+        let session = chip_project::ProjectSession::create_new(spec)?;
+        self.install_headless_project_only(session.into_document(), None, 0);
+        Ok(())
+    }
+
+    /// Associatively reloads `doc.models[model_idx]` against `new_doc` through
+    /// [`ProjectCommand::ReloadModelCad`] with `QueryContext::reload_topo`, leaving the active
+    /// project and loaded CAD assets untouched if rejected.
+    pub fn reload_model_cad_headless(
+        &mut self,
+        model_idx: usize,
+        new_doc: CadDocument,
+        new_sha256: String,
+        new_stored_path: Option<String>,
+        allow_needs_repick: bool,
+    ) -> Result<CadReloadReport, chip_project::CommandError> {
+        let topo = TopologyGraph::build(&new_doc);
+        let report = {
+            let tab = self.ensure_active_tab_mut();
+            let mut qctx = QueryContext::empty();
+            qctx.primary_cad = Some(&new_doc);
+            qctx.reload_topo = Some(&topo);
+            let outcome = tab.doc_session.execute_with_context(
+                ProjectCommand::ReloadModelCad {
+                    model_idx,
+                    new_sha256,
+                    new_stored_path,
+                    allow_needs_repick,
+                    undo_label: Some("Reload Model CAD".to_string()),
+                },
+                &qctx,
+            )?;
+            let report = match outcome {
+                CommandOutcome::ModelCadReloaded { report, .. } => report,
+                _ => {
+                    return Err(chip_project::CommandError::InvalidProperty {
+                        field: "ReloadModelCad",
+                        reason: "unexpected command outcome".to_string(),
+                    });
+                }
+            };
+            let model_id = tab
+                .project()
+                .models
+                .get(model_idx)
+                .map(|m| m.id.clone())
+                .unwrap_or_else(|| "model_1".to_string());
+            let doc_arc = Arc::new(new_doc);
+            let picker = Arc::new(CadPicker::build(&doc_arc));
+            let topo_arc = Arc::new(topo);
+            let rev = tab.assets.alloc_revision();
+            let applied_transform = tab
+                .project()
+                .models
+                .get(model_idx)
+                .map(|m| m.transform)
+                .unwrap_or(ModelTransform::IDENTITY);
+            let applied_unit_override = tab
+                .project()
+                .models
+                .get(model_idx)
+                .and_then(|m| m.unit_override);
+            tab.assets.insert_part(
+                model_id,
+                crate::app::LoadedModelState {
+                    raw_doc: Arc::clone(&doc_arc),
+                    applied_transform,
+                    applied_unit_override,
+                    doc: doc_arc,
+                    picker,
+                    topo: topo_arc,
+                    raw_step_bytes: Vec::new(),
+                    source_path: None,
+                    revision: rev,
+                },
+            );
+            tab.assets.invalidate_composed_cache();
+            tab.assets.sync_active_setup_composed_model(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
+            report
+        };
+        self.invalidate_headless_preview_caches();
+        self.sync_viewport_scene_state();
+        Ok(report)
+    }
 }

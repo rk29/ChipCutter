@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
 use chip_cad::CadDocument;
 use chip_cam::{
     FixtureBody, FixtureKind, FixturePlatePin, FixturePlatePreset, GridCoord, Operation,
@@ -9,7 +11,7 @@ use chip_math::{DisplayUnit, ParamLength};
 use chip_post::resolve_post_profile;
 use chip_project::{
     DiagnosticSeverity, ProjectDocument, SetupPostRequest, ToolpathCache,
-    generate_project_blocking, post_process_project_setup, validate_project,
+    post_process_project_setup, validate_project,
 };
 use chip_tools::default_starter_tool_library;
 
@@ -130,7 +132,7 @@ fn end_to_end_post_process_project_setup_emits_datum_header_and_opt_in_probe_mac
     proj.setups[0].emit_probe_datum_macro = true;
 
     let mut cache = ToolpathCache::new(16);
-    let report = generate_project_blocking(&mut proj, &empty_cad, &mut cache, 1);
+    let report = common::run_generate_blocking(&mut proj, &empty_cad, &mut cache, 1);
     assert!(
         report.errors.is_empty(),
         "generation failed: {:?}",

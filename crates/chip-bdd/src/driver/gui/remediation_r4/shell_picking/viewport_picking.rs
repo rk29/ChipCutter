@@ -54,9 +54,10 @@ fn prepare_plate_pick_scene(
     let drill_idx = app.project().setups[0].operations.len() - 1;
 
     if app.project().avoid_regions.is_empty() {
-        app.project_mut()
-            .avoid_regions
-            .push(SharedAvoidRegion::new("avoid_vp_1", "Viewport Keep-Out"));
+        let _ = app.add_shared_avoid_region_headless(SharedAvoidRegion::new(
+            "avoid_vp_1",
+            "Viewport Keep-Out",
+        ));
     }
 
     app.camera_mut()
@@ -211,7 +212,8 @@ pub(crate) fn run_viewport_picking_wcs_and_ops(
     cap.inspected_entity_selected =
         app.highlight().selected.is_some() && app.inspector_focus() == InspectorFocus::CadEntity;
 
-    app.project_mut().setups[0].wcs.orientation = WcsOrientationMode::SelectZAndX {
+    let mut wcs_zx = app.project().setups[0].wcs.clone();
+    wcs_zx.orientation = WcsOrientationMode::SelectZAndX {
         z_ref: WcsAxisRef::FaceAxis(pts.placeholder_face_binding.clone()),
         flip_z: false,
         x_ref: None,
@@ -219,6 +221,8 @@ pub(crate) fn run_viewport_picking_wcs_and_ops(
         clock_90: 0,
         extra_z_rot_deg: 0.0,
     };
+    app.set_setup_wcs_headless(0, wcs_zx)
+        .map_err(StepError::Execution)?;
     app.set_pick_mode(ViewportPickMode::SetupWcsZ { setup_idx: 0 });
     let _ = click_world(
         app,
@@ -244,13 +248,16 @@ pub(crate) fn run_viewport_picking_wcs_and_ops(
             WcsOrientationMode::SelectZAndX { x_ref: Some(_), .. }
         );
 
-    app.project_mut().setups[0].wcs.orientation = WcsOrientationMode::SelectXYPlane {
+    let mut wcs_xy = app.project().setups[0].wcs.clone();
+    wcs_xy.orientation = WcsOrientationMode::SelectXYPlane {
         face_ref: pts.placeholder_face_binding,
         flip_z: false,
         x_edge_ref: None,
         clock_90: 0,
         extra_z_rot_deg: 0.0,
     };
+    app.set_setup_wcs_headless(0, wcs_xy)
+        .map_err(StepError::Execution)?;
     app.set_pick_mode(ViewportPickMode::SetupWcsXyPlane { setup_idx: 0 });
     let _ = click_world(
         app,
@@ -290,10 +297,13 @@ pub(crate) fn run_viewport_picking_wcs_and_ops(
         app.project().setups[0].wcs.origin,
         WcsOriginMode::SelectedCadFeature { .. }
     );
-    app.project_mut().setups[0].wcs.orientation = WcsOrientationMode::default();
-    app.project_mut().setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
+    let mut wcs_reset = app.project().setups[0].wcs.clone();
+    wcs_reset.orientation = WcsOrientationMode::default();
+    wcs_reset.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
+    app.set_setup_wcs_headless(0, wcs_reset)
+        .map_err(StepError::Execution)?;
     app.sync_viewport_scene_state_headless();
 
     app.set_geometry_pick_target_headless(GeometryPickTarget::CuttingArea);
@@ -475,7 +485,7 @@ pub(crate) fn run_viewport_picking_sketch_tabs_measure_gizmo(
         },
     });
     sk.rebuild_regions(None);
-    app.project_mut().sketches.push(sk);
+    let _ = app.add_sketch_headless(sk);
     app.sync_viewport_scene_state_headless();
 
     let sketch_world_pt = if let Some((doc, _)) = app.effective_cad_doc_and_rev()
@@ -524,21 +534,35 @@ pub(crate) fn run_viewport_picking_sketch_tabs_measure_gizmo(
     );
     cap.sketch_click_selected_region = app.highlight().selected_sketch.is_some();
 
-    if let Some(sk_mut) = app
-        .project_mut()
+    if let Some(sk_idx_hide) = app
+        .project()
         .sketches
-        .iter_mut()
-        .find(|s| s.id == "sk_vp_pick")
+        .iter()
+        .position(|s| s.id == "sk_vp_pick")
     {
-        sk_mut.visible = false;
+        let _ = app.execute_project_command_headless(
+            chip_project::ProjectCommand::UpdateSketchMetadata {
+                sketch_idx: sk_idx_hide,
+                name: None,
+                visible: Some(false),
+                cut_depth_default: None,
+                anchor: None,
+                undo_label: None,
+                undo_coalesce_key: None,
+            },
+        );
     }
 
-    if let chip_cam::StrategyParams::Contour2D(cp) =
-        app.project_mut().setups[0].operations[pts.contour_idx].strategy_mut()
-    {
-        cp.tabs.enabled = true;
-        cp.tabs.placement = chip_cam::TabPlacementMode::Manual;
-    }
+    let _ = app.execute_project_command_headless(
+        chip_project::ProjectCommand::SetOperationHoldingTabs {
+            setup_idx: 0,
+            op_idx: pts.contour_idx,
+            enabled: Some(true),
+            placement: Some(chip_cam::TabPlacementMode::Manual),
+            manual_anchors: None,
+            undo_label: None,
+        },
+    );
     let tab_world_pt = resolve_contour_tab_point(app, pts.contour_idx, pts.edge1_pt);
     app.set_pick_mode(ViewportPickMode::PlaceContourTab {
         setup_idx: 0,
@@ -679,9 +703,16 @@ pub(crate) fn run_viewport_picking_sketch_tabs_measure_gizmo(
         .iter()
         .position(|s| s.id == "sk_vp_pick")
         .unwrap_or(0);
-    if let Some(sk_mut) = app.project_mut().sketches.get_mut(sk_idx_author) {
-        sk_mut.visible = true;
-    }
+    let _ =
+        app.execute_project_command_headless(chip_project::ProjectCommand::UpdateSketchMetadata {
+            sketch_idx: sk_idx_author,
+            name: None,
+            visible: Some(true),
+            cut_depth_default: None,
+            anchor: None,
+            undo_label: None,
+            undo_coalesce_key: None,
+        });
     let ent_before = app.project().sketches[sk_idx_author].entities.len();
     let p_a = app
         .highlight()

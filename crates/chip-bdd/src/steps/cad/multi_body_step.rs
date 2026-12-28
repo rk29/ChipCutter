@@ -252,7 +252,7 @@ pub(super) fn when_import_multi_body_or_assembly_step(
     world.cad_state.multi_body.imported_doc = Some(doc.clone());
     world.cad_state.multi_body.effective_placements = effective;
     world.cad_doc = Some(doc);
-    world.project = Some(project);
+    world.install_project(project);
     world.set_primary_model_bytes(file_name, bytes);
     world.cad_revision = 1;
     Ok(())
@@ -573,7 +573,7 @@ fn given_project_with_multibody_step_and_setup(world: &mut BddWorld) -> Result<(
         ..MultiBodyStepState::default()
     };
     world.cad_doc = Some(doc);
-    world.project = Some(project);
+    world.install_project(project);
     world.set_primary_model_bytes("bdd_two_body_setup.step", step_bytes);
     world.cad_revision = 1;
     Ok(())
@@ -654,7 +654,7 @@ fn when_reposition_targeted_body(world: &mut BddWorld) -> Result<(), StepError> 
     )?;
     world.mark_driver_exercised();
     world.cad_state.multi_body.moved_body_shift_xy = DVec2::new(dx, dy);
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_revision += 1;
     Ok(())
 }
@@ -958,7 +958,7 @@ fn given_two_model_project_with_placements_and_ops(world: &mut BddWorld) -> Resu
         ..MultiBodyStepState::default()
     };
     world.cad_doc = Some(doc_a);
-    world.project = Some(project);
+    world.install_project(project);
     world.set_primary_model_bytes("part_a_v1.step", bytes_a);
     world.register_model_bytes("part_b.step", bytes_b);
     world.cad_revision = 1;
@@ -1000,7 +1000,7 @@ fn when_reload_first_model_with_moved_feature(world: &mut BddWorld) -> Result<()
     world.cad_state.multi_body.reloaded_part_a_doc = Some(outcome.cad_doc.clone());
     world.set_primary_model_bytes("part_a_v2.step", v2_bytes);
     world.cad_doc = Some(outcome.cad_doc);
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_revision += 1;
     Ok(())
 }

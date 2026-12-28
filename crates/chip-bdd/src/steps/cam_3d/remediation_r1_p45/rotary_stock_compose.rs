@@ -599,7 +599,7 @@ fn given_multipart_step_and_rotated_stl_setup(world: &mut BddWorld) -> Result<()
     project.ensure_tool_embedded(&tool);
 
     world.reset_contextual_project();
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(step_doc);
     world.set_primary_model_bytes("r1_part_step.step", step_bytes);
     world.register_model_bytes("r1_part_mesh.stl", stl_bytes);

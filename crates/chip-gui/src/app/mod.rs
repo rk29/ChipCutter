@@ -992,11 +992,6 @@ impl ChipCutterApp {
         }
     }
 
-    /// Mutable access to the active [`ProjectDocument`] for headless verification.
-    pub fn project_mut(&mut self) -> &mut ProjectDocument {
-        self.ensure_active_tab_mut().legacy_doc_mut()
-    }
-
     /// Returns whether the active tab has unsaved edits relative to its last save/open point.
     pub fn has_unsaved_changes(&self) -> bool {
         self.is_project_dirty()

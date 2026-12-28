@@ -223,8 +223,9 @@ impl HeadlessBrowserSession {
                 );
             });
         });
-        self.history = std::mem::take(doc_session.legacy_history_mut());
-        *project = doc_session.into_document();
+        let (doc, history) = doc_session.into_parts();
+        self.history = history;
+        *project = doc;
         shapes
     }
 
@@ -257,7 +258,6 @@ impl HeadlessBrowserSession {
                             ModelInspectorCtx {
                                 project,
                                 model_idx,
-                                history: &mut self.history,
                                 cad_doc: None,
                                 lock_uniform_scale: &mut lock,
                                 pick_mode: &mut self.pick_mode,
@@ -287,8 +287,9 @@ impl HeadlessBrowserSession {
                                 project_file: None,
                             },
                         );
-                        self.history = std::mem::take(doc_session.legacy_history_mut());
-                        *project = doc_session.into_document();
+                        let (doc, history) = doc_session.into_parts();
+                        self.history = history;
+                        *project = doc;
                     }
                     InspectorFocus::KeepOutRegion { region_idx } => {
                         let mut doc_session = ProjectSession::from_parts(
@@ -307,8 +308,9 @@ impl HeadlessBrowserSession {
                                 focus: &mut self.focus,
                             },
                         );
-                        self.history = std::mem::take(doc_session.legacy_history_mut());
-                        *project = doc_session.into_document();
+                        let (doc, history) = doc_session.into_parts();
+                        self.history = history;
+                        *project = doc;
                     }
                     InspectorFocus::ProjectTool { tool_idx } => {
                         let _ = show_project_tool_inspector(
@@ -363,8 +365,9 @@ impl HeadlessBrowserSession {
                                 multi_part: None,
                             },
                         );
-                        self.history = std::mem::take(doc_session.legacy_history_mut());
-                        *project = doc_session.into_document();
+                        let (doc, history) = doc_session.into_parts();
+                        self.history = history;
+                        *project = doc;
                     }
                     InspectorFocus::Operation { setup_idx, op_idx } => {
                         let mut lock_cl = true;
@@ -403,8 +406,9 @@ impl HeadlessBrowserSession {
                                 sim_engine: chip_sim::SimEngineKind::Heightmap,
                             },
                         );
-                        self.history = std::mem::take(doc_session.legacy_history_mut());
-                        *project = doc_session.into_document();
+                        let (doc, history) = doc_session.into_parts();
+                        self.history = history;
+                        *project = doc;
                     }
                     InspectorFocus::CadEntity => {}
                 });

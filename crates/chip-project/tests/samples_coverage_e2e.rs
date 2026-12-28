@@ -5,6 +5,8 @@
 //! `svg-badge`, `mesh-3mf-bracket`) plus byte-for-byte verification of checked-in minimal tutorial
 //! starter assets under `docs/tutorials/assets/`.
 
+mod common;
+
 use std::path::PathBuf;
 
 use chip_cad::{
@@ -39,8 +41,8 @@ use chip_math::DEFAULT_TESS_CHORD_TOL_MM;
 use chip_post::builtin_post_profiles;
 use chip_project::{
     ProjectDocument, SetupPostRequest, SetupSimRequest, ToolpathCache, compute_sha256_hex,
-    generate_project_blocking, post_process_project_setup, resolve_kinematics_for_key,
-    simulate_all_setups, simulate_project_setup, validate_project,
+    post_process_project_setup, resolve_kinematics_for_key, simulate_all_setups,
+    simulate_project_setup, validate_project,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimIssueKind, SimResolution};
 use chip_tools::default_starter_tool_library;
@@ -146,7 +148,7 @@ fn sample_feed_opt_pocket_e2e_modulated_feed_and_zero_errors() {
     );
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "feed-opt-pocket generation: {:?}",
@@ -257,7 +259,7 @@ fn sample_flip_jig_softjaws_e2e_carryover_pins_and_soft_jaws() {
     );
 
     let mut cache = ToolpathCache::new(64);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "flip-jig-softjaws generation: {:?}",
@@ -349,7 +351,7 @@ fn sample_curved_deburr_3d_e2e_three_cutters_and_cpu_gpu_tridexel_parity() {
     );
 
     let mut cache = ToolpathCache::new(64);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "curved-deburr-3d generation: {:?}",
@@ -458,7 +460,7 @@ fn sample_dovetail_rail_keyway_e2e_external_rail_entry_bore_and_cpu_gpu_parity()
     );
 
     let mut cache = ToolpathCache::new(64);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "dovetail-rail-keyway generation: {:?}",
@@ -560,7 +562,7 @@ fn sample_svg_badge_e2e_biarc_g2_g3_emission_and_zero_errors() {
     );
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(batch.is_ok(), "svg-badge generation: {:?}", batch.errors);
     assert_eq!(batch.generated.len(), 3);
 
@@ -625,7 +627,7 @@ fn sample_mesh_3mf_bracket_e2e_watertight_import_and_zero_errors() {
     );
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "mesh-3mf-bracket generation: {:?}",
@@ -730,7 +732,7 @@ fn sample_keepout_clamps_e2e_shared_avoid_and_zero_fixture_collisions() {
     );
 
     let mut cache = ToolpathCache::new(64);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "keepout-clamps generation: {:?}",
@@ -852,7 +854,7 @@ fn sample_indexed_model_bounds_e2e_center_z_offsets_and_zero_errors() {
     );
 
     let mut cache = ToolpathCache::new(64);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "indexed-model-bounds generation: {:?}",
@@ -1001,7 +1003,7 @@ fn sample_fixture_plate_dowel_flip_validates_generates_simulates_and_posts_clean
     );
 
     let mut cache = ToolpathCache::new(64);
-    let gen_rep = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let gen_rep = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         gen_rep.errors.is_empty(),
         "fixture-plate-dowel-flip generation errors: {:?}",
@@ -1227,7 +1229,7 @@ fn sample_rotary_crankshaft_fixture_e2e_tridexel_and_zero_fixture_collisions() {
     );
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "rotary-crankshaft-fixture generation errors: {:?}",
@@ -1388,7 +1390,7 @@ fn sample_rotary_b_axis_fixture_e2e_b_word_gcode_and_zero_collisions() {
     );
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "rotary-b-axis-fixture generation errors: {:?}",
@@ -1505,7 +1507,7 @@ fn sample_multi_setup_oriented_stock_e2e_body_isolation_and_carryover() {
     );
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "multi-setup-oriented-stock generation errors: {:?}",
@@ -1576,7 +1578,7 @@ fn sample_aluminum_6063_deep_bore_e2e_zero_critical_advisor_alerts() {
     );
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "aluminum-6063-deep-bore generation errors: {:?}",
@@ -1646,7 +1648,7 @@ fn sample_triple_helix_overhang_e2e_indexed_carryover_and_overhang_guard() {
     );
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "triple-helix-overhang generation errors: {:?}",
@@ -1778,7 +1780,7 @@ fn sample_reach_measure_bosses_e2e_boss_clear_planar_sketch_and_imported_fixture
     );
 
     let mut cache = ToolpathCache::new(32);
-    let batch = chip_project::generate_project_blocking_in_dir(
+    let batch = common::run_generate_blocking_in_dir(
         &mut proj,
         &cad_doc,
         Some(tmp_dir.as_path()),
@@ -1862,7 +1864,7 @@ fn sample_yup_stl_rescue_e2e_phase34_scale_pose_split() {
     );
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "yup-stl-rescue generation errors: {:?}",

@@ -143,15 +143,17 @@ impl InProcessDriver {
         }) {
             Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) => fixture_idx,
             Ok(other) => {
-                self.undo_history = std::mem::take(session.legacy_history_mut());
-                *project = session.into_document();
+                let (doc, history) = session.into_parts();
+                *project = doc;
+                self.undo_history = history;
                 return Err(StepError::Execution(format!(
                     "unexpected AddFixture outcome: {other:?}"
                 )));
             }
             Err(e) => {
-                self.undo_history = std::mem::take(session.legacy_history_mut());
-                *project = session.into_document();
+                let (doc, history) = session.into_parts();
+                *project = doc;
+                self.undo_history = history;
                 return Err(StepError::Execution(format!(
                     "failed to add fixture plate to setup {setup_idx}: {e}"
                 )));
@@ -200,8 +202,9 @@ impl InProcessDriver {
                 pin: pin.clone(),
                 snap_to_nearest_valid: req.snap_to_nearest_valid,
             }) {
-                self.undo_history = std::mem::take(session.legacy_history_mut());
-                *project = session.into_document();
+                let (doc, history) = session.into_parts();
+                *project = doc;
+                self.undo_history = history;
                 return Err(StepError::Execution(format!(
                     "failed to add dowel pin '{}': {e}",
                     pin.name
@@ -215,8 +218,9 @@ impl InProcessDriver {
                 clamp: clamp.clone(),
                 snap_to_nearest_valid: req.snap_to_nearest_valid,
             }) {
-                self.undo_history = std::mem::take(session.legacy_history_mut());
-                *project = session.into_document();
+                let (doc, history) = session.into_parts();
+                *project = doc;
+                self.undo_history = history;
                 return Err(StepError::Execution(format!(
                     "failed to add plate clamp '{}': {e}",
                     clamp.name
@@ -224,8 +228,9 @@ impl InProcessDriver {
             }
         }
 
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
 
         let validation_report = validate_project(project, None, Some(cad_doc));
         build_fixture_plate_summary(
@@ -296,8 +301,9 @@ impl InProcessDriver {
             },
             &ctx,
         );
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         let (
             report,
             grid_pitch_mm,
@@ -381,8 +387,9 @@ impl InProcessDriver {
             register_fixture_model: None,
             undo_label: None,
         });
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         match res {
             Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) => Ok(fixture_idx),
             Ok(other) => Err(StepError::Execution(format!(
@@ -414,8 +421,9 @@ impl InProcessDriver {
             register_fixture_model: None,
             undo_label: None,
         });
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         match res {
             Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) => Ok(fixture_idx),
             Ok(other) => Err(StepError::Execution(format!(
@@ -451,8 +459,9 @@ impl InProcessDriver {
             register_fixture_model: None,
             undo_label: None,
         });
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         match res {
             Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) => Ok(fixture_idx),
             Ok(other) => Err(StepError::Execution(format!(
@@ -489,8 +498,9 @@ impl InProcessDriver {
             register_fixture_model: None,
             undo_label: None,
         });
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         match res {
             Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) => Ok(fixture_idx),
             Ok(other) => Err(StepError::Execution(format!(

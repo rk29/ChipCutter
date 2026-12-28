@@ -117,10 +117,31 @@ pub(super) fn run_m8_viewport_gpu_heightfield_cutters_measure(
     app.scrub_sim_progress_headless(0.5);
     for mut tool in all_tools {
         tool.tool_number = active_tnum;
-        app.project_mut().tools.clear();
-        app.project_mut().tools.push(tool.clone());
-        if let Some(op0) = app.project_mut().setups[0].operations.first_mut() {
+        let existing_ids: Vec<_> = app.project().tools.iter().map(|t| t.id.clone()).collect();
+        for tid in existing_ids {
+            let _ = app.execute_project_command_headless(
+                chip_project::ProjectCommand::RemoveProjectTool {
+                    tool_id: tid,
+                    force: true,
+                },
+            );
+        }
+        let _ =
+            app.execute_project_command_headless(chip_project::ProjectCommand::AddProjectTool {
+                tool: Box::new(tool.clone()),
+                undo_label: None,
+            });
+        if let Some(mut op0) = app.project().setups[0].operations.first().cloned() {
             op0.tool_id = Some(tool.id.clone());
+            let _ = app.execute_project_command_headless(
+                chip_project::ProjectCommand::UpdateOperationConfig {
+                    setup_idx: 0,
+                    op_idx: 0,
+                    operation: Box::new(op0),
+                    undo_label: None,
+                    embed_tools: Vec::new(),
+                },
+            );
         }
         app.scrub_sim_progress_headless(0.5);
         app.sync_viewport_scene_state_headless();
@@ -239,27 +260,42 @@ pub(super) fn run_m8_viewport_rotary_sector_and_gpu_cylinder(
     app.load_catalog_sample_headless(ctx, SampleId::RotaryIndexedShaft)
         .map_err(StepError::Execution)?;
     app.set_active_setup_idx(0);
-    app.project_mut().setups[0].stock = StockConfig::RelativeCylinder {
-        axis: StockAxis::X,
-        radial_offset: ParamLength::from_mm(2.0),
-        top_offset: ParamLength::from_mm(5.0),
-        bottom_offset: ParamLength::from_mm(5.0),
-    };
-    app.project_mut().setups[0].rotary = RotaryConfig {
-        mode: RotaryDriveMode::TwoLinearPlusRotary,
-        axis: RotaryAxisKind::XAxis,
-        ..RotaryConfig::default()
-    };
+    app.set_setup_stock_headless(
+        0,
+        StockConfig::RelativeCylinder {
+            axis: StockAxis::X,
+            radial_offset: ParamLength::from_mm(2.0),
+            top_offset: ParamLength::from_mm(5.0),
+            bottom_offset: ParamLength::from_mm(5.0),
+        },
+    )
+    .map_err(StepError::Execution)?;
+    app.set_setup_rotary_headless(
+        0,
+        RotaryConfig {
+            mode: RotaryDriveMode::TwoLinearPlusRotary,
+            axis: RotaryAxisKind::XAxis,
+            ..RotaryConfig::default()
+        },
+    )
+    .map_err(StepError::Execution)?;
     app.add_operation(OperationKind::Rotary2Linear);
     let rot_idx = app.project().setups[0].operations.len() - 1;
-    if let Some(StrategyParams::Rotary2Linear(ref mut rp)) =
-        app.project_mut().setups[0].operations[rot_idx].strategy
-    {
+    let mut rot_op = app.project().setups[0].operations[rot_idx].clone();
+    if let Some(StrategyParams::Rotary2Linear(ref mut rp)) = rot_op.strategy {
         rp.axial_boundary.start_angle_deg = -45.0;
         rp.axial_boundary.end_angle_deg = 135.0;
         rp.axial_boundary.axial_margin_start = ParamLength::from_mm(6.0);
         rp.axial_boundary.axial_margin_end = ParamLength::from_mm(6.0);
     }
+    let _ =
+        app.execute_project_command_headless(chip_project::ProjectCommand::UpdateOperationConfig {
+            setup_idx: 0,
+            op_idx: rot_idx,
+            operation: Box::new(rot_op),
+            undo_label: None,
+            embed_tools: Vec::new(),
+        });
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: rot_idx,
@@ -405,15 +441,18 @@ pub(super) fn run_m8_bridge_focus_and_jobs(
         let _ = app.add_sketch_headless(sk);
     }
     if app.project().setups[0].fixtures.is_empty() {
-        app.project_mut().setups[0]
-            .fixtures
-            .push(FixtureBody::default_spoilboard(
+        let _ = app.execute_project_command_headless(chip_project::ProjectCommand::AddFixture {
+            setup_idx: 0,
+            fixture: Box::new(FixtureBody::default_spoilboard(
                 "m8_spoil",
                 "Bridge Spoilboard",
-            ));
+            )),
+            register_fixture_model: None,
+            undo_label: None,
+        });
     }
     if app.project().avoid_regions.is_empty() {
-        app.project_mut().avoid_regions.push(SharedAvoidRegion {
+        let _ = app.add_shared_avoid_region_headless(SharedAvoidRegion {
             id: "m8_bridge_keepout".to_string(),
             name: "Bridge Keep-Out".to_string(),
             selections: Vec::new(),

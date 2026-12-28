@@ -354,12 +354,13 @@ fn update_project_properties_validation_rotary_preservation_and_unit_sketch_reev
     let carvera = builtin_carvera_machine();
     let rot_defaults = carvera.rotary.as_ref().expect("carvera rotary defaults");
     {
-        let doc = s.legacy_doc_mut();
+        let (mut doc, hist) = s.into_parts();
         doc.setups[0].rotary.mode = RotaryDriveMode::Simultaneous4Axis;
         doc.setups[0].rotary.chuck_diameter = ParamLength::from_mm(99.0);
         doc.setups[0].rotary.chuck_length = ParamLength::from_mm(88.0);
         doc.setups[0].post_profile = "grbl-4axis".to_string();
         doc.setups[2].post_profile = "custom-shop-post".to_string();
+        s = ProjectSession::from_parts(doc, hist);
     }
 
     // Without sync_setups, custom post overrides remain untouched
@@ -866,7 +867,11 @@ fn tool_crud_sorted_order_vcarve_clearing_protection_force_remove_and_undo() {
     // RemoveProjectTool protects active V-Carve clearing tool unless force=true
     let mut s2 = rich_d7_session();
     // Detach op_rough from flat_6 so flat_6 is ONLY referenced as V-Carve clearing tool
-    s2.legacy_doc_mut().setups[0].operations[0].tool_id = Some(ToolId("flat_3".into()));
+    {
+        let (mut doc, hist) = s2.into_parts();
+        doc.setups[0].operations[0].tool_id = Some(ToolId("flat_3".into()));
+        s2 = ProjectSession::from_parts(doc, hist);
+    }
     assert_eq!(
         s2.execute(Cmd::RemoveProjectTool {
             tool_id: ToolId("flat_6".into()),
@@ -1064,12 +1069,13 @@ fn sync_project_tools_and_preset_upsert_remove_dirty_primary_clearing_rest_and_c
 fn apply_matching_material_presets_dirties_auto_material_preset_ops_on_material_switch() {
     let mut s = rich_d7_session();
     {
-        let doc = s.legacy_doc_mut();
+        let (mut doc, hist) = s.into_parts();
         doc.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
         doc.setups[0].operations[0].preset_id = Some(chip_tools::AUTO_MATERIAL_PRESET_ID.into());
         if let Some(StrategyParams::VCarve(vp)) = &mut doc.setups[0].operations[2].strategy {
             vp.clearing_preset_id = Some(chip_tools::AUTO_MATERIAL_PRESET_ID.into());
         }
+        s = ProjectSession::from_parts(doc, hist);
     }
 
     let out = s

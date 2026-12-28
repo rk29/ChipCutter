@@ -37,8 +37,8 @@ fn three_setup_carryover_session() -> ProjectSession {
         post_profile: None,
     })
     .unwrap();
+    let (mut doc, hist) = s.into_parts();
     {
-        let doc = s.legacy_doc_mut();
         doc.setups[1].carryover_from_setup_id = Some("setup_1".into());
         doc.setups[2].carryover_from_setup_id = Some("setup_2".into());
         for st in &mut doc.setups {
@@ -47,6 +47,7 @@ fn three_setup_carryover_session() -> ProjectSession {
             st.operations.push(op);
         }
     }
+    let mut s = ProjectSession::from_parts(doc, hist);
     s.clear_history();
     s
 }
@@ -182,7 +183,11 @@ fn configure_setup_wcs_validates_fixture_pin_and_preserves_clean_on_probe_macro_
             true,
         ));
     }
-    s.legacy_doc_mut().setups[0].fixtures.push(plate);
+    {
+        let (mut doc, hist) = s.into_parts();
+        doc.setups[0].fixtures.push(plate);
+        s = ProjectSession::from_parts(doc, hist);
+    }
     s.clear_history();
 
     let bad_wcs = WcsConfig {

@@ -10,6 +10,8 @@
 //! 3. Every shared holding bridge between adjacent nested parts genuinely remains uncut material
 //!    (`heightmap_z >= tab_top_z - tol`), while cut channels away from tabs reach `bottom_z`.
 
+mod common;
+
 use std::collections::BTreeMap;
 
 use chip_cad::{
@@ -23,8 +25,7 @@ use chip_cam::{
 use chip_math::{Aabb3, DVec2, DVec3, ParamLength};
 use chip_project::{
     CommandOutcome, ModelEntry, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
-    SetupSimRequest, ToolpathCache, generate_project_blocking_with_parts,
-    simulate_project_setup_with_parts,
+    SetupSimRequest, ToolpathCache, simulate_project_setup_with_parts,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
 use chip_tools::{CutterGeometry, Tool, ToolId, default_starter_tool_library};
@@ -195,7 +196,8 @@ fn run_nested_shared_tabs_sim_check(profile: TabProfileKind, label: &str) {
     );
 
     let mut cache = ToolpathCache::new(16);
-    let gen_rep = generate_project_blocking_with_parts(&mut proj, &part_cads, None, &mut cache, 1);
+    let gen_rep =
+        common::run_generate_blocking_with_parts(&mut proj, &part_cads, None, &mut cache, 1);
     assert!(
         gen_rep.is_ok(),
         "{label}: generation failed with errors {:?}",

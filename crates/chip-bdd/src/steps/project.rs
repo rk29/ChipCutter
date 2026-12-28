@@ -338,7 +338,7 @@ fn given_rich_project_for_persistence(world: &mut BddWorld) -> Result<(), StepEr
     }
     project.setups = setups;
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cam_2d.expected_reload_check = Some(then_verify_project_persistence_roundtrip);
     Ok(())
 }
@@ -377,7 +377,7 @@ fn when_save_and_reload_project(world: &mut BddWorld) -> Result<(), StepError> {
     if world.project_state.builtin_sample_active {
         let reloaded_cad = load_primary_cad_for_project(&reloaded, Some(&dir))
             .map_err(|e| StepError::Execution(format!("reload primary built-in CAD: {e}")))?;
-        world.project = Some(reloaded);
+        world.install_project(reloaded);
         world.cad_doc = Some(reloaded_cad);
         world.cad_revision = world.cad_revision.saturating_add(1).max(1);
         world.primary_model_bytes = None;
@@ -437,7 +437,11 @@ pub fn verify_project_roundtrip_deterministic(
         }
     }
     let mut orig_sorted = original.clone();
-    orig_sorted.sort_tools_deterministically();
+    orig_sorted.tools.sort_by(|a, b| {
+        a.tool_number
+            .cmp(&b.tool_number)
+            .then_with(|| a.id.cmp(&b.id))
+    });
     if orig_sorted.tools != reloaded.tools {
         return Err(StepError::Assertion(
             "reloaded project tools do not match saved tools".to_string(),
@@ -738,7 +742,7 @@ fn given_modified_cad_project(world: &mut BddWorld) -> Result<(), StepError> {
         .save_to_path(&dir_mod.join("job_a.chip.toml"))
         .map_err(|e| StepError::Execution(format!("save modified CAD project: {e}")))?;
 
-    world.project = Some(proj_mod);
+    world.install_project(proj_mod);
     world.cad_doc = None;
     world.primary_model_bytes = None;
     world.project_state.active_validation_dir = Some(dir_mod);
@@ -762,7 +766,7 @@ fn given_missing_cad_project(world: &mut BddWorld) -> Result<(), StepError> {
         .save_to_path(&dir_miss.join("job_b.chip.toml"))
         .map_err(|e| StepError::Execution(format!("save missing CAD project: {e}")))?;
 
-    world.project = Some(proj_miss);
+    world.install_project(proj_miss);
     world.cad_doc = None;
     world.primary_model_bytes = None;
     world.project_state.active_validation_dir = Some(dir_miss);
@@ -968,7 +972,7 @@ fn when_pack_and_unpack_chipz_bundle(world: &mut BddWorld) -> Result<(), StepErr
             .map_err(|e| {
                 StepError::Execution(format!("load primary CAD from unpacked bundle: {e}"))
             })?;
-    world.project = Some(roundtrip.unpacked_project.clone());
+    world.install_project(roundtrip.unpacked_project.clone());
     world.cad_doc = Some(unpacked_cad);
     world.cad_revision = world.cad_revision.saturating_add(1).max(1);
     world.primary_model_bytes = None;
@@ -1271,7 +1275,7 @@ fn given_builtin_sample_project_with_part_and_fixture(
         .save_to_path(&src_dir.join("job.chip.toml"))
         .map_err(|e| StepError::Execution(format!("save built-in sample source manifest: {e}")))?;
 
-    world.project = Some(project.clone());
+    world.install_project(project.clone());
     world.cad_doc = Some(doc);
     world.cad_revision = 1;
     world.primary_model_bytes = None;

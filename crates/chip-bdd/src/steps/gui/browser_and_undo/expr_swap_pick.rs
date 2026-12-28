@@ -506,8 +506,8 @@ pub(super) fn when_confirm_machine_switch_tool_swap(world: &mut BddWorld) -> Res
         prune_unused: commit.prune_replaced_unused,
         undo_label: Some("Switch Machine & Swap Tools".to_string()),
     });
-    let history = std::mem::take(session.legacy_history_mut());
-    *project = session.into_document();
+    let (doc, history) = session.into_parts();
+    *project = doc;
     let summary = match res {
         Ok(CommandOutcome::ProjectMachineSwapped { summary, .. }) => summary,
         Ok(other) => {

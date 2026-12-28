@@ -717,7 +717,7 @@ fn when_submit_invalid_stock_caliper_query(
             setup_filter: None,
             op_filter: None,
         })?;
-        world.project = Some(project);
+        world.install_project(project);
         if !gen_out.errors.is_empty() {
             return Err(StepError::Execution(format!(
                 "generate before zero-length-ray fault failed: {:?}",

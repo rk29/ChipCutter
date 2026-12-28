@@ -17,6 +17,7 @@ mod p54_ops;
 mod p55_ops;
 pub(crate) mod p56_ops;
 pub(crate) mod p57_ops;
+pub(crate) mod p58_ops;
 mod sim_post_bundle;
 mod workholding;
 
@@ -67,6 +68,7 @@ pub struct InProcessDriver {
     pub(super) p55_session: Option<chip_project::ProjectSession>,
     pub(super) p56_session: Option<chip_project::ProjectSession>,
     pub(super) p57_session: Option<chip_project::ProjectSession>,
+    pub(super) p58_session: Option<chip_project::ProjectSession>,
     pub(super) p54_sim_results: std::collections::BTreeMap<String, chip_sim::SetupSimulationResult>,
 }
 
@@ -777,8 +779,9 @@ impl BddDriver for InProcessDriver {
             },
             &ctx,
         );
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         res.map_err(|e| StepError::Execution(format!("invalid part placement: {e}")))?;
         Ok(())
     }
@@ -801,14 +804,37 @@ impl BddDriver for InProcessDriver {
             .map_err(|e| StepError::Execution(format!("parse v2 model '{v2_file_name}': {e}")))?;
         let topo = chip_cad::TopologyGraph::build(&doc);
         let sha = chip_project::compute_sha256_hex(v2_bytes);
-        let report = chip_project::rebind_project_to_reloaded_cad(
-            project,
-            model_idx,
-            &doc,
-            &topo,
-            &sha,
-            Some(v2_file_name.to_string()),
+        let mut session = chip_project::ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
         );
+        let mut qctx = chip_project::QueryContext::empty();
+        qctx.primary_cad = Some(&doc);
+        qctx.reload_topo = Some(&topo);
+        let res = session.execute_with_context(
+            chip_project::ProjectCommand::ReloadModelCad {
+                model_idx,
+                new_sha256: sha,
+                new_stored_path: Some(v2_file_name.to_string()),
+                allow_needs_repick: true,
+                undo_label: Some("Reload Project Model".to_string()),
+            },
+            &qctx,
+        );
+        let (updated_doc, history) = session.into_parts();
+        *project = updated_doc;
+        self.undo_history = history;
+        let report = match res {
+            Ok(chip_project::CommandOutcome::ModelCadReloaded { report, .. }) => report,
+            Ok(other) => {
+                return Err(StepError::Execution(format!(
+                    "unexpected ReloadModelCad outcome: {other:?}"
+                )));
+            }
+            Err(e) => {
+                return Err(StepError::Execution(format!("ReloadModelCad failed: {e}")));
+            }
+        };
         Ok(DriverReloadOutcome {
             cad_doc: doc,
             report,
@@ -1512,12 +1538,25 @@ impl BddDriver for InProcessDriver {
         self.p57_execute_impl(project, model_files, cad_doc, req)
     }
 
+    fn p58_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+        cad_doc: Option<&CadDocument>,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        req: crate::driver::p58_types::P58CommandRequest,
+    ) -> Result<crate::driver::p58_types::P58CommandOutcome, StepError> {
+        self.p58_execute_impl(project, model_files, cad_doc, cad_revision, cache, req)
+    }
+
     fn is_prefix_snapshot_eligible(&self) -> bool {
         self.p53_session.is_none()
             && self.p54_session.is_none()
             && self.p55_session.is_none()
             && self.p56_session.is_none()
             && self.p57_session.is_none()
+            && self.p58_session.is_none()
     }
 
     fn snapshot_driver_state(&self) -> Option<crate::prefix_cache::DriverPrefixState> {

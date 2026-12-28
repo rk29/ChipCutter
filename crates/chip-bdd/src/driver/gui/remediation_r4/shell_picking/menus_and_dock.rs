@@ -349,16 +349,26 @@ pub(crate) fn run_dock_panes_and_diagnostics(
         app.run_palette_command(CommandId::NewSketchSetupXy, ctx);
     }
     if app.project().avoid_regions.is_empty() {
-        app.project_mut()
-            .avoid_regions
-            .push(SharedAvoidRegion::new("avoid_clamp_1", "Clamp Keep-Out"));
+        let _ = app.add_shared_avoid_region_headless(SharedAvoidRegion::new(
+            "avoid_clamp_1",
+            "Clamp Keep-Out",
+        ));
     }
     if app.project().setups[0].operations.is_empty() {
         app.add_operation(OperationKind::Pocket2D);
     }
-    if let Some(op) = app.project_mut().setups[0].operations.first_mut() {
+    if let Some(mut op) = app.project().setups[0].operations.first().cloned() {
         op.feed_overrides.spindle_rpm = Some(1200.0);
         op.feed_overrides.cutting_feed_mm_min = Some(6500.0);
+        let _ = app.execute_project_command_headless(
+            chip_project::ProjectCommand::UpdateOperationConfig {
+                setup_idx: 0,
+                op_idx: 0,
+                operation: Box::new(op),
+                undo_label: None,
+                embed_tools: Vec::new(),
+            },
+        );
     }
     {
         let _permit = super::super::GuiWorkerPermit::acquire();

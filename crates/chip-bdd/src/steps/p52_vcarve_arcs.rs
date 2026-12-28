@@ -187,7 +187,7 @@ fn given_pure_2d_curved_text_setup(world: &mut BddWorld) -> Result<(), StepError
     project.sketches.push(sketch);
     project.setups.push(setup);
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(empty_cad);
     world.primary_model_bytes = None;
     world.model_files.clear();

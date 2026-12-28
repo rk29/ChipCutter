@@ -7,10 +7,7 @@ use chip_cam::{
     extract_selection_features_with_sketches,
 };
 use chip_math::{ArcPolyline2D, DisplayUnit, ParamLength};
-use chip_project::{
-    ProjectCommand, ProjectDocument, ProjectSession, generate_project_blocking,
-    generate_project_blocking_with_parts,
-};
+use chip_project::{GenerationScope, ProjectCommand, ProjectDocument, ProjectSession};
 use chip_sketch::{
     PointPatternSpec, RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer, SketchTextSpec,
 };
@@ -38,33 +35,15 @@ impl InProcessDriver {
         &mut self,
         req: DriverGenerateRequest<'_>,
     ) -> Result<DriverGenerateOutcome, StepError> {
-        let orig_suppressed: Vec<Vec<bool>> = req
-            .project
-            .setups
-            .iter()
-            .map(|s| s.operations.iter().map(|o| o.suppressed).collect())
-            .collect();
-        let has_filter = req.setup_filter.is_some() || req.op_filter.is_some();
-        if has_filter {
-            for (s_idx, setup) in req.project.setups.iter_mut().enumerate() {
-                let s_match = req.setup_filter.is_none_or(|sf| {
-                    sf.eq_ignore_ascii_case(&setup.id)
-                        || sf.eq_ignore_ascii_case(&setup.name)
-                        || sf.parse::<usize>().is_ok_and(|i| i == s_idx)
-                });
-                for op in &mut setup.operations {
-                    let o_match = s_match
-                        && req.op_filter.is_none_or(|of| {
-                            of.eq_ignore_ascii_case(&op.id) || of.eq_ignore_ascii_case(&op.name)
-                        });
-                    if !o_match {
-                        op.suppressed = true;
-                    }
-                }
-            }
-        }
+        let scope = GenerationScope::from_filters(req.project, req.setup_filter, req.op_filter)
+            .map_err(|e| StepError::Execution(format!("invalid generation filter: {e}")))?;
 
-        let has_fixture_models = req.project.fixture_models().next().is_some();
+        let has_fixture_models = req.project.fixture_models().next().is_some()
+            || req.project.setups.iter().any(|s| {
+                s.fixtures
+                    .iter()
+                    .any(|f| matches!(f.kind, chip_cam::FixtureKind::ImportedModel { .. }))
+            });
         let fixture_workspace_guard =
             if has_fixture_models && let Some(files) = req.extra_model_files {
                 let mut pool = crate::driver::TempWorkspacePool::default();
@@ -78,43 +57,38 @@ impl InProcessDriver {
             };
         let project_dir = fixture_workspace_guard.as_ref().map(|(_, d)| d.as_path());
 
-        let batch = if crate::driver::project_uses_multimodel_composition(req.project)
+        let mut session =
+            ProjectSession::new(std::mem::replace(req.project, ProjectDocument::new("")));
+        let batch = if crate::driver::project_uses_multimodel_composition(session.doc())
             && let Some(files) = req.extra_model_files
         {
-            let part_cads = crate::driver::load_part_cads_from_files(req.project, files)?;
-            generate_project_blocking_with_parts(
-                req.project,
+            let part_cads = crate::driver::load_part_cads_from_files(session.doc(), files)?;
+            session.generate_blocking_with_parts_filtered(
                 &part_cads,
                 project_dir,
                 req.cache,
                 req.cad_revision,
+                &scope,
             )
-        } else if project_dir.is_some() {
+        } else if project_dir.is_some() || !scope.is_all() {
             let mut part_cads = std::collections::BTreeMap::new();
-            let primary_id = req
-                .project
+            let primary_id = session
+                .doc()
                 .primary_part_model()
                 .map_or_else(|| "model_1".to_string(), |m| m.id.clone());
             part_cads.insert(primary_id, req.cad_doc.clone());
-            generate_project_blocking_with_parts(
-                req.project,
+            session.generate_blocking_with_parts_filtered(
                 &part_cads,
                 project_dir,
                 req.cache,
                 req.cad_revision,
+                &scope,
             )
         } else {
-            generate_project_blocking(req.project, req.cad_doc, req.cache, req.cad_revision)
+            session.generate_blocking(req.cad_doc, None, req.cache, req.cad_revision)
         };
+        *req.project = session.into_document();
         drop(fixture_workspace_guard);
-
-        if has_filter {
-            for (s_idx, setup) in req.project.setups.iter_mut().enumerate() {
-                for (o_idx, op) in setup.operations.iter_mut().enumerate() {
-                    op.suppressed = orig_suppressed[s_idx][o_idx];
-                }
-            }
-        }
 
         Ok(DriverGenerateOutcome {
             generated: batch.generated,
@@ -172,8 +146,9 @@ impl InProcessDriver {
             undo_label: Some("Edit Operation Stepdown".to_string()),
             embed_tools: Vec::new(),
         });
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         res.map_err(|e| StepError::Execution(format!("UpdateOperationConfig failed: {e}")))?;
         let dirty_ids = project.setups[setup_idx]
             .operations

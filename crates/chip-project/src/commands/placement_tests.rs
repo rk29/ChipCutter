@@ -637,8 +637,12 @@ fn migrate_legacy_model_pose_migrates_clears_and_undoes_cleanly() {
     assert_eq!(session.undo_len(), 0);
 
     // Set legacy pose on primary part model
-    session.legacy_doc_mut().models[0].transform.translate_mm = [15.0, -10.0, 5.0];
-    session.legacy_doc_mut().models[0].transform.rotate_deg = [0.0, 0.0, 90.0];
+    {
+        let (mut doc, hist) = session.into_parts();
+        doc.models[0].transform.translate_mm = [15.0, -10.0, 5.0];
+        doc.models[0].transform.rotate_deg = [0.0, 0.0, 90.0];
+        session = ProjectSession::from_parts(doc, hist);
+    }
 
     // Migrate to setup 0
     let mig = session

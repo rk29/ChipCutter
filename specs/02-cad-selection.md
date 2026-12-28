@@ -167,3 +167,16 @@ Each 3D B-Rep geometry reference (including `SketchAnchor::PlanarFace` anchors, 
    - When `include_topology: true`, attaches per-face `FaceTopologyDetail` (surface kind, area `mm²`, outward normal check, inner hole loop count, periodic surface seam closure) and optional `TopologyExpansionPreview` seeded from `expansion_seed_face` (coplanar faces, coaxial hole faces, tangent edge chains, pocket walls). Rejects unknown seed faces with `QueryError::FaceNotFound`.
 2. **Unified Single-or-Pair CAD Entity Measurement (`ProjectQuery::MeasureCad` -> `CadMeasurementReport`):**
    - Resolves `CadMeasureTargetSpec::{Face, Bore, Edge, Vertex, SketchEntity, MeshPoint}` in Setup WCS into exact `f64` `MeasureSnapTarget`s across GUI, CLI, and MCP—returning single-entity dimensions (planar face Z/area/normal, linear edge length, circular edge radius/diameter/center, vertex WCS coordinates) or pair measurements (3D/XY distance, `ΔX`/`ΔY`/`ΔZ`, perpendicular gap, acute/supplementary dihedral angle, bore pitch, minimum wall thickness, and `suggested_bottom_z_wcs`). Rejects invalid targets cleanly via `QueryError::{FaceNotFound, EdgeNotFound, EntityNotFound, IncompatibleMeasurePair}`.
+
+---
+
+## Command-Backed CAD Model Management & Transactional Reload (`crates/chip-project/src/commands/models.rs`, `p58-m1`–`p58-m5`)
+
+1. **Unified Multi-Model Commands (`ProjectSession::execute_with_context`):**
+   - `AddModel`, `ReplacePrimaryPartModel`, `RemoveModel`, `UpdateModelMetadata`, `TransformModel`, and `ReloadModelCad` execute through `ProjectSession::execute_with_context` across Desktop GUI, CLI, and MCP with atomic Undo/Redo and deterministic `(invalidated_setup_ids, invalidated_op_ids)` reporting.
+   - `AddModel` allocates collision-free `model_<n>` IDs, rejects duplicate explicit IDs prior to mutation, and propagates setup/carryover dirtying when adding `ModelRole::Part` models.
+   - `RemoveModel` uniformly prunes referencing `Setup.part_placements`, `FixtureKind::ImportedModel` entries, and referencing `Setup.part_patterns` while dirtying affected setups and transitive carryover dependents (restored atomically on Undo).
+   - `TransformModel` validates finite coordinates and positive scale bounds prior to mutation and propagates dirtying across referencing setups and carryover dependents; `UpdateModelMetadata` distinguishes clean no-op edits (`changed == false`) from role/unit-override changes.
+2. **Strict Transactional Associative Reload (`ReloadModelCad` + `QueryContext::reload_topo`):**
+   - Caller passes the reloaded `CadDocument` and `TopologyGraph` via `QueryContext::{primary_cad, reload_topo}`; the low-level `rebind_project_to_reloaded_cad` and `apply_model_transform` helpers are locked `pub(crate)` inside `chip-project`.
+   - Runs candidate re-matching against a staged clone first: when `allow_needs_repick == false` and any selection requires re-picking (`needs_repick_count > 0`), `ReloadModelCad` rejects with `CommandError::ReloadNeedsRepick` and leaves `ModelEntry.{path, sha256}`, every selection binding, operation statuses, and Undo history 100% untouched.

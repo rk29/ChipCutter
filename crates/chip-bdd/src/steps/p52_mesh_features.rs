@@ -226,7 +226,7 @@ fn when_import_prismatic_stl_mesh(world: &mut BddWorld) -> Result<(), StepError>
             "p52_execute(ImportPrismaticStl) returned unexpected outcome".to_string(),
         ));
     };
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(*cad_doc);
     world.set_primary_model_bytes(file_name, stl_bytes);
     Ok(())
@@ -252,7 +252,7 @@ fn when_inspect_imported_model_feature_summary(world: &mut BddWorld) -> Result<(
         },
     )?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     let P52CoreOutcome::MeshFeatureSummary(summary) = outcome else {
         return Err(StepError::Execution(
             "p52_execute(InspectImportedMeshSummary) returned unexpected outcome".to_string(),

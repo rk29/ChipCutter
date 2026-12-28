@@ -437,8 +437,9 @@ impl InProcessDriver {
             }
         };
         let res = session.execute(cmd);
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         match res {
             Ok(CommandOutcome::MaterialPresetsApplied {
                 updated_op_count, ..
@@ -488,8 +489,9 @@ impl InProcessDriver {
             tool_fallback: None,
             max_spindle_rpm: machine_max_rpm,
         });
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         match res {
             Ok(CommandOutcome::OperationDerivedPresetMaterialized { preset_id, .. }) => {
                 Ok(preset_id)
@@ -565,7 +567,25 @@ impl InProcessDriver {
                 .ok_or_else(|| {
                     StepError::Execution(format!("unknown target machine '{target_id}'"))
                 })?;
-            project.apply_machine_defaults(target_machine, true);
+            let mut session = ProjectSession::from_parts(
+                std::mem::replace(project, ProjectDocument::new("")),
+                std::mem::take(&mut self.undo_history),
+            );
+            let res = session.execute(ProjectCommand::UpdateProjectProperties {
+                name: None,
+                display_units: None,
+                workpiece_material: None,
+                machine_id: Some(target_machine.id.clone()),
+                machine_definition: Some(Box::new(target_machine.clone())),
+                sync_setups: true,
+                apply_matching_presets: false,
+                undo_label: None,
+                undo_coalesce_key: None,
+            });
+            let (doc, history) = session.into_parts();
+            *project = doc;
+            self.undo_history = history;
+            res.map_err(|e| StepError::Execution(format!("apply machine defaults: {e}")))?;
         }
 
         let tools_path = config_dir.join("default.tools.toml");

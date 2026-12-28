@@ -439,10 +439,25 @@ fn prepare_split_tool_gcode_workspace(
         app.add_operation(OperationKind::Facing);
     }
     if tools.len() >= 2 {
-        app.project_mut().setups[0].operations[0].tool_id = Some(tools[0].id.clone());
-        app.project_mut().setups[0].operations[1].tool_id = Some(tools[1].id.clone());
+        for (op_idx, tool) in tools.iter().take(2).enumerate() {
+            let mut op = app.project().setups[0].operations[op_idx].clone();
+            op.tool_id = Some(tool.id.clone());
+            let _ = app.execute_project_command_headless(
+                chip_project::ProjectCommand::UpdateOperationConfig {
+                    setup_idx: 0,
+                    op_idx,
+                    operation: Box::new(op),
+                    undo_label: None,
+                    embed_tools: Vec::new(),
+                },
+            );
+        }
     }
-    app.project_mut().setups[0].post_profile = "grbl".to_string();
+    let _ =
+        app.execute_project_command_headless(chip_project::ProjectCommand::SetSetupPostProfile {
+            setup_idx: 0,
+            post_profile: "grbl".to_string(),
+        });
     {
         let _permit = super::GuiWorkerPermit::acquire();
         app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
@@ -506,7 +521,11 @@ pub(super) fn run_gcode_preview_tabs_and_profile(
     cap.post_inspector_action_emitted = app.post_profile_inspector_modal_mut().open;
     app.close_all_modals();
 
-    app.project_mut().setups[0].post_profile = "linuxcnc".to_string();
+    let _ =
+        app.execute_project_command_headless(chip_project::ProjectCommand::SetSetupPostProfile {
+            setup_idx: 0,
+            post_profile: "linuxcnc".to_string(),
+        });
     app.gcode_panel_mut().invalidate_preview();
     let (_, _, v_lc) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::GCodePreview);
@@ -654,8 +673,19 @@ fn ensure_simulated_setup(app: &mut ChipCutterApp, ctx: &egui::Context) -> Resul
         }
         let tools = app.project().tools.clone();
         if tools.len() >= 2 {
-            app.project_mut().setups[0].operations[0].tool_id = Some(tools[0].id.clone());
-            app.project_mut().setups[0].operations[1].tool_id = Some(tools[1].id.clone());
+            for (op_idx, tool) in tools.iter().take(2).enumerate() {
+                let mut op = app.project().setups[0].operations[op_idx].clone();
+                op.tool_id = Some(tool.id.clone());
+                let _ = app.execute_project_command_headless(
+                    chip_project::ProjectCommand::UpdateOperationConfig {
+                        setup_idx: 0,
+                        op_idx,
+                        operation: Box::new(op),
+                        undo_label: None,
+                        embed_tools: Vec::new(),
+                    },
+                );
+            }
         }
         app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
             .map_err(StepError::Execution)?;
@@ -1142,25 +1172,40 @@ pub(super) fn run_viewport_extended_modes(
     app.load_catalog_sample_headless(ctx, SampleId::RotaryIndexedShaft)
         .map_err(StepError::Execution)?;
     app.set_active_setup_idx(0);
-    app.project_mut().setups[0].stock = StockConfig::RelativeCylinder {
-        axis: StockAxis::X,
-        radial_offset: ParamLength::from_mm(2.0),
-        top_offset: ParamLength::from_mm(5.0),
-        bottom_offset: ParamLength::from_mm(5.0),
-    };
-    app.project_mut().setups[0].rotary = RotaryConfig {
-        mode: RotaryDriveMode::TwoLinearPlusRotary,
-        axis: RotaryAxisKind::XAxis,
-        ..RotaryConfig::default()
-    };
+    app.set_setup_stock_headless(
+        0,
+        StockConfig::RelativeCylinder {
+            axis: StockAxis::X,
+            radial_offset: ParamLength::from_mm(2.0),
+            top_offset: ParamLength::from_mm(5.0),
+            bottom_offset: ParamLength::from_mm(5.0),
+        },
+    )
+    .map_err(StepError::Execution)?;
+    app.set_setup_rotary_headless(
+        0,
+        RotaryConfig {
+            mode: RotaryDriveMode::TwoLinearPlusRotary,
+            axis: RotaryAxisKind::XAxis,
+            ..RotaryConfig::default()
+        },
+    )
+    .map_err(StepError::Execution)?;
     app.add_operation(OperationKind::Rotary2Linear);
     let rot_op_idx = app.project().setups[0].operations.len() - 1;
-    if let Some(StrategyParams::Rotary2Linear(ref mut rp)) =
-        app.project_mut().setups[0].operations[rot_op_idx].strategy
-    {
+    let mut rot_op = app.project().setups[0].operations[rot_op_idx].clone();
+    if let Some(StrategyParams::Rotary2Linear(ref mut rp)) = rot_op.strategy {
         rp.axial_boundary.start_angle_deg = -45.0;
         rp.axial_boundary.end_angle_deg = 135.0;
     }
+    let _ =
+        app.execute_project_command_headless(chip_project::ProjectCommand::UpdateOperationConfig {
+            setup_idx: 0,
+            op_idx: rot_op_idx,
+            operation: Box::new(rot_op),
+            undo_label: None,
+            embed_tools: Vec::new(),
+        });
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: rot_op_idx,

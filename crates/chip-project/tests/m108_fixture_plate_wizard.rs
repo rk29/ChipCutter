@@ -2,6 +2,8 @@
 
 //! Milestone 108 — Vise-to-Fixture-Plate Dowel Flip Wizard unit & full 3-setup E2E tests.
 
+mod common;
+
 use std::collections::HashSet;
 
 use chip_cad::{MeshImportOptions, load_mesh_cad_document};
@@ -16,8 +18,8 @@ use chip_math::{DVec2, DisplayUnit, ParamLength, approx_eq};
 use chip_project::{
     AllSetupsSimRequest, CommandOutcome, FixturePlateWorkflowConfig, FlipAxis, FlipJigPinCount,
     ProjectCommand, ProjectDocument, ProjectSession, QueryContext, ToolpathCache,
-    build_fixture_plate_workflow, extract_part_silhouette_2d, generate_project_blocking,
-    is_valid_dowel_hole, mirror_grid_coord, simulate_all_setups, validate_project,
+    build_fixture_plate_workflow, extract_part_silhouette_2d, is_valid_dowel_hole,
+    mirror_grid_coord, simulate_all_setups, validate_project,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
 use chip_tools::{CutterGeometry, default_starter_tool_library};
@@ -561,7 +563,7 @@ fn full_three_setup_e2e_cam_and_tridexel_carryover_simulation() {
 
     // Generate all toolpaths across all 3 setups (4 operations total)
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "M108 3-setup generation errors: {:#?}",
@@ -791,7 +793,7 @@ fn two_setup_non_pinned_wcs_four_pin_four_clamp_workflow_e2e() {
     );
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(batch.is_ok(), "generation errors: {:#?}", batch.errors);
 
     let sims = simulate_all_setups(&AllSetupsSimRequest {
@@ -908,7 +910,7 @@ fn smw_carvera_air_staggered_three_setup_vise_to_plate_flip_e2e_zero_collisions(
     );
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "Carvera Air 3-setup generation errors: {:#?}",

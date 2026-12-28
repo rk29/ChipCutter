@@ -192,12 +192,14 @@ fn assign_tool_enforces_compatibility_and_material_preset_matching() {
     ));
     assert_eq!(s.undo_len(), 0);
 
-    s.legacy_doc_mut().workpiece_material = Some(ProjectMaterialSelection::builtin(BRASS_C360_ID));
+    {
+        let (mut doc, hist) = s.into_parts();
+        doc.workpiece_material = Some(ProjectMaterialSelection::builtin(BRASS_C360_ID));
+        doc.setups[0].operations[2].feed_overrides.spindle_rpm = Some(12_000.0);
+        s = ProjectSession::from_parts(doc, hist);
+    }
     let mut flat2 = starter_flat();
     flat2.id = ToolId("flat_custom_8".into());
-    s.legacy_doc_mut().setups[0].operations[2]
-        .feed_overrides
-        .spindle_rpm = Some(12_000.0);
     let out = s
         .execute(Cmd::AssignOperationTool {
             setup_idx: 0,
@@ -268,10 +270,14 @@ fn selections_holding_tabs_advisor_fix_and_derived_preset() {
         reverse: false,
         side_flip: false,
     };
-    s.legacy_doc_mut().setups[0].operations[2].selections = vec![item_a];
-    s.legacy_doc_mut().setups[0].operations[2].runtime_status = OperationStatus::NeedsRepick {
-        message: "stale".into(),
-    };
+    {
+        let (mut doc, hist) = s.into_parts();
+        doc.setups[0].operations[2].selections = vec![item_a];
+        doc.setups[0].operations[2].runtime_status = OperationStatus::NeedsRepick {
+            message: "stale".into(),
+        };
+        s = ProjectSession::from_parts(doc, hist);
+    }
     let sel_out = s
         .execute(Cmd::SetOperationSelections {
             setup_idx: 0,
@@ -320,8 +326,8 @@ fn selections_holding_tabs_advisor_fix_and_derived_preset() {
         }),
         Err(ErrKind::InvalidTabAnchor { index: 0, .. })
     ));
-    for op in &mut s.legacy_doc_mut().setups[0].operations {
-        op.runtime_status = OperationStatus::Clean;
+    for o_idx in 0..s.doc().setups[0].operations.len() {
+        s.set_operation_runtime_status(0, o_idx, OperationStatus::Clean);
     }
     let tab_out = s
         .execute(Cmd::SetOperationHoldingTabs {
@@ -349,7 +355,11 @@ fn selections_holding_tabs_advisor_fix_and_derived_preset() {
         }
     );
 
-    s.legacy_doc_mut().setups[0].operations[2].suppressed = true;
+    {
+        let (mut doc, hist) = s.into_parts();
+        doc.setups[0].operations[2].suppressed = true;
+        s = ProjectSession::from_parts(doc, hist);
+    }
     assert_eq!(
         s.execute(Cmd::ApplyMachinabilityFix {
             setup_idx: 0,
@@ -362,9 +372,13 @@ fn selections_holding_tabs_advisor_fix_and_derived_preset() {
             op_id: "op_contour".into(),
         })
     );
-    s.legacy_doc_mut().setups[0].operations[2].suppressed = false;
-    for op in &mut s.legacy_doc_mut().setups[0].operations {
-        op.runtime_status = OperationStatus::Clean;
+    {
+        let (mut doc, hist) = s.into_parts();
+        doc.setups[0].operations[2].suppressed = false;
+        for op in &mut doc.setups[0].operations {
+            op.runtime_status = OperationStatus::Clean;
+        }
+        s = ProjectSession::from_parts(doc, hist);
     }
     let fix_out = s
         .execute(Cmd::ApplyMachinabilityFix {
@@ -393,11 +407,13 @@ fn selections_holding_tabs_advisor_fix_and_derived_preset() {
             field: "max_spindle_rpm"
         })
     );
-    s.legacy_doc_mut().setups[0].operations[2]
-        .feed_overrides
-        .spindle_rpm = Some(15_000.0);
-    for op in &mut s.legacy_doc_mut().setups[0].operations {
-        op.runtime_status = OperationStatus::Clean;
+    {
+        let (mut doc, hist) = s.into_parts();
+        doc.setups[0].operations[2].feed_overrides.spindle_rpm = Some(15_000.0);
+        for op in &mut doc.setups[0].operations {
+            op.runtime_status = OperationStatus::Clean;
+        }
+        s = ProjectSession::from_parts(doc, hist);
     }
     let mat_out = s
         .execute(Cmd::MaterializeOperationDerivedPreset {

@@ -25,6 +25,7 @@ pub mod p54_types;
 pub mod p55_types;
 pub mod p56_types;
 pub mod p57_types;
+pub mod p58_types;
 pub mod remediation_r1_types;
 pub mod remediation_r2_types;
 pub mod remediation_r3_types;
@@ -1957,6 +1958,22 @@ pub trait BddDriver {
         _req: p57_types::P57CommandRequest,
     ) -> Result<p57_types::P57CommandOutcome, StepError> {
         Err(unsupported(self.kind(), "p57_execute"))
+    }
+
+    /// Executes a typed CAD Model Management, Associative Reload, Persistence (`D8`), or Read-Only
+    /// Filtered Generation (`D9`) command parity request (or Undo) through this driver's native
+    /// user interface.
+    #[allow(clippy::too_many_arguments)]
+    fn p58_execute(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _model_files: &BTreeMap<String, Vec<u8>>,
+        _cad_doc: Option<&CadDocument>,
+        _cad_revision: u64,
+        _cache: &mut ToolpathCache,
+        _req: p58_types::P58CommandRequest,
+    ) -> Result<p58_types::P58CommandOutcome, StepError> {
+        Err(unsupported(self.kind(), "p58_execute"))
     }
 
     /// Returns `true` iff this driver's state is eligible for pure-data `PrefixSnapshot` caching

@@ -5,12 +5,14 @@
 //! built-in showcase samples (`sheet-nesting-shared-tabs`, `mirrored-pair-brackets`,
 //! `batch-rectangular-array`, `polar-radial-array`).
 
+mod common;
+
 use chip_cad::{CadDocument, load_model_bytes_cad_doc};
 use chip_demos::{SampleBuildContext, SampleId};
 use chip_project::{
     CommandOutcome, ProjectCommand, ProjectSession, QueryContext, SetupSimRequest, ToolpathCache,
-    compute_sha256_hex, generate_project_blocking_with_parts, load_project_part_cads,
-    simulate_project_setup_with_parts, validate_project_with_parts,
+    compute_sha256_hex, load_project_part_cads, simulate_project_setup_with_parts,
+    validate_project_with_parts,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
 use chip_tools::default_starter_tool_library;
@@ -84,7 +86,8 @@ fn verify_phase47_sample_end_to_end(sample_id: SampleId, expect_shared_bridges: 
 
     // 3. Toolpath generation (0 errors across all operations)
     let mut cache = ToolpathCache::new(32);
-    let gen_rep = generate_project_blocking_with_parts(&mut proj, &part_cads, None, &mut cache, 1);
+    let gen_rep =
+        common::run_generate_blocking_with_parts(&mut proj, &part_cads, None, &mut cache, 1);
     assert!(
         gen_rep.is_ok(),
         "[{slug}] toolpath generation errors: {:?}",

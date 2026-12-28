@@ -3,6 +3,8 @@
 //! End-to-end workholding, multi-setup carryover, Flip-Jig Wizard, and Auto Soft-Jaw Wizard
 //! regression suite (`chip-project`, Milestone 63).
 
+mod common;
+
 use chip_cad::{
     CadKernel, MeshImportOptions, MonstertruckKernel, load_mesh_bytes, load_mesh_cad_document,
 };
@@ -18,9 +20,8 @@ use chip_post::builtin_post_profiles;
 use chip_project::{
     FlipAxis, FlipJigConfig, FlipJigPinCount, ProjectDocument, SetupPostRequest, SetupSimRequest,
     SoftJawBoltPattern, SoftJawConfig, SoftJawOutputMode, ToolpathCache, build_soft_jaw_plan,
-    build_two_sided_flip_jig, compute_sha256_hex, generate_project_blocking,
-    post_process_project_setup, resolve_kinematics_for_key, simulate_all_setups,
-    simulate_project_setup, validate_project,
+    build_two_sided_flip_jig, compute_sha256_hex, post_process_project_setup,
+    resolve_kinematics_for_key, simulate_all_setups, simulate_project_setup, validate_project,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
 use chip_tools::{CutterGeometry, default_starter_tool_library};
@@ -71,7 +72,7 @@ fn two_sided_vise_sample_generates_simulates_cpu_gpu_and_posts_cleanly() {
 
     // Parallel wave generation (Op-1 -> carryover -> Op-2)
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "two-sided-vise generation errors: {:?}",
@@ -301,7 +302,7 @@ fn flip_jig_wizard_e2e_three_setup_tridexel_simulation() {
     }
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "flip-jig generation errors: {:?}",
@@ -433,7 +434,7 @@ fn soft_jaw_wizard_e2e_pocket_measurements_cnc_simulation_and_organic_dome() {
     proj.setups.push(plan.machining_setup.unwrap());
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &bracket_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &bracket_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "soft-jaw generation errors: {:?}",

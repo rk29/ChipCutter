@@ -236,7 +236,7 @@ fn given_two_setup_rest_and_carryover_project(world: &mut BddWorld) -> Result<()
     project.setups.push(setup3);
 
     world.cad_doc = Some(doc);
-    world.project = Some(project);
+    world.install_project(project);
     world.set_primary_model_bytes(file_name, bytes);
     world.active_setup_idx = 0;
     world.project_state.p45_m3_extra.bg_carryover_outcome = None;
@@ -260,7 +260,7 @@ fn when_start_background_generation_all_setups(world: &mut BddWorld) -> Result<(
         &mut world.toolpath_cache,
         None,
     );
-    world.project = Some(project);
+    world.install_project(project);
     let outcome = res?;
     world.mark_driver_exercised();
     // Also exercise `AllSetupsSimRequest::new` + `run_all_setups_simulation` on Setups 1-2.
@@ -495,7 +495,7 @@ fn given_single_invalid_fixture_or_asset_project(
     }
 
     world.cad_doc = Some(doc);
-    world.project = Some(project);
+    world.install_project(project);
     world.set_primary_model_bytes(file_name, bytes);
     world.active_setup_idx = 0;
     Ok(())
@@ -710,7 +710,15 @@ fn given_mesh_project_with_fixture_and_svg_asset(world: &mut BddWorld) -> Result
         &rel_fix,
         compute_sha256_hex(&fix_stl),
     ));
-    project.apply_model_transform(0, ModelTransform::y_up_to_z_up());
+    let mut session = chip_project::ProjectSession::new(project);
+    session
+        .execute(chip_project::ProjectCommand::TransformModel {
+            model_idx: 0,
+            transform: ModelTransform::y_up_to_z_up(),
+            undo_label: None,
+        })
+        .map_err(|e| StepError::Execution(format!("TransformModel failed: {e}")))?;
+    let mut project = session.into_document();
     let empty_parts: BTreeMap<String, chip_cad::CadDocument> = BTreeMap::new();
     let placement_count_before = project
         .effective_setup_part_placements(0, &empty_parts)
@@ -828,7 +836,7 @@ fn given_mesh_project_with_fixture_and_svg_asset(world: &mut BddWorld) -> Result
 
     let doc = CadDocument::empty();
     world.cad_doc = Some(doc);
-    world.project = Some(project);
+    world.install_project(project);
     world.active_setup_idx = 0;
     world.project_state.p45_m3_extra.mesh_bundle_src_dir = Some(src_dir);
     world.project_state.p45_m3_extra.mesh_bundle_obs = Some(MeshFixtureBundleObservation {

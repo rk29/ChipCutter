@@ -317,7 +317,11 @@ impl ProjectDocument {
 
     /// Updates `self.models[model_idx].transform` to `transform` and marks all Setup operations
     /// `Dirty` so regenerated toolpaths reflect the new CAD/mesh pose.
-    pub fn apply_model_transform(&mut self, model_idx: usize, transform: ModelTransform) -> bool {
+    pub(crate) fn apply_model_transform(
+        &mut self,
+        model_idx: usize,
+        transform: ModelTransform,
+    ) -> bool {
         let Some(entry) = self.models.get_mut(model_idx) else {
             return false;
         };
@@ -657,7 +661,11 @@ impl ProjectDocument {
     /// Associates this project with `machine` and optionally syncs each setup's
     /// default post-processor (and 4th-axis chuck defaults when rotary is enabled)
     /// without removing already-embedded project tools.
-    pub fn apply_machine_defaults(&mut self, machine: &MachineDefinition, sync_setups: bool) {
+    pub(crate) fn apply_machine_defaults(
+        &mut self,
+        machine: &MachineDefinition,
+        sync_setups: bool,
+    ) {
         self.machine_id = Some(machine.id.clone());
         if sync_setups {
             for setup in &mut self.setups {
@@ -794,7 +802,7 @@ impl ProjectDocument {
         }
     }
 
-    pub fn sort_tools_deterministically(&mut self) {
+    pub(crate) fn sort_tools_deterministically(&mut self) {
         self.tools.sort_by(|a, b| {
             a.tool_number
                 .cmp(&b.tool_number)

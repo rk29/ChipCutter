@@ -128,6 +128,23 @@ fn dispatch_p53(
 }
 
 fn when_p53_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.p58.has_pending_undo {
+        match world.dispatch_p58(crate::driver::p58_types::P58CommandRequest::Undo)? {
+            crate::driver::p58_types::P58CommandOutcome::Undone { label } => {
+                world.record_observation(
+                    "undo_label",
+                    label.clone().unwrap_or_else(|| "<none>".to_string()),
+                );
+                world.p53.last_undo_label = label;
+                return Ok(());
+            }
+            other => {
+                return Err(StepError::Execution(format!(
+                    "unexpected p58 Undo outcome: {other:?}"
+                )));
+            }
+        }
+    }
     if world.p57.has_pending_undo {
         match world.dispatch_p57(crate::driver::p57_types::P57CommandRequest::Undo)? {
             crate::driver::p57_types::P57CommandOutcome::Undone { label } => {

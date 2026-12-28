@@ -219,7 +219,7 @@ pub(super) fn when_reload_revised_step_with_removed_bore(
     )?;
     world.mark_driver_exercised();
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(outcome.cad_doc);
     world.set_primary_model_bytes("bdd_reload_missing_v2.step", step_v2.into_bytes());
     world.cad_revision = world.cad_revision.saturating_add(1);
@@ -628,7 +628,7 @@ pub(super) fn when_import_triangle_mesh_inch_override(
     let mut entry = chip_project::ModelEntry::new("mesh_1", &file_name, compute_sha256_hex(&bytes));
     entry.unit_override = Some(MeshUnitKind::Inch);
     proj.models.push(entry);
-    world.project = Some(proj);
+    world.install_project(proj);
     world.set_primary_model_bytes(file_name, bytes);
     world.cad_doc = Some(doc);
     Ok(())
@@ -908,7 +908,7 @@ fn when_load_model_with_transform(world: &mut BddWorld, args: &StepArgs) -> Resu
             chip_project::ModelEntry::new("xf_model", &file_name, compute_sha256_hex(&raw_bytes));
         entry.transform = xf;
         proj.models.push(entry);
-        world.project = Some(proj);
+        world.install_project(proj);
         world.set_primary_model_bytes(file_name, raw_bytes);
     }
     world.cad_doc = Some(doc);

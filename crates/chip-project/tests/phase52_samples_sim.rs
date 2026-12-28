@@ -6,12 +6,13 @@
 //! - `vertical-wall-bar-rounding`: single vertical convex cylindrical & planar face open pockets
 //! - `stl-prismatic-25d`: pure-Rust binary STL 2.5D feature extraction + full 2.5D CAM pipeline
 
+mod common;
+
 use chip_cad::{SurfaceKind, load_model_bytes_cad_doc};
 use chip_cam::SegmentMotion3D;
 use chip_demos::{SampleBuildContext, SampleId};
 use chip_project::{
-    SetupSimRequest, ToolpathCache, compute_sha256_hex, generate_project_blocking,
-    simulate_project_setup, validate_project,
+    SetupSimRequest, ToolpathCache, compute_sha256_hex, simulate_project_setup, validate_project,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
 use chip_tools::default_starter_tool_library;
@@ -48,7 +49,7 @@ fn verify_sample_end_to_end(sample_id: SampleId, engine: SimEngineKind) {
 
     // 2. Toolpath generation (0 errors across all operations)
     let mut cache = ToolpathCache::new(32);
-    let gen_rep = generate_project_blocking(&mut proj, &doc, &mut cache, 1);
+    let gen_rep = common::run_generate_blocking(&mut proj, &doc, &mut cache, 1);
     assert!(
         gen_rep.is_ok(),
         "[{slug}] toolpath generation errors: {:?}",

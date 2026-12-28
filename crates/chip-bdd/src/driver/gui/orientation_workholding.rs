@@ -33,9 +33,8 @@ impl GuiDriver {
             .app
             .add_rotary_module_fixture_headless(setup_idx, preset, include_tailstock)
             .map_err(StepError::Execution)?;
-        if let FixtureKind::RotaryModule(rot) =
-            &mut self.app.project_mut().setups[setup_idx].fixtures[f_idx].kind
-        {
+        let mut updated_fix = self.app.project().setups[setup_idx].fixtures[f_idx].clone();
+        if let FixtureKind::RotaryModule(rot) = &mut updated_fix.kind {
             if let Some(chuck) = chuck_override {
                 rot.chuck_kind = chuck;
             }
@@ -44,6 +43,14 @@ impl GuiDriver {
             }
             rot.include_tailstock = include_tailstock;
         }
+        self.app
+            .execute_project_command_headless(chip_project::ProjectCommand::UpdateFixture {
+                setup_idx,
+                fixture_idx: f_idx,
+                fixture: Box::new(updated_fix),
+                undo_label: None,
+            })
+            .map_err(|e| StepError::Execution(format!("UpdateFixture rotary module: {e}")))?;
         *project = self.app.project().clone();
         Ok(f_idx)
     }

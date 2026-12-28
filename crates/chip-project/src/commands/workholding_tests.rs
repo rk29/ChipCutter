@@ -207,8 +207,12 @@ fn d4_all_15_commands_serde_roundtrip() {
 #[test]
 fn add_fixture_allocates_collision_free_ids_syncs_rotary_chuck_and_dirties_carryover() {
     let mut session = make_session_with_carryover_and_unrelated();
-    session.legacy_doc_mut().setups[0].rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-    session.legacy_doc_mut().setups[0].rotary.axis = RotaryAxisKind::XAxis;
+    {
+        let (mut doc, hist) = session.into_parts();
+        doc.setups[0].rotary.mode = RotaryDriveMode::Simultaneous4Axis;
+        doc.setups[0].rotary.axis = RotaryAxisKind::XAxis;
+        session = ProjectSession::from_parts(doc, hist);
+    }
 
     // 1. Add fixture model with auto-ID, delete first, add another -> collision-free IDs!
     let mut model_fix_a = FixtureBody::default_toe_clamp("", "Clamp A", DVec2::new(20.0, 0.0), 0.0);
@@ -754,12 +758,16 @@ fn plate_hardware_prevalidates_slots_preserves_clamp_dims_and_resets_wcs_datum_p
     assert_eq!(session.undo_len(), undo_before);
 
     // Anchor WCS to pin2, then RemovePlateHardware(pin2_id) -> resets WCS to StockBoxPoint + dirties carryover
-    session.legacy_doc_mut().setups[0].wcs.origin = WcsOriginMode::FixtureDatumPin {
-        fixture_id: "plate_1".to_string(),
-        pin_id: pin2_id.clone(),
-        z_datum: PinWcsZDatum::PlateTop,
-    };
-    session.legacy_doc_mut().setups[1].operations[0].runtime_status = OperationStatus::Clean;
+    {
+        let (mut doc, hist) = session.into_parts();
+        doc.setups[0].wcs.origin = WcsOriginMode::FixtureDatumPin {
+            fixture_id: "plate_1".to_string(),
+            pin_id: pin2_id.clone(),
+            z_datum: PinWcsZDatum::PlateTop,
+        };
+        doc.setups[1].operations[0].runtime_status = OperationStatus::Clean;
+        session = ProjectSession::from_parts(doc, hist);
+    }
     let rem = session
         .execute(ProjectCommand::RemovePlateHardware {
             setup_idx: 0,

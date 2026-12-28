@@ -50,10 +50,10 @@ impl GuiDriver {
         let v1_path = TempWorkspacePool::write_file(&dir, v1_file_name, v1_step_bytes)?;
         let v2_path = TempWorkspacePool::write_file(&dir, v2_file_name, v2_step_bytes)?;
 
-        self.app.import_step_headless(&v1_path).map_err(|e| {
+        let doc_v1 = self.app.import_step_headless(&v1_path).map_err(|e| {
             StepError::Execution(format!("GUI load Rev 1 STEP '{v1_file_name}': {e}"))
         })?;
-        *self.app.project_mut() = project.clone();
+        self.install_scene_for_driver(project, &doc_v1, 1, &chip_project::ToolpathCache::new(8), 0);
         self.app.set_project_dir_headless(Some(&dir));
 
         let _permit = GuiWorkerPermit::acquire();

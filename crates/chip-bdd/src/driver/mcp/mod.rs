@@ -22,6 +22,7 @@ mod p54_ops;
 mod p55_ops;
 mod p56_ops;
 mod p57_ops;
+mod p58_ops;
 mod remediation_r1;
 mod sim_post_bundle;
 mod workholding;
@@ -1663,6 +1664,18 @@ impl BddDriver for McpDriver {
         req: crate::driver::p57_types::P57CommandRequest,
     ) -> Result<crate::driver::p57_types::P57CommandOutcome, StepError> {
         self.p57_execute_impl(project, model_files, req)
+    }
+
+    fn p58_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+        _cad_doc: Option<&CadDocument>,
+        _cad_revision: u64,
+        _cache: &mut ToolpathCache,
+        req: crate::driver::p58_types::P58CommandRequest,
+    ) -> Result<crate::driver::p58_types::P58CommandOutcome, StepError> {
+        self.p58_execute_impl(project, model_files, req)
     }
 
     fn is_prefix_snapshot_eligible(&self) -> bool {

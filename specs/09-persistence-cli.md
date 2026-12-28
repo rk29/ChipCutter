@@ -326,3 +326,12 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
   - Routes `project set-properties|swap-machine|apply-presets`, `tools add|edit|remove|prune|sync|import-fusion|preset add|edit|remove` (project scope), `import-2d` (append mode), and `sketch create|add-entity|edit-entity|move-entity|remove-entity|remove|transform|rebuild|import-2d` exclusively through one-shot `ProjectSession::execute_with_context` sessions—eliminating all `6` counted D7/D6 CLI sites plus all `14` hidden `ToolStore::Project` and `let mut doc` sketch sites.
   - Fixes CLI `display_units` parametric sketch expression re-evaluation, `tools remove --force` Rest/carryover dirtying, `sketch rebuild` (all-sketches mode) dependent-op dirtying, collision-free sketch/entity IDs after deletion, and emits additive `invalidated_setup_ids` / `invalidated_op_ids` fields in `--json` payloads while keeping `cli_docs_parity` and `cli_skill_parity` green and `size_of::<Cli>() <= 64`.
 - **Zero-Slack Encapsulation Ratchet:** Drops `chip-cli` escape hatches from `18 -> 12` (`0` `legacy_doc_mut` / `0` `legacy_doc_and_history_mut` / **`0` `&mut ProjectDocument`** / `12` `let mut proj`).
+
+---
+
+## Front-End Encapsulation Lockout: Model, Reload, Persistence, & Filtered Generation (`p58-m3`, `p58-m5`)
+
+- **Zero Direct Sites Across `chip-cli` (`0 / 0 / 0 / 0`):**
+  - Migrates `project new|save|add-model|remove-model`, `transform-model` (project-level), `reload-step`, `import-2d --new-project`, `import-mesh`, `generate`, `validate`, `simulate`, and `build` onto `ProjectSession` (`ProjectSession::{create_new, save_to_path}`, D8 `AddModel`/`RemoveModel`/`TransformModel`/`ReloadModelCad`, and D9 `GenerationScope` / `generate_blocking_with_parts_filtered`).
+  - `project save --output <dest>` delegates directly to `ProjectSession::save_to_path`, normalizing model paths, 2D sketch `source_asset` paths, and custom font paths relative to the destination directory while preserving `builtin://sample/...` URIs and deterministic sorted tool tables.
+  - `generate --op <id>` / `--setup <sel>` runs strictly through read-only `GenerationScope` (never mutating `op.suppressed`, retiring the final `NON_LIFECYCLE_ALLOWLIST` entry in `command_encapsulation_guard.rs`) and reports exact `executed_op_ids` (target + upstream Rest dependencies) in `GenerateReportJson` while preserving `size_of::<Cli>() <= 64`, `cli_docs_parity`, and `cli_skill_parity`.

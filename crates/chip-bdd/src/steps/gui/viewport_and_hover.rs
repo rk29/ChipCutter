@@ -92,7 +92,7 @@ pub(super) fn given_open_project_with_sketch_in_browser(
         }
     }
 
-    world.project = Some(project);
+    world.install_project(project);
     world.browser_hover = Some(BrowserHoverState {
         browser: HeadlessBrowserSession::new().with_screen_size(360.0, 960.0),
         sketch_idx: target_idx,
@@ -516,7 +516,7 @@ fn given_open_carryover_project_with_sketches_toolpaths_and_sim(
     })
     .map_err(|e| StepError::Execution(format!("viewport scenario multi-setup sim failed: {e}")))?;
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(doc);
     world.active_setup_idx = 1; // Inspect the carryover-chained Setup 2!
     world.sim_results = sims;

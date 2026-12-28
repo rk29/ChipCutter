@@ -441,7 +441,7 @@ fn prefix_cache_preserves_in_process_undo_history() {
             .map(|m| m.material_id.as_str()),
         Some("delrin")
     );
-    world.project = Some(proj.clone());
+    world.install_project(proj.clone());
 
     let Some(snap) = PrefixSnapshot::capture_from_world(&world) else {
         panic!("InProcess world with UndoHistory must be snapshot-eligible");

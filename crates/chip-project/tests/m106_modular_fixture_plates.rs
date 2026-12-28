@@ -247,7 +247,7 @@ fn plate_mutations_snap_slots_enforce_single_datum_and_invalidate_cache_hashes()
     }
 
     // Update Pin 1 back to reference datum -> clears Pin 2
-    session.legacy_doc_mut().setups[0].operations[0].runtime_status = OperationStatus::Clean;
+    session.set_operation_runtime_status(0, 0, OperationStatus::Clean);
     session
         .execute(ProjectCommand::UpdatePlateDowelPin {
             setup_idx: 0,

@@ -824,7 +824,7 @@ pub(super) fn when_reload_revised_step_with_shifted_loop_edge(
     world.cad_revision += 1;
     world.model_files.clear();
     world.set_primary_model_bytes(v2_name, v2_bytes);
-    world.project = Some(project);
+    world.install_project(project);
 
     let st = &mut world.cad_state.p44_m4;
     st.periodic_reload_report = Some(outcome.report);

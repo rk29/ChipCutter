@@ -134,7 +134,7 @@ fn given_local_automation_server_running_with_project(
     let project = ProjectDocument::new(&project_name);
     world.driver.mcp_http_start_server(&project, None, 120)?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     world.mcp_http_sessions.project_name = project_name;
     Ok(())
 }

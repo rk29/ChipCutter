@@ -136,7 +136,7 @@ fn when_start_background_toolpath_generation(world: &mut BddWorld) -> Result<(),
         &mut world.toolpath_cache,
         Some(setup_idx),
     );
-    world.project = Some(project);
+    world.install_project(project);
     let outcome = res?;
     world.mark_driver_exercised();
     world.project_state.p45_m3.bg_gen_outcome = Some(outcome);
@@ -282,7 +282,7 @@ fn when_start_and_cancel_background_generation(world: &mut BddWorld) -> Result<(
         &mut world.toolpath_cache,
         setup_idx,
     );
-    world.project = Some(project);
+    world.install_project(project);
     let outcome = res?;
     world.mark_driver_exercised();
     world.project_state.p45_m3.bg_cancel_outcome = Some(outcome);
@@ -430,11 +430,9 @@ fn when_edit_cutting_params_on_second_op(world: &mut BddWorld) -> Result<(), Ste
     )?;
     world.mark_driver_exercised();
 
-    world.toolpath_cache.reconcile_project_statuses(
-        &mut project,
-        world.cad_revision,
-        &HashSet::new(),
-    );
+    let mut session = chip_project::ProjectSession::new(project);
+    session.reconcile_runtime_statuses(&world.toolpath_cache, world.cad_revision, &HashSet::new());
+    let project = session.into_document();
 
     let op0_hash_after_edit =
         compute_operation_input_hash(&project, setup_idx, 0, world.cad_revision)
@@ -483,7 +481,7 @@ fn when_edit_cutting_params_on_second_op(world: &mut BddWorld) -> Result<(), Ste
         op0_status_after_keepout: None,
         op1_status_after_keepout: None,
     });
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 
@@ -575,7 +573,7 @@ fn when_link_keepout_and_regenerate_toolpaths(world: &mut BddWorld) -> Result<()
     })?;
     world.mark_driver_exercised();
     if !outcome.is_ok() {
-        world.project = Some(project);
+        world.install_project(project);
         return Err(StepError::Execution(format!(
             "regeneration after keepout failed: {:?}",
             outcome.errors
@@ -619,7 +617,7 @@ fn when_link_keepout_and_regenerate_toolpaths(world: &mut BddWorld) -> Result<()
         op1_status_after_keepout: Some(op1_status_after_keepout),
     });
 
-    world.project = Some(project);
+    world.install_project(project);
     Ok(())
 }
 

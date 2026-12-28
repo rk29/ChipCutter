@@ -1016,7 +1016,7 @@ fn given_3axis_machine_limit_violation_project(
     setup.operations.push(op);
     project.setups = vec![setup];
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(CadDocument::empty());
     world.primary_model_bytes = None;
     Ok(())

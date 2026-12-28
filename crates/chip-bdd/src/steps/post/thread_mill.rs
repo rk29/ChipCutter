@@ -412,7 +412,7 @@ pub(crate) fn setup_internal_and_external_thread_mill_ops(
     setup.operations = vec![op_int, op_ext];
     project.setups = vec![setup_prep, setup];
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(CadDocument::empty());
     world.post_state.thread_tool = Some(tm);
     world.post_state.thread_pitch_mm = pitch;

@@ -1364,7 +1364,7 @@ impl ToolpathCache {
 
     /// Synchronizes every operation's runtime `Clean` / `Dirty` / `Generating` / `Error` status
     /// against `self` and `in_flight_ops`.
-    pub fn reconcile_project_statuses(
+    pub(crate) fn reconcile_project_statuses(
         &self,
         project: &mut ProjectDocument,
         cad_revision: u64,

@@ -748,7 +748,7 @@ fn given_project_with_loop_and_face_ops(world: &mut BddWorld) -> Result<(), Step
     project.setups = vec![setup, setup2];
 
     world.cad_doc = Some(doc_v1);
-    world.project = Some(project.clone());
+    world.install_project(project.clone());
     world.set_primary_model_bytes("reload_warn_v1.step", v1_bytes.clone());
     let st = &mut world.cad_state.p45_m3;
     st.reload_warn_plate_size = [lx, ly, lz];

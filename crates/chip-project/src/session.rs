@@ -142,10 +142,10 @@ impl OpenedProjectSession {
 
 /// Single authoritative session owner pairing a private [`ProjectDocument`] with [`UndoHistory`].
 ///
-/// Mutating commands go through [`Self::execute`], which validates every precondition before
-/// recording an Undo snapshot or mutating `self.doc`. Unmigrated domains can temporarily use the
-/// explicitly named `legacy_*_mut()` bridge methods, which are mechanically ratcheted down across
-/// migration phases.
+/// All mutating project operations execute through [`Self::execute`] / [`Self::execute_with_context`]
+/// or the canonical D8/D9 lifecycle, persistence, and runtime-status methods on [`ProjectSession`],
+/// enforcing identical validation, invalidation, path normalization, and atomic Undo/Redo snapshots
+/// across desktop GUI, CLI, and MCP with zero raw mutable document escape hatches.
 #[derive(Debug, Clone)]
 pub struct ProjectSession {
     doc: ProjectDocument,
@@ -501,13 +501,21 @@ impl ProjectSession {
         cache: &mut ToolpathCache,
         cad_revision: u64,
     ) -> BatchGenerationReport {
-        crate::dispatcher::generate_project_blocking_in_dir(
-            &mut self.doc,
-            cad_doc,
-            project_dir,
-            cache,
-            cad_revision,
-        )
+        match project_dir {
+            Some(dir) => crate::dispatcher::generate_project_blocking_in_dir(
+                &mut self.doc,
+                cad_doc,
+                Some(dir),
+                cache,
+                cad_revision,
+            ),
+            None => crate::dispatcher::generate_project_blocking(
+                &mut self.doc,
+                cad_doc,
+                cache,
+                cad_revision,
+            ),
+        }
     }
 
     /// Synchronously generates all non-suppressed operations across a multi-model project in
@@ -620,27 +628,6 @@ impl ProjectSession {
     /// Clears both the Undo and Redo stacks without modifying the document.
     pub fn clear_history(&mut self) {
         self.history.clear();
-    }
-
-    /// Audited transitional mutable access to [`ProjectDocument`] for domains not yet migrated to
-    /// [`ProjectCommand`].
-    #[inline]
-    pub fn legacy_doc_mut(&mut self) -> &mut ProjectDocument {
-        &mut self.doc
-    }
-
-    /// Audited transitional mutable access to [`UndoHistory`] for domains not yet migrated to
-    /// [`ProjectCommand`].
-    #[inline]
-    pub fn legacy_history_mut(&mut self) -> &mut UndoHistory {
-        &mut self.history
-    }
-
-    /// Audited transitional simultaneous mutable access to [`ProjectDocument`] and [`UndoHistory`]
-    /// for legacy UI panels that borrow both during the piecewise migration.
-    #[inline]
-    pub fn legacy_doc_and_history_mut(&mut self) -> (&mut ProjectDocument, &mut UndoHistory) {
-        (&mut self.doc, &mut self.history)
     }
 
     /// Validates and executes `cmd` atomically against the owned document and Undo history using

@@ -19,6 +19,8 @@
 //!    outperforming centerline `Rotary2Linear` on overhanging helical grooves with `0` gouges,
 //!    smooth bounded cross-axis motion, and CPU vs. GPU parity.
 
+mod common;
+
 use std::sync::atomic::AtomicBool;
 
 use chip_cad::{MeshImportOptions, load_mesh_cad_document};
@@ -34,7 +36,7 @@ use chip_fixtures::{sample_helical_flute_shaft_stl_bytes, sample_triple_helix_lo
 use chip_math::{DisplayUnit, ParamLength};
 use chip_project::{
     ModelEntry, ProjectDocument, SetupSimRequest, ToolpathCache, compute_sha256_hex,
-    generate_project_blocking, resolve_kinematics_for_key, simulate_project_setup,
+    resolve_kinematics_for_key, simulate_project_setup,
 };
 use chip_sim::{
     MachineKinematicsConfig, SetupSimulationInput, SimComputeBackendChoice, SimEngineKind,
@@ -242,7 +244,7 @@ fn m73_triple_helix_indexed_3plus1_volumetric_carryover_cpu_gpu_parity() {
 
     let mut proj_raw = build_proj(false);
     let mut cache_raw = ToolpathCache::new(32);
-    let rep_raw = generate_project_blocking(&mut proj_raw, &doc, &mut cache_raw, 1);
+    let rep_raw = common::run_generate_blocking(&mut proj_raw, &doc, &mut cache_raw, 1);
     assert!(rep_raw.is_ok(), "raw errors: {:?}", rep_raw.errors);
     let raw_cut_120_240: f64 = rep_raw.generated[1..3]
         .iter()
@@ -251,7 +253,7 @@ fn m73_triple_helix_indexed_3plus1_volumetric_carryover_cpu_gpu_parity() {
 
     let mut proj_rest = build_proj(true);
     let mut cache_rest = ToolpathCache::new(32);
-    let rep_rest = generate_project_blocking(&mut proj_rest, &doc, &mut cache_rest, 1);
+    let rep_rest = common::run_generate_blocking(&mut proj_rest, &doc, &mut cache_rest, 1);
     assert!(rep_rest.is_ok(), "rest errors: {:?}", rep_rest.errors);
     let rest_cut_120_240: f64 = rep_rest.generated[1..3]
         .iter()

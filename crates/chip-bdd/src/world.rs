@@ -162,6 +162,7 @@ pub struct BddWorld {
     pub p55: crate::driver::p55_types::P55CommandState,
     pub p56: crate::driver::p56_types::P56CommandState,
     pub p57: crate::driver::p57_types::P57CommandState,
+    pub p58: crate::driver::p58_types::P58CommandState,
 }
 
 impl BddWorld {
@@ -230,6 +231,7 @@ impl BddWorld {
             p55: Default::default(),
             p56: Default::default(),
             p57: Default::default(),
+            p58: Default::default(),
         }
     }
 
@@ -362,6 +364,30 @@ impl BddWorld {
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let cad_doc = self.cad_doc.as_ref();
         let res = self.driver.p57_execute(
+            &mut project,
+            &self.model_files,
+            cad_doc,
+            self.cad_revision,
+            &mut self.toolpath_cache,
+            req,
+        );
+        self.project = Some(project);
+        self.driver_invoked = true;
+        res
+    }
+
+    /// Dispatches a CAD Model Management, Reload, Persistence (`D8`), or Filtered Generation
+    /// (`D9`) command parity request through `self.driver` with clean split borrows.
+    pub fn dispatch_p58(
+        &mut self,
+        req: crate::driver::p58_types::P58CommandRequest,
+    ) -> Result<crate::driver::p58_types::P58CommandOutcome, StepError> {
+        let mut project = self
+            .project
+            .take()
+            .unwrap_or_else(|| ProjectDocument::new("Pending Project"));
+        let cad_doc = self.cad_doc.as_ref();
+        let res = self.driver.p58_execute(
             &mut project,
             &self.model_files,
             cad_doc,

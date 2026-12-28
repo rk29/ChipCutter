@@ -1,4 +1,4 @@
-@ignore @project @cad
+@project @cad
 Feature: Model Management and Associative CAD Reload Command Parity
   As a CNC Machinist
   I want adding, removing, transforming, updating metadata for, and associatively reloading CAD models to enforce collision-free identifiers, complete fixture and pattern reference cleanup, carryover invalidation, strict re-selection rejection, and Undo parity across desktop, command-line, and automation interfaces

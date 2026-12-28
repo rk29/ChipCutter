@@ -6,6 +6,8 @@
 //! - `OperationInputHash` cache invalidation on avoid/shared/fixture mutations
 //! - Validation diagnostics (`validation.rs`) and associative STEP reload (`reload.rs`)
 
+mod common;
+
 use chip_cad::{CadDocument, CadKernel, MonstertruckKernel, SurfaceKind, TopologyGraph};
 use chip_cam::{
     BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, GeometrySelectionItem,
@@ -16,7 +18,7 @@ use chip_fixtures::sample_multi_feature_bracket_step;
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, ParamLength};
 use chip_project::{
     ProjectCommand, ProjectDocument, ProjectSession, ToolpathCache, compute_operation_input_hash,
-    generate_project_blocking, rebind_project_to_reloaded_cad, validate_project,
+    validate_project,
 };
 use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{CutterGeometry, Tool, ToolId, default_starter_tool_library};
@@ -217,7 +219,7 @@ fn shared_avoid_region_cross_setup_linking_suppress_toggle_and_remove_cleanup() 
     let cad = CadDocument::empty();
     let mut cache = ToolpathCache::new(16);
     assert!(
-        generate_project_blocking(&mut project, &cad, &mut cache, 1).is_ok(),
+        common::run_generate_blocking(&mut project, &cad, &mut cache, 1).is_ok(),
         "cross-setup generation failed"
     );
 
@@ -255,7 +257,7 @@ fn shared_avoid_region_cross_setup_linking_suppress_toggle_and_remove_cleanup() 
             compute_operation_input_hash(&project, s, 0, 1).unwrap()
         );
     }
-    cache.reconcile_project_statuses(&mut project, 1, &Default::default());
+    common::run_reconcile_statuses(&mut project, &cache, 1, &Default::default());
     assert_eq!(
         project.setups[0].operations[0].runtime_status,
         OperationStatus::Dirty
@@ -265,7 +267,7 @@ fn shared_avoid_region_cross_setup_linking_suppress_toggle_and_remove_cleanup() 
         OperationStatus::Dirty
     );
 
-    assert!(generate_project_blocking(&mut project, &cad, &mut cache, 1).is_ok());
+    assert!(common::run_generate_blocking(&mut project, &cad, &mut cache, 1).is_ok());
     let (_, tp_face2_sup) = cache.get_for_operation(&project, 1, 0, 1).unwrap();
     assert!(count_cutting_samples_inside_rect(&tp_face2_sup, -5.0, -5.0, 5.0, 5.0) > 0);
 
@@ -304,6 +306,11 @@ fn cache_hash_invalidation_and_validation_and_step_reload_for_avoid_regions() {
         .unwrap();
 
     let mut project = ProjectDocument::new("Hash & Validation Test");
+    project.models.push(chip_project::ModelEntry::new(
+        "model_1",
+        "bracket.step",
+        "sha_v1",
+    ));
     let tool = flat_tool("flat_6", 1, 6.0, 18.0, 30.0);
     project.tools.push(tool.clone());
     project.setups[0].wcs.origin = WcsOriginMode::ModelBoxPoint {
@@ -401,7 +408,7 @@ fn cache_hash_invalidation_and_validation_and_step_reload_for_avoid_regions() {
     {
         binding.last_index = 9999;
     }
-    let reload_rep = rebind_project_to_reloaded_cad(&mut project, 0, &doc, &topo, "sha_v2", None);
+    let reload_rep = common::run_reload_cad(&mut project, 0, &doc, &topo, "sha_v2", None);
     assert_eq!(
         reload_rep.needs_repick_count, 0,
         "reload report: {reload_rep:?}"

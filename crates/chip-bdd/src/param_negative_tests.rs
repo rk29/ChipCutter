@@ -388,7 +388,7 @@ fn seed_synthetic_sim_world(id: &str, diagnostics: Vec<SimDiagnostic>) -> BddWor
     };
     sim.diagnostics = diagnostics.clone();
     proj.setups = vec![setup];
-    world.project = Some(proj);
+    world.install_project(proj);
     world.cad_doc = Some(empty_doc);
     world.sim_results.push(sim);
     world.driver_sim_results.push(make_driver_sim(diagnostics));
@@ -571,7 +571,7 @@ fn negative_suppression_output_template_rejects_leaked_suppressed_op() {
     sup.suppressed = true;
     setup.operations.push(sup);
     project.setups = vec![setup];
-    world.project = Some(project);
+    world.install_project(project);
 
     // Defective state: suppressed op appeared in generated toolpath cache AND in posted G-code.
     world.cam_3d.lifecycle = Some(OperationLifecycleState {
@@ -684,7 +684,7 @@ fn negative_undo_restore_scope_template_rejects_unrestored_preset_and_project_st
 
     // Failing undo/redo current-snapshot check -> MUST fail.
     let mut proj_world = fresh_world("neg/undo_project");
-    proj_world.project = Some(chip_project::ProjectDocument::new("Modified Job"));
+    proj_world.install_project(chip_project::ProjectDocument::new("Modified Job"));
     proj_world.gui_state.history_snaps = vec![
         chip_project::ProjectDocument::new("Initial Job"),
         chip_project::ProjectDocument::new("Expected Pre-Edit Job"),

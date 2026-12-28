@@ -797,24 +797,24 @@ where
 fn store_parity_outcome(world: &mut BddWorld, outcome: CliParityOutcome) -> Result<(), StepError> {
     match outcome {
         CliParityOutcome::ProjectSetup(cap, final_proj) => {
-            world.project = Some(final_proj);
+            world.install_project(final_proj);
             world.cli_full_parity.project_setup = Some(cap);
         }
         CliParityOutcome::SetupCrud(cap, final_proj) => {
-            world.project = Some(final_proj);
+            world.install_project(final_proj);
             world.cli_full_parity.setup_crud = Some(cap);
         }
         CliParityOutcome::OpKeepout(cap, final_proj) => {
-            world.project = Some(final_proj);
+            world.install_project(final_proj);
             world.cli_full_parity.op_keepout = Some(cap);
         }
         CliParityOutcome::ToolsCrud(cap, final_proj) => {
-            world.project = Some(final_proj);
+            world.install_project(final_proj);
             world.cli_full_parity.tools_crud = Some(cap);
         }
         CliParityOutcome::WorkholdingSamples(cap, maybe_proj) => {
             if let Some(p) = maybe_proj {
-                world.project = Some(p);
+                world.install_project(p);
             }
             world.cli_full_parity.workholding_samples = Some(cap);
         }

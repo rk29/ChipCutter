@@ -62,8 +62,9 @@ impl InProcessDriver {
             register_fixture_model: None,
             undo_label: None,
         });
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         match res {
             Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) => Ok(fixture_idx),
             Ok(other) => Err(StepError::Execution(format!(
@@ -106,8 +107,9 @@ impl InProcessDriver {
             patch: None,
             undo_label: Some("Set Setup Model Pose".to_string()),
         });
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         res.map_err(|e| StepError::Execution(format!("SetSetupModelPose failed: {e}")))?;
         Ok(())
     }
@@ -139,8 +141,9 @@ impl InProcessDriver {
             stock: None,
             stock_transform: Some(transform),
         });
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         res.map_err(|e| StepError::Execution(format!("ConfigureSetupStock failed: {e}")))?;
         Ok(())
     }

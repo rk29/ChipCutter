@@ -11,9 +11,9 @@ use chip_machines::MachineDefinition;
 use chip_math::DVec3;
 use chip_post::PostOutputFile;
 use chip_project::{
-    AllSetupsSimRequest, BundleError, ProjectDocument, ProjectIoError, ProjectValidationReport,
-    SetupPostRequest, SetupSimRequest, ToolpathCache, collect_ready_setup_operations,
-    export_chipz_bundle, generate_project_blocking, load_project_part_cads,
+    AllSetupsSimRequest, BundleError, ProjectDocument, ProjectIoError, ProjectSession,
+    ProjectValidationReport, SetupPostRequest, SetupSimRequest, ToolpathCache,
+    collect_ready_setup_operations, export_chipz_bundle, load_project_part_cads,
     post_process_project_setup, resolve_setup_kinematics, simulate_all_setups,
     simulate_project_setup, simulate_project_setup_with_parts, unpack_chipz_bundle,
     validate_project, validate_project_with_machine, validate_project_with_machine_and_parts,
@@ -264,7 +264,9 @@ impl InProcessDriver {
         cache: &mut ToolpathCache,
         _model_bytes: Option<(&str, &[u8])>,
     ) -> Result<Vec<DriverSimResult>, StepError> {
-        let batch = generate_project_blocking(project, cad_doc, cache, cad_revision);
+        let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        let batch = session.generate_blocking(cad_doc, None, cache, cad_revision);
+        *project = session.into_document();
         if !batch.is_ok() {
             return Err(StepError::Execution(format!(
                 "toolpath generation errors before multi-setup sim: {:?}",

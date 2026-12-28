@@ -8,7 +8,10 @@ use chip_cad::{
     load_model_entry_cad_doc_transformed,
 };
 use chip_math::DEFAULT_TESS_CHORD_TOL_MM;
-use chip_project::{ProjectDocument, compute_sha256_hex, rebind_project_to_reloaded_cad};
+use chip_project::{
+    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
+    compute_sha256_hex,
+};
 use chip_sketch::{
     DxfImportOptions, DxfImportReport, SvgImportOptions, SvgImportReport, VectorImportUnits,
     import_dxf_bytes, import_svg_bytes,
@@ -51,14 +54,37 @@ impl InProcessDriver {
             .map_err(|e| StepError::Execution(format!("load Rev 2 STEP '{v2_file_name}': {e}")))?;
         let topo_v2 = TopologyGraph::build(&doc_v2);
         let sha_v2 = compute_sha256_hex(v2_step_bytes);
-        let report = rebind_project_to_reloaded_cad(
-            project,
-            0,
-            &doc_v2,
-            &topo_v2,
-            &sha_v2,
-            Some(v2_file_name.to_string()),
+        let mut session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.undo_history),
         );
+        let mut qctx = QueryContext::empty();
+        qctx.primary_cad = Some(&doc_v2);
+        qctx.reload_topo = Some(&topo_v2);
+        let res = session.execute_with_context(
+            ProjectCommand::ReloadModelCad {
+                model_idx: 0,
+                new_sha256: sha_v2,
+                new_stored_path: Some(v2_file_name.to_string()),
+                allow_needs_repick: true,
+                undo_label: Some("Reload STEP Model".to_string()),
+            },
+            &qctx,
+        );
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
+        let report = match res {
+            Ok(CommandOutcome::ModelCadReloaded { report, .. }) => report,
+            Ok(other) => {
+                return Err(StepError::Execution(format!(
+                    "unexpected ReloadModelCad outcome: {other:?}"
+                )));
+            }
+            Err(e) => {
+                return Err(StepError::Execution(format!("ReloadModelCad failed: {e}")));
+            }
+        };
         Ok(DriverReloadOutcome {
             cad_doc: doc_v2,
             report,

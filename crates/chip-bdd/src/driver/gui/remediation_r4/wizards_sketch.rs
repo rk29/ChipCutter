@@ -298,8 +298,7 @@ fn seed_all_entity_sketch(
         }),
     });
     sk.rebuild_regions(None);
-    app.project_mut().sketches.push(sk);
-    let sk_idx = app.project().sketches.len() - 1;
+    let sk_idx = app.add_sketch_headless(sk);
     app.set_inspector_focus(InspectorFocus::Sketch { sketch_idx: sk_idx });
     Ok(sk_idx)
 }

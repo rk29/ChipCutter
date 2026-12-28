@@ -1065,4 +1065,44 @@ impl ChipCutterApp {
         self.invalidate_headless_preview_caches();
         Ok(res)
     }
+
+    /// Generates operations matching read-only [`chip_project::GenerationScope`] (plus transitive
+    /// upstream Rest Machining dependencies) through `tab.doc_session` without mutating
+    /// `op.suppressed` or unrelated operations.
+    pub fn generate_scoped_headless(
+        &mut self,
+        setup_filter: Option<&str>,
+        op_filter: Option<&str>,
+    ) -> Result<chip_project::BatchGenerationReport, chip_project::CommandError> {
+        let part_cads = self.part_cad_docs_headless();
+        let report = {
+            let tab = self.ensure_active_tab_mut();
+            let scope = chip_project::GenerationScope::from_filters(
+                tab.doc_session.doc(),
+                setup_filter,
+                op_filter,
+            )?;
+            let cad_rev = tab.effective_cad_arc().map_or(1, |(_, r)| r);
+            let proj_dir = tab.active_project_dir().map(std::path::Path::to_path_buf);
+            let mut effective_parts = part_cads;
+            if effective_parts.is_empty()
+                && let Some((doc, _)) = tab.effective_cad_arc()
+            {
+                let pid = tab
+                    .project()
+                    .primary_part_model()
+                    .map_or_else(|| "model_1".to_string(), |m| m.id.clone());
+                effective_parts.insert(pid, (*doc).clone());
+            }
+            tab.doc_session.generate_blocking_with_parts_filtered(
+                &effective_parts,
+                proj_dir.as_deref(),
+                &mut tab.toolpath_cache,
+                cad_rev,
+                &scope,
+            )
+        };
+        self.invalidate_headless_preview_caches();
+        Ok(report)
+    }
 }

@@ -314,7 +314,7 @@ pub(super) fn when_sim_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepE
         }
         sim_results.push(sim);
     }
-    world.project = Some(proj_low.clone());
+    world.install_project(proj_low.clone());
     world.cad_doc = Some(st.doc.clone());
     world.toolpath_cache = st.cache_low.clone();
     world.driver_sim_results = sim_results;
@@ -690,7 +690,7 @@ pub(super) fn when_sim_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(),
     if let Some(full) = sim_2lin.full_result.take() {
         world.sim_results.push(full);
     }
-    world.project = Some(proj_2lin.clone());
+    world.install_project(proj_2lin.clone());
     world.cad_doc = Some(st.doc_2lin.clone());
     world.toolpath_cache = st.cache_2lin.clone();
     world.set_primary_model_bytes("rotary_shaft.stl", st.stl_2lin.clone());

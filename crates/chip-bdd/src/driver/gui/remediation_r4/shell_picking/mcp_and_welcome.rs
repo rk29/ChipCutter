@@ -41,14 +41,18 @@ fn seed_mcp_focusable_entities(app: &mut ChipCutterApp, ctx: &egui::Context) {
         app.run_palette_command(CommandId::NewSketchSetupXy, ctx);
     }
     if app.project().setups[0].fixtures.is_empty() {
-        app.project_mut().setups[0]
-            .fixtures
-            .push(FixtureBody::default_vise("fix_mcp_1", "MCP Vise"));
+        let _ = app.execute_project_command_headless(chip_project::ProjectCommand::AddFixture {
+            setup_idx: 0,
+            fixture: Box::new(FixtureBody::default_vise("fix_mcp_1", "MCP Vise")),
+            register_fixture_model: None,
+            undo_label: None,
+        });
     }
     if app.project().avoid_regions.is_empty() {
-        app.project_mut()
-            .avoid_regions
-            .push(SharedAvoidRegion::new("avoid_mcp_1", "MCP Keep-Out"));
+        let _ = app.add_shared_avoid_region_headless(SharedAvoidRegion::new(
+            "avoid_mcp_1",
+            "MCP Keep-Out",
+        ));
     }
     if app.project().setups[0].operations.is_empty() {
         app.add_operation(OperationKind::Facing);

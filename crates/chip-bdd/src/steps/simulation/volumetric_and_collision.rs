@@ -279,7 +279,7 @@ pub(super) fn when_configure_clamp_strike_pass(world: &mut BddWorld) -> Result<(
         model_ref,
         None,
     )?;
-    world.project = Some(proj);
+    world.install_project(proj);
     world.mark_driver_exercised();
     if !batch.errors.is_empty() {
         return Err(StepError::Execution(format!(
@@ -384,7 +384,7 @@ fn when_configure_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErr
         model_ref,
         None,
     )?;
-    world.project = Some(proj);
+    world.install_project(proj);
     world.mark_driver_exercised();
     if !batch.errors.is_empty() {
         return Err(StepError::Execution(format!(
@@ -663,12 +663,12 @@ fn when_run_valid_rotary_stock_sim(world: &mut BddWorld) -> Result<(), StepError
     let batch = match batch {
         Ok(b) => b,
         Err(e) => {
-            world.project = Some(project);
+            world.install_project(project);
             return Err(e);
         }
     };
     if !batch.errors.is_empty() {
-        world.project = Some(project);
+        world.install_project(project);
         return Err(StepError::Execution(format!(
             "valid rotary toolpath generation failed: {:?}",
             batch.errors
@@ -687,7 +687,7 @@ fn when_run_valid_rotary_stock_sim(world: &mut BddWorld) -> Result<(), StepError
     ))?;
     world.mark_driver_exercised();
 
-    world.project = Some(project);
+    world.install_project(project);
     world.driver_sim_results = vec![valid_sim.clone_summary()];
     world.simulation.rotary_valid_sim = Some(valid_sim);
     Ok(())

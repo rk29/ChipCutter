@@ -19,8 +19,8 @@ fn keepout_session() -> ProjectSession {
         post_profile: None,
     })
     .unwrap();
+    let (mut doc, hist) = s.into_parts();
     {
-        let doc = s.legacy_doc_mut();
         let mk = |id: &str, rest: RestMachiningMode| {
             let mut op = Operation::new(id, id, OperationKind::Pocket2D);
             op.passes.rest_machining.mode = rest;
@@ -38,6 +38,7 @@ fn keepout_session() -> ProjectSession {
         ];
         doc.setups[1].operations = vec![mk("op_other_setup", RestMachiningMode::Disabled)];
     }
+    let mut s = ProjectSession::from_parts(doc, hist);
     s.clear_history();
     s
 }
@@ -132,9 +133,9 @@ fn add_update_remove_keepout_scopes_rest_invalidation_and_validates_strictly() {
         })
     );
 
-    for st in &mut s.legacy_doc_mut().setups {
-        for op in &mut st.operations {
-            op.runtime_status = OperationStatus::Clean;
+    for s_idx in 0..s.doc().setups.len() {
+        for o_idx in 0..s.doc().setups[s_idx].operations.len() {
+            s.set_operation_runtime_status(s_idx, o_idx, OperationStatus::Clean);
         }
     }
     let undo_before = s.undo_len();
@@ -183,9 +184,9 @@ fn add_update_remove_keepout_scopes_rest_invalidation_and_validates_strictly() {
         OperationStatus::Clean
     );
 
-    for st in &mut s.legacy_doc_mut().setups {
-        for op in &mut st.operations {
-            op.runtime_status = OperationStatus::Clean;
+    for s_idx in 0..s.doc().setups.len() {
+        for o_idx in 0..s.doc().setups[s_idx].operations.len() {
+            s.set_operation_runtime_status(s_idx, o_idx, OperationStatus::Clean);
         }
     }
     let rem = s

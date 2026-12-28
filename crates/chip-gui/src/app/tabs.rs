@@ -328,13 +328,6 @@ impl ProjectTab {
         self.doc_session.redo_len()
     }
 
-    /// Audited transitional mutable access to [`ProjectDocument`] retained strictly for the
-    /// Wave 2 MCP bridge and `ChipCutterApp::project_mut()` compatibility boundary (removed in
-    /// `p58-m5`).
-    pub(crate) fn legacy_doc_mut(&mut self) -> &mut ProjectDocument {
-        self.doc_session.legacy_doc_mut()
-    }
-
     /// Returns whether this tab has any unsaved edits relative to its clean save/open point.
     #[must_use]
     pub fn is_dirty(&self) -> bool {

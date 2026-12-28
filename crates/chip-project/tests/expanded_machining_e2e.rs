@@ -3,6 +3,8 @@
 //! End-to-end Phase 18 expanded machining regression, CPU-vs-GPU Tri-Dexel parity, and
 //! undercut safety fault-injection suite (`chip-project`, Milestone 67).
 
+mod common;
+
 use chip_cad::{CadKernel, MonstertruckKernel};
 use chip_cam::{MotionRole, ToolpathBuilder};
 use chip_demos::build_undercut_deburr_block_project;
@@ -11,8 +13,8 @@ use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec3, DisplayUnit};
 use chip_post::builtin_post_profiles;
 use chip_project::{
     ProjectDocument, SetupPostRequest, SetupSimRequest, ToolpathCache, compute_sha256_hex,
-    generate_project_blocking, post_process_project_setup, resolve_kinematics_for_key,
-    simulate_project_setup, validate_project,
+    post_process_project_setup, resolve_kinematics_for_key, simulate_project_setup,
+    validate_project,
 };
 use chip_sim::{
     MachineKinematicsConfig, SetupSimulationInput, SimComputeBackendChoice, SimEngineKind,
@@ -69,7 +71,7 @@ fn undercut_deburr_sample_full_pipeline_cpu_gpu_tridexel_parity_and_posts() {
 
     // Generate all 6 operations cleanly
     let mut cache = ToolpathCache::new(64);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(
         batch.is_ok(),
         "undercut-deburr generation errors: {:?}",
@@ -341,7 +343,7 @@ fn fault_injection_vertical_retract_through_undercut_roof_triggers_crash_and_gou
     }
 
     let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &cad_doc, &mut cache, 1);
     assert!(batch.is_ok(), "generation errors: {:?}", batch.errors);
 
     let resolved = proj.setups[0]

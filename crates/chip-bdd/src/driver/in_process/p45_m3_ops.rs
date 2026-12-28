@@ -320,8 +320,9 @@ impl InProcessDriver {
         dispatcher.set_workholding_context(std::collections::BTreeMap::new(), None);
         let cad_arc = Arc::new(cad_doc.clone());
 
-        let queued_count = dispatcher.dispatch_operations(
-            project,
+        let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        let queued_count = session.dispatch_operations(
+            &mut dispatcher,
             cad_arc,
             cad_revision,
             cache,
@@ -343,11 +344,12 @@ impl InProcessDriver {
             }
             let _ = dispatcher.in_flight_ids();
             let _ = dispatcher.batch_elapsed();
-            let logs = dispatcher.poll_events(project, cache, cad_revision);
+            let logs = session.poll_dispatcher_events(&mut dispatcher, cache, cad_revision);
             event_logs.extend(logs);
             std::thread::sleep(Duration::from_millis(2));
         }
-        let tail_logs = dispatcher.poll_events(project, cache, cad_revision);
+        let tail_logs = session.poll_dispatcher_events(&mut dispatcher, cache, cad_revision);
+        *project = session.into_document();
         event_logs.extend(tail_logs);
         let idle_at_end = !dispatcher.is_busy();
         if !idle_at_end {
@@ -375,8 +377,9 @@ impl InProcessDriver {
     ) -> Result<DriverBackgroundCancelOutcome, StepError> {
         let mut dispatcher = JobDispatcher::default();
         let cad_arc = Arc::new(cad_doc.clone());
-        let queued_count = dispatcher.dispatch_operations(
-            project,
+        let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        let queued_count = session.dispatch_operations(
+            &mut dispatcher,
             cad_arc,
             cad_revision,
             cache,
@@ -388,10 +391,11 @@ impl InProcessDriver {
 
         let mut event_logs = Vec::new();
         for _ in 0..25 {
-            let logs = dispatcher.poll_events(project, cache, cad_revision);
+            let logs = session.poll_dispatcher_events(&mut dispatcher, cache, cad_revision);
             event_logs.extend(logs);
             std::thread::sleep(Duration::from_millis(2));
         }
+        *project = session.into_document();
         let idle_after_cancel = !dispatcher.is_busy();
         // Reset epoch cleanly so any late worker messages cannot mutate state or cache.
         dispatcher.reset();
@@ -476,7 +480,9 @@ impl InProcessDriver {
         cache: &mut ToolpathCache,
         output_dir: &Path,
     ) -> Result<DriverBatchExportOutcome, StepError> {
-        let batch = chip_project::generate_project_blocking(project, cad_doc, cache, cad_revision);
+        let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        let batch = session.generate_blocking(cad_doc, None, cache, cad_revision);
+        *project = session.into_document();
         if !batch.errors.is_empty() {
             return Err(StepError::Execution(format!(
                 "generate before batch export failed: {:?}",
@@ -803,8 +809,9 @@ impl InProcessDriver {
             op_idx,
             name: Some("Promoted Shared Keepout".to_string()),
         });
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         match res {
             Ok(CommandOutcome::LocalKeepOutPromotedToShared { region_id, .. }) => Ok(region_id),
             Ok(other) => Err(StepError::Execution(format!(
@@ -832,8 +839,9 @@ impl InProcessDriver {
             op_idx,
             region_id: shared_id.to_string(),
         });
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         Ok(res.is_ok())
     }
 
@@ -867,8 +875,9 @@ impl InProcessDriver {
                 snap_to_nearest_valid: true,
             })
             .is_ok();
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         Ok((pin_updated, clamp_updated))
     }
 
@@ -890,8 +899,9 @@ impl InProcessDriver {
                 hardware_id: remove_hardware_id.to_string(),
             })
             .is_ok();
-        self.undo_history = std::mem::take(session.legacy_history_mut());
-        *project = session.into_document();
+        let (doc, history) = session.into_parts();
+        *project = doc;
+        self.undo_history = history;
         Ok(ok)
     }
 }

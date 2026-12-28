@@ -1,22 +1,24 @@
-//! Workspace-wide compile-time & static encapsulation ratchet guard (`p53-m5`, tightened `p55-m5`, `p56-m5`, `p57-m5`).
+//! Workspace-wide compile-time & static encapsulation ratchet guard (`p53-m5`, tightened `p55-m5`, `p56-m5`, `p57-m5`, `p58-m5`).
 //!
 //! Enforces permanent architectural invariants for ChipCutter's Command-Based Core
 //! Architecture (`ProjectSession` / `ProjectCommand`):
-//! 1. Zero references to the 69 uniquely-named `pub(crate)`-locked Lifecycle, Core CAM,
-//!    Workholding, Placement, Project/Tool, & 2D Sketch helpers outside `crates/chip-project/`
-//!    (plus `ProjectDocument::tool_mut` enforced at compile time via `pub(crate)`, for 70 total
-//!    locked helpers).
+//! 1. Zero references to the 77 uniquely-named `pub(crate)`-locked Lifecycle, Core CAM,
+//!    Workholding, Placement, Project/Tool, 2D Sketch, CAD Models/Reload, & Runtime Pipeline
+//!    helpers outside `crates/chip-project/` (plus `ProjectDocument::tool_mut`,
+//!    `ProjectDocument::sort_tools_deterministically`, and `JobDispatcher::dispatch_operations`
+//!    enforced at compile time via `pub(crate)`).
 //! 2. Zero direct `.setups.{push,remove}(`, `.operations.{push,remove}(`,
 //!    `.avoid_regions.{push,remove,insert}(`, `.fixtures.{push,remove,insert}(`,
 //!    `.part_placements.{push,remove}(`, `.part_patterns.{push,remove}(`,
 //!    `.sketches.{push,remove,insert}(`, `.entities.{push,remove,insert,retain}(`,
-//!    project `.tools.{push,remove,retain}(`, or `.suppressed =` assignments in production
-//!    front-end code (`chip-gui`, `chip-cli`, `chip-mcp`), with a zero-stale allowlist strictly
-//!    for verified non-lifecycle sites.
-//! 3. Strictly bounded, zero-slack ratcheting ceilings on transitional escape hatches
+//!    `.models.{push,remove,insert,retain}(`, project `.tools.{push,remove,retain}(`, or
+//!    `.suppressed =` assignments in production front-end code (`chip-gui`, `chip-cli`, `chip-mcp`),
+//!    with `NON_LIFECYCLE_ALLOWLIST = &[]`.
+//! 3. Permanent `0 / 0 / 0 / 0` lockout on transitional escape hatches
 //!    (`legacy_doc_mut`, `legacy_doc_and_history_mut`, `&mut ProjectDocument`, `let mut proj`)
-//!    across `chip-gui`, `chip-cli`, and `chip-mcp` so subsequent phases ratchet monotonically
-//!    toward `0`.
+//!    across `chip-gui`, `chip-cli`, and `chip-mcp`, plus a workspace-wide ban ensuring
+//!    `legacy_doc_mut`, `legacy_doc_and_history_mut`, `legacy_history_mut`, and `.project_mut(`
+//!    never reappear anywhere under `crates/`.
 
 use std::{
     collections::BTreeMap,
@@ -104,6 +106,18 @@ const LOCKED_COMMAND_HELPERS: &[&str] = &[
     "add_sketch_entity_preset_in_project",
     "duplicate_sketch_entity_in_sketch",
     "reevaluate_sketches",
+    // Phase 58 — D8 CAD Models, Machine Defaults, & Associative Reload (3 uniquely-named +
+    // `ProjectDocument::sort_tools_deterministically` compile-time locked via `pub(crate)`)
+    "apply_model_transform",
+    "apply_machine_defaults",
+    "rebind_project_to_reloaded_cad",
+    // Phase 58 — D9 Runtime Pipeline Reconciliation & Blocking Generation (5 uniquely-named +
+    // `JobDispatcher::dispatch_operations` compile-time locked via `pub(crate)`)
+    "reconcile_project_statuses",
+    "poll_events",
+    "generate_project_blocking",
+    "generate_project_blocking_in_dir",
+    "generate_project_blocking_with_parts",
 ];
 
 fn workspace_root() -> PathBuf {
@@ -290,6 +304,46 @@ fn has_project_tools_collection_mutation(code: &str) -> Option<&'static str> {
     None
 }
 
+/// Strips trailing `//` comments and replaces string-literal contents with spaces so static
+/// identifier guards never false-positive on diagnostic text or sibling guard string patterns.
+fn strip_line_comment_and_strings(line: &str) -> String {
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_str = false;
+                out.push('"');
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_str = true;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            break;
+        }
+        let Some(ch) = line[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 #[test]
 fn locked_lifecycle_helpers_never_escape_chip_project() {
     let root = workspace_root();
@@ -308,9 +362,9 @@ fn locked_lifecycle_helpers_never_escape_chip_project() {
             .unwrap_or_else(|e| panic!("failed to read '{}': {e}", file.display()));
         let rel = rel_path(&root, &file);
         for (line_no, raw_line) in src.lines().enumerate() {
-            let code = strip_line_comment(raw_line);
+            let code = strip_line_comment_and_strings(raw_line);
             for &helper in LOCKED_COMMAND_HELPERS {
-                if count_identifier_occurrences(code, helper) > 0 {
+                if count_identifier_occurrences(&code, helper) > 0 {
                     violations.push(format!(
                         "{rel}:{}: locked helper `{helper}` referenced outside `chip-project`",
                         line_no + 1
@@ -322,20 +376,15 @@ fn locked_lifecycle_helpers_never_escape_chip_project() {
 
     assert!(
         violations.is_empty(),
-        "Encapsulation violation: locked Setup/Operation lifecycle helper(s) referenced outside `crates/chip-project/`:\n  - {}",
+        "Encapsulation violation: locked Setup/Operation/Model/Pipeline helper(s) referenced outside `crates/chip-project/`:\n  - {}",
         violations.join("\n  - ")
     );
 }
 
 #[test]
 fn frontends_have_zero_direct_lifecycle_mutations() {
-    // Explicit zero-stale allowlist strictly for verified non-lifecycle sites:
-    // - Temporary CLI `generate --op` filter suppression/restoration
-    const NON_LIFECYCLE_ALLOWLIST: &[(&str, usize, &str)] = &[(
-        "crates/chip-cli/src/commands/generate.rs",
-        2,
-        "temporary CLI generate --op filter suppression and restoration",
-    )];
+    // Zero allowlisted direct collection or suppression mutations across all production front-ends.
+    const NON_LIFECYCLE_ALLOWLIST: &[(&str, usize, &str)] = &[];
 
     let root = workspace_root();
     let mut hits_by_file: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -375,6 +424,10 @@ fn frontends_have_zero_direct_lifecycle_mutations() {
                     ".entities.remove(",
                     ".entities.insert(",
                     ".entities.retain(",
+                    ".models.push(",
+                    ".models.remove(",
+                    ".models.insert(",
+                    ".models.retain(",
                 ] {
                     if code.contains(pat) {
                         matched = Some(pat);
@@ -478,16 +531,15 @@ fn measure_crate_escape_hatches(root: &Path, crate_name: &str) -> EscapeHatchCou
 
 #[test]
 fn transitional_escape_hatch_ceilings_never_regress() {
-    // Locked post-Phase-57 exact ceilings (zero slack). Subsequent migration phases must only
-    // ratchet these ceilings monotonically toward `0`.
+    // Permanent post-Phase-58 `0 / 0 / 0 / 0` lockout across all three user-facing front-ends.
     let ceilings: &[(&str, EscapeHatchCounts)] = &[
         (
             "chip-gui",
             EscapeHatchCounts {
-                legacy_doc_mut: 21,
-                legacy_doc_and_history_mut: 10,
-                mut_project_document: 3,
-                let_mut_proj: 1,
+                legacy_doc_mut: 0,
+                legacy_doc_and_history_mut: 0,
+                mut_project_document: 0,
+                let_mut_proj: 0,
             },
         ),
         (
@@ -496,16 +548,16 @@ fn transitional_escape_hatch_ceilings_never_regress() {
                 legacy_doc_mut: 0,
                 legacy_doc_and_history_mut: 0,
                 mut_project_document: 0,
-                let_mut_proj: 12,
+                let_mut_proj: 0,
             },
         ),
         (
             "chip-mcp",
             EscapeHatchCounts {
-                legacy_doc_mut: 1,
+                legacy_doc_mut: 0,
                 legacy_doc_and_history_mut: 0,
-                mut_project_document: 11,
-                let_mut_proj: 1,
+                mut_project_document: 0,
+                let_mut_proj: 0,
             },
         ),
     ];
@@ -614,6 +666,58 @@ fn zero_duplicated_simulated_stock_probers_outside_stock_and_sim() {
     assert!(
         violations.is_empty(),
         "Duplicated simulated-stock prober(s) detected outside `chip-stock` / `chip-sim`:\n  - {}",
+        violations.join("\n  - ")
+    );
+}
+
+#[test]
+fn legacy_escape_hatches_and_project_mut_deleted_workspace_wide() {
+    // Permanent compile-time lockout invariant: `legacy_doc_mut`, `legacy_doc_and_history_mut`,
+    // `legacy_history_mut`, and `.project_mut(` / `fn project_mut` must never reappear anywhere
+    // under `crates/`.
+    const DELETED_IDENTIFIERS: &[&str] = &[
+        "legacy_doc_mut",
+        "legacy_doc_and_history_mut",
+        "legacy_history_mut",
+    ];
+
+    let root = workspace_root();
+    let crates_dir = root.join("crates");
+    let self_file = root.join("crates/chip-project/tests/command_encapsulation_guard.rs");
+
+    let mut files = Vec::new();
+    collect_rs_files(&crates_dir, &mut files);
+
+    let mut violations = Vec::new();
+    for file in files {
+        if file == self_file {
+            continue;
+        }
+        let src = fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("failed to read '{}': {e}", file.display()));
+        let rel = rel_path(&root, &file);
+        for (line_no, raw_line) in src.lines().enumerate() {
+            let code = strip_line_comment_and_strings(raw_line);
+            for &ident in DELETED_IDENTIFIERS {
+                if count_identifier_occurrences(&code, ident) > 0 {
+                    violations.push(format!(
+                        "{rel}:{}: deleted escape hatch `{ident}` reappeared",
+                        line_no + 1
+                    ));
+                }
+            }
+            if code.contains(".project_mut(") || code.contains("fn project_mut(") {
+                violations.push(format!(
+                    "{rel}:{}: deleted escape hatch `project_mut` reappeared",
+                    line_no + 1
+                ));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Deleted escape-hatch symbol(s) reappeared in workspace:\n  - {}",
         violations.join("\n  - ")
     );
 }

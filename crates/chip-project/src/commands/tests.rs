@@ -400,8 +400,12 @@ fn duplicate_remove_reorder_and_rename_setup_invariants() {
 
     let s1_id = s.doc().setups[0].id.clone();
     let s2_id = s.doc().setups[1].id.clone();
-    s.legacy_doc_mut().setups[1].carryover_from_setup_id = Some(s1_id.clone());
-    s.legacy_doc_mut().setups[1].operations[0].runtime_status = OperationStatus::Clean;
+    {
+        let (mut doc, hist) = s.into_parts();
+        doc.setups[1].carryover_from_setup_id = Some(s1_id.clone());
+        doc.setups[1].operations[0].runtime_status = OperationStatus::Clean;
+        s = ProjectSession::from_parts(doc, hist);
+    }
     s.clear_history();
 
     let moved = s

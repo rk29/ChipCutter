@@ -1390,7 +1390,7 @@ fn given_workspace_project_with_machinability_hazard(
     op.runtime_status = OperationStatus::Clean;
     project.setups[0].operations.push(op);
 
-    world.project = Some(project.clone());
+    world.install_project(project.clone());
     world.active_setup_idx = 0;
     world.cam_3d.advisor = Some(MachinabilityAdvisorState {
         machine,

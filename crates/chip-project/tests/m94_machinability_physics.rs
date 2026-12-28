@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
 use chip_cad::CadDocument;
 use chip_cam::{
     BoxAnchor27, DrillBoreParams, FixedBoxXyAlign, FixedBoxZAlign, GeometrySelectionItem,
@@ -10,7 +12,7 @@ use chip_machines::builtin_carvera_air_machine;
 use chip_math::ParamLength;
 use chip_project::{
     ProjectDocument, SetupSimRequest, ToolpathCache, analyze_project_machinability,
-    generate_project_blocking_in_dir, simulate_project_setup,
+    simulate_project_setup,
 };
 use chip_sim::{MachineKinematicsConfig, SimComputeBackendChoice, SimEngineKind, SimResolution};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
@@ -129,7 +131,7 @@ fn m94_helical_bore_toml_defaults_advisor_fixes_and_tridexel_crash_free() {
 
     // 3. Tuned staged helical bore simulates crash-free in Tri-Dexel
     let mut cache = ToolpathCache::new(16);
-    let batch = generate_project_blocking_in_dir(&mut proj, &cad, None, &mut cache, 1);
+    let batch = common::run_generate_blocking_in_dir(&mut proj, &cad, None, &mut cache, 1);
     assert!(batch.errors.is_empty(), "gen errors: {:?}", batch.errors);
 
     let sim = simulate_project_setup(&SetupSimRequest {

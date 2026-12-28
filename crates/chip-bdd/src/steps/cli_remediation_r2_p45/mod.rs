@@ -1088,7 +1088,7 @@ fn dispatch_store(world: &mut BddWorld, action: CliR2Action) -> Result<(), StepE
             .driver
             .cli_run_r2_action(action, &mut project, model_bytes, &world.model_files)?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     world.cli_r2.last_outcome = Some(outcome);
     Ok(())
 }

@@ -86,7 +86,11 @@ fn base_project() -> ProjectDocument {
     let vbit_id = vbit.id.clone();
     proj.tools.push(flat);
     proj.tools.push(vbit);
-    proj.sort_tools_deterministically();
+    proj.tools.sort_by(|a, b| {
+        a.tool_number
+            .cmp(&b.tool_number)
+            .then_with(|| a.id.cmp(&b.id))
+    });
 
     let mut rough = Operation::new("op_rough", "Rough Pocket", OperationKind::Pocket2D);
     rough.tool_id = Some(flat_id.clone());
@@ -245,7 +249,11 @@ fn d7_project_tool_library_verifiers_reject_defects() {
     if proj.tools.len() >= 2 && proj.tools[0].tool_number > proj.tools[1].tool_number {
         assert!(verify_project_tools_sorted(&proj).is_err());
     }
-    proj.sort_tools_deterministically();
+    proj.tools.sort_by(|a, b| {
+        a.tool_number
+            .cmp(&b.tool_number)
+            .then_with(|| a.id.cmp(&b.id))
+    });
 
     let mut face = Operation::new("op_face", "Face", OperationKind::Facing);
     face.runtime_status = OperationStatus::Clean;

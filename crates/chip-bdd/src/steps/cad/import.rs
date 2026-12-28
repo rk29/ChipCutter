@@ -217,7 +217,7 @@ fn when_import_step_model_into_project(world: &mut BddWorld) -> Result<(), StepE
         .push(ModelEntry::new("model_1", "bdd_integrity_plate.step", &sha));
 
     world.cad_doc = Some(doc);
-    world.project = Some(project);
+    world.install_project(project);
     world.set_primary_model_bytes("bdd_integrity_plate.step", step_bytes);
     world.cad_revision = 1;
     Ok(())
@@ -600,7 +600,7 @@ fn given_project_with_initial_step_and_hole_op(world: &mut BddWorld) -> Result<(
     setup.operations.push(hole_op);
     project.setups = vec![setup];
 
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(doc_v1);
     world.set_primary_model_bytes("bdd_reload_v1.step", step_v1.into_bytes());
     world.cad_revision = 1;
@@ -667,7 +667,7 @@ fn when_reload_revised_step_with_moved_bore(world: &mut BddWorld) -> Result<(), 
     if let Some(m) = project.models.first_mut() {
         m.path = "bdd_reload_v2.step".to_string();
     }
-    world.project = Some(project);
+    world.install_project(project);
     world.cad_doc = Some(outcome.cad_doc);
     world.model_files.clear();
     world.set_primary_model_bytes("bdd_reload_v2.step", step_v2.into_bytes());

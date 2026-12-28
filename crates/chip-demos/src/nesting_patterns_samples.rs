@@ -667,9 +667,7 @@ pub fn build_polar_radial_array_project(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use chip_project::{
-        ToolpathCache, generate_project_blocking_with_parts, load_project_part_cads,
-    };
+    use chip_project::{ProjectSession, ToolpathCache, load_project_part_cads};
 
     use crate::{SampleBuildContext, SampleId};
 
@@ -682,7 +680,7 @@ mod tests {
         let sha = compute_sha256_hex(&bytes);
         let doc = load_model_bytes_cad_doc(spec.default_filename, &bytes, None).unwrap();
         let tools = default_starter_tool_library().tools;
-        let mut proj = id
+        let proj = id
             .build_project(&SampleBuildContext {
                 doc: Some(&doc),
                 topo: None,
@@ -694,7 +692,9 @@ mod tests {
             .unwrap();
         let part_cads = load_project_part_cads(&proj, None).unwrap();
         let mut cache = ToolpathCache::new(32);
-        let rep = generate_project_blocking_with_parts(&mut proj, &part_cads, None, &mut cache, 1);
+        let mut session = ProjectSession::new(proj);
+        let rep = session.generate_blocking_with_parts(&part_cads, None, &mut cache, 1);
+        let proj = session.into_document();
         assert!(
             rep.is_ok(),
             "sample '{}' generation failed: {:?}",

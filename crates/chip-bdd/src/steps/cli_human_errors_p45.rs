@@ -279,7 +279,7 @@ fn when_add_custom_fixture_via_cli(world: &mut BddWorld) -> Result<(), StepError
         &fixture_path,
     )?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     world.cli_human_errors.fixture_lifecycle = Some(cap);
     Ok(())
 }
@@ -305,7 +305,7 @@ fn when_remove_workholding_fixture_via_cli(world: &mut BddWorld) -> Result<(), S
         &mut cap,
     )?;
     world.mark_driver_exercised();
-    world.project = Some(project);
+    world.install_project(project);
     world.cli_human_errors.fixture_lifecycle = Some(cap);
     Ok(())
 }

@@ -464,7 +464,7 @@ fn apply_measured_pocket_floor_helper(world: &mut BddWorld) -> Result<(), StepEr
             z_wcs: measured_z_wcs,
         },
     );
-    world.project = Some(project);
+    world.install_project(project);
     world.mark_driver_exercised();
     let outcome = res?.map_err(|e| {
         StepError::Assertion(format!(

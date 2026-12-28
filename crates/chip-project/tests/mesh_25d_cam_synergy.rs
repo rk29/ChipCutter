@@ -13,6 +13,8 @@
 //! 4. `90 deg` rotated + 2-column rectangular patterned STL hole drilling via `apply_part_pattern`
 //!    and `compose_setup_cad_document` verified in `chip-sim`.
 
+mod common;
+
 use std::{
     collections::BTreeMap,
     f64::consts::{PI, TAU},
@@ -36,8 +38,7 @@ use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
 use chip_project::{
     CommandOutcome, ModelEntry, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
     SetupSimRequest, ToolpathCache, compose_setup_cad_document, compute_sha256_hex,
-    generate_project_blocking, generate_project_blocking_with_parts, simulate_project_setup,
-    simulate_project_setup_with_parts,
+    simulate_project_setup, simulate_project_setup_with_parts,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
 use chip_tools::{
@@ -708,7 +709,7 @@ fn project_stl_all_25d_strategies_including_chamfer_and_threadmill_sim_verified(
     ];
 
     let mut cache = ToolpathCache::new(64);
-    let batch = generate_project_blocking(&mut proj, &doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &doc, &mut cache, 1);
     assert!(
         batch.errors.is_empty(),
         "expected all 9 STL 2.5D ops to generate cleanly, got errors: {:?}",
@@ -826,7 +827,7 @@ fn project_obj_and_3mf_prismatic_meshes_extract_25d_features_and_machine_cleanly
     obj_proj.setups[0].operations.push(op_obj_drill);
 
     let mut cache = ToolpathCache::new(16);
-    let batch_obj = generate_project_blocking(&mut obj_proj, &obj_doc, &mut cache, 1);
+    let batch_obj = common::run_generate_blocking(&mut obj_proj, &obj_doc, &mut cache, 1);
     assert!(batch_obj.errors.is_empty(), "{:?}", batch_obj.errors);
     let sim_obj = simulate_project_setup(&SetupSimRequest {
         project: &obj_proj,
@@ -895,7 +896,7 @@ fn project_obj_and_3mf_prismatic_meshes_extract_25d_features_and_machine_cleanly
 
     mf_proj.setups[0].operations = vec![op_mf_face, op_mf_cont];
     let mut cache_mf = ToolpathCache::new(16);
-    let batch_mf = generate_project_blocking(&mut mf_proj, &mf_doc, &mut cache_mf, 1);
+    let batch_mf = common::run_generate_blocking(&mut mf_proj, &mf_doc, &mut cache_mf, 1);
     assert!(batch_mf.errors.is_empty(), "{:?}", batch_mf.errors);
     let sim_mf = simulate_project_setup(&SetupSimRequest {
         project: &mf_proj,
@@ -979,7 +980,7 @@ fn project_stl_rounded_bar_vertical_face_open_pocket_synergy_e2e() {
     proj.setups[0].operations = vec![op];
 
     let mut cache = ToolpathCache::new(16);
-    let batch = generate_project_blocking(&mut proj, &doc, &mut cache, 1);
+    let batch = common::run_generate_blocking(&mut proj, &doc, &mut cache, 1);
     assert!(batch.errors.is_empty(), "{:?}", batch.errors);
     let sim = simulate_project_setup(&SetupSimRequest {
         project: &proj,
@@ -1135,7 +1136,8 @@ fn project_transformed_and_patterned_stl_hole_drilling_e2e() {
     proj.setups[0].operations = vec![op_drill];
 
     let mut cache = ToolpathCache::new(16);
-    let batch = generate_project_blocking_with_parts(&mut proj, &part_cads, None, &mut cache, 1);
+    let batch =
+        common::run_generate_blocking_with_parts(&mut proj, &part_cads, None, &mut cache, 1);
     assert!(batch.errors.is_empty(), "{:?}", batch.errors);
     let tp = &batch.generated[0].2;
 

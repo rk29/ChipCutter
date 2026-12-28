@@ -45,8 +45,7 @@ pub use chip_fixtures::{
 };
 pub use dispatcher::{
     BatchGenerationReport, GenerationProgressSnapshot, GenerationScope, JobDispatcher,
-    format_exec_duration, generate_project_blocking, generate_project_blocking_in_dir,
-    generate_project_blocking_with_parts,
+    format_exec_duration,
 };
 pub use document::{
     MachineToolSwapPlan, MachineToolSwapSummary, ModelEntry, ModelRole, ProjectDocument,
@@ -82,7 +81,7 @@ pub use query::{
     SetupRotaryInspection, SetupToolpathSummaryReport, StockBorderMargins, VBlockClearanceReadout,
     ViseClearanceReadout,
 };
-pub use reload::{CadReloadReport, OperationReloadOutcome, rebind_project_to_reloaded_cad};
+pub use reload::{CadReloadReport, OperationReloadOutcome};
 pub use session::{
     CommandError, CommandOutcome, LayFlatTarget, ModelPosePatch, NewProjectSpec,
     NewProjectStockSpec, OpenedProjectSession, PartPosePatch, ProjectCommand, ProjectSession,

@@ -168,8 +168,14 @@ impl ChipCutterApp {
                 .get("new_project")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+        let is_cad_import_mesh_replace = name == "cad_import_mesh"
+            && args
+                .get("replace_project")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
         let is_project_replacement = matches!(name, "project_new" | "project_open")
             || is_cad_import_2d_new_project
+            || is_cad_import_mesh_replace
             || (name == "samples_manage"
                 && args
                     .get("action")
@@ -191,6 +197,9 @@ impl ChipCutterApp {
                 name,
                 "project_set_properties"
                     | "project_swap_machine"
+                    | "project_models"
+                    | "cad_import_mesh"
+                    | "cad_reload"
                     | "tools_manage"
                     | "sketch_manage"
                     | "cad_import_2d"
@@ -214,11 +223,6 @@ impl ChipCutterApp {
                     | "setup_pattern_parts"
                     | "setup_nest_sheet"
             );
-        let before_snapshot = if might_mutate && !is_session_command_tool {
-            self.tab_manager.active_tab().map(|t| t.project().clone())
-        } else {
-            None
-        };
 
         let mut assets = self.snapshot_mcp_cad_assets();
         let mut sim_results = self.snapshot_mcp_sim_results();
@@ -243,21 +247,8 @@ impl ChipCutterApp {
         };
 
         if result.is_error {
-            if let (Some(before), Some(tab)) = (before_snapshot, self.tab_manager.active_tab_mut())
-            {
-                *tab.legacy_doc_mut() = before;
-            }
             return Ok(result);
         }
-
-        let project_changed = if is_session_command_tool {
-            true
-        } else {
-            before_snapshot
-                .as_ref()
-                .zip(self.tab_manager.active_tab())
-                .is_some_and(|(before, tab)| before != tab.project())
-        };
 
         if is_project_replacement {
             self.clear_bundle_extract_dir();
@@ -299,23 +290,13 @@ impl ChipCutterApp {
             return Ok(result);
         }
 
-        if project_changed {
-            if !is_session_command_tool
-                && let (Some(before), Some(tab)) =
-                    (before_snapshot, self.tab_manager.active_tab_mut())
-            {
-                tab.doc_session.legacy_history_mut().record_before_edit(
-                    format!("MCP: {name}"),
-                    None,
-                    &before,
-                );
-            }
-            self.propagate_dirty_after_mcp_mutation(name);
+        if is_session_command_tool {
             let cad_changed = assets.cad_revision != before_cad_rev
                 || assets.fixture_cads.keys().cloned().collect::<Vec<_>>() != before_fixture_keys;
             if cad_changed {
                 self.install_mcp_cad_assets(assets, false);
             }
+            self.propagate_dirty_after_mcp_mutation();
             self.clamp_selection_bounds();
             self.sync_active_machine_tools();
             self.sync_loaded_model_transform();
@@ -333,7 +314,7 @@ impl ChipCutterApp {
         Ok(result)
     }
 
-    fn propagate_dirty_after_mcp_mutation(&mut self, tool_name: &str) {
+    fn propagate_dirty_after_mcp_mutation(&mut self) {
         let Some(tab) = self.tab_manager.active_tab_mut() else {
             return;
         };
@@ -342,18 +323,8 @@ impl ChipCutterApp {
                 .dispatcher
                 .cancel_stale_jobs(tab.doc_session.doc(), cad_rev);
             let inflight = tab.workers.dispatcher.in_flight_ids();
-            tab.toolpath_cache.reconcile_project_statuses(
-                tab.doc_session.legacy_doc_mut(),
-                cad_rev,
-                &inflight,
-            );
-        }
-        if tool_name == "project_models" {
-            for setup in &mut tab.legacy_doc_mut().setups {
-                for op in &mut setup.operations {
-                    op.mark_dirty();
-                }
-            }
+            tab.doc_session
+                .reconcile_runtime_statuses(&tab.toolpath_cache, cad_rev, &inflight);
         }
     }
 

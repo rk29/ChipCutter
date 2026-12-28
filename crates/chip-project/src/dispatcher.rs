@@ -485,7 +485,7 @@ impl JobDispatcher {
     /// Queues dirty (or explicitly targeted) non-suppressed operations onto the background `rayon` pool,
     /// deferring downstream `FromPrecedingOperations` Rest tasks into `pending_wave` when upstream
     /// roughing operations are still generating.
-    pub fn dispatch_operations(
+    pub(crate) fn dispatch_operations(
         &mut self,
         project: &mut ProjectDocument,
         cad_doc: Arc<CadDocument>,
@@ -894,7 +894,7 @@ impl JobDispatcher {
 
     /// Drains all pending [`DispatcherEvent`]s, updating `cache`, advancing any ready downstream
     /// `pending_wave` Rest Machining operations, and reconciling `project` statuses.
-    pub fn poll_events(
+    pub(crate) fn poll_events(
         &mut self,
         project: &mut ProjectDocument,
         cache: &mut ToolpathCache,
@@ -1478,7 +1478,7 @@ fn reconcile_scoped_statuses(
 
 /// Generates all non-suppressed operations across `project` in topological DAG waves,
 /// executing independent operations within each wave concurrently on `rayon`.
-pub fn generate_project_blocking(
+pub(crate) fn generate_project_blocking(
     project: &mut ProjectDocument,
     cad_doc: &CadDocument,
     cache: &mut ToolpathCache,
@@ -1489,7 +1489,7 @@ pub fn generate_project_blocking(
 
 /// Generates all non-suppressed operations across `project` in topological DAG waves, loading any
 /// `ImportedModel` fixture CAD documents and custom machine travel limits from `project_dir`.
-pub fn generate_project_blocking_in_dir(
+pub(crate) fn generate_project_blocking_in_dir(
     project: &mut ProjectDocument,
     cad_doc: &CadDocument,
     project_dir: Option<&Path>,
@@ -1510,7 +1510,7 @@ pub fn generate_project_blocking_in_dir(
 /// Generates all non-suppressed operations across a multi-model / multi-body `project` in
 /// topological DAG waves, composing each Setup's `CadDocument` from `part_cads` via
 /// [`crate::bundle::compose_setup_cad_document`].
-pub fn generate_project_blocking_with_parts(
+pub(crate) fn generate_project_blocking_with_parts(
     project: &mut ProjectDocument,
     part_cads: &BTreeMap<String, CadDocument>,
     project_dir: Option<&Path>,
