@@ -445,6 +445,17 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+10,297 Rust SLOC (+30 #[test] + +21 BDD -> 3,291 distinct tests: 1,701 #[test] + 1,590 Active BDD), "
         "104/104 Python tests, 0 new Rust deps, template-aware reuse 720/2,728 (26.39%, 3.07x across 8,377 inv, 646 templates), all-time low avg_fn_cx 4.18 (-0.02), max prod file 2,269 (+/-0), p95 1,731 (+/-0), 0 files >2.5k"
     ),
+    "v0.59.0": (
+        "Phase 59 (p59-m1\u2013p59-m5): BDD 100% Query Completion & Simulation/Precondition Honesty \u2014 "
+        "extended read-only query reports & session helpers (SetupRotaryInspection::chuck_u_{min,max}, SetupInspectionReport::fixture_plate_wcs_shift_xy_mm, ToolpathInspectionReport::longest_horizontal_rapid_wcs, ResolvedBoundary2D::{nominal_bounds_xy, effective_bounds_xy}, and read-only ProjectSession reach-analysis, sketch-region extraction, & override-simulation helpers) (p59-m1), "
+        "retired all 54 remaining BDD read-only internal_peeks (54 -> 0), deleted BddDriver::resolve_setup, privatized BddWorld::sim_results and BddWorld::project behind session: Option<ProjectSession> (preserving UndoHistory in PrefixCache), and drove Command Architecture Burndown from 54 (96.2%) to 0/0/0/0 direct sites across GUI (0/280), CLI (0/86), MCP (0/106), and BDD (0/976) = 1,448 command/query calls (100.0% 4-surface routing) (p59-m2, p59-m5), "
+        "unified Given and When toolpath generation onto one shared user-driver path, deleted try_generate_rotary_toolpaths & hidden adaptive-fixture capture, and moved implicit empty-output assertions out of When into explicit Then verifiers (p59-m3), "
+        "routed stock simulation through real user configuration across 36 migrated .feature files (GUI prefs.sim_{engine,backend,resolution}, CLI --engine/--backend/--resolution with auto-volumetric promotion, MCP simulate args; retaining all 4 GPU-vs-CPU parity files / 15 scenarios) while deleting all 11 StockSimMode overrides, 11 simulate_setup_with_options_headless bypasses, 2 hidden dual CPU+GPU When passes, and 8 fn try_* interceptors (14 -> 6) (p59-m4), "
+        "locked 0/0/0/0 direct sites in command_encapsulation_guard.rs (6/6 PASS, plus workspace-wide deletion of simulate_setup_with_options_headless) and expanded harness_bypass_ratchet.rs to ceiling 0 across all production chip-bdd steps/ & driver/ (MAX_TOTAL_TRY_FNS == 6; 18/18 honesty_guards at 0 allowlists), and promoted all 10 incoming Phase 59 scenarios in user_configured_simulation_and_precondition_parity.feature (7/7 p59_negative_tests) to 1,600 Active BDD scenarios across 162 features (4,670/4,670 per seed = 14,010/14,010 over 3 seeds; 1,298 IP, 1,053 CLI, 1,331 GUI, 988 MCP; 0 NYS, 0 @ignore, 0 @disabled) (p59-m5); "
+        "verified live 4-backend LLVM 23.1.8 (rustc 1.101.0) coverage at tagged v0.59.0 via single-pass NON_CODE_RELEASE_BUMP gate (Core 18: 80.09% L [177,459/221,566, +0.02 pp, +258 cov] / 60.54% B [28,443/46,984, +0.06 pp, +51 cov]; All 20: 80.15% L [186,617/232,844, +0.03 pp] / 60.40% B [29,156/48,268, +0.05 pp]; 14/20 >= 80.0%, 5/5 proofs, 0 double-counting, 31 history); "
+        "+113 Rust SLOC (-668 in chip-bdd; +15 #[test] + +10 BDD -> 3,316 distinct tests: 1,716 #[test] + 1,600 Active BDD), "
+        "104/104 Python tests, 0 new Rust deps, template-aware reuse 731/2,747 (26.61%, 3.11x across 8,553 inv, 653 templates), all-time low avg_fn_cx 4.16 (-0.02), max prod file 2,269 (+/-0), p95 1,731 (+/-0), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -599,6 +610,7 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "9bd2532": [265],  # p59-m2
     "f37f9cb": [266],  # p59-m3
     "0f771c4": [267],  # p59-m4
+    "38ddb6a": [268],  # p59-m5
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -780,6 +792,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798432206,
         "label": "Phase 58 \u00b7 v0.58.0 Front-End Command Lockout (0/0/0)",
         "detail": "p58-m1\u2013p58-m5: Added 6 D8 ProjectCommand variants (85 total, commands/models.rs + QueryContext::reload_topo), unified ProjectSession lifecycle/persistence (save_to_path, into_parts) & D9 runtime/GenerationScope APIs; retired all 60 remaining front-end direct sites across GUI (35 -> 0, read-only model_inspector & gcode_preview), CLI (12 -> 0, read-only generate --op), & MCP (13 -> 0, exact 56 core / 65 GUI tools) to 0/0/0 (100.0% front-end encapsulation); permanently deleted ProjectSession::legacy_*_mut, ProjectTab::legacy_doc*_mut, ChipCutterApp::project_mut(), & mcp_bridge rollback/project_models fallback (27 cmd tools); locked 9 D8+D9 helpers pub(crate) (79 total), ratcheted command_encapsulation_guard.rs (5/5 PASS: 0/0/0/0 ceilings, NON_LIFECYCLE_ALLOWLIST = &[]), swept BDD world.project = Some(...) -> install_project(...) driving Command Architecture Burndown 169 (88.5%) -> 54 direct / 1,381 cmd-query routed (96.2%, -68.0%); +21 BDD (+2 .feature, 0 edits to 159 existing -> 1,590 Active across 161 features; 4,630/4,630 per seed = 13,890/13,890 over 3 seeds; 0 NYS, 0 @ignore, 18/18 honesty_guards at 0 allowlists, 2/2 p58_negative_tests); live 4-backend LLVM 23.1.8 at v0.58.0: Core 18 80.07% L (+0.07 pp, +1,225 cov) / 60.48% B (+0.09 pp, +157 cov), All 20 80.12% L / 60.35% B (14/20 >= 80%, 5/5 proofs, 0 double-counting, 29 history); +10,297 SLOC, 3,291 tests (+51) + 104 Py, reuse 720/2,728 (26.39%, 3.07x, 646 templates), all-time low Cx 4.18 (-0.02), max prod 2,269, p95 1,731, 0 >2.5k, 0 new deps",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798494535,
+        "label": "Phase 59 \u00b7 v0.59.0 100% 4-Surface Routing (0/0/0/0) & Sim Honesty",
+        "detail": "p59-m1\u2013p59-m5: Extended read-only query reports & session helpers (chuck_u_{min,max}, fixture_plate_wcs_shift_xy_mm, longest_horizontal_rapid_wcs, ResolvedBoundary2D bounds, ProjectSession reach/sketch-region/override-sim); retired all 54 remaining BDD internal_peeks (54 -> 0), deleted BddDriver::resolve_setup, privatized BddWorld::{sim_results, session} behind Option<ProjectSession>, & drove Command Architecture Burndown 54 (96.2%) -> 0/0/0/0 direct sites / 1,448 cmd-query routed (100.0% across GUI, CLI, MCP, & BDD); unified Given/When toolpath generation & moved implicit empty-output assertions into explicit Then verifiers; routed stock simulation through real GUI Settings / CLI flags / MCP options across 36 migrated .feature files (retaining all 4 GPU-vs-CPU parity files / 15 scenarios) while deleting all 11 StockSimMode overrides, 11 simulate_setup_with_options_headless bypasses, 2 hidden dual CPU+GPU When passes, & 8 fn try_* interceptors (14 -> 6); locked 0/0/0/0 in command_encapsulation_guard.rs (6/6 PASS) & harness_bypass_ratchet.rs (all production steps/ + driver/ at ceiling 0, MAX_TOTAL_TRY_FNS == 6); +10 BDD (+1 .feature -> 1,600 Active across 162 features; 4,670/4,670 per seed = 14,010/14,010 over 3 seeds; 0 NYS, 0 @ignore, 18/18 honesty_guards at 0 allowlists, 7/7 p59_negative_tests); live 4-backend LLVM 23.1.8 at v0.59.0: Core 18 80.09% L (+0.02 pp, +258 cov) / 60.54% B (+0.06 pp, +51 cov), All 20 80.15% L / 60.40% B (14/20 >= 80%, 5/5 proofs, 0 double-counting, 31 history); +113 SLOC (-668 in chip-bdd), 3,316 tests (+25) + 104 Py, reuse 731/2,747 (26.61%, 3.11x, 653 templates), all-time low Cx 4.16 (-0.02), max prod 2,269, p95 1,731, 0 >2.5k, 0 new deps",
         "kind": "milestone",
     },
 ]
