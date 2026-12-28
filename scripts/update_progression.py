@@ -435,6 +435,16 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+18,117 Rust SLOC (+37 #[test] + +37 BDD -> 3,240 distinct tests: 1,671 #[test] + 1,569 Active BDD), "
         "104/104 Python tests, template-aware reuse 711/2,672 (26.61%, 3.08x across 8,234 inv, 636 templates), all-time low avg_fn_cx 4.20 (-0.01), max prod file 2,269 (+/-0), p95 1,731 (+12), 0 files >2.5k"
     ),
+    "v0.58.0": (
+        "Phase 58 (p58-m1\u2013p58-m5): Front-End Command Encapsulation Lockout: CAD Models, Reload, Persistence (D8), & Runtime Pipeline Lockout (D9) \u2014 "
+        "expanded ProjectCommand from 79 -> 85 typed, serde-serializable variants in commands/models.rs (AddModel, ReplacePrimaryPartModel, RemoveModel, UpdateModelMetadata, TransformModel, ReloadModelCad with QueryContext::reload_topo), added canonical ProjectSession lifecycle & persistence APIs (create_new, from_mesh, from_sample, open_from_path, open_or_chipz, save_to_path with unified cross-directory model/sketch/custom-font path normalization, into_parts), and added D9 runtime-status reconciliation & read-only GenerationScope filtered generation on ProjectSession (p58-m1), "
+        "migrated all 60 remaining production front-end direct sites across desktop GUI (35 -> 0, converting model_inspector.rs & gcode_preview.rs to read-only &'a ProjectDocument panels emitting typed actions), CLI (12 -> 0, replacing generate.rs's temporary op.suppressed toggle with read-only GenerationScope and adding executed_op_ids to GenerateReportJson), and MCP (13 -> 0, deleting legacy_doc_mut catch-all & duplicate normalize_project_paths_for_save while preserving exact 56 core / 65 GUI tools) to 0/0/0 (100.0% front-end encapsulation), fixing 3-way RemoveModel pruning, collision-free model IDs, project_new rotary/Z-alignment parity, strict reload rejection, & Save As path normalization (p58-m2\u2013p58-m4), "
+        "permanently deleted ProjectSession::{legacy_doc_mut, legacy_doc_and_history_mut, legacy_history_mut}, ProjectTab::legacy_doc*_mut, and ChipCutterApp::project_mut() at compile time, deleted mcp_bridge/dispatch.rs rollback & project_models blanket-dirty fallback (extending is_session_command_tool to 27 tools & adding replace-mode cad_import_mesh to is_project_replacement), locked 9 D8+D9 helpers pub(crate) (79 total), ratcheted command_encapsulation_guard.rs (5/5 PASS: 0/0/0/0 ceilings across GUI/CLI/MCP, NON_LIFECYCLE_ALLOWLIST = &[], production .models.* & workspace-wide escape-hatch bans), swept all 55 BDD world.project = Some(...) sites onto world.install_project(...) driving Command Architecture Burndown 169 (88.5%) -> 54 direct / 1,381 cmd-query routed (96.2%, -115 direct / -68.0%, leaving strictly 54 read-only BDD internal_peeks), "
+        "and promoted all 21 incoming Phase 58 scenarios across 2 new .feature files (0 edits to 159 existing; 2/2 p58_negative_tests; 18/18 honesty_guards at 0 allowlists) to 1,590 Active BDD scenarios across 161 features (4,630/4,630 per seed = 13,890/13,890 over 3 seeds; 1,288 IP, 1,043 CLI, 1,321 GUI, 978 MCP; 0 NYS, 0 @ignore, 0 @disabled) (p58-m5); "
+        "verified live 4-backend LLVM 23.1.8 (rustc 1.101.0) coverage at tagged v0.58.0 via single-pass NON_CODE_RELEASE_BUMP gate (Core 18: 80.07% L [177,201/221,312, +0.07 pp, +1,225 cov] / 60.48% B [28,392/46,942, +0.09 pp, +157 cov]; All 20: 80.12% L [186,359/232,590, +0.06 pp] / 60.35% B [29,105/48,226, +0.09 pp]; 14/20 >= 80.0%, 5/5 proofs, 0 double-counting, 29 history); "
+        "+10,297 Rust SLOC (+30 #[test] + +21 BDD -> 3,291 distinct tests: 1,701 #[test] + 1,590 Active BDD), "
+        "104/104 Python tests, 0 new Rust deps, template-aware reuse 720/2,728 (26.39%, 3.07x across 8,377 inv, 646 templates), all-time low avg_fn_cx 4.18 (-0.02), max prod file 2,269 (+/-0), p95 1,731 (+/-0), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -584,6 +594,7 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "fe5da66": [260],  # p58-m2
     "dc1abac": [261],  # p58-m3
     "7492ca9": [262],  # p58-m4
+    "b464a63": [263],  # p58-m5
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -759,6 +770,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798405570,
         "label": "Phase 57 \u00b7 v0.57.0 Project, Tool, & 2D Sketch Commands",
         "detail": "p57-m1\u2013p57-m5: Added 24 typed ProjectCommand variants (79 total: 11 D7 Project/Tool/Preset/Swap + 13 D6 2D Sketch/Typography/Vector/Transform) on ProjectSession::execute_with_context, adopted across GUI (53 sites, browser/* & sketch_inspector/mod.rs zeroed, app/mod.rs net <= 0), CLI (6 counted + 14 hidden sites, legacy_doc_mut == 0 & &mut ProjectDocument == 0), & MCP (6 sites, project_cad.rs split -> sketches.rs), locked 13 helpers pub(crate) (70 total: 69 in guard + tool_mut, 100% of mutations.rs mutators locked), extended GUI mcp_bridge to 23 cmd tools + append cad_import_2d (fallback 4 -> 1: project_models only), tightened command_encapsulation_guard.rs (4/4 PASS, banned direct .sketches.*/.entities.*/.tools.*), & drove Command Architecture Burndown 266 (80.3%) -> 169 direct / 1,300 cmd-query routed (88.5%, -36.5%); +37 BDD (+3 .feature, 0 edits to 156 existing -> 1,569 Active across 159 features; 4,553/4,553 per seed = 13,659/13,659 over 3 seeds; 0 NYS, 0 @ignore, 18/18 honesty_guards at 0 allowlists, 3/3 p57_negative_tests); upgraded rfd 0.18.0 & serde 1.0.230 (resolved RUSTSEC-2026-0724, -46 crates); live 4-backend LLVM 23.1.8 at v0.57.0: Core 18 80.00% L (+2,784 cov) / 60.39% B (+388 cov), All 20 80.06% L / 60.26% B (13/20 >= 80%, 5/5 proofs, 0 double-counting, 27 history); +18,117 SLOC, 3,240 tests (+74) + 104 Py, reuse 711/2,672 (26.61%, 3.08x, 636 templates), all-time low Cx 4.20 (-0.01), max prod 2,269, p95 1,731, 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798432206,
+        "label": "Phase 58 \u00b7 v0.58.0 Front-End Command Lockout (0/0/0)",
+        "detail": "p58-m1\u2013p58-m5: Added 6 D8 ProjectCommand variants (85 total, commands/models.rs + QueryContext::reload_topo), unified ProjectSession lifecycle/persistence (save_to_path, into_parts) & D9 runtime/GenerationScope APIs; retired all 60 remaining front-end direct sites across GUI (35 -> 0, read-only model_inspector & gcode_preview), CLI (12 -> 0, read-only generate --op), & MCP (13 -> 0, exact 56 core / 65 GUI tools) to 0/0/0 (100.0% front-end encapsulation); permanently deleted ProjectSession::legacy_*_mut, ProjectTab::legacy_doc*_mut, ChipCutterApp::project_mut(), & mcp_bridge rollback/project_models fallback (27 cmd tools); locked 9 D8+D9 helpers pub(crate) (79 total), ratcheted command_encapsulation_guard.rs (5/5 PASS: 0/0/0/0 ceilings, NON_LIFECYCLE_ALLOWLIST = &[]), swept BDD world.project = Some(...) -> install_project(...) driving Command Architecture Burndown 169 (88.5%) -> 54 direct / 1,381 cmd-query routed (96.2%, -68.0%); +21 BDD (+2 .feature, 0 edits to 159 existing -> 1,590 Active across 161 features; 4,630/4,630 per seed = 13,890/13,890 over 3 seeds; 0 NYS, 0 @ignore, 18/18 honesty_guards at 0 allowlists, 2/2 p58_negative_tests); live 4-backend LLVM 23.1.8 at v0.58.0: Core 18 80.07% L (+0.07 pp, +1,225 cov) / 60.48% B (+0.09 pp, +157 cov), All 20 80.12% L / 60.35% B (14/20 >= 80%, 5/5 proofs, 0 double-counting, 29 history); +10,297 SLOC, 3,291 tests (+51) + 104 Py, reuse 720/2,728 (26.39%, 3.07x, 646 templates), all-time low Cx 4.18 (-0.02), max prod 2,269, p95 1,731, 0 >2.5k, 0 new deps",
         "kind": "milestone",
     },
 ]
