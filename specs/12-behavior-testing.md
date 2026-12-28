@@ -16,7 +16,7 @@ The system is governed by seven crisp, orthogonal behavior testing rules in [beh
 
 ## Directory Layout
 
-The behavioral catalog comprises **1,590 Active scenarios** (**653** expanded `Scenario Outline:` rows), **0 `@ignore`**, and **0 `@disabled`** across **161 `.feature` files** organized into 9 stable domain directories (plus formal personas and authoring rules):
+The behavioral catalog comprises **1,590 Active scenarios** (**653** active expanded `Scenario Outline:` rows), **10 `@ignore`** incoming Phase 59 scenarios (`6` blocks / `6` incoming outline rows in `behavior/simulation/user_configured_simulation_and_precondition_parity.feature`), and **0 `@disabled`** across **162 `.feature` files** (`1,600` total catalog scenarios) organized into 9 stable domain directories (plus formal personas and authoring rules):
 
 ```text
 behavior/
@@ -152,6 +152,13 @@ To verify the **exact same `behavior/**/*.feature` scenarios** across every user
 
 #### Decomposed Atomic `BddDriver` Trait Surface
 `BddDriver` (`crates/chip-bdd/src/driver/mod.rs`) exposes atomic domain primitives across CAD/mesh/vector/measurement, setups/workholding/wizards/orientation, sketches/keep-outs, CAM/reach/advisor/tools/profiles, validation/simulation/timeline-scrub/posting/bundles, standalone G-code backplot, built-in samples, and MCP automation across all four drivers (`in-process`, `cli`, `gui`, `mcp`).
+
+#### Incoming Phase 59 `@ignore` Scenario Inventory (Planned — p59-m1–p59-m5)
+Authored at the Phase 59 planning baseline (`10` expanded `@ignore` scenarios across `1` new `.feature` file; `0` edits to all `161` pre-existing `.feature` files during planning; `36` user-approved simulation-routing migrations execute in `p59-m4`):
+
+| Feature File | Persona | Blocks | Expanded `@ignore` Scenarios | Target Milestone |
+| --- | --- | ---: | ---: | --- |
+| [`behavior/simulation/user_configured_simulation_and_precondition_parity.feature`](../behavior/simulation/user_configured_simulation_and_precondition_parity.feature) | CNC Machinist | `6` | `10` | `p59-m3`–`p59-m4`, wired & untagged in `p59-m5` |
 
 #### Multi-Driver Parity Scoreboard (Phase 58 — Completed)
 Every applicable scenario across the **1,590-scenario** catalog (`161` `.feature` files, `653` expanded `Scenario Outline:` rows) runs and passes across all four drivers (**4,630 / 4,630** total executions per seed; **13,890 / 13,890** across 3 seeds via single-pass seed-0 LLVM coverage + parallel `4t / prefix-partitioned` `--seed-offset 1 --seeds 2`) with **0 failed**, **0 `@ignore`**, **0 `@disabled`**, and **0 `Not Yet Supported`** (`bdd-report --driver all --fail-on-unsupported --fail-on-ignored`), backed by **`18 / 18`** static `honesty_guards` passing with **`0` allowlist entries** (`0` unused bindings, `0` unused enum variants, `646` templates matching `720 / 2,728` unique steps at `26.39%` / `3.07×` template-aware reuse across `8,377` invocations):
