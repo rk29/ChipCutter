@@ -34,6 +34,22 @@ pub struct ResolvedBoundary2D {
 }
 
 impl ResolvedBoundary2D {
+    /// Returns the union XY bounding box `(min_xy, max_xy)` across `nominal_region`, or `None`
+    /// when `nominal_region` is empty.
+    pub fn nominal_bounds_xy(&self) -> Option<([f64; 2], [f64; 2])> {
+        self.nominal_region
+            .exact_aabb()
+            .map(|b| ([b.min.x, b.min.y], [b.max.x, b.max.y]))
+    }
+
+    /// Returns the union XY bounding box `(min_xy, max_xy)` across `effective_region`, or `None`
+    /// when `effective_region` is empty.
+    pub fn effective_bounds_xy(&self) -> Option<([f64; 2], [f64; 2])> {
+        self.effective_region
+            .exact_aabb()
+            .map(|b| ([b.min.x, b.min.y], [b.max.x, b.max.y]))
+    }
+
     /// Subtracts `avoid.effective_region` from `self.effective_region` and stores both nominal
     /// and effective keep-out footprints plus any warnings onto `self`.
     pub fn apply_avoid(&mut self, avoid: crate::avoid_regions::ResolvedAvoidRegion2D) {
@@ -610,5 +626,50 @@ pub(crate) fn normalize_cw(poly: &ArcPolyline2D) -> ArcPolyline2D {
         reverse_arc_polyline(poly)
     } else {
         poly.clone()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolved_boundary_bounds_xy_handles_empty_and_union_regions() {
+        let empty = ResolvedBoundary2D {
+            nominal_region: RegionSet2D::empty(),
+            effective_region: RegionSet2D::empty(),
+            avoid_nominal_region: RegionSet2D::empty(),
+            avoid_effective_region: RegionSet2D::empty(),
+            warnings: Vec::new(),
+        };
+        assert!(empty.nominal_bounds_xy().is_none());
+        assert!(empty.effective_bounds_xy().is_none());
+
+        let mut nominal_parts = vec![
+            rect_region_2d(-10.0, -5.0, 12.0, 8.0),
+            rect_region_2d(20.0, -12.0, 30.0, 15.0),
+        ];
+        let nominal_region = RegionSet2D::union_many(&mut nominal_parts);
+        let effective_region = rect_region_2d(-14.0, -9.0, 34.0, 19.0);
+        let boundary = ResolvedBoundary2D {
+            nominal_region,
+            effective_region,
+            avoid_nominal_region: RegionSet2D::empty(),
+            avoid_effective_region: RegionSet2D::empty(),
+            warnings: Vec::new(),
+        };
+
+        let (n_min, n_max) = boundary.nominal_bounds_xy().unwrap();
+        assert!((n_min[0] - (-10.0)).abs() < 1e-6);
+        assert!((n_min[1] - (-12.0)).abs() < 1e-6);
+        assert!((n_max[0] - 30.0).abs() < 1e-6);
+        assert!((n_max[1] - 15.0).abs() < 1e-6);
+
+        let (e_min, e_max) = boundary.effective_bounds_xy().unwrap();
+        assert!((e_min[0] - (-14.0)).abs() < 1e-6);
+        assert!((e_min[1] - (-9.0)).abs() < 1e-6);
+        assert!((e_max[0] - 34.0).abs() < 1e-6);
+        assert!((e_max[1] - 19.0).abs() < 1e-6);
     }
 }

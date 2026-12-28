@@ -16,11 +16,19 @@ use std::{
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, OperationStatus, RotaryAxisKind, RotaryDriveMode,
-    StockAxis, StockConfig, WcsOriginMode,
+    BoxAnchor27, CamError, ExtractedSelectionSummary, FixedBoxXyAlign, FixedBoxZAlign, FixtureKind,
+    GeneratedToolpath, GeometrySelectionItem, OperationStatus, ReachAnalysisResult, RotaryAxisKind,
+    RotaryDriveMode, StockAxis, StockConfig, WcsOriginMode, analyze_machinability_reach,
+    extract_selection_features_with_sketches, resolve_setup_fixtures,
+    resolve_sketch_world_frame_with_doc,
 };
 use chip_machines::{MachineDefinition, resolve_machine_definition_in};
-use chip_math::{DisplayUnit, ParamLength};
+use chip_math::{Aabb2, DVec2, DVec3, DisplayUnit, ParamLength, RigidFrame3};
+use chip_sim::{
+    MachineKinematicsConfig, SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice,
+    SimEngineKind, SimOperationInput, SimResolution, SimVerificationConfig, TriDexelStock,
+    extract_tridexel_target_from_cad, run_setup_simulation, stock_shape_spec_from_cam,
+};
 use chip_tools::{ProjectMaterialSelection, Tool, default_starter_tool_library};
 use serde::{Deserialize, Serialize};
 
@@ -31,7 +39,11 @@ use crate::{
     dispatcher::{BatchGenerationReport, GenerationScope, JobDispatcher},
     document::{ModelEntry, ProjectDocument},
     history::UndoHistory,
-    query::{ProjectQuery, QueryContext, QueryError, QueryOutcome, execute_project_query},
+    pipeline::{collect_ready_setup_operations, resolve_setup_kinematics},
+    query::{
+        ProjectQuery, QueryContext, QueryError, QueryOutcome, execute_project_query, get_setup,
+        resolve_effective_cad_for_setup,
+    },
     toml_io::{ProjectIoError, normalize_project_paths_for_save},
 };
 
@@ -137,6 +149,61 @@ impl OpenedProjectSession {
     #[inline]
     pub fn dir(&self) -> Option<&Path> {
         self.dir.as_deref()
+    }
+}
+
+/// Read-only Setup-resolved 2D sketch frame and region bounds readout returned by
+/// [`ProjectSession::extract_setup_sketch_regions`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetupSketchRegionsReadout {
+    /// Resolved Setup WCS frame (`local` = Setup WCS, `world` = CAD world).
+    pub setup_wcs_frame: RigidFrame3,
+    /// Resolved Sketch world frame (`local` = Sketch XY, `world` = CAD world).
+    pub sketch_world_frame: RigidFrame3,
+    /// Number of closed 2D regions currently built on the sketch.
+    pub region_count: usize,
+    /// Union XY bounding box `(min_xy, max_xy)` of all closed sketch regions in Sketch local
+    /// coordinates (`mm`).
+    pub regions_bounds_local_xy_mm: Option<([f64; 2], [f64; 2])>,
+    /// Union XY bounding box `(min_xy, max_xy)` of all closed sketch regions projected into Setup
+    /// WCS coordinates (`mm`).
+    pub regions_bounds_wcs_xy_mm: Option<([f64; 2], [f64; 2])>,
+}
+
+/// Request options for read-only override simulation via
+/// [`ProjectSession::simulate_setup_with_overrides`].
+#[derive(Clone, Copy)]
+pub struct SetupSimOverrideRequest<'a> {
+    pub setup_idx: usize,
+    pub resolution: SimResolution,
+    pub engine: SimEngineKind,
+    pub backend_choice: SimComputeBackendChoice,
+    pub verify_config: SimVerificationConfig,
+    pub evaluate_surface_finish: bool,
+    /// Optional kinematics override (`None` resolves canonically via `resolve_setup_kinematics`).
+    pub kinematics: Option<MachineKinematicsConfig>,
+    /// Optional synthetic `(op_id, toolpath)` overrides replacing cached operation toolpaths.
+    pub cl_override: Option<&'a [(String, GeneratedToolpath)]>,
+    /// When `true`, initializes a `TriDexel` starting stock directly from the target CAD part
+    /// solid instead of the raw setup stock box/cylinder.
+    pub initial_stock_from_part: bool,
+}
+
+impl<'a> SetupSimOverrideRequest<'a> {
+    /// Creates a [`SetupSimOverrideRequest`] with `Standard` resolution, `Heightmap` engine,
+    /// `Cpu` backend, and default verification tolerances.
+    pub fn new(setup_idx: usize) -> Self {
+        Self {
+            setup_idx,
+            resolution: SimResolution::Standard,
+            engine: SimEngineKind::Heightmap,
+            backend_choice: SimComputeBackendChoice::Cpu,
+            verify_config: SimVerificationConfig::default(),
+            evaluate_surface_finish: false,
+            kinematics: None,
+            cl_override: None,
+            initial_stock_from_part: false,
+        }
     }
 }
 
@@ -444,6 +511,302 @@ impl ProjectSession {
         ctx: &QueryContext<'_>,
     ) -> Result<QueryOutcome, QueryError> {
         execute_project_query(&self.doc, query, ctx)
+    }
+
+    // ── Read-Only Setup Analysis, Feature Extraction, & Override Simulation Helpers ────────────
+
+    /// Resolves `setup_idx` read-only against `ctx` and runs `chip_cam::analyze_machinability_reach`
+    /// for `tool` without mutating the document or Undo history.
+    pub fn analyze_setup_reach(
+        &self,
+        setup_idx: usize,
+        tool: &Tool,
+        ctx: &QueryContext<'_>,
+    ) -> Result<ReachAnalysisResult, QueryError> {
+        let setup = get_setup(&self.doc, setup_idx)?;
+        let cad = resolve_effective_cad_for_setup(&self.doc, setup_idx, ctx);
+        let resolved = setup
+            .resolve_with_sketches(&cad, &self.doc.sketches, self.doc.display_units)
+            .map_err(|e| QueryError::SetupResolutionFailed {
+                setup_id: setup.id.clone(),
+                reason: e.to_string(),
+            })?;
+        Ok(analyze_machinability_reach(
+            &cad,
+            &self.doc.sketches,
+            setup,
+            &resolved,
+            tool,
+        ))
+    }
+
+    /// Resolves `setup_idx` read-only against `ctx` and extracts 2.5D CAM features for explicit
+    /// `selections` without mutating the document or Undo history.
+    pub fn extract_selection_features(
+        &self,
+        setup_idx: usize,
+        selections: &[GeometrySelectionItem],
+        ctx: &QueryContext<'_>,
+    ) -> Result<Result<ExtractedSelectionSummary, CamError>, QueryError> {
+        let setup = get_setup(&self.doc, setup_idx)?;
+        let cad = resolve_effective_cad_for_setup(&self.doc, setup_idx, ctx);
+        let resolved = setup
+            .resolve_with_sketches(&cad, &self.doc.sketches, self.doc.display_units)
+            .map_err(|e| QueryError::SetupResolutionFailed {
+                setup_id: setup.id.clone(),
+                reason: e.to_string(),
+            })?;
+        Ok(extract_selection_features_with_sketches(
+            &cad,
+            &self.doc.sketches,
+            &resolved,
+            selections,
+        ))
+    }
+
+    /// Resolves `setup_idx` read-only against `ctx` and extracts 2.5D CAM features for the
+    /// configured selections of operation `op_idx` without mutating the document or Undo history.
+    pub fn extract_operation_selection_features(
+        &self,
+        setup_idx: usize,
+        op_idx: usize,
+        ctx: &QueryContext<'_>,
+    ) -> Result<Result<ExtractedSelectionSummary, CamError>, QueryError> {
+        let setup = get_setup(&self.doc, setup_idx)?;
+        let op_count = setup.operations.len();
+        let op = setup
+            .operations
+            .get(op_idx)
+            .ok_or(QueryError::OperationOutOfRange {
+                setup_idx,
+                op_idx,
+                op_count,
+            })?;
+        self.extract_selection_features(setup_idx, &op.selections, ctx)
+    }
+
+    /// Resolves `setup_idx` and `sketch_id` read-only against `ctx`, returning the Setup WCS
+    /// frame, the Sketch world frame, and the exact union XY bounds of closed sketch regions in
+    /// both Sketch local and Setup WCS coordinates without mutating the document or Undo history.
+    pub fn extract_setup_sketch_regions(
+        &self,
+        setup_idx: usize,
+        sketch_id: &str,
+        ctx: &QueryContext<'_>,
+    ) -> Result<SetupSketchRegionsReadout, QueryError> {
+        let setup = get_setup(&self.doc, setup_idx)?;
+        let sketch = self
+            .doc
+            .sketches
+            .iter()
+            .find(|s| s.id == sketch_id)
+            .ok_or_else(|| QueryError::SketchNotFound {
+                sketch_id: sketch_id.to_string(),
+            })?;
+        let cad = resolve_effective_cad_for_setup(&self.doc, setup_idx, ctx);
+        let resolved = setup
+            .resolve_with_sketches(&cad, &self.doc.sketches, self.doc.display_units)
+            .map_err(|e| QueryError::SetupResolutionFailed {
+                setup_id: setup.id.clone(),
+                reason: e.to_string(),
+            })?;
+        let sketch_world_frame = resolve_sketch_world_frame_with_doc(&cad, sketch, &resolved);
+
+        let mut local_acc = Aabb2::EMPTY;
+        let mut wcs_acc = Aabb2::EMPTY;
+        for reg in &sketch.regions {
+            let bb = reg.outer_ccw.exact_aabb();
+            if !bb.is_valid() {
+                continue;
+            }
+            local_acc = local_acc.union(&bb);
+            for corner in [
+                DVec3::new(bb.min.x, bb.min.y, 0.0),
+                DVec3::new(bb.max.x, bb.min.y, 0.0),
+                DVec3::new(bb.max.x, bb.max.y, 0.0),
+                DVec3::new(bb.min.x, bb.max.y, 0.0),
+            ] {
+                let world_pt = sketch_world_frame.local_to_world_point(corner);
+                let wcs_pt = resolved.frame.world_to_local_point(world_pt);
+                wcs_acc.extend_point(DVec2::new(wcs_pt.x, wcs_pt.y));
+            }
+        }
+
+        let regions_bounds_local_xy_mm = local_acc.is_valid().then_some((
+            [local_acc.min.x, local_acc.min.y],
+            [local_acc.max.x, local_acc.max.y],
+        ));
+        let regions_bounds_wcs_xy_mm = wcs_acc.is_valid().then_some((
+            [wcs_acc.min.x, wcs_acc.min.y],
+            [wcs_acc.max.x, wcs_acc.max.y],
+        ));
+
+        Ok(SetupSketchRegionsReadout {
+            setup_wcs_frame: resolved.wcs_frame_posed(),
+            sketch_world_frame,
+            region_count: sketch.regions.len(),
+            regions_bounds_local_xy_mm,
+            regions_bounds_wcs_xy_mm,
+        })
+    }
+
+    /// Runs read-only stock simulation for `req.setup_idx` with optional synthetic CL overrides,
+    /// machined-part initial `TriDexel` stock, and resolved setup fixtures without mutating the
+    /// document or Undo history.
+    pub fn simulate_setup_with_overrides(
+        &self,
+        req: &SetupSimOverrideRequest<'_>,
+        ctx: &QueryContext<'_>,
+    ) -> Result<SetupSimulationResult, String> {
+        let setup = self
+            .doc
+            .setups
+            .get(req.setup_idx)
+            .ok_or_else(|| format!("setup index {} out of range", req.setup_idx))?;
+        let cad = resolve_effective_cad_for_setup(&self.doc, req.setup_idx, ctx);
+        let resolved = setup
+            .resolve_with_sketches(&cad, &self.doc.sketches, self.doc.display_units)
+            .map_err(|e| format!("resolve setup '{}': {e}", setup.id))?;
+
+        let fixture_docs: BTreeMap<String, CadDocument> = if setup
+            .fixtures
+            .iter()
+            .any(|f| f.enabled && matches!(f.kind, FixtureKind::ImportedModel { .. }))
+        {
+            self.doc.load_fixture_cad_documents(ctx.project_dir)
+        } else {
+            BTreeMap::new()
+        };
+        let resolved_fixtures = if setup.fixtures.iter().any(|f| f.enabled) {
+            resolve_setup_fixtures(setup, &resolved, self.doc.display_units, |id| {
+                fixture_docs.get(id)
+            })
+            .map_err(|e| format!("resolve fixtures for setup '{}': {e}", setup.id))?
+        } else {
+            Vec::new()
+        };
+
+        let init_stock: Option<TriDexelStock> = if req.initial_stock_from_part {
+            let template = TriDexelStock::from_stock_spec(
+                &stock_shape_spec_from_cam(&resolved.stock),
+                req.resolution,
+            )
+            .map_err(|e| format!("build TriDexel template: {e}"))?;
+            let extracted =
+                extract_tridexel_target_from_cad(&cad, &resolved, &setup.target_bodies, &template)
+                    .ok_or_else(|| "extract machined part stock failed".to_string())?;
+            Some(extracted)
+        } else {
+            None
+        };
+
+        let ready_ops = if req.cl_override.is_none() {
+            ctx.toolpath_cache
+                .map(|cache| {
+                    collect_ready_setup_operations(
+                        &self.doc,
+                        req.setup_idx,
+                        cache,
+                        ctx.cad_revision,
+                    )
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
+        let mut sim_ops: Vec<SimOperationInput<'_>> = Vec::new();
+        if let Some(cl_ops) = req.cl_override {
+            sim_ops.reserve(cl_ops.len());
+            for (op_id, tp) in cl_ops {
+                let op = setup
+                    .operations
+                    .iter()
+                    .find(|o| &o.id == op_id)
+                    .ok_or_else(|| {
+                        format!("operation '{op_id}' not found in setup '{}'", setup.id)
+                    })?;
+                let tid = op
+                    .tool_id
+                    .as_ref()
+                    .ok_or_else(|| format!("operation '{op_id}' has no tool assigned"))?;
+                let tool = self
+                    .doc
+                    .tool(tid)
+                    .or_else(|| {
+                        ctx.tool_library
+                            .and_then(|lib| lib.tools.iter().find(|t| &t.id == tid))
+                    })
+                    .ok_or_else(|| format!("tool '{}' not found in project", tid.0))?;
+                sim_ops.push(SimOperationInput::from_operation(op, tool, tp));
+            }
+        } else if !ready_ops.is_empty() {
+            sim_ops.extend(ready_ops.iter().map(|item| {
+                SimOperationInput::from_operation(item.op, item.tool, item.toolpath.as_ref())
+            }));
+        } else if let Some(direct) = ctx.direct_toolpaths {
+            for op in setup.operations.iter().filter(|o| !o.suppressed) {
+                if let Some(tid) = op.tool_id.as_ref()
+                    && let Some(tool) = self.doc.tool(tid).or_else(|| {
+                        ctx.tool_library
+                            .and_then(|lib| lib.tools.iter().find(|t| &t.id == tid))
+                    })
+                    && let Some(tp) = direct.get(&op.id)
+                {
+                    sim_ops.push(SimOperationInput::from_operation(op, tool, tp.as_ref()));
+                }
+            }
+        }
+
+        let material = self.doc.effective_workpiece_material();
+        let mut input = SetupSimulationInput::new(&cad, &resolved, &sim_ops);
+        input.target_bodies = &setup.target_bodies;
+        input.fixtures = &resolved_fixtures;
+        input.resolution = req.resolution;
+        input.engine = if init_stock.is_some() {
+            SimEngineKind::TriDexel
+        } else {
+            req.engine
+        };
+        input.backend_choice = req.backend_choice;
+        input.verify_config = req.verify_config;
+        input.kinematics = req
+            .kinematics
+            .unwrap_or_else(|| resolve_setup_kinematics(&self.doc, req.setup_idx, ctx.project_dir));
+        input.initial_stock = init_stock.as_ref();
+        input.evaluate_surface_finish = req.evaluate_surface_finish;
+        input.workpiece_material = Some(&material);
+        run_setup_simulation(&input).map_err(|e| format!("override setup simulation failed: {e}"))
+    }
+
+    /// Returns the resolved stock bottom Z coordinate (`mm`) in Setup WCS for `setup_idx` without
+    /// mutating the document or Undo history.
+    pub fn setup_stock_bottom_z_wcs(
+        &self,
+        setup_idx: usize,
+        ctx: &QueryContext<'_>,
+    ) -> Result<f64, QueryError> {
+        let report = crate::query::setup::handle_inspect_setup(&self.doc, ctx, setup_idx)?;
+        Ok(report.stock_aabb_min_wcs[2])
+    }
+
+    /// Returns the resolved stock bottom Z coordinate (`mm`) transformed into Setup-posed World
+    /// coordinates for `setup_idx` without mutating the document or Undo history.
+    pub fn setup_stock_bottom_z_world(
+        &self,
+        setup_idx: usize,
+        ctx: &QueryContext<'_>,
+    ) -> Result<f64, QueryError> {
+        let report = crate::query::setup::handle_inspect_setup(&self.doc, ctx, setup_idx)?;
+        let frame = RigidFrame3 {
+            origin_mm: DVec3::from_array(report.wcs_origin_world_mm),
+            x_axis: DVec3::from_array(report.wcs_x_axis),
+            y_axis: DVec3::from_array(report.wcs_y_axis),
+            z_axis: DVec3::from_array(report.wcs_z_axis),
+        };
+        Ok(frame
+            .local_to_world_point(DVec3::new(0.0, 0.0, report.stock_aabb_min_wcs[2]))
+            .z)
     }
 
     // ── D9: Transient Runtime Status Reconciliation & Toolpath Generation ──────────────────────

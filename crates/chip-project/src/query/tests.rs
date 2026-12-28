@@ -6,7 +6,11 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use chip_cad::{CadKernel, CadMeasureTargetSpec, MonstertruckKernel, SurfaceKind};
-use chip_cam::{MotionRole, Operation, OperationKind, ToolpathBuilder, VisePreset};
+use chip_cam::{
+    FixtureBody, FixtureKind, FixturePlatePin, FixturePlatePreset, GeometrySelectionItem,
+    GridCoord, MotionRole, Operation, OperationKind, PinWcsZDatum, RotaryAxisKind, RotaryDriveMode,
+    StockAxis, StockConfig, ToolpathBuilder, VisePreset, WcsOriginMode,
+};
 use chip_fixtures::sample_multi_feature_bracket_step;
 use chip_math::{Aabb3, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, ParamLength};
 use chip_sim::{
@@ -19,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ProjectDocument, ProjectQuery, ProjectSession, QueryContext, QueryError, QueryOutcome,
+    SetupSimOverrideRequest,
     commands::workholding_helpers::{add_parallels_fixture_in_setup, add_vise_preset_in_setup},
 };
 
@@ -522,4 +527,278 @@ fn query_error_paths_return_exact_typed_errors_and_codes() {
         )
         .unwrap_err();
     assert_eq!(err.error_code(), "unknown-edge-id");
+}
+
+#[test]
+fn setup_rotary_chuck_bounds_fixture_plate_shift_and_legacy_serde_compat() {
+    let FixtureWorld {
+        session,
+        cad_doc,
+        direct_tps,
+        lib,
+        ..
+    } = build_fixture_world();
+
+    // 1. Rotary setup populates chuck_u_min, chuck_u_max, chuck_radius_mm and survives legacy
+    //    deserialization when those additive fields are omitted.
+    let mut rot_doc = session.doc().clone();
+    rot_doc.setups[0].stock = StockConfig::FixedCylinder {
+        axis: StockAxis::X,
+        diameter: ParamLength::from_mm(40.0),
+        length: ParamLength::from_mm(80.0),
+        axial_top_offset: ParamLength::from_mm(0.0),
+    };
+    rot_doc.setups[0].rotary.mode = RotaryDriveMode::Indexed3Plus1;
+    rot_doc.setups[0].rotary.axis = RotaryAxisKind::XAxis;
+    let rot_session = ProjectSession::new(rot_doc);
+    let rot_ctx = QueryContext::empty().with_primary_cad(&cad_doc);
+    let rot_out = roundtrip_query_and_outcome(
+        &rot_session,
+        ProjectQuery::InspectSetup { setup_idx: 0 },
+        &rot_ctx,
+    );
+    let QueryOutcome::SetupInspection(rot_report) = rot_out else {
+        panic!("expected SetupInspection outcome");
+    };
+    assert!(rot_report.fixture_plate_wcs_shift_xy_mm.is_none());
+    let rot_info = rot_report.rotary.as_ref().expect("rotary inspection");
+    assert!(rot_info.chuck_u_max > rot_info.chuck_u_min);
+    assert!(rot_info.chuck_radius_mm >= rot_info.stock_outer_radius_mm);
+
+    // Strip the additive fields from serialized TOML to simulate a legacy payload
+    let rot_toml = toml::to_string(rot_info).unwrap();
+    let legacy_rot_toml: String = rot_toml
+        .lines()
+        .filter(|line| {
+            !line.starts_with("chuck_u_min")
+                && !line.starts_with("chuck_u_max")
+                && !line.starts_with("chuck_radius_mm")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let decoded_legacy_rot: crate::SetupRotaryInspection =
+        toml::from_str(&legacy_rot_toml).unwrap();
+    assert_eq!(decoded_legacy_rot.chuck_u_min, 0.0);
+    assert_eq!(decoded_legacy_rot.chuck_u_max, 0.0);
+    assert_eq!(decoded_legacy_rot.chuck_radius_mm, 0.0);
+    assert_eq!(decoded_legacy_rot.stock_u_min, rot_info.stock_u_min);
+
+    // 2. Fixture-plate datum pin populates fixture_plate_wcs_shift_xy_mm and deserializes cleanly
+    //    when omitted from legacy payloads.
+    let mut plate_doc = session.doc().clone();
+    plate_doc.setups[0].fixtures.clear();
+    let mut plate = FixtureBody::default_fixture_plate(
+        "plate_1",
+        "SMW Plate",
+        FixturePlatePreset::SmwMetric20mm,
+    );
+    if let FixtureKind::FixturePlate { ref mut pins, .. } = plate.kind {
+        pins.push(FixturePlatePin::new(
+            "pin_1",
+            "Datum Pin",
+            GridCoord { col: -2, row: 1 },
+            6.0,
+            6.0,
+            true,
+        ));
+    }
+    plate_doc.setups[0].fixtures.push(plate);
+    plate_doc.setups[0].wcs.origin = WcsOriginMode::FixtureDatumPin {
+        fixture_id: "plate_1".to_string(),
+        pin_id: "pin_1".to_string(),
+        z_datum: PinWcsZDatum::PlateTop,
+    };
+    let plate_session = ProjectSession::new(plate_doc);
+    let plate_out = roundtrip_query_and_outcome(
+        &plate_session,
+        ProjectQuery::InspectSetup { setup_idx: 0 },
+        &rot_ctx,
+    );
+    let QueryOutcome::SetupInspection(plate_report) = plate_out else {
+        panic!("expected SetupInspection outcome");
+    };
+    let shift = plate_report
+        .fixture_plate_wcs_shift_xy_mm
+        .expect("fixture_plate_wcs_shift_xy_mm should be Some for FixtureDatumPin");
+    assert!(shift[0].is_finite() && shift[1].is_finite());
+    assert!(shift[0].abs() > 1.0 || shift[1].abs() > 1.0);
+
+    let plate_toml = toml::to_string(&plate_report).unwrap();
+    let legacy_plate_toml: String = plate_toml
+        .lines()
+        .filter(|line| !line.starts_with("fixture_plate_wcs_shift_xy_mm"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let decoded_legacy_plate: crate::SetupInspectionReport =
+        toml::from_str(&legacy_plate_toml).unwrap();
+    assert!(decoded_legacy_plate.fixture_plate_wcs_shift_xy_mm.is_none());
+    assert_eq!(decoded_legacy_plate.setup_id, plate_report.setup_id);
+
+    // 3. ToolpathInspectionReport::longest_horizontal_rapid_wcs populates via InspectToolpath and
+    //    deserializes cleanly as None when omitted from legacy payloads.
+    let tp_ctx = QueryContext::empty()
+        .with_primary_cad(&cad_doc)
+        .with_direct_toolpaths(&direct_tps)
+        .with_tool_library(&lib);
+    let tp_out = roundtrip_query_and_outcome(
+        &session,
+        ProjectQuery::InspectToolpath {
+            setup_idx: 0,
+            op_idx: 0,
+            include_clearances: false,
+        },
+        &tp_ctx,
+    );
+    let QueryOutcome::ToolpathInspection(tp_report) = tp_out else {
+        panic!("expected ToolpathInspection outcome");
+    };
+    let (r_start, r_end, r_len) = tp_report
+        .longest_horizontal_rapid_wcs
+        .expect("horizontal rapid expected");
+    assert_eq!(r_start, [0.0, 0.0, 15.0]);
+    assert_eq!(r_end, [10.0, 10.0, 2.0]);
+    assert!((r_len - 10.0_f64.hypot(10.0)).abs() < 1e-6);
+
+    let tp_toml = toml::to_string(&tp_report).unwrap();
+    let legacy_tp_toml: String = tp_toml
+        .lines()
+        .filter(|line| !line.starts_with("longest_horizontal_rapid_wcs"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let decoded_legacy_tp: chip_cam::ToolpathInspectionReport =
+        toml::from_str(&legacy_tp_toml).unwrap();
+    assert!(decoded_legacy_tp.longest_horizontal_rapid_wcs.is_none());
+    assert_eq!(decoded_legacy_tp.summary.op_id, tp_report.summary.op_id);
+}
+
+#[test]
+fn readonly_session_helpers_work_without_mutation_or_undo_push() {
+    let FixtureWorld {
+        mut session,
+        cad_doc,
+        direct_tps,
+        lib,
+        ..
+    } = build_fixture_world();
+
+    // Ensure sketch regions are built and attach a sketch selection to op_1 so feature extraction
+    // succeeds cleanly.
+    let mut doc = session.into_document();
+    doc.sketches[0].rebuild_regions(None);
+    doc.setups[0].operations[0]
+        .selections
+        .push(GeometrySelectionItem::SketchLayerAll {
+            sketch_id: "sk_1".to_string(),
+            sub_layer: None,
+            reverse: false,
+            side_flip: false,
+        });
+    session = ProjectSession::new(doc);
+
+    let snapshot_before = session.doc().clone();
+    assert_eq!(session.undo_len(), 0);
+
+    let ctx = QueryContext::empty()
+        .with_primary_cad(&cad_doc)
+        .with_direct_toolpaths(&direct_tps)
+        .with_tool_library(&lib);
+
+    // 1. analyze_setup_reach
+    let tool = session.doc().tools[0].clone();
+    let reach = session.analyze_setup_reach(0, &tool, &ctx).unwrap();
+    assert!(reach.tool_diameter_mm > 0.0);
+    assert_eq!(
+        session
+            .analyze_setup_reach(9, &tool, &ctx)
+            .unwrap_err()
+            .error_code(),
+        "out-of-range-setup-index"
+    );
+
+    // 2. extract_selection_features & extract_operation_selection_features
+    let op_feats = session
+        .extract_operation_selection_features(0, 0, &ctx)
+        .unwrap()
+        .unwrap();
+    assert!(!op_feats.features.is_empty());
+
+    let explicit_feats = session
+        .extract_selection_features(
+            0,
+            &[GeometrySelectionItem::SketchLayerAll {
+                sketch_id: "sk_1".to_string(),
+                sub_layer: None,
+                reverse: false,
+                side_flip: false,
+            }],
+            &ctx,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(explicit_feats.features.len(), op_feats.features.len());
+    assert_eq!(
+        session
+            .extract_operation_selection_features(0, 9, &ctx)
+            .unwrap_err()
+            .error_code(),
+        "out-of-range-operation-index"
+    );
+
+    // 3. extract_setup_sketch_regions
+    let sk_readout = session
+        .extract_setup_sketch_regions(0, "sk_1", &ctx)
+        .unwrap();
+    assert!(sk_readout.region_count >= 1);
+    let (l_min, l_max) = sk_readout
+        .regions_bounds_local_xy_mm
+        .expect("local region bounds");
+    assert!(l_max[0] > l_min[0] && l_max[1] > l_min[1]);
+    let (w_min, w_max) = sk_readout
+        .regions_bounds_wcs_xy_mm
+        .expect("wcs region bounds");
+    assert!(w_max[0] > w_min[0] && w_max[1] > w_min[1]);
+    assert_eq!(
+        session
+            .extract_setup_sketch_regions(0, "missing_sk", &ctx)
+            .unwrap_err()
+            .error_code(),
+        "sketch-not-found"
+    );
+
+    // 4. setup_stock_bottom_z_wcs & setup_stock_bottom_z_world
+    let z_wcs = session.setup_stock_bottom_z_wcs(0, &ctx).unwrap();
+    let z_world = session.setup_stock_bottom_z_world(0, &ctx).unwrap();
+    assert!(z_wcs.is_finite() && z_world.is_finite());
+    let QueryOutcome::SetupInspection(insp) = session
+        .query(ProjectQuery::InspectSetup { setup_idx: 0 }, &ctx)
+        .unwrap()
+    else {
+        panic!("expected SetupInspection");
+    };
+    assert!((z_wcs - insp.stock_aabb_min_wcs[2]).abs() < 1e-9);
+
+    // 5. simulate_setup_with_overrides (cl_override + initial_stock_from_part)
+    let tp = (*direct_tps["op_1"]).clone();
+    let cl_slice = vec![("op_1".to_string(), tp)];
+    let mut cl_req = SetupSimOverrideRequest::new(0);
+    cl_req.resolution = SimResolution::Standard;
+    cl_req.cl_override = Some(&cl_slice);
+    let sim_cl = session
+        .simulate_setup_with_overrides(&cl_req, &ctx)
+        .unwrap();
+    assert!(sim_cl.initial_stock_volume_mm3 > 0.0);
+
+    let mut part_req = SetupSimOverrideRequest::new(0);
+    part_req.resolution = SimResolution::Standard;
+    part_req.initial_stock_from_part = true;
+    let sim_part = session
+        .simulate_setup_with_overrides(&part_req, &ctx)
+        .unwrap();
+    assert_eq!(sim_part.engine, SimEngineKind::TriDexel);
+    assert!(sim_part.initial_stock_volume_mm3 > 0.0);
+
+    // Zero mutation and zero Undo snapshots across all read-only helpers
+    assert_eq!(session.undo_len(), 0);
+    assert_eq!(session.redo_len(), 0);
+    assert_eq!(*session.doc(), snapshot_before);
 }

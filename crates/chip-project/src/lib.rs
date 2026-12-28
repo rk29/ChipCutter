@@ -85,7 +85,8 @@ pub use reload::{CadReloadReport, OperationReloadOutcome};
 pub use session::{
     CommandError, CommandOutcome, LayFlatTarget, ModelPosePatch, NewProjectSpec,
     NewProjectStockSpec, OpenedProjectSession, PartPosePatch, ProjectCommand, ProjectSession,
-    SelectionEditMode, SelectionTarget, SketchEntityInsert, SwapToolChoice,
+    SelectionEditMode, SelectionTarget, SetupSimOverrideRequest, SetupSketchRegionsReadout,
+    SketchEntityInsert, SwapToolChoice,
 };
 pub use toml_io::ProjectIoError;
 pub use validation::{

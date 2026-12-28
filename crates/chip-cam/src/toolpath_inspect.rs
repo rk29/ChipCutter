@@ -175,6 +175,10 @@ pub struct ToolpathInspectionReport {
     pub arc_yz_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vcarve_corner_ramp_angle_deg: Option<f64>,
+    /// Longest horizontal rapid segment (`SegmentMotion3D::Rapid` with `xy_len > 1e-6`),
+    /// recorded as `(start_wcs, end_wcs, xy_length_mm)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub longest_horizontal_rapid_wcs: Option<([f64; 3], [f64; 3], f64)>,
 }
 
 /// Borrowed context passed into [`inspect_toolpath`] when `include_clearances` is requested.
@@ -283,6 +287,7 @@ pub fn inspect_toolpath(ctx: &ToolpathInspectContext<'_>) -> ToolpathInspectionR
     let mut min_rapid_z = f64::INFINITY;
     let mut max_rapid_z = f64::NEG_INFINITY;
     let mut min_retract_z = f64::INFINITY;
+    let mut longest_horizontal_rapid_wcs: Option<([f64; 3], [f64; 3], f64)> = None;
 
     let mut rot_min = f64::INFINITY;
     let mut rot_max = f64::NEG_INFINITY;
@@ -328,7 +333,20 @@ pub fn inspect_toolpath(ctx: &ToolpathInspectContext<'_>) -> ToolpathInspectionR
             SegmentMotion3D::Rapid => {
                 rapid_aabb.extend_point(seg.start_wcs);
                 rapid_aabb.extend_point(seg.end_wcs);
-                if (seg.start_wcs.x - seg.end_wcs.x).hypot(seg.start_wcs.y - seg.end_wcs.y) > 1e-4 {
+                let rapid_xy_len =
+                    (seg.end_wcs.x - seg.start_wcs.x).hypot(seg.end_wcs.y - seg.start_wcs.y);
+                if rapid_xy_len.is_finite() && rapid_xy_len > 1e-6 {
+                    let is_longer = longest_horizontal_rapid_wcs
+                        .is_none_or(|(_, _, best_len)| rapid_xy_len > best_len);
+                    if is_longer {
+                        longest_horizontal_rapid_wcs = Some((
+                            [seg.start_wcs.x, seg.start_wcs.y, seg.start_wcs.z],
+                            [seg.end_wcs.x, seg.end_wcs.y, seg.end_wcs.z],
+                            rapid_xy_len,
+                        ));
+                    }
+                }
+                if rapid_xy_len > 1e-4 {
                     let z_hi = seg.start_wcs.z.min(seg.end_wcs.z);
                     min_rapid_z = min_rapid_z.min(z_hi);
                     max_rapid_z = max_rapid_z.max(seg.start_wcs.z.max(seg.end_wcs.z));
@@ -555,6 +573,7 @@ pub fn inspect_toolpath(ctx: &ToolpathInspectContext<'_>) -> ToolpathInspectionR
         arc_xz_count,
         arc_yz_count,
         vcarve_corner_ramp_angle_deg,
+        longest_horizontal_rapid_wcs,
     }
 }
 
@@ -1316,6 +1335,60 @@ mod tests {
         assert!(rep.feed_min_mm_min < rep.feed_max_mm_min);
         assert_eq!(rep.corner_slowdown_count, 1);
         assert!(rep.summary.cutting_distance_mm > 0.0);
+        let (r_start, r_end, r_len) = rep.longest_horizontal_rapid_wcs.unwrap();
+        assert_eq!(r_start, [0.0, 0.0, 15.0]);
+        assert_eq!(r_end, [10.0, 10.0, 2.0]);
+        assert!((r_len - 10.0_f64.hypot(10.0)).abs() < 1e-6);
         let _ = Aabb3::EMPTY;
+    }
+
+    #[test]
+    fn longest_horizontal_rapid_wcs_returns_none_for_vertical_only_rapids_and_picks_max() {
+        let op = Operation::new("op_drill", "Drill", OperationKind::DrillBore);
+
+        // Vertical-only rapids -> None
+        let mut b_vert = ToolpathBuilder::new("op_drill");
+        b_vert.rapid_to(DVec3::new(0.0, 0.0, 15.0));
+        b_vert.rapid_to(DVec3::new(0.0, 0.0, 2.0));
+        b_vert.linear_to(DVec3::new(0.0, 0.0, -8.0), 300.0, MotionRole::Plunge);
+        b_vert.rapid_to(DVec3::new(0.0, 0.0, 15.0));
+        let tp_vert = b_vert.finish();
+        let rep_vert = inspect_toolpath(&ToolpathInspectContext {
+            op: &op,
+            toolpath: &tp_vert,
+            resolved_setup: None,
+            tool: None,
+            doc: None,
+            sketches: &[],
+            shared_avoid_regions: &[],
+            fixtures: &[],
+            display_unit: DisplayUnit::Millimeter,
+            include_clearances: false,
+        });
+        assert!(rep_vert.longest_horizontal_rapid_wcs.is_none());
+
+        // Multiple horizontal rapids -> picks the strictly longest XY move
+        let mut b_multi = ToolpathBuilder::new("op_drill");
+        b_multi.rapid_to(DVec3::new(0.0, 0.0, 15.0));
+        b_multi.rapid_to(DVec3::new(5.0, 0.0, 15.0)); // 5 mm
+        b_multi.rapid_to(DVec3::new(35.0, 40.0, 15.0)); // 50 mm (30, 40)
+        b_multi.rapid_to(DVec3::new(20.0, 40.0, 15.0)); // 15 mm
+        let tp_multi = b_multi.finish();
+        let rep_multi = inspect_toolpath(&ToolpathInspectContext {
+            op: &op,
+            toolpath: &tp_multi,
+            resolved_setup: None,
+            tool: None,
+            doc: None,
+            sketches: &[],
+            shared_avoid_regions: &[],
+            fixtures: &[],
+            display_unit: DisplayUnit::Millimeter,
+            include_clearances: false,
+        });
+        let (start, end, xy_len) = rep_multi.longest_horizontal_rapid_wcs.unwrap();
+        assert_eq!(start, [5.0, 0.0, 15.0]);
+        assert_eq!(end, [35.0, 40.0, 15.0]);
+        assert!((xy_len - 50.0).abs() < 1e-9);
     }
 }

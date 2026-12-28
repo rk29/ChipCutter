@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use chip_cad::CadDocument;
 use chip_cam::{
     FixtureKind, ProbedPinDatumSummary, ResolvedStockGeometry, RotaryAxisKind, RotaryDriveMode,
-    WorkOffsetSlot, resolve_setup_fixtures, rotary_chuck_guard_u, rotary_tailstock_guard_u,
+    WcsOriginMode, WorkOffsetSlot, resolve_setup_fixtures, rotary_chuck_guard_u,
+    rotary_tailstock_guard_u,
 };
 use chip_math::Aabb3;
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,12 @@ pub struct SetupRotaryInspection {
     pub chuck_guard_u_mm: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tailstock_guard_u_mm: Option<f64>,
+    #[serde(default)]
+    pub chuck_u_min: f64,
+    #[serde(default)]
+    pub chuck_u_max: f64,
+    #[serde(default)]
+    pub chuck_radius_mm: f64,
 }
 
 /// Summary of one configured workholding fixture in a Setup.
@@ -72,6 +79,8 @@ pub struct SetupInspectionReport {
     pub rotary: Option<SetupRotaryInspection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probed_pin_datum: Option<ProbedPinDatumSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixture_plate_wcs_shift_xy_mm: Option<[f64; 2]>,
     pub placement_count: usize,
     pub enabled_fixture_count: usize,
     pub operation_count: usize,
@@ -133,6 +142,9 @@ pub(crate) fn handle_inspect_setup(
         stock_u_max: rot.stock_u_max,
         chuck_guard_u_mm: rotary_chuck_guard_u(&rot, 0.0),
         tailstock_guard_u_mm: rotary_tailstock_guard_u(&rot, 0.0),
+        chuck_u_min: rot.chuck_u_min,
+        chuck_u_max: rot.chuck_u_max,
+        chuck_radius_mm: rot.chuck_radius_mm,
     });
 
     // Resolve enabled fixtures to attach exact WCS AABBs
@@ -175,6 +187,17 @@ pub(crate) fn handle_inspect_setup(
         .collect();
 
     let f = resolved.wcs_frame_posed();
+    let fixture_plate_wcs_shift_xy_mm =
+        if matches!(setup.wcs.origin, WcsOriginMode::FixtureDatumPin { .. })
+            || resolved.fixture_plate_wcs_shift_xy_mm.length_squared() > 0.0
+        {
+            Some([
+                resolved.fixture_plate_wcs_shift_xy_mm.x,
+                resolved.fixture_plate_wcs_shift_xy_mm.y,
+            ])
+        } else {
+            None
+        };
     Ok(SetupInspectionReport {
         setup_idx,
         setup_id: setup.id.clone(),
@@ -198,6 +221,7 @@ pub(crate) fn handle_inspect_setup(
         retract_z_wcs: resolved.retract_z_wcs,
         rotary,
         probed_pin_datum: resolved.probed_pin_datum,
+        fixture_plate_wcs_shift_xy_mm,
         placement_count: setup.part_placements.iter().filter(|p| p.included).count(),
         enabled_fixture_count: setup.fixtures.iter().filter(|f| f.enabled).count(),
         operation_count: setup.operations.len(),
