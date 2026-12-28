@@ -8,7 +8,7 @@ Feature: 4th-Axis Rotary Module Fixtures, Metric Fixture Plate Defaults, and Bal
     Given a target machine of class 4-axis-rotary
     And rotary-module-with-chuck-and-tailstock mounted on the setup
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the rotary module fixture defaults to a four-jaw chuck and resolves headstock, chuck, and tailstock keep-out geometry
     And setup stock simulation reports zero fixture-collisions
 
@@ -16,7 +16,7 @@ Feature: 4th-Axis Rotary Module Fixtures, Metric Fixture Plate Defaults, and Bal
     Given a target machine of class 4-axis-rotary with an encroaching rotary pass
     And rotary-module-with-chuck-and-tailstock mounted on the setup
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then setup stock simulation reports critical fixture-collision diagnostic
 
   Scenario: Default metric modular fixture plate uses a staggered combined hole grid
@@ -32,8 +32,9 @@ Feature: 4th-Axis Rotary Module Fixtures, Metric Fixture Plate Defaults, and Bal
   Scenario: Modular fixture plate flip wizard places balanced opposing clamps and simulates collision-free
     Given a 3-axis setup with fixture-plate-flip-box stock
     And the modular-fixture-plate-flip wizard has been executed
+    And stock simulation targets all setups
     When I generate toolpaths for the setup
-    And I run multi-setup stock simulation
+    And I run stock simulation
     Then the two generated low-profile clamps are positioned on opposing ends or sides of the workpiece
     And setup stock simulation reports zero fixture-collisions
     And setup stock simulation reports zero critical-crashes-or-gouges

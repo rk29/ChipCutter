@@ -26,7 +26,6 @@ use chip_project::ProjectSession;
 
 pub use pipeline::{
     HeadlessBackgroundCancelObservation, HeadlessBackgroundGenObservation, HeadlessGenerateOutcome,
-    HeadlessSimOptions,
 };
 pub use profiles_tools::HeadlessFeedsEval;
 

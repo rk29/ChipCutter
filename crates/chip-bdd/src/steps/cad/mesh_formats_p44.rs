@@ -15,7 +15,6 @@ use chip_cad::{
 use chip_cam::{GeometrySelectionItem, OperationStatus};
 use chip_math::{Aabb3, DVec3, MM_PER_INCH};
 use chip_project::CadReloadReport;
-use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
 
 use super::state::{CAD_BOUND_TOL_MM, CAD_MEASURE_TOL_MM};
 use crate::{
@@ -156,7 +155,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_rejects_oversized_3mf_archive,
     );
     reg.when(
-        "I run setup stock simulation and export the remaining stock mesh as binary STL",
+        "I run stock simulation and export the remaining stock mesh as binary STL",
         when_sim_and_export_stock_binary_stl,
     );
     reg.then(
@@ -676,16 +675,18 @@ fn when_sim_and_export_stock_binary_stl(world: &mut BddWorld) -> Result<(), Step
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let mut req = DriverSimSetupRequest::new(
+    let mut req = DriverSimSetupRequest::with_defaults(
         project,
         world.active_setup_idx,
         cad_doc,
         world.cad_revision,
         &world.toolpath_cache,
         model_ref,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
+    );
+    crate::builders::world_context::apply_sim_plan_to_request(&world.cursor.sim_plan, &mut req);
+    crate::builders::world_context::apply_user_sim_config_to_request(
+        &world.cursor.sim_config,
+        &mut req,
     );
     req.export_stock_stl = true;
 

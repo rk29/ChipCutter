@@ -349,8 +349,8 @@ fn contextual_fixtures_faults_and_sim_plan_application() {
     assert!(req.smooth_preview);
     assert!(req.surface_finish);
     assert!(req.initial_stock_from_part);
-    assert_eq!(req.engine, SimEngineKind::TriDexel);
-    assert_eq!(req.resolution, SimResolution::Fine);
+    assert_eq!(req.engine, Some(SimEngineKind::TriDexel));
+    assert_eq!(req.resolution, Some(SimResolution::Fine));
 }
 
 // ── 2. ModelFeatures & ModelArchetype Determinism Across GenCtx Seeds ────────────────────────────

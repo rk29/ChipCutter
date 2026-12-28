@@ -1597,7 +1597,10 @@ fn ensure_min_relative_stock_top_extra(
 // ── 6. Declarative ContextSimPlan Application ────────────────────────────────────────────────────
 
 /// Applies declarative overrides from `plan` onto a [`DriverSimSetupRequest`].
-pub fn apply_sim_plan_to_request(plan: &ContextSimPlan, req: &mut DriverSimSetupRequest<'_>) {
+pub fn apply_sim_plan_to_request<'a>(
+    plan: &'a ContextSimPlan,
+    req: &mut DriverSimSetupRequest<'a>,
+) {
     if let Some(tol) = plan.gouge_tolerance_override_mm {
         req.verify_config.gouge_tol_mm = tol;
         req.tolerance_mm = Some(tol);
@@ -1612,9 +1615,32 @@ pub fn apply_sim_plan_to_request(plan: &ContextSimPlan, req: &mut DriverSimSetup
         req.initial_stock_from_part = true;
     }
     if let Some(engine) = plan.preferred_engine {
-        req.engine = engine;
+        req.engine = Some(engine);
     }
     if let Some(resolution) = plan.preferred_resolution {
-        req.resolution = resolution;
+        req.resolution = Some(resolution);
+    }
+    if let Some(ref cl) = plan.cl_override {
+        req.cl_override = Some(cl.as_slice());
+    }
+}
+
+/// Applies explicit user-configured simulation settings (`sim_config`) onto `req`, preserving
+/// `None` fields so each driver exercises its real surface defaults when unconfigured.
+pub fn apply_user_sim_config_to_request(
+    cfg: &crate::context::UserSimConfig,
+    req: &mut DriverSimSetupRequest<'_>,
+) {
+    if let Some(engine) = cfg.engine {
+        req.engine = Some(engine);
+    }
+    if let Some(backend) = cfg.backend {
+        req.backend_choice = Some(backend);
+    }
+    if let Some(resolution) = cfg.resolution {
+        req.resolution = Some(resolution);
+    }
+    if cfg.initial_stock_from_part {
+        req.initial_stock_from_part = true;
     }
 }

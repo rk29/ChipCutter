@@ -24,7 +24,7 @@ Feature: Modular Fixture Plates, Dowel-Pin Flips, and Probed-Pin WCS
     Given a 3-axis setup with fixture-plate-box stock
     And fixture-plate-with-pins-and-clamps mounted on the setup
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then generated cutting passes stay clear of setup fixtures
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -39,8 +39,9 @@ Feature: Modular Fixture Plates, Dowel-Pin Flips, and Probed-Pin WCS
   Scenario: Vise-to-fixture-plate dowel flip workflow simulates all three setups with 180-degree stock carryover
     Given a 3-axis setup with fixture-plate-flip-box stock
     And the vise-to-fixture-plate-dowel-flip wizard has been executed
+    And stock simulation targets all setups
     When I generate toolpaths for the setup
-    And I run multi-setup stock simulation
+    And I run stock simulation
     Then all three setups simulate with 180-degree stock carryover from Setup 1 to Setup 2
     And setup stock simulation reports zero critical-crashes-or-gouges
 

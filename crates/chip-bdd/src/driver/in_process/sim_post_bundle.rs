@@ -11,7 +11,7 @@ use chip_math::DVec3;
 use chip_post::PostOutputFile;
 use chip_project::{
     AllSetupsSimRequest, BundleError, ProjectDocument, ProjectIoError, ProjectSession,
-    ProjectValidationReport, SetupPostRequest, SetupSimRequest, ToolpathCache, export_chipz_bundle,
+    ProjectValidationReport, SetupPostRequest, SetupSimRequest, export_chipz_bundle,
     load_project_part_cads, post_process_project_setup, resolve_setup_kinematics,
     simulate_all_setups, simulate_project_setup, simulate_project_setup_with_parts,
     unpack_chipz_bundle, validate_project, validate_project_with_machine,
@@ -24,8 +24,8 @@ use chip_sim::{
 
 use crate::{
     driver::{
-        DriverBundleErrorKind, DriverBundleRoundtripOutcome, DriverPostRequest,
-        DriverProjectOpenOutcome, DriverSimResult, DriverSimSetupRequest,
+        DriverAllSetupsSimRequest, DriverBundleErrorKind, DriverBundleRoundtripOutcome,
+        DriverPostRequest, DriverProjectOpenOutcome, DriverSimResult, DriverSimSetupRequest,
         DriverSmoothPreviewSummary, DriverUnsafeBundleError, in_process::InProcessDriver,
     },
     registry::StepError,
@@ -85,11 +85,23 @@ impl InProcessDriver {
         &mut self,
         req: DriverSimSetupRequest<'_>,
     ) -> Result<DriverSimResult, StepError> {
+        let engine = req.engine.unwrap_or_else(|| {
+            if req.initial_stock_from_part
+                || chip_project::setup_requires_volumetric_sim(req.project, req.setup_idx)
+            {
+                SimEngineKind::TriDexel
+            } else {
+                SimEngineKind::Heightmap
+            }
+        });
+        let resolution = req.resolution.unwrap_or(SimResolution::Standard);
+        let backend_choice = req.backend_choice.unwrap_or(SimComputeBackendChoice::Auto);
+
         let mut sim = if req.cl_override.is_some() || req.initial_stock_from_part {
             let mut ov = chip_project::SetupSimOverrideRequest::new(req.setup_idx);
-            ov.resolution = req.resolution;
-            ov.engine = req.engine;
-            ov.backend_choice = req.backend_choice;
+            ov.resolution = resolution;
+            ov.engine = engine;
+            ov.backend_choice = backend_choice;
             ov.verify_config = req.verify_config;
             ov.evaluate_surface_finish = req.surface_finish;
             ov.cl_override = req.cl_override;
@@ -108,9 +120,9 @@ impl InProcessDriver {
                 req.cad_revision,
                 req.cache,
             );
-            sim_req.resolution = req.resolution;
-            sim_req.engine = req.engine;
-            sim_req.backend_choice = req.backend_choice;
+            sim_req.resolution = resolution;
+            sim_req.engine = engine;
+            sim_req.backend_choice = backend_choice;
             sim_req.verify_config = req.verify_config;
             sim_req.evaluate_surface_finish = req.surface_finish;
             sim_req.kinematics = resolve_setup_kinematics(req.project, req.setup_idx, None);
@@ -161,15 +173,27 @@ impl InProcessDriver {
 
     pub(super) fn simulate_all_setups_impl(
         &mut self,
-        project: &mut ProjectDocument,
-        cad_doc: &CadDocument,
-        cad_revision: u64,
-        cache: &mut ToolpathCache,
-        _model_bytes: Option<(&str, &[u8])>,
+        req: DriverAllSetupsSimRequest<'_>,
     ) -> Result<Vec<DriverSimResult>, StepError> {
-        let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
-        let batch = session.generate_blocking(cad_doc, None, cache, cad_revision);
-        *project = session.into_document();
+        let multi_part_cads = if crate::driver::project_uses_multimodel_composition(req.project)
+            && let Some(files) = req.extra_model_files
+        {
+            Some(crate::driver::load_part_cads_from_files(
+                req.project,
+                files,
+            )?)
+        } else {
+            None
+        };
+
+        let mut session =
+            ProjectSession::new(std::mem::replace(req.project, ProjectDocument::new("")));
+        let batch = if let Some(ref part_cads) = multi_part_cads {
+            session.generate_blocking_with_parts(part_cads, None, req.cache, req.cad_revision)
+        } else {
+            session.generate_blocking(req.cad_doc, None, req.cache, req.cad_revision)
+        };
+        *req.project = session.into_document();
         if !batch.is_ok() {
             return Err(StepError::Execution(format!(
                 "toolpath generation errors before multi-setup sim: {:?}",
@@ -177,24 +201,43 @@ impl InProcessDriver {
             )));
         }
 
-        let sims = simulate_all_setups(&AllSetupsSimRequest {
-            project,
-            cad_doc,
-            cad_revision,
-            cache,
+        let needs_volumetric = req.project.setups.iter().enumerate().any(|(idx, s)| {
+            s.carryover_from_setup_id.is_some()
+                || chip_project::setup_requires_volumetric_sim(req.project, idx)
+        });
+        let engine = req.engine.unwrap_or(if needs_volumetric {
+            SimEngineKind::TriDexel
+        } else {
+            SimEngineKind::Heightmap
+        });
+        let resolution = req.resolution.unwrap_or(SimResolution::Standard);
+        let backend_choice = req.backend_choice.unwrap_or(SimComputeBackendChoice::Auto);
+
+        let all_req = AllSetupsSimRequest {
+            project: req.project,
+            cad_doc: req.cad_doc,
+            cad_revision: req.cad_revision,
+            cache: req.cache,
             project_dir: None,
-            resolution: SimResolution::Standard,
-            engine: SimEngineKind::TriDexel,
-            backend_choice: SimComputeBackendChoice::Cpu,
-            verify_config: Default::default(),
+            resolution,
+            engine,
+            backend_choice,
+            verify_config: req.verify_config,
             evaluate_surface_finish: false,
             cancel: None,
             progress: None,
-        })
-        .map_err(|e| StepError::Execution(format!("simulate_all_setups failed: {e}")))?;
+        };
+        let sims = if let Some(ref part_cads) = multi_part_cads {
+            chip_project::simulate_all_setups_with_parts(&all_req, part_cads).map_err(|e| {
+                StepError::Execution(format!("simulate_all_setups_with_parts failed: {e}"))
+            })?
+        } else {
+            simulate_all_setups(&all_req)
+                .map_err(|e| StepError::Execution(format!("simulate_all_setups failed: {e}")))?
+        };
 
         for (idx, sim) in sims.iter().enumerate() {
-            if let Some(setup) = project.setups.get(idx) {
+            if let Some(setup) = req.project.setups.get(idx) {
                 self.p54_sim_results.insert(setup.id.clone(), sim.clone());
             }
         }

@@ -34,7 +34,7 @@ use crate::{
         },
         params::{
             CutterClass, KeepoutPreset, OpPassModifier, SimResolutionTier, StockPreset,
-            StockSimMode, TimelineScrubPoint, UndercutPresetKind,
+            TimelineScrubPoint, UndercutPresetKind, UserSimBackend, UserSimEngine,
         },
         setups::verify_90_degree_indexed_carryover_start,
         simulation::gpu_and_scrub::{
@@ -130,7 +130,8 @@ fn synthetic_sim(
 
 #[test]
 fn p45_m4_step_params_strict_kebab_and_retired_multi_op_keepout() {
-    assert_param_strict_kebab::<StockSimMode>(&["gpu-top-down-25d"]);
+    assert_param_strict_kebab::<UserSimEngine>(&["top-down-25d", "volumetric-3d", "rotary-4-axis"]);
+    assert_param_strict_kebab::<UserSimBackend>(&["auto", "cpu", "gpu"]);
     assert_param_strict_kebab::<SimResolutionTier>(&["fast", "standard", "fine"]);
     assert_param_strict_kebab::<StockPreset>(&["indexed-90-carryover-box"]);
     assert_param_strict_kebab::<CutterClass>(&["bull-nose"]);

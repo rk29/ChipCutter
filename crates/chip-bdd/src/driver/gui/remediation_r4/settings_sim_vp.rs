@@ -13,7 +13,7 @@ use chip_cam::{
 use chip_demos::SampleId;
 use chip_gui::{
     GizmoHandle, PartGizmoMode, WorkspacePane,
-    app::{ChipCutterApp, headless_api::HeadlessSimOptions},
+    app::ChipCutterApp,
     panels::{
         InspectorFocus, command_palette::CommandId, machine_manager::MachineEditorTab,
         settings::SettingsSection, simulation::SimStockDisplayMode,
@@ -595,19 +595,18 @@ pub(super) fn run_gcode_export_safety_gates(
 
     let mut sim_res = {
         let _permit = super::GuiWorkerPermit::acquire();
-        app.simulate_setup_with_options_headless(
+        app.apply_sim_settings_headless(
+            Some(SimEngineKind::Heightmap),
+            Some(SimComputeBackendChoice::Cpu),
+            Some(SimResolution::Standard),
+        );
+        app.simulate_setup_headless(
             ctx,
             0,
-            &HeadlessSimOptions {
-                engine: SimEngineKind::Heightmap,
-                resolution: SimResolution::Standard,
-                backend_choice: SimComputeBackendChoice::Cpu,
-                verify_config: SimVerificationConfig::default(),
-                initial_stock_from_part: false,
-                tolerance_mm: None,
-                cl_override: None,
-                auto_generate_if_needed: true,
-            },
+            SimVerificationConfig::default(),
+            false,
+            None,
+            None,
             HEADLESS_GUI_TIMEOUT,
         )
         .map_err(StepError::Execution)?
@@ -689,20 +688,19 @@ fn ensure_simulated_setup(app: &mut ChipCutterApp, ctx: &egui::Context) -> Resul
         }
         app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
             .map_err(StepError::Execution)?;
+        app.apply_sim_settings_headless(
+            Some(SimEngineKind::Heightmap),
+            Some(SimComputeBackendChoice::Cpu),
+            Some(SimResolution::Standard),
+        );
         let _ = app
-            .simulate_setup_with_options_headless(
+            .simulate_setup_headless(
                 ctx,
                 0,
-                &HeadlessSimOptions {
-                    engine: SimEngineKind::Heightmap,
-                    resolution: SimResolution::Standard,
-                    backend_choice: SimComputeBackendChoice::Cpu,
-                    verify_config: SimVerificationConfig::default(),
-                    initial_stock_from_part: false,
-                    tolerance_mm: None,
-                    cl_override: None,
-                    auto_generate_if_needed: true,
-                },
+                SimVerificationConfig::default(),
+                false,
+                None,
+                None,
                 HEADLESS_GUI_TIMEOUT,
             )
             .map_err(StepError::Execution)?;
@@ -1028,20 +1026,19 @@ pub(super) fn run_sim_heatmap_visual(
             .map_err(StepError::Execution)?;
         app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
             .map_err(StepError::Execution)?;
+        app.apply_sim_settings_headless(
+            Some(SimEngineKind::Heightmap),
+            Some(SimComputeBackendChoice::Cpu),
+            Some(SimResolution::Standard),
+        );
         let _ = app
-            .simulate_setup_with_options_headless(
+            .simulate_setup_headless(
                 ctx,
                 0,
-                &HeadlessSimOptions {
-                    engine: SimEngineKind::Heightmap,
-                    resolution: SimResolution::Standard,
-                    backend_choice: SimComputeBackendChoice::Cpu,
-                    verify_config: SimVerificationConfig::default(),
-                    initial_stock_from_part: false,
-                    tolerance_mm: None,
-                    cl_override: None,
-                    auto_generate_if_needed: true,
-                },
+                SimVerificationConfig::default(),
+                false,
+                None,
+                None,
                 HEADLESS_GUI_TIMEOUT,
             )
             .map_err(StepError::Execution)?;

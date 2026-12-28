@@ -57,15 +57,16 @@ use serde_json::{Value, json};
 
 use crate::{
     driver::{
-        BddDriver, DriverAdvisorFixOutcome, DriverBundleRoundtripOutcome, DriverFeedsCalcRequest,
-        DriverFeedsCalcResult, DriverFixturePlateRequest, DriverFixturePlateSummary,
-        DriverFlipJigOutcome, DriverGenerateOutcome, DriverGenerateRequest,
-        DriverGlobalToolCatalogView, DriverKind, DriverMachineProfileAction,
-        DriverMcpAuthorizedUndoOutcome, DriverMcpSecurityRejectionOutcome, DriverModelPoseSpec,
-        DriverParametricSketchSpec, DriverPlateFlipOutcome, DriverPostProfileAction,
-        DriverPostRequest, DriverProbedPinDatum, DriverProjectOpenOutcome, DriverReloadOutcome,
-        DriverSimResult, DriverSimSetupRequest, DriverSoftJawOutcome, DriverUnsafeBundleError,
-        TempWorkspacePool, not_applicable, unsupported,
+        BddDriver, DriverAdvisorFixOutcome, DriverAllSetupsSimRequest,
+        DriverBundleRoundtripOutcome, DriverFeedsCalcRequest, DriverFeedsCalcResult,
+        DriverFixturePlateRequest, DriverFixturePlateSummary, DriverFlipJigOutcome,
+        DriverGenerateOutcome, DriverGenerateRequest, DriverGlobalToolCatalogView, DriverKind,
+        DriverMachineProfileAction, DriverMcpAuthorizedUndoOutcome,
+        DriverMcpSecurityRejectionOutcome, DriverModelPoseSpec, DriverParametricSketchSpec,
+        DriverPlateFlipOutcome, DriverPostProfileAction, DriverPostRequest, DriverProbedPinDatum,
+        DriverProjectOpenOutcome, DriverReloadOutcome, DriverSimResult, DriverSimSetupRequest,
+        DriverSoftJawOutcome, DriverUnsafeBundleError, TempWorkspacePool, not_applicable,
+        unsupported,
     },
     registry::StepError,
 };
@@ -542,13 +543,9 @@ impl BddDriver for McpDriver {
 
     fn simulate_all_setups(
         &mut self,
-        project: &mut ProjectDocument,
-        cad_doc: &CadDocument,
-        cad_revision: u64,
-        cache: &mut ToolpathCache,
-        model_bytes: Option<(&str, &[u8])>,
+        req: DriverAllSetupsSimRequest<'_>,
     ) -> Result<Vec<DriverSimResult>, StepError> {
-        self.simulate_all_setups_impl(project, cad_doc, cad_revision, cache, model_bytes)
+        self.simulate_all_setups_impl(req)
     }
 
     fn post_project_setup(

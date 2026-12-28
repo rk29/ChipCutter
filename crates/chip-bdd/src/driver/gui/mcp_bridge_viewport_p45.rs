@@ -20,7 +20,7 @@ use chip_cam::TabMarker3D;
 use chip_demos::SampleId;
 use chip_gui::{
     PartGizmoMode,
-    app::{ChipCutterApp, URI_GUI_STATE, headless_api::HeadlessSimOptions},
+    app::{ChipCutterApp, URI_GUI_STATE},
     panels::{InspectorFocus, OperationTab, SetupTab},
 };
 use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, ParamLength};
@@ -1117,22 +1117,25 @@ pub(crate) fn gui_viewport_prepare_scene_impl(
                     gen_outcome.errors.len()
                 )));
             }
-            let opts = HeadlessSimOptions {
-                engine: SimEngineKind::TriDexel,
-                resolution: SimResolution::Standard,
-                backend_choice: if has_gpu {
+            app.apply_sim_settings_headless(
+                Some(SimEngineKind::TriDexel),
+                Some(if has_gpu {
                     SimComputeBackendChoice::Auto
                 } else {
                     SimComputeBackendChoice::Cpu
-                },
-                verify_config: SimVerificationConfig::default(),
-                initial_stock_from_part: false,
-                tolerance_mm: None,
-                cl_override: None,
-                auto_generate_if_needed: false,
-            };
+                }),
+                Some(SimResolution::Standard),
+            );
             let _sim = app
-                .simulate_setup_with_options_headless(ctx, 0, &opts, Duration::from_secs(120))
+                .simulate_setup_headless(
+                    ctx,
+                    0,
+                    SimVerificationConfig::default(),
+                    false,
+                    None,
+                    None,
+                    Duration::from_secs(120),
+                )
                 .map_err(|e| StepError::Execution(format!("headless simulation failed: {e}")))?;
             if !app.scrub_sim_progress_headless(0.45) {
                 return Err(StepError::Execution(

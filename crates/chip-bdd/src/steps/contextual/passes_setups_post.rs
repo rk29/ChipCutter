@@ -820,7 +820,6 @@ pub(super) fn apply_keepout_preset(
                     }
                 }
             }
-            world.cam_rotary.sim_both_engines = true;
             world.keepout_reach.rotary_axial_keepout = Some(RotaryAxialKeepoutState {
                 excluded_half_x_mm: band_half_x + 3.0 + axial_clr,
                 safe_retract_z_min_mm: stock_r + clr_offset - 1.0,

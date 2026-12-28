@@ -9,17 +9,20 @@ Feature: Tapered Cutter Stock Simulation, Groove-Width Metrology, and Standalone
     And a pure-2d setup with rectangular-box stock
     And a single-slot engraving pass using a <cutter> cutter at depth $cut_depth mm
     And toolpaths have been generated for the setup
-    When I run <sim_mode> stock simulation
-    And I run gpu-<sim_mode> stock simulation
+    And simulation engine is configured to <sim_mode>
+    And simulation resolution is configured to <res_tier>
+    And a CPU stock simulation baseline has been recorded for the setup
+    And simulation compute backend is configured to gpu
+    When I run stock simulation
     Then the simulated groove top width matches the theoretical <cutter> width at depth $cut_depth mm
     And GPU-accelerated <sim_mode> stock simulation matches standard remaining-stock volume within tolerance
 
     Examples:
-      | cutter            | sim_mode      |
-      | narrow-v-bit      | top-down-25d  |
-      | narrow-v-bit      | volumetric-3d |
-      | tapered-ball-nose | top-down-25d  |
-      | tapered-ball-nose | volumetric-3d |
+      | cutter            | sim_mode      | res_tier |
+      | narrow-v-bit      | top-down-25d  | standard |
+      | narrow-v-bit      | volumetric-3d | fast     |
+      | tapered-ball-nose | top-down-25d  | standard |
+      | tapered-ball-nose | volumetric-3d | fast     |
 
   Scenario: Standalone G-code backplot preserves header taper angle and tip diameter for a tapered ball-nose program
     Given a variable "taper_deg" with an arbitrary value between 3.0 and 12.0
@@ -35,7 +38,9 @@ Feature: Tapered Cutter Stock Simulation, Groove-Width Metrology, and Standalone
     And a 4th-axis rotary setup with cylindrical stock
     And a rotary-finishing operation with a tapered-ball-nose cutter
     And toolpaths have been generated for the setup
-    When I run rotary-cylindrical stock simulation
-    And I run gpu-rotary-cylindrical stock simulation
+    And simulation engine is configured to rotary-4-axis
+    And a CPU stock simulation baseline has been recorded for the setup
+    And simulation compute backend is configured to gpu
+    When I run stock simulation
     Then rotary stock simulation reports positive material removal and zero critical errors
     And GPU-accelerated rotary stock simulation matches standard remaining-stock volume within tolerance

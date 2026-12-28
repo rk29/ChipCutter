@@ -232,8 +232,10 @@ pub struct DriverSimSetupRequest<'a> {
     /// Optional multi-model map (`rel_path -> raw bytes`) materialized alongside `model_bytes`
     /// by disk-backed drivers (`CliDriver`).
     pub extra_model_files: Option<&'a BTreeMap<String, Vec<u8>>>,
-    pub resolution: SimResolution,
-    pub engine: SimEngineKind,
+    /// Optional user-configured resolution override (`None` exercises surface default).
+    pub resolution: Option<SimResolution>,
+    /// Optional user-configured simulation engine override (`None` exercises surface default).
+    pub engine: Option<SimEngineKind>,
     pub verify_config: SimVerificationConfig,
     /// Initialize volumetric Tri-Dexel stock from the target part solid.
     pub initial_stock_from_part: bool,
@@ -245,14 +247,46 @@ pub struct DriverSimSetupRequest<'a> {
     pub tolerance_mm: Option<f64>,
     /// Optional pre-built `(op_id, GeneratedToolpath)` pairs for fault-injection / synthetic CL sim.
     pub cl_override: Option<&'a [(String, GeneratedToolpath)]>,
-    /// Compute backend selection (`Cpu`, `Auto`, or `Gpu`).
-    pub backend_choice: SimComputeBackendChoice,
+    /// Optional user-configured compute backend override (`None` exercises surface default).
+    pub backend_choice: Option<SimComputeBackendChoice>,
     /// When `true`, export the final remaining stock mesh as binary STL bytes.
     pub export_stock_stl: bool,
 }
 
 impl<'a> DriverSimSetupRequest<'a> {
-    /// Builds a standard simulation request with optional extensions defaulted off.
+    /// Builds a simulation request leaving engine, resolution, and compute backend at each
+    /// surface's real user default (`None`).
+    #[must_use]
+    pub fn with_defaults(
+        project: &'a ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &'a CadDocument,
+        cad_revision: u64,
+        cache: &'a ToolpathCache,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    ) -> Self {
+        Self {
+            project,
+            setup_idx,
+            cad_doc,
+            cad_revision,
+            cache,
+            model_bytes,
+            extra_model_files: None,
+            resolution: None,
+            engine: None,
+            verify_config: SimVerificationConfig::default(),
+            initial_stock_from_part: false,
+            smooth_preview: false,
+            surface_finish: false,
+            tolerance_mm: None,
+            cl_override: None,
+            backend_choice: None,
+            export_stock_stl: false,
+        }
+    }
+
+    /// Builds a simulation request with explicit resolution, engine, and CPU backend defaults.
     #[must_use]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -274,16 +308,60 @@ impl<'a> DriverSimSetupRequest<'a> {
             cache,
             model_bytes,
             extra_model_files: None,
-            resolution,
-            engine,
+            resolution: Some(resolution),
+            engine: Some(engine),
             verify_config,
             initial_stock_from_part: false,
             smooth_preview: false,
             surface_finish: false,
             tolerance_mm: None,
             cl_override: None,
-            backend_choice: SimComputeBackendChoice::Cpu,
+            backend_choice: Some(SimComputeBackendChoice::Cpu),
             export_stock_stl: false,
+        }
+    }
+}
+
+/// Parameters for multi-setup stock simulation through [`BddDriver::simulate_all_setups`].
+pub struct DriverAllSetupsSimRequest<'a> {
+    pub project: &'a mut ProjectDocument,
+    pub cad_doc: &'a CadDocument,
+    pub cad_revision: u64,
+    pub cache: &'a mut ToolpathCache,
+    pub model_bytes: Option<(&'a str, &'a [u8])>,
+    /// Optional multi-model map (`rel_path -> raw bytes`) materialized alongside `model_bytes`.
+    pub extra_model_files: Option<&'a BTreeMap<String, Vec<u8>>>,
+    /// Optional user-configured resolution override (`None` exercises surface default).
+    pub resolution: Option<SimResolution>,
+    /// Optional user-configured simulation engine override (`None` exercises surface default).
+    pub engine: Option<SimEngineKind>,
+    /// Optional user-configured compute backend override (`None` exercises surface default).
+    pub backend_choice: Option<SimComputeBackendChoice>,
+    pub verify_config: SimVerificationConfig,
+}
+
+impl<'a> DriverAllSetupsSimRequest<'a> {
+    /// Builds a multi-setup simulation request leaving engine, resolution, and backend at real
+    /// user defaults (`None`).
+    #[must_use]
+    pub fn with_defaults(
+        project: &'a mut ProjectDocument,
+        cad_doc: &'a CadDocument,
+        cad_revision: u64,
+        cache: &'a mut ToolpathCache,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    ) -> Self {
+        Self {
+            project,
+            cad_doc,
+            cad_revision,
+            cache,
+            model_bytes,
+            extra_model_files: None,
+            resolution: None,
+            engine: None,
+            backend_choice: None,
+            verify_config: SimVerificationConfig::default(),
         }
     }
 }

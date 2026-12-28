@@ -428,11 +428,6 @@ impl BddWorld {
         !self.driver_sim_results.is_empty() || !self.sim_results.is_empty()
     }
 
-    /// Clears all cached full simulation results.
-    pub(crate) fn clear_sim_results(&mut self) {
-        self.sim_results.clear();
-    }
-
     /// Replaces the cached full simulation results vector.
     pub(crate) fn set_sim_results(&mut self, results: Vec<SetupSimulationResult>) {
         self.sim_results = results;

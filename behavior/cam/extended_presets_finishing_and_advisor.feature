@@ -10,7 +10,7 @@ Feature: Extended Facing Passes, Standard Undercut Presets, Bull-Nose Finishing,
     And a facing operation with a flat-endmill cutter
     And facing pass direction is set to one-way-conventional
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then every facing cutting pass travels in the conventional direction with rapid returns between passes
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -18,8 +18,9 @@ Feature: Extended Facing Passes, Standard Undercut Presets, Bull-Nose Finishing,
     Given a pure-2d setup with deep-rectangular-box stock
     And a slot-undercut operation with a slot-mill cutter
     And the undercut uses the <preset> preset
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then the standard metric undercut toolpath cuts its standardized groove width and depth
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
@@ -33,8 +34,9 @@ Feature: Extended Facing Passes, Standard Undercut Presets, Bull-Nose Finishing,
     And a 3-axis setup with exact-model-box stock
     And a 3d-parallel operation with a bull-nose cutter
     And cusp-height stepover control is enabled on the finishing pass
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then the bull-nose 3D parallel toolpath adapts pass spacing to maintain the target cusp height
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
@@ -43,8 +45,9 @@ Feature: Extended Facing Passes, Standard Undercut Presets, Bull-Nose Finishing,
     And a 3-axis setup with exact-model-box stock
     And a helical-thread-mill operation with a thread-mill cutter
     And thread milling targets an external-boss feature
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then the external-boss thread milling toolpath cuts external helical passes around the boss without gouging
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
@@ -53,8 +56,9 @@ Feature: Extended Facing Passes, Standard Undercut Presets, Bull-Nose Finishing,
     And a 3-axis setup with exact-model-box stock
     And a v-carve operation with a v-bit cutter
     And V-Carve flat-area clearing uses adaptive clearing passes
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then the V-Carve operation clears wide flat interior areas using adaptive passes inside the carved outline
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 

@@ -23,14 +23,14 @@ use crate::{
     driver::DriverSimSetupRequest,
     registry::{StepError, StepRegistry},
     steps::{
-        common::{make_single_setup_project, simulate_setup_for_world_with, sketch_layer_all},
+        common::sketch_layer_all,
         params::{RotaryChuckEnd, RotaryChuckIntrusionMode},
     },
     world::BddWorld,
 };
 
 use super::{
-    state::{CeilingSimMetric, RotaryZoneQualityMetrics, SingleSteppedCeilingState},
+    state::{RotaryZoneQualityMetrics, SingleSteppedCeilingState},
     verify::{verify_monotonic_tolerance_coverage, verify_rotary_zone_quality_metrics},
 };
 
@@ -187,54 +187,7 @@ fn given_stepped_radial_top_ceiling_single_mode(world: &mut BddWorld) -> Result<
         label,
         low_setup_idx: 0,
         full_setup_idx: 1,
-        sim_checks: Vec::new(),
     });
-    Ok(())
-}
-
-pub(super) fn when_sim_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .stepped_ceiling
-        .take()
-        .ok_or_else(|| StepError::MissingState("stepped_ceiling".to_string()))?;
-
-    st.sim_checks.clear();
-    let mut last_sim = None;
-    world.clear_sim_results();
-    for engine in [SimEngineKind::Heightmap, SimEngineKind::TriDexel] {
-        let mut sim = simulate_setup_for_world_with(
-            world,
-            st.low_setup_idx,
-            SimResolution::Standard,
-            engine,
-            SimVerificationConfig::default(),
-            |_| {},
-        )?;
-        let err_rep = sim.error_report.as_ref().ok_or_else(|| {
-            StepError::Assertion(format!(
-                "{} ({engine:?}): missing StockErrorReport",
-                st.label
-            ))
-        })?;
-        let max_allowed = match engine {
-            SimEngineKind::Heightmap => 0.015,
-            _ => 0.12,
-        };
-        st.sim_checks.push(CeilingSimMetric {
-            label: format!("{} ({engine:?})", st.label),
-            max_gouge_mm: err_rep.max_gouge_mm,
-            max_allowed_mm: max_allowed,
-            critical_error_count: sim.critical_error_count,
-        });
-        if let Some(full) = sim.full_result.take() {
-            world.set_sim_results(vec![full]);
-        }
-        last_sim = Some(sim);
-    }
-    world.set_active_setup(st.low_setup_idx);
-    world.driver_sim_results = last_sim.into_iter().collect();
-    world.cam_rotary.stepped_ceiling = Some(st);
     Ok(())
 }
 
@@ -266,29 +219,39 @@ fn then_stepped_ceiling_reduces_passes(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn then_stepped_ceiling_within_gouge_tol(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .stepped_ceiling
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("stepped_ceiling".to_string()))?;
-    if st.sim_checks.len() < 2 {
-        return Err(StepError::Assertion(
-            "expected both Heightmap and TriDexel ceiling simulation checks to run".to_string(),
-        ));
+    let (label, low_setup_idx) = {
+        let st = world
+            .cam_rotary
+            .stepped_ceiling
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("stepped_ceiling".to_string()))?;
+        (st.label.clone(), st.low_setup_idx)
+    };
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(low_setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("{label}: query_simulation_metrics: {e}")))?;
+    if metrics.critical_error_count > 0 {
+        return Err(StepError::Assertion(format!(
+            "{label}: reported {} critical simulation error(s)",
+            metrics.critical_error_count
+        )));
     }
-    for chk in &st.sim_checks {
-        if chk.critical_error_count > 0 {
-            return Err(StepError::Assertion(format!(
-                "{}: reported {} critical simulation error(s)",
-                chk.label, chk.critical_error_count
-            )));
-        }
-        if chk.max_gouge_mm > chk.max_allowed_mm {
-            return Err(StepError::Assertion(format!(
-                "{}: max_gouge {:.4} mm exceeded {:.4} mm",
-                chk.label, chk.max_gouge_mm, chk.max_allowed_mm
-            )));
-        }
+    let err_rep = metrics
+        .error_report
+        .as_ref()
+        .ok_or_else(|| StepError::Assertion(format!("{label}: missing StockErrorReport")))?;
+    let max_allowed = if metrics.stock_kind == "tri_dexel" {
+        0.12
+    } else {
+        0.015
+    };
+    if err_rep.max_gouge_mm > max_allowed {
+        return Err(StepError::Assertion(format!(
+            "{label}: max_gouge {:.4} mm exceeded {max_allowed:.4} mm",
+            err_rep.max_gouge_mm
+        )));
     }
     Ok(())
 }
@@ -408,200 +371,108 @@ pub(crate) fn then_wrap_over_360_warns(world: &mut BddWorld) -> Result<(), StepE
 
 // ── Rotary finishing with cusp-height control quality oracle ─────────────────────────────────────
 
-pub(super) fn when_sim_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .rotary_cusp_quality
-        .take()
-        .ok_or_else(|| StepError::MissingState("rotary_cusp_quality".to_string()))?;
-
-    let verify_cfg = SimVerificationConfig {
-        gouge_tol_mm: st.gouge_tol_mm,
-        ..SimVerificationConfig::default()
-    };
-
-    let mut sim_4ax = simulate_setup_for_world_with(
-        world,
-        st.setup_4ax_idx,
-        SimResolution::Fine,
-        SimEngineKind::Heightmap,
-        verify_cfg,
-        |_| {},
-    )?;
-    world.replace_sim_result(sim_4ax.full_result.take());
-    world.driver_sim_results = vec![sim_4ax.clone_summary()];
-    let z4_rep = world
+fn query_rotary_cusp_zone_metrics(
+    world: &mut BddWorld,
+    setup_idx: usize,
+    zones: Vec<chip_stock::RotaryUZoneSpec>,
+    tolerance_mm: f64,
+    label: &str,
+) -> Result<RotaryZoneQualityMetrics, StepError> {
+    let sim_metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("{label} query_simulation_metrics: {e}")))?;
+    let rep = world
         .query_with_driver(|drv, env| {
             drv.probe_simulated_stock(
                 env,
-                st.setup_4ax_idx,
+                setup_idx,
                 crate::driver::p54_types::StockCaliperProbe::RotaryUZones {
-                    zones: vec![chip_stock::RotaryUZoneSpec {
-                        u_min_mm: -27.5,
-                        u_max_mm: 27.5,
-                    }],
-                    tolerance_mm: st.gouge_tol_mm,
+                    zones,
+                    tolerance_mm,
                 },
             )
         })?
-        .map_err(|e| StepError::Assertion(format!("4ax rotary U-zone probe failed: {e}")))?;
-    let crate::driver::p54_types::StockCaliperReport::RotaryUZones(rz4) = z4_rep else {
-        return Err(StepError::Assertion(
-            "expected StockCaliperReport::RotaryUZones for 4ax".into(),
-        ));
+        .map_err(|e| StepError::Assertion(format!("{label} rotary U-zone probe failed: {e}")))?;
+    let crate::driver::p54_types::StockCaliperReport::RotaryUZones(rz) = rep else {
+        return Err(StepError::Assertion(format!(
+            "expected StockCaliperReport::RotaryUZones for {label}"
+        )));
     };
-    let crit4 = sim_4ax
+    let crit_summary = sim_metrics
         .diagnostics
         .iter()
         .map(|d| format!("{:?}/{:?}: {}", d.severity, d.kind, d.message))
         .collect::<Vec<_>>()
         .join("; ");
-    st.metrics_4ax = Some(RotaryZoneQualityMetrics {
-        critical_count: sim_4ax.critical_error_count,
-        critical_summary: crit4,
-        sample_count: rz4.sample_count,
-        rms_mm: rz4.rms_mm,
-        signed_bias_mm: rz4.signed_bias_mm,
-        max_gouge_mm: rz4.max_gouge_mm,
-        in_tol_pct: rz4.in_tol_pct,
-    });
-
-    let mut sim_2lin = simulate_setup_for_world_with(
-        world,
-        st.setup_2lin_idx,
-        SimResolution::Fine,
-        SimEngineKind::Heightmap,
-        verify_cfg,
-        |_| {},
-    )?;
-    let crit2 = sim_2lin
-        .diagnostics
-        .iter()
-        .map(|d| format!("{:?}/{:?}: {}", d.severity, d.kind, d.message))
-        .collect::<Vec<_>>()
-        .join("; ");
-    let crit2_count = sim_2lin.critical_error_count;
-    world.replace_sim_result(sim_2lin.full_result.take());
-    world.set_active_setup(st.setup_2lin_idx);
-    world.driver_sim_results = vec![sim_2lin];
-    let z2_rep = world
-        .query_with_driver(|drv, env| {
-            drv.probe_simulated_stock(
-                env,
-                st.setup_2lin_idx,
-                crate::driver::p54_types::StockCaliperProbe::RotaryUZones {
-                    zones: vec![
-                        chip_stock::RotaryUZoneSpec {
-                            u_min_mm: 0.0,
-                            u_max_mm: 5.0,
-                        },
-                        chip_stock::RotaryUZoneSpec {
-                            u_min_mm: 14.0,
-                            u_max_mm: 26.0,
-                        },
-                    ],
-                    tolerance_mm: st.gouge_tol_mm,
-                },
-            )
-        })?
-        .map_err(|e| StepError::Assertion(format!("2lin rotary U-zone probe failed: {e}")))?;
-    let crate::driver::p54_types::StockCaliperReport::RotaryUZones(rz2) = z2_rep else {
-        return Err(StepError::Assertion(
-            "expected StockCaliperReport::RotaryUZones for 2lin".into(),
-        ));
-    };
-    st.metrics_2lin = Some(RotaryZoneQualityMetrics {
-        critical_count: crit2_count,
-        critical_summary: crit2,
-        sample_count: rz2.sample_count,
-        rms_mm: rz2.rms_mm,
-        signed_bias_mm: rz2.signed_bias_mm,
-        max_gouge_mm: rz2.max_gouge_mm,
-        in_tol_pct: rz2.in_tol_pct,
-    });
-    world.cam_rotary.rotary_cusp_quality = Some(st);
-    Ok(())
+    Ok(RotaryZoneQualityMetrics {
+        critical_count: sim_metrics.critical_error_count,
+        critical_summary: crit_summary,
+        sample_count: rz.sample_count,
+        rms_mm: rz.rms_mm,
+        signed_bias_mm: rz.signed_bias_mm,
+        max_gouge_mm: rz.max_gouge_mm,
+        in_tol_pct: rz.in_tol_pct,
+    })
 }
 
 fn then_rotary_cusp_finishing_ok(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .rotary_cusp_quality
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_cusp_quality".to_string()))?;
-    let m4 = st
-        .metrics_4ax
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("metrics_4ax".to_string()))?;
-    let m2 = st
-        .metrics_2lin
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("metrics_2lin".to_string()))?;
+    let (setup_4ax_idx, setup_2lin_idx, gouge_tol_mm) = {
+        let st = world
+            .cam_rotary
+            .rotary_cusp_quality
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("rotary_cusp_quality".to_string()))?;
+        (st.setup_4ax_idx, st.setup_2lin_idx, st.gouge_tol_mm)
+    };
+    let m4 = query_rotary_cusp_zone_metrics(
+        world,
+        setup_4ax_idx,
+        vec![chip_stock::RotaryUZoneSpec {
+            u_min_mm: -27.5,
+            u_max_mm: 27.5,
+        }],
+        gouge_tol_mm,
+        "4ax",
+    )?;
+    let m2 = query_rotary_cusp_zone_metrics(
+        world,
+        setup_2lin_idx,
+        vec![
+            chip_stock::RotaryUZoneSpec {
+                u_min_mm: 0.0,
+                u_max_mm: 5.0,
+            },
+            chip_stock::RotaryUZoneSpec {
+                u_min_mm: 14.0,
+                u_max_mm: 26.0,
+            },
+        ],
+        gouge_tol_mm,
+        "2lin",
+    )?;
 
     verify_rotary_zone_quality_metrics(
         "Simultaneous 4-axis cusp finish",
-        m4,
+        &m4,
         0.08,
         0.03,
-        st.gouge_tol_mm,
+        gouge_tol_mm,
         85.0,
     )?;
     verify_rotary_zone_quality_metrics(
         "2-linear-plus-rotary cusp finish",
-        m2,
+        &m2,
         0.05,
         0.02,
-        st.gouge_tol_mm,
+        gouge_tol_mm,
         90.0,
     )?;
     Ok(())
 }
 
 // ── Rotary stock simulation per-op metrology & monotonic tolerance sweep ─────────────────────────
-
-pub(super) fn when_run_rotary_metrology_sim(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .rotary_metrology
-        .take()
-        .ok_or_else(|| StepError::MissingState("rotary_metrology".to_string()))?;
-
-    let model_ref = Some(("rotary_shaft.stl", st.stl_bytes.as_slice()));
-    let mut op_turn = Operation::new("op_turn", &st.op_name, OperationKind::Rotary2Linear);
-    op_turn.tool_id = Some(st.tool.id.clone());
-    op_turn.feed_overrides.spindle_rpm = Some(10_000.0);
-    let proj = make_single_setup_project(
-        "Rotary Metrology",
-        model_ref,
-        st.setup_cfg.clone(),
-        Vec::new(),
-        vec![st.tool.clone()],
-        vec![op_turn],
-    );
-    let empty_cache = ToolpathCache::new(4);
-    let cl_override = vec![("op_turn".to_string(), st.toolpath.clone())];
-
-    let mut req_base = DriverSimSetupRequest::new(
-        &proj,
-        0,
-        &st.doc,
-        1,
-        &empty_cache,
-        model_ref,
-        SimResolution::Standard,
-        SimEngineKind::TriDexel,
-        SimVerificationConfig::default(),
-    );
-    req_base.cl_override = Some(&cl_override);
-    let sim = world.driver.simulate_setup(req_base)?;
-    world.mark_driver_exercised();
-
-    st.report = sim.error_report.clone();
-    st.proj = Some(proj);
-    world.driver_sim_results = vec![sim];
-    world.cam_rotary.rotary_metrology = Some(st);
-    Ok(())
-}
 
 fn when_eval_rotary_metrology_tolerances(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
@@ -610,27 +481,31 @@ fn when_eval_rotary_metrology_tolerances(world: &mut BddWorld) -> Result<(), Ste
         .take()
         .ok_or_else(|| StepError::MissingState("rotary_metrology".to_string()))?;
 
-    let full_opt = world
-        .driver_sim_results
-        .first()
-        .and_then(|s| s.full_result.as_ref());
+    let full_opt = world.sim_result_at(0);
     if let Some(full) = full_opt {
         st.tight_report = full.compute_error_report_at_tolerance(st.tight_tol_mm);
         st.loose_report = full.compute_error_report_at_tolerance(st.loose_tol_mm);
     } else {
-        let proj = st
-            .proj
+        let project = world
+            .project
             .as_ref()
-            .ok_or_else(|| StepError::MissingState("rotary_metrology.proj".to_string()))?;
-        let model_ref = Some(("rotary_shaft.stl", st.stl_bytes.as_slice()));
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let cad_doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let model_bytes = world.primary_model_bytes.clone();
+        let model_ref = model_bytes
+            .as_ref()
+            .map(|(n, b)| (n.as_str(), b.as_slice()));
         let empty_cache = ToolpathCache::new(4);
-        let cl_override = vec![("op_turn".to_string(), st.toolpath.clone())];
+        let cl_override = world.cursor.sim_plan.cl_override.as_deref();
 
         let mut req_tight = DriverSimSetupRequest::new(
-            proj,
+            project,
             0,
-            &st.doc,
-            1,
+            cad_doc,
+            world.cad_revision,
             &empty_cache,
             model_ref,
             SimResolution::Standard,
@@ -638,14 +513,14 @@ fn when_eval_rotary_metrology_tolerances(world: &mut BddWorld) -> Result<(), Ste
             SimVerificationConfig::default(),
         );
         req_tight.tolerance_mm = Some(st.tight_tol_mm);
-        req_tight.cl_override = Some(&cl_override);
+        req_tight.cl_override = cl_override;
         st.tight_report = world.driver.simulate_setup(req_tight)?.error_report;
 
         let mut req_loose = DriverSimSetupRequest::new(
-            proj,
+            project,
             0,
-            &st.doc,
-            1,
+            cad_doc,
+            world.cad_revision,
             &empty_cache,
             model_ref,
             SimResolution::Standard,
@@ -653,7 +528,7 @@ fn when_eval_rotary_metrology_tolerances(world: &mut BddWorld) -> Result<(), Ste
             SimVerificationConfig::default(),
         );
         req_loose.tolerance_mm = Some(st.loose_tol_mm);
-        req_loose.cl_override = Some(&cl_override);
+        req_loose.cl_override = cl_override;
         st.loose_report = world.driver.simulate_setup(req_loose)?.error_report;
         world.mark_driver_exercised();
     }
@@ -662,13 +537,18 @@ fn when_eval_rotary_metrology_tolerances(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn then_rotary_metrology_finite_per_op(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let op_name = world
         .cam_rotary
         .rotary_metrology
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_metrology".to_string()))?;
-    let rep = st
-        .report
+        .ok_or_else(|| StepError::MissingState("rotary_metrology".to_string()))?
+        .op_name
+        .clone();
+    let metrics = world
+        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
+        .map_err(|e| StepError::Assertion(format!("rotary metrology query failed: {e}")))?;
+    let rep = metrics
+        .error_report
         .as_ref()
         .ok_or_else(|| StepError::Assertion("missing rotary error_report".to_string()))?;
 
@@ -683,10 +563,10 @@ fn then_rotary_metrology_finite_per_op(world: &mut BddWorld) -> Result<(), StepE
             rep.target_volume_mm3, rep.sample_count, rep.rms_error_mm, rep.total_error_volume_mm3
         )));
     }
-    if rep.per_operation.len() != 1 || rep.per_operation[0].op_name != st.op_name {
+    if rep.per_operation.len() != 1 || rep.per_operation[0].op_name != op_name {
         return Err(StepError::Assertion(format!(
-            "expected 1 per-operation entry named '{}', got {:?}",
-            st.op_name, rep.per_operation
+            "expected 1 per-operation entry named '{op_name}', got {:?}",
+            rep.per_operation
         )));
     }
     Ok(())

@@ -3,22 +3,16 @@
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use chip_cad::CadDocument;
-use chip_cam::{
-    FixturePlateClamp, FixturePlatePin, GeneratedToolpath, OperationStatus, ResolvedSetup, Setup,
-    resolve_setup_fixtures_parametric,
-};
+use chip_cam::{FixturePlateClamp, FixturePlatePin, GeneratedToolpath, OperationStatus, Setup};
 use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
-    BatchExportSummary, CommandOutcome, GenerationProgressSnapshot, ProjectCommand, ToolpathCache,
-    collect_ready_setup_operations, export_all_setups_to_dir, resolve_setup_kinematics,
+    BatchExportSummary, CommandOutcome, GenerationProgressSnapshot, ProjectCommand, QueryContext,
+    SetupSimOverrideRequest, ToolpathCache, export_all_setups_to_dir, resolve_setup_kinematics,
     setup_requires_volumetric_sim,
 };
 use chip_sim::{
-    SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice, SimEngineKind,
-    SimOperationInput, SimResolution, SimStockMesh, SimVerificationConfig, SurfaceFinishReport,
-    TriDexelStock, extract_tridexel_target_from_cad, run_setup_simulation,
-    stock_shape_spec_from_cam,
+    SetupSimulationResult, SimComputeBackendChoice, SimEngineKind, SimResolution, SimStockMesh,
+    SimVerificationConfig, SurfaceFinishReport,
 };
 
 use crate::{
@@ -57,26 +51,6 @@ pub struct HeadlessBackgroundCancelObservation {
     pub event_logs: Vec<String>,
 }
 
-/// Options for [`ChipCutterApp::simulate_setup_with_options_headless`].
-pub struct HeadlessSimOptions<'a> {
-    pub engine: SimEngineKind,
-    pub resolution: SimResolution,
-    pub backend_choice: SimComputeBackendChoice,
-    pub verify_config: SimVerificationConfig,
-    pub initial_stock_from_part: bool,
-    pub tolerance_mm: Option<f64>,
-    pub cl_override: Option<&'a [(String, GeneratedToolpath)]>,
-    pub auto_generate_if_needed: bool,
-}
-
-struct DirectSimParams<'a> {
-    setup_idx: usize,
-    opts: &'a HeadlessSimOptions<'a>,
-    engine: SimEngineKind,
-    initial_stock: Option<&'a TriDexelStock>,
-    err_prefix: &'a str,
-}
-
 fn setup_matches_filter(setup: &Setup, setup_idx: usize, filter: &str) -> bool {
     filter.eq_ignore_ascii_case(&setup.id)
         || filter.eq_ignore_ascii_case(&setup.name)
@@ -84,35 +58,28 @@ fn setup_matches_filter(setup: &Setup, setup_idx: usize, filter: &str) -> bool {
 }
 
 impl ChipCutterApp {
-    fn run_direct_setup_simulation(
-        &self,
-        params: &DirectSimParams<'_>,
-        cad_doc: &CadDocument,
-        resolved: &ResolvedSetup,
-        sim_ops: &[SimOperationInput<'_>],
-    ) -> Result<SetupSimulationResult, String> {
-        let tab = self
-            .tab_manager
-            .active_tab()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        let setup = &tab.project().setups[params.setup_idx];
-        let resolved_fixtures = if setup.fixtures.iter().any(|f| f.enabled) {
-            resolve_setup_fixtures_parametric(setup, resolved, tab.project().display_units)
-                .map_err(|e| format!("resolve fixtures: {e}"))?
-        } else {
-            Vec::new()
-        };
-        let mut input = SetupSimulationInput::new(cad_doc, resolved, sim_ops);
-        input.target_bodies = &setup.target_bodies;
-        input.fixtures = &resolved_fixtures;
-        input.resolution = params.opts.resolution;
-        input.engine = params.engine;
-        input.backend_choice = params.opts.backend_choice;
-        input.verify_config = params.opts.verify_config;
-        input.kinematics =
-            resolve_setup_kinematics(tab.project(), params.setup_idx, self.active_project_dir());
-        input.initial_stock = params.initial_stock;
-        run_setup_simulation(&input).map_err(|e| format!("{}: {e}", params.err_prefix))
+    /// Applies user stock simulation preferences (`engine`, `backend`, `resolution`) through the
+    /// real GUI Settings state (`session.prefs.sim_{engine,backend,resolution}`) and synchronizes
+    /// them onto the active tab's [`SimulationPanelState`]. Any `None` field resets to the real
+    /// desktop default in [`crate::prefs::UserPreferences::default`].
+    pub fn apply_sim_settings_headless(
+        &mut self,
+        engine: Option<SimEngineKind>,
+        backend: Option<SimComputeBackendChoice>,
+        resolution: Option<SimResolution>,
+    ) {
+        let defaults = crate::prefs::UserPreferences::default();
+        let eff_engine = engine.unwrap_or(defaults.sim_engine);
+        let eff_backend = backend.unwrap_or(defaults.sim_backend);
+        let eff_resolution = resolution.unwrap_or(defaults.sim_resolution);
+        self.session.prefs.sim_engine = eff_engine;
+        self.session.prefs.sim_backend = eff_backend;
+        self.session.prefs.sim_resolution = eff_resolution;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.sim_panel.engine = eff_engine;
+            tab.sim_panel.backend_choice = eff_backend;
+            tab.sim_panel.resolution = eff_resolution;
+        }
     }
 
     /// Read-only access to the active tab's content-addressed [`ToolpathCache`].
@@ -452,14 +419,19 @@ impl ChipCutterApp {
             .ok_or_else(|| format!("simulation for setup {setup_idx} produced no result"))
     }
 
-    /// Runs single-setup simulation with full options (including CPU backend override, auto
-    /// dirty-generation when needed, initial-stock-from-part, synthetic CL override, and tolerance
-    /// override), installing the settled result on [`SimulationPanelState`].
-    pub fn simulate_setup_with_options_headless(
+    /// Runs single-setup simulation using the user-configured GUI Settings currently synced onto
+    /// [`SimulationPanelState`] (`engine`, `backend_choice`, `resolution` — applied via
+    /// [`Self::apply_sim_settings_headless`] or the Settings UI), installing the settled result on
+    /// the simulation panel.
+    #[allow(clippy::too_many_arguments)]
+    pub fn simulate_setup_headless(
         &mut self,
         ctx: &egui::Context,
         setup_idx: usize,
-        opts: &HeadlessSimOptions<'_>,
+        verify_config: SimVerificationConfig,
+        initial_stock_from_part: bool,
+        tolerance_mm: Option<f64>,
+        cl_override: Option<&[(String, GeneratedToolpath)]>,
         timeout: Duration,
     ) -> Result<SetupSimulationResult, String> {
         self.validate_setup_idx(setup_idx)?;
@@ -467,14 +439,20 @@ impl ChipCutterApp {
             .effective_cad_arc()
             .ok_or_else(|| "Cannot simulate: load a STEP model or 2D Sketch first.".to_string())?;
 
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
-            tab.sim_panel.backend_choice = opts.backend_choice;
-            tab.sim_panel.engine = opts.engine;
-            tab.sim_panel.resolution = opts.resolution;
-            tab.sim_panel.verify_config = opts.verify_config;
-        }
+        let (engine, backend_choice, resolution) = {
+            let tab = self
+                .tab_manager
+                .active_tab_mut()
+                .ok_or_else(|| "no active project tab".to_string())?;
+            tab.sim_panel.verify_config = verify_config;
+            (
+                tab.sim_panel.engine,
+                tab.sim_panel.backend_choice,
+                tab.sim_panel.resolution,
+            )
+        };
 
-        if opts.cl_override.is_none() && opts.auto_generate_if_needed {
+        if cl_override.is_none() {
             let needs_gen_setup_id = {
                 let tab = self
                     .tab_manager
@@ -505,104 +483,37 @@ impl ChipCutterApp {
             }
         }
 
-        let mut sim = if let Some(cl_ops) = opts.cl_override {
-            if let Some(tab) = self.tab_manager.active_tab_mut() {
-                tab.selection.active_setup_idx = setup_idx;
-            }
-            let resolved = self
-                .resolve_active_setup_headless()
-                .map_err(|e| format!("resolve setup for cl sim: {e}"))?;
+        let mut sim = if cl_override.is_some() || initial_stock_from_part {
+            let proj_dir = self.active_project_dir().map(Path::to_path_buf);
             let res = {
                 let tab = self
                     .tab_manager
-                    .active_tab()
+                    .active_tab_mut()
                     .ok_or_else(|| "no active project tab".to_string())?;
-                let setup = &tab.project().setups[setup_idx];
-                let mut sim_ops = Vec::with_capacity(cl_ops.len());
-                for (op_id, tp) in cl_ops {
-                    let op = setup
-                        .operations
-                        .iter()
-                        .find(|o| &o.id == op_id)
-                        .ok_or_else(|| format!("missing op '{op_id}'"))?;
-                    let tid = op
-                        .tool_id
-                        .as_ref()
-                        .ok_or_else(|| format!("missing tool_id on op '{op_id}'"))?;
-                    let tool = tab
-                        .project()
-                        .tool(tid)
-                        .ok_or_else(|| format!("missing tool '{}'", tid.0))?;
-                    sim_ops.push(SimOperationInput::from_operation(op, tool, tp));
+                tab.selection.active_setup_idx = setup_idx;
+                let part_cads = tab.assets.part_cad_docs(tab.doc_session.doc());
+                let mut qctx = QueryContext::empty()
+                    .with_primary_cad(cad_doc.as_ref())
+                    .with_toolpath_cache(&tab.toolpath_cache, cad_rev);
+                if !part_cads.is_empty() {
+                    qctx = qctx.with_cad_docs(&part_cads);
                 }
-                let params = DirectSimParams {
-                    setup_idx,
-                    opts,
-                    engine: opts.engine,
-                    initial_stock: None,
-                    err_prefix: "cl override sim failed",
-                };
-                self.run_direct_setup_simulation(&params, cad_doc.as_ref(), &resolved, &sim_ops)?
-            };
-            if let Some(tab) = self.tab_manager.active_tab_mut() {
-                tab.sim_panel
-                    .install_headless_result(setup_idx, Arc::new(res.clone()));
-            }
-            res
-        } else if opts.initial_stock_from_part {
-            if let Some(tab) = self.tab_manager.active_tab_mut() {
-                tab.selection.active_setup_idx = setup_idx;
-            }
-            let resolved = self
-                .resolve_active_setup_headless()
-                .map_err(|e| format!("resolve setup for part sim: {e}"))?;
-            let template = TriDexelStock::from_stock_spec(
-                &stock_shape_spec_from_cam(&resolved.stock),
-                opts.resolution,
-            )
-            .map_err(|e| format!("build TriDexel template: {e}"))?;
-            let init_stock = {
-                let tab = self
-                    .tab_manager
-                    .active_tab()
-                    .ok_or_else(|| "no active project tab".to_string())?;
-                extract_tridexel_target_from_cad(
-                    cad_doc.as_ref(),
-                    &resolved,
-                    &tab.project().setups[setup_idx].target_bodies,
-                    &template,
-                )
-                .ok_or_else(|| "extract machined part stock failed".to_string())?
-            };
-            let res = {
-                let tab = self
-                    .tab_manager
-                    .active_tab()
-                    .ok_or_else(|| "no active project tab".to_string())?;
-                let ready = collect_ready_setup_operations(
+                if let Some(dir) = proj_dir.as_deref() {
+                    qctx = qctx.with_project_dir(dir);
+                }
+                let mut ov = SetupSimOverrideRequest::new(setup_idx);
+                ov.resolution = resolution;
+                ov.engine = engine;
+                ov.backend_choice = backend_choice;
+                ov.verify_config = verify_config;
+                ov.kinematics = Some(resolve_setup_kinematics(
                     tab.project(),
                     setup_idx,
-                    &tab.toolpath_cache,
-                    cad_rev,
-                );
-                let sim_ops: Vec<SimOperationInput<'_>> = ready
-                    .iter()
-                    .map(|item| {
-                        SimOperationInput::from_operation(
-                            item.op,
-                            item.tool,
-                            item.toolpath.as_ref(),
-                        )
-                    })
-                    .collect();
-                let params = DirectSimParams {
-                    setup_idx,
-                    opts,
-                    engine: SimEngineKind::TriDexel,
-                    initial_stock: Some(&init_stock),
-                    err_prefix: "machined-part sim failed",
-                };
-                self.run_direct_setup_simulation(&params, cad_doc.as_ref(), &resolved, &sim_ops)?
+                    proj_dir.as_deref(),
+                ));
+                ov.cl_override = cl_override;
+                ov.initial_stock_from_part = initial_stock_from_part;
+                tab.doc_session.simulate_setup_with_overrides(&ov, &qctx)?
             };
             if let Some(tab) = self.tab_manager.active_tab_mut() {
                 tab.sim_panel
@@ -613,14 +524,14 @@ impl ChipCutterApp {
             self.simulate_setup_and_wait_headless(
                 ctx,
                 setup_idx,
-                opts.engine,
-                opts.resolution,
-                opts.verify_config,
+                engine,
+                resolution,
+                verify_config,
                 timeout,
             )?
         };
 
-        if let Some(tol) = opts.tolerance_mm
+        if let Some(tol) = tolerance_mm
             && let Some(tab) = self.tab_manager.active_tab_mut()
         {
             tab.sim_panel.heatmap_tolerance_mm = tol;

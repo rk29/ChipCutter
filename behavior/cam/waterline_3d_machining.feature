@@ -12,7 +12,7 @@ Feature: 3D Waterline Z-Level Machining Strategies, Stepdowns, Slope Filtering, 
     And a 3d-waterline operation with a ball-nose cutter
     And the operation uses adaptive-cusp-and-detect-flats-waterline
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the adaptive flat-detecting 3D Waterline operation subdivides shallow slope levels within target cusp height and hits horizontal flat plateaus
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -22,7 +22,7 @@ Feature: 3D Waterline Z-Level Machining Strategies, Stepdowns, Slope Filtering, 
     And a 3d-waterline operation with a ball-nose cutter
     And the operation uses uniform-even-stepdown-waterline
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the even-stepdown 3D Waterline operation spaces all Z levels equally
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -32,7 +32,7 @@ Feature: 3D Waterline Z-Level Machining Strategies, Stepdowns, Slope Filtering, 
     And a 3d-waterline operation with a ball-nose cutter
     And the operation uses uniform-uneven-stepdown-waterline
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the uneven-stepdown 3D Waterline operation steps by maximum stepdown with a shorter final remainder level
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -58,7 +58,7 @@ Feature: 3D Waterline Z-Level Machining Strategies, Stepdowns, Slope Filtering, 
     And a 3d-waterline operation with a ball-nose cutter
     And the operation uses by-level-climb-waterline
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the by-level climb 3D Waterline operation finishes each Z level across bosses in climb direction
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -68,7 +68,7 @@ Feature: 3D Waterline Z-Level Machining Strategies, Stepdowns, Slope Filtering, 
     And a 3d-waterline operation with a ball-nose cutter
     And the operation uses by-depth-region-conventional-waterline
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the by-depth-region conventional 3D Waterline operation finishes each boss stack in conventional direction
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -79,6 +79,6 @@ Feature: 3D Waterline Z-Level Machining Strategies, Stepdowns, Slope Filtering, 
     And a model-silhouette boundary with tool-inside
     And the operation uses waterline-ramped-with-stock-allowance
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the ramped 3D Waterline operation stays inside the model silhouette, preserves radial and axial stock-to-leave, and descends smoothly along contour-following ramps
     And setup stock simulation reports zero critical-crashes-or-gouges

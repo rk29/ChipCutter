@@ -9,8 +9,9 @@ Feature: Undercut Machining, 3D Deburring, and Thread Milling Verification
     And a 3-axis setup with exact-model-box stock
     And a 3d-edge-deburring operation with a lollipop cutter
     And the operation uses underside-back-chamfer
+    And stock simulation starts from the machined part solid
     When I generate toolpaths for the setup
-    And I run machined-part-volumetric-3d stock simulation
+    And I run stock simulation
     Then the lollipop deburring toolpath machines the underside overhang rims and removes measurable bevel material
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
@@ -19,8 +20,9 @@ Feature: Undercut Machining, 3D Deburring, and Thread Milling Verification
     And a 3-axis setup with exact-model-box stock
     And a 3d-edge-deburring operation with a chamfer-mill cutter
     And the operation uses auto-detect-sharp-upper-edges
+    And stock simulation starts from the machined part solid
     When I generate toolpaths for the setup
-    And I run machined-part-volumetric-3d stock simulation
+    And I run stock simulation
     Then the auto-detected 3D deburring toolpath cuts only sharp horizontal upper edges at the configured chamfer depth
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
@@ -29,8 +31,9 @@ Feature: Undercut Machining, 3D Deburring, and Thread Milling Verification
     And a 3-axis setup with exact-model-box stock
     And a 3d-undercut operation with a lollipop cutter
     And the operation uses positive-neck-clearance
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then the 3D lollipop undercut passes preserve neck clearance beneath the overhanging lip and enter and exit in open air
     And volumetric stock simulation carves the undercut cavity
     And volumetric stock simulation preserves the overhanging roof
@@ -43,8 +46,9 @@ Feature: Undercut Machining, 3D Deburring, and Thread Milling Verification
     And the operation uses pilot-hole-through-plate
     And a helical-thread-mill operation with a thread-mill cutter
     And the operation uses pre-drilled-internal-thread
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then volumetric stock simulation reports zero critical-crashes-or-gouges
     And volumetric stock simulation reports zero thread-mill-flute-reach-diagnostics
 
@@ -53,7 +57,8 @@ Feature: Undercut Machining, 3D Deburring, and Thread Milling Verification
     And a helical-thread-mill operation with a thread-mill cutter
     And the operation uses thread-mill-fault-target
     And a helical thread milling un-drilled-plunge-into-solid-stock fault target is configured
-    When I run volumetric-3d stock simulation
+    And simulation engine is configured to volumetric-3d
+    When I run stock simulation
     Then volumetric stock simulation reports critical unsafe-plunge diagnostic
 
   Scenario: Simulating a thread mill exceeding cutter neck reach reports a flute-reach diagnostic
@@ -61,15 +66,17 @@ Feature: Undercut Machining, 3D Deburring, and Thread Milling Verification
     And a helical-thread-mill operation with a thread-mill cutter
     And the operation uses thread-mill-fault-target
     And a helical thread milling over-depth-exceeding-neck-reach fault target is configured
-    When I run volumetric-3d stock simulation
+    And simulation engine is configured to volumetric-3d
+    When I run stock simulation
     Then setup stock simulation reports any flute-reach diagnostic
 
   Scenario Outline: Simulating a <operation> without a pre-slotted entry throat flags a critical neck collision
     Given a pure-2d setup with deep-rectangular-box stock
     And a <operation> operation with a <cutter> cutter
     And the operation uses missing-preslot-undercut
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then volumetric stock simulation reports critical neck-reach-collision diagnostics
 
     Examples:

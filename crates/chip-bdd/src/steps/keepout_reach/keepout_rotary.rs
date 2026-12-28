@@ -121,9 +121,9 @@ fn then_single_rotary_axial_keepout_splits_with_safe_retracts(
         safe_retract_z_min_mm,
     )?;
 
-    if world.driver_sim_results.len() < 2 {
+    if world.driver_sim_results.is_empty() {
         return Err(StepError::Assertion(
-            "expected both cylindrical and volumetric rotary simulation results".to_string(),
+            "expected completed rotary stock simulation result".to_string(),
         ));
     }
     Ok(())

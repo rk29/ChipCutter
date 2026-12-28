@@ -7,10 +7,11 @@
 
 use std::collections::BTreeMap;
 
+use chip_cam::GeneratedToolpath;
 use chip_math::{DVec2, DVec3};
-use chip_sim::{SimEngineKind, SimResolution};
+use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
 
-use crate::registry::StepError;
+use crate::{registry::StepError, steps::params::SimResolutionTier};
 
 /// Semantic tag identifying a setup created by contextual BDD steps so `When`/`Then` assertions
 /// resolve setups by role instead of fragile hardcoded indices.
@@ -145,6 +146,21 @@ pub struct OpContextParams {
     pub dome_center_z_wcs: Option<f64>,
 }
 
+/// Explicit user-configured stock simulation settings set by declarative `Given` steps.
+///
+/// Every optional field defaults to `None` so unconfigured scenarios exercise each surface's real
+/// automatic selection (GUI Settings defaults, CLI omitted flags, MCP omitted arguments, and
+/// shared `chip-sim` / `chip-project` selection rules in `InProcessDriver`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UserSimConfig {
+    pub engine: Option<SimEngineKind>,
+    pub backend: Option<SimComputeBackendChoice>,
+    pub resolution: Option<SimResolution>,
+    pub resolution_tier: Option<SimResolutionTier>,
+    pub all_setups: bool,
+    pub initial_stock_from_part: bool,
+}
+
 /// Declarative simulation plan configured by contextual `Given`/`When` steps and consumed by
 /// simulation runners, eliminating ad-hoc cross-module flag peeking.
 #[derive(Debug, Clone, Default)]
@@ -159,6 +175,9 @@ pub struct ContextSimPlan {
     pub spoilboard_shallow_overcut_mm: Option<f64>,
     pub preferred_engine: Option<SimEngineKind>,
     pub preferred_resolution: Option<SimResolution>,
+    /// Optional pre-built `(op_id, GeneratedToolpath)` pairs configured declaratively by `Given`
+    /// fault-injection or synthetic CL scenarios.
+    pub cl_override: Option<Vec<(String, GeneratedToolpath)>>,
 }
 
 /// Underlying CAD file format produced by a procedural [`ModelArchetype`].
@@ -572,6 +591,7 @@ pub struct WorldCursor {
     pub op_tags: BTreeMap<OpTag, (usize, usize)>,
     pub op_params: BTreeMap<(usize, usize), OpContextParams>,
     pub sim_plan: ContextSimPlan,
+    pub sim_config: UserSimConfig,
 }
 
 impl WorldCursor {

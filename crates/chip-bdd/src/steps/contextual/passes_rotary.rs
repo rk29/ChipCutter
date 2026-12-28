@@ -427,7 +427,6 @@ fn apply_wrapped_cylindrical_pocket(world: &mut BddWorld) -> Result<(), StepErro
         .rotary
         .ok_or_else(|| StepError::Execution("missing resolved rotary config".to_string()))?;
 
-    world.cam_rotary.sim_both_engines = false;
     world.cam_rotary.wrap_pocket = Some(WrapPocketState {
         wrap_radius_mm: wrap_r,
         pocket_arc_height_mm: pocket_h,
@@ -504,7 +503,6 @@ fn apply_indexed_four_shaft_flats(world: &mut BddWorld) -> Result<(), StepError>
         .ok_or_else(|| StepError::Execution("missing resolved rotary".to_string()))?;
     let safe_z = rot.center_wcs[2] + rot.clearance_radius_mm;
 
-    world.cam_rotary.sim_both_engines = false;
     world.cam_rotary.indexed_four_flats = Some(IndexedFourFlatsState {
         expected_angles_deg: angles,
         safe_z_wcs: safe_z,
@@ -687,12 +685,13 @@ fn apply_cusp_height_rotary_finishing(world: &mut BddWorld) -> Result<(), StepEr
     world.set_active_setup(0);
     world.cursor.active_op_idx = Some(0);
 
+    world.cursor.sim_plan.gouge_tolerance_override_mm = Some(gouge_tol);
+    world.cursor.sim_plan.preferred_resolution = Some(chip_sim::SimResolution::Fine);
+    world.cursor.sim_config.all_setups = true;
     world.cam_rotary.rotary_cusp_quality = Some(RotaryCuspQualityState {
         setup_4ax_idx: 0,
         setup_2lin_idx: 1,
         gouge_tol_mm: gouge_tol,
-        metrics_4ax: None,
-        metrics_2lin: None,
     });
     Ok(())
 }
@@ -738,17 +737,31 @@ fn apply_rotary_turning_metrology(world: &mut BddWorld) -> Result<(), StepError>
     b.rotary_rapid_to(DVec3::new(10.0, 0.0, 30.0), 360.0);
     let tp = b.finish();
 
+    let op_name = "Rotary Rough".to_string();
+    let mut op_turn = Operation::new("op_turn", &op_name, OperationKind::Rotary2Linear);
+    op_turn.tool_id = Some(flat_6mm.id.clone());
+    op_turn.feed_overrides.spindle_rpm = Some(10_000.0);
+    let proj = crate::steps::common::make_single_setup_project(
+        "Rotary Metrology",
+        Some(("rotary_shaft.stl", stl.as_slice())),
+        setup,
+        Vec::new(),
+        vec![flat_6mm],
+        vec![op_turn],
+    );
+
+    world.install_project(proj);
+    world.cad_doc = Some(doc);
+    world.model_files.clear();
+    world.set_primary_model_bytes("rotary_shaft.stl", stl);
+    world.toolpath_cache.clear();
+    world.set_active_setup(0);
+    world.cursor.active_op_idx = Some(0);
+    world.cursor.sim_plan.cl_override = Some(vec![("op_turn".to_string(), tp)]);
     world.cam_rotary.rotary_metrology = Some(RotaryMetrologyState {
-        doc,
-        stl_bytes: stl,
-        tool: flat_6mm,
-        setup_cfg: setup,
-        toolpath: tp,
-        op_name: "Rotary Rough".to_string(),
+        op_name,
         tight_tol_mm: tight_tol,
         loose_tol_mm: loose_tol,
-        proj: None,
-        report: None,
         tight_report: None,
         loose_report: None,
     });

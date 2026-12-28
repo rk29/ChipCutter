@@ -1,11 +1,8 @@
 //! Scenario state structs stored on [`crate::world::BddWorld`] for 4th-axis rotary machining
 //! scenarios.
 
-use chip_cad::CadDocument;
-use chip_cam::{GeneratedToolpath, ResolvedRotaryConfig, RotaryAxisKind, Setup};
-use chip_project::ProjectDocument;
+use chip_cam::{ResolvedRotaryConfig, RotaryAxisKind};
 use chip_stock::StockErrorReport;
-use chip_tools::Tool;
 
 #[derive(Debug, Clone)]
 pub struct SingleRotary2LinearState {
@@ -41,15 +38,6 @@ pub struct SingleSteppedCeilingState {
     pub label: String,
     pub low_setup_idx: usize,
     pub full_setup_idx: usize,
-    pub sim_checks: Vec<CeilingSimMetric>,
-}
-
-#[derive(Debug, Clone)]
-pub struct CeilingSimMetric {
-    pub label: String,
-    pub max_gouge_mm: f64,
-    pub max_allowed_mm: f64,
-    pub critical_error_count: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -57,8 +45,6 @@ pub struct RotaryCuspQualityState {
     pub setup_4ax_idx: usize,
     pub setup_2lin_idx: usize,
     pub gouge_tol_mm: f64,
-    pub metrics_4ax: Option<RotaryZoneQualityMetrics>,
-    pub metrics_2lin: Option<RotaryZoneQualityMetrics>,
 }
 
 #[derive(Debug, Clone)]
@@ -74,16 +60,9 @@ pub struct RotaryZoneQualityMetrics {
 
 #[derive(Debug, Clone)]
 pub struct RotaryMetrologyState {
-    pub doc: CadDocument,
-    pub stl_bytes: Vec<u8>,
-    pub tool: Tool,
-    pub setup_cfg: Setup,
-    pub toolpath: GeneratedToolpath,
     pub op_name: String,
     pub tight_tol_mm: f64,
     pub loose_tol_mm: f64,
-    pub proj: Option<ProjectDocument>,
-    pub report: Option<StockErrorReport>,
     pub tight_report: Option<StockErrorReport>,
     pub loose_report: Option<StockErrorReport>,
 }
@@ -104,25 +83,9 @@ pub struct RotaryOffAxisReachState {
     pub right_journal_underside_excess_mm: f64,
 }
 
-#[derive(Debug, Clone)]
-pub struct EccentricPolarVoidState {
-    pub air_tp: GeneratedToolpath,
-    pub polar_has_void_warn: bool,
-    pub polar_warn_mentions_tridexel: bool,
-    pub td_eccentric_has_void_warn: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct StubbedShaftMetrologyState {
-    pub turn_tp: GeneratedToolpath,
-    pub stub_cyl_report: Option<StockErrorReport>,
-    pub stub_td_report: Option<StockErrorReport>,
-}
-
 /// Consolidated state stored on [`crate::world::BddWorld`] for 4th-axis rotary machining scenarios.
 #[derive(Clone, Default)]
 pub struct CamRotaryState {
-    pub sim_both_engines: bool,
     pub rotary_2lin_single: Option<SingleRotary2LinearState>,
     pub wrap_pocket: Option<WrapPocketState>,
     pub indexed_four_flats: Option<IndexedFourFlatsState>,
@@ -132,6 +95,4 @@ pub struct CamRotaryState {
     pub rotary_metrology: Option<RotaryMetrologyState>,
     pub box_stock_single: Option<SingleBoxStockRotaryState>,
     pub rotary_offaxis_reach: Option<RotaryOffAxisReachState>,
-    pub eccentric_polar_void: Option<EccentricPolarVoidState>,
-    pub stubbed_shaft_metrology: Option<StubbedShaftMetrologyState>,
 }

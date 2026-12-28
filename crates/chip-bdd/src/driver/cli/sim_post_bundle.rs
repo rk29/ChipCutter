@@ -7,13 +7,13 @@ use chip_cad::CadDocument;
 use chip_cli::CliRunOutput;
 use chip_machines::{MachineDefinition, export_machine_to_path};
 use chip_post::PostOutputFile;
-use chip_project::{ProjectDocument, ProjectValidationReport, ToolpathCache};
+use chip_project::{ProjectDocument, ProjectValidationReport};
 
 use crate::{
     driver::{
-        DriverBundleErrorKind, DriverBundleRoundtripOutcome, DriverPostRequest,
-        DriverProjectOpenOutcome, DriverSimResult, DriverSimSetupRequest, DriverUnsafeBundleError,
-        TempWorkspacePool,
+        DriverAllSetupsSimRequest, DriverBundleErrorKind, DriverBundleRoundtripOutcome,
+        DriverPostRequest, DriverProjectOpenOutcome, DriverSimResult, DriverSimSetupRequest,
+        DriverUnsafeBundleError, TempWorkspacePool,
         cli::{
             CliDriver, cli_error_text,
             json_dto::{
@@ -21,8 +21,8 @@ use crate::{
                 ClExportSetupCliJson, ProjectSimReportCliJson, ValidateReportCliJson,
                 convert_sim_report, sim_engine_cli_arg, sim_resolution_cli_arg,
             },
-            parse_cli_json, reload_project, require_model_bytes, require_project_model_bytes,
-            run_cli, run_cli_json, run_cli_ok, setup_id_at,
+            parse_cli_json, reload_project, require_project_model_bytes, run_cli, run_cli_json,
+            run_cli_ok, setup_id_at,
         },
     },
     registry::StepError,
@@ -144,12 +144,6 @@ impl CliDriver {
         let report_path = dir.join("sim_report.json");
         let setup_id = setup_id_at(req.project, req.setup_idx)?;
         let tol_mm = req.tolerance_mm.unwrap_or(req.verify_config.gouge_tol_mm);
-
-        let backend_arg = match req.backend_choice {
-            chip_sim::SimComputeBackendChoice::Cpu => "cpu",
-            chip_sim::SimComputeBackendChoice::Auto => "auto",
-            chip_sim::SimComputeBackendChoice::Gpu => "gpu",
-        };
         let stl_export_path = req.export_stock_stl.then(|| dir.join("exported_stock.stl"));
 
         let mut owned_args = vec![
@@ -157,18 +151,31 @@ impl CliDriver {
             proj_path.to_string_lossy().into_owned(),
             "--setup".to_string(),
             setup_id.clone(),
-            "--engine".to_string(),
-            sim_engine_cli_arg(req.engine).to_string(),
-            "--resolution".to_string(),
-            sim_resolution_cli_arg(req.resolution).to_string(),
-            "--backend".to_string(),
-            backend_arg.to_string(),
-            "--tolerance".to_string(),
-            tol_mm.to_string(),
-            "--report".to_string(),
-            report_path.to_string_lossy().into_owned(),
-            "--json".to_string(),
         ];
+        if let Some(engine) = req.engine {
+            owned_args.push("--engine".to_string());
+            owned_args.push(sim_engine_cli_arg(engine).to_string());
+        }
+        if let Some(resolution) = req.resolution {
+            owned_args.push("--resolution".to_string());
+            owned_args.push(sim_resolution_cli_arg(resolution).to_string());
+        }
+        if let Some(backend_choice) = req.backend_choice {
+            let backend_arg = match backend_choice {
+                chip_sim::SimComputeBackendChoice::Cpu => "cpu",
+                chip_sim::SimComputeBackendChoice::Auto => "auto",
+                chip_sim::SimComputeBackendChoice::Gpu => "gpu",
+            };
+            owned_args.push("--backend".to_string());
+            owned_args.push(backend_arg.to_string());
+        }
+        if req.tolerance_mm.is_some() || (req.verify_config.gouge_tol_mm - 0.05).abs() > 1e-6 {
+            owned_args.push("--tolerance".to_string());
+            owned_args.push(tol_mm.to_string());
+        }
+        owned_args.push("--report".to_string());
+        owned_args.push(report_path.to_string_lossy().into_owned());
+        owned_args.push("--json".to_string());
         if let Some(ref stl_p) = stl_export_path {
             owned_args.push("--export-stock-stl".to_string());
             owned_args.push(stl_p.to_string_lossy().into_owned());
@@ -277,9 +284,14 @@ impl CliDriver {
         self.record_cli_sim_report(
             &setup_rep,
             super::json_dto::CliCachedSimMeta {
-                engine: req.engine,
-                resolution: req.resolution,
-                backend: req.backend_choice,
+                engine: setup_rep
+                    .engine
+                    .or(req.engine)
+                    .unwrap_or(chip_sim::SimEngineKind::Heightmap),
+                resolution: req.resolution.unwrap_or(chip_sim::SimResolution::Standard),
+                backend: req
+                    .backend_choice
+                    .unwrap_or(chip_sim::SimComputeBackendChoice::Auto),
                 initial_stock_from_part: req.initial_stock_from_part,
             },
         );
@@ -297,74 +309,106 @@ impl CliDriver {
 
     pub(super) fn simulate_all_setups_impl(
         &mut self,
-        project: &mut ProjectDocument,
-        _cad_doc: &CadDocument,
-        _cad_revision: u64,
-        _cache: &mut ToolpathCache,
-        model_bytes: Option<(&str, &[u8])>,
+        req: DriverAllSetupsSimRequest<'_>,
     ) -> Result<Vec<DriverSimResult>, StepError> {
-        let (model_name, bytes) = require_model_bytes(model_bytes, "simulate_all_setups")?;
-        let (_dir, proj_path) = self.write_project_and_optional_model(
-            "bdd_cli_sim_all",
-            project,
-            Some((model_name, bytes)),
+        require_project_model_bytes(
+            req.project,
+            req.model_bytes,
+            req.extra_model_files,
+            "simulate_all_setups",
         )?;
-        let proj_arg = proj_path.to_string_lossy();
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_sim_all",
+            req.project,
+            req.model_bytes,
+            req.extra_model_files,
+        )?;
+        let has_carryover = req
+            .project
+            .setups
+            .iter()
+            .any(|s| s.carryover_from_setup_id.is_some());
+
+        let mut base_args = vec![
+            "simulate".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--all-setups".to_string(),
+        ];
+        if let Some(engine) = req.engine {
+            base_args.push("--engine".to_string());
+            base_args.push(sim_engine_cli_arg(engine).to_string());
+        } else if has_carryover {
+            base_args.push("--engine".to_string());
+            base_args.push("tri-dexel".to_string());
+        }
+        if let Some(resolution) = req.resolution {
+            base_args.push("--resolution".to_string());
+            base_args.push(sim_resolution_cli_arg(resolution).to_string());
+        }
+        if let Some(backend) = req.backend_choice {
+            let backend_arg = match backend {
+                chip_sim::SimComputeBackendChoice::Cpu => "cpu",
+                chip_sim::SimComputeBackendChoice::Auto => "auto",
+                chip_sim::SimComputeBackendChoice::Gpu => "gpu",
+            };
+            base_args.push("--backend".to_string());
+            base_args.push(backend_arg.to_string());
+        }
+        if (req.verify_config.gouge_tol_mm - 0.05).abs() > 1e-6 {
+            base_args.push("--gouge-tol".to_string());
+            base_args.push(req.verify_config.gouge_tol_mm.to_string());
+        }
 
         // 1. JSON mode with `--all-setups`
-        let parsed: ProjectSimReportCliJson = run_cli_json(
-            &[
-                "simulate",
-                &proj_arg,
-                "--engine",
-                "tri-dexel",
-                "--backend",
-                "cpu",
-                "--all-setups",
-                "--json",
-            ],
-            "simulate --all-setups --json",
-        )?;
+        let mut json_args = base_args.clone();
+        json_args.push("--json".to_string());
+        let json_refs: Vec<&str> = json_args.iter().map(String::as_str).collect();
+        let parsed: ProjectSimReportCliJson =
+            run_cli_json(&json_refs, "simulate --all-setups --json")?;
         if !parsed.passed {
             return Err(StepError::Assertion(
                 "`simulate --all-setups --json` reported passed=false".to_string(),
             ));
         }
-        if parsed.cumulative_error_report.is_none() {
+        if has_carryover && parsed.cumulative_error_report.is_none() {
             return Err(StepError::Assertion(
                 "`simulate --all-setups --json` missing `cumulative_error_report`".to_string(),
             ));
         }
 
-        // 2. Human-readable text mode with `--all-setups`
-        let txt_out = run_cli(&[
-            "simulate",
-            &proj_arg,
-            "--engine",
-            "tri-dexel",
-            "--backend",
-            "cpu",
-            "--all-setups",
-        ]);
-        if !txt_out.success()
-            || !txt_out.stdout.contains("carried over from")
-            || !txt_out.stdout.contains("Cumulative Multi-Setup Metrology")
-            || !txt_out.stdout.contains("Error Volume:")
-            || !txt_out.stdout.contains("RMS=")
-        {
-            return Err(StepError::Assertion(format!(
-                "`simulate --all-setups` text output missing expected carryover/metrology headers:\n{}",
-                txt_out.stdout
-            )));
+        // 2. Human-readable text mode with `--all-setups` when carryover is active
+        if has_carryover {
+            let txt_refs: Vec<&str> = base_args.iter().map(String::as_str).collect();
+            let txt_out = run_cli(&txt_refs);
+            if !txt_out.success()
+                || !txt_out.stdout.contains("carried over from")
+                || !txt_out.stdout.contains("Cumulative Multi-Setup Metrology")
+                || !txt_out.stdout.contains("Error Volume:")
+                || !txt_out.stdout.contains("RMS=")
+            {
+                return Err(StepError::Assertion(format!(
+                    "`simulate --all-setups` text output missing expected carryover/metrology headers:\n{}",
+                    txt_out.stdout
+                )));
+            }
         }
 
+        let eff_engine = req.engine.unwrap_or(if has_carryover {
+            chip_sim::SimEngineKind::TriDexel
+        } else {
+            chip_sim::SimEngineKind::Heightmap
+        });
+        let eff_res = req.resolution.unwrap_or(chip_sim::SimResolution::Standard);
+        let eff_backend = req
+            .backend_choice
+            .unwrap_or(chip_sim::SimComputeBackendChoice::Auto);
         for rep in &parsed.setups {
             self.record_cli_sim_report(
                 rep,
                 super::json_dto::CliCachedSimMeta {
-                    engine: chip_sim::SimEngineKind::TriDexel,
-                    resolution: chip_sim::SimResolution::Standard,
-                    backend: chip_sim::SimComputeBackendChoice::Cpu,
+                    engine: rep.engine.unwrap_or(eff_engine),
+                    resolution: eff_res,
+                    backend: eff_backend,
                     initial_stock_from_part: false,
                 },
             );

@@ -11,7 +11,7 @@ Feature: Surface Cutting-Speed and Finish-Estimate Heatmap
     And a model-silhouette boundary with tool-center
     And toolpaths have been generated for the setup
     When I enable surface cutting-speed and finish analysis for stock simulation
-    And I run setup stock simulation
+    And I run stock simulation
     Then stock simulation reports finite effective surface speed, rubbing-zone percentage, and estimated surface finish metrics
     And stock simulation flags low-speed center-tip rubbing on shallow surfaces cut near the ball-nose tip
 
@@ -21,7 +21,7 @@ Feature: Surface Cutting-Speed and Finish-Estimate Heatmap
     And a rotary-4-axis-sim operation with a ball-nose cutter
     And toolpaths have been generated for the setup
     When I enable surface cutting-speed and finish analysis for stock simulation
-    And I run 4th-axis-rotary stock simulation
+    And I run stock simulation
     Then stock simulation reports combined linear-and-rotary effective surface velocity along with dwell and speed-spike percentages
 
   Scenario: Enabling surface cutting-speed and finish analysis leaves remaining-stock metrology and collision diagnostics unchanged
@@ -31,7 +31,7 @@ Feature: Surface Cutting-Speed and Finish-Estimate Heatmap
     And toolpaths have been generated for the setup
     And a baseline setup stock simulation has completed without surface finish analysis
     When I enable surface cutting-speed and finish analysis for stock simulation
-    And I run setup stock simulation
+    And I run stock simulation
     Then remaining-stock metrology and collision verification diagnostics match identically with and without surface finish analysis
 
   Scenario Outline: Switching the 3D viewport to the <mode> stock heatmap updates the active mode and legend without layout drift

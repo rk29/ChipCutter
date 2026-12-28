@@ -22,7 +22,7 @@ use chip_cam::{
 use chip_demos::SampleId;
 use chip_gui::{
     WorkspacePane,
-    app::{ChipCutterApp, headless_api::HeadlessSimOptions},
+    app::ChipCutterApp,
     panels::{
         InspectorFocus, OperationTab, ViewportPickMode, command_palette::CommandId,
         simulation::SimStockDisplayMode,
@@ -73,20 +73,19 @@ pub(super) fn run_m8_viewport_gpu_heightfield_cutters_measure(
 
     app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
+    app.apply_sim_settings_headless(
+        Some(SimEngineKind::Heightmap),
+        Some(SimComputeBackendChoice::Gpu),
+        Some(SimResolution::Standard),
+    );
     let _ = app
-        .simulate_setup_with_options_headless(
+        .simulate_setup_headless(
             ctx,
             0,
-            &HeadlessSimOptions {
-                engine: SimEngineKind::Heightmap,
-                resolution: SimResolution::Standard,
-                backend_choice: SimComputeBackendChoice::Gpu,
-                verify_config: SimVerificationConfig::default(),
-                initial_stock_from_part: false,
-                tolerance_mm: None,
-                cl_override: None,
-                auto_generate_if_needed: true,
-            },
+            SimVerificationConfig::default(),
+            false,
+            None,
+            None,
             HEADLESS_GUI_TIMEOUT,
         )
         .map_err(StepError::Execution)?;
@@ -323,20 +322,19 @@ pub(super) fn run_m8_viewport_rotary_sector_and_gpu_cylinder(
 
     app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
+    app.apply_sim_settings_headless(
+        Some(SimEngineKind::Heightmap),
+        Some(SimComputeBackendChoice::Gpu),
+        Some(SimResolution::Standard),
+    );
     let _ = app
-        .simulate_setup_with_options_headless(
+        .simulate_setup_headless(
             ctx,
             0,
-            &HeadlessSimOptions {
-                engine: SimEngineKind::Heightmap,
-                resolution: SimResolution::Standard,
-                backend_choice: SimComputeBackendChoice::Gpu,
-                verify_config: SimVerificationConfig::default(),
-                initial_stock_from_part: false,
-                tolerance_mm: None,
-                cl_override: None,
-                auto_generate_if_needed: true,
-            },
+            SimVerificationConfig::default(),
+            false,
+            None,
+            None,
             HEADLESS_GUI_TIMEOUT,
         )
         .map_err(StepError::Execution)?;

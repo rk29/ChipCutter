@@ -12,7 +12,7 @@ Feature: 3D Adaptive Roughing Step-Ups, Cavity Entry, Rest Machining, and Valida
     And a 3d-adaptive operation with a flat-endmill cutter
     And the operation uses fine-stepup-and-detect-flats-adaptive-3d
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the fine step-up and flat-detecting 3D Adaptive operation inserts intermediate terrace passes and exact flat-plateau levels
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -22,7 +22,7 @@ Feature: 3D Adaptive Roughing Step-Ups, Cavity Entry, Rest Machining, and Valida
     And a 3d-adaptive operation with a smaller-flat-endmill cutter
     And the operation uses enclosed-cavity-helical-full-clearance
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the enclosed 3D cavity rougher enters via a helical ramp inside the cavity and retracts to full clearance between regions
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -34,7 +34,7 @@ Feature: 3D Adaptive Roughing Step-Ups, Cavity Entry, Rest Machining, and Valida
     And a 3d-adaptive operation with a smaller-flat-endmill cutter
     And the operation uses rest-machining-from-previous
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the preceding-operation 3D Adaptive rest rougher restricts passes to regions left uncut by the larger rougher
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -46,7 +46,7 @@ Feature: 3D Adaptive Roughing Step-Ups, Cavity Entry, Rest Machining, and Valida
     And a 3d-adaptive operation with a smaller-flat-endmill cutter
     And the operation uses analytical-previous-tool-rest-adaptive-3d
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the analytical previous-tool 3D Adaptive rest rougher skips wide open stock and cuts only tight cavity corners unreachable by the larger reference cutter
     And setup stock simulation reports zero critical-crashes-or-gouges
 

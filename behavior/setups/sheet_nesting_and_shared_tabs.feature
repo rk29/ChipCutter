@@ -36,7 +36,7 @@ Feature: 2D Sheet Nesting, Grain-Direction Rotation, and Shared Holding Tabs
     And the operation uses outer-perimeter-profile
     And shared holding tabs enabled between closely spaced nested parts
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the contour toolpath lifts over every shared holding tab bridge between adjacent nested parts
     And uncut bridge material remains intact at every shared holding tab location in stock simulation
 

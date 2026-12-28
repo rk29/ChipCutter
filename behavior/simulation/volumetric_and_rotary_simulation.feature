@@ -8,8 +8,9 @@ Feature: Volumetric 3D and 4th-Axis Rotary Stock Simulation
     Given a pure-2d setup with deep-rectangular-box stock
     And a slot-undercut operation with a slot-mill cutter
     And the operation uses overhanging-roof-tslot-undercut
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then volumetric stock simulation carves the undercut cavity
     And volumetric stock simulation preserves the overhanging roof
 
@@ -19,7 +20,7 @@ Feature: Volumetric 3D and 4th-Axis Rotary Stock Simulation
     And a rotary-chuck-keepout fixture
     And a rotary-2-linear operation with a ball-nose cutter
     When I configure valid-rotary-cutting-moves for the setup
-    And I run 4th-axis-rotary stock simulation
+    And I run stock simulation
     Then the valid rotary simulation removes stock material across the rotary moves with no chuck collision diagnostics
 
   Scenario: 4th-axis rotary stock simulation reports a critical chuck collision when a rotary move intrudes into the chuck keep-out
@@ -28,5 +29,5 @@ Feature: Volumetric 3D and 4th-Axis Rotary Stock Simulation
     And a rotary-chuck-keepout fixture
     And a rotary-2-linear operation with a ball-nose cutter
     When I configure chuck-intruding-rotary-move for the setup
-    And I run 4th-axis-rotary stock simulation
+    And I run stock simulation
     Then 4th-axis-rotary stock simulation reports critical chuck-collision diagnostic

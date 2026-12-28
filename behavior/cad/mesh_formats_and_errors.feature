@@ -25,5 +25,5 @@ Feature: Extended 3MF and OBJ Mesh Formats, Archive Safety, and Binary STL Stock
     And a 3-axis setup with facing-allowance-box stock
     And a facing operation with a flat-endmill cutter
     And toolpaths have been generated for the setup
-    When I run setup stock simulation and export the remaining stock mesh as binary STL
+    When I run stock simulation and export the remaining stock mesh as binary STL
     Then re-importing the exported binary STL stock mesh preserves its bounding dimensions within geometric tolerance

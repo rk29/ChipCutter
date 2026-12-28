@@ -21,7 +21,7 @@ Feature: Patterned Part Model Instancing and Mirroring
     And the operation uses outer-perimeter-profile
     And a rectangular array of part instances created with X gap $gap_x mm and Y gap $gap_y mm
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then every setup operation produces a valid toolpath covering all patterned part instances
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -57,7 +57,7 @@ Feature: Patterned Part Model Instancing and Mirroring
     And the operation uses outer-perimeter-profile
     And a mirrored part instance created across the symmetry axis
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then every setup operation produces a valid toolpath covering both the source and mirrored part instances
     And setup stock simulation reports zero critical-crashes-or-gouges
 

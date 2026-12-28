@@ -10,6 +10,7 @@ Feature: Multi-Setup Stock Carryover
     And a facing operation with a flat-endmill cutter
     And a 3-axis setup with flipped-180-carryover-box stock
     And a facing operation with a flat-endmill cutter
-    When I run multi-setup stock simulation
+    And stock simulation targets all setups
+    When I run stock simulation
     Then Setup 2 begins from the stock already machined by Setup 1 rather than an uncut raw block
     And the simulated stock after Setup 2 preserves the cumulative material removed by both setups

@@ -10,24 +10,28 @@ Feature: Unified Tool Holder Envelope Parity Across CAM, Stock Simulation, and V
     And a setup configured for <sim_mode> stock simulation with a flat-endmill cutter
     And an operation whose upper holder cone encroaches into the tall surrounding wall
     And toolpaths have been generated for the setup
-    When I run <sim_mode> stock simulation
-    And I run gpu-<sim_mode> stock simulation
+    And simulation engine is configured to <engine>
+    And a CPU stock simulation baseline has been recorded for the setup
+    And simulation compute backend is configured to gpu
+    When I run stock simulation
     Then <sim_mode> stock simulation reports a critical holder-collision diagnostic
     And gpu-<sim_mode> stock simulation reports a critical holder-collision diagnostic
 
     Examples:
-      | sim_mode           |
-      | top-down-25d       |
-      | volumetric-3d      |
-      | rotary-cylindrical |
+      | sim_mode           | engine        |
+      | top-down-25d       | top-down-25d  |
+      | volumetric-3d      | volumetric-3d |
+      | rotary-cylindrical | rotary-4-axis |
 
   Scenario: Oriented indexed stock simulation detects upper holder collisions beyond 40 mm above stickout
     Given a variable "extra_height" with an arbitrary value between 45.0 and 65.0
     And a 4th-axis indexed setup with an overhead obstruction $extra_height mm above cutter stickout
     And an indexed-3plus1 operation whose upper holder body contacts the overhead obstruction
     And toolpaths have been generated for the setup
-    When I run volumetric-3d stock simulation
-    And I run gpu-volumetric-3d stock simulation
+    And simulation engine is configured to volumetric-3d
+    And a CPU stock simulation baseline has been recorded for the setup
+    And simulation compute backend is configured to gpu
+    When I run stock simulation
     Then volumetric-3d stock simulation reports a critical holder-collision diagnostic
     And gpu-volumetric-3d stock simulation reports a critical holder-collision diagnostic
 

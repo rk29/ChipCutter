@@ -5,18 +5,16 @@ use std::path::Path;
 
 use chip_cad::CadDocument;
 use chip_cli::CliRunOutput;
-use chip_gui::app::headless_api::HeadlessSimOptions;
 use chip_machines::MachineDefinition;
 use chip_post::PostOutputFile;
 use chip_project::{
     BundleError, ProjectDocument, ProjectIoError, ProjectValidationReport, ToolpathCache,
 };
-use chip_sim::{SimComputeBackendChoice, SimResolution};
 
 use crate::{
     driver::{
-        DriverBundleErrorKind, DriverBundleRoundtripOutcome, DriverKind, DriverPostRequest,
-        DriverProjectOpenOutcome, DriverSimResult, DriverSimSetupRequest,
+        DriverAllSetupsSimRequest, DriverBundleErrorKind, DriverBundleRoundtripOutcome, DriverKind,
+        DriverPostRequest, DriverProjectOpenOutcome, DriverSimResult, DriverSimSetupRequest,
         DriverSmoothPreviewSummary, DriverUnsafeBundleError,
         gui::{GuiDriver, GuiWorkerPermit, HEADLESS_GUI_TIMEOUT},
         in_process::{encode_sim_stock_mesh_stl, in_process_count_non_flat_quads},
@@ -92,23 +90,18 @@ impl GuiDriver {
             req.extra_model_files,
         )?;
 
-        let opts = HeadlessSimOptions {
-            engine: req.engine,
-            resolution: req.resolution,
-            backend_choice: req.backend_choice,
-            verify_config: req.verify_config,
-            initial_stock_from_part: req.initial_stock_from_part,
-            tolerance_mm: req.tolerance_mm,
-            cl_override: req.cl_override,
-            auto_generate_if_needed: true,
-        };
+        self.app
+            .apply_sim_settings_headless(req.engine, req.backend_choice, req.resolution);
         let _permit = GuiWorkerPermit::acquire();
         let mut sim = self
             .app
-            .simulate_setup_with_options_headless(
+            .simulate_setup_headless(
                 &self.ctx,
                 req.setup_idx,
-                &opts,
+                req.verify_config,
+                req.initial_stock_from_part,
+                req.tolerance_mm,
+                req.cl_override,
                 HEADLESS_GUI_TIMEOUT,
             )
             .map_err(|e| StepError::Execution(format!("GUI simulate_setup failed: {e}")))?;
@@ -172,15 +165,19 @@ impl GuiDriver {
 
     pub(super) fn simulate_all_setups_impl(
         &mut self,
-        project: &mut ProjectDocument,
-        cad_doc: &CadDocument,
-        cad_revision: u64,
-        cache: &mut ToolpathCache,
-        _model_bytes: Option<(&str, &[u8])>,
+        req: DriverAllSetupsSimRequest<'_>,
     ) -> Result<Vec<DriverSimResult>, StepError> {
-        self.install_scene_for_driver(project, cad_doc, cad_revision, cache, 0);
-        self.app.sim_panel_mut().resolution = SimResolution::Standard;
-        self.app.sim_panel_mut().backend_choice = SimComputeBackendChoice::Cpu;
+        self.install_scene_or_multimodel_for_driver(
+            req.project,
+            req.cad_doc,
+            req.cad_revision,
+            req.cache,
+            0,
+            req.extra_model_files,
+        )?;
+        self.app
+            .apply_sim_settings_headless(req.engine, req.backend_choice, req.resolution);
+        self.app.sim_panel_mut().verify_config = req.verify_config;
 
         let _permit = GuiWorkerPermit::acquire();
         let gen_out = self
@@ -195,8 +192,8 @@ impl GuiDriver {
                 gen_out.errors
             )));
         }
-        *project = self.app.project().clone();
-        *cache = self.app.toolpath_cache().clone();
+        *req.project = self.app.project().clone();
+        *req.cache = self.app.toolpath_cache().clone();
 
         let sims = self
             .app

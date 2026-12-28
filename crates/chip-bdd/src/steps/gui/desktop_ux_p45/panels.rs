@@ -10,7 +10,6 @@ use chip_cam::{
 };
 use chip_gui::{
     WorkspaceLayoutShares, WorkspacePane,
-    app::headless_api::HeadlessSimOptions,
     panels::{
         about::{APP_LICENSE, APP_VERSION, format_copy_summary, platform_label},
         command_palette::{CommandId, fuzzy_match_score},
@@ -795,21 +794,32 @@ fn given_workspace_with_multi_setup_simulation_and_metrology(
         )));
     }
 
-    let sim_opts = HeadlessSimOptions {
-        engine: SimEngineKind::Heightmap,
-        resolution: chip_sim::SimResolution::Standard,
-        backend_choice: SimComputeBackendChoice::Cpu,
-        verify_config: chip_sim::SimVerificationConfig::default(),
-        initial_stock_from_part: false,
-        tolerance_mm: None,
-        cl_override: None,
-        auto_generate_if_needed: true,
-    };
+    app.apply_sim_settings_headless(
+        Some(SimEngineKind::Heightmap),
+        Some(SimComputeBackendChoice::Cpu),
+        Some(chip_sim::SimResolution::Standard),
+    );
     let res1 = app
-        .simulate_setup_with_options_headless(&ctx, 0, &sim_opts, Duration::from_secs(30))
+        .simulate_setup_headless(
+            &ctx,
+            0,
+            chip_sim::SimVerificationConfig::default(),
+            false,
+            None,
+            None,
+            Duration::from_secs(30),
+        )
         .map_err(StepError::Execution)?;
     let res2 = app
-        .simulate_setup_with_options_headless(&ctx, 1, &sim_opts, Duration::from_secs(30))
+        .simulate_setup_headless(
+            &ctx,
+            1,
+            chip_sim::SimVerificationConfig::default(),
+            false,
+            None,
+            None,
+            Duration::from_secs(30),
+        )
         .map_err(StepError::Execution)?;
 
     let summary = MultiSetupSimSummary {

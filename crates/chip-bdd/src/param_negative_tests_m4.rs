@@ -272,11 +272,6 @@ fn negative_m4_sim_diagnostic_and_clean_outcome_templates_reject_defects() {
     // Clean sim must fail flute-reach, chuck collision, unsafe plunge, and neck-reach diagnostics.
     let mut w_clean = fresh_world("neg_m4/sim_diag_clean");
     w_clean.driver_sim_results.push(make_driver_sim(Vec::new()));
-    w_clean.simulation.rotary_chuck_sim = Some(make_driver_sim(Vec::new()));
-    w_clean
-        .cam_boundaries
-        .tm_no_pilot_sims
-        .push(("G2", make_driver_sim(Vec::new())));
 
     for step in [
         "setup stock simulation reports any flute-reach diagnostic",

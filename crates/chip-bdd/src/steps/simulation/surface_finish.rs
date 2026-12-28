@@ -84,21 +84,23 @@ fn given_baseline_setup_sim_without_surface_finish(world: &mut BddWorld) -> Resu
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let mut req = DriverSimSetupRequest::new(
+    let mut req = DriverSimSetupRequest::with_defaults(
         project,
         world.active_setup_idx,
         cad_doc,
         world.cad_revision,
         &world.toolpath_cache,
         model_ref,
-        SimResolution::Fine,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
     );
     req.extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
+    req.resolution = Some(SimResolution::Fine);
     req.smooth_preview = true;
     req.surface_finish = false;
     crate::builders::world_context::apply_sim_plan_to_request(&world.cursor.sim_plan, &mut req);
+    crate::builders::world_context::apply_user_sim_config_to_request(
+        &world.cursor.sim_config,
+        &mut req,
+    );
 
     let sim = world.driver.simulate_setup(req)?;
     world.mark_driver_exercised();
@@ -106,76 +108,11 @@ fn given_baseline_setup_sim_without_surface_finish(world: &mut BddWorld) -> Resu
     Ok(())
 }
 
-fn run_sim_with_surface_finish(
-    world: &mut BddWorld,
-    resolution: SimResolution,
-    smooth_preview: bool,
-) -> Result<crate::driver::DriverSimResult, StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-
-    let mut req = DriverSimSetupRequest::new(
-        project,
-        world.active_setup_idx,
-        cad_doc,
-        world.cad_revision,
-        &world.toolpath_cache,
-        model_ref,
-        resolution,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    );
-    req.smooth_preview = smooth_preview;
-    req.surface_finish = true;
-    crate::builders::world_context::apply_sim_plan_to_request(&world.cursor.sim_plan, &mut req);
-
-    let sim = world.driver.simulate_setup(req)?;
-    world.mark_driver_exercised();
-    Ok(sim)
-}
-
 fn when_enable_surface_finish_analysis(world: &mut BddWorld) -> Result<(), StepError> {
     if let Some(baseline) = world.driver_sim_results.pop() {
         world.simulation.baseline_sim_without_surface_finish = Some(baseline);
     }
     world.cursor.sim_plan.surface_finish = true;
-    Ok(())
-}
-
-pub(super) fn run_stock_surface_finish_sim(world: &mut BddWorld) -> Result<(), StepError> {
-    let is_rerun = world
-        .simulation
-        .baseline_sim_without_surface_finish
-        .is_some();
-    let (res, smooth) = if is_rerun {
-        (SimResolution::Fine, true)
-    } else {
-        (SimResolution::Standard, false)
-    };
-    let mut sim = run_sim_with_surface_finish(world, res, smooth)?;
-    world.replace_sim_result(sim.full_result.take());
-    if is_rerun {
-        world.simulation.surface_finish_rerun_sim = Some(sim);
-    } else {
-        world.driver_sim_results = vec![sim];
-    }
-    Ok(())
-}
-
-pub(super) fn run_rotary_surface_finish_sim(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut sim = run_sim_with_surface_finish(world, SimResolution::Standard, false)?;
-    world.replace_sim_result(sim.full_result.take());
-    world.driver_sim_results = vec![sim];
     Ok(())
 }
 

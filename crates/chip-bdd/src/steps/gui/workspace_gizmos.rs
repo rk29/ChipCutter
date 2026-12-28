@@ -18,7 +18,7 @@ use chip_cam::{
 use chip_fixtures::sample_sculpted_dome_stl_bytes;
 use chip_gui::{
     PartGizmoMode, WorkspacePane,
-    app::{ChipCutterApp, WorkspaceMode, headless_api::HeadlessSimOptions},
+    app::{ChipCutterApp, WorkspaceMode},
     camera::StandardView,
     gizmo_arm_length_mm,
     panels::{
@@ -437,18 +437,21 @@ fn given_workspace_with_toolpaths_sim_gcode_and_diags(
         )));
     }
 
-    let sim_opts = HeadlessSimOptions {
-        engine: SimEngineKind::Heightmap,
-        resolution: chip_sim::SimResolution::Standard,
-        backend_choice: SimComputeBackendChoice::Cpu,
-        verify_config: chip_sim::SimVerificationConfig::default(),
-        initial_stock_from_part: false,
-        tolerance_mm: None,
-        cl_override: None,
-        auto_generate_if_needed: true,
-    };
+    app.apply_sim_settings_headless(
+        Some(SimEngineKind::Heightmap),
+        Some(SimComputeBackendChoice::Cpu),
+        Some(chip_sim::SimResolution::Standard),
+    );
     let _sim = app
-        .simulate_setup_with_options_headless(&ctx, 0, &sim_opts, Duration::from_secs(30))
+        .simulate_setup_headless(
+            &ctx,
+            0,
+            chip_sim::SimVerificationConfig::default(),
+            false,
+            None,
+            None,
+            Duration::from_secs(30),
+        )
         .map_err(StepError::Execution)?;
 
     let _posted = app

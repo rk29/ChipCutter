@@ -10,7 +10,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And a <operation> operation
     And a model-silhouette boundary with tool-inside
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the model silhouette matches the circular part outline without corner air-cuts
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -32,7 +32,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And a 3-axis setup with rectangular-box stock
     And a 3d-adaptive operation with <mode> stock-box boundary
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then 3D Adaptive roughing honors the <mode> stock-box containment margin
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -48,7 +48,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And a 3-axis setup with cylindrical stock
     And a 3d-adaptive operation with tool-outside stock-box boundary
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then 3D Adaptive roughing stays within the circular cylindrical raw stock footprint
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -58,7 +58,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And a 3d-adaptive operation with a smaller-flat-endmill cutter
     And a model-silhouette boundary with <toggle>
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then <behavior> the central through-hole void
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -73,7 +73,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And a facing operation
     And a model-bounding-box boundary with signed-per-side-offsets
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the model bounding-box boundary applies signed per-side offsets
     And the model bounding-box boundary preserves sharp corners
     And setup stock simulation reports zero critical-crashes-or-gouges
@@ -84,7 +84,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And a 3d-adaptive operation
     And a model-bounding-box boundary with tool-outside
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the 3D Adaptive roughing toolpath clears the concave exterior bays
     And the 3D Adaptive roughing toolpath stops short of the extended stock ends
     And setup stock simulation reports zero critical-crashes-or-gouges
@@ -103,8 +103,9 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And a 3-axis setup with exact-model-box stock
     And a 3d-undercut operation with a lollipop cutter
     And a selected-region boundary with <mode>
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then 3D undercut passes stay strictly within the <mode> containment boundary
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
@@ -119,7 +120,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And a 3d-edge-deburring operation
     And a selected-region boundary with half-part-region
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the restricted 3D edge deburring toolpath chamfers only sharp edges inside the selected boundary
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -129,7 +130,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And a facing operation
     And a selected-region boundary with l-shaped-deck-around-boss
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the facing toolpath avoids the raised boss and empty quadrant with a finishing pass
     And simulated stock clears the L-shaped deck to target depth
     And simulated stock leaves the raised boss and empty quadrant untouched

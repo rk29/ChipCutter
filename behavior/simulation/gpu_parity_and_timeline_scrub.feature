@@ -9,7 +9,10 @@ Feature: Accelerated Stock Simulation Parity, Timeline Checkpoints, and Shank Co
     And a 3-axis setup with exact-model-box stock
     And a 3d-adaptive operation with a flat-endmill cutter
     And toolpaths have been generated for the setup
-    When I run gpu-volumetric-3d stock simulation
+    And simulation engine is configured to volumetric-3d
+    And a CPU stock simulation baseline has been recorded for the setup
+    And simulation compute backend is configured to gpu
+    When I run stock simulation
     Then GPU-accelerated volumetric 3D stock simulation matches standard remaining-stock metrology and collision diagnostics within tolerance
     And stock simulation reports finite remaining-stock volume, removed volume, and surface deviation metrology
 
@@ -18,7 +21,10 @@ Feature: Accelerated Stock Simulation Parity, Timeline Checkpoints, and Shank Co
     And a 4-axis-rotary setup with cylindrical stock
     And a rotary-4-axis-sim operation with a ball-nose cutter
     And toolpaths have been generated for the setup
-    When I run gpu-rotary-4-axis stock simulation
+    And simulation engine is configured to rotary-4-axis
+    And a CPU stock simulation baseline has been recorded for the setup
+    And simulation compute backend is configured to gpu
+    When I run stock simulation
     Then GPU-accelerated 4th-axis rotary stock simulation matches standard remaining-stock metrology and collision diagnostics within tolerance
     And stock simulation reports finite remaining-stock volume, removed volume, and surface deviation metrology
 
@@ -43,7 +49,8 @@ Feature: Accelerated Stock Simulation Parity, Timeline Checkpoints, and Shank Co
     And a 3-axis setup with exact-model-box stock
     And a 3d-undercut operation with a reduced-flute-wider-shank cutter
     And toolpaths have been generated for the setup
-    When I run volumetric-3d stock simulation
+    And simulation engine is configured to volumetric-3d
+    When I run stock simulation
     Then volumetric stock simulation reports critical shank-collision diagnostic
 
   Scenario: Top-down stock simulation warns when an undercut part requires full 3D volumetric simulation
@@ -51,5 +58,6 @@ Feature: Accelerated Stock Simulation Parity, Timeline Checkpoints, and Shank Co
     And a 3-axis setup with exact-model-box stock
     And a 3d-undercut operation with a reduced-flute-wider-shank cutter
     And toolpaths have been generated for the setup
-    When I run setup stock simulation
+    And simulation engine is configured to top-down-25d
+    When I run stock simulation
     Then setup stock simulation warns that the undercut feature requires full 3D volumetric stock simulation

@@ -10,7 +10,6 @@ use chip_cam::{
 #[cfg(test)]
 use chip_cam::{GeneratedToolpath, SegmentMotion3D};
 use chip_math::{DVec3, DisplayUnit, ParamLength};
-use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
 
 use crate::{
     builders::{
@@ -18,10 +17,7 @@ use crate::{
         world_context::{active_op_mut, active_setup_mut},
     },
     registry::{StepError, StepRegistry},
-    steps::{
-        common::simulate_setup_for_world_with,
-        params::{CamRotaryGenErrorKind, Rotary2LinearPattern, RotaryAxisChoice},
-    },
+    steps::params::{CamRotaryGenErrorKind, Rotary2LinearPattern, RotaryAxisChoice},
     world::BddWorld,
 };
 
@@ -84,54 +80,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "toolpath generation fails with a {kind:CamRotaryGenErrorKind} rotary error",
         then_rotary_gen_fails_with_kind,
     );
-}
-
-// ── Shared reusable rotary stock simulation step ─────────────────────────────────────────────────
-
-pub(crate) fn when_run_rotary_stock_simulation_for_setup(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    if let Some(res) = super::try_run_rotary_sim(world) {
-        return res;
-    }
-    if let Some(res) = crate::steps::simulation::try_sim_rotary_case(world) {
-        return res;
-    }
-    if world.cursor.sim_plan.surface_finish {
-        return crate::steps::simulation::run_rotary_surface_finish_sim(world);
-    }
-
-    let engines: Vec<SimEngineKind> =
-        if let Some(preferred) = world.cursor.sim_plan.preferred_engine {
-            vec![preferred]
-        } else if world.cam_rotary.sim_both_engines {
-            vec![SimEngineKind::Heightmap, SimEngineKind::TriDexel]
-        } else {
-            vec![SimEngineKind::Heightmap]
-        };
-
-    let setup_idx = world.active_setup_idx;
-    let sim_plan = world.cursor.sim_plan.clone();
-    let res = sim_plan
-        .preferred_resolution
-        .unwrap_or(SimResolution::Standard);
-    let mut results = Vec::with_capacity(engines.len());
-    for engine in engines {
-        let sim = simulate_setup_for_world_with(
-            world,
-            setup_idx,
-            res,
-            engine,
-            SimVerificationConfig::default(),
-            |req| {
-                crate::builders::world_context::apply_sim_plan_to_request(&sim_plan, req);
-                req.engine = engine;
-            },
-        )?;
-        results.push(sim);
-    }
-    world.driver_sim_results = results;
-    Ok(())
 }
 
 // ── Single-Project Rotary `Given` Steps ──────────────────────────────────────────────────────────
@@ -249,7 +197,6 @@ fn given_rotary_2linear_pattern(
         (setup.rotary.axis, rot)
     };
 
-    world.cam_rotary.sim_both_engines = false;
     world.cam_rotary.rotary_2lin_single = Some(SingleRotary2LinearState {
         axis,
         is_spiral,
@@ -307,7 +254,6 @@ fn given_rotary_4axis_auto_tilt_spiral(world: &mut BddWorld) -> Result<(), StepE
         (setup.rotary.axis, rot)
     };
 
-    world.cam_rotary.sim_both_engines = false;
     world.cam_rotary.rotary_4ax_single = Some(SingleRotary4AxisState {
         axis,
         lateral_offset_mm: None,
@@ -362,7 +308,6 @@ fn given_rotary_4axis_fixed_offset_flowline(world: &mut BddWorld) -> Result<(), 
             .ok_or_else(|| StepError::Execution("missing resolved rotary config".to_string()))?
     };
 
-    world.cam_rotary.sim_both_engines = false;
     world.cam_rotary.rotary_4ax_single = Some(SingleRotary4AxisState {
         axis: RotaryAxisKind::XAxis,
         lateral_offset_mm: Some(lateral_off),

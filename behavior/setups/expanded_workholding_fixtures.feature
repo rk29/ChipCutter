@@ -10,7 +10,7 @@ Feature: Expanded Workholding Fixtures
     And the operation uses two-zone-across-stock-pockets
     And v-block-with-overhead-clamp mounted on the setup
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the cylindrical stock seats tangent to the V-cradle walls at the expected seating height
     And rapid moves clear all setup fixtures with zero fixture collisions
 
@@ -20,7 +20,7 @@ Feature: Expanded Workholding Fixtures
     And the operation uses two-zone-across-stock-pockets
     And low-profile-vise-step-jaws mounted on the setup
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the low-profile vise clamps the stock on the reversible step jaws with its base body seated beneath the stock
     And rapid moves clear all setup fixtures with zero fixture collisions
 
@@ -36,7 +36,7 @@ Feature: Expanded Workholding Fixtures
     And the operation uses central-through-cut-pocket
     And matched-machinist-parallels mounted on the setup
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the matched machinist parallels elevate the stock with an open central through-cut channel
     And setup stock simulation reports zero fixture-collisions
 
@@ -44,7 +44,7 @@ Feature: Expanded Workholding Fixtures
     Given a 3-axis setup with through-cut-box stock
     And matched-machinist-parallels mounted on the setup
     When I configure a cutter pass encroaching into the setup fixture
-    And I run setup stock simulation
+    And I run stock simulation
     Then setup stock simulation reports critical fixture-collision diagnostic
 
   Scenario Outline: 1-2-3 setup blocks support stock at the exact height for each face-up orientation with collision guarding
@@ -53,7 +53,7 @@ Feature: Expanded Workholding Fixtures
     And the operation uses two-zone-across-stock-pockets
     And 1-2-3 setup blocks mounted in <orientation> orientation
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the 1-2-3 setup blocks match the <orientation> orientation height
     And rapid moves clear all setup fixtures with zero fixture collisions
 

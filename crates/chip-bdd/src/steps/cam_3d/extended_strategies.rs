@@ -740,7 +740,6 @@ fn apply_wrapped_cylindrical_sketch(world: &mut BddWorld) -> Result<(), StepErro
         angle_offset_deg: 0.0,
     };
 
-    world.cam_rotary.sim_both_engines = false;
     world.cam_3d.extended.rotary_wrap = Some(RotaryWrapExtendedState {
         op_idx,
         wrap_radius_mm: wrap_r,

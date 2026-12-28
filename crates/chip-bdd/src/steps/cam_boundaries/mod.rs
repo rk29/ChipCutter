@@ -23,7 +23,7 @@ pub use overhang_clearance::{
     verify_3axis_reach_limit_warning, verify_overhang_avoiding_drilling_skips_occluded,
     verify_overhang_bridge_default_warning, verify_prismatic_op_zero_overhang_warnings,
 };
-pub use state::{BoundaryGenWarnKind, CamBoundariesState, OverhangReachWarnKind, ThreadFaultKind};
+pub use state::{BoundaryGenWarnKind, CamBoundariesState, OverhangReachWarnKind};
 
 /// Registers all boundary, overhang, and undercut/thread-verification BDD steps.
 pub fn register(reg: &mut StepRegistry) {
@@ -61,23 +61,6 @@ fn then_cam_boundary_warning(
     }
 }
 
-/// Dispatches canonical `When I run volumetric 3D stock simulation for the setup` when a thread
-/// milling fault-injection pass has been configured.
-pub(crate) fn try_run_thread_fault_volumetric_sim(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    undercut_thread_sim::try_run_thread_fault_volumetric_sim(world)
-}
-
-pub(crate) fn try_verify_thread_mill_too_deep_flute_reach(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if !world.cam_boundaries.tm_too_deep_sims.is_empty() {
-        return Some(undercut_thread_sim::then_thread_mill_too_deep_flags_flute_reach(world));
-    }
-    None
-}
-
 pub(crate) fn try_verify_lollipop_undercut_roof(
     world: &mut BddWorld,
 ) -> Option<Result<(), StepError>> {
@@ -87,12 +70,6 @@ pub(crate) fn try_verify_lollipop_undercut_roof(
         );
     }
     None
-}
-
-pub(crate) fn when_run_volumetric_sim_on_machined_part(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    undercut_thread_sim::when_run_volumetric_sim_on_machined_part(world)
 }
 
 pub(crate) fn then_pre_drilled_thread_mill_zero_flute_reach(

@@ -10,8 +10,11 @@ Feature: Accelerated Top-Down and Shaped-Cutter Stock Simulation, Resolution Tie
     And a facing operation with a flat-endmill cutter
     And a 2d-pocket operation with a flat-endmill cutter
     And toolpaths have been generated for the setup
-    When I run setup stock simulation
-    And I run gpu-top-down-25d stock simulation
+    And simulation engine is configured to top-down-25d
+    And simulation resolution is configured to standard
+    And a CPU stock simulation baseline has been recorded for the setup
+    And simulation compute backend is configured to gpu
+    When I run stock simulation
     Then GPU-accelerated top-down 2.5D stock simulation matches standard remaining-stock volume and removed volume within tolerance
 
   Scenario Outline: GPU-accelerated volumetric stock simulation matches standard metrology for a <cutter> cutter
@@ -19,8 +22,10 @@ Feature: Accelerated Top-Down and Shaped-Cutter Stock Simulation, Resolution Tie
     And a 3-axis setup with exact-model-box stock
     And a shaped-cutter operation using the <cutter> profile
     And toolpaths have been generated for the setup
-    When I run volumetric-3d stock simulation
-    And I run gpu-volumetric-3d stock simulation
+    And simulation engine is configured to volumetric-3d
+    And a CPU stock simulation baseline has been recorded for the setup
+    And simulation compute backend is configured to gpu
+    When I run stock simulation
     Then GPU-accelerated volumetric stock simulation matches standard remaining-stock metrology within tolerance for the <cutter> cutter
     And stock simulation reports finite remaining-stock volume, removed volume, and surface deviation metrology
 
@@ -38,7 +43,9 @@ Feature: Accelerated Top-Down and Shaped-Cutter Stock Simulation, Resolution Tie
     And a 3-axis setup with exact-model-box stock
     And a 2d-pocket operation with a flat-endmill cutter
     And toolpaths have been generated for the setup
-    When I run volumetric-3d stock simulation at <tier> resolution
+    And simulation engine is configured to volumetric-3d
+    And simulation resolution is configured to <tier>
+    When I run stock simulation
     Then volumetric stock simulation at <tier> resolution reports positive material removal and zero critical errors
 
     Examples:
@@ -53,7 +60,8 @@ Feature: Accelerated Top-Down and Shaped-Cutter Stock Simulation, Resolution Tie
     And a facing operation with a flat-endmill cutter
     And a indexed-3-plus-1 setup with indexed-90-carryover-box stock
     And a facing operation with a flat-endmill cutter
+    And stock simulation targets all setups
     When I generate toolpaths for the setup
-    And I run multi-setup stock simulation
+    And I run stock simulation
     Then Setup 2 begins from Setup 1's remaining stock rotated by 90 degrees rather than an uncut raw block
     And the simulated stock after Setup 2 preserves the cumulative material removed across the 90-degree index

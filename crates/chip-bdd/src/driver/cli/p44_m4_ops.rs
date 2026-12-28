@@ -675,17 +675,17 @@ impl CliDriver {
         scrub_crash_timestamp: bool,
     ) -> Result<DriverTimelineScrubReport, StepError> {
         // Execute real CLI simulation first to verify CLI pipeline parity & volume/diagnostics.
-        let mut cli_req = DriverSimSetupRequest::new(
+        let mut cli_req = DriverSimSetupRequest::with_defaults(
             req.project,
             req.setup_idx,
             req.cad_doc,
             req.cad_revision,
             req.cache,
             req.model_bytes,
-            req.resolution,
-            req.engine,
-            req.verify_config,
         );
+        cli_req.resolution = req.resolution;
+        cli_req.engine = req.engine;
+        cli_req.verify_config = req.verify_config;
         cli_req.extra_model_files = req.extra_model_files;
         cli_req.backend_choice = req.backend_choice;
         let cli_primary = self.simulate_setup_impl(cli_req)?;

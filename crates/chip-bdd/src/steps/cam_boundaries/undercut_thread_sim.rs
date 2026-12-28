@@ -9,22 +9,17 @@ use chip_cam::{
 };
 use chip_math::{DVec2, DVec3};
 use chip_project::ProjectDocument;
-use chip_sim::{SimEngineKind, SimIssueKind, SimResolution, SimSeverity, SimVerificationConfig};
+use chip_sim::{SimIssueKind, SimSeverity};
 use chip_tools::{CutterGeometry, SpindleDirection, default_starter_tool_library};
 
 use super::verify::{
     verify_diagnostics_report_issue, verify_report_lollipop_neck_clipping_and_open_air,
 };
 use crate::{
-    builders::world_context::apply_sim_plan_to_request,
-    driver::{
-        DriverSimSetupRequest,
-        p54_types::{StockCaliperProbe, StockCaliperReport},
-    },
+    driver::p54_types::{StockCaliperProbe, StockCaliperReport},
     registry::{StepError, StepRegistry},
     steps::{
-        common::{simulate_setup_for_world_with, twist_drill},
-        p54_toolpath_inspector::query_toolpath_inspection_ok,
+        common::twist_drill, p54_toolpath_inspector::query_toolpath_inspection_ok,
         params::ThreadMillFault,
     },
     world::BddWorld,
@@ -55,36 +50,12 @@ fn when_configure_thread_mill_fault(
 ) -> Result<(), StepError> {
     match fault {
         ThreadMillFault::UnDrilledPlungeIntoSolidStock => {
-            world.cam_boundaries.pending_thread_fault = Some(super::ThreadFaultKind::NoPilot);
-            Ok(())
+            configure_thread_mill_no_pilot_fault_setup(world)
         }
         ThreadMillFault::OverDepthExceedingNeckReach => {
-            world.cam_boundaries.pending_thread_fault = Some(super::ThreadFaultKind::TooDeep);
-            Ok(())
+            configure_thread_mill_too_deep_fault_setup(world)
         }
     }
-}
-
-// ── Shared Machined-Part Volumetric Simulation `When` Step ───────────────────────────────────────
-
-pub(super) fn when_run_volumetric_sim_on_machined_part(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let setup_idx = world.active_setup_idx;
-    let sim_plan = world.cursor.sim_plan.clone();
-    let sim = simulate_setup_for_world_with(
-        world,
-        setup_idx,
-        SimResolution::Standard,
-        SimEngineKind::TriDexel,
-        SimVerificationConfig::default(),
-        |req| {
-            apply_sim_plan_to_request(&sim_plan, req);
-            req.initial_stock_from_part = true;
-        },
-    )?;
-    world.driver_sim_results = vec![sim];
-    Ok(())
 }
 
 // ── Lollipop Underside Back-Chamfer ──────────────────────────────────────────────────────────────
@@ -331,19 +302,8 @@ fn find_starter_thread_mill() -> Result<chip_tools::Tool, StepError> {
         .ok_or_else(|| StepError::Execution("missing starter ThreadMill".to_string()))
 }
 
-pub(super) fn try_run_thread_fault_volumetric_sim(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    match world.cam_boundaries.pending_thread_fault.take()? {
-        super::ThreadFaultKind::NoPilot => Some(when_simulate_thread_mill_no_pilot_fault(world)),
-        super::ThreadFaultKind::TooDeep => Some(when_simulate_thread_mill_too_deep_fault(world)),
-    }
-}
-
-fn when_simulate_thread_mill_no_pilot_fault(world: &mut BddWorld) -> Result<(), StepError> {
+fn configure_thread_mill_no_pilot_fault_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let tm_475 = find_starter_thread_mill()?;
-    let doc = CadDocument::empty();
-
     let mut proj_no_pilot = ProjectDocument::new("Thread Mill No Pilot Fault");
     proj_no_pilot.ensure_tool_embedded(&tm_475);
     let mut setup_np = make_thread_fault_setup();
@@ -365,37 +325,21 @@ fn when_simulate_thread_mill_no_pilot_fault(world: &mut BddWorld) -> Result<(), 
         world.cam_boundaries.tm_fault_no_pilot_z_mm,
         4,
     );
-    let cl_no_pilot = vec![("op_no_pilot".to_string(), tp_no_pilot)];
 
-    let mut no_pilot_sims = Vec::new();
-    for (label, engine) in [
-        ("Heightmap", SimEngineKind::Heightmap),
-        ("TriDexel", SimEngineKind::TriDexel),
-    ] {
-        let mut req_np = DriverSimSetupRequest::new(
-            &proj_no_pilot,
-            0,
-            &doc,
-            1,
-            &world.toolpath_cache,
-            None,
-            SimResolution::Standard,
-            engine,
-            SimVerificationConfig::default(),
-        );
-        req_np.cl_override = Some(&cl_no_pilot);
-        let sim_no_pilot = world.driver.simulate_setup(req_np)?;
-        no_pilot_sims.push((label, sim_no_pilot));
-    }
-    world.mark_driver_exercised();
-    world.cam_boundaries.tm_no_pilot_sims = no_pilot_sims;
+    world.install_project(proj_no_pilot);
+    world.cad_doc = Some(CadDocument::empty());
+    world.primary_model_bytes = None;
+    world.model_files.clear();
+    world.toolpath_cache.clear();
+    world.set_active_setup(0);
+    world.cursor.active_op_idx = Some(0);
+    world.cursor.sim_plan.cl_override = Some(vec![("op_no_pilot".to_string(), tp_no_pilot)]);
     Ok(())
 }
 
-fn when_simulate_thread_mill_too_deep_fault(world: &mut BddWorld) -> Result<(), StepError> {
+fn configure_thread_mill_too_deep_fault_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let tm_475 = find_starter_thread_mill()?;
     let pilot_drill = twist_drill("t_pilot_68", 6, 6.8).flute_length(26.0).build();
-    let doc = CadDocument::empty();
 
     let mut proj_too_deep = ProjectDocument::new("Thread Mill Too Deep Fault");
     proj_too_deep.ensure_tool_embedded(&pilot_drill);
@@ -432,70 +376,37 @@ fn when_simulate_thread_mill_too_deep_fault(world: &mut BddWorld) -> Result<(), 
         world.cam_boundaries.tm_fault_too_deep_z_mm,
         2,
     );
-    let cl_too_deep = vec![
+
+    world.install_project(proj_too_deep);
+    world.cad_doc = Some(CadDocument::empty());
+    world.primary_model_bytes = None;
+    world.model_files.clear();
+    world.toolpath_cache.clear();
+    world.set_active_setup(0);
+    world.cursor.active_op_idx = Some(1);
+    world.cursor.sim_plan.cl_override = Some(vec![
         ("op_deep_pilot".to_string(), tp_deep_drill),
         ("op_too_deep".to_string(), tp_too_deep),
-    ];
-
-    let mut too_deep_sims = Vec::new();
-    for (label, engine) in [
-        ("Heightmap", SimEngineKind::Heightmap),
-        ("TriDexel", SimEngineKind::TriDexel),
-    ] {
-        let mut req_td = DriverSimSetupRequest::new(
-            &proj_too_deep,
-            0,
-            &doc,
-            1,
-            &world.toolpath_cache,
-            None,
-            SimResolution::Standard,
-            engine,
-            SimVerificationConfig::default(),
-        );
-        req_td.cl_override = Some(&cl_too_deep);
-        let sim_too_deep = world.driver.simulate_setup(req_td)?;
-        too_deep_sims.push((label, sim_too_deep));
-    }
-    world.mark_driver_exercised();
-    world.cam_boundaries.tm_too_deep_sims = too_deep_sims;
+    ]);
     Ok(())
 }
 
 pub(super) fn then_thread_mill_no_pilot_flags_unsafe_plunge(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    if world.cam_boundaries.tm_no_pilot_sims.is_empty() {
-        return Err(StepError::MissingState("tm_no_pilot_sims".to_string()));
-    }
-    for (label, sim) in &world.cam_boundaries.tm_no_pilot_sims {
-        verify_diagnostics_report_issue(
-            &sim.diagnostics,
-            SimIssueKind::UnsafeVerticalPlunge,
-            Some(SimSeverity::CriticalError),
-            Some("op_no_pilot"),
-            label,
-        )?;
-    }
-    Ok(())
-}
-
-pub(super) fn then_thread_mill_too_deep_flags_flute_reach(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    if world.cam_boundaries.tm_too_deep_sims.is_empty() {
-        return Err(StepError::MissingState("tm_too_deep_sims".to_string()));
-    }
-    for (label, sim) in &world.cam_boundaries.tm_too_deep_sims {
-        verify_diagnostics_report_issue(
-            &sim.diagnostics,
-            SimIssueKind::FluteLengthExceeded,
-            None,
-            Some("op_too_deep"),
-            label,
-        )?;
-    }
-    Ok(())
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
+    verify_diagnostics_report_issue(
+        &metrics.diagnostics,
+        SimIssueKind::UnsafeVerticalPlunge,
+        Some(SimSeverity::CriticalError),
+        Some("op_no_pilot"),
+        "thread-mill-no-pilot",
+    )
 }
 
 // ── Missing Entry Throat Pre-Slot Triggers T-Slot & Dovetail Neck Collisions ─────────────────────

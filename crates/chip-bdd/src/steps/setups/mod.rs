@@ -18,10 +18,7 @@ mod wcs;
 mod wcs_and_pure2d;
 mod wizards;
 
-use crate::{
-    registry::{StepError, StepRegistry},
-    world::BddWorld,
-};
+use crate::registry::StepRegistry;
 
 #[cfg(test)]
 pub use carryover::verify_90_degree_indexed_carryover_start;
@@ -49,10 +46,4 @@ pub fn register(reg: &mut StepRegistry) {
     multi_model::register(reg);
     p46_multimodel::register(reg);
     p47_nesting_patterns::register(reg);
-}
-
-pub(crate) fn when_run_stock_simulation_across_all_setups(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    carryover::when_run_stock_simulation_across_all_setups(world)
 }

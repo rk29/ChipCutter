@@ -10,7 +10,7 @@ Feature: Quantitative Simulation Metrology Statistics Across Surfaces
     And a 3-axis setup with rectangular-box stock with $allowance mm top facing allowance
     And a facing operation with a flat-endmill cutter
     And baseline toolpaths have been generated for the setup
-    When I run setup stock simulation
+    When I run stock simulation
     Then I expect that simulation removed volume is > 0 mm3
     And I expect that simulation remaining volume is < simulation initial volume
     And I expect that simulation max gouge is <= 0.05 mm
@@ -23,7 +23,7 @@ Feature: Quantitative Simulation Metrology Statistics Across Surfaces
     And a 3-axis setup with rectangular-box stock
     And a 3d-parallel operation with a ball-nose cutter
     And baseline toolpaths have been generated for the setup
-    When I run setup stock simulation with surface finish metrology
+    When I run stock simulation with surface finish metrology
     Then I expect that simulation median surface speed is > 0 m/min
     And I expect that simulation center-tip rubbing area is > 0 %
     And I expect that simulation finish score is between 0 and 100
@@ -35,7 +35,8 @@ Feature: Quantitative Simulation Metrology Statistics Across Surfaces
     And a 3-axis setup with flipped-180-carryover-box stock
     And a facing operation with a flat-endmill cutter
     And baseline toolpaths have been generated for all setups
-    When I run multi-setup stock simulation
+    And stock simulation targets all setups
+    When I run stock simulation
     Then I expect that cumulative removed volume is > single-setup removed volume
     And I expect that cumulative max gouge is <= 0.05 mm
     And I expect that cumulative in-tolerance surface coverage is >= 90.0 %
@@ -45,7 +46,7 @@ Feature: Quantitative Simulation Metrology Statistics Across Surfaces
     And a 4-axis rotary setup with cylindrical stock
     And a rotary-indexed operation with a flat-endmill cutter preserving end holding stubs
     And baseline toolpaths have been generated for the setup
-    When I run setup stock simulation
+    When I run stock simulation
     Then I expect that simulation holding stub volume is > 0 mm3
     And I expect that simulation max gouge is <= 0.05 mm
 

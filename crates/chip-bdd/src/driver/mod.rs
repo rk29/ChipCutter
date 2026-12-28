@@ -476,14 +476,10 @@ pub trait BddDriver {
         req: DriverSimSetupRequest<'_>,
     ) -> Result<DriverSimResult, StepError>;
 
-    /// Runs multi-setup volumetric stock simulation with carryover across all setups.
+    /// Runs multi-setup stock simulation across all setups (preserving volumetric carryover chains).
     fn simulate_all_setups(
         &mut self,
-        project: &mut ProjectDocument,
-        cad_doc: &CadDocument,
-        cad_revision: u64,
-        cache: &mut ToolpathCache,
-        model_bytes: Option<(&str, &[u8])>,
+        req: DriverAllSetupsSimRequest<'_>,
     ) -> Result<Vec<DriverSimResult>, StepError>;
 
     /// Posts G-code for a single setup using the requested post profile.

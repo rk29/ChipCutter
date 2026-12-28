@@ -7,33 +7,52 @@ use chip_cam::{StrategyParams, TabProfileKind};
 use chip_math::DVec2;
 #[cfg(test)]
 use chip_sim::SetupSimulationResult;
-use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
+use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
 
 use crate::{
     context::OpTag,
     driver::{
-        DriverSimSetupRequest,
+        DriverAllSetupsSimRequest, DriverSimSetupRequest,
         p54_types::{StockCaliperProbe, StockCaliperReport},
     },
     registry::{StepError, StepRegistry},
     steps::params::{
         SimCleanOutcome, SimDiagSeverity, SimDiagnosticKind, SimResolutionTier, SimScope,
-        StockSimMode,
+        UserSimBackend, UserSimEngine,
     },
     template::StepArgs,
     world::BddWorld,
 };
 
 pub fn register(reg: &mut StepRegistry) {
-    // Shared canonical When steps
-    reg.when_param(
-        "I run {mode:StockSimMode} stock simulation",
-        when_run_stock_simulation,
+    // Declarative user stock simulation configuration `Given` steps
+    reg.given_param(
+        "simulation engine is configured to {engine:UserSimEngine}",
+        given_sim_engine_configured,
     );
-    reg.when_template(
-        "I run {mode:StockSimMode} stock simulation at {tier:SimResolutionTier} resolution",
-        when_run_stock_simulation_at_resolution,
+    reg.given_param(
+        "simulation compute backend is configured to {backend:UserSimBackend}",
+        given_sim_backend_configured,
     );
+    reg.given_param(
+        "simulation resolution is configured to {tier:SimResolutionTier}",
+        given_sim_resolution_configured,
+    );
+    reg.given(
+        "stock simulation targets all setups",
+        given_sim_targets_all_setups,
+    );
+    reg.given(
+        "stock simulation starts from the machined part solid",
+        given_sim_starts_from_machined_part,
+    );
+    reg.given(
+        "a CPU stock simulation baseline has been recorded for the setup",
+        given_cpu_sim_baseline_recorded,
+    );
+
+    // Canonical single-pass stock simulation `When` step
+    reg.when("I run stock simulation", when_run_stock_simulation);
     reg.when(
         "I configure a cutter pass encroaching into the setup fixture",
         when_configure_encroaching_fixture_pass,
@@ -74,45 +93,264 @@ fn when_configure_encroaching_fixture_pass(world: &mut BddWorld) -> Result<(), S
     super::volumetric_and_collision::when_configure_clamp_strike_pass(world)
 }
 
-fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.cursor.sim_plan.surface_finish {
-        return super::surface_finish::run_stock_surface_finish_sim(world);
+fn given_sim_engine_configured(
+    world: &mut BddWorld,
+    engine: UserSimEngine,
+) -> Result<(), StepError> {
+    world.cursor.sim_config.engine = Some(engine.to_sim_engine_kind());
+    Ok(())
+}
+
+fn given_sim_backend_configured(
+    world: &mut BddWorld,
+    backend: UserSimBackend,
+) -> Result<(), StepError> {
+    world.cursor.sim_config.backend = Some(backend.to_sim_backend_choice());
+    Ok(())
+}
+
+fn given_sim_resolution_configured(
+    world: &mut BddWorld,
+    tier: SimResolutionTier,
+) -> Result<(), StepError> {
+    world.cursor.sim_config.resolution = Some(tier.to_sim_resolution());
+    world.cursor.sim_config.resolution_tier = Some(tier);
+    Ok(())
+}
+
+fn given_sim_targets_all_setups(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cursor.sim_config.all_setups = true;
+    Ok(())
+}
+
+fn given_sim_starts_from_machined_part(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cursor.sim_config.initial_stock_from_part = true;
+    Ok(())
+}
+
+fn given_cpu_sim_baseline_recorded(world: &mut BddWorld) -> Result<(), StepError> {
+    execute_stock_simulation(world, Some(SimComputeBackendChoice::Cpu), true)
+}
+
+fn when_run_stock_simulation(world: &mut BddWorld) -> Result<(), StepError> {
+    execute_stock_simulation(world, None, false)
+}
+
+/// Runs a single stock simulation pass honoring `world.cursor.sim_config` (explicit user
+/// configuration; omitted `None` fields exercise each surface's real defaults) and declarative
+/// `world.cursor.sim_plan` attributes.
+fn execute_stock_simulation(
+    world: &mut BddWorld,
+    backend_override: Option<SimComputeBackendChoice>,
+    is_baseline: bool,
+) -> Result<(), StepError> {
+    if !is_baseline {
+        world.simulation.last_sim_pass_count = 0;
     }
 
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let sim_config = world.cursor.sim_config.clone();
+    let sim_plan = world.cursor.sim_plan.clone();
+    let effective_backend = backend_override.or(sim_config.backend);
+    let effective_engine = sim_config.engine.or(sim_plan.preferred_engine);
+    let effective_resolution = sim_config.resolution.or(sim_plan.preferred_resolution);
 
-    let mut req = DriverSimSetupRequest::new(
-        project,
-        world.active_setup_idx,
-        cad_doc,
-        world.cad_revision,
-        &world.toolpath_cache,
-        model_ref,
-        SimResolution::Fine,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    );
-    req.extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
-    req.smooth_preview = true;
-    crate::builders::world_context::apply_sim_plan_to_request(&world.cursor.sim_plan, &mut req);
+    if sim_config.all_setups || sim_plan.multi_setup {
+        let mut project = world
+            .project
+            .take()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let cad_doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let model_bytes = world.primary_model_bytes.clone();
+        let model_ref = model_bytes
+            .as_ref()
+            .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let mut sim = world.driver.simulate_setup(req)?;
+        let mut verify_config = SimVerificationConfig::default();
+        if let Some(tol) = sim_plan.gouge_tolerance_override_mm {
+            verify_config.gouge_tol_mm = tol;
+        }
+        let mut req = DriverAllSetupsSimRequest::with_defaults(
+            &mut project,
+            cad_doc,
+            world.cad_revision,
+            &mut world.toolpath_cache,
+            model_ref,
+        );
+        req.extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
+        req.engine = effective_engine;
+        req.resolution = effective_resolution;
+        req.backend_choice = effective_backend;
+        req.verify_config = verify_config;
+
+        let res = world.driver.simulate_all_setups(req);
+        world.install_project(project);
+        let mut sims = res?;
+        world.mark_driver_exercised();
+        if !is_baseline {
+            world.simulation.last_sim_pass_count += 1;
+            world.simulation.last_sim_resolution_tier = sim_config.resolution_tier;
+        }
+        let fulls: Vec<_> = sims
+            .iter_mut()
+            .filter_map(|s| s.full_result.take())
+            .collect();
+        world.set_sim_results(fulls);
+        world.driver_sim_results = sims;
+        return Ok(());
+    }
+
+    let is_surface_finish_rerun = sim_plan.surface_finish
+        && world
+            .simulation
+            .baseline_sim_without_surface_finish
+            .is_some();
+
+    let (mut sim, has_p49_rotary_op) = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let cad_doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let model_bytes = world.primary_model_bytes.clone();
+        let model_ref = model_bytes
+            .as_ref()
+            .map(|(n, b)| (n.as_str(), b.as_slice()));
+
+        let setup_idx = world.active_setup_idx;
+        let has_p49_rotary_op = project.setups.get(setup_idx).is_some_and(|s| {
+            s.operations
+                .iter()
+                .any(|o| o.id == "p49_rotary_tapered_ball")
+        });
+
+        let mut req = DriverSimSetupRequest::with_defaults(
+            project,
+            setup_idx,
+            cad_doc,
+            world.cad_revision,
+            &world.toolpath_cache,
+            model_ref,
+        );
+        req.extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
+        crate::builders::world_context::apply_sim_plan_to_request(&sim_plan, &mut req);
+        crate::builders::world_context::apply_user_sim_config_to_request(&sim_config, &mut req);
+        if let Some(be) = backend_override {
+            req.backend_choice = Some(be);
+        }
+        if is_surface_finish_rerun {
+            req.resolution = Some(SimResolution::Fine);
+            req.smooth_preview = true;
+        } else if !sim_plan.surface_finish
+            && !is_baseline
+            && req.cl_override.is_none()
+            && !req.initial_stock_from_part
+            && matches!(req.engine, None | Some(SimEngineKind::Heightmap))
+        {
+            req.smooth_preview = true;
+        }
+
+        let sim = world.driver.simulate_setup(req)?;
+        (sim, has_p49_rotary_op)
+    };
     world.mark_driver_exercised();
+    if !is_baseline {
+        world.simulation.last_sim_pass_count += 1;
+        world.simulation.last_sim_resolution_tier = sim_config.resolution_tier;
+    }
 
+    let summary = sim.clone_summary();
     world.replace_sim_result(sim.full_result.take());
-    world.simulation.p44_m4.last_heightmap_setup_sim = Some(sim.clone_summary());
-    world.driver_sim_results = vec![sim];
+
+    if is_baseline {
+        world.simulation.baseline_sim = Some(summary.clone_summary());
+        match summary.stock_kind.as_str() {
+            "tri_dexel" => {
+                world.simulation.p44_m4.cpu_volumetric_sim = Some(summary.clone_summary());
+            }
+            "cylindrical" => {
+                world.simulation.p44_m4.cpu_rotary_sim = Some(summary.clone_summary());
+            }
+            _ => {
+                world.simulation.p44_m4.last_heightmap_setup_sim = Some(summary.clone_summary());
+            }
+        }
+        world.driver_sim_results = vec![sim];
+        if world.p49.groove_cutter.is_some() {
+            world.p49.groove_cpu_sim = Some(summary.clone_summary());
+            let cpu_w =
+                crate::steps::p49_tapered_cutters::probe_groove_top_width_via_driver(world)?;
+            world.p49.groove_cpu_measured_width_mm = Some(cpu_w);
+        }
+        if has_p49_rotary_op {
+            world.p49.rotary_cpu_sim = Some(summary);
+        }
+        return Ok(());
+    }
+
+    if summary.backend_is_gpu {
+        match summary.stock_kind.as_str() {
+            "tri_dexel" => {
+                world.simulation.p44_m4.gpu_volumetric_sim = Some(summary.clone_summary());
+            }
+            "cylindrical" => {
+                world.simulation.p44_m4.gpu_rotary_sim = Some(summary.clone_summary());
+            }
+            _ => {
+                world.simulation.p44_m4.gpu_heightfield_sim = Some(summary.clone_summary());
+            }
+        }
+    } else {
+        match summary.stock_kind.as_str() {
+            "tri_dexel" => {
+                world.simulation.p44_m4.cpu_volumetric_sim = Some(summary.clone_summary());
+            }
+            "cylindrical" => {
+                world.simulation.p44_m4.cpu_rotary_sim = Some(summary.clone_summary());
+            }
+            _ => {
+                world.simulation.p44_m4.last_heightmap_setup_sim = Some(summary.clone_summary());
+            }
+        }
+    }
+
+    if let Some(res) = effective_resolution {
+        world
+            .simulation
+            .p44_m4
+            .resolution_tier_sims
+            .push((res, summary.clone_summary()));
+    }
+
+    if is_surface_finish_rerun {
+        world.simulation.surface_finish_rerun_sim = Some(sim);
+    } else {
+        world.driver_sim_results = vec![sim];
+    }
+
+    if world.p49.groove_cutter.is_some() {
+        let measured = crate::steps::p49_tapered_cutters::probe_groove_top_width_via_driver(world)?;
+        if summary.backend_is_gpu {
+            world.p49.groove_gpu_sim = Some(summary.clone_summary());
+            world.p49.groove_gpu_measured_width_mm = Some(measured);
+        } else {
+            world.p49.groove_cpu_sim = Some(summary.clone_summary());
+            world.p49.groove_cpu_measured_width_mm = Some(measured);
+        }
+    }
+    if has_p49_rotary_op {
+        if summary.backend_is_gpu {
+            world.p49.rotary_gpu_sim = Some(summary);
+        } else {
+            world.p49.rotary_cpu_sim = Some(summary);
+        }
+    }
+
     Ok(())
 }
 
@@ -490,45 +728,6 @@ fn then_stock_sim_zero_fixture_collisions(world: &mut BddWorld) -> Result<(), St
         }
     }
     Ok(())
-}
-
-fn when_run_stock_simulation(world: &mut BddWorld, mode: StockSimMode) -> Result<(), StepError> {
-    match mode {
-        StockSimMode::Setup => when_run_stock_simulation_for_setup(world),
-        StockSimMode::TopDown25d => super::gpu_and_scrub::when_run_top_down_25d_sim(world),
-        StockSimMode::Volumetric3d => {
-            super::volumetric_and_collision::when_run_volumetric_stock_simulation(world)
-        }
-        StockSimMode::Rotary4thAxis => {
-            crate::steps::cam_rotary::when_run_rotary_stock_simulation_for_setup(world)
-        }
-        StockSimMode::RotaryCylindrical => {
-            super::gpu_and_scrub::when_run_rotary_cylindrical_sim(world)
-        }
-        StockSimMode::MultiSetup => {
-            crate::steps::setups::when_run_stock_simulation_across_all_setups(world)
-        }
-        StockSimMode::MachinedPartVolumetric3d => {
-            crate::steps::cam_boundaries::when_run_volumetric_sim_on_machined_part(world)
-        }
-        StockSimMode::GpuVolumetric3d => {
-            super::gpu_and_scrub::when_run_gpu_volumetric_3d_sim(world)
-        }
-        StockSimMode::GpuRotary4Axis => super::gpu_and_scrub::when_run_gpu_rotary_4_axis_sim(world),
-        StockSimMode::GpuRotaryCylindrical => {
-            super::gpu_and_scrub::when_run_gpu_rotary_cylindrical_sim(world)
-        }
-        StockSimMode::GpuTopDown25d => super::gpu_and_scrub::when_run_gpu_top_down_25d_sim(world),
-    }
-}
-
-fn when_run_stock_simulation_at_resolution(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let mode: StockSimMode = args.param("mode")?;
-    let tier: SimResolutionTier = args.param("tier")?;
-    super::gpu_and_scrub::when_run_stock_simulation_at_resolution(world, mode, tier)
 }
 
 fn then_stock_sim_reports_diagnostic(

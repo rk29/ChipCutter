@@ -8,7 +8,7 @@ Feature: Multi-Model Shared Stock, Part Inclusion, and Unified Verification
     Given a multi-model project with multiple part models placed independently in one 3-axis setup
     And relative box stock enclosing all included parts in the setup
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the shared stock bounds enclose all included part models with the configured allowance
     And every setup operation produces a valid toolpath
     And setup stock simulation reports zero critical-crashes-or-gouges
@@ -36,7 +36,7 @@ Feature: Multi-Model Shared Stock, Part Inclusion, and Unified Verification
     Given a multi-model project with two adjacent part models included in one 3-axis setup
     And a machining operation targeting the first part model whose cut encroaches into the adjacent sibling part
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then setup stock simulation reports critical target-part-gouge diagnostic
     And the target-part gouge diagnostic identifies the gouged sibling part model
 

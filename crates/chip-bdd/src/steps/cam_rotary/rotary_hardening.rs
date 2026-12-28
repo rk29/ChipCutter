@@ -15,8 +15,8 @@ use chip_cam::{
 use chip_cam::{GeneratedToolpath, toolpath::SegmentMotion3D};
 use chip_machines::builtin_carvera_air_machine;
 use chip_math::{DVec3, ParamLength};
-use chip_project::{ModelEntry, ToolpathCache, compute_sha256_hex};
-use chip_sim::{SimEngineKind, SimIssueKind, SimResolution, SimSeverity, SimVerificationConfig};
+use chip_project::{ModelEntry, compute_sha256_hex};
+use chip_sim::{SimIssueKind, SimSeverity};
 use chip_stock::StockErrorReport;
 use chip_tools::{ALUMINUM_6061_T6_ID, ProjectMaterialSelection, Tool};
 
@@ -26,15 +26,13 @@ use crate::{
         tools::{ball_endmill, find_starter_ball_endmill, find_starter_flat_endmill, flat_endmill},
         world_context::{active_op_mut, active_setup_mut},
     },
-    driver::{DriverRayProbeResult, DriverSimSetupRequest},
+    driver::DriverRayProbeResult,
     registry::{StepError, StepRegistry},
-    steps::{cam_3d::MachinabilityAdvisorState, common::simulate_setup_for_world_with},
+    steps::cam_3d::MachinabilityAdvisorState,
     world::BddWorld,
 };
 
-use super::state::{
-    EccentricPolarVoidState, SingleBoxStockRotaryState, StubbedShaftMetrologyState,
-};
+use super::state::SingleBoxStockRotaryState;
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // Single-project `Given` steps
@@ -387,20 +385,6 @@ fn then_box_stock_rotary_passes_safe(world: &mut BddWorld) -> Result<(), StepErr
 
 // ── Off-axis eccentric simultaneous 4-axis finishing ─────────────────────────────────────────────
 
-pub(super) fn when_sim_offaxis_eccentric(world: &mut BddWorld) -> Result<(), StepError> {
-    let setup_idx = world.active_setup_idx;
-    let sim = simulate_setup_for_world_with(
-        world,
-        setup_idx,
-        SimResolution::Standard,
-        SimEngineKind::TriDexel,
-        SimVerificationConfig::default(),
-        |_req| {},
-    )?;
-    world.driver_sim_results = vec![sim];
-    Ok(())
-}
-
 fn then_offaxis_eccentric_reaches_underside(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let rep = world
@@ -608,7 +592,6 @@ fn given_rotary_cycle_time_parity_op(world: &mut BddWorld) -> Result<(), StepErr
             p.use_cusp_height = false;
         }
     }
-    world.cam_rotary.sim_both_engines = false;
     Ok(())
 }
 
@@ -730,105 +713,7 @@ fn given_eccentric_polar_void_setup(world: &mut BddWorld) -> Result<(), StepErro
         MotionRole::Cut,
     );
     let air_tp = b_air.finish();
-
-    world.cam_rotary.eccentric_polar_void = Some(EccentricPolarVoidState {
-        air_tp,
-        polar_has_void_warn: false,
-        polar_warn_mentions_tridexel: false,
-        td_eccentric_has_void_warn: false,
-    });
-    Ok(())
-}
-
-pub(super) fn when_run_polar_void_sim(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .eccentric_polar_void
-        .take()
-        .ok_or_else(|| StepError::MissingState("eccentric_polar_void".to_string()))?;
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_ref = world
-        .primary_model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let empty_cache = ToolpathCache::new(4);
-    let cl = vec![("op_air".to_string(), st.air_tp.clone())];
-
-    let mut req = DriverSimSetupRequest::new(
-        project,
-        world.active_setup_idx,
-        doc,
-        world.cad_revision,
-        &empty_cache,
-        model_ref,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    );
-    req.cl_override = Some(&cl);
-    let sim = world.driver.simulate_setup(req)?;
-    if let Some(d) = sim
-        .diagnostics
-        .iter()
-        .find(|d| d.kind == SimIssueKind::PolarRotaryCenterlineVoid)
-    {
-        st.polar_has_void_warn = d.severity == SimSeverity::Warning;
-        st.polar_warn_mentions_tridexel = d.message.contains("Tri-Dexel");
-    }
-    world.mark_driver_exercised();
-    world.driver_sim_results = vec![sim];
-    world.cam_rotary.eccentric_polar_void = Some(st);
-    Ok(())
-}
-
-pub(super) fn when_run_volumetric_void_sim(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .eccentric_polar_void
-        .take()
-        .ok_or_else(|| StepError::MissingState("eccentric_polar_void".to_string()))?;
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_ref = world
-        .primary_model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let empty_cache = ToolpathCache::new(4);
-    let cl = vec![("op_air".to_string(), st.air_tp.clone())];
-
-    let mut req = DriverSimSetupRequest::new(
-        project,
-        world.active_setup_idx,
-        doc,
-        world.cad_revision,
-        &empty_cache,
-        model_ref,
-        SimResolution::Standard,
-        SimEngineKind::TriDexel,
-        SimVerificationConfig::default(),
-    );
-    req.cl_override = Some(&cl);
-    let sim = world.driver.simulate_setup(req)?;
-    st.td_eccentric_has_void_warn = sim
-        .diagnostics
-        .iter()
-        .any(|d| d.kind == SimIssueKind::PolarRotaryCenterlineVoid);
-    world.mark_driver_exercised();
-    world.driver_sim_results.push(sim);
-    world.cam_rotary.eccentric_polar_void = Some(st);
+    world.cursor.sim_plan.cl_override = Some(vec![("op_air".to_string(), air_tp)]);
     Ok(())
 }
 
@@ -869,24 +754,38 @@ pub fn verify_polar_void_vs_volumetric_warning(
 }
 
 fn then_polar_emits_centerline_void_warning(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .eccentric_polar_void
+    let polar_sim = world
+        .simulation
+        .baseline_sim
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("eccentric_polar_void".to_string()))?;
-    verify_polar_emits_centerline_void_warning(
-        st.polar_has_void_warn,
-        st.polar_warn_mentions_tridexel,
-    )
+        .ok_or_else(|| StepError::MissingState("polar rotary baseline_sim".to_string()))?;
+    let (polar_has_void_warn, polar_warn_mentions_tridexel) = polar_sim
+        .diagnostics
+        .iter()
+        .find(|d| d.kind == SimIssueKind::PolarRotaryCenterlineVoid)
+        .map_or((false, false), |d| {
+            (
+                d.severity == SimSeverity::Warning,
+                d.message.contains("Tri-Dexel"),
+            )
+        });
+    verify_polar_emits_centerline_void_warning(polar_has_void_warn, polar_warn_mentions_tridexel)
 }
 
 fn then_volumetric_emits_no_centerline_void_warning(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .eccentric_polar_void
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("eccentric_polar_void".to_string()))?;
-    verify_volumetric_emits_no_centerline_void_warning(st.td_eccentric_has_void_warn)
+    let setup_idx = world.active_setup_idx;
+    let metrics = world
+        .query_with_driver(|drv, env| {
+            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+        })?
+        .map_err(|e| {
+            StepError::Assertion(format!("volumetric void query_simulation_metrics: {e}"))
+        })?;
+    let td_eccentric_has_void_warn = metrics
+        .diagnostics
+        .iter()
+        .any(|d| d.kind == SimIssueKind::PolarRotaryCenterlineVoid);
+    verify_volumetric_emits_no_centerline_void_warning(td_eccentric_has_void_warn)
 }
 
 // ── Stubbed-Shaft Holding-Stub vs Part-Window Metrology (single project) ─────────────────────────
@@ -965,71 +864,9 @@ fn given_stubbed_shaft_metrology_setup(world: &mut BddWorld) -> Result<(), StepE
         b_turn.rotary_rapid_to(DVec3::new(11.0, 0.0, 32.0), cur_deg);
     }
     let turn_tp = b_turn.finish();
-
-    world.cam_rotary.stubbed_shaft_metrology = Some(StubbedShaftMetrologyState {
-        turn_tp,
-        stub_cyl_report: None,
-        stub_td_report: None,
-    });
+    world.cursor.sim_plan.cl_override = Some(vec![("op_turn".to_string(), turn_tp)]);
+    world.cursor.sim_plan.gouge_tolerance_override_mm = Some(0.05);
     Ok(())
-}
-
-fn run_stubbed_metrology_sim(world: &mut BddWorld, engine: SimEngineKind) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .stubbed_shaft_metrology
-        .take()
-        .ok_or_else(|| StepError::MissingState("stubbed_shaft_metrology".to_string()))?;
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_ref = world
-        .primary_model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let empty_cache = ToolpathCache::new(4);
-    let cl = vec![("op_turn".to_string(), st.turn_tp.clone())];
-
-    let mut req = DriverSimSetupRequest::new(
-        project,
-        world.active_setup_idx,
-        doc,
-        world.cad_revision,
-        &empty_cache,
-        model_ref,
-        SimResolution::Standard,
-        engine,
-        SimVerificationConfig::default(),
-    );
-    req.cl_override = Some(&cl);
-    req.tolerance_mm = Some(0.05);
-    let sim = world.driver.simulate_setup(req)?;
-    match engine {
-        SimEngineKind::Heightmap => {
-            st.stub_cyl_report = sim.error_report.clone();
-            world.driver_sim_results = vec![sim];
-        }
-        _ => {
-            st.stub_td_report = sim.error_report.clone();
-            world.driver_sim_results.push(sim);
-        }
-    }
-    world.mark_driver_exercised();
-    world.cam_rotary.stubbed_shaft_metrology = Some(st);
-    Ok(())
-}
-
-pub(super) fn when_run_stubbed_polar_sim(world: &mut BddWorld) -> Result<(), StepError> {
-    run_stubbed_metrology_sim(world, SimEngineKind::Heightmap)
-}
-
-pub(super) fn when_run_stubbed_volumetric_sim(world: &mut BddWorld) -> Result<(), StepError> {
-    run_stubbed_metrology_sim(world, SimEngineKind::TriDexel)
 }
 
 /// Verifies stubbed-shaft rotary metrology separates the ~12,800 mm³ chuck holding stub from
@@ -1085,18 +922,12 @@ fn then_stubbed_shaft_metrology_separates_stub(world: &mut BddWorld) -> Result<(
                 "stubbed shaft query_simulation_metrics failed: {e}"
             ))
         })?;
-    let st = world
-        .cam_rotary
-        .stubbed_shaft_metrology
+    let cyl_rep = world
+        .simulation
+        .baseline_sim
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("stubbed_shaft_metrology".to_string()))?;
-    verify_stubbed_shaft_metrology(
-        st.stub_cyl_report.as_ref(),
-        latest_td
-            .error_report
-            .as_ref()
-            .or(st.stub_td_report.as_ref()),
-    )
+        .and_then(|s| s.error_report.as_ref());
+    verify_stubbed_shaft_metrology(cyl_rep, latest_td.error_report.as_ref())
 }
 
 #[cfg(test)]

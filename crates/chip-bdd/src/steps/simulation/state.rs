@@ -5,7 +5,10 @@ use chip_gui::panels::simulation::{SimStockDisplayMode, ViewportStockHeatmapLege
 use chip_math::DisplayUnit;
 
 use crate::{
-    driver::DriverSimResult, steps::simulation::standalone_backplot::StandaloneBackplotBddState,
+    driver::DriverSimResult,
+    steps::{
+        params::SimResolutionTier, simulation::standalone_backplot::StandaloneBackplotBddState,
+    },
 };
 
 /// Captured viewport state for one stock-heatmap mode switch in `surface_speed_and_finish_heatmap.feature`.
@@ -21,13 +24,6 @@ pub struct ViewportHeatmapObservation {
     pub analyzed_vertex_count: usize,
 }
 
-/// Pending rotary cut case configured prior to running 4th-axis rotary stock simulation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RotarySimCase {
-    ValidCuts,
-    ChuckIntrusion,
-}
-
 /// Stock simulation BDD scenario state stored on `BddWorld`.
 #[derive(Debug, Default)]
 pub struct SimulationState {
@@ -37,9 +33,9 @@ pub struct SimulationState {
     pub undercut_slot_width_mm: f64,
     pub undercut_bottom_z_wcs: f64,
     pub undercut_slot_height_mm: f64,
-    pub pending_rotary_case: Option<RotarySimCase>,
-    pub rotary_valid_sim: Option<DriverSimResult>,
-    pub rotary_chuck_sim: Option<DriverSimResult>,
+    pub baseline_sim: Option<DriverSimResult>,
+    pub last_sim_pass_count: usize,
+    pub last_sim_resolution_tier: Option<SimResolutionTier>,
     pub baseline_sim_without_surface_finish: Option<DriverSimResult>,
     pub surface_finish_rerun_sim: Option<DriverSimResult>,
     pub viewport_heatmap_unit: Option<DisplayUnit>,
@@ -60,9 +56,9 @@ impl SimulationState {
             undercut_slot_width_mm: self.undercut_slot_width_mm,
             undercut_bottom_z_wcs: self.undercut_bottom_z_wcs,
             undercut_slot_height_mm: self.undercut_slot_height_mm,
-            pending_rotary_case: self.pending_rotary_case,
-            rotary_valid_sim: self.rotary_valid_sim.clone(),
-            rotary_chuck_sim: self.rotary_chuck_sim.clone(),
+            baseline_sim: self.baseline_sim.clone(),
+            last_sim_pass_count: self.last_sim_pass_count,
+            last_sim_resolution_tier: self.last_sim_resolution_tier,
             baseline_sim_without_surface_finish: self.baseline_sim_without_surface_finish.clone(),
             surface_finish_rerun_sim: self.surface_finish_rerun_sim.clone(),
             viewport_heatmap_unit: self.viewport_heatmap_unit,

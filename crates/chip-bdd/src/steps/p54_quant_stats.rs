@@ -13,7 +13,7 @@ use chip_cam::{
 };
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, ParamLength};
 use chip_project::{ModelEntry, compute_sha256_hex};
-use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
+use chip_sim::{SimEngineKind, SimResolution};
 
 use crate::{
     builders::{
@@ -166,7 +166,7 @@ pub fn register(reg: &mut StepRegistry) {
 
     // When actions
     reg.when(
-        "I run setup stock simulation with surface finish metrology",
+        "I run stock simulation with surface finish metrology",
         when_run_setup_sim_with_surface_finish,
     );
     reg.when_param(
@@ -495,20 +495,21 @@ fn when_run_setup_sim_with_surface_finish(world: &mut BddWorld) -> Result<(), St
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let mut req = DriverSimSetupRequest::new(
+    let mut req = DriverSimSetupRequest::with_defaults(
         project,
         world.active_setup_idx,
         cad_doc,
         world.cad_revision,
         &world.toolpath_cache,
         model_ref,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
     );
     req.extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
     req.surface_finish = true;
     crate::builders::world_context::apply_sim_plan_to_request(&world.cursor.sim_plan, &mut req);
+    crate::builders::world_context::apply_user_sim_config_to_request(
+        &world.cursor.sim_config,
+        &mut req,
+    );
 
     let mut sim = world.driver.simulate_setup(req)?;
     world.mark_driver_exercised();

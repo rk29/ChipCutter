@@ -4,7 +4,8 @@
 use crate::{registry::StepRegistry, template::StepParam};
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    reg.register_param::<StockSimMode>();
+    reg.register_param::<UserSimEngine>();
+    reg.register_param::<UserSimBackend>();
     reg.register_param::<SimScope>();
     reg.register_param::<SimDiagSeverity>();
     reg.register_param::<SimDiagnosticKind>();
@@ -42,53 +43,72 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<RotaryKeepoutOpKind>();
 }
 
-// ── StockSimMode ─────────────────────────────────────────────────────────────────────────────────
+// ── UserSimEngine ────────────────────────────────────────────────────────────────────────────────
 
-/// Stock simulation engine and execution scope.
+/// User-configured stock simulation engine (`top-down-25d`, `volumetric-3d`, `rotary-4-axis`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StockSimMode {
-    Setup,
+pub enum UserSimEngine {
     TopDown25d,
     Volumetric3d,
-    Rotary4thAxis,
-    RotaryCylindrical,
-    MultiSetup,
-    MachinedPartVolumetric3d,
-    GpuVolumetric3d,
-    GpuRotary4Axis,
-    GpuRotaryCylindrical,
-    GpuTopDown25d,
+    Rotary4Axis,
 }
 
-impl StepParam for StockSimMode {
-    const TYPE_NAME: &'static str = "StockSimMode";
-    const VARIANTS: &'static [&'static str] = &[
-        "setup",
-        "top-down-25d",
-        "volumetric-3d",
-        "4th-axis-rotary",
-        "rotary-cylindrical",
-        "multi-setup",
-        "machined-part-volumetric-3d",
-        "gpu-volumetric-3d",
-        "gpu-rotary-4-axis",
-        "gpu-rotary-cylindrical",
-        "gpu-top-down-25d",
-    ];
+impl UserSimEngine {
+    /// Maps this user-facing simulation engine choice to the core [`chip_sim::SimEngineKind`].
+    #[must_use]
+    pub const fn to_sim_engine_kind(self) -> chip_sim::SimEngineKind {
+        match self {
+            Self::TopDown25d | Self::Rotary4Axis => chip_sim::SimEngineKind::Heightmap,
+            Self::Volumetric3d => chip_sim::SimEngineKind::TriDexel,
+        }
+    }
+}
+
+impl StepParam for UserSimEngine {
+    const TYPE_NAME: &'static str = "UserSimEngine";
+    const VARIANTS: &'static [&'static str] = &["top-down-25d", "volumetric-3d", "rotary-4-axis"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "setup" => Some(Self::Setup),
             "top-down-25d" => Some(Self::TopDown25d),
             "volumetric-3d" => Some(Self::Volumetric3d),
-            "4th-axis-rotary" => Some(Self::Rotary4thAxis),
-            "rotary-cylindrical" => Some(Self::RotaryCylindrical),
-            "multi-setup" => Some(Self::MultiSetup),
-            "machined-part-volumetric-3d" => Some(Self::MachinedPartVolumetric3d),
-            "gpu-volumetric-3d" => Some(Self::GpuVolumetric3d),
-            "gpu-rotary-4-axis" => Some(Self::GpuRotary4Axis),
-            "gpu-rotary-cylindrical" => Some(Self::GpuRotaryCylindrical),
-            "gpu-top-down-25d" => Some(Self::GpuTopDown25d),
+            "rotary-4-axis" => Some(Self::Rotary4Axis),
+            _ => None,
+        }
+    }
+}
+
+// ── UserSimBackend ───────────────────────────────────────────────────────────────────────────────
+
+/// User-configured stock simulation compute backend (`auto`, `cpu`, `gpu`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserSimBackend {
+    Auto,
+    Cpu,
+    Gpu,
+}
+
+impl UserSimBackend {
+    /// Maps this user-facing compute backend choice to [`chip_sim::SimComputeBackendChoice`].
+    #[must_use]
+    pub const fn to_sim_backend_choice(self) -> chip_sim::SimComputeBackendChoice {
+        match self {
+            Self::Auto => chip_sim::SimComputeBackendChoice::Auto,
+            Self::Cpu => chip_sim::SimComputeBackendChoice::Cpu,
+            Self::Gpu => chip_sim::SimComputeBackendChoice::Gpu,
+        }
+    }
+}
+
+impl StepParam for UserSimBackend {
+    const TYPE_NAME: &'static str = "UserSimBackend";
+    const VARIANTS: &'static [&'static str] = &["auto", "cpu", "gpu"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "auto" => Some(Self::Auto),
+            "cpu" => Some(Self::Cpu),
+            "gpu" => Some(Self::Gpu),
             _ => None,
         }
     }

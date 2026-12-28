@@ -10,10 +10,7 @@ use chip_math::DVec2;
 use chip_math::{DVec3, ParamLength};
 #[cfg(test)]
 use chip_sim::SetupSimulationResult;
-use chip_sim::{
-    SimDiagnostic, SimDiagnosticCounts, SimEngineKind, SimIssueKind, SimResolution, SimSeverity,
-    SimVerificationConfig,
-};
+use chip_sim::{SimDiagnostic, SimDiagnosticCounts, SimIssueKind, SimSeverity};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 #[cfg(test)]
 use chip_stock::{Axis3, TriDexelStock};
@@ -25,7 +22,6 @@ use crate::{
         tools::find_ball_endmill_id,
         world_context::{ContextCutterClass, resolve_or_embed_cutter},
     },
-    driver::{DriverSimResult, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
     steps::params::RotarySimMoveCase,
     world::BddWorld,
@@ -215,20 +211,97 @@ pub(super) fn then_sim_reports_critical_target_gouge(
 // ── Clamp Strike vs Spoilboard Allowed Overcut ───────────────────────────────────────────────────
 
 fn when_configure_valid_rotary_cuts(world: &mut BddWorld) -> Result<(), StepError> {
-    world.simulation.pending_rotary_case = Some(super::RotarySimCase::ValidCuts);
+    let mut project = world
+        .project
+        .take()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+
+    let batch = world.driver.generate_project_all_setups(
+        &mut project,
+        doc,
+        &mut world.toolpath_cache,
+        world.cad_revision,
+        model_ref,
+        None,
+    );
+    world.install_project(project);
+    world.mark_driver_exercised();
+    let batch = batch?;
+    if !batch.errors.is_empty() {
+        return Err(StepError::Execution(format!(
+            "valid rotary toolpath generation failed: {:?}",
+            batch.errors
+        )));
+    }
+    world.cursor.sim_plan.cl_override = None;
     Ok(())
 }
 
 fn when_configure_chuck_intruding_rotary_move(world: &mut BddWorld) -> Result<(), StepError> {
-    world.simulation.pending_rotary_case = Some(super::RotarySimCase::ChuckIntrusion);
-    Ok(())
-}
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("inspect rotary setup failed: {e}")))?;
+    let rot = insp.rotary.ok_or_else(|| {
+        StepError::Execution("rotary config missing on setup inspection".to_string())
+    })?;
 
-pub(super) fn try_sim_rotary_case(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    match world.simulation.pending_rotary_case.take()? {
-        super::RotarySimCase::ValidCuts => Some(when_run_valid_rotary_stock_sim(world)),
-        super::RotarySimCase::ChuckIntrusion => Some(when_run_chuck_intruding_rotary_sim(world)),
-    }
+    let (ball_id, preset_id) = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let ball_id = find_ball_endmill_id(project)?;
+        let preset_id = project
+            .tool(&ball_id)
+            .and_then(|t| t.presets.first().map(|p| p.id.clone()));
+        (ball_id, preset_id)
+    };
+
+    let chuck_u_mid = 0.5 * (rot.chuck_u_min + rot.chuck_u_max);
+    let safe_z = rot.clearance_radius_mm + 5.0;
+    let crash_z = (rot.chuck_radius_mm * 0.6).max(5.0);
+
+    let mut b = ToolpathBuilder::new("op_chuck_hit");
+    b.rapid_to(DVec3::new(chuck_u_mid, 0.0, safe_z));
+    b.rotary_linear_to(
+        DVec3::new(chuck_u_mid, 0.0, crash_z),
+        45.0,
+        400.0,
+        crash_z,
+        MotionRole::Cut,
+    );
+    b.rotary_linear_to(
+        DVec3::new(chuck_u_mid, 0.0, crash_z),
+        135.0,
+        400.0,
+        crash_z,
+        MotionRole::Cut,
+    );
+    let bad_tp = b.finish();
+
+    let mut chuck_op = Operation::new(
+        "op_chuck_hit",
+        "Rotary Chuck Strike",
+        OperationKind::Rotary2Linear,
+    );
+    chuck_op.tool_id = Some(ball_id);
+    chuck_op.preset_id = preset_id;
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    project.setups[0].operations = vec![chuck_op];
+    world.active_setup_idx = 0;
+    world.cursor.sim_plan.cl_override = Some(vec![("op_chuck_hit".to_string(), bad_tp)]);
+    Ok(())
 }
 
 pub(super) fn when_configure_clamp_strike_pass(world: &mut BddWorld) -> Result<(), StepError> {
@@ -432,11 +505,6 @@ pub(super) fn then_sim_reports_critical_holder_collision(
 pub(super) fn then_sim_reports_flute_reach_diagnostic(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    if let Some(res) =
-        crate::steps::cam_boundaries::try_verify_thread_mill_too_deep_flute_reach(world)
-    {
-        return res;
-    }
     let setup_idx = world.active_setup_idx;
     let metrics = world
         .query_with_driver(|drv, env| {
@@ -451,55 +519,6 @@ pub(super) fn then_sim_reports_flute_reach_diagnostic(
 }
 
 // ── Volumetric 3D Overhanging Roof Preservation ──────────────────────────────────────────────────
-
-pub(super) fn when_run_volumetric_stock_simulation(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::cam_rotary::try_run_volumetric_rotary_sim(world) {
-        return res;
-    }
-    if let Some(res) = crate::steps::cam_boundaries::try_run_thread_fault_volumetric_sim(world) {
-        return res;
-    }
-
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-
-    let mut req = DriverSimSetupRequest::new(
-        project,
-        world.active_setup_idx,
-        cad_doc,
-        world.cad_revision,
-        &world.toolpath_cache,
-        model_ref,
-        SimResolution::Standard,
-        SimEngineKind::TriDexel,
-        SimVerificationConfig::default(),
-    );
-    crate::builders::world_context::apply_sim_plan_to_request(&world.cursor.sim_plan, &mut req);
-
-    let sim = world.driver.simulate_setup(req)?;
-    world.mark_driver_exercised();
-    world.simulation.p44_m4.cpu_volumetric_sim = Some(sim.clone_summary());
-    world.driver_sim_results = vec![sim];
-    if world.p49.groove_cutter.is_some() {
-        world.p49.groove_cpu_sim = world
-            .driver_sim_results
-            .first()
-            .map(DriverSimResult::clone_summary);
-        let width = crate::steps::p49_tapered_cutters::probe_groove_top_width_via_driver(world)?;
-        world.p49.groove_cpu_measured_width_mm = Some(width);
-    }
-    Ok(())
-}
 
 /// Verifies `td` contains removed material inside the undercut wing cavity while preserving
 /// an intact overhanging roof above it (`>= 2` Z-ray solid spans at the wing coordinates).
@@ -638,143 +657,11 @@ fn then_volumetric_sim_preserves_overhanging_roof(world: &mut BddWorld) -> Resul
 
 // ── 4th-Axis Rotary Simulation & Chuck Collisions ────────────────────────────────────────────────
 
-fn when_run_valid_rotary_stock_sim(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = world
-        .project
-        .take()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-
-    let batch = world.driver.generate_project_all_setups(
-        &mut project,
-        doc,
-        &mut world.toolpath_cache,
-        world.cad_revision,
-        model_ref,
-        None,
-    );
-    let batch = match batch {
-        Ok(b) => b,
-        Err(e) => {
-            world.install_project(project);
-            return Err(e);
-        }
-    };
-    if !batch.errors.is_empty() {
-        world.install_project(project);
-        return Err(StepError::Execution(format!(
-            "valid rotary toolpath generation failed: {:?}",
-            batch.errors
-        )));
-    }
-    let valid_sim = world.driver.simulate_setup(DriverSimSetupRequest::new(
-        &project,
-        0,
-        doc,
-        world.cad_revision,
-        &world.toolpath_cache,
-        model_ref,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    ))?;
-    world.mark_driver_exercised();
-
-    world.install_project(project);
-    world.driver_sim_results = vec![valid_sim.clone_summary()];
-    world.simulation.rotary_valid_sim = Some(valid_sim);
-    Ok(())
-}
-
-fn when_run_chuck_intruding_rotary_sim(world: &mut BddWorld) -> Result<(), StepError> {
-    let insp = world
-        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
-        .map_err(|e| StepError::Execution(format!("inspect rotary setup failed: {e}")))?;
-    let rot = insp.rotary.ok_or_else(|| {
-        StepError::Execution("rotary config missing on setup inspection".to_string())
-    })?;
-
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-
-    let ball_id = find_ball_endmill_id(project)?;
-    let preset_id = project
-        .tool(&ball_id)
-        .and_then(|t| t.presets.first().map(|p| p.id.clone()));
-
-    let chuck_u_mid = 0.5 * (rot.chuck_u_min + rot.chuck_u_max);
-    let safe_z = rot.clearance_radius_mm + 5.0;
-    let crash_z = (rot.chuck_radius_mm * 0.6).max(5.0);
-
-    let mut b = ToolpathBuilder::new("op_chuck_hit");
-    b.rapid_to(DVec3::new(chuck_u_mid, 0.0, safe_z));
-    b.rotary_linear_to(
-        DVec3::new(chuck_u_mid, 0.0, crash_z),
-        45.0,
-        400.0,
-        crash_z,
-        MotionRole::Cut,
-    );
-    b.rotary_linear_to(
-        DVec3::new(chuck_u_mid, 0.0, crash_z),
-        135.0,
-        400.0,
-        crash_z,
-        MotionRole::Cut,
-    );
-    let bad_tp = b.finish();
-
-    let mut proj_chuck = project.clone();
-    let mut chuck_op = Operation::new(
-        "op_chuck_hit",
-        "Rotary Chuck Strike",
-        OperationKind::Rotary2Linear,
-    );
-    chuck_op.tool_id = Some(ball_id);
-    chuck_op.preset_id = preset_id;
-    proj_chuck.setups[0].operations = vec![chuck_op];
-
-    let cl_override = vec![("op_chuck_hit".to_string(), bad_tp)];
-    let mut chuck_req = DriverSimSetupRequest::new(
-        &proj_chuck,
-        0,
-        doc,
-        world.cad_revision,
-        &world.toolpath_cache,
-        model_ref,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    );
-    chuck_req.cl_override = Some(&cl_override);
-    let chuck_sim = world.driver.simulate_setup(chuck_req)?;
-    world.mark_driver_exercised();
-
-    world.driver_sim_results = vec![chuck_sim.clone_summary()];
-    world.simulation.rotary_chuck_sim = Some(chuck_sim);
-    Ok(())
-}
-
 fn then_valid_rotary_sim_removes_material_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.simulation.rotary_valid_sim.is_none() {
-        return Err(StepError::MissingState("rotary_valid_sim".to_string()));
+    if !world.has_any_simulated_setup() {
+        return Err(StepError::MissingState(
+            "simulated rotary setup".to_string(),
+        ));
     }
     let metrics = world
         .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
@@ -802,8 +689,10 @@ fn then_valid_rotary_sim_removes_material_cleanly(world: &mut BddWorld) -> Resul
 pub(super) fn then_rotary_chuck_sim_reports_critical_collision(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    if world.simulation.rotary_chuck_sim.is_none() {
-        return Err(StepError::MissingState("rotary_chuck_sim".to_string()));
+    if !world.has_any_simulated_setup() {
+        return Err(StepError::MissingState(
+            "simulated rotary chuck setup".to_string(),
+        ));
     }
     let metrics = world
         .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
@@ -1021,7 +910,10 @@ mod tests {
     use chip_cad::CadDocument;
     use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, Setup, StockConfig, WorkOffsetSlot};
     use chip_math::{Aabb3, DisplayUnit};
-    use chip_sim::{SetupSimulationInput, SimComputeBackendChoice, run_setup_simulation};
+    use chip_sim::{
+        SetupSimulationInput, SimComputeBackendChoice, SimEngineKind, SimResolution,
+        run_setup_simulation,
+    };
     use chip_stock::StockShapeSpec;
 
     use super::*;

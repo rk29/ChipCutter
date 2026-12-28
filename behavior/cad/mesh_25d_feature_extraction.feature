@@ -20,7 +20,7 @@ Feature: STL Triangle Mesh 2.5D Feature Extraction and Machining
     And a 3-axis setup with rectangular-box stock
     And a <strategy> operation targeting the detected STL mesh feature with a <cutter> cutter
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the <strategy> operation on the STL mesh generates a non-empty cutting toolpath
     And simulated stock matches the targeted STL mesh feature region within geometric tolerance
     And setup stock simulation reports zero critical-crashes-or-gouges
@@ -37,7 +37,7 @@ Feature: STL Triangle Mesh 2.5D Feature Extraction and Machining
     And a 3-axis setup with rectangular-box stock enclosing the bar
     And a 2d-pocket operation with a flat-endmill cutter selecting the detected convex vertical cylindrical end face
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the vertical-face open pocket enters from free air outside the stock boundary
     And simulated stock removes both rectangular bar-end corners past arc tangency with zero residual corner cusps
     And setup stock simulation reports zero critical-crashes-or-gouges
@@ -48,6 +48,6 @@ Feature: STL Triangle Mesh 2.5D Feature Extraction and Machining
     And a 3-axis setup with a 90-degree rotated placement and a 2-column rectangular pattern spaced $pitch_x mm along X
     And a drill-bore operation targeting the detected STL mesh cylindrical holes with a twist-drill cutter
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the drill-bore toolpath drills matching holes on both patterned STL instances spaced $pitch_x mm apart within 0.05 mm
     And setup stock simulation reports zero critical-crashes-or-gouges

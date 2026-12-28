@@ -9,8 +9,9 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     And a 3-axis setup with exact-model-box stock
     And a 3d-pencil operation with a smaller-ball-nose cutter
     And the operation uses pencil-valley-cleanup-from-reference
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then the 3D pencil valley cleanup toolpath traces concave fillet valleys below the top surface
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
@@ -19,8 +20,9 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     And a 3-axis setup with exact-model-box stock
     And a 3d-parallel operation with a ball-nose cutter
     And the operation uses parallel-cross-pass-one-way-climb-slope
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then the 3D parallel cross-pass operation emits orthogonal one-way climb passes with rapid resets
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
@@ -29,8 +31,9 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     And a 3-axis setup with exact-model-box stock
     And a 3d-scallop operation with a ball-nose cutter
     And the operation uses scallop-constant-cusp-inside-out
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then the 3D scallop constant-cusp operation emits concentric passes expanding radially outward
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
@@ -40,7 +43,7 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     And a rotary-wrap operation with a flat-endmill cutter
     And the operation uses wrapped-cylindrical-sketch-pocket
     When I generate toolpaths for the setup
-    And I run 4th-axis-rotary stock simulation
+    And I run stock simulation
     Then the wrapped 4-axis rotary toolpath maps the 2D sketch onto the cylindrical radius and angular span
     And 4th-axis-rotary stock simulation reports zero collisions
 
@@ -48,8 +51,9 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     Given a pure-2d setup with deep-rectangular-box stock
     And a slot-undercut operation with a slot-mill cutter
     And the operation uses keyway-entry-bore-center
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then the keyway undercut enters and retracts exclusively at the entry bore center
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
@@ -57,8 +61,9 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     Given a pure-2d setup with deep-rectangular-box stock
     And a slot-undercut operation with a slot-mill cutter
     And the operation uses side-groove-undercut
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then the side-groove undercut enters past the stock boundary in open air
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
@@ -66,8 +71,9 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     Given a pure-2d setup with deep-rectangular-box stock
     And a dovetail operation with a dovetail-cutter cutter
     And the operation uses external-dovetail-rail
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then the external dovetail rail enters past the stock boundary in open air
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
@@ -87,7 +93,7 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     And a facing operation with a face-mill cutter
     And the facing operation uses angled one-way climb passes
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the angled face-mill facing toolpath emits cutting passes across the top face
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -97,7 +103,7 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     And a drilling operation with a <cutter> cutter
     And the margin hole drilling operation uses <cycle>
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the margin hole drilling toolpath emits the <cycle> canned cycle
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -113,7 +119,7 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     And a drilling operation with a flat-endmill cutter
     And the margin hole uses auto-by-tool helical bore dispatch
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the auto-by-tool hole operation emits helical bore arc moves
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -123,7 +129,7 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     And a edge-chamfer operation with a chamfer-mill cutter
     And the edge chamfer targets the modeled 45-degree beveled face
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the modeled-face chamfer emits cutting passes along the beveled face
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -133,7 +139,7 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     And a curve-trace operation with a chamfer-mill cutter
     And the curve trace follows an open margin line with left-climb compensation
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the compensated curve trace emits cutting passes along the open line
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -143,7 +149,7 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     And a 2d-contour operation with a flat-endmill cutter
     And the 2D contour uses continuous spiral ramp with wear compensation
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the 2D contour emits cutter wear compensation and continuous spiral descent
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -183,8 +189,9 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     And a 3-axis setup with exact-model-box stock
     And a 3d-edge-deburring operation with a chamfer-mill cutter
     And the operation uses multi-pass-spring-deburr-extensions
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then the 3D edge deburring operation emits extended multi-pass spring passes
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
@@ -193,7 +200,8 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     And a 3-axis setup with exact-model-box stock
     And a 3d-undercut operation with a lollipop cutter
     And the operation uses cusp-driven-undercut-leadout-clearance
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then the 3D undercut operation maintains cusp height across multiple Z levels with horizontal lead-out retracts
     And volumetric stock simulation reports zero critical-crashes-or-gouges

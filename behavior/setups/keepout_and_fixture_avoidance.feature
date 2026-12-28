@@ -11,7 +11,7 @@ Feature: Automatic Rapid Fixture Avoidance and Keep-Out Region Enforcement
     And a bridge-toe-clamp-across-rapids fixture
     And automatic rapid fixture avoidance is disabled for the setup
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then disabling automatic rapid fixture avoidance inserts zero rapid lifts and reports a fixture collision
 
   Scenario: Enabling automatic rapid fixture avoidance lifts rapid moves over an intermediate clamp with zero fixture collisions
@@ -21,21 +21,22 @@ Feature: Automatic Rapid Fixture Avoidance and Keep-Out Region Enforcement
     And a bridge-toe-clamp-across-rapids fixture
     And automatic rapid fixture avoidance is enabled for the setup
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then enabling automatic rapid fixture avoidance lifts rapid moves over the clamp with zero fixture collisions
 
   Scenario: Enabling Avoid All Setup Fixtures trims 2.5D cutting moves around an east clamp while ignoring a spoilboard beneath the stock
     Given a 2.5D block setup with an east toe clamp, an MDF spoilboard, and avoid-all-fixtures enabled
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then cutting passes remove at least 5000 mm3 of stock
     And setup stock simulation reports zero fixture-collisions
     And setup stock simulation reports zero rapid-into-stock-crashes
 
   Scenario: Enabling Avoid All Setup Fixtures trims 3D adaptive and parallel passes around a pedestal clamp without gouging the dome
     Given a 3D circular-dome setup with a pedestal toe clamp and avoid-all-fixtures enabled
+    And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
-    And I run volumetric-3d stock simulation
+    And I run stock simulation
     Then cutting passes remove at least 20000 mm3 of stock
     And volumetric stock simulation reports zero fixture-collisions
     And volumetric stock simulation reports zero critical-crashes-or-gouges
@@ -97,7 +98,7 @@ Feature: Automatic Rapid Fixture Avoidance and Keep-Out Region Enforcement
     And a <rotary_op> operation with a ball-nose cutter
     And a rotary-axial-center-band keep-out region
     When I generate toolpaths for the setup
-    And I run 4th-axis-rotary stock simulation
+    And I run stock simulation
     Then the <rotary_op> passes machine both sides of the axial keep-out band with safe radial retracts
     And 4th-axis-rotary stock simulation reports zero collisions
 

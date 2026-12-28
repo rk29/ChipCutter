@@ -11,5 +11,5 @@ Feature: 3D Ball-Nose Surface Finishing Gouge Accuracy
     And a model-silhouette boundary with tool-center
     And the operation uses positive-gouge-tolerance
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the maximum simulated gouge depth into the target surface does not exceed the configured gouge tolerance

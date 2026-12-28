@@ -28,36 +28,6 @@ pub fn register(reg: &mut StepRegistry) {
     );
 }
 
-pub(super) fn when_run_stock_simulation_across_all_setups(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let mut project = world
-        .project
-        .take()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-
-    let sims = world.driver.simulate_all_setups(
-        &mut project,
-        cad_doc,
-        world.cad_revision,
-        &mut world.toolpath_cache,
-        model_ref,
-    )?;
-    world.mark_driver_exercised();
-
-    world.install_project(project);
-    world.driver_sim_results = sims;
-    Ok(())
-}
-
 fn then_setup2_begins_from_setup1_remaining_stock(world: &mut BddWorld) -> Result<(), StepError> {
     let expected_src_name = world
         .project

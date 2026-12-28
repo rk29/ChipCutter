@@ -11,7 +11,7 @@ use chip_cad::PartKey;
 use chip_demos::SampleId;
 use chip_gui::{
     WorkspacePane,
-    app::{ChipCutterApp, headless_api::HeadlessSimOptions},
+    app::ChipCutterApp,
     panels::{
         AlignEdgeTarget, InspectorFocus, ViewportPickMode, command_palette::CommandId,
         machine_manager::MachineEditorTab,
@@ -203,19 +203,18 @@ pub(super) fn run_m8_palette_status_diagnostics(
         let _permit = super::GuiWorkerPermit::acquire();
         app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
             .map_err(StepError::Execution)?;
-        app.simulate_setup_with_options_headless(
+        app.apply_sim_settings_headless(
+            Some(SimEngineKind::Heightmap),
+            Some(SimComputeBackendChoice::Cpu),
+            Some(SimResolution::Standard),
+        );
+        app.simulate_setup_headless(
             ctx,
             0,
-            &HeadlessSimOptions {
-                engine: SimEngineKind::Heightmap,
-                resolution: SimResolution::Standard,
-                backend_choice: SimComputeBackendChoice::Cpu,
-                verify_config: SimVerificationConfig::default(),
-                initial_stock_from_part: false,
-                tolerance_mm: None,
-                cl_override: None,
-                auto_generate_if_needed: true,
-            },
+            SimVerificationConfig::default(),
+            false,
+            None,
+            None,
             HEADLESS_GUI_TIMEOUT,
         )
         .map_err(StepError::Execution)?

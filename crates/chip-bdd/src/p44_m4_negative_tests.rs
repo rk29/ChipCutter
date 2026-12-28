@@ -24,7 +24,7 @@ use crate::{
         params::{
             CadMeasurementMetric, ChipzPackFault, ChipzUnpackFault, ImportAssetKind,
             SampleCategoryKind, SimDiagnosticKind, SketchPrimitiveKind, StepRevisionChange,
-            StockSimMode, TimelineScrubPoint,
+            TimelineScrubPoint, UserSimBackend, UserSimEngine,
         },
         project_p44::verify_bundle_security_rejection,
         simulation::gpu_and_scrub::{
@@ -112,7 +112,8 @@ fn p44_m4_step_params_enforce_strict_kebab_case_and_reject_invalid_tokens() {
         "vcarve-inlay",
         "workholding-wizards",
     ]);
-    assert_param_strict_kebab::<StockSimMode>(&["gpu-volumetric-3d", "gpu-rotary-4-axis"]);
+    assert_param_strict_kebab::<UserSimEngine>(&["top-down-25d", "volumetric-3d", "rotary-4-axis"]);
+    assert_param_strict_kebab::<UserSimBackend>(&["auto", "cpu", "gpu"]);
     assert_param_strict_kebab::<SimDiagnosticKind>(&["shank-collision"]);
     assert_param_strict_kebab::<TimelineScrubPoint>(&["midpoint", "end", "crash-timestamp"]);
     assert_param_strict_kebab::<ModelArchetype>(&["torus-cone-fillet-housing"]);

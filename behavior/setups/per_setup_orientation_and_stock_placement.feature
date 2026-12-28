@@ -13,8 +13,9 @@ Feature: Per-Setup Model Orientation and Arbitrary Stock Placement
   Scenario: Two-setup volumetric stock carryover reduces Setup 2 starting stock across independently posed setups
     Given a 3-axis setup with carryover-box stock
     And independent model poses are applied to Setup 1 and Setup 2
+    And stock simulation targets all setups
     When I generate toolpaths for the setup
-    And I run multi-setup stock simulation
+    And I run stock simulation
     Then two-setup volumetric carryover reduces Setup 2 starting stock with zero critical crashes or gouges
 
   Scenario: Undoing a Setup 2 model pose edit reverts Setup 2 to identity while preserving Setup 1 pose
@@ -28,7 +29,7 @@ Feature: Per-Setup Model Orientation and Arbitrary Stock Placement
     Given a 3-axis setup with arbitrary-orientation-box stock
     And the raw stock is rotated and translated with an out-of-plane tilt
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then tilted stock automatically selects volumetric stock simulation
     And facing and 3D roughing clear the oriented blank with zero rapid crashes or gouges
 

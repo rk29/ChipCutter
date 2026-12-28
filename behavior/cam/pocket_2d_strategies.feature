@@ -10,7 +10,7 @@ Feature: 2D Pocket and 2D Adaptive Clearing Strategies, Entry Modes, and Validat
     And a <operation> operation with a flat-endmill cutter
     And the operation uses <strategy>
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the open-channel pocket enters from free air outside raw stock and breaks past both open stock ends
     And simulated stock clears the open U-channel floor with zero leftover rim walls
     And setup stock simulation reports zero critical-crashes-or-gouges
@@ -26,7 +26,7 @@ Feature: 2D Pocket and 2D Adaptive Clearing Strategies, Entry Modes, and Validat
     And a 2d-pocket operation with a flat-endmill cutter
     And the operation uses <modifier>
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the zig-zag pocket orients its parallel roughing passes along its configured pass angle and cleans the perimeter
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -40,7 +40,7 @@ Feature: 2D Pocket and 2D Adaptive Clearing Strategies, Entry Modes, and Validat
     And a 2d-pocket operation with a flat-endmill cutter
     And the operation uses pocket-with-wall-finish-leads-and-allowance
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the wall-finished pocket emits a dedicated finishing pass with tangent lead-in, lead-out, and seam overlap
     And the wall-finished pocket honors radial and axial stock-to-leave
     And setup stock simulation reports zero critical-crashes-or-gouges
@@ -50,7 +50,7 @@ Feature: 2D Pocket and 2D Adaptive Clearing Strategies, Entry Modes, and Validat
     And a 2d-pocket operation with a flat-endmill cutter
     And the operation uses pocket-without-wall-finish
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the rough-only pocket omits the wall finishing pass and stays inside the pocket walls
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -78,7 +78,7 @@ Feature: 2D Pocket and 2D Adaptive Clearing Strategies, Entry Modes, and Validat
     And a 2d-pocket operation with a flat-endmill cutter
     And the operation uses even-stepdown-minimum-retract-pocket
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the even-stepdown minimum-retract pocket divides cut depth into equal levels and links at retract height
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -87,7 +87,7 @@ Feature: 2D Pocket and 2D Adaptive Clearing Strategies, Entry Modes, and Validat
     And a 2d-pocket operation with a flat-endmill cutter
     And the operation uses uneven-stepdown-full-clearance-pocket
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the uneven-stepdown full-clearance pocket steps by maximum stepdown with a final remainder level and retracts to full clearance between regions
     And setup stock simulation reports zero critical-crashes-or-gouges
 
@@ -103,7 +103,7 @@ Feature: 2D Pocket and 2D Adaptive Clearing Strategies, Entry Modes, and Validat
     And a 2d-adaptive operation with a flat-endmill cutter
     And the operation uses <option>
     When I generate toolpaths for the setup
-    And I run setup stock simulation
+    And I run stock simulation
     Then the 2D Adaptive operation honors its <option> configuration
     And setup stock simulation reports zero critical-crashes-or-gouges
 

@@ -6,14 +6,14 @@ use std::{collections::BTreeMap, fs, path::Path};
 use chip_cad::CadDocument;
 use chip_machines::{MachineDefinition, export_machine_to_path};
 use chip_post::PostOutputFile;
-use chip_project::{ProjectDocument, ProjectValidationReport, ToolpathCache};
+use chip_project::{ProjectDocument, ProjectValidationReport};
 use serde_json::json;
 
 use crate::{
     driver::{
-        DriverBundleErrorKind, DriverBundleRoundtripOutcome, DriverPostRequest,
-        DriverProjectOpenOutcome, DriverSimResult, DriverSimSetupRequest, DriverUnsafeBundleError,
-        TempWorkspacePool,
+        DriverAllSetupsSimRequest, DriverBundleErrorKind, DriverBundleRoundtripOutcome,
+        DriverPostRequest, DriverProjectOpenOutcome, DriverSimResult, DriverSimSetupRequest,
+        DriverUnsafeBundleError, TempWorkspacePool,
         mcp::{
             McpDriver, McpSession, error_payload_text,
             json_dto::{
@@ -21,7 +21,7 @@ use crate::{
                 ValidateReportMcpJson, convert_sim_report, sim_engine_mcp_arg,
                 sim_resolution_mcp_arg,
             },
-            require_model_bytes, require_project_model_bytes, setup_id_at,
+            require_project_model_bytes, setup_id_at,
         },
     },
     registry::StepError,
@@ -145,23 +145,40 @@ impl McpDriver {
         let report_path = dir.join("sim_report.json");
         let setup_id = setup_id_at(req.project, req.setup_idx)?;
         let tol_mm = req.tolerance_mm.unwrap_or(req.verify_config.gouge_tol_mm);
-
-        let backend_arg = match req.backend_choice {
-            chip_sim::SimComputeBackendChoice::Cpu => "cpu",
-            chip_sim::SimComputeBackendChoice::Auto => "auto",
-            chip_sim::SimComputeBackendChoice::Gpu => "gpu",
-        };
         let stl_export_path = req.export_stock_stl.then(|| dir.join("exported_stock.stl"));
 
         let mut args = json!({
             "setup": setup_id,
-            "engine": sim_engine_mcp_arg(req.engine),
-            "resolution": sim_resolution_mcp_arg(req.resolution),
-            "backend": backend_arg,
-            "tolerance_mm": tol_mm,
-            "gouge_tol_mm": req.verify_config.gouge_tol_mm,
             "report_path": report_path.display().to_string(),
         });
+        if let Some(obj) = args.as_object_mut() {
+            if let Some(engine) = req.engine {
+                obj.insert("engine".to_string(), json!(sim_engine_mcp_arg(engine)));
+            }
+            if let Some(resolution) = req.resolution {
+                obj.insert(
+                    "resolution".to_string(),
+                    json!(sim_resolution_mcp_arg(resolution)),
+                );
+            }
+            if let Some(backend_choice) = req.backend_choice {
+                let backend_arg = match backend_choice {
+                    chip_sim::SimComputeBackendChoice::Cpu => "cpu",
+                    chip_sim::SimComputeBackendChoice::Auto => "auto",
+                    chip_sim::SimComputeBackendChoice::Gpu => "gpu",
+                };
+                obj.insert("backend".to_string(), json!(backend_arg));
+            }
+            if req.tolerance_mm.is_some() || (req.verify_config.gouge_tol_mm - 0.05).abs() > 1e-6 {
+                obj.insert("tolerance_mm".to_string(), json!(tol_mm));
+            }
+            if (req.verify_config.gouge_tol_mm - 0.05).abs() > 1e-6 {
+                obj.insert(
+                    "gouge_tol_mm".to_string(),
+                    json!(req.verify_config.gouge_tol_mm),
+                );
+            }
+        }
         if let Some(ref stl_p) = stl_export_path
             && let Some(obj) = args.as_object_mut()
         {
@@ -262,33 +279,62 @@ impl McpDriver {
 
     pub(super) fn simulate_all_setups_impl(
         &mut self,
-        project: &mut ProjectDocument,
-        _cad_doc: &CadDocument,
-        _cad_revision: u64,
-        _cache: &mut ToolpathCache,
-        model_bytes: Option<(&str, &[u8])>,
+        req: DriverAllSetupsSimRequest<'_>,
     ) -> Result<Vec<DriverSimResult>, StepError> {
-        let (model_name, bytes) = require_model_bytes(model_bytes, "simulate_all_setups")?;
+        require_project_model_bytes(
+            req.project,
+            req.model_bytes,
+            req.extra_model_files,
+            "simulate_all_setups",
+        )?;
         let (_dir, _proj_path, mut session) = self.open_session_for_project(
             "bdd_mcp_sim_all",
-            project,
-            Some((model_name, bytes)),
-            None,
+            req.project,
+            req.model_bytes,
+            req.extra_model_files,
         )?;
-        let parsed: ProjectSimReportMcpJson = session.call_tool_typed(
-            "simulate",
-            json!({
-                "engine": "tri-dexel",
-                "backend": "cpu",
-                "all_setups": true,
-            }),
-        )?;
+        let has_carryover = req
+            .project
+            .setups
+            .iter()
+            .any(|s| s.carryover_from_setup_id.is_some());
+        let mut args = json!({
+            "all_setups": true,
+        });
+        if let Some(obj) = args.as_object_mut() {
+            if let Some(engine) = req.engine {
+                obj.insert("engine".to_string(), json!(sim_engine_mcp_arg(engine)));
+            } else if has_carryover {
+                obj.insert("engine".to_string(), json!("tri-dexel"));
+            }
+            if let Some(resolution) = req.resolution {
+                obj.insert(
+                    "resolution".to_string(),
+                    json!(sim_resolution_mcp_arg(resolution)),
+                );
+            }
+            if let Some(backend) = req.backend_choice {
+                let backend_arg = match backend {
+                    chip_sim::SimComputeBackendChoice::Cpu => "cpu",
+                    chip_sim::SimComputeBackendChoice::Auto => "auto",
+                    chip_sim::SimComputeBackendChoice::Gpu => "gpu",
+                };
+                obj.insert("backend".to_string(), json!(backend_arg));
+            }
+            if (req.verify_config.gouge_tol_mm - 0.05).abs() > 1e-6 {
+                obj.insert(
+                    "gouge_tol_mm".to_string(),
+                    json!(req.verify_config.gouge_tol_mm),
+                );
+            }
+        }
+        let parsed: ProjectSimReportMcpJson = session.call_tool_typed("simulate", args)?;
         if !parsed.passed {
             return Err(StepError::Assertion(
                 "MCP `simulate(all_setups=true)` reported passed=false".to_string(),
             ));
         }
-        if parsed.cumulative_error_report.is_none() {
+        if has_carryover && parsed.cumulative_error_report.is_none() {
             return Err(StepError::Assertion(
                 "MCP `simulate(all_setups=true)` missing `cumulative_error_report`".to_string(),
             ));

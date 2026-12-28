@@ -9,7 +9,6 @@ use chip_cam::{GeneratedToolpath, MotionRole, SegmentMotion3D, ToolpathSegment3D
 use chip_math::{Aabb2, DVec2};
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, ParamLength};
 use chip_project::{ProjectDocument, ToolpathCache};
-use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
 
 pub use crate::builders::{
     geometry::{box_stl_bytes, build_stored_zip_bytes, make_rect_sketch},
@@ -17,10 +16,7 @@ pub use crate::builders::{
     tools::{ball_endmill, flat_endmill, twist_drill},
 };
 use crate::{
-    driver::{
-        DriverGenerateOutcome, DriverGenerateRequest, DriverGenerateSummary, DriverSimResult,
-        DriverSimSetupRequest,
-    },
+    driver::{DriverGenerateOutcome, DriverGenerateRequest, DriverGenerateSummary},
     registry::StepError,
     world::BddWorld,
 };
@@ -107,50 +103,6 @@ pub fn generate_for_project(
     })?;
     world.mark_driver_exercised();
     Ok(outcome)
-}
-
-/// Runs [`crate::driver::BddDriver::simulate_setup`] against `world`'s active project, CAD doc,
-/// primary model bytes, and toolpath cache, allowing the caller to customize optional request
-/// flags (`initial_stock_from_part`, `smooth_preview`, `surface_finish`, etc.).
-pub fn simulate_setup_for_world_with<F>(
-    world: &mut BddWorld,
-    setup_idx: usize,
-    resolution: SimResolution,
-    engine: SimEngineKind,
-    verify_config: SimVerificationConfig,
-    configure: F,
-) -> Result<DriverSimResult, StepError>
-where
-    F: FnOnce(&mut DriverSimSetupRequest<'_>),
-{
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_ref = world
-        .primary_model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let mut req = DriverSimSetupRequest::new(
-        project,
-        setup_idx,
-        cad_doc,
-        world.cad_revision,
-        &world.toolpath_cache,
-        model_ref,
-        resolution,
-        engine,
-        verify_config,
-    );
-    req.extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
-    configure(&mut req);
-    let sim = world.driver.simulate_setup(req)?;
-    world.mark_driver_exercised();
-    Ok(sim)
 }
 
 /// Returns the [`MotionRole`] of a toolpath segment, or `None` for rapid moves.
