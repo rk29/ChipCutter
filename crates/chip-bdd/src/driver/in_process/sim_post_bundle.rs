@@ -5,25 +5,21 @@
 use std::path::Path;
 
 use chip_cad::CadDocument;
-use chip_cam::resolve_setup_fixtures_parametric;
 use chip_cli::CliRunOutput;
 use chip_machines::MachineDefinition;
 use chip_math::DVec3;
 use chip_post::PostOutputFile;
 use chip_project::{
     AllSetupsSimRequest, BundleError, ProjectDocument, ProjectIoError, ProjectSession,
-    ProjectValidationReport, SetupPostRequest, SetupSimRequest, ToolpathCache,
-    collect_ready_setup_operations, export_chipz_bundle, load_project_part_cads,
-    post_process_project_setup, resolve_setup_kinematics, simulate_all_setups,
-    simulate_project_setup, simulate_project_setup_with_parts, unpack_chipz_bundle,
-    validate_project, validate_project_with_machine, validate_project_with_machine_and_parts,
-    validate_project_with_parts,
+    ProjectValidationReport, SetupPostRequest, SetupSimRequest, ToolpathCache, export_chipz_bundle,
+    load_project_part_cads, post_process_project_setup, resolve_setup_kinematics,
+    simulate_all_setups, simulate_project_setup, simulate_project_setup_with_parts,
+    unpack_chipz_bundle, validate_project, validate_project_with_machine,
+    validate_project_with_machine_and_parts, validate_project_with_parts,
 };
 use chip_sim::{
-    SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice, SimEngineKind,
-    SimMeshOptions, SimOperationInput, SimResolution, SimStockColorMode, SimStockMesh,
-    TriDexelStock, extract_tridexel_target_from_cad, run_setup_simulation,
-    stock_shape_spec_from_cam,
+    SetupSimulationResult, SimComputeBackendChoice, SimEngineKind, SimMeshOptions, SimResolution,
+    SimStockColorMode, SimStockMesh,
 };
 
 use crate::{
@@ -89,114 +85,21 @@ impl InProcessDriver {
         &mut self,
         req: DriverSimSetupRequest<'_>,
     ) -> Result<DriverSimResult, StepError> {
-        let mut sim = if let Some(cl_ops) = req.cl_override {
-            let setup = req
-                .project
-                .setups
-                .get(req.setup_idx)
-                .ok_or_else(|| StepError::MissingState(format!("setup #{}", req.setup_idx)))?;
-            let resolved = setup
-                .resolve_with_sketches(
-                    req.cad_doc,
-                    &req.project.sketches,
-                    req.project.display_units,
-                )
-                .map_err(|e| StepError::Execution(format!("resolve setup for cl sim: {e}")))?;
-            let resolved_fixtures = if setup.fixtures.iter().any(|f| f.enabled) {
-                resolve_setup_fixtures_parametric(setup, &resolved, req.project.display_units)
-                    .map_err(|e| StepError::Execution(format!("resolve fixtures: {e}")))?
-            } else {
-                Vec::new()
-            };
-            let mut sim_ops = Vec::with_capacity(cl_ops.len());
-            for (op_id, tp) in cl_ops {
-                let op = setup
-                    .operations
-                    .iter()
-                    .find(|o| &o.id == op_id)
-                    .ok_or_else(|| StepError::MissingState(format!("op '{op_id}'")))?;
-                let tid = op
-                    .tool_id
-                    .as_ref()
-                    .ok_or_else(|| StepError::MissingState(format!("op '{op_id}' tool_id")))?;
-                let tool = req
-                    .project
-                    .tool(tid)
-                    .ok_or_else(|| StepError::MissingState(format!("tool '{}'", tid.0)))?;
-                sim_ops.push(SimOperationInput::from_operation(op, tool, tp));
-            }
-            let material = req.project.effective_workpiece_material();
-            let mut input = SetupSimulationInput::new(req.cad_doc, &resolved, &sim_ops);
-            input.target_bodies = &setup.target_bodies;
-            input.fixtures = &resolved_fixtures;
-            input.resolution = req.resolution;
-            input.engine = req.engine;
-            input.backend_choice = req.backend_choice;
-            input.verify_config = req.verify_config;
-            input.kinematics = resolve_setup_kinematics(req.project, req.setup_idx, None);
-            input.evaluate_surface_finish = req.surface_finish;
-            input.workpiece_material = Some(&material);
-            run_setup_simulation(&input)
-                .map_err(|e| StepError::Execution(format!("cl override sim failed: {e}")))?
-        } else if req.initial_stock_from_part {
-            let setup = req
-                .project
-                .setups
-                .get(req.setup_idx)
-                .ok_or_else(|| StepError::MissingState(format!("setup #{}", req.setup_idx)))?;
-            let resolved = setup
-                .resolve_with_sketches(
-                    req.cad_doc,
-                    &req.project.sketches,
-                    req.project.display_units,
-                )
-                .map_err(|e| StepError::Execution(format!("resolve setup for part sim: {e}")))?;
-            let template = TriDexelStock::from_stock_spec(
-                &stock_shape_spec_from_cam(&resolved.stock),
-                req.resolution,
-            )
-            .map_err(|e| StepError::Execution(format!("build TriDexel template: {e}")))?;
-            let init_stock = extract_tridexel_target_from_cad(
-                req.cad_doc,
-                &resolved,
-                &setup.target_bodies,
-                &template,
-            )
-            .ok_or_else(|| {
-                StepError::Execution("extract machined part stock failed".to_string())
-            })?;
-            let ready = collect_ready_setup_operations(
-                req.project,
-                req.setup_idx,
-                req.cache,
-                req.cad_revision,
-            );
-            let sim_ops: Vec<SimOperationInput<'_>> = ready
-                .iter()
-                .map(|item| {
-                    SimOperationInput::from_operation(item.op, item.tool, item.toolpath.as_ref())
-                })
-                .collect();
-            let resolved_fixtures = if setup.fixtures.iter().any(|f| f.enabled) {
-                resolve_setup_fixtures_parametric(setup, &resolved, req.project.display_units)
-                    .map_err(|e| StepError::Execution(format!("resolve fixtures: {e}")))?
-            } else {
-                Vec::new()
-            };
-            let material = req.project.effective_workpiece_material();
-            let mut input = SetupSimulationInput::new(req.cad_doc, &resolved, &sim_ops);
-            input.target_bodies = &setup.target_bodies;
-            input.fixtures = &resolved_fixtures;
-            input.resolution = req.resolution;
-            input.engine = SimEngineKind::TriDexel;
-            input.backend_choice = req.backend_choice;
-            input.verify_config = req.verify_config;
-            input.kinematics = resolve_setup_kinematics(req.project, req.setup_idx, None);
-            input.initial_stock = Some(&init_stock);
-            input.evaluate_surface_finish = req.surface_finish;
-            input.workpiece_material = Some(&material);
-            run_setup_simulation(&input)
-                .map_err(|e| StepError::Execution(format!("machined-part sim failed: {e}")))?
+        let mut sim = if req.cl_override.is_some() || req.initial_stock_from_part {
+            let mut ov = chip_project::SetupSimOverrideRequest::new(req.setup_idx);
+            ov.resolution = req.resolution;
+            ov.engine = req.engine;
+            ov.backend_choice = req.backend_choice;
+            ov.verify_config = req.verify_config;
+            ov.evaluate_surface_finish = req.surface_finish;
+            ov.cl_override = req.cl_override;
+            ov.initial_stock_from_part = req.initial_stock_from_part;
+            let qctx = chip_project::QueryContext::empty()
+                .with_primary_cad(req.cad_doc)
+                .with_toolpath_cache(req.cache, req.cad_revision);
+            chip_project::ProjectSession::new(req.project.clone())
+                .simulate_setup_with_overrides(&ov, &qctx)
+                .map_err(StepError::Execution)?
         } else {
             let mut sim_req = SetupSimRequest::new(
                 req.project,

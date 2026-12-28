@@ -7,8 +7,7 @@ use chip_cad::CadDocument;
 use chip_cam::{
     BoxAnchor27, FixtureGridPattern, FixtureKind, FixturePlateClamp, FixturePlatePin,
     FixturePlatePreset, GridCoord, Operation, OperationKind, PinWcsZDatum, ProbedPinDatumSummary,
-    ResolvedSetup, Setup, StrategyParams, WcsOriginMode, WorkOffsetSlot, grid_coord_to_xy_mm,
-    hole_kind_at,
+    Setup, StrategyParams, WcsOriginMode, WorkOffsetSlot, grid_coord_to_xy_mm, hole_kind_at,
 };
 #[cfg(test)]
 use chip_cam::{GeneratedToolpath, ResolvedFixtureSolid, check_segment_fixture_collision};
@@ -42,7 +41,7 @@ pub struct FixturePlateBddState {
     pub invalid_clamp_rejected: bool,
     pub plate_summary: Option<DriverFixturePlateSummary>,
     pub flip_outcome: Option<DriverPlateFlipOutcome>,
-    pub baseline_resolved: Option<ResolvedSetup>,
+    pub baseline_resolved: Option<chip_project::SetupInspectionReport>,
     pub ref_pin_grid: Option<GridCoord>,
     pub stock_top_datum: Option<DriverProbedPinDatum>,
     pub plate_top_datum: Option<DriverProbedPinDatum>,
@@ -295,9 +294,11 @@ fn given_setup_with_plate_and_named_ref_pin(world: &mut BddWorld) -> Result<(), 
         ],
     )?;
 
+    let baseline = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("baseline setup inspect: {e}")))?;
     let (mut project, cad_doc) = take_project_and_cad(world)?;
     let mb = model_ref(&world.primary_model_bytes);
-    let baseline = world.driver.resolve_setup(&project, 0, &cad_doc, mb)?;
     let req = DriverFixturePlateRequest {
         preset,
         pins: vec![
@@ -949,12 +950,15 @@ fn then_probed_pin_wcs_places_pin_at_zero_for_datum(
     world: &mut BddWorld,
     datum: DowelPinZDatum,
 ) -> Result<(), StepError> {
-    let base_c = need(
+    let base_insp = need(
         world.fixture_plate.baseline_resolved.as_ref(),
         "baseline_resolved",
-    )?
-    .model_aabb_wcs
-    .center();
+    )?;
+    let base_c = chip_math::DVec3::new(
+        0.5 * (base_insp.model_aabb_min_wcs[0] + base_insp.model_aabb_max_wcs[0]),
+        0.5 * (base_insp.model_aabb_min_wcs[1] + base_insp.model_aabb_max_wcs[1]),
+        0.5 * (base_insp.model_aabb_min_wcs[2] + base_insp.model_aabb_max_wcs[2]),
+    );
     let label = match datum {
         DowelPinZDatum::Stock => "StockTop",
         DowelPinZDatum::Plate => "PlateTop",

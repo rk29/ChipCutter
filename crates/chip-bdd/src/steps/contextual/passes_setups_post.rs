@@ -6,8 +6,8 @@ use chip_cad::{MeshImportOptions, load_mesh_cad_document};
 use chip_cam::{
     AdaptiveClearingParams, BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, FixtureKind,
     GeometrySelectionItem, HeightReference, HeightSpec, PocketStrategyKind, Rotary4AxisPattern,
-    RotaryAxisKind, RotaryDriveMode, RotaryPatternMode, SegmentMotion3D, SharedAvoidRegion,
-    StockAxis, StockConfig, StrategyParams, WcsOriginMode,
+    RotaryAxisKind, RotaryDriveMode, RotaryPatternMode, SharedAvoidRegion, StockAxis, StockConfig,
+    StrategyParams, WcsOriginMode,
 };
 use chip_machines::{MachineToolChangeKind, builtin_machine_definitions};
 use chip_math::{Aabb2, DVec2, DVec3, ParamLength};
@@ -492,44 +492,63 @@ fn attach_bridge_toe_clamp_across_rapids(world: &mut BddWorld) -> Result<(), Ste
             model_ref,
             extra_model_files,
         );
-        world.install_project(project);
-        let base_batch = base_batch?;
-        world.mark_driver_exercised();
+        let base_batch = match base_batch {
+            Ok(batch) => batch,
+            Err(err) => {
+                world.install_project(project);
+                return Err(err);
+            }
+        };
         if !base_batch.errors.is_empty() || base_batch.generated.is_empty() {
+            world.install_project(project);
             return Err(StepError::Execution(format!(
                 "baseline drill generation failed: {:?}",
                 base_batch.errors
             )));
         }
-        base_batch
-            .generated
-            .iter()
-            .flat_map(|(_, _, tp)| tp.segments_wcs.iter())
-            .filter(|seg| matches!(seg.motion, SegmentMotion3D::Rapid))
-            .max_by(|a, b| {
-                let la = (a.end_wcs.x - a.start_wcs.x).hypot(a.end_wcs.y - a.start_wcs.y);
-                let lb = (b.end_wcs.x - b.start_wcs.x).hypot(b.end_wcs.y - b.start_wcs.y);
-                la.total_cmp(&lb)
-            })
-            .cloned()
-            .ok_or_else(|| {
-                StepError::Execution("no horizontal rapid found between holes".to_string())
-            })?
+        let mut direct_tps = std::collections::BTreeMap::new();
+        for (_, op_id, tp) in &base_batch.generated {
+            direct_tps.insert(op_id.clone(), std::sync::Arc::clone(tp));
+        }
+        let qctx = chip_project::QueryContext::empty()
+            .with_primary_cad(cad_doc)
+            .with_toolpath_cache(&base_cache, 1)
+            .with_direct_toolpaths(&direct_tps);
+        let session = chip_project::ProjectSession::new(project.clone());
+        let mut best_rapid: Option<([f64; 3], [f64; 3], f64)> = None;
+        for (si, setup) in project.setups.iter().enumerate() {
+            for (oi, _) in setup.operations.iter().enumerate() {
+                if let Ok(chip_project::QueryOutcome::ToolpathInspection(rep)) = session.query(
+                    chip_project::ProjectQuery::InspectToolpath {
+                        setup_idx: si,
+                        op_idx: oi,
+                        include_clearances: false,
+                    },
+                    &qctx,
+                ) && let Some(cand) = rep.longest_horizontal_rapid_wcs
+                    && best_rapid.is_none_or(|cur| cand.2 > cur.2)
+                {
+                    best_rapid = Some(cand);
+                }
+            }
+        }
+        world.mark_driver_exercised();
+        world.install_project(project);
+        best_rapid.ok_or_else(|| {
+            StepError::Execution("no horizontal rapid found between holes".to_string())
+        })?
     };
 
-    let dxy = DVec2::new(
-        longest_rapid.end_wcs.x - longest_rapid.start_wcs.x,
-        longest_rapid.end_wcs.y - longest_rapid.start_wcs.y,
+    let (rapid_start, rapid_end, _len) = longest_rapid;
+    let dxy = DVec2::new(rapid_end[0] - rapid_start[0], rapid_end[1] - rapid_start[1]);
+    let mid = DVec2::new(
+        0.5 * (rapid_start[0] + rapid_end[0]),
+        0.5 * (rapid_start[1] + rapid_end[1]),
     );
-    let mid = longest_rapid.start_wcs.lerp(longest_rapid.end_wcs, 0.5);
     let perp_yaw_deg = dxy.y.atan2(dxy.x).to_degrees() + 90.0;
     let clamp_id = "bridge_clamp".to_string();
-    let mut clamp = FixtureBody::default_toe_clamp(
-        clamp_id.clone(),
-        "Bridge Toe Clamp",
-        DVec2::new(mid.x, mid.y),
-        perp_yaw_deg,
-    );
+    let mut clamp =
+        FixtureBody::default_toe_clamp(clamp_id.clone(), "Bridge Toe Clamp", mid, perp_yaw_deg);
     if let FixtureKind::ToeClamp {
         strap_length,
         strap_width,

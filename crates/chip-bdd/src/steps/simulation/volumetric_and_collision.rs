@@ -694,6 +694,13 @@ fn when_run_valid_rotary_stock_sim(world: &mut BddWorld) -> Result<(), StepError
 }
 
 fn when_run_chuck_intruding_rotary_sim(world: &mut BddWorld) -> Result<(), StepError> {
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("inspect rotary setup failed: {e}")))?;
+    let rot = insp.rotary.ok_or_else(|| {
+        StepError::Execution("rotary config missing on setup inspection".to_string())
+    })?;
+
     let project = world
         .project
         .as_ref()
@@ -707,12 +714,6 @@ fn when_run_chuck_intruding_rotary_sim(world: &mut BddWorld) -> Result<(), StepE
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let resolved = project.setups[0]
-        .resolve_with_sketches(doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve rotary setup failed: {e}")))?;
-    let rot = resolved.rotary.ok_or_else(|| {
-        StepError::Execution("rotary config missing on resolved setup".to_string())
-    })?;
     let ball_id = find_ball_endmill_id(project)?;
     let preset_id = project
         .tool(&ball_id)

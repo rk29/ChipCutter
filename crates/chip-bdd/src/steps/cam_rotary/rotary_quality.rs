@@ -290,7 +290,7 @@ pub(super) fn when_sim_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepE
 
     st.sim_checks.clear();
     let mut sim_results = Vec::with_capacity(2);
-    world.sim_results.clear();
+    world.clear_sim_results();
     for engine in [SimEngineKind::Heightmap, SimEngineKind::TriDexel] {
         let mut sim =
             simulate_project_setup(world, proj_low, &st.doc, &st.cache_low, model_ref, engine)?;
@@ -310,7 +310,7 @@ pub(super) fn when_sim_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepE
             max_allowed_mm: max_allowed,
         });
         if let Some(full) = sim.full_result.take() {
-            world.sim_results = vec![full];
+            world.set_sim_results(vec![full]);
         }
         sim_results.push(sim);
     }
@@ -686,10 +686,7 @@ pub(super) fn when_sim_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(),
         max_gouge_mm: rz2.max_gouge_mm,
         in_tol_pct: rz2.in_tol_pct,
     });
-    world.sim_results.clear();
-    if let Some(full) = sim_2lin.full_result.take() {
-        world.sim_results.push(full);
-    }
+    world.replace_sim_result(sim_2lin.full_result.take());
     world.install_project(proj_2lin.clone());
     world.cad_doc = Some(st.doc_2lin.clone());
     world.toolpath_cache = st.cache_2lin.clone();

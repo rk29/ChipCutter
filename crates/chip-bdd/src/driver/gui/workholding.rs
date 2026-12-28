@@ -4,8 +4,8 @@
 use chip_cad::CadDocument;
 use chip_cam::{
     FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlateSlotIssueKind,
-    GridCoord, InceptionJawMode, ParallelsSpec, PinWcsZDatum, ResolvedSetup, Setup,
-    SetupBlock123Spec, VBlockSpec, VisePreset, grid_coord_to_xy_mm,
+    GridCoord, InceptionJawMode, ParallelsSpec, PinWcsZDatum, Setup, SetupBlock123Spec, VBlockSpec,
+    VisePreset, grid_coord_to_xy_mm,
 };
 use chip_math::{DVec2, DVec3};
 use chip_project::{
@@ -229,16 +229,17 @@ impl GuiDriver {
                 .set_emit_probe_datum_macro_headless(setup_idx, emit_probe_datum_macro)
                 .map_err(StepError::Execution)?;
         }
-        let resolved = self
+        let insp = self
             .app
-            .resolve_active_setup_headless()
-            .map_err(|e| StepError::Execution(format!("GUI resolve setup #{setup_idx}: {e}")))?;
+            .observe_setup_inspection_headless(setup_idx)
+            .map_err(|e| StepError::Execution(format!("GUI inspect setup #{setup_idx}: {e}")))?;
         *project = self.app.project().clone();
-        let datum = resolved.probed_pin_datum.clone().ok_or_else(|| {
-            StepError::Assertion("GUI resolved setup missing probed_pin_datum summary".to_string())
+        let datum = insp.probed_pin_datum.ok_or_else(|| {
+            StepError::Assertion(
+                "GUI setup inspection missing probed_pin_datum summary".to_string(),
+            )
         })?;
         Ok(DriverProbedPinDatum {
-            resolved_setup: resolved,
             datum,
             emit_probe_datum_macro: project.setups[setup_idx].emit_probe_datum_macro,
         })
@@ -385,16 +386,39 @@ fn compute_setup_pair_pin_alignment_error_mm(
     setup1_idx: usize,
     setup2_idx: usize,
 ) -> Result<f64, StepError> {
+    let session = chip_project::ProjectSession::new(project.clone());
+    let qctx = chip_project::QueryContext::empty().with_primary_cad(cad_doc);
+    let inspect =
+        |idx: usize, label: &str| -> Result<chip_project::SetupInspectionReport, StepError> {
+            match session
+                .query(
+                    chip_project::ProjectQuery::InspectSetup { setup_idx: idx },
+                    &qctx,
+                )
+                .map_err(|e| {
+                    StepError::Execution(format!("resolve {label} for alignment check: {e}"))
+                })? {
+                chip_project::QueryOutcome::SetupInspection(rep) => Ok(rep),
+                _ => Err(StepError::Execution(format!(
+                    "unexpected QueryOutcome for {label}"
+                ))),
+            }
+        };
     let s1 = &project.setups[setup1_idx];
     let s2 = &project.setups[setup2_idx];
-    let r1 = s1
-        .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve setup1 for alignment check: {e}")))?;
-    let r2 = s2
-        .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve setup2 for alignment check: {e}")))?;
+    let r1 = inspect(setup1_idx, "setup1")?;
+    let r2 = inspect(setup2_idx, "setup2")?;
 
-    let plate_pins_world = |setup: &Setup, resolved: &ResolvedSetup| -> Vec<DVec3> {
+    let plate_pins_world = |setup: &Setup,
+                            rep: &chip_project::SetupInspectionReport|
+     -> Vec<DVec3> {
+        let shift = rep.fixture_plate_wcs_shift_xy_mm.unwrap_or([0.0, 0.0]);
+        let frame = chip_math::RigidFrame3 {
+            origin_mm: DVec3::from_array(rep.wcs_origin_world_mm),
+            x_axis: DVec3::from_array(rep.wcs_x_axis),
+            y_axis: DVec3::from_array(rep.wcs_y_axis),
+            z_axis: DVec3::from_array(rep.wcs_z_axis),
+        };
         let mut pts = Vec::new();
         for f in &setup.fixtures {
             if let FixtureKind::FixturePlate {
@@ -406,17 +430,13 @@ fn compute_setup_pair_pin_alignment_error_mm(
             } = &f.kind
             {
                 let origin = DVec2::new(
-                    origin_xy_wcs[0].value_mm + resolved.fixture_plate_wcs_shift_xy_mm.x,
-                    origin_xy_wcs[1].value_mm + resolved.fixture_plate_wcs_shift_xy_mm.y,
+                    origin_xy_wcs[0].value_mm + shift[0],
+                    origin_xy_wcs[1].value_mm + shift[1],
                 );
                 for pin in pins {
                     let xy =
                         grid_coord_to_xy_mm(origin, grid_pitch.value_mm, *hole_pattern, pin.grid);
-                    pts.push(
-                        resolved
-                            .frame
-                            .local_to_world_point(DVec3::new(xy.x, xy.y, 0.0)),
-                    );
+                    pts.push(frame.local_to_world_point(DVec3::new(xy.x, xy.y, 0.0)));
                 }
             }
         }
@@ -432,14 +452,20 @@ fn compute_setup_pair_pin_alignment_error_mm(
             w2.len()
         )));
     }
+    let r1_frame = chip_math::RigidFrame3 {
+        origin_mm: DVec3::from_array(r1.wcs_origin_world_mm),
+        x_axis: DVec3::from_array(r1.wcs_x_axis),
+        y_axis: DVec3::from_array(r1.wcs_y_axis),
+        z_axis: DVec3::from_array(r1.wcs_z_axis),
+    };
     let mut max_err = 0.0_f64;
     for p1 in &w1 {
         // Compare XY projection in Setup 1's WCS frame against nearest Setup 2 pin world point
-        let p1_l = r1.frame.world_to_local_point(*p1);
+        let p1_l = r1_frame.world_to_local_point(*p1);
         let best = w2
             .iter()
             .map(|p2| {
-                let p2_l = r1.frame.world_to_local_point(*p2);
+                let p2_l = r1_frame.world_to_local_point(*p2);
                 ((p1_l.x - p2_l.x).powi(2) + (p1_l.y - p2_l.y).powi(2)).sqrt()
             })
             .fold(f64::INFINITY, f64::min);

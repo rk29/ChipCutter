@@ -383,14 +383,29 @@ impl McpDriver {
         let _ = session.call_tool_ok("setup_set_wcs", args)?;
         *project = session.read_project_manifest()?;
 
-        let resolved = self.resolve_setup_impl(project, setup_idx, cad_doc, model_bytes)?;
-        let datum = resolved.probed_pin_datum.clone().ok_or_else(|| {
+        let empty_files = std::collections::BTreeMap::new();
+        let empty_cache = chip_project::ToolpathCache::new(1);
+        let env = crate::driver::p54_types::P54QueryEnv {
+            project: Some(project),
+            cad_doc: Some(cad_doc),
+            primary_model_bytes: model_bytes,
+            model_files: &empty_files,
+            cad_revision: 1,
+            toolpath_cache: &empty_cache,
+            sim_results: &[],
+            tool_library: None,
+            project_dir: None,
+            has_simulated_setup: false,
+        };
+        let insp = self
+            .query_setup_inspection_impl(&env, setup_idx)?
+            .map_err(|e| StepError::Execution(format!("MCP setup inspect failed: {e}")))?;
+        let datum = insp.probed_pin_datum.ok_or_else(|| {
             StepError::Assertion(
                 "MCP `setup_inspect` missing `probed_pin_datum` summary".to_string(),
             )
         })?;
         Ok(DriverProbedPinDatum {
-            resolved_setup: resolved,
             datum,
             emit_probe_datum_macro: project.setups[setup_idx].emit_probe_datum_macro,
         })

@@ -1087,7 +1087,10 @@ fn apply_male_inlay_plug(world: &mut BddWorld) -> Result<(), StepError> {
         DVec2::new(-hx + arm, hy),
         DVec2::new(-hx, hy),
     ]);
-    let artwork_aabb = l_shape.exact_aabb();
+    let artwork_aabb = chip_math::Aabb2 {
+        min: DVec2::new(-hx, -hy),
+        max: DVec2::new(hx, hy),
+    };
     let mirrored_solid_probe = DVec2::new(hx - 0.5 * arm, hy - 0.5 * arm);
     let unmirrored_only_probe = DVec2::new(-hx + 0.5 * arm, hy - 0.5 * arm);
 

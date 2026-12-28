@@ -48,7 +48,7 @@ use chip_cad::{
 };
 use chip_cam::{
     CamError, InceptionJawMode, OperationKind, ParallelsSpec, PinWcsZDatum, ReachAnalysisResult,
-    ResolvedSetup, RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation, SetupBlock123Spec,
+    RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation, SetupBlock123Spec,
     SetupModelTransform, StockTransform, VBlockSpec, VisePreset,
 };
 use chip_cli::CliRunOutput;
@@ -629,15 +629,6 @@ pub trait BddDriver {
         &mut self,
         config_dir: &Path,
     ) -> Result<Vec<MachineDefinition>, StepError>;
-
-    /// Resolves a Setup's WCS frame, stock AABB, model AABB, and rotary envelope.
-    fn resolve_setup(
-        &mut self,
-        project: &ProjectDocument,
-        setup_idx: usize,
-        cad_doc: &CadDocument,
-        model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<ResolvedSetup, StepError>;
 
     /// Authors a stock-linked parametric sketch with perimeter rectangle and bolt circle pattern.
     fn author_parametric_sketch(

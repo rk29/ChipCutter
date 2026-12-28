@@ -1,11 +1,10 @@
 //! Dedicated Setup, WCS, Stock, and Workholding BDD scenario state and expectation types.
 
 use chip_cam::{
-    BoxAnchor27, ParallelsSpec, ResolvedSetup, ResolvedStockGeometry, RotaryAxisKind, Setup,
-    SetupBlock123Spec, StockAxis, VBlockSpec,
+    BoxAnchor27, ParallelsSpec, RotaryAxisKind, Setup, SetupBlock123Spec, StockAxis, VBlockSpec,
 };
 use chip_math::{Aabb2, DVec2, DVec3};
-use chip_project::{FlipJigConfig, SoftJawConfig};
+use chip_project::{FlipJigConfig, SetupInspectionReport, SoftJawConfig};
 use chip_sketch::SketchLayer;
 
 use crate::driver::{DriverFlipJigOutcome, DriverSoftJawOutcome};
@@ -20,9 +19,9 @@ pub struct SetupsState {
     pub wcs_anchor: Option<BoxAnchor27>,
     pub wcs_extra_offset_mm: DVec3,
     pub wcs_margins_xy_z: [f64; 6],
-    pub resolved_setup: Option<ResolvedSetup>,
-    pub baseline_resolved_setup: Option<ResolvedSetup>,
-    pub stock_mode_checks: Vec<(String, ResolvedStockGeometry, StockExpectation)>,
+    pub resolved_setup: Option<SetupInspectionReport>,
+    pub baseline_resolved_setup: Option<SetupInspectionReport>,
+    pub stock_mode_checks: Vec<(String, SetupInspectionReport, StockExpectation)>,
     pub fixture_model_id: Option<String>,
     pub keepout_box_aabb_wcs: Option<Aabb2>,
     pub keepout_clearance_mm: f64,
@@ -37,15 +36,15 @@ pub struct SetupsState {
     pub tilted_expected_dims_mm: [f64; 3],
     pub tilted_allowances_mm: [f64; 3],
     pub tilted_setup: Option<Setup>,
-    pub tilted_resolved: Option<ResolvedSetup>,
+    pub tilted_resolved: Option<SetupInspectionReport>,
     pub pure2d_stock_dims_mm: [f64; 3],
     pub pure2d_initial_xy: DVec2,
     pub pure2d_moved_xy: DVec2,
     pub pure2d_setup: Option<Setup>,
     pub pure2d_sketch: Option<SketchLayer>,
-    pub pure2d_first_resolved: Option<ResolvedSetup>,
+    pub pure2d_first_resolved: Option<SetupInspectionReport>,
     pub pure2d_first_hole_wcs: Option<DVec3>,
-    pub pure2d_second_resolved: Option<ResolvedSetup>,
+    pub pure2d_second_resolved: Option<SetupInspectionReport>,
     pub pure2d_second_hole_wcs: Option<DVec3>,
 
     // Expanded Workholding Fixtures

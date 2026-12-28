@@ -313,7 +313,7 @@ impl PrefixSnapshot {
             toolpath_cache: world.toolpath_cache.clone(),
             active_setup_idx: world.active_setup_idx,
             cursor: Box::new(world.cursor.clone()),
-            sim_results: world.sim_results.clone(),
+            sim_results: world.sim_results_slice().to_vec(),
             driver_sim_results: world.driver_sim_results.clone(),
             posted_files: world.posted_files.clone(),
             step_integrity: world.step_integrity.clone().map(Box::new),
@@ -379,7 +379,7 @@ impl PrefixSnapshot {
         world.toolpath_cache = self.toolpath_cache.clone();
         world.active_setup_idx = self.active_setup_idx;
         world.cursor = (*self.cursor).clone();
-        world.sim_results = self.sim_results.clone();
+        world.set_sim_results(self.sim_results.clone());
         world.driver_sim_results = self.driver_sim_results.clone();
         world.posted_files = self.posted_files.clone();
         world.step_integrity = self.step_integrity.as_deref().cloned();

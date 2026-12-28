@@ -1,7 +1,9 @@
 //! Driver-neutral request, observation, metrology, and scenario-state DTOs for Phase 49 (`p49-m6`).
 
+#[cfg(test)]
 use chip_cam::{GeneratedToolpath, SegmentMotion3D};
 use chip_gui::SimToolMesh;
+#[cfg(test)]
 use chip_math::DVec2;
 use chip_tools::{
     AnalyticCutterEnvelope, CutterGeometry, FusionImportReport, ProfileStation, ProfileZone, Tool,
@@ -226,6 +228,7 @@ pub fn measure_3d_mesh_max_deviation_mm(tool: &Tool, mesh: &SimToolMesh) -> f64 
 /// Computes the maximum upper-cone or tip radial gouge (`mm`) of `tp` against the vertical side
 /// walls of a rectangular boss `[boss_min_xy, boss_max_xy] × [deck_z, boss_top_z]` using the
 /// canonical [`AnalyticCutterEnvelope`] of `tool`.
+#[cfg(test)]
 #[must_use]
 pub fn compute_tapered_boss_wall_max_gouge_mm(
     tp: &GeneratedToolpath,

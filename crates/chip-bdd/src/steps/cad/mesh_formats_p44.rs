@@ -658,6 +658,11 @@ pub(super) fn then_rejects_oversized_3mf_archive(world: &mut BddWorld) -> Result
 }
 
 fn when_sim_and_export_stock_binary_stl(world: &mut BddWorld) -> Result<(), StepError> {
+    let active_setup_idx = world.active_setup_idx;
+    let setup_rep = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, active_setup_idx))?
+        .map_err(|e| StepError::Execution(format!("inspect setup for STL export: {e}")))?;
+
     let project = world
         .project
         .as_ref()
@@ -670,15 +675,6 @@ fn when_sim_and_export_stock_binary_stl(world: &mut BddWorld) -> Result<(), Step
     let model_ref = model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
-
-    // Resolve setup to capture exact expected stock XY & faced Z bounds.
-    let setup = project
-        .setups
-        .get(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    let resolved = setup
-        .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve setup for STL export: {e}")))?;
 
     let mut req = DriverSimSetupRequest::new(
         project,
@@ -723,13 +719,12 @@ fn when_sim_and_export_stock_binary_stl(world: &mut BddWorld) -> Result<(), Step
     world.mark_driver_exercised();
 
     // After facing, stock XY matches initial stock AABB and top Z is faced down to model top Z.
-    let stock_aabb = resolved.stock.aabb_wcs();
     let expected_aabb = Aabb3::new(
-        DVec3::new(stock_aabb.min.x, stock_aabb.min.y, stock_aabb.min.z),
+        DVec3::from_array(setup_rep.stock_aabb_min_wcs),
         DVec3::new(
-            stock_aabb.max.x,
-            stock_aabb.max.y,
-            resolved.model_aabb_wcs.max.z,
+            setup_rep.stock_aabb_max_wcs[0],
+            setup_rep.stock_aabb_max_wcs[1],
+            setup_rep.model_aabb_max_wcs[2],
         ),
     );
 

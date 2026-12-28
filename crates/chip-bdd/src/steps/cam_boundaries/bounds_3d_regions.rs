@@ -140,14 +140,12 @@ fn resolve_model_bbox_boundary_pair(world: &BddWorld) -> Result<ModelBboxBoundar
         resolve_3d_boundary_config_detailed(&surface, &resolved, &empty_sel, &cfg_sides, tool_r);
 
     let bay_probe = DVec2::new(0.0, y_end - 0.45 * bay_depth);
-    let nb_bounds = res_sides.nominal_region.regions.first().map(|r| {
-        let b = r.outer_ccw.exact_aabb();
-        (b.min.x, b.max.x)
-    });
-    let eb_bounds = res_sides.effective_region.regions.first().map(|r| {
-        let b = r.outer_ccw.exact_aabb();
-        (b.min.x, b.max.x)
-    });
+    let nb_bounds = res_sides
+        .nominal_bounds_xy()
+        .map(|(min_xy, max_xy)| (min_xy[0], max_xy[0]));
+    let eb_bounds = res_sides
+        .effective_bounds_xy()
+        .map(|(min_xy, max_xy)| (min_xy[0], max_xy[0]));
 
     Ok(ModelBboxBoundaryEval {
         half_x,

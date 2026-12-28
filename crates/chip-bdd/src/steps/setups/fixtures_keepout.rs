@@ -75,9 +75,6 @@ fn when_add_workholding_fixtures_and_fixture_model(world: &mut BddWorld) -> Resu
         DVec2::new(clamp_x, clamp_y),
         &fix_model_id,
     )?;
-    let resolved = project.setups[0]
-        .resolve_with_sketches(doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve setup with fixtures: {e}")))?;
     world.mark_driver_exercised();
 
     // Under CLI and MCP drivers, materialize both part and fixture-role STEP files in a workspace
@@ -109,6 +106,9 @@ fn when_add_workholding_fixtures_and_fixture_model(world: &mut BddWorld) -> Resu
     }
 
     world.install_project(project);
+    let resolved = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("inspect setup with fixtures: {e}")))?;
     world.setups_state.fixture_model_id = Some(fix_model_id);
     world.setups_state.resolved_setup = Some(resolved);
     Ok(())
@@ -155,24 +155,27 @@ fn then_target_part_bounds_unpolluted_by_fixtures(world: &mut BddWorld) -> Resul
     let insp = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
         .map_err(|e| StepError::Assertion(format!("fixture query_setup_inspection failed: {e}")))?;
+    let m_min_before = chip_math::DVec3::from_array(before.model_aabb_min_wcs);
+    let m_max_before = chip_math::DVec3::from_array(before.model_aabb_max_wcs);
+    let s_min_before = chip_math::DVec3::from_array(before.stock_aabb_min_wcs);
+    let s_max_before = chip_math::DVec3::from_array(before.stock_aabb_max_wcs);
     let m_min_after = chip_math::DVec3::from_array(insp.model_aabb_min_wcs);
     let m_max_after = chip_math::DVec3::from_array(insp.model_aabb_max_wcs);
     let s_min_after = chip_math::DVec3::from_array(insp.stock_aabb_min_wcs);
     let s_max_after = chip_math::DVec3::from_array(insp.stock_aabb_max_wcs);
 
-    let model_diff = (before.model_aabb_wcs.min - m_min_after)
+    let model_diff = (m_min_before - m_min_after)
         .abs()
-        .max((before.model_aabb_wcs.max - m_max_after).abs())
+        .max((m_max_before - m_max_after).abs())
         .max_element();
     if model_diff > 1e-4 {
         return Err(StepError::Assertion(format!(
             "target part bounds shifted by {model_diff:.6} mm after adding fixtures"
         )));
     }
-    let stock_before = before.stock.aabb_wcs();
-    let stock_diff = (stock_before.min - s_min_after)
+    let stock_diff = (s_min_before - s_min_after)
         .abs()
-        .max((stock_before.max - s_max_after).abs())
+        .max((s_max_before - s_max_after).abs())
         .max_element();
     if stock_diff > 1e-4 {
         return Err(StepError::Assertion(format!(

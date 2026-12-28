@@ -512,10 +512,7 @@ fn when_run_setup_sim_with_surface_finish(world: &mut BddWorld) -> Result<(), St
 
     let mut sim = world.driver.simulate_setup(req)?;
     world.mark_driver_exercised();
-    world.sim_results.clear();
-    if let Some(full) = sim.full_result.take() {
-        world.sim_results.push(full);
-    }
+    world.replace_sim_result(sim.full_result.take());
     world.driver_sim_results = vec![sim];
     Ok(())
 }

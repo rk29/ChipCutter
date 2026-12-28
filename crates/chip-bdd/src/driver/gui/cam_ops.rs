@@ -2,7 +2,7 @@
 //! authoring, typography, and shared keepout headless GUI actions.
 
 use chip_cad::CadDocument;
-use chip_cam::{CamError, ResolvedSetup};
+use chip_cam::CamError;
 use chip_math::{ArcPolyline2D, DisplayUnit, ParamLength};
 use chip_project::{ProjectDocument, ToolpathCache};
 use chip_sketch::{
@@ -107,19 +107,6 @@ impl GuiDriver {
             .map_err(StepError::Execution)?;
         *project = self.app.project().clone();
         Ok(dirty_ids)
-    }
-
-    pub(super) fn resolve_setup_impl(
-        &mut self,
-        project: &ProjectDocument,
-        setup_idx: usize,
-        cad_doc: &CadDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<ResolvedSetup, StepError> {
-        self.install_scene_for_driver(project, cad_doc, 1, &ToolpathCache::new(16), setup_idx);
-        self.app
-            .resolve_active_setup_headless()
-            .map_err(|e| StepError::Execution(format!("GUI resolve_setup failed: {e}")))
     }
 
     pub(super) fn author_parametric_sketch_impl(

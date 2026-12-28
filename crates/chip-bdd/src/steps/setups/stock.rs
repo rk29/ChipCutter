@@ -1,6 +1,8 @@
 //! Stock modes, stock validation, and multi-setup carryover BDD steps (Domain 3, Scenarios 3–5).
 
-use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, ResolvedStockGeometry, StockAxis, StockConfig};
+#[cfg(test)]
+use chip_cam::ResolvedStockGeometry;
+use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, StockAxis, StockConfig};
 use chip_math::{DVec3, ParamLength};
 
 use super::{
@@ -223,35 +225,31 @@ fn when_resolve_setup_with_stock_mode(
         }
     };
 
-    let mut proj_copy = world
+    let saved_project = world
         .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?
-        .clone();
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-
+        .take()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut proj_copy = saved_project.clone();
     proj_copy.setups[0].stock = cfg;
-    let resolved = world.driver.resolve_setup(&proj_copy, 0, doc, model_ref)?;
-    let obs_bounds = format!("{:?}", resolved.stock.aabb_wcs().size());
+
+    world.install_project(proj_copy);
+    let insp_res = world.query_with_driver(|drv, env| drv.query_setup_inspection(env, 0));
+    world.install_project(saved_project);
+    let insp =
+        insp_res?.map_err(|e| StepError::Execution(format!("stock setup inspect failed: {e}")))?;
+    let obs_bounds = format!("{:?}", insp.stock_size_mm);
     world.setups_state.stock_mode_checks.clear();
     world
         .setups_state
         .stock_mode_checks
-        .push((label.clone(), resolved.stock, exp));
+        .push((label.clone(), insp, exp));
     world.record_observation(format!("stock_{label}_size_mm"), obs_bounds);
-    world.mark_driver_exercised();
     Ok(())
 }
 
 /// Verifies a single resolved stock geometry against its [`StockExpectation`].
 /// Exposed publicly for negative unit tests.
+#[cfg(test)]
 pub fn verify_resolved_stock_matches_expectation(
     label: &str,
     stock: &ResolvedStockGeometry,
@@ -306,6 +304,64 @@ pub fn verify_resolved_stock_matches_expectation(
     Ok(())
 }
 
+/// Verifies a [`chip_project::SetupInspectionReport`]'s stock readout against its [`StockExpectation`].
+pub fn verify_setup_inspection_stock_matches_expectation(
+    label: &str,
+    report: &chip_project::SetupInspectionReport,
+    exp: &StockExpectation,
+) -> Result<(), StepError> {
+    let tol = 0.05;
+    if let Some(exp_sz) = exp.expected_size_xyz {
+        let act_sz = DVec3::from_array(report.stock_size_mm);
+        if (act_sz - exp_sz).abs().max_element() > tol {
+            return Err(StepError::Assertion(format!(
+                "{label} box size {act_sz:?} does not match expected {exp_sz:?} (tol={tol})"
+            )));
+        }
+    }
+    if let Some(exp_axis) = exp.expected_cylinder_axis {
+        if !report.stock_kind.contains("cylinder") {
+            return Err(StepError::Assertion(format!(
+                "{label} resolved to '{}' instead of cylinder",
+                report.stock_kind
+            )));
+        }
+        let radius_mm = report.stock_cylinder_radius_mm.ok_or_else(|| {
+            StepError::Assertion(format!("{label} cylinder missing stock_cylinder_radius_mm"))
+        })?;
+        let act_len = report.stock_cylinder_length_mm.ok_or_else(|| {
+            StepError::Assertion(format!("{label} cylinder missing stock_cylinder_length_mm"))
+        })?;
+        if let Some(exp_r) = exp.expected_radius_mm
+            && (radius_mm - exp_r).abs() > tol
+        {
+            return Err(StepError::Assertion(format!(
+                "{label} cylinder radius {radius_mm:.4} mm != expected {exp_r:.4} mm"
+            )));
+        }
+        if let Some(exp_len) = exp.expected_length_mm
+            && (act_len - exp_len).abs() > tol
+        {
+            return Err(StepError::Assertion(format!(
+                "{label} cylinder length {act_len:.4} mm != expected {exp_len:.4} mm"
+            )));
+        }
+        let dia = 2.0 * radius_mm;
+        let expected_box = match exp_axis {
+            StockAxis::X => DVec3::new(act_len, dia, dia),
+            StockAxis::Y => DVec3::new(dia, act_len, dia),
+            StockAxis::Z => DVec3::new(dia, dia, act_len),
+        };
+        let actual_box = DVec3::from_array(report.stock_size_mm);
+        if (actual_box - expected_box).abs().max_element() > tol {
+            return Err(StepError::Assertion(format!(
+                "{label} cylinder AABB {actual_box:?} does not match expected axis {exp_axis:?} ({expected_box:?})"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn then_resolved_stock_mode_matches_bounds(
     world: &mut BddWorld,
     mode: SetupStockModeChoice,
@@ -316,7 +372,7 @@ fn then_resolved_stock_mode_matches_bounds(
         SetupStockModeChoice::RelativeCylinder => "RelativeCylinder",
         SetupStockModeChoice::FixedCylinder => "FixedCylinder",
     };
-    let (label, stock, exp) = world
+    let (label, report, exp) = world
         .setups_state
         .stock_mode_checks
         .first()
@@ -326,7 +382,7 @@ fn then_resolved_stock_mode_matches_bounds(
             "expected resolved stock mode '{expected_label}', got '{label}'"
         )));
     }
-    verify_resolved_stock_matches_expectation(label, stock, exp)
+    verify_setup_inspection_stock_matches_expectation(label, report, exp)
 }
 
 /// Verifies a specific [`StockValidationErrorKind`] against `report`.

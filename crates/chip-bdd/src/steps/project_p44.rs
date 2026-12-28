@@ -1154,11 +1154,31 @@ fn when_generate_opened_builtin_samples(world: &mut BddWorld) -> Result<(), Step
                 outcome.errors
             )));
         }
-        let non_empty_count = outcome
-            .generated
-            .iter()
-            .filter(|(_, _, tp)| !tp.segments_wcs.is_empty())
-            .count();
+        let mut direct_tps = std::collections::BTreeMap::new();
+        for (_, op_id, tp) in &outcome.generated {
+            direct_tps.insert(op_id.clone(), std::sync::Arc::clone(tp));
+        }
+        let qctx = chip_project::QueryContext::empty()
+            .with_primary_cad(&cad_doc)
+            .with_toolpath_cache(&local_cache, 1)
+            .with_direct_toolpaths(&direct_tps);
+        let session = chip_project::ProjectSession::new(project.clone());
+        let mut non_empty_count = 0usize;
+        for setup_idx in 0..project.setups.len() {
+            if let Ok(chip_project::QueryOutcome::ToolpathSummary(rep)) = session.query(
+                chip_project::ProjectQuery::InspectToolpathSummary {
+                    setup_idx,
+                    op_idx: None,
+                },
+                &qctx,
+            ) {
+                non_empty_count += rep
+                    .operations
+                    .iter()
+                    .filter(|o| o.segment_count > 0)
+                    .count();
+            }
+        }
         if non_empty_count == 0 {
             return Err(StepError::Assertion(format!(
                 "built-in sample '{slug}' generated 0 non-empty toolpaths"

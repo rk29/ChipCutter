@@ -512,15 +512,29 @@ impl CliDriver {
         }
 
         let proj = reload_project(&proj_path, "imported SVG project")?;
-        let sketch = proj.sketches.into_iter().next().ok_or_else(|| {
+        let sketch_id = proj.sketches.first().map(|s| s.id.clone()).ok_or_else(|| {
             StepError::Assertion("`chipcutter import-2d` wrote 0 sketches for SVG".to_string())
         })?;
 
         // Read the SVG viewBox/width/height scaled by `25.4 / dpi` for canvas_size_mm consistency.
         let canvas_size_mm = extract_svg_canvas_mm(svg_bytes, dpi).unwrap_or_else(|| {
-            let b = sketch.exact_aabb();
-            DVec2::new(b.max.x, b.max.y)
+            match chip_project::ProjectSession::new(proj.clone()).query(
+                chip_project::ProjectQuery::InspectSketch {
+                    sketch_id: sketch_id.clone(),
+                    measure_pair: None,
+                    setup_idx: None,
+                },
+                &chip_project::QueryContext::empty(),
+            ) {
+                Ok(chip_project::QueryOutcome::SketchInspection(rep)) if rep.has_geometry => {
+                    DVec2::new(rep.aabb_max_xy[0], rep.aabb_max_xy[1])
+                }
+                _ => DVec2::ZERO,
+            }
         });
+        let sketch = proj.sketches.into_iter().next().ok_or_else(|| {
+            StepError::Assertion("`chipcutter import-2d` wrote 0 sketches for SVG".to_string())
+        })?;
 
         Ok(Ok(SvgImportReport {
             sketch,

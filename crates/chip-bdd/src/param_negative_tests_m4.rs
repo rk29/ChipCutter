@@ -1,11 +1,11 @@
 //! Negative assertion unit tests for every newly consolidated parameterized `Then`
 //! template introduced in Milestone `p39-m4` (zero `.unwrap()` / `.expect()` per workspace lints).
 
-use chip_cad::{CadDocument, FaceId, MeasureSnapTarget, MeasurementResult, TopologyGraph};
+use chip_cad::{FaceId, MeasureSnapTarget, MeasurementResult, TopologyGraph};
 use chip_cam::{
     GridCoord, MachinabilityCheckKind, MachinabilityFinding, MachinabilitySeverity, Operation,
     OperationKind, OperationMachinabilityReport, OperationStatus, PinWcsZDatum,
-    ProbedPinDatumSummary, ReachAnalysisResult, Setup, WorkOffsetSlot,
+    ProbedPinDatumSummary, ReachAnalysisResult,
 };
 use chip_gui::app::status_bar::{STATUS_BAR_HEIGHT, StatusBarMcpPillState, StatusBarSnapshot};
 use chip_machines::{
@@ -557,14 +557,7 @@ fn negative_m4_gcode_dialect_thread_mill_and_inch_drill_templates_reject_defects
     let mut w = fresh_world("neg_m4/post");
 
     // Probed-pin headers missing XY offset and probe macro
-    let mut dummy_setup = Setup::new("s1", "Setup 1", WorkOffsetSlot::G54);
-    let resolved_setup =
-        match dummy_setup.resolve(&CadDocument::empty(), chip_math::DisplayUnit::Millimeter) {
-            Ok(rs) => rs,
-            Err(e) => panic!("resolve empty setup: {e}"),
-        };
     w.fixture_plate.center_wcs_datum = Some(DriverProbedPinDatum {
-        resolved_setup,
         datum: ProbedPinDatumSummary {
             fixture_id: "fix_plate".to_string(),
             fixture_name: "Modular Plate".to_string(),

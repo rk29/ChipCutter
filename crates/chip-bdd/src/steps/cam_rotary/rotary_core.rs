@@ -440,7 +440,6 @@ fn then_wrapped_2d_pocket_centerline_locked(world: &mut BddWorld) -> Result<(), 
         .wrap_pocket
         .as_ref()
         .ok_or_else(|| StepError::MissingState("wrap_pocket".to_string()))?
-        .resolved_rotary
         .center_wcs;
     let rep = world
         .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, false))?
@@ -458,7 +457,7 @@ fn then_wrapped_2d_pocket_span_and_radius(world: &mut BddWorld) -> Result<(), St
             .as_ref()
             .ok_or_else(|| StepError::MissingState("wrap_pocket".to_string()))?;
         (
-            st.resolved_rotary.center_wcs.z,
+            st.center_wcs.z,
             st.pocket_arc_height_mm,
             st.tool_radius_mm,
             st.wrap_radius_mm,

@@ -268,14 +268,25 @@ impl InProcessDriver {
         }
         setup.emit_probe_datum_macro = emit_probe_datum_macro;
 
-        let resolved = project.setups[setup_idx]
-            .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
-            .map_err(|e| StepError::Execution(format!("resolve setup #{setup_idx}: {e}")))?;
-        let datum = resolved.probed_pin_datum.clone().ok_or_else(|| {
-            StepError::Assertion("resolved setup missing probed_pin_datum summary".to_string())
+        let qctx = chip_project::QueryContext::empty().with_primary_cad(cad_doc);
+        let insp = match chip_project::ProjectSession::new(project.clone())
+            .query(
+                chip_project::ProjectQuery::InspectSetup { setup_idx },
+                &qctx,
+            )
+            .map_err(|e| StepError::Execution(format!("resolve setup #{setup_idx}: {e}")))?
+        {
+            chip_project::QueryOutcome::SetupInspection(rep) => rep,
+            _ => {
+                return Err(StepError::Execution(
+                    "unexpected QueryOutcome for InspectSetup".to_string(),
+                ));
+            }
+        };
+        let datum = insp.probed_pin_datum.ok_or_else(|| {
+            StepError::Assertion("setup inspection missing probed_pin_datum summary".to_string())
         })?;
         Ok(DriverProbedPinDatum {
-            resolved_setup: resolved,
             datum,
             emit_probe_datum_macro: project.setups[setup_idx].emit_probe_datum_macro,
         })

@@ -3,7 +3,7 @@
 use chip_cad::{CadDocument, SurfaceKind};
 use chip_cam::{
     AxisAnchor, BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, Setup, StockConfig, WcsAxisRef,
-    WcsOrientationMode, WcsOriginMode, WorkOffsetSlot, resolve_sketch_world_frame,
+    WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_math::{Aabb3, DVec2, DVec3, ParamLength};
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
@@ -142,9 +142,10 @@ fn when_align_wcs_to_tilted_face_and_edge(world: &mut BddWorld) -> Result<(), St
     }
     proj.setups = vec![setup.clone()];
 
-    let resolved = world.driver.resolve_setup(&proj, 0, doc, model_ref)?;
-    world.mark_driver_exercised();
     world.install_project(proj);
+    let resolved = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("tilted setup inspect failed: {e}")))?;
     world.setups_state.tilted_setup = Some(setup);
     world.setups_state.tilted_resolved = Some(resolved);
     Ok(())
@@ -296,12 +297,23 @@ fn when_resolve_pure2d_before_edit(world: &mut BddWorld) -> Result<(), StepError
     let mut proj1 = ProjectDocument::new("Pure-2D Bar Project");
     proj1.setups = vec![setup];
     proj1.sketches = vec![sk.clone()];
-    let rs1 = world.driver.resolve_setup(&proj1, 0, &doc, None)?;
-    world.mark_driver_exercised();
-    let sk_frame1 = resolve_sketch_world_frame(false, &sk, &rs1);
-    let hole1_wcs = rs1
-        .frame
-        .world_to_local_point(sk_frame1.local_to_world_point(DVec3::new(x1, y1, 0.0)));
+    world.install_project(proj1.clone());
+    world.cad_doc = Some(doc.clone());
+    let rs1 = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("pure2d setup inspect 1 failed: {e}")))?;
+    let readout1 = chip_project::ProjectSession::new(proj1)
+        .extract_setup_sketch_regions(
+            0,
+            &sk.id,
+            &chip_project::QueryContext::empty().with_primary_cad(&doc),
+        )
+        .map_err(|e| StepError::Execution(format!("extract pure2d sketch frame 1: {e}")))?;
+    let hole1_wcs = readout1.setup_wcs_frame.world_to_local_point(
+        readout1
+            .sketch_world_frame
+            .local_to_world_point(DVec3::new(x1, y1, 0.0)),
+    );
 
     world.setups_state.pure2d_first_resolved = Some(rs1);
     world.setups_state.pure2d_first_hole_wcs = Some(hole1_wcs);
@@ -349,14 +361,24 @@ fn when_resolve_pure2d_after_edit(world: &mut BddWorld) -> Result<(), StepError>
     let mut proj2 = ProjectDocument::new("Pure-2D Bar Project");
     proj2.setups = vec![setup];
     proj2.sketches = vec![sk.clone()];
-    let rs2 = world.driver.resolve_setup(&proj2, 0, &doc, None)?;
-    world.mark_driver_exercised();
-    let sk_frame2 = resolve_sketch_world_frame(false, &sk, &rs2);
-    let hole2_wcs = rs2
-        .frame
-        .world_to_local_point(sk_frame2.local_to_world_point(DVec3::new(moved.x, moved.y, 0.0)));
+    world.install_project(proj2.clone());
+    world.cad_doc = Some(doc.clone());
+    let rs2 = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("pure2d setup inspect 2 failed: {e}")))?;
+    let readout2 = chip_project::ProjectSession::new(proj2)
+        .extract_setup_sketch_regions(
+            0,
+            &sk.id,
+            &chip_project::QueryContext::empty().with_primary_cad(&doc),
+        )
+        .map_err(|e| StepError::Execution(format!("extract pure2d sketch frame 2: {e}")))?;
+    let hole2_wcs = readout2.setup_wcs_frame.world_to_local_point(
+        readout2
+            .sketch_world_frame
+            .local_to_world_point(DVec3::new(moved.x, moved.y, 0.0)),
+    );
 
-    world.install_project(proj2);
     world.setups_state.pure2d_second_resolved = Some(rs2);
     world.setups_state.pure2d_second_hole_wcs = Some(hole2_wcs);
     Ok(())
@@ -375,11 +397,15 @@ fn then_verify_pure2d_stock_bounds_stationary(world: &mut BddWorld) -> Result<()
         .map_err(|e| StepError::Assertion(format!("pure-2d query_setup_inspection failed: {e}")))?;
 
     let expected_aabb = Aabb3::new(DVec3::new(-0.5 * w, -d, -h), DVec3::new(0.5 * w, 0.0, 0.0));
-    let aabb1 = rs1.stock.aabb_wcs();
+    let aabb1 = Aabb3::new(
+        DVec3::from_array(rs1.stock_aabb_min_wcs),
+        DVec3::from_array(rs1.stock_aabb_max_wcs),
+    );
     let aabb2 = Aabb3::new(
         DVec3::from_array(insp2.stock_aabb_min_wcs),
         DVec3::from_array(insp2.stock_aabb_max_wcs),
     );
+    let origin1 = DVec3::from_array(rs1.wcs_origin_world_mm);
     let origin2 = DVec3::from_array(insp2.wcs_origin_world_mm);
     if aabb1.min.distance(expected_aabb.min) > 1e-6 || aabb1.max.distance(expected_aabb.max) > 1e-6
     {
@@ -387,13 +413,12 @@ fn then_verify_pure2d_stock_bounds_stationary(world: &mut BddWorld) -> Result<()
             "initial Pure-2D stock AABB {aabb1:?} does not match expected {expected_aabb:?}"
         )));
     }
-    if rs1.frame.origin_mm.distance(origin2) > 1e-6
+    if origin1.distance(origin2) > 1e-6
         || aabb1.min.distance(aabb2.min) > 1e-6
         || aabb1.max.distance(aabb2.max) > 1e-6
     {
         return Err(StepError::Assertion(format!(
-            "Pure-2D fixed-box stock or WCS origin shifted after sketch edit: origin1={:?}, origin2={origin2:?}, aabb1={aabb1:?}, aabb2={aabb2:?}",
-            rs1.frame.origin_mm,
+            "Pure-2D fixed-box stock or WCS origin shifted after sketch edit: origin1={origin1:?}, origin2={origin2:?}, aabb1={aabb1:?}, aabb2={aabb2:?}",
         )));
     }
     Ok(())

@@ -5,8 +5,7 @@ use std::collections::BTreeMap;
 
 use chip_cad::{FaceId, MeasureSnapTarget, MeasurementResult, MeshUnitKind};
 use chip_cam::{
-    FixturePlatePreset, GeneratedToolpath, PinWcsZDatum, ProbedPinDatumSummary, ReachIssueKind,
-    ReachSeverity, RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryUnwindMode, StockAxis,
+    FixturePlatePreset, GeneratedToolpath, PinWcsZDatum, ReachIssueKind, ReachSeverity,
 };
 use chip_machines::MachineDefinition;
 use chip_math::{DVec2, DVec3};
@@ -403,62 +402,6 @@ pub(super) struct MachineCliJson {
     pub(super) is_builtin: bool,
     #[serde(flatten)]
     pub(super) machine: MachineDefinition,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct AabbCliJson {
-    pub(super) min: [f64; 3],
-    pub(super) max: [f64; 3],
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct FrameCliJson {
-    pub(super) origin_world_mm: [f64; 3],
-    pub(super) x_axis: [f64; 3],
-    pub(super) y_axis: [f64; 3],
-    pub(super) z_axis: [f64; 3],
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct RotaryEnvelopeCliJson {
-    pub(super) mode: RotaryDriveMode,
-    pub(super) axis: RotaryAxisKind,
-    pub(super) direction: RotaryDirection,
-    pub(super) axis_letter: char,
-    pub(super) center_wcs: [f64; 3],
-    pub(super) stock_u_min_mm: f64,
-    pub(super) stock_u_max_mm: f64,
-    pub(super) stock_outer_radius_mm: f64,
-    pub(super) clearance_radius_mm: f64,
-    pub(super) chuck_end_positive: bool,
-    pub(super) chuck_u_min_mm: f64,
-    pub(super) chuck_u_max_mm: f64,
-    pub(super) chuck_radius_mm: f64,
-    pub(super) unwind_mode: RotaryUnwindMode,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct StockCylinderCliJson {
-    pub(super) axis: StockAxis,
-    pub(super) center_wcs: [f64; 3],
-    pub(super) radius_mm: f64,
-    pub(super) min_axial_mm: f64,
-    pub(super) max_axial_mm: f64,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct SetupInspectCliJson {
-    pub(super) wcs_frame: FrameCliJson,
-    pub(super) stock_aabb_wcs: AabbCliJson,
-    #[serde(default)]
-    pub(super) stock_cylinder: Option<StockCylinderCliJson>,
-    pub(super) model_aabb_wcs: AabbCliJson,
-    pub(super) clearance_z_wcs: f64,
-    pub(super) retract_z_wcs: f64,
-    #[serde(default)]
-    pub(super) rotary_envelope: Option<RotaryEnvelopeCliJson>,
-    #[serde(default)]
-    pub(super) probed_pin_datum: Option<ProbedPinDatumSummary>,
 }
 
 #[derive(Debug, Deserialize)]

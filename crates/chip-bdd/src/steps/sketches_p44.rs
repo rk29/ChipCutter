@@ -799,14 +799,23 @@ pub(crate) fn then_rejects_corrupt_font_file(world: &mut BddWorld) -> Result<(),
 }
 
 fn polylines_aabb(polys: &[ArcPolyline2D]) -> Aabb2 {
-    let mut aabb = Aabb2::EMPTY;
-    for poly in polys {
-        let bb = poly.exact_aabb();
-        if bb.is_valid() {
-            aabb = aabb.union(&bb);
-        }
+    let mut tmp = SketchLayer::new("tmp_bounds", "Bounds", "setup_1");
+    for (idx, poly) in polys.iter().enumerate() {
+        tmp.entities.push(chip_sketch::SketchEntityEntry {
+            id: format!("e_{idx}"),
+            name: format!("e_{idx}"),
+            sub_layer: None,
+            is_construction: false,
+            entity: chip_sketch::SketchEntity::new_polyline(poly.clone()),
+        });
     }
-    aabb
+    match chip_sketch::inspect_sketch_layer(&tmp, None, None, None) {
+        Ok(rep) if rep.has_geometry => Aabb2 {
+            min: DVec2::new(rep.aabb_min_xy[0], rep.aabb_min_xy[1]),
+            max: DVec2::new(rep.aabb_max_xy[0], rep.aabb_max_xy[1]),
+        },
+        _ => Aabb2::EMPTY,
+    }
 }
 
 fn then_custom_font_typography_aligned_rotated_spaced(

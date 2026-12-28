@@ -8,7 +8,7 @@ use chip_cam::{
     GeometrySelectionItem, Operation, OperationKind, Setup, StockConfig, StrategyParams,
     WorkOffsetSlot,
 };
-use chip_math::{Aabb2, DVec2, DVec3, DisplayUnit, ParamLength};
+use chip_math::{Aabb2, DVec2, DisplayUnit, ParamLength};
 use chip_post::{PostUnits, resolve_post_profile};
 use chip_project::{BackplotStockSpec, ProjectDocument};
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
@@ -163,29 +163,23 @@ fn given_pure_2d_curved_text_setup(world: &mut BddWorld) -> Result<(), StepError
     };
 
     let sketch = build_curved_outline_text_sketch(&setup.id)?;
+    let sketch_id = sketch.id.clone();
     let empty_cad = CadDocument::empty();
-    let resolved = setup
-        .resolve_with_sketches(
-            &empty_cad,
-            std::slice::from_ref(&sketch),
-            DisplayUnit::Millimeter,
-        )
-        .map_err(|e| StepError::Execution(format!("resolve pure-2d vcarve setup: {e}")))?;
-
-    let mut art_box = Aabb2::EMPTY;
-    for reg in &sketch.regions {
-        let local_bb = reg.outer_ccw.exact_aabb();
-        for p in [
-            DVec3::new(local_bb.min.x, local_bb.min.y, 0.0),
-            DVec3::new(local_bb.max.x, local_bb.max.y, 0.0),
-        ] {
-            let wcs = resolved.frame.world_to_local_point(p);
-            art_box.extend_point(DVec2::new(wcs.x, wcs.y));
-        }
-    }
 
     project.sketches.push(sketch);
     project.setups.push(setup);
+
+    let qctx = chip_project::QueryContext::empty().with_primary_cad(&empty_cad);
+    let readout = chip_project::ProjectSession::new(project.clone())
+        .extract_setup_sketch_regions(0, &sketch_id, &qctx)
+        .map_err(|e| StepError::Execution(format!("extract pure-2d vcarve sketch regions: {e}")))?;
+    let art_box = readout
+        .regions_bounds_wcs_xy_mm
+        .map(|(lo, hi)| Aabb2 {
+            min: DVec2::new(lo[0], lo[1]),
+            max: DVec2::new(hi[0], hi[1]),
+        })
+        .unwrap_or(Aabb2::EMPTY);
 
     world.install_project(project);
     world.cad_doc = Some(empty_cad);

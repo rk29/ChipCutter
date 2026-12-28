@@ -591,14 +591,38 @@ fn given_project_with_initial_step_and_hole_op(world: &mut BddWorld) -> Result<(
         &AtomicBool::new(false),
     )
     .map_err(|e| StepError::Execution(format!("generate Rev 1 hole toolpath: {e}")))?;
-    if tp_v1.segments_wcs.is_empty() {
+    let op_id = hole_op.id.clone();
+    hole_op.runtime_status = OperationStatus::Clean;
+    setup.operations.push(hole_op);
+    project.setups = vec![setup];
+
+    let mut direct_tps = std::collections::BTreeMap::new();
+    direct_tps.insert(op_id, std::sync::Arc::new(tp_v1));
+    let qctx = chip_project::QueryContext::empty()
+        .with_primary_cad(&doc_v1)
+        .with_direct_toolpaths(&direct_tps);
+    let seg_count = match chip_project::ProjectSession::new(project.clone()).query(
+        chip_project::ProjectQuery::InspectToolpathSummary {
+            setup_idx: 0,
+            op_idx: Some(0),
+        },
+        &qctx,
+    ) {
+        Ok(chip_project::QueryOutcome::ToolpathSummary(rep)) => {
+            rep.operations.first().map_or(0, |o| o.segment_count)
+        }
+        Ok(_) => 0,
+        Err(e) => {
+            return Err(StepError::Execution(format!(
+                "inspect Rev 1 hole toolpath summary: {e}"
+            )));
+        }
+    };
+    if seg_count == 0 {
         return Err(StepError::Execution(
             "Rev 1 hole operation generated zero segments".to_string(),
         ));
     }
-    hole_op.runtime_status = OperationStatus::Clean;
-    setup.operations.push(hole_op);
-    project.setups = vec![setup];
 
     world.install_project(project);
     world.cad_doc = Some(doc_v1);

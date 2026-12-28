@@ -390,7 +390,7 @@ fn seed_synthetic_sim_world(id: &str, diagnostics: Vec<SimDiagnostic>) -> BddWor
     proj.setups = vec![setup];
     world.install_project(proj);
     world.cad_doc = Some(empty_doc);
-    world.sim_results.push(sim);
+    world.record_sim_result(sim);
     world.driver_sim_results.push(make_driver_sim(diagnostics));
     world
 }

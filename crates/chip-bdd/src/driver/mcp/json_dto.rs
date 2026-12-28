@@ -4,8 +4,7 @@ use std::collections::BTreeMap;
 
 use chip_cad::MeshUnitKind;
 use chip_cam::{
-    FixturePlatePreset, GeneratedToolpath, PinWcsZDatum, ProbedPinDatumSummary, ReachIssueKind,
-    ReachSeverity, RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryUnwindMode, StockAxis,
+    FixturePlatePreset, GeneratedToolpath, PinWcsZDatum, ReachIssueKind, ReachSeverity,
 };
 use chip_project::{ProjectMachinabilityReport, ValidationDiagnostic};
 use chip_sim::{SimDiagnostic, SimEngineKind, SimResolution};
@@ -216,65 +215,6 @@ pub(super) struct ReachReportMcpJson {
     pub(super) face_issues: Vec<ReachFaceIssueMcpJson>,
     #[serde(default)]
     pub(super) edge_issues: Vec<ReachEdgeIssueMcpJson>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct FrameMcpJson {
-    pub(super) origin_mm: [f64; 3],
-    pub(super) x_axis: [f64; 3],
-    pub(super) y_axis: [f64; 3],
-    pub(super) z_axis: [f64; 3],
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct RotaryEnvelopeMcpJson {
-    pub(super) mode: RotaryDriveMode,
-    pub(super) axis: RotaryAxisKind,
-    pub(super) direction: RotaryDirection,
-    pub(super) axis_letter: char,
-    pub(super) center_wcs: [f64; 3],
-    pub(super) stock_u_min_mm: f64,
-    pub(super) stock_u_max_mm: f64,
-    pub(super) stock_outer_radius_mm: f64,
-    pub(super) clearance_radius_mm: f64,
-    pub(super) chuck_end_positive: bool,
-    pub(super) chuck_u_min_mm: f64,
-    pub(super) chuck_u_max_mm: f64,
-    pub(super) chuck_radius_mm: f64,
-    #[serde(default)]
-    pub(super) tailstock_tip_u_mm: Option<f64>,
-    pub(super) unwind_mode: RotaryUnwindMode,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct StockCylinderMcpJson {
-    pub(super) axis: StockAxis,
-    pub(super) center_wcs: [f64; 3],
-    pub(super) radius_mm: f64,
-    pub(super) min_axial_mm: f64,
-    pub(super) max_axial_mm: f64,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct SetupResolvedMcpJson {
-    pub(super) wcs_frame: FrameMcpJson,
-    pub(super) stock_aabb_min_wcs: [f64; 3],
-    pub(super) stock_aabb_max_wcs: [f64; 3],
-    #[serde(default)]
-    pub(super) stock_cylinder: Option<StockCylinderMcpJson>,
-    pub(super) model_aabb_min_wcs: [f64; 3],
-    pub(super) model_aabb_max_wcs: [f64; 3],
-    pub(super) clearance_z_wcs: f64,
-    pub(super) retract_z_wcs: f64,
-    #[serde(default)]
-    pub(super) rotary_envelope: Option<RotaryEnvelopeMcpJson>,
-    #[serde(default)]
-    pub(super) probed_pin_datum: Option<ProbedPinDatumSummary>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct SetupInspectMcpJson {
-    pub(super) resolved: Option<SetupResolvedMcpJson>,
 }
 
 #[derive(Debug, Deserialize)]

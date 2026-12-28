@@ -4,11 +4,8 @@
 use std::{fs, sync::Arc};
 
 use chip_cad::CadDocument;
-use chip_cam::{
-    CamError, OperationStatus, ResolvedRotaryConfig, ResolvedSetup, ResolvedStockGeometry,
-    RotaryAxisKind, StockAxis,
-};
-use chip_math::{Aabb3, ArcPolyline2D, DVec2, DVec3, RigidFrame3};
+use chip_cam::{CamError, OperationStatus};
+use chip_math::ArcPolyline2D;
 use chip_project::{ProjectDocument, compute_operation_input_hash};
 use chip_sketch::{SketchFontSource, SketchTextSpec, TextHAlign, TextVAlign};
 use chip_tools::{FusionImportError, FusionImportReport, ToolLibrary};
@@ -20,7 +17,7 @@ use crate::{
         cli::{
             CliDriver, cli_error_text,
             json_dto::{
-                ClExportBundleCliJson, GenerateReportCliJson, OpEditCliJson, SetupInspectCliJson,
+                ClExportBundleCliJson, GenerateReportCliJson, OpEditCliJson,
                 SketchExtractMisalignedCliJson, hershey_cli_name, synthetic_json_error,
             },
             parse_cli_json, reload_project, require_project_model_bytes, run_cli, run_cli_json,
@@ -249,100 +246,6 @@ impl CliDriver {
         }
         *project = reloaded;
         Ok(parsed.invalidated_op_ids)
-    }
-
-    pub(super) fn resolve_setup_impl(
-        &mut self,
-        project: &ProjectDocument,
-        setup_idx: usize,
-        _cad_doc: &CadDocument,
-        model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<ResolvedSetup, StepError> {
-        require_project_model_bytes(project, model_bytes, None, "resolve_setup")?;
-        let (_dir, proj_path) =
-            self.write_project_and_optional_model("bdd_cli_setup_inspect", project, model_bytes)?;
-        let setup_id = setup_id_at(project, setup_idx)?;
-        let proj_arg = proj_path.to_string_lossy();
-
-        let parsed: SetupInspectCliJson = run_cli_json(
-            &[
-                "setup", "inspect", &proj_arg, "--setup", &setup_id, "--json",
-            ],
-            "setup inspect --json",
-        )?;
-        let v3 = |a: [f64; 3]| DVec3::new(a[0], a[1], a[2]);
-        let stock_aabb = Aabb3::new(v3(parsed.stock_aabb_wcs.min), v3(parsed.stock_aabb_wcs.max));
-        let model_aabb = Aabb3::new(v3(parsed.model_aabb_wcs.min), v3(parsed.model_aabb_wcs.max));
-        let rotary = parsed.rotary_envelope.map(|r| ResolvedRotaryConfig {
-            mode: r.mode,
-            axis: r.axis,
-            direction: r.direction,
-            axis_letter: r.axis_letter,
-            center_wcs: v3(r.center_wcs),
-            stock_u_min: r.stock_u_min_mm,
-            stock_u_max: r.stock_u_max_mm,
-            stock_outer_radius_mm: r.stock_outer_radius_mm,
-            clearance_radius_mm: r.clearance_radius_mm,
-            chuck_end_positive: r.chuck_end_positive,
-            chuck_u_min: r.chuck_u_min_mm,
-            chuck_u_max: r.chuck_u_max_mm,
-            chuck_radius_mm: r.chuck_radius_mm,
-            tailstock_tip_u_mm: None,
-            unwind_mode: r.unwind_mode,
-        });
-        let stock = if let Some(cyl) = parsed.stock_cylinder {
-            ResolvedStockGeometry::Cylinder {
-                axis: cyl.axis,
-                center_wcs: v3(cyl.center_wcs),
-                axis_dir_wcs: cyl.axis.unit_vec(),
-                radius_mm: cyl.radius_mm,
-                min_axial_mm: cyl.min_axial_mm,
-                max_axial_mm: cyl.max_axial_mm,
-                aabb_wcs: stock_aabb,
-            }
-        } else if let Some(ref rot) = rotary {
-            let axis = match rot.axis {
-                RotaryAxisKind::XAxis => StockAxis::X,
-                RotaryAxisKind::YAxis => StockAxis::Y,
-                RotaryAxisKind::ZAxis => StockAxis::Z,
-            };
-            ResolvedStockGeometry::Cylinder {
-                axis,
-                center_wcs: stock_aabb.center(),
-                axis_dir_wcs: axis.unit_vec(),
-                radius_mm: rot.stock_outer_radius_mm,
-                min_axial_mm: rot.stock_u_min,
-                max_axial_mm: rot.stock_u_max,
-                aabb_wcs: stock_aabb,
-            }
-        } else {
-            ResolvedStockGeometry::axis_aligned_box(stock_aabb)
-        };
-
-        let fixture_plate_wcs_shift_xy_mm = if let Some(ref datum) = parsed.probed_pin_datum
-            && datum.wcs_anchored_to_pin
-        {
-            DVec2::new(stock_aabb.center().x, stock_aabb.center().y)
-        } else {
-            DVec2::ZERO
-        };
-
-        Ok(ResolvedSetup {
-            frame: RigidFrame3 {
-                origin_mm: v3(parsed.wcs_frame.origin_world_mm),
-                x_axis: v3(parsed.wcs_frame.x_axis),
-                y_axis: v3(parsed.wcs_frame.y_axis),
-                z_axis: v3(parsed.wcs_frame.z_axis),
-            },
-            model_pose: RigidFrame3::IDENTITY,
-            model_aabb_wcs: model_aabb,
-            stock,
-            rotary,
-            clearance_z_wcs: parsed.clearance_z_wcs,
-            retract_z_wcs: parsed.retract_z_wcs,
-            fixture_plate_wcs_shift_xy_mm,
-            probed_pin_datum: parsed.probed_pin_datum,
-        })
     }
 
     pub(super) fn author_parametric_sketch_impl(

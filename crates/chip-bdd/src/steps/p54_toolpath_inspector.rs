@@ -1318,6 +1318,7 @@ mod tests {
             arc_xz_count: 0,
             arc_yz_count: 0,
             vcarve_corner_ramp_angle_deg: None,
+            longest_horizontal_rapid_wcs: None,
         }
     }
 

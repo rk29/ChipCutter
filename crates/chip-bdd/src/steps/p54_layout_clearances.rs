@@ -819,6 +819,7 @@ mod tests {
             retract_z_wcs: 5.0,
             rotary: None,
             probed_pin_datum: None,
+            fixture_plate_wcs_shift_xy_mm: None,
             placement_count: 1,
             enabled_fixture_count: 0,
             operation_count: 0,

@@ -61,11 +61,10 @@ impl<'a> P54QueryEnv<'a> {
             model_files: &world.model_files,
             cad_revision: world.cad_revision,
             toolpath_cache: &world.toolpath_cache,
-            sim_results: &world.sim_results,
+            sim_results: world.sim_results_slice(),
             tool_library: None,
             project_dir: None,
-            has_simulated_setup: !world.driver_sim_results.is_empty()
-                || !world.sim_results.is_empty(),
+            has_simulated_setup: world.has_any_simulated_setup(),
         }
     }
 

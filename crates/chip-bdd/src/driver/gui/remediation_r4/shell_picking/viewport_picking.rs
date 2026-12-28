@@ -489,15 +489,15 @@ pub(crate) fn run_viewport_picking_sketch_tabs_measure_gizmo(
     app.sync_viewport_scene_state_headless();
 
     let sketch_world_pt = if let Some((doc, _)) = app.effective_cad_doc_and_rev()
-        && let Ok(rs) = app.project().setups[0].resolve_with_sketches(
-            doc,
-            &app.project().sketches,
-            app.project().display_units,
-        )
-        && let Some(sk_ref) = app.project().sketches.iter().find(|s| s.id == "sk_vp_pick")
-    {
-        let wf = chip_cam::resolve_sketch_world_frame_with_doc(doc, sk_ref, &rs);
-        wf.local_to_world_point(DVec3::new(12.0, 0.0, 0.0))
+        && let Ok(readout) = chip_project::ProjectSession::new(app.project().clone())
+            .extract_setup_sketch_regions(
+                0,
+                "sk_vp_pick",
+                &chip_project::QueryContext::empty().with_primary_cad(doc),
+            ) {
+        readout
+            .sketch_world_frame
+            .local_to_world_point(DVec3::new(12.0, 0.0, 0.0))
     } else {
         app.highlight()
             .wcs_frame
@@ -764,44 +764,43 @@ pub(crate) fn run_viewport_picking_sketch_tabs_measure_gizmo(
 
 fn resolve_contour_tab_point(app: &ChipCutterApp, contour_idx: usize, fallback: DVec3) -> DVec3 {
     let mut pt = fallback;
-    if let Some((doc, _)) = app.effective_cad_doc_and_rev()
-        && let Ok(rs) = app.project().setups[0].resolve_with_sketches(
-            doc,
-            &app.project().sketches,
-            app.project().display_units,
-        )
-        && let Ok(sum) = chip_cam::extract_selection_features_with_sketches(
-            doc,
-            &app.project().sketches,
-            &rs,
-            &app.project().setups[0].operations[contour_idx].selections,
-        )
-    {
-        for feat in &sum.features {
-            match feat {
-                chip_cam::ExtractedFeature25D::Contour {
-                    polyline_wcs,
-                    min_z_wcs,
-                    ..
-                } if polyline_wcs.closed && !polyline_wcs.segments.is_empty() => {
-                    let v0 = polyline_wcs.segments[0].start();
-                    pt = rs
-                        .frame
-                        .local_to_world_point(DVec3::new(v0.x, v0.y, *min_z_wcs));
-                    break;
+    if let Some((doc, _)) = app.effective_cad_doc_and_rev() {
+        let session = chip_project::ProjectSession::new(app.project().clone());
+        let qctx = chip_project::QueryContext::empty().with_primary_cad(doc);
+        if let Ok(chip_project::QueryOutcome::SetupInspection(insp)) = session.query(
+            chip_project::ProjectQuery::InspectSetup { setup_idx: 0 },
+            &qctx,
+        ) && let Ok(Ok(sum)) =
+            session.extract_operation_selection_features(0, contour_idx, &qctx)
+        {
+            let frame = chip_math::RigidFrame3 {
+                origin_mm: DVec3::from_array(insp.wcs_origin_world_mm),
+                x_axis: DVec3::from_array(insp.wcs_x_axis),
+                y_axis: DVec3::from_array(insp.wcs_y_axis),
+                z_axis: DVec3::from_array(insp.wcs_z_axis),
+            };
+            for feat in &sum.features {
+                match feat {
+                    chip_cam::ExtractedFeature25D::Contour {
+                        polyline_wcs,
+                        min_z_wcs,
+                        ..
+                    } if polyline_wcs.closed && !polyline_wcs.segments.is_empty() => {
+                        let v0 = polyline_wcs.segments[0].start();
+                        pt = frame.local_to_world_point(DVec3::new(v0.x, v0.y, *min_z_wcs));
+                        break;
+                    }
+                    chip_cam::ExtractedFeature25D::PlanarFace {
+                        outer_boundary_wcs,
+                        face_z_wcs,
+                        ..
+                    } if outer_boundary_wcs.closed && !outer_boundary_wcs.segments.is_empty() => {
+                        let v0 = outer_boundary_wcs.segments[0].start();
+                        pt = frame.local_to_world_point(DVec3::new(v0.x, v0.y, *face_z_wcs));
+                        break;
+                    }
+                    _ => {}
                 }
-                chip_cam::ExtractedFeature25D::PlanarFace {
-                    outer_boundary_wcs,
-                    face_z_wcs,
-                    ..
-                } if outer_boundary_wcs.closed && !outer_boundary_wcs.segments.is_empty() => {
-                    let v0 = outer_boundary_wcs.segments[0].start();
-                    pt = rs
-                        .frame
-                        .local_to_world_point(DVec3::new(v0.x, v0.y, *face_z_wcs));
-                    break;
-                }
-                _ => {}
             }
         }
     }

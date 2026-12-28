@@ -263,15 +263,26 @@ impl CliDriver {
         // (matching `FlipJigPlan::flip_centerline_mm` to IEEE-754 precision; any asymmetry in the
         // pin set still fails both the CLI-reported `max_symmetry_error_mm` and pairwise mirroring).
         let flip_centerline_mm = if pin_centers.is_empty() {
-            let resolved_s1 = reloaded.setups[0]
-                .resolve_with_sketches(cad_doc, &reloaded.sketches, reloaded.display_units)
-                .map_err(|e| {
-                    StepError::Execution(format!("resolve setup 1 for centerline: {e}"))
-                })?;
-            let part_center = resolved_s1.model_aabb_wcs.center();
+            let qctx = chip_project::QueryContext::empty().with_primary_cad(cad_doc);
+            let rep = match chip_project::ProjectSession::new(reloaded.clone())
+                .query(
+                    chip_project::ProjectQuery::InspectSetup { setup_idx: 0 },
+                    &qctx,
+                )
+                .map_err(|e| StepError::Execution(format!("resolve setup 1 for centerline: {e}")))?
+            {
+                chip_project::QueryOutcome::SetupInspection(rep) => rep,
+                _ => {
+                    return Err(StepError::Execution(
+                        "unexpected QueryOutcome for InspectSetup".to_string(),
+                    ));
+                }
+            };
+            let part_cx = 0.5 * (rep.model_aabb_min_wcs[0] + rep.model_aabb_max_wcs[0]);
+            let part_cy = 0.5 * (rep.model_aabb_min_wcs[1] + rep.model_aabb_max_wcs[1]);
             match config.flip_axis {
-                FlipAxis::XAxis => part_center.y,
-                FlipAxis::YAxis => part_center.x,
+                FlipAxis::XAxis => part_cy,
+                FlipAxis::YAxis => part_cx,
             }
         } else {
             let mut v_min = f64::INFINITY;
@@ -516,14 +527,29 @@ impl CliDriver {
 
         *project = reload_project(&proj_path, "after set-wcs")?;
 
-        let resolved = self.resolve_setup_impl(project, setup_idx, cad_doc, model_bytes)?;
-        let datum = resolved.probed_pin_datum.clone().ok_or_else(|| {
+        let empty_files = std::collections::BTreeMap::new();
+        let empty_cache = chip_project::ToolpathCache::new(1);
+        let env = crate::driver::p54_types::P54QueryEnv {
+            project: Some(project),
+            cad_doc: Some(cad_doc),
+            primary_model_bytes: model_bytes,
+            model_files: &empty_files,
+            cad_revision: 1,
+            toolpath_cache: &empty_cache,
+            sim_results: &[],
+            tool_library: None,
+            project_dir: None,
+            has_simulated_setup: false,
+        };
+        let insp = self
+            .query_setup_inspection_impl(&env, setup_idx)?
+            .map_err(|e| StepError::Execution(format!("CLI setup inspect failed: {e}")))?;
+        let datum = insp.probed_pin_datum.ok_or_else(|| {
             StepError::Assertion(
                 "`setup inspect --json` missing probed_pin_datum summary".to_string(),
             )
         })?;
         Ok(DriverProbedPinDatum {
-            resolved_setup: resolved,
             datum,
             emit_probe_datum_macro: project.setups[setup_idx].emit_probe_datum_macro,
         })

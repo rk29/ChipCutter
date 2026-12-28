@@ -431,11 +431,22 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
                 };
                 project.sketches.push(sk_part);
                 project.sketches.push(sk_avoid);
-                let rs = project.setups[setup_idx]
-                    .resolve_with_sketches(&cad_empty, &project.sketches, DisplayUnit::Millimeter)
+                let qctx = chip_project::QueryContext::empty().with_primary_cad(&cad_empty);
+                let insp = match chip_project::ProjectSession::new(project.clone())
+                    .query(
+                        chip_project::ProjectQuery::InspectSetup { setup_idx },
+                        &qctx,
+                    )
                     .map_err(|e| {
                         StepError::Execution(format!("resolve contour keepout setup: {e}"))
-                    })?;
+                    })? {
+                    chip_project::QueryOutcome::SetupInspection(rep) => rep,
+                    _ => {
+                        return Err(StepError::Execution(
+                            "unexpected QueryOutcome for InspectSetup".to_string(),
+                        ));
+                    }
+                };
                 let op = &mut project.setups[setup_idx].operations[op_idx];
                 op.selections = vec![sketch_layer_all("sk_part")];
                 op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
@@ -443,7 +454,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
                 op.strategy = Some(StrategyParams::Contour2D(Contour2DParams::default()));
                 op.avoid.selections.push(sketch_layer_all("sk_avoid"));
                 op.avoid.radial_clearance = ParamLength::from_mm(radial_clr);
-                (rs.frame.origin_mm.x, rs.frame.origin_mm.y)
+                (insp.wcs_origin_world_mm[0], insp.wcs_origin_world_mm[1])
             };
 
             world
@@ -484,11 +495,22 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
                 };
                 project.sketches.push(sk_v);
                 project.sketches.push(sk_v_avoid);
-                let rs = project.setups[setup_idx]
-                    .resolve_with_sketches(&cad_empty, &project.sketches, DisplayUnit::Millimeter)
+                let qctx = chip_project::QueryContext::empty().with_primary_cad(&cad_empty);
+                let insp = match chip_project::ProjectSession::new(project.clone())
+                    .query(
+                        chip_project::ProjectQuery::InspectSetup { setup_idx },
+                        &qctx,
+                    )
                     .map_err(|e| {
                         StepError::Execution(format!("resolve vcarve keepout setup: {e}"))
-                    })?;
+                    })? {
+                    chip_project::QueryOutcome::SetupInspection(rep) => rep,
+                    _ => {
+                        return Err(StepError::Execution(
+                            "unexpected QueryOutcome for InspectSetup".to_string(),
+                        ));
+                    }
+                };
                 let op = &mut project.setups[setup_idx].operations[op_idx];
                 op.selections = vec![sketch_layer_all("sk_vstrip")];
                 op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
@@ -496,7 +518,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
                 op.strategy = Some(StrategyParams::VCarve(VCarveParams::default()));
                 op.avoid.selections.push(sketch_layer_all("sk_vavoid"));
                 op.avoid.radial_clearance = ParamLength::from_mm(radial_clr);
-                (rs.frame.origin_mm.x, rs.frame.origin_mm.y)
+                (insp.wcs_origin_world_mm[0], insp.wcs_origin_world_mm[1])
             };
 
             world

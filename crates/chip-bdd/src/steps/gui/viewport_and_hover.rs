@@ -519,7 +519,7 @@ fn given_open_carryover_project_with_sketches_toolpaths_and_sim(
     world.install_project(project);
     world.cad_doc = Some(doc);
     world.active_setup_idx = 1; // Inspect the carryover-chained Setup 2!
-    world.sim_results = sims;
+    world.set_sim_results(sims);
     Ok(())
 }
 
@@ -536,8 +536,7 @@ fn when_continuously_orbit_pan_zoom_viewport(world: &mut BddWorld) -> Result<(),
     );
     let sim_res = Arc::new(
         world
-            .sim_results
-            .get(world.active_setup_idx)
+            .sim_result_at(world.active_setup_idx)
             .cloned()
             .ok_or_else(|| StepError::MissingState("active setup sim result".to_string()))?,
     );

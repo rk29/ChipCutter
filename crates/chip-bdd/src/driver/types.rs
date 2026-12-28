@@ -9,7 +9,7 @@ use std::{
 use chip_cad::{CadDocument, EdgeId, FaceId, MeasurementResult, OrientedEdgeUse, PickTarget};
 use chip_cam::{
     FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixturePlateSlotIssue,
-    GeneratedToolpath, GridCoord, ProbedPinDatumSummary, ResolvedSetup,
+    GeneratedToolpath, GridCoord, ProbedPinDatumSummary,
 };
 use chip_machines::MachineDefinition;
 use chip_math::{DVec2, DVec3};
@@ -750,7 +750,6 @@ pub struct DriverFixturePlateSummary {
 /// Driver-neutral resolved probed dowel-pin datum summary.
 #[derive(Debug, Clone)]
 pub struct DriverProbedPinDatum {
-    pub resolved_setup: ResolvedSetup,
     pub datum: ProbedPinDatumSummary,
     pub emit_probe_datum_macro: bool,
 }

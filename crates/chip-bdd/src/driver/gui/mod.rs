@@ -45,8 +45,8 @@ use chip_cad::{
 };
 use chip_cam::{
     CamError, InceptionJawMode, OperationKind, ParallelsSpec, PinWcsZDatum, ReachAnalysisResult,
-    ResolvedSetup, RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation, SetupBlock123Spec,
-    StockTransform, VBlockSpec, VisePreset,
+    RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation, SetupBlock123Spec, StockTransform,
+    VBlockSpec, VisePreset,
 };
 use chip_cli::CliRunOutput;
 use chip_gui::app::ChipCutterApp;
@@ -609,16 +609,6 @@ impl BddDriver for GuiDriver {
         config_dir: &Path,
     ) -> Result<Vec<MachineDefinition>, StepError> {
         self.list_machine_profiles_impl(config_dir)
-    }
-
-    fn resolve_setup(
-        &mut self,
-        project: &ProjectDocument,
-        setup_idx: usize,
-        cad_doc: &CadDocument,
-        model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<ResolvedSetup, StepError> {
-        self.resolve_setup_impl(project, setup_idx, cad_doc, model_bytes)
     }
 
     fn author_parametric_sketch(

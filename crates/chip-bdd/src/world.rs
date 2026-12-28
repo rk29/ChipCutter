@@ -121,7 +121,7 @@ pub struct BddWorld {
     pub active_setup_idx: usize,
     /// Composable contextual builder cursor, `ModelFeatures`, semantic tags, and `ContextSimPlan`.
     pub cursor: WorldCursor,
-    pub sim_results: Vec<SetupSimulationResult>,
+    sim_results: Vec<SetupSimulationResult>,
     pub driver_sim_results: Vec<DriverSimResult>,
     pub posted_files: Vec<PostOutputFile>,
 
@@ -403,6 +403,50 @@ impl BddWorld {
     /// Marks that a real driver action was exercised during this scenario execution.
     pub fn mark_driver_exercised(&mut self) {
         self.driver_invoked = true;
+    }
+
+    /// Returns a read-only slice of cached full simulation results (for driver query envs and
+    /// prefix-cache snapshots).
+    #[must_use]
+    pub(crate) fn sim_results_slice(&self) -> &[SetupSimulationResult] {
+        &self.sim_results
+    }
+
+    /// Returns the cached full simulation result for `setup_idx`, if present.
+    #[must_use]
+    pub(crate) fn sim_result_at(&self, setup_idx: usize) -> Option<&SetupSimulationResult> {
+        self.sim_results.get(setup_idx)
+    }
+
+    /// Returns `true` when at least one setup simulation has completed on the active driver or
+    /// cached in-process simulation state.
+    #[must_use]
+    pub(crate) fn has_any_simulated_setup(&self) -> bool {
+        !self.driver_sim_results.is_empty() || !self.sim_results.is_empty()
+    }
+
+    /// Clears all cached full simulation results.
+    pub(crate) fn clear_sim_results(&mut self) {
+        self.sim_results.clear();
+    }
+
+    /// Replaces the cached full simulation results vector.
+    pub(crate) fn set_sim_results(&mut self, results: Vec<SetupSimulationResult>) {
+        self.sim_results = results;
+    }
+
+    /// Appends a full simulation result to the world cache.
+    #[cfg(test)]
+    pub(crate) fn record_sim_result(&mut self, result: SetupSimulationResult) {
+        self.sim_results.push(result);
+    }
+
+    /// Replaces the cached full simulation results with an optional single setup result.
+    pub(crate) fn replace_sim_result(&mut self, result: Option<SetupSimulationResult>) {
+        self.sim_results.clear();
+        if let Some(full) = result {
+            self.sim_results.push(full);
+        }
     }
 
     /// Executes a read-only Phase 54 driver query with clean split borrows across `self.driver`

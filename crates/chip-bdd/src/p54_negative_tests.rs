@@ -182,6 +182,7 @@ fn empty_toolpath_report() -> ToolpathInspectionReport {
         arc_xz_count: 0,
         arc_yz_count: 0,
         vcarve_corner_ramp_angle_deg: None,
+        longest_horizontal_rapid_wcs: None,
     }
 }
 
@@ -209,6 +210,7 @@ fn empty_setup_inspection() -> SetupInspectionReport {
         retract_z_wcs: 5.0,
         rotary: None,
         probed_pin_datum: None,
+        fixture_plate_wcs_shift_xy_mm: None,
         placement_count: 0,
         enabled_fixture_count: 0,
         operation_count: 0,

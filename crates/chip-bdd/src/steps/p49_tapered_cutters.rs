@@ -1728,7 +1728,7 @@ fn then_gpu_rotary_matches_cpu_volume_parity(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_tapered_ball_no_boss_wall_gouge(
     tp: &chip_cam::GeneratedToolpath,
     tool: &Tool,

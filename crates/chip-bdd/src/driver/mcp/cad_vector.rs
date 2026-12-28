@@ -426,7 +426,7 @@ impl McpDriver {
         }
 
         let proj = session.read_project_manifest()?;
-        let sketch = proj.sketches.into_iter().next().ok_or_else(|| {
+        let sketch_id = proj.sketches.first().map(|s| s.id.clone()).ok_or_else(|| {
             StepError::Assertion("MCP `cad_import_2d` wrote 0 sketches for SVG".to_string())
         })?;
         let canvas_size_mm = payload["canvas_size_mm"]
@@ -439,9 +439,23 @@ impl McpDriver {
                 }
             })
             .unwrap_or_else(|| {
-                let b = sketch.exact_aabb();
-                DVec2::new(b.max.x, b.max.y)
+                match chip_project::ProjectSession::new(proj.clone()).query(
+                    chip_project::ProjectQuery::InspectSketch {
+                        sketch_id: sketch_id.clone(),
+                        measure_pair: None,
+                        setup_idx: None,
+                    },
+                    &chip_project::QueryContext::empty(),
+                ) {
+                    Ok(chip_project::QueryOutcome::SketchInspection(rep)) if rep.has_geometry => {
+                        DVec2::new(rep.aabb_max_xy[0], rep.aabb_max_xy[1])
+                    }
+                    _ => DVec2::ZERO,
+                }
             });
+        let sketch = proj.sketches.into_iter().next().ok_or_else(|| {
+            StepError::Assertion("MCP `cad_import_2d` wrote 0 sketches for SVG".to_string())
+        })?;
         let scale_description = payload["scale_description"]
             .as_str()
             .map(ToOwned::to_owned)

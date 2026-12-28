@@ -373,10 +373,16 @@ fn given_2d_contour_with_holding_tabs(
         anchor: BoxAnchor27::TOP_CENTER,
     };
 
-    let resolved = setup
-        .resolve_with_sketches(doc, &project.sketches, project.display_units)
+    let setup_rep = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, setup_idx))?
         .map_err(|e| StepError::Execution(format!("resolve setup for contour tabs: {e}")))?;
-    let part_bottom_z = resolved.model_aabb_wcs.min.z;
+    let part_bottom_z = setup_rep.model_aabb_min_wcs[2];
+
+    let setup = &mut world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".into()))?
+        .setups[setup_idx];
 
     let op_idx = setup.operations.len();
     let mut op = Operation::new(
@@ -566,10 +572,7 @@ fn given_setup_stock_sim_completed(world: &mut BddWorld) -> Result<(), StepError
 
     let mut sim = world.driver.simulate_setup(req)?;
     world.mark_driver_exercised();
-    world.sim_results.clear();
-    if let Some(full) = sim.full_result.take() {
-        world.sim_results.push(full);
-    }
+    world.replace_sim_result(sim.full_result.take());
     world.driver_sim_results = vec![sim];
     Ok(())
 }
@@ -690,10 +693,7 @@ fn when_submit_invalid_stock_caliper_query(
     world: &mut BddWorld,
     fault: P54StockCaliperFault,
 ) -> Result<(), StepError> {
-    if fault == P54StockCaliperFault::ZeroLengthRay
-        && world.driver_sim_results.is_empty()
-        && world.sim_results.is_empty()
-    {
+    if fault == P54StockCaliperFault::ZeroLengthRay && !world.has_any_simulated_setup() {
         // Zero-length-ray isolates invalid probe geometry on a simulated setup.
         let cad_doc = world
             .cad_doc

@@ -2,10 +2,7 @@
 //! authoring, typography, and shared keepout in-process actions.
 
 use chip_cad::CadDocument;
-use chip_cam::{
-    CamError, GeometrySelectionItem, OperationStatus, ResolvedSetup,
-    extract_selection_features_with_sketches,
-};
+use chip_cam::{CamError, GeometrySelectionItem, OperationStatus};
 use chip_math::{ArcPolyline2D, DisplayUnit, ParamLength};
 use chip_project::{GenerationScope, ProjectCommand, ProjectDocument, ProjectSession};
 use chip_sketch::{
@@ -159,22 +156,6 @@ impl InProcessDriver {
         Ok(dirty_ids)
     }
 
-    pub(super) fn resolve_setup_impl(
-        &mut self,
-        project: &ProjectDocument,
-        setup_idx: usize,
-        cad_doc: &CadDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<ResolvedSetup, StepError> {
-        let setup = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
-        setup
-            .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
-            .map_err(|e| StepError::Execution(format!("resolve_setup failed: {e}")))
-    }
-
     pub(super) fn author_parametric_sketch_impl(
         &mut self,
         project: &mut ProjectDocument,
@@ -262,23 +243,15 @@ impl InProcessDriver {
         sketch_id: &str,
         region_id: &str,
     ) -> Result<Result<(), CamError>, StepError> {
-        let setup = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
-        let resolved = setup
-            .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
-            .map_err(|e| StepError::Execution(format!("resolve setup for sketch extract: {e}")))?;
         let sel = GeometrySelectionItem::SketchRegion {
             sketch_id: sketch_id.to_string(),
             region_id: region_id.to_string(),
         };
-        match extract_selection_features_with_sketches(
-            cad_doc,
-            &project.sketches,
-            &resolved,
-            &[sel],
-        ) {
+        let qctx = chip_project::QueryContext::empty().with_primary_cad(cad_doc);
+        let res = chip_project::ProjectSession::new(project.clone())
+            .extract_selection_features(setup_idx, &[sel], &qctx)
+            .map_err(|e| StepError::Execution(format!("resolve setup for sketch extract: {e}")))?;
+        match res {
             Ok(_) => Ok(Ok(())),
             Err(err) => Ok(Err(err)),
         }

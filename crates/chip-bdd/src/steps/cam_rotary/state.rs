@@ -20,7 +20,7 @@ pub struct WrapPocketState {
     pub pocket_arc_height_mm: f64,
     pub pocket_depth_mm: f64,
     pub tool_radius_mm: f64,
-    pub resolved_rotary: ResolvedRotaryConfig,
+    pub center_wcs: chip_math::DVec3,
 }
 
 #[derive(Debug, Clone)]

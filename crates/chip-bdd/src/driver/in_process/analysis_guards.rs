@@ -8,8 +8,7 @@ use chip_cad::{
     snap_brep_face_to_measure_target,
 };
 use chip_cam::{
-    MachinabilitySeverity, Operation, OperationKind, ReachAnalysisResult,
-    analyze_machinability_reach, apply_machinability_fix,
+    MachinabilitySeverity, Operation, OperationKind, ReachAnalysisResult, apply_machinability_fix,
 };
 use chip_gui::panels::project_properties::ProjectPropertiesActions;
 use chip_machines::{
@@ -130,20 +129,10 @@ impl InProcessDriver {
         _model_bytes: Option<(&str, &[u8])>,
         tool: &Tool,
     ) -> Result<ReachAnalysisResult, StepError> {
-        let setup = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
-        let resolved = setup
-            .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
-            .map_err(|e| StepError::Execution(format!("resolve reach setup: {e}")))?;
-        Ok(analyze_machinability_reach(
-            cad_doc,
-            &project.sketches,
-            setup,
-            &resolved,
-            tool,
-        ))
+        let qctx = chip_project::QueryContext::empty().with_primary_cad(cad_doc);
+        chip_project::ProjectSession::new(project.clone())
+            .analyze_setup_reach(setup_idx, tool, &qctx)
+            .map_err(|e| StepError::Execution(format!("resolve reach setup: {e}")))
     }
 
     pub(super) fn apply_machinability_fixes_impl(

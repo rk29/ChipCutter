@@ -420,21 +420,12 @@ fn apply_wrapped_cylindrical_pocket(world: &mut BddWorld) -> Result<(), StepErro
         angle_offset_deg: 0.0,
     };
 
-    let resolved_rotary = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let project = world
-            .project
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        project.setups[setup_idx]
-            .resolve_with_sketches(doc, &project.sketches, DisplayUnit::Millimeter)
-            .map_err(|e| StepError::Execution(format!("resolve wrap setup: {e}")))?
-            .rotary
-            .ok_or_else(|| StepError::Execution("missing resolved rotary config".to_string()))?
-    };
+    let setup_rep = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, setup_idx))?
+        .map_err(|e| StepError::Execution(format!("resolve wrap setup: {e}")))?;
+    let rot = setup_rep
+        .rotary
+        .ok_or_else(|| StepError::Execution("missing resolved rotary config".to_string()))?;
 
     world.cam_rotary.sim_both_engines = false;
     world.cam_rotary.wrap_pocket = Some(WrapPocketState {
@@ -442,7 +433,7 @@ fn apply_wrapped_cylindrical_pocket(world: &mut BddWorld) -> Result<(), StepErro
         pocket_arc_height_mm: pocket_h,
         pocket_depth_mm: pocket_depth,
         tool_radius_mm: tool_r,
-        resolved_rotary,
+        center_wcs: chip_math::DVec3::from_array(rot.center_wcs),
     });
     Ok(())
 }
@@ -505,22 +496,13 @@ fn apply_indexed_four_shaft_flats(world: &mut BddWorld) -> Result<(), StepError>
         project.setups[setup_idx].operations = ops;
     }
 
-    let safe_z = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let project = world
-            .project
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let rot = project.setups[setup_idx]
-            .resolve_with_sketches(doc, &project.sketches, DisplayUnit::Millimeter)
-            .map_err(|e| StepError::Execution(format!("resolve indexed setup: {e}")))?
-            .rotary
-            .ok_or_else(|| StepError::Execution("missing resolved rotary".to_string()))?;
-        rot.center_wcs.z + rot.clearance_radius_mm
-    };
+    let setup_rep = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, setup_idx))?
+        .map_err(|e| StepError::Execution(format!("resolve indexed setup: {e}")))?;
+    let rot = setup_rep
+        .rotary
+        .ok_or_else(|| StepError::Execution("missing resolved rotary".to_string()))?;
+    let safe_z = rot.center_wcs[2] + rot.clearance_radius_mm;
 
     world.cam_rotary.sim_both_engines = false;
     world.cam_rotary.indexed_four_flats = Some(IndexedFourFlatsState {

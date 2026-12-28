@@ -6,9 +6,7 @@ use chip_cam::{
     GeneratedToolpath, MotionRole, ResolvedFixtureSolid, SegmentMotion3D,
     check_segment_fixture_collision,
 };
-use chip_cam::{
-    ManualTabAnchor, StrategyParams, TabProfileKind, resolve_setup_fixtures_parametric,
-};
+use chip_cam::{ManualTabAnchor, StrategyParams, TabProfileKind};
 use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
 #[cfg(test)]
 use chip_tools::Tool;
@@ -108,25 +106,6 @@ pub(crate) fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<
         return Err(StepError::Execution(
             "generate_project produced zero generated toolpaths".to_string(),
         ));
-    }
-
-    // If 2D adaptive fixture avoidance is active, capture resolved fixture solids in the active setup WCS frame
-    // so both cutting-pass clearance and rapid-retract height checks evaluate the exact fixture geometry.
-    if let Some(af) = world.cursor.adaptive_fixture.as_mut()
-        && let Some(setup) = project.setups.get(world.active_setup_idx)
-    {
-        let resolved = setup
-            .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
-            .map_err(|e| StepError::Execution(format!("resolve adaptive setup: {e}")))?;
-        let resolved_fixtures =
-            resolve_setup_fixtures_parametric(setup, &resolved, project.display_units)
-                .map_err(|e| StepError::Execution(format!("resolve fixtures: {e}")))?;
-        let max_fix_z = resolved_fixtures
-            .iter()
-            .map(|f| f.aabb_wcs.max.z)
-            .fold(f64::NEG_INFINITY, f64::max);
-        af.expected_fixture_clearance_z_wcs = max_fix_z + af.clearance_margin_mm;
-        af.resolved_fixtures = resolved_fixtures;
     }
 
     world.mark_driver_exercised();

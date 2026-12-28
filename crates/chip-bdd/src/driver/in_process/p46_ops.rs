@@ -4,11 +4,10 @@
 use std::collections::BTreeMap;
 
 use chip_cad::{BodyId, CadDocument, load_model_bytes_cad_doc};
-use chip_math::DVec3;
 use chip_project::{
     ArrangePartsOptions, CommandOutcome, LayFlatTarget, PartAlignMode, PartPosePatch,
     ProjectCommand, ProjectDocument, ProjectSession, QueryContext, SetupArrangeMode, ZGroundMode,
-    compose_setup_cad_document, parse_part_selector,
+    parse_part_selector,
 };
 use chip_sketch::{
     DxfImportOptions, SketchEntity, SketchLayer, SketchTransform2D, SketchTransformAnchor,
@@ -46,21 +45,10 @@ pub(crate) fn resolve_setup_stock_bottom_z(
     setup_idx: usize,
     part_cads: &BTreeMap<String, CadDocument>,
 ) -> f64 {
-    let Ok(composed) = compose_setup_cad_document(project, setup_idx, part_cads) else {
-        return 0.0;
-    };
-    let Ok(resolved) = project.setups[setup_idx].resolve_with_sketches(
-        &composed.doc,
-        &project.sketches,
-        project.display_units,
-    ) else {
-        return 0.0;
-    };
-    let stock_min_z_wcs = resolved.stock.aabb_wcs().min.z;
-    resolved
-        .wcs_frame_posed()
-        .local_to_world_point(DVec3::new(0.0, 0.0, stock_min_z_wcs))
-        .z
+    let qctx = chip_project::QueryContext::empty().with_cad_docs(part_cads);
+    chip_project::ProjectSession::new(project.clone())
+        .setup_stock_bottom_z_world(setup_idx, &qctx)
+        .unwrap_or(0.0)
 }
 
 pub(crate) fn collect_setup_part_bounds(

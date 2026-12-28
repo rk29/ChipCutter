@@ -66,13 +66,12 @@ pub(super) fn given_3d_part_in_raw_stock(world: &mut BddWorld) -> Result<(), Ste
         sheet_thickness_z: ParamLength::from_mm(lz + top_z + bot_z),
         round_increment_mm: None,
     };
-    let baseline = project.setups[0]
-        .resolve_with_sketches(&doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("baseline setup resolve: {e}")))?;
-
     world.install_project(project);
     world.cad_doc = Some(doc);
     world.set_primary_model_bytes("bdd_wcs_part.step", step_bytes);
+    let baseline = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("baseline setup inspect: {e}")))?;
     world.setups_state.part_size_xyz_mm = [lx, ly, lz];
     world.setups_state.wcs_margins_xy_z = [side_nx, side_px, side_ny, side_py, bot_z, top_z];
     world.setups_state.baseline_resolved_setup = Some(baseline);
@@ -94,14 +93,6 @@ fn when_anchor_wcs_to_stock_box_with_offset(world: &mut BddWorld) -> Result<(), 
         .project
         .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let mut wcs = project.setups[0].wcs.clone();
     wcs.orientation = WcsOrientationMode::ModelOrientation {
@@ -127,11 +118,11 @@ fn when_anchor_wcs_to_stock_box_with_offset(world: &mut BddWorld) -> Result<(), 
         })
         .map_err(|e| StepError::Execution(format!("ConfigureSetupWcs failed: {e}")))?;
     let project = session.into_document();
-
-    let resolved = world.driver.resolve_setup(&project, 0, doc, model_ref)?;
-    world.mark_driver_exercised();
-
     world.install_project(project);
+    let resolved = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("wcs setup inspect failed: {e}")))?;
+
     world.setups_state.wcs_anchor = Some(anchor);
     world.setups_state.wcs_extra_offset_mm = DVec3::new(off_x, off_y, off_z);
     world.setups_state.resolved_setup = Some(resolved);

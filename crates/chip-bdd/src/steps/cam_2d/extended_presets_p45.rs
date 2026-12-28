@@ -634,11 +634,12 @@ fn given_pocket_with_narrow_slot_blocked(world: &mut BddWorld) -> Result<(), Ste
             .cad_doc
             .as_ref()
             .and_then(|doc| {
-                setup
-                    .resolve_with_sketches(doc, &project.sketches, project.display_units)
+                let qctx = chip_project::QueryContext::empty().with_primary_cad(doc);
+                chip_project::ProjectSession::new(project.clone())
+                    .setup_stock_bottom_z_wcs(setup_idx, &qctx)
                     .ok()
             })
-            .map_or(-(features.size_mm.z + 3.5), |rs| rs.stock.aabb_wcs().min.z);
+            .unwrap_or(-(features.size_mm.z + 3.5));
         (setup.id.clone(), tid, td, resolved_bot_z)
     };
 

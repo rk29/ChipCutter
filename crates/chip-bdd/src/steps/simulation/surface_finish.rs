@@ -163,10 +163,7 @@ pub(super) fn run_stock_surface_finish_sim(world: &mut BddWorld) -> Result<(), S
         (SimResolution::Standard, false)
     };
     let mut sim = run_sim_with_surface_finish(world, res, smooth)?;
-    world.sim_results.clear();
-    if let Some(full) = sim.full_result.take() {
-        world.sim_results.push(full);
-    }
+    world.replace_sim_result(sim.full_result.take());
     if is_rerun {
         world.simulation.surface_finish_rerun_sim = Some(sim);
     } else {
@@ -177,10 +174,7 @@ pub(super) fn run_stock_surface_finish_sim(world: &mut BddWorld) -> Result<(), S
 
 pub(super) fn run_rotary_surface_finish_sim(world: &mut BddWorld) -> Result<(), StepError> {
     let mut sim = run_sim_with_surface_finish(world, SimResolution::Standard, false)?;
-    world.sim_results.clear();
-    if let Some(full) = sim.full_result.take() {
-        world.sim_results.push(full);
-    }
+    world.replace_sim_result(sim.full_result.take());
     world.driver_sim_results = vec![sim];
     Ok(())
 }

@@ -91,14 +91,6 @@ fn when_enable_rotary_setup(world: &mut BddWorld) -> Result<(), StepError> {
         .project
         .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let stock = StockConfig::FixedCylinder {
         axis: axis.to_stock_axis(),
@@ -133,10 +125,10 @@ fn when_enable_rotary_setup(world: &mut BddWorld) -> Result<(), StepError> {
         })
         .map_err(|e| StepError::Execution(format!("ConfigureSetupRotary failed: {e}")))?;
     let project = session.into_document();
-
-    let resolved = world.driver.resolve_setup(&project, 0, doc, model_ref)?;
-    world.mark_driver_exercised();
     world.install_project(project);
+    let resolved = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("rotary setup inspect failed: {e}")))?;
 
     let expected_center = match axis {
         RotaryAxisKind::XAxis => DVec3::new(0.0, off_a, off_b),

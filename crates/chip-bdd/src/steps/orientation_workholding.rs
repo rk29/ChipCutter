@@ -724,25 +724,21 @@ fn when_orient_part_in_setup2_euler(world: &mut BddWorld) -> Result<(), StepErro
     let s2_pose_applied = project.setups[1].model_transform;
 
     // Resolve independent model bounds on both setups right after applying both poses.
-    let rs1 = world
-        .driver
-        .resolve_setup(&project, 0, cad_doc, model_ref)?;
-    let rs2 = world
-        .driver
-        .resolve_setup(&project, 1, cad_doc, model_ref)?;
-    world.mark_driver_exercised();
-
-    let s1_sz = rs1.model_aabb_wcs.size();
-    let s2_sz = rs2.model_aabb_wcs.size();
-
     world.install_project(project);
+    let rs1 = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("inspect setup 0 pose bounds: {e}")))?;
+    let rs2 = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 1))?
+        .map_err(|e| StepError::Execution(format!("inspect setup 1 pose bounds: {e}")))?;
+
     world.orientation_workholding.setup1_pose_applied = Some(s1_pose_applied);
     world.orientation_workholding.setup2_pose_applied = Some(s2_pose_applied);
     world
         .orientation_workholding
         .setup1_pose_unchanged_after_s2_edit = s1_pose_applied == s1_pose_before;
-    world.orientation_workholding.setup1_model_aabb_size = Some([s1_sz.x, s1_sz.y, s1_sz.z]);
-    world.orientation_workholding.setup2_model_aabb_size = Some([s2_sz.x, s2_sz.y, s2_sz.z]);
+    world.orientation_workholding.setup1_model_aabb_size = Some(rs1.model_size_mm);
+    world.orientation_workholding.setup2_model_aabb_size = Some(rs2.model_size_mm);
     Ok(())
 }
 
