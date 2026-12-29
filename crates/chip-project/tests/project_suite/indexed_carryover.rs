@@ -1,0 +1,591 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+//! Milestone 73 integration tests:
+//! - Rotary-angle-scoped 2D rest filtering (`filter_upstream_for_indexed_angle`)
+//! - In-setup cross-angle volumetric `TriDexelStock` carryover for `Indexed3Plus1` (`0°`, `120°`, `240°`)
+//! - Same-angle `Indexed3Plus1` 2D rest preservation (`90°` Ø8 -> `90°` Ø3)
+//! - Exact swept Z-slab target masking & cache invalidation
+//! - Torture project sanity check (`torture/TripleHelix-Indexed.chip.toml` & `DoubleHelix-Indexed.chip.toml`)
+
+use crate::common;
+
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use chip_cad::{
+    MeshImportOptions, ModelTransform, load_mesh_cad_document, load_model_entry_cad_doc_transformed,
+};
+use chip_cam::{
+    AxisAnchor, BoxAnchor27, GeometrySelectionItem, HeightReference, HeightSpec,
+    MachiningBoundaryMode, Operation, OperationKind, OperationRotaryMode, OperationStatus,
+    RestMachiningConfig, RestMachiningMode, RotaryAxisKind, RotaryDriveMode, Setup, StockAxis,
+    StockConfig, StrategyParams, ToolContainmentMode, UpstreamSweptInput, WcsOriginMode,
+    WorkOffsetSlot,
+};
+use chip_math::{DVec3, DisplayUnit, ParamLength};
+use chip_project::{
+    JobDispatcher, ModelEntry, ProjectDocument, ToolpathCache, compute_operation_input_hash,
+    compute_sha256_hex, op_needs_in_setup_rotary_carryover, resolve_kinematics_for_key,
+};
+use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
+use chip_tools::{CutterGeometry, Tool, ToolId, default_starter_tool_library};
+
+/// Builds binary STL bytes for a watertight 3-flute twisted helical loft along X ∈ `[-25, +25]`
+/// (`r(θ, x) = r_core + amp * (0.5 + 0.5 * cos(3 * (θ - twist(x))))`), rotating `90°` end-to-end.
+fn build_twisted_3flute_helical_loft_stl_bytes() -> Vec<u8> {
+    let x0 = -24.0_f64;
+    let x1 = 24.0_f64;
+    let nx = 24usize;
+    let nt = 48usize;
+    let r_core = 8.0_f64;
+    let r_lobe = 17.0_f64;
+    let total_twist_rad = 90.0_f64.to_radians();
+
+    let mut tris: Vec<[DVec3; 3]> = Vec::new();
+    let sample_pt = |ix: usize, it: usize| -> DVec3 {
+        let u = ix as f64 / nx as f64;
+        let x = x0 + u * (x1 - x0);
+        let theta = (it % nt) as f64 * (std::f64::consts::TAU / nt as f64);
+        let phase = 3.0 * (theta - u * total_twist_rad);
+        let lobe = (0.5 + 0.5 * phase.cos()).powf(1.5);
+        let r = r_core + (r_lobe - r_core) * lobe;
+        DVec3::new(x, r * theta.cos(), r * theta.sin())
+    };
+
+    // Cylindrical helical loft skin (outward normals)
+    for ix in 0..nx {
+        for it in 0..nt {
+            let p00 = sample_pt(ix, it);
+            let p10 = sample_pt(ix + 1, it);
+            let p11 = sample_pt(ix + 1, it + 1);
+            let p01 = sample_pt(ix, it + 1);
+            tris.push([p00, p10, p11]);
+            tris.push([p00, p11, p01]);
+        }
+    }
+
+    // End caps (`-X` at ix=0, `+X` at ix=nx)
+    let c0 = DVec3::new(x0, 0.0, 0.0);
+    let c1 = DVec3::new(x1, 0.0, 0.0);
+    for it in 0..nt {
+        let a0 = sample_pt(0, it);
+        let b0 = sample_pt(0, it + 1);
+        tris.push([c0, b0, a0]);
+
+        let a1 = sample_pt(nx, it);
+        let b1 = sample_pt(nx, it + 1);
+        tris.push([c1, a1, b1]);
+    }
+
+    let mut bytes = Vec::with_capacity(84 + tris.len() * 50);
+    bytes.extend_from_slice(&[0u8; 80]);
+    bytes.extend_from_slice(&(tris.len() as u32).to_le_bytes());
+    for [v0, v1, v2] in tris {
+        let n = (v1 - v0).cross(v2 - v0).normalize_or_zero();
+        for c in [
+            n.x, n.y, n.z, v0.x, v0.y, v0.z, v1.x, v1.y, v1.z, v2.x, v2.y, v2.z,
+        ] {
+            bytes.extend_from_slice(&(c as f32).to_le_bytes());
+        }
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+    }
+    bytes
+}
+
+const BOX_CENTER: BoxAnchor27 = BoxAnchor27 {
+    x: AxisAnchor::Center,
+    y: AxisAnchor::Center,
+    z: AxisAnchor::Center,
+};
+
+fn make_flat_tool(id: &str, tool_number: u32, diameter_mm: f64, flute_mm: f64) -> Tool {
+    let mut tool = default_starter_tool_library().tools[0].clone();
+    tool.id = ToolId(id.to_string());
+    tool.tool_number = tool_number;
+    tool.length_offset_number = tool_number;
+    tool.diameter_offset_number = tool_number;
+    tool.name = format!("Flat Ø{diameter_mm}mm");
+    tool.stickout_length_mm = flute_mm + 8.0;
+    tool.geometry = CutterGeometry::FlatEndmill {
+        diameter_mm,
+        flute_length_mm: flute_mm,
+        overall_length_mm: flute_mm + 24.0,
+        shank_diameter_mm: diameter_mm,
+        flutes: 3,
+    };
+    tool
+}
+
+fn build_3angle_helix_project(enable_rest: bool, sha: &str) -> ProjectDocument {
+    let mut proj = ProjectDocument::new("M73 3-Angle Helical Loft");
+    proj.models.push(ModelEntry {
+        id: "helix_1".to_string(),
+        path: "twisted_3flute.stl".to_string(),
+        sha256: sha.to_string(),
+        role: Default::default(),
+        unit_override: None,
+        transform: Default::default(),
+    });
+    let tool = make_flat_tool("t1_6mm_flat", 1, 6.0, 26.0);
+    proj.tools = vec![tool];
+
+    let mut setup = Setup::new("setup_1", "Rotary 3-Angle Indexed", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint { anchor: BOX_CENTER };
+    setup.stock = StockConfig::FixedCylinder {
+        axis: StockAxis::X,
+        diameter: ParamLength::from_mm(40.0),
+        length: ParamLength::from_mm(56.0),
+        axial_top_offset: ParamLength::from_mm(0.0),
+    };
+    setup.rotary.mode = RotaryDriveMode::Indexed3Plus1;
+    setup.rotary.axis = RotaryAxisKind::XAxis;
+    setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
+    // Full-stock StockBox indexed carryover test without a jaw keep-out collar (matching M57)
+    setup.rotary.chuck_length = ParamLength::from_mm(0.0);
+    setup.rotary.chuck_diameter = ParamLength::from_mm(55.0);
+
+    for (idx, angle_deg) in [0.0_f64, 120.0, 240.0].into_iter().enumerate() {
+        let mut op = Operation::new(
+            format!("op_idx_{}", angle_deg as i32),
+            format!("Adaptive3D {}°", angle_deg as i32),
+            OperationKind::Adaptive3D,
+        );
+        op.tool_id = Some(ToolId("t1_6mm_flat".to_string()));
+        op.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg };
+        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, -2.0);
+        op.passes.stock_to_leave_radial = ParamLength::from_mm(0.5);
+        op.passes.stock_to_leave_axial = ParamLength::from_mm(0.3);
+        if enable_rest && idx > 0 {
+            op.passes.rest_machining = RestMachiningConfig {
+                mode: RestMachiningMode::FromPrecedingOperations {
+                    source_op_ids: Vec::new(),
+                },
+                rest_overlap: ParamLength::from_mm(0.25),
+                min_rest_thickness: ParamLength::from_mm(0.05),
+            };
+        }
+        if let Some(StrategyParams::Adaptive3D(ref mut p)) = op.strategy {
+            p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+            p.boundary.tool_containment = ToolContainmentMode::ToolOutsideBoundary;
+            p.max_roughing_stepdown = ParamLength::from_mm(6.0);
+            p.fine_stepdown = ParamLength::from_mm(0.0);
+            p.adaptive.optimal_load = ParamLength::from_mm(2.2);
+        }
+        setup.operations.push(op);
+    }
+
+    proj.setups = vec![setup];
+    proj
+}
+
+#[test]
+fn three_angle_indexed_carryover_isolates_2d_rest_verifies_tridexel_invalidates_cache_and_runs_async_waves()
+ {
+    let stl = build_twisted_3flute_helical_loft_stl_bytes();
+    let cad_doc =
+        load_mesh_cad_document("twisted_3flute.stl", &stl, &MeshImportOptions::default()).unwrap();
+    let sha = compute_sha256_hex(&stl);
+
+    // 1. Direct cross-angle 2D rest isolation check:
+    // Passing 0° upstream 2D toolpath into 120° op with `carryover_stock: None` must not subtract
+    // 0° XY capsules in 120° virtual XY space.
+    let mut proj_raw = build_3angle_helix_project(false, &sha);
+    let resolved_setup = proj_raw.setups[0]
+        .resolve(&cad_doc, DisplayUnit::Millimeter)
+        .unwrap();
+    let _cancel = std::sync::atomic::AtomicBool::new(false);
+    let gen_raw = |op_idx: usize, upstream: &[UpstreamSweptInput]| {
+        crate::common::gen_op_with_rest(
+            &cad_doc,
+            &[],
+            &resolved_setup,
+            &proj_raw.setups[0].operations[op_idx],
+            &proj_raw.tools[0],
+            op_idx == 0,
+            upstream,
+        )
+    };
+    let tp_0_raw = std::sync::Arc::new(gen_raw(0, &[]));
+    let tp_120_raw = gen_raw(1, &[]);
+    let cross_angle_upstream = [UpstreamSweptInput {
+        op_id: proj_raw.setups[0].operations[0].id.clone(),
+        tool_diameter_mm: proj_raw.tools[0].geometry.cutting_diameter_mm(),
+        corner_radius_mm: 0.0,
+        toolpath: tp_0_raw,
+        indexed_angle_deg: Some(0.0),
+        is_rotary_native: false,
+    }];
+    let tp_120_with_0_upstream = gen_raw(1, &cross_angle_upstream);
+    assert!(
+        (tp_120_with_0_upstream.stats.cutting_distance_mm - tp_120_raw.stats.cutting_distance_mm)
+            .abs()
+            < 1e-3,
+        "0° 2D swept capsules must NEVER be subtracted in 120° XY coordinates! got {:.2} vs raw {:.2}",
+        tp_120_with_0_upstream.stats.cutting_distance_mm,
+        tp_120_raw.stats.cutting_distance_mm
+    );
+
+    // 2. Volumetric cross-angle Tri-Dexel carryover + 0-gouge / 0-rapid-into-stock verification
+    let mut proj_rest = build_3angle_helix_project(true, &sha);
+    assert!(!op_needs_in_setup_rotary_carryover(&proj_rest.setups[0], 0));
+    assert!(op_needs_in_setup_rotary_carryover(&proj_rest.setups[0], 1));
+    assert!(op_needs_in_setup_rotary_carryover(&proj_rest.setups[0], 2));
+
+    let mut cache_rest = ToolpathCache::new(32);
+    let rep_rest = crate::common::run_generate_ok(&mut proj_rest, &cad_doc, &mut cache_rest, 1);
+    assert_eq!(rep_rest.generated.len(), 3);
+
+    let sim = crate::common::sim_setup_post(
+        &proj_rest,
+        &cad_doc,
+        &cache_rest,
+        SimResolution::Standard,
+        SimEngineKind::TriDexel,
+        SimComputeBackendChoice::Cpu,
+    );
+
+    let counts = sim.diagnostic_counts();
+    assert_eq!(
+        counts.rapid_into_stock, 0,
+        "Expected 0 RapidIntoStock crashes: {:#?}",
+        sim.diagnostics
+    );
+    assert_eq!(
+        counts.target_model_gouge, 0,
+        "Expected 0 TargetModelGouge: {:#?}",
+        sim.diagnostics
+    );
+    if let Some(err_rep) = &sim.error_report {
+        assert!(
+            err_rep.gouge_volume_mm3 <= 1e-6,
+            "Expected 0.0 mm³ target gouge volume, got {:.4} mm³",
+            err_rep.gouge_volume_mm3
+        );
+    }
+
+    // 3. Cache invalidation: editing Op 0 (0°) changes hashes and marks 120° & 240° Dirty
+    let h1_before = compute_operation_input_hash(&proj_rest, 0, 1, 1).unwrap();
+    let h2_before = compute_operation_input_hash(&proj_rest, 0, 2, 1).unwrap();
+    proj_rest.setups[0].operations[0]
+        .passes
+        .stock_to_leave_radial = ParamLength::from_mm(0.8);
+    assert_ne!(
+        h1_before,
+        compute_operation_input_hash(&proj_rest, 0, 1, 1).unwrap()
+    );
+    assert_ne!(
+        h2_before,
+        compute_operation_input_hash(&proj_rest, 0, 2, 1).unwrap()
+    );
+
+    common::run_reconcile_statuses(&mut proj_rest, &cache_rest, 1, &HashSet::new());
+    for op in &proj_rest.setups[0].operations {
+        assert_eq!(op.runtime_status, OperationStatus::Dirty);
+    }
+
+    // 4. Async JobDispatcher wave execution completes all 3 ops cleanly
+    let mut dispatcher = JobDispatcher::new(None);
+    let queued = common::run_dispatch_operations(
+        &mut proj_rest,
+        &mut dispatcher,
+        std::sync::Arc::new(cad_doc),
+        1,
+        &cache_rest,
+        None,
+        None,
+    );
+    assert_eq!(queued, 3);
+
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(300);
+    while dispatcher.is_busy() {
+        assert!(
+            Instant::now() < deadline,
+            "JobDispatcher timed out after {:.1}s ({} in-flight/pending)",
+            started.elapsed().as_secs_f64(),
+            dispatcher.in_flight_count(),
+        );
+        let _ = common::run_poll_events(&mut proj_rest, &mut dispatcher, &mut cache_rest, 1);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = common::run_poll_events(&mut proj_rest, &mut dispatcher, &mut cache_rest, 1);
+    for (o_idx, op) in proj_rest.setups[0].operations.iter().enumerate() {
+        assert_eq!(
+            op.runtime_status,
+            OperationStatus::Clean,
+            "Async op #{o_idx} did not reach Clean"
+        );
+    }
+}
+
+#[test]
+fn same_angle_indexed_2d_rest_preserves_exact_2d_swept_coverage() {
+    // Prismatic block with a sharp-cornered rectangular pocket on the +Y face (indexed at 90°).
+    // Two sequential Indexed3Plus1 ops at the SAME 90° angle: Ø8 rough -> Ø3 rest cleanup.
+    // Must use exact 2D `swept_toolpath_coverage_2d` (no cross-angle Tri-Dexel carryover needed)
+    // and cut drastically less than a full Ø3 pocket clear!
+    let step = chip_fixtures::sample_multi_feature_bracket_step(false).unwrap();
+    let raw_doc = chip_cad::MonstertruckKernel
+        .load_step_bytes(
+            "bracket.step",
+            step.as_bytes(),
+            chip_math::DEFAULT_TESS_CHORD_TOL_MM,
+        )
+        .unwrap();
+    // Rotate bracket by -90° around X so its +Z pocket face points along +Y_wcs, meaning
+    // `Indexed3Plus1 { angle_deg: 90.0 }` rotates the pocket face straight up under the spindle!
+    let cad_doc = raw_doc.transformed(&ModelTransform {
+        rotate_deg: [-90.0, 0.0, 0.0],
+        ..Default::default()
+    });
+    use chip_cad::CadKernel;
+
+    // Pick Pocket A floor (now facing +Y_wcs with an inner island loop)
+    let pkt_face = cad_doc
+        .faces
+        .iter()
+        .find(|f| {
+            matches!(
+                f.surface,
+                chip_cad::SurfaceKind::Plane { normal, .. }
+                if normal.y > 0.99 && !f.inner_loops.is_empty()
+            )
+        })
+        .unwrap();
+    let pkt_bind = cad_doc.bind_face(pkt_face.id).unwrap();
+
+    let make_proj = |use_rest: bool| -> ProjectDocument {
+        let mut proj = ProjectDocument::new("Same-Angle 90° Rest");
+        proj.tools = vec![
+            make_flat_tool("t_8mm", 1, 8.0, 20.0),
+            make_flat_tool("t_3mm", 2, 3.0, 14.0),
+        ];
+        let mut setup = Setup::new("s1", "Indexed 90° Setup", WorkOffsetSlot::G54);
+        setup.wcs.origin = WcsOriginMode::ModelBoxPoint { anchor: BOX_CENTER };
+        setup.rotary.mode = RotaryDriveMode::Indexed3Plus1;
+        setup.rotary.axis = RotaryAxisKind::XAxis;
+
+        let mut op1 = Operation::new_adaptive_2d("op_rough_90", "90° Ø8 Rough");
+        op1.tool_id = Some(ToolId("t_8mm".to_string()));
+        op1.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg: 90.0 };
+        op1.selections = vec![GeometrySelectionItem::PlanarFace {
+            binding: pkt_bind.clone(),
+        }];
+
+        let mut op2 = Operation::new_adaptive_2d("op_rest_90", "90° Ø3 Rest");
+        op2.tool_id = Some(ToolId("t_3mm".to_string()));
+        op2.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg: 90.0 };
+        op2.selections = vec![GeometrySelectionItem::PlanarFace {
+            binding: pkt_bind.clone(),
+        }];
+        if use_rest {
+            op2.passes.rest_machining = RestMachiningConfig {
+                mode: RestMachiningMode::FromPrecedingOperations {
+                    source_op_ids: vec!["op_rough_90".to_string()],
+                },
+                rest_overlap: ParamLength::from_mm(0.25),
+                min_rest_thickness: ParamLength::from_mm(0.06),
+            };
+        }
+        setup.operations = vec![op1, op2];
+        proj.setups = vec![setup];
+        proj
+    };
+
+    let mut proj_full = make_proj(false);
+    let mut cache_full = ToolpathCache::new(16);
+    crate::common::run_generate_ok(&mut proj_full, &cad_doc, &mut cache_full, 1);
+    let full_3_cut = cache_full
+        .get_for_operation(&proj_full, 0, 1, 1)
+        .unwrap()
+        .1
+        .stats
+        .cutting_distance_mm;
+
+    let mut proj_rest = make_proj(true);
+    // Same-angle 90° -> 90° MUST NOT trigger cross-angle Tri-Dexel carryover!
+    assert!(!op_needs_in_setup_rotary_carryover(&proj_rest.setups[0], 1));
+
+    let mut cache_rest = ToolpathCache::new(16);
+    crate::common::run_generate_ok(&mut proj_rest, &cad_doc, &mut cache_rest, 1);
+    let rest_3_cut = cache_rest
+        .get_for_operation(&proj_rest, 0, 1, 1)
+        .unwrap()
+        .1
+        .stats
+        .cutting_distance_mm;
+
+    assert!(
+        rest_3_cut < 0.45 * full_3_cut,
+        "Same-angle 90° Ø8 -> Ø3 2D rest must cut < 45% of full Ø3 clear: rest={rest_3_cut:.1} mm vs full={full_3_cut:.1} mm"
+    );
+}
+
+#[test]
+fn torture_triple_and_double_helix_indexed_projects_sanity_check() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let torture_dir = manifest_dir.join("../../torture");
+
+    for file_name in [
+        "TripleHelix-Indexed.chip.toml",
+        "DoubleHelix-Indexed.chip.toml",
+    ] {
+        let proj_path = torture_dir.join(file_name);
+        if !proj_path.exists() {
+            continue;
+        }
+        let toml_str = std::fs::read_to_string(&proj_path).unwrap();
+        let mut proj = ProjectDocument::from_toml_str(&toml_str).unwrap();
+        let model_entry = &proj.models[0];
+        let model_path = torture_dir.join(&model_entry.path);
+        let cad_doc = load_model_entry_cad_doc_transformed(
+            &model_path,
+            model_entry.unit_override,
+            &model_entry.transform,
+        )
+        .unwrap();
+
+        // Verify cross-angle rest detection on the real torture project configuration
+        if file_name == "TripleHelix-Indexed.chip.toml" {
+            assert!(!op_needs_in_setup_rotary_carryover(&proj.setups[0], 0));
+            assert!(op_needs_in_setup_rotary_carryover(&proj.setups[0], 1));
+            assert!(op_needs_in_setup_rotary_carryover(&proj.setups[0], 2));
+            assert!(op_needs_in_setup_rotary_carryover(&proj.setups[0], 3));
+        }
+
+        // Run a fast 2-angle (`0°` -> `90°`) coarse check in debug builds so CI stays fast while
+        // exercising the real STEP helical B-Rep end-to-end (full 4-angle torture benchmark lives
+        // in `torture_triple_helix_full_4angle_indexed_carryover` below).
+        let mut kept_indexed = 0usize;
+        for op in &mut proj.setups[0].operations {
+            if op.kind.is_rotary_native() {
+                op.suppressed = true;
+                continue;
+            }
+            if !op.suppressed {
+                kept_indexed += 1;
+                if kept_indexed > 2 {
+                    op.suppressed = true;
+                    continue;
+                }
+                if let Some(StrategyParams::Adaptive3D(ref mut p)) = op.strategy {
+                    p.max_roughing_stepdown = ParamLength::from_mm(8.0);
+                    p.fine_stepdown = ParamLength::from_mm(0.0);
+                    p.adaptive.optimal_load = ParamLength::from_mm(1.6);
+                }
+            }
+        }
+
+        let mut cache = ToolpathCache::new(32);
+        let rep = common::run_generate_blocking_in_dir(
+            &mut proj,
+            &cad_doc,
+            Some(&torture_dir),
+            &mut cache,
+            1,
+        );
+        assert!(
+            rep.is_ok(),
+            "{file_name} generation errors: {:?}",
+            rep.errors
+        );
+        assert!(
+            !rep.generated.is_empty(),
+            "{file_name} produced no generated ops"
+        );
+
+        let kin = resolve_kinematics_for_key(&proj.setups[0].post_profile, Some(&torture_dir));
+        let sim = crate::common::sim_setup(
+            &proj,
+            0,
+            &cad_doc,
+            1,
+            &cache,
+            kin,
+            SimResolution::Standard,
+            SimEngineKind::TriDexel,
+            SimComputeBackendChoice::Auto,
+        );
+
+        let counts = sim.diagnostic_counts();
+        assert_eq!(
+            counts.rapid_into_stock, 0,
+            "{file_name}: expected 0 RapidIntoStock crashes, got {}: {:#?}",
+            counts.rapid_into_stock, sim.diagnostics
+        );
+        assert_eq!(
+            counts.target_model_gouge, 0,
+            "{file_name}: expected 0 TargetModelGouge diagnostics, got {}: {:#?}",
+            counts.target_model_gouge, sim.diagnostics
+        );
+    }
+}
+
+#[test]
+#[ignore = "full unmodified 4-angle torture benchmark; run with --release --ignored"]
+fn torture_triple_helix_full_4angle_indexed_carryover() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let torture_dir = manifest_dir.join("../../torture");
+    let proj_path = torture_dir.join("TripleHelix-Indexed.chip.toml");
+    if !proj_path.exists() {
+        return;
+    }
+    let toml_str = std::fs::read_to_string(&proj_path).unwrap();
+    let mut proj = ProjectDocument::from_toml_str(&toml_str).unwrap();
+    let model_entry = &proj.models[0];
+    let model_path = torture_dir.join(&model_entry.path);
+    let cad_doc = load_model_entry_cad_doc_transformed(
+        &model_path,
+        model_entry.unit_override,
+        &model_entry.transform,
+    )
+    .unwrap();
+
+    for op in &mut proj.setups[0].operations {
+        if op.kind.is_rotary_native() {
+            op.suppressed = true;
+        }
+    }
+
+    let mut cache = ToolpathCache::new(32);
+    let rep = common::run_generate_blocking_in_dir(
+        &mut proj,
+        &cad_doc,
+        Some(&torture_dir),
+        &mut cache,
+        1,
+    );
+    assert!(
+        rep.is_ok(),
+        "TripleHelix generation errors: {:?}",
+        rep.errors
+    );
+    assert_eq!(rep.generated.len(), 4);
+
+    let kin = resolve_kinematics_for_key(&proj.setups[0].post_profile, Some(&torture_dir));
+    let sim = crate::common::sim_setup(
+        &proj,
+        0,
+        &cad_doc,
+        1,
+        &cache,
+        kin,
+        SimResolution::Standard,
+        SimEngineKind::TriDexel,
+        SimComputeBackendChoice::Auto,
+    );
+
+    let counts = sim.diagnostic_counts();
+    assert_eq!(
+        counts.rapid_into_stock, 0,
+        "TripleHelix full 4-angle must have 0 RapidIntoStock crashes"
+    );
+    assert_eq!(
+        counts.target_model_gouge, 0,
+        "TripleHelix full 4-angle must have 0 TargetModelGouge diagnostics"
+    );
+}

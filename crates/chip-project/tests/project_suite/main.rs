@@ -1,0 +1,22 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod avoid_keepout_regions;
+mod backplot_verification;
+mod common;
+mod expanded_machining_e2e;
+mod fixture_plate_wizard;
+mod helical_loft_overhang_e2e;
+mod indexed_carryover;
+mod machinability_physics;
+mod mesh_25d_cam_synergy;
+mod modular_fixture_plates;
+mod multimodel_project_tests;
+mod nesting_samples_sim;
+mod prismatic_samples_sim;
+mod probed_pin_wcs_e2e;
+mod project_integration;
+mod quality_benchmarks;
+mod samples_coverage_e2e;
+mod sheet_nesting_shared_tabs_sim;
+mod vcarve_arc_torture;
+mod workholding_e2e;
