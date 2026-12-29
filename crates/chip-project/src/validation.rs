@@ -954,6 +954,134 @@ pub struct ProjectMachinabilityReport {
     pub setups: Vec<SetupMachinabilityReport>,
 }
 
+impl ProjectMachinabilityReport {
+    /// Recomputes per-setup and project-wide severity and finding counts from the current
+    /// `self.setups` and their non-suppressed `operations`.
+    pub fn recompute_counts(&mut self) {
+        let mut proj_sev = MachinabilitySeverity::Ok;
+        let mut proj_crit = 0usize;
+        let mut proj_warn = 0usize;
+        let mut proj_info = 0usize;
+
+        for setup in &mut self.setups {
+            let mut s_sev = MachinabilitySeverity::Ok;
+            let mut s_crit = 0usize;
+            let mut s_warn = 0usize;
+            let mut s_info = 0usize;
+
+            for op in &setup.operations {
+                if op.suppressed {
+                    continue;
+                }
+                s_sev = s_sev.max(op.severity);
+                for f in &op.findings {
+                    match f.severity {
+                        MachinabilitySeverity::Critical => s_crit += 1,
+                        MachinabilitySeverity::Warning => s_warn += 1,
+                        MachinabilitySeverity::Info => s_info += 1,
+                        MachinabilitySeverity::Ok => {}
+                    }
+                }
+            }
+
+            setup.severity = s_sev;
+            setup.critical_count = s_crit;
+            setup.warning_count = s_warn;
+            setup.info_count = s_info;
+
+            proj_sev = proj_sev.max(s_sev);
+            proj_crit += s_crit;
+            proj_warn += s_warn;
+            proj_info += s_info;
+        }
+
+        self.severity = proj_sev;
+        self.critical_count = proj_crit;
+        self.warning_count = proj_warn;
+        self.info_count = proj_info;
+    }
+
+    /// Returns a cloned report filtered to matching setups (`setup_id`, `setup_name`, or 0-based
+    /// index) and/or operations (`op_id` or `op_name`, ASCII case-insensitive) with recomputed
+    /// setup and project-wide counts.
+    #[must_use]
+    pub fn filter(&self, setup_filter: Option<&str>, op_filter: Option<&str>) -> Self {
+        let (filtered, _, _) = self.filter_with_match_flags(setup_filter, op_filter);
+        filtered
+    }
+
+    /// Checked variant of [`Self::filter`] returning an error message when a supplied
+    /// `setup_filter` matches no setup or a supplied `op_filter` matches no operation.
+    pub fn filter_checked(
+        &self,
+        setup_filter: Option<&str>,
+        op_filter: Option<&str>,
+    ) -> Result<Self, String> {
+        let (filtered, matched_setup, matched_op) =
+            self.filter_with_match_flags(setup_filter, op_filter);
+        if setup_filter.is_some() && !matched_setup {
+            return Err(format!("No Setup matched filter {setup_filter:?}"));
+        }
+        if op_filter.is_some() && !matched_op {
+            return Err(format!("No Operation matched filter {op_filter:?}"));
+        }
+        Ok(filtered)
+    }
+
+    fn filter_with_match_flags(
+        &self,
+        setup_filter: Option<&str>,
+        op_filter: Option<&str>,
+    ) -> (Self, bool, bool) {
+        if setup_filter.is_none() && op_filter.is_none() {
+            return (self.clone(), true, true);
+        }
+        let mut filtered_setups = Vec::new();
+        let mut matched_setup = false;
+        let mut matched_op = false;
+
+        for (s_idx, setup) in self.setups.iter().enumerate() {
+            if let Some(sf) = setup_filter {
+                let f = sf.trim();
+                let matches = f.eq_ignore_ascii_case(&setup.setup_id)
+                    || f.eq_ignore_ascii_case(&setup.setup_name)
+                    || f.parse::<usize>().ok() == Some(s_idx);
+                if !matches {
+                    continue;
+                }
+            }
+            matched_setup = true;
+            let mut setup_clone = setup.clone();
+            if let Some(of) = op_filter {
+                let f = of.trim();
+                setup_clone.operations.retain(|op| {
+                    f.eq_ignore_ascii_case(&op.op_id) || f.eq_ignore_ascii_case(&op.op_name)
+                });
+                if setup_clone.operations.is_empty() {
+                    continue;
+                }
+                matched_op = true;
+            }
+            filtered_setups.push(setup_clone);
+        }
+
+        let mut out = Self {
+            project_name: self.project_name.clone(),
+            machine_id: self.machine_id.clone(),
+            machine_name: self.machine_name.clone(),
+            material_id: self.material_id.clone(),
+            material_name: self.material_name.clone(),
+            severity: MachinabilitySeverity::Ok,
+            critical_count: 0,
+            warning_count: 0,
+            info_count: 0,
+            setups: filtered_setups,
+        };
+        out.recompute_counts();
+        (out, matched_setup, matched_op)
+    }
+}
+
 /// Analyzes cutting physics (spindle load, MRR, chip thinning, stepped cantilever deflection &
 /// carbide bending stress, and helical bore hazards) across every Setup and Operation in `project`.
 pub fn analyze_project_machinability(
@@ -1862,5 +1990,142 @@ cut_mode = "both_ways_zig_zag"
             );
             prev_h = h_next;
         }
+    }
+
+    #[test]
+    fn project_machinability_report_filter_and_recompute_counts_work_canonically() {
+        use chip_cam::{MachinabilityCheckKind, MachinabilityFinding};
+
+        let make_op = |setup_id: &str,
+                       setup_name: &str,
+                       op_id: &str,
+                       op_name: &str,
+                       suppressed: bool,
+                       severities: &[MachinabilitySeverity]| {
+            let findings: Vec<MachinabilityFinding> = severities
+                .iter()
+                .enumerate()
+                .map(|(i, &sev)| MachinabilityFinding {
+                    severity: sev,
+                    kind: MachinabilityCheckKind::SpindlePowerStall,
+                    title: format!("Finding {i}"),
+                    detail: String::new(),
+                    suggested_fix: None,
+                })
+                .collect();
+            let sev = findings
+                .iter()
+                .map(|f| f.severity)
+                .max()
+                .unwrap_or(MachinabilitySeverity::Ok);
+            OperationMachinabilityReport {
+                setup_id: setup_id.to_string(),
+                setup_name: setup_name.to_string(),
+                op_id: op_id.to_string(),
+                op_name: op_name.to_string(),
+                op_kind: OperationKind::Pocket2D,
+                tool_id: None,
+                tool_name: None,
+                suppressed,
+                severity: sev,
+                axial_depth_mm: 2.0,
+                radial_engagement_mm: 2.0,
+                total_cut_depth_mm: 4.0,
+                metrics: None,
+                findings,
+            }
+        };
+
+        let mut report = ProjectMachinabilityReport {
+            project_name: "Test".to_string(),
+            machine_id: "generic".to_string(),
+            machine_name: "Generic".to_string(),
+            material_id: "al6061".to_string(),
+            material_name: "Aluminum 6061".to_string(),
+            severity: MachinabilitySeverity::Ok,
+            critical_count: 999,
+            warning_count: 999,
+            info_count: 999,
+            setups: vec![
+                SetupMachinabilityReport {
+                    setup_id: "s1".to_string(),
+                    setup_name: "Op 1 Top".to_string(),
+                    severity: MachinabilitySeverity::Ok,
+                    critical_count: 0,
+                    warning_count: 0,
+                    info_count: 0,
+                    operations: vec![
+                        make_op(
+                            "s1",
+                            "Op 1 Top",
+                            "op_crit",
+                            "Rough Pocket",
+                            false,
+                            &[
+                                MachinabilitySeverity::Critical,
+                                MachinabilitySeverity::Warning,
+                            ],
+                        ),
+                        make_op(
+                            "s1",
+                            "Op 1 Top",
+                            "op_sup",
+                            "Suppressed Op",
+                            true,
+                            &[MachinabilitySeverity::Critical],
+                        ),
+                    ],
+                },
+                SetupMachinabilityReport {
+                    setup_id: "s2".to_string(),
+                    setup_name: "Op 2 Bottom".to_string(),
+                    severity: MachinabilitySeverity::Ok,
+                    critical_count: 0,
+                    warning_count: 0,
+                    info_count: 0,
+                    operations: vec![make_op(
+                        "s2",
+                        "Op 2 Bottom",
+                        "op_info",
+                        "Finish Pass",
+                        false,
+                        &[MachinabilitySeverity::Info],
+                    )],
+                },
+            ],
+        };
+
+        report.recompute_counts();
+        // Suppressed op's Critical finding is excluded from counts.
+        assert_eq!(report.severity, MachinabilitySeverity::Critical);
+        assert_eq!(report.critical_count, 1);
+        assert_eq!(report.warning_count, 1);
+        assert_eq!(report.info_count, 1);
+
+        // Filter by 0-based setup index "1" -> only s2 ("Op 2 Bottom").
+        let only_s2 = report.filter(Some("1"), None);
+        assert_eq!(only_s2.setups.len(), 1);
+        assert_eq!(only_s2.setups[0].setup_id, "s2");
+        assert_eq!(only_s2.severity, MachinabilitySeverity::Info);
+        assert_eq!(only_s2.critical_count, 0);
+        assert_eq!(only_s2.warning_count, 0);
+        assert_eq!(only_s2.info_count, 1);
+
+        // Filter by op name (case-insensitive) -> only s1/op_crit.
+        let only_crit = report.filter(None, Some("rough pocket"));
+        assert_eq!(only_crit.setups.len(), 1);
+        assert_eq!(only_crit.setups[0].operations.len(), 1);
+        assert_eq!(only_crit.critical_count, 1);
+        assert_eq!(only_crit.warning_count, 1);
+        assert_eq!(only_crit.info_count, 0);
+
+        // Checked filter returns Err on unknown setup or op.
+        assert!(report.filter_checked(Some("nonexistent"), None).is_err());
+        assert!(
+            report
+                .filter_checked(Some("s1"), Some("missing_op"))
+                .is_err()
+        );
+        assert!(report.filter_checked(Some("s2"), Some("op_info")).is_ok());
     }
 }

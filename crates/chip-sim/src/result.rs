@@ -165,10 +165,7 @@ impl SetupSimulationResult {
 
     /// Iterates over offending fixture IDs reported by `FixtureCollision` diagnostics.
     pub fn colliding_fixture_ids(&self) -> impl Iterator<Item = &str> {
-        self.diagnostics
-            .iter()
-            .filter(|d| d.kind == SimIssueKind::FixtureCollision)
-            .filter_map(|d| d.fixture_id.as_deref())
+        SimDiagnosticCounts::colliding_fixture_id_refs(&self.diagnostics)
     }
 
     /// Iterates over offending target part/body names reported by `TargetModelGouge` diagnostics.

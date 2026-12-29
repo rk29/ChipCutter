@@ -1627,6 +1627,16 @@ impl FixtureBody {
         }
     }
 
+    /// Alias for [`Self::default_toe_clamp`] using canonical millimeter toe/strap clamp defaults.
+    pub fn default_clamp(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        anchor_xy_mm: DVec2,
+        yaw_deg: f64,
+    ) -> Self {
+        Self::default_toe_clamp(id, name, anchor_xy_mm, yaw_deg)
+    }
+
     /// Creates a sacrificial MDF spoilboard sitting flush beneath stock bottom with `0.5 mm` overcut allowance.
     pub fn default_spoilboard(id: impl Into<String>, name: impl Into<String>) -> Self {
         Self {
@@ -1771,6 +1781,15 @@ impl FixtureBody {
             kind: FixtureKind::RotaryModule(Box::new(RotaryModuleSpec::from_preset(preset))),
             color_rgba: None,
         }
+    }
+
+    /// Alias for [`Self::default_rotary_module`] using canonical 4th-axis rotary chuck defaults.
+    pub fn default_rotary_chuck(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        preset: RotaryFixturePreset,
+    ) -> Self {
+        Self::default_rotary_module(id, name, preset)
     }
 
     /// Creates a default precision 90-degree V-block fixture (`50 x 60 x 40 mm`).
@@ -2104,4 +2123,65 @@ pub struct ResolvedFixtureSolid {
     pub color_rgba: [f32; 4],
     /// Optional lightweight grid-hole overlay metadata populated only for `FixtureKind::FixturePlate`.
     pub plate_grid_overlay: Option<FixturePlateGridOverlay>,
+}
+
+#[cfg(test)]
+mod default_fixture_constructor_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_default_fixture_constructors_have_valid_millimeter_defaults() {
+        let imported = FixtureBody::default_imported_model("fix_imp", "Imported Jig", "model_fix");
+        assert!((imported.clearance_margin.value_mm - 1.0).abs() < 1e-9);
+        assert!(matches!(
+            imported.kind,
+            FixtureKind::ImportedModel { ref model_id, .. } if model_id == "model_fix"
+        ));
+
+        let vise = FixtureBody::default_vise("fix_vise", "Vise");
+        assert!(matches!(vise.kind, FixtureKind::ViseJaws { .. }));
+        assert!(vise.validate_params(None).is_empty());
+
+        let clamp = FixtureBody::default_clamp("fix_clamp", "Clamp", DVec2::new(10.0, 20.0), 45.0);
+        assert_eq!(
+            clamp,
+            FixtureBody::default_toe_clamp("fix_clamp", "Clamp", DVec2::new(10.0, 20.0), 45.0)
+        );
+        assert!(clamp.validate_params(None).is_empty());
+
+        let spoil = FixtureBody::default_spoilboard("fix_spoil", "Spoilboard");
+        assert!(matches!(spoil.kind, FixtureKind::Spoilboard { .. }));
+        assert!((spoil.allowed_overcut.value_mm - 0.5).abs() < 1e-9);
+
+        let plate = FixtureBody::default_fixture_plate(
+            "fix_plate",
+            "SMW Plate",
+            FixturePlatePreset::SmwMetric20mm,
+        );
+        assert!(matches!(plate.kind, FixtureKind::FixturePlate { .. }));
+
+        let vblock = FixtureBody::default_vblock("fix_vb", "V-Block");
+        assert!(matches!(vblock.kind, FixtureKind::VBlock(_)));
+
+        let parallels = FixtureBody::default_parallels("fix_par", "Parallels");
+        assert!(matches!(parallels.kind, FixtureKind::ParallelsPair(_)));
+
+        let block = FixtureBody::default_block_123("fix_123", "1-2-3 Block");
+        assert!(matches!(block.kind, FixtureKind::SetupBlock123(_)));
+
+        let rotary = FixtureBody::default_rotary_chuck(
+            "fix_rot",
+            "Rotary",
+            RotaryFixturePreset::CarveraAir4thAxis,
+        );
+        assert_eq!(
+            rotary,
+            FixtureBody::default_rotary_module(
+                "fix_rot",
+                "Rotary",
+                RotaryFixturePreset::CarveraAir4thAxis,
+            )
+        );
+        assert!(matches!(rotary.kind, FixtureKind::RotaryModule(_)));
+    }
 }

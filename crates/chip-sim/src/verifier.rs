@@ -258,6 +258,24 @@ impl SimDiagnosticCounts {
         self.polar_rotary_centerline_void += other.polar_rotary_centerline_void;
         self.heightmap_undercut_advisory += other.heightmap_undercut_advisory;
     }
+
+    /// Iterates over offending fixture IDs reported by [`SimIssueKind::FixtureCollision`]
+    /// diagnostics in diagnostic order.
+    pub fn colliding_fixture_id_refs(diagnostics: &[SimDiagnostic]) -> impl Iterator<Item = &str> {
+        diagnostics
+            .iter()
+            .filter(|d| d.kind == SimIssueKind::FixtureCollision)
+            .filter_map(|d| d.fixture_id.as_deref())
+    }
+
+    /// Returns the deduplicated, deterministically sorted fixture IDs reported by
+    /// [`SimIssueKind::FixtureCollision`] diagnostics.
+    #[must_use]
+    pub fn colliding_fixture_ids(diagnostics: &[SimDiagnostic]) -> Vec<String> {
+        let unique: std::collections::BTreeSet<&str> =
+            Self::colliding_fixture_id_refs(diagnostics).collect();
+        unique.into_iter().map(str::to_string).collect()
+    }
 }
 
 impl std::ops::AddAssign for SimDiagnosticCounts {
@@ -431,5 +449,43 @@ mod tests {
         assert_eq!(summed.unsafe_vertical_plunge, 1);
         assert_eq!(summed.polar_rotary_centerline_void, 1);
         assert!(!summed.passed());
+    }
+
+    #[test]
+    fn colliding_fixture_ids_deduplicates_sorts_and_ignores_non_fixture_diagnostics() {
+        let diags = vec![
+            make_diag(
+                SimIssueKind::FixtureCollision,
+                SimSeverity::CriticalError,
+                Some("vise_jaw"),
+            ),
+            make_diag(
+                SimIssueKind::RapidIntoStock,
+                SimSeverity::CriticalError,
+                Some("ignored_non_fixture"),
+            ),
+            make_diag(
+                SimIssueKind::FixtureCollision,
+                SimSeverity::CriticalError,
+                None,
+            ),
+            make_diag(
+                SimIssueKind::FixtureCollision,
+                SimSeverity::CriticalError,
+                Some("clamp_a"),
+            ),
+            make_diag(
+                SimIssueKind::FixtureCollision,
+                SimSeverity::CriticalError,
+                Some("vise_jaw"),
+            ),
+        ];
+
+        assert_eq!(
+            SimDiagnosticCounts::colliding_fixture_ids(&diags),
+            vec!["clamp_a".to_string(), "vise_jaw".to_string()]
+        );
+        let refs: Vec<&str> = SimDiagnosticCounts::colliding_fixture_id_refs(&diags).collect();
+        assert_eq!(refs, vec!["vise_jaw", "clamp_a", "vise_jaw"]);
     }
 }

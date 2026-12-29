@@ -15,6 +15,7 @@ pub(crate) mod pipeline;
 pub(crate) mod placement;
 pub mod query;
 pub(crate) mod reload;
+pub mod reports;
 pub(crate) mod session;
 pub(crate) mod toml_io;
 pub(crate) mod validation;
@@ -82,11 +83,20 @@ pub use query::{
     ViseClearanceReadout,
 };
 pub use reload::{CadReloadReport, OperationReloadOutcome};
+pub use reports::{
+    AdvisorFixReportJson, AppliedFixRecordJson, BackplotParseSummaryJson,
+    BackplotResolvedStockJson, BackplotResolvedToolJson, BackplotTimelineJson,
+    BuildFileSummaryJson, BuildSummaryJson, ClExportBundle, ClExportOperation, ClExportSetup,
+    GenerateErrorJson, GenerateOpSummaryJson, GenerateReportJson, ProjectSimReportJson,
+    RayProbeResultJson, RaySpanJson, RotaryZoneMetricsJson, SetupSimReportJson,
+    SmoothPreviewReportJson, TabCheckJson, TabVerificationJson, VerifyGcodeReportJson,
+    build_gcode_file_stem,
+};
 pub use session::{
     CommandError, CommandOutcome, LayFlatTarget, ModelPosePatch, NewProjectSpec,
     NewProjectStockSpec, OpenedProjectSession, PartPosePatch, ProjectCommand, ProjectSession,
     SelectionEditMode, SelectionTarget, SetupSimOverrideRequest, SetupSketchRegionsReadout,
-    SketchEntityInsert, SwapToolChoice,
+    SketchEntityInsert, SwapToolChoice, UpdateProjectPropertiesBuilder,
 };
 pub use toml_io::ProjectIoError;
 pub use validation::{

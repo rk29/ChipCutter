@@ -844,3 +844,56 @@ fn facing_with_empty_selections_infers_stock_top_to_model_top_depth() {
         "expected ~18.72 cm^3/min MRR for 1.0 mm top allowance (not full billet height), got {mrr_top:.2}"
     );
 }
+
+#[test]
+fn operation_report_warning_or_critical_helpers_ignore_info_and_ok_and_pick_highest() {
+    let mut rep = OperationMachinabilityReport {
+        setup_id: "s1".to_string(),
+        setup_name: "Setup 1".to_string(),
+        op_id: "op1".to_string(),
+        op_name: "Pocket".to_string(),
+        op_kind: OperationKind::Pocket2D,
+        tool_id: None,
+        tool_name: None,
+        suppressed: false,
+        severity: MachinabilitySeverity::Ok,
+        axial_depth_mm: 2.0,
+        radial_engagement_mm: 2.0,
+        total_cut_depth_mm: 4.0,
+        metrics: None,
+        findings: vec![MachinabilityFinding {
+            severity: MachinabilitySeverity::Info,
+            kind: MachinabilityCheckKind::SlowOpenAirPlunge,
+            title: "Slow plunge".to_string(),
+            detail: "info only".to_string(),
+            suggested_fix: None,
+        }],
+    };
+    assert_eq!(rep.warning_or_critical_count(), 0);
+    assert!(rep.highest_warning_or_critical().is_none());
+
+    rep.findings.push(MachinabilityFinding {
+        severity: MachinabilitySeverity::Warning,
+        kind: MachinabilityCheckKind::ThinChipRubbingWeld,
+        title: "Thin chip warning".to_string(),
+        detail: "warning detail".to_string(),
+        suggested_fix: None,
+    });
+    assert_eq!(rep.warning_or_critical_count(), 1);
+    assert_eq!(
+        rep.highest_warning_or_critical().unwrap().title,
+        "Thin chip warning"
+    );
+
+    rep.findings.push(MachinabilityFinding {
+        severity: MachinabilitySeverity::Critical,
+        kind: MachinabilityCheckKind::ToolDeflectionSnap,
+        title: "Tool snap critical".to_string(),
+        detail: "critical detail".to_string(),
+        suggested_fix: None,
+    });
+    assert_eq!(rep.warning_or_critical_count(), 2);
+    let top = rep.highest_warning_or_critical().unwrap();
+    assert_eq!(top.severity, MachinabilitySeverity::Critical);
+    assert_eq!(top.title, "Tool snap critical");
+}

@@ -359,6 +359,57 @@ pub struct BackplotReport {
     pub sim_error: Option<String>,
 }
 
+impl BackplotReport {
+    /// Number of resolved tools that fell back to default geometry with an explicit warning.
+    #[must_use]
+    pub fn fallback_warning_count(&self) -> usize {
+        self.resolved_tools
+            .values()
+            .filter(|r| r.warning.is_some())
+            .count()
+    }
+
+    /// Total non-critical warnings across parsing, machine limits, fallback tools, and simulation.
+    #[must_use]
+    pub fn warning_count(&self) -> usize {
+        let sim_warnings = self
+            .sim_result
+            .as_ref()
+            .map_or(0, |sim| sim.diagnostic_counts().warnings);
+        self.parsed.warning_count()
+            + self.machine_warnings.len()
+            + self.fallback_warning_count()
+            + sim_warnings
+    }
+
+    /// Total critical errors across parsing, simulation crash/gouge checks, and simulation
+    /// execution failures (`self.sim_error.is_some()` contributes `+1`).
+    #[must_use]
+    pub fn critical_error_count(&self) -> usize {
+        let sim_critical = self
+            .sim_result
+            .as_ref()
+            .map_or(0, |sim| sim.diagnostic_counts().critical_errors);
+        self.parsed.error_count() + sim_critical + usize::from(self.sim_error.is_some())
+    }
+
+    /// Material volume removed (`mm^3`) during simulation (`0.0` when simulation did not run or
+    /// removed no stock).
+    #[must_use]
+    pub fn removed_volume_mm3(&self) -> f64 {
+        self.sim_result.as_ref().map_or(0.0, |sim| {
+            (sim.initial_stock_volume_mm3 - sim.remaining_stock_volume_mm3).max(0.0)
+        })
+    }
+
+    /// Returns `true` when this backplot report passes under `strict` mode (`strict == true`
+    /// requires zero warnings in addition to `self.passed`).
+    #[must_use]
+    pub fn passed_strict(&self, strict: bool) -> bool {
+        self.passed && (!strict || self.warning_count() == 0)
+    }
+}
+
 /// Deterministically resolves every tool number referenced in `parsed` using precedence:
 /// 1. Explicit `overrides`
 /// 2. Header comment tool hint (`parsed.header.tool_hints`)
@@ -1694,5 +1745,43 @@ M30
                 "validate_backplot_machine_limits missing '{expected}' in {bp_warnings:?}"
             );
         }
+    }
+
+    #[test]
+    fn backplot_report_tally_helpers_count_sim_error_fallback_warnings_and_strict_mode() {
+        let gcode = "\
+G90 G21 G17
+T1 M6
+S12000 M3
+G0 X0 Y0 Z10
+G1 Z-2 F300
+G1 X20 F1000
+G0 Z10
+M5
+M30
+";
+        let req = BackplotRequest::new(gcode);
+        let mut report = run_gcode_backplot(&req).unwrap();
+        // No tool override/header/library -> T1 falls back to 6.0mm flat with 1 fallback warning.
+        assert_eq!(report.fallback_warning_count(), 1);
+        assert!(report.warning_count() >= 1);
+        assert!(report.removed_volume_mm3() > 0.0);
+        assert!(report.passed_strict(false));
+        assert!(!report.passed_strict(true));
+
+        let baseline_crit = report.critical_error_count();
+        assert_eq!(baseline_crit, 0);
+
+        // Injecting `sim_error` MUST increment `critical_error_count()` by exactly +1.
+        report.sim_error = Some("simulated engine failure".to_string());
+        report.passed = false;
+        assert_eq!(report.critical_error_count(), baseline_crit + 1);
+        assert!(!report.passed_strict(false));
+        assert!(!report.passed_strict(true));
+
+        // Removing `sim_result` reports 0.0 removed volume while preserving `sim_error` tally.
+        report.sim_result = None;
+        assert!((report.removed_volume_mm3() - 0.0).abs() < 1e-12);
+        assert_eq!(report.critical_error_count(), 1);
     }
 }

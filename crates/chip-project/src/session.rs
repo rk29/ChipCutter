@@ -50,6 +50,7 @@ use crate::{
 pub use crate::commands::{
     CommandError, CommandOutcome, LayFlatTarget, ModelPosePatch, PartPosePatch, ProjectCommand,
     SelectionEditMode, SelectionTarget, SketchEntityInsert, SwapToolChoice,
+    UpdateProjectPropertiesBuilder,
 };
 
 /// Optional initial stock specification passed to [`NewProjectSpec`].

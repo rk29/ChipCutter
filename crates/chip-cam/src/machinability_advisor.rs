@@ -174,6 +174,26 @@ impl OperationMachinabilityReport {
             .filter(|f| f.suggested_fix.is_some())
             .max_by_key(|f| f.severity)
     }
+
+    /// Returns the count of [`MachinabilitySeverity::Warning`] and
+    /// [`MachinabilitySeverity::Critical`] findings on this operation.
+    #[must_use]
+    pub fn warning_or_critical_count(&self) -> usize {
+        self.findings
+            .iter()
+            .filter(|f| f.severity >= MachinabilitySeverity::Warning)
+            .count()
+    }
+
+    /// Returns the highest-severity [`MachinabilitySeverity::Warning`] or
+    /// [`MachinabilitySeverity::Critical`] finding on this operation, if any.
+    #[must_use]
+    pub fn highest_warning_or_critical(&self) -> Option<&MachinabilityFinding> {
+        self.findings
+            .iter()
+            .filter(|f| f.severity >= MachinabilitySeverity::Warning)
+            .max_by_key(|f| f.severity)
+    }
 }
 
 /// Aggregated machinability analysis across all operations in a [`Setup`].

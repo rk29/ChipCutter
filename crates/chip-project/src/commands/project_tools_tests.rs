@@ -1132,3 +1132,35 @@ fn apply_matching_material_presets_dirties_auto_material_preset_ops_on_material_
         OperationStatus::Clean
     );
 }
+
+#[test]
+fn update_project_properties_builder_defaults_optional_fields_cleanly() {
+    let cmd = Cmd::update_project_properties()
+        .with_name("Builder Rename")
+        .with_display_units(DisplayUnit::Inch)
+        .with_undo_label("Rename & Units")
+        .with_undo_coalesce_key(Some("prop_edit".to_string()))
+        .build();
+
+    assert_eq!(
+        cmd,
+        Cmd::UpdateProjectProperties {
+            name: Some("Builder Rename".to_string()),
+            display_units: Some(DisplayUnit::Inch),
+            workpiece_material: None,
+            machine_id: None,
+            machine_definition: None,
+            sync_setups: false,
+            apply_matching_presets: false,
+            undo_label: Some("Rename & Units".to_string()),
+            undo_coalesce_key: Some("prop_edit".to_string()),
+        }
+    );
+
+    let mut session = ProjectSession::new(ProjectDocument::new("Original"));
+    let from_cmd: Cmd = Cmd::update_project_properties()
+        .with_name("Updated Via Builder")
+        .into();
+    session.execute(from_cmd).unwrap();
+    assert_eq!(session.doc().project_name, "Updated Via Builder");
+}

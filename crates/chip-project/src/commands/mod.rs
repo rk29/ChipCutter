@@ -606,6 +606,10 @@ pub enum ProjectCommand {
     },
     /// Migrates (or clears when `clear_only == true`) a legacy project-level model transform onto
     /// `doc.setups[setup_idx]` under one atomic Undo step and invalidates affected setups.
+    ///
+    /// **Desktop-lifecycle-only command:** Exists exclusively for the desktop GUI's legacy
+    /// project-upgrade prompt when opening pre-per-setup `.chip.toml` files; CLI and MCP authoring
+    /// surfaces do not expose this migration lifecycle hook.
     MigrateLegacyModelPose {
         setup_idx: usize,
         #[serde(default)]
@@ -875,6 +879,10 @@ pub enum ProjectCommand {
     /// non-primary `ModelRole::Fixture` entries, pruning stale `part_placements`, `part_patterns`,
     /// and `target_bodies` referencing any retired primary ID, marking all setup ops + carryover
     /// dependents `Dirty`, and optionally recording an Undo snapshot.
+    ///
+    /// **Desktop-lifecycle-only command:** Exists exclusively for the desktop GUI's interactive
+    /// "Replace Primary CAD Model" file-dialog flow; CLI and MCP manage models through explicit
+    /// `AddModel` / `RemoveModel` / `ReloadModelCad` commands instead.
     ReplacePrimaryPartModel {
         entry: ModelEntry,
         #[serde(default = "default_true_bool")]
@@ -924,6 +932,117 @@ pub enum ProjectCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         undo_label: Option<String>,
     },
+}
+
+/// Ergonomic builder for [`ProjectCommand::UpdateProjectProperties`] defaulting all unchanged
+/// patch fields to `None` / `false`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UpdateProjectPropertiesBuilder {
+    name: Option<String>,
+    display_units: Option<DisplayUnit>,
+    workpiece_material: Option<ProjectMaterialSelection>,
+    machine_id: Option<String>,
+    machine_definition: Option<Box<MachineDefinition>>,
+    sync_setups: bool,
+    apply_matching_presets: bool,
+    undo_label: Option<String>,
+    undo_coalesce_key: Option<String>,
+}
+
+impl UpdateProjectPropertiesBuilder {
+    /// Sets the target project display name.
+    #[must_use]
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Sets the target project display units.
+    #[must_use]
+    pub fn with_display_units(mut self, display_units: DisplayUnit) -> Self {
+        self.display_units = Some(display_units);
+        self
+    }
+
+    /// Sets the target workpiece material selection.
+    #[must_use]
+    pub fn with_workpiece_material(mut self, material: ProjectMaterialSelection) -> Self {
+        self.workpiece_material = Some(material);
+        self
+    }
+
+    /// Sets the target CNC machine ID.
+    #[must_use]
+    pub fn with_machine_id(mut self, machine_id: impl Into<String>) -> Self {
+        self.machine_id = Some(machine_id.into());
+        self
+    }
+
+    /// Sets a pre-resolved [`MachineDefinition`] override.
+    #[must_use]
+    pub fn with_machine_definition(mut self, machine_definition: MachineDefinition) -> Self {
+        self.machine_definition = Some(Box::new(machine_definition));
+        self
+    }
+
+    /// Sets whether setup post profiles and rotary chuck dimensions sync to the target machine.
+    #[must_use]
+    pub fn with_sync_setups(mut self, sync_setups: bool) -> Self {
+        self.sync_setups = sync_setups;
+        self
+    }
+
+    /// Sets whether matching material presets are automatically applied across operations.
+    #[must_use]
+    pub fn with_apply_matching_presets(mut self, apply: bool) -> Self {
+        self.apply_matching_presets = apply;
+        self
+    }
+
+    /// Sets an explicit human-readable Undo label.
+    #[must_use]
+    pub fn with_undo_label(mut self, label: impl Into<String>) -> Self {
+        self.undo_label = Some(label.into());
+        self
+    }
+
+    /// Sets an optional Undo coalescing key (accepts `String` or `Option<String>`).
+    #[must_use]
+    pub fn with_undo_coalesce_key(mut self, key: impl Into<Option<String>>) -> Self {
+        self.undo_coalesce_key = key.into();
+        self
+    }
+
+    /// Finalizes the builder into a [`ProjectCommand::UpdateProjectProperties`].
+    #[must_use]
+    pub fn build(self) -> ProjectCommand {
+        ProjectCommand::UpdateProjectProperties {
+            name: self.name,
+            display_units: self.display_units,
+            workpiece_material: self.workpiece_material,
+            machine_id: self.machine_id,
+            machine_definition: self.machine_definition,
+            sync_setups: self.sync_setups,
+            apply_matching_presets: self.apply_matching_presets,
+            undo_label: self.undo_label,
+            undo_coalesce_key: self.undo_coalesce_key,
+        }
+    }
+}
+
+impl From<UpdateProjectPropertiesBuilder> for ProjectCommand {
+    fn from(builder: UpdateProjectPropertiesBuilder) -> Self {
+        builder.build()
+    }
+}
+
+impl ProjectCommand {
+    /// Starts an [`UpdateProjectPropertiesBuilder`] with all optional patch fields defaulted to
+    /// `None` / `false`.
+    #[must_use]
+    pub fn update_project_properties() -> UpdateProjectPropertiesBuilder {
+        UpdateProjectPropertiesBuilder::default()
+    }
 }
 
 pub(crate) fn validate_setup_idx(
