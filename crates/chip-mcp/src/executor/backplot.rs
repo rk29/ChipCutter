@@ -5,21 +5,21 @@ use std::{
 };
 
 use chip_cad::{encode_binary_stl, load_model_bytes_cad_doc};
-use chip_cam::{ResolvedStockGeometry, StockAxis};
+use chip_cam::StockAxis;
 use chip_gcode::{ArcCenterInputMode, ParseOptions, UnitsFallback};
 use chip_math::DVec3;
 use chip_project::{
-    BackplotReport, BackplotRequest, BackplotStockSpec, BackplotToolBinding, run_gcode_backplot,
+    BackplotReport, BackplotRequest, BackplotStockSpec, BackplotToolBinding, ProjectDocument,
+    reports::VerifyGcodeReportJson, run_gcode_backplot,
 };
 use chip_sim::{
     SimComputeBackendChoice, SimEngineKind, SimMeshOptions, SimResolution, SimStockColorMode,
-    SimVerificationConfig, format_cycle_time_hms,
+    SimVerificationConfig,
 };
-use chip_tools::{CutterGeometry, ToolLibrary};
+use chip_tools::ToolLibrary;
 use serde_json::{Value, json};
 
 use crate::executor::{McpSessionContext, arg_bool, arg_f64, arg_str, resolve_machine_for_session};
-use chip_project::ProjectDocument;
 
 /// Validates that a user-supplied input path stays strictly within the active workspace root
 /// (`ctx.project_dir` when set, else process CWD) and contains no `..` traversal components.
@@ -473,162 +473,16 @@ pub fn backplot_report_to_json(
     exported_stock_stl_triangles: Option<usize>,
     report_path: Option<String>,
 ) -> Value {
-    let resolved_tools: Vec<Value> = report
-        .resolved_tools
-        .values()
-        .map(|r| {
-            let mut entry = json!({
-                "tool_number": r.tool_number,
-                "name": r.tool.name,
-                "kind": r.tool.geometry.kind_label(),
-                "diameter_mm": r.tool.geometry.cutting_diameter_mm(),
-                "flute_length_mm": r.tool.geometry.flute_length_mm(),
-                "stickout_length_mm": r.tool.stickout_length_mm,
-                "shank_diameter_mm": r.tool.geometry.shank_diameter_mm(),
-                "source": r.source,
-                "warning": r.warning,
-            });
-            if let Some(obj) = entry.as_object_mut() {
-                match r.tool.geometry {
-                    CutterGeometry::ChamferMill {
-                        tip_diameter_mm,
-                        included_angle_deg,
-                        ..
-                    } => {
-                        obj.insert("tip_diameter_mm".to_string(), json!(tip_diameter_mm));
-                        obj.insert("included_angle_deg".to_string(), json!(included_angle_deg));
-                    }
-                    CutterGeometry::TaperedBallEndmill {
-                        tip_diameter_mm,
-                        taper_angle_deg,
-                        ..
-                    } => {
-                        obj.insert("tip_diameter_mm".to_string(), json!(tip_diameter_mm));
-                        obj.insert("taper_angle_deg".to_string(), json!(taper_angle_deg));
-                    }
-                    _ => {}
-                }
-            }
-            entry
-        })
-        .collect();
-
-    let stock_aabb = report.resolved_stock.geometry.aabb_wcs();
-    let stock_size = stock_aabb.max - stock_aabb.min;
-    let stock_kind = match report.resolved_stock.geometry {
-        ResolvedStockGeometry::Box { .. } => "box",
-        ResolvedStockGeometry::Cylinder { .. } => "cylinder",
-    };
-
-    let (
-        backend,
-        timeline,
-        initial_vol,
-        remaining_vol,
-        removed_vol,
-        sim_critical,
-        sim_warnings,
-        diagnostics,
-        error_report,
-    ) = if let Some(sim) = &report.sim_result {
-        let counts = sim.diagnostic_counts();
-        let cutting_dist: f64 = report
-            .parsed
-            .sections
-            .iter()
-            .map(|s| s.toolpath.stats.cutting_distance_mm)
-            .sum();
-        let rapid_dist: f64 = report
-            .parsed
-            .sections
-            .iter()
-            .map(|s| s.toolpath.stats.rapid_distance_mm)
-            .sum();
-        (
-            Some(&sim.active_backend),
-            Some(json!({
-                "total_time_sec": sim.timeline.total_time_sec,
-                "total_time_hms": format_cycle_time_hms(sim.timeline.total_time_sec),
-                "cutting_time_sec": sim.timeline.total_cutting_time_sec,
-                "rapid_time_sec": sim.timeline.total_rapid_time_sec,
-                "tool_change_time_sec": sim.timeline.total_tool_change_time_sec,
-                "cutting_distance_mm": cutting_dist,
-                "rapid_distance_mm": rapid_dist,
-            })),
-            sim.initial_stock_volume_mm3,
-            sim.remaining_stock_volume_mm3,
-            (sim.initial_stock_volume_mm3 - sim.remaining_stock_volume_mm3).max(0.0),
-            counts.critical_errors,
-            counts.warnings,
-            sim.diagnostics.clone(),
-            sim.error_report.clone(),
-        )
-    } else {
-        (None, None, 0.0, 0.0, 0.0, 0, 0, Vec::new(), None)
-    };
-
-    let fallback_warnings = report
-        .resolved_tools
-        .values()
-        .filter(|r| r.warning.is_some())
-        .count();
-    let parse_warnings = report.parsed.warning_count();
-    let total_warnings =
-        parse_warnings + report.machine_warnings.len() + fallback_warnings + sim_warnings;
-    let total_critical =
-        report.parsed.error_count() + sim_critical + usize::from(report.sim_error.is_some());
-    let passed = report.passed && (!strict || total_warnings == 0);
-
-    json!({
-        "passed": passed,
-        "strict": strict,
-        "source_name": report.source_name,
-        "engine": engine,
-        "resolution": resolution,
-        "backend": backend,
-        "parse_summary": {
-            "generator": report.parsed.header.generator,
-            "initial_units": match report.parsed.initial_units {
-                UnitsFallback::Millimeters => "mm",
-                UnitsFallback::Inches => "in",
-            },
-            "active_wcs": report.parsed.active_wcs.short_code(),
-            "detected_rotary_axis": report.parsed.detected_rotary_axis,
-            "total_lines": report.parsed.total_lines,
-            "section_count": report.parsed.sections.len(),
-            "total_segments": report.parsed.total_segments,
-            "tool_numbers_used": report.parsed.tool_numbers_used,
-            "parse_error_count": report.parsed.error_count(),
-            "parse_warning_count": parse_warnings,
-            "program_ended": report.parsed.program_ended,
-            "wcs_origin_hint": report.parsed.header.wcs_origin_hint,
-            "safe_clearance_z_mm": report.parsed.header.safe_clearance_z_mm,
-            "safe_retract_z_mm": report.parsed.header.safe_retract_z_mm,
-        },
-        "parse_diagnostics": report.parse_diagnostics,
-        "resolved_tools": resolved_tools,
-        "resolved_stock": {
-            "source": report.resolved_stock.source,
-            "kind": stock_kind,
-            "bounds_min_wcs": [stock_aabb.min.x, stock_aabb.min.y, stock_aabb.min.z],
-            "bounds_max_wcs": [stock_aabb.max.x, stock_aabb.max.y, stock_aabb.max.z],
-            "size_mm": [stock_size.x, stock_size.y, stock_size.z],
-            "rotary_axis": report.resolved_stock.rotary.map(|r| r.axis_letter),
-        },
-        "machine_warnings": report.machine_warnings,
-        "timeline": timeline,
-        "initial_stock_volume_mm3": initial_vol,
-        "remaining_stock_volume_mm3": remaining_vol,
-        "removed_volume_mm3": removed_vol,
-        "critical_error_count": total_critical,
-        "warning_count": total_warnings,
-        "diagnostics": diagnostics,
-        "error_report": error_report,
-        "sim_error": report.sim_error,
-        "exported_stock_stl": exported_stock_stl,
-        "exported_stock_stl_triangles": exported_stock_stl_triangles,
-        "report_path": report_path,
-    })
+    let dto = VerifyGcodeReportJson::from_report_with_options(
+        report,
+        engine,
+        resolution,
+        strict,
+        exported_stock_stl,
+        exported_stock_stl_triangles,
+        report_path,
+    );
+    serde_json::to_value(&dto).unwrap_or_else(|_| json!({}))
 }
 
 fn export_stock_stl_to_path(

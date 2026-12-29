@@ -648,8 +648,8 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                     json!({
                         "action": {
                             "type": "string",
-                            "enum": ["add", "duplicate", "reorder", "set_auto_avoid", "update_pin", "update_clamp"],
-                            "description": "Workholding action (default 'add')."
+                            "enum": ["add", "update", "duplicate", "reorder", "set_auto_avoid", "update_pin", "update_clamp"],
+                            "description": "Workholding action (default 'add'). Use 'update' to edit an existing fixture's ID, name, enabled flag, clearance margin, pose, or kind-specific dimensions."
                         },
                         "kind": {
                             "type": "string",
@@ -658,13 +658,16 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                         },
                         "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
                         "id": { "type": "string", "description": "Optional explicit unique fixture or plate hardware ID." },
+                        "new_id": { "type": "string", "description": "Optional new unique fixture or plate hardware ID (for action='update', 'update_pin', or 'update_clamp')." },
                         "name": { "type": "string", "description": "Optional non-blank fixture or plate hardware display name." },
-                        "fixture": { "type": "string", "description": "Target fixture ID, name, or 0-based index (for duplicate, reorder, update_pin, update_clamp)." },
-                        "fixture_index": { "type": "integer", "description": "Optional explicit 0-based fixture index (for duplicate or reorder)." },
+                        "fixture": { "type": "string", "description": "Target fixture ID, name, or 0-based index (for update, duplicate, reorder, update_pin, update_clamp)." },
+                        "fixture_index": { "type": "integer", "description": "Optional explicit 0-based fixture index (for update, duplicate, or reorder)." },
                         "to_slot": { "type": "integer", "description": "Destination insertion slot (0..=fixture_count) for action='reorder'." },
                         "to_index": { "type": "integer", "description": "Destination 0-based fixture index for action='reorder'." },
-                        "enabled": { "type": "boolean", "description": "Enable/disable setup auto_avoid_fixtures_on_rapids for action='set_auto_avoid'." },
+                        "enabled": { "type": "boolean", "description": "Enable/disable setup auto_avoid_fixtures_on_rapids (action='set_auto_avoid') or toggle target fixture enabled state (action='update')." },
                         "margin_mm": { "type": "number", "description": "Non-negative collision clearance margin in mm." },
+                        "offset_wcs_mm": { "type": "array", "items": { "type": "number" }, "description": "Optional 3-element [x, y, z] WCS translation offset in mm for imported fixture models." },
+                        "rotate_deg": { "type": "array", "items": { "type": "number" }, "description": "Optional 3-element [rx, ry, rz] Euler rotation in degrees for imported fixture models." },
                         "thickness_mm": { "type": "number", "description": "Spoilboard thickness or parallel bar thickness in mm (must be > 0)." },
                         "allowed_overcut_mm": { "type": "number", "description": "Non-negative allowed spoilboard overcut depth in mm." },
                         "x_mm": { "type": "number", "description": "Clamp, pin, V-block center offset, or 1-2-3 block anchor X position in mm." },
@@ -1095,8 +1098,8 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             "Run the cutting-physics machinability advisor (spindle power load %, MRR, tool deflection, rubbing, chip-weld, helical plunge hazards) across the active project.",
             json!({
                 "machine": { "type": "string", "description": "Optional machine ID or .machine.toml override." },
-                "setup": { "type": "string", "description": "Optional Setup filter." },
-                "op": { "type": "string", "description": "Optional Operation filter." },
+                "setup": { "type": "string", "description": "Optional Setup ID, name, or 0-based index filter." },
+                "op": { "type": "string", "description": "Optional Operation ID or name filter." },
                 "strict": { "type": "boolean", "description": "If true, mark report failed when any Critical finding exists." }
             }),
             &[],
@@ -1145,7 +1148,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             json!({
                 "setup": { "type": "string", "description": "Optional Setup filter (default simulates active Setup 0, or all Setups when all_setups=true)." },
                 "engine": { "type": "string", "enum": ["heightmap", "tri-dexel", "tri_dexel"], "description": "Simulation engine (default 'heightmap'; auto-upgrades to tri-dexel when carryover/undercuts require it)." },
-                "backend": { "type": "string", "enum": ["auto", "cpu", "gpu"], "description": "Compute backend (default 'cpu' for deterministic headless execution)." },
+                "backend": { "type": "string", "enum": ["auto", "cpu", "gpu"], "description": "Compute backend (default 'auto'; uses GPU when available with deterministic CPU fallback)." },
                 "resolution": { "type": "string", "enum": ["standard", "fine", "ultra"], "description": "Grid resolution tier (default 'standard')." },
                 "tolerance_mm": { "type": "number", "description": "Surface deviation pass tolerance in mm (default 0.05)." },
                 "gouge_tol_mm": { "type": "number", "description": "Target-part gouge verification tolerance in mm (default 0.05)." },
@@ -1225,6 +1228,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "output_dir": { "type": "string", "description": "Destination directory for G-code output files and build_summary.json." },
                 "setup": { "type": "string", "description": "Optional Setup ID/name/index filter." },
                 "post": { "type": "string", "description": "Optional post-processor profile ID override." },
+                "backend": { "type": "string", "enum": ["auto", "cpu", "gpu"], "description": "Compute backend for mandatory pre-post simulation (default 'auto'; uses GPU when available with deterministic CPU fallback)." },
                 "allow_warnings": { "type": "boolean", "description": "Permit non-critical warnings (critical crashes/gouges always block)." }
             }),
             &["output_dir"],

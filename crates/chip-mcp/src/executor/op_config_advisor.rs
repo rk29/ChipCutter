@@ -10,6 +10,7 @@ use chip_math::{DVec3, DisplayUnit, EvalContext, ParamLength};
 use chip_project::{
     CommandError, CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession,
     SelectionEditMode, SelectionTarget, analyze_project_machinability,
+    reports::{AdvisorFixReportJson, AppliedFixRecordJson},
 };
 use chip_tools::{AUTO_MATERIAL_PRESET_ID, Tool};
 use serde_json::{Value, json};
@@ -917,7 +918,7 @@ pub(crate) fn tool_advisor_fix(
     };
 
     let before = analyze_project_machinability(session.doc(), &machine, Some(assets.primary_cad()));
-    let mut applied = Vec::new();
+    let mut applied: Vec<AppliedFixRecordJson> = Vec::new();
     let mut invalidated_op_ids = Vec::new();
 
     for _pass in 0..4 {
@@ -949,6 +950,8 @@ pub(crate) fn tool_advisor_fix(
                     }
                     if let Some(fix) = finding.suggested_fix.clone() {
                         let setup_id = session.doc().setups[si].id.clone();
+                        let setup_name = session.doc().setups[si].name.clone();
+                        let op_name = session.doc().setups[si].operations[oi].name.clone();
                         match session.execute(ProjectCommand::ApplyMachinabilityFix {
                             setup_idx: si,
                             op_idx: oi,
@@ -962,12 +965,15 @@ pub(crate) fn tool_advisor_fix(
                                 ..
                             }) => {
                                 merge_invalidated(&mut invalidated_op_ids, inv);
-                                applied.push(json!({
-                                    "setup_id": setup_id,
-                                    "op_id": op_id,
-                                    "finding": finding.title,
-                                    "fix": fix_label,
-                                }));
+                                applied.push(AppliedFixRecordJson {
+                                    setup_id,
+                                    setup_name,
+                                    op_id,
+                                    op_name,
+                                    finding_title: finding.title.clone(),
+                                    finding_severity: finding.severity,
+                                    fix_label,
+                                });
                                 pass_changes += 1;
                                 break;
                             }
@@ -990,17 +996,21 @@ pub(crate) fn tool_advisor_fix(
     }
 
     let after = analyze_project_machinability(session.doc(), &machine, Some(assets.primary_cad()));
-    Ok(json!({
-        "applied_count": applied.len(),
-        "before_critical_count": before.critical_count,
-        "after_critical_count": after.critical_count,
-        "before_warning_count": before.warning_count,
-        "after_warning_count": after.warning_count,
-        "applied_fixes": applied,
-        "invalidated_op_ids": invalidated_op_ids,
-        "before_report": before,
-        "after_report": after,
-    }))
+    let report = AdvisorFixReportJson {
+        project_name: session.doc().project_name.clone(),
+        output_path: None,
+        applied_count: applied.len(),
+        skipped_count: 0,
+        before_critical_count: before.critical_count,
+        after_critical_count: after.critical_count,
+        before_warning_count: before.warning_count,
+        after_warning_count: after.warning_count,
+        applied_fixes: applied,
+        invalidated_op_ids,
+        before_report: Some(before),
+        after_report: Some(after),
+    };
+    serde_json::to_value(&report).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

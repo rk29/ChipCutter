@@ -375,7 +375,16 @@ fn p44_parity_simulate_build_gcode_and_cad_import_2d() {
     assert!(f0["operation_names"].is_array());
     assert!(f0["est_time_sec"].is_number());
     assert!(f0["max_line_chars"].is_u64());
-    assert!(f0["warnings"].is_array());
+    assert!(f0["byte_count"].is_u64());
+    assert!(
+        f0.get("byte_len").is_none(),
+        "canonical BuildFileSummaryJson must not emit duplicate byte_len"
+    );
+    assert!(f0.get("warnings").is_none_or(Value::is_array));
+    let summary: chip_project::reports::BuildSummaryJson =
+        serde_json::from_value(built).expect("build_gcode must match canonical BuildSummaryJson");
+    assert_eq!(summary.file_count, summary.files.len());
+    assert!(!summary.simulation.is_empty());
 }
 
 #[test]

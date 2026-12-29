@@ -9,21 +9,27 @@ use std::{
 use chip_demos::SAMPLE_CATALOG;
 use chip_machines::load_available_machines_in;
 use chip_post::{
-    load_available_post_profiles_in, resolve_post_profile_cli_override,
+    PostProfileSource, load_available_post_profiles_in, resolve_post_profile_cli_override,
     validate_safe_output_filename,
 };
 use chip_project::{
     AllSetupsSimRequest, BatchGenerationReport, GenerationScope, ProjectDocument, ProjectQuery,
     ProjectSession, QueryContext, QueryOutcome, SetupPostRequest, SetupSimRequest, ToolpathCache,
-    analyze_project_machinability, export_chipz_bundle, post_process_project_setup,
+    analyze_project_machinability, compute_operation_input_hash, export_chipz_bundle,
+    post_process_project_setup,
+    reports::{
+        BuildFileSummaryJson, BuildSummaryJson, ClExportBundle, ClExportOperation, ClExportSetup,
+        GenerateErrorJson, GenerateOpSummaryJson, GenerateReportJson, ProjectSimReportJson,
+        SetupSimReportJson, build_gcode_file_stem,
+    },
     resolve_setup_kinematics, setup_requires_volumetric_sim, simulate_all_setups_with_parts,
     simulate_project_setup_with_parts, unpack_chipz_bundle,
     validate_project_with_machine_and_parts,
 };
 use chip_sim::{
     SetupSimulationResult, SimComputeBackendChoice, SimEngineKind, SimResolution,
-    SimVerificationConfig, SmoothPreviewReport, StockCaliperProbe, StockCaliperReport,
-    evaluate_smooth_preview,
+    SimTimingBreakdown, SimVerificationConfig, SmoothPreviewReport, StockCaliperProbe,
+    StockCaliperReport, evaluate_smooth_preview,
 };
 use chip_tools::builtin_workpiece_materials;
 use serde_json::{Value, json};
@@ -87,7 +93,10 @@ pub(crate) fn tool_advisor_check(
     args: &Value,
 ) -> Result<Value, String> {
     let machine = resolve_machine_for_session(project, ctx, arg_str(args, "machine"))?;
-    let report = analyze_project_machinability(project, &machine, Some(assets.primary_cad()));
+    let setup_filter = arg_str(args, "setup").or_else(|| arg_str(args, "setup_id"));
+    let op_filter = arg_str(args, "op").or_else(|| arg_str(args, "op_id"));
+    let full_report = analyze_project_machinability(project, &machine, Some(assets.primary_cad()));
+    let report = full_report.filter_checked(setup_filter, op_filter)?;
     let strict = arg_bool(args, "strict").unwrap_or(false);
     let passed = !strict || report.critical_count == 0;
     Ok(json!({
@@ -191,9 +200,8 @@ pub(crate) fn exec_generate_mutation(
     }
 }
 
-/// Projects `generate` MCP JSON output via [`ProjectQuery::InspectToolpathSummary`] (Part A4),
-/// preserving all existing response keys while adding canonical pass counts, move-type counts,
-/// feedrate bounds, tab markers, rapid lifts, and XYZ bounds.
+/// Projects `generate` MCP JSON output via [`ProjectQuery::InspectToolpathSummary`] using the
+/// canonical [`GenerateReportJson`] and [`ClExportBundle`] DTOs shared with CLI and GUI.
 pub(crate) fn build_generate_response(
     session: &ProjectSession,
     assets: &LoadedCadAssets,
@@ -207,13 +215,16 @@ pub(crate) fn build_generate_response(
         .with_cad_docs(&assets.part_cads)
         .with_toolpath_cache(cache, assets.cad_revision);
 
-    let mut ops_out = Vec::new();
+    let mut ops_out: Vec<GenerateOpSummaryJson> = Vec::new();
+    let mut errors_out: Vec<GenerateErrorJson> = Vec::new();
     let mut setup_summaries = Vec::new();
-    let mut cl_ops = BTreeMap::new();
+    let mut cl_bundle = ClExportBundle::new(project.project_name.clone());
     let mut total_est_sec = 0.0_f64;
+    let mut warning_count = 0usize;
 
     let setup_filter = arg_str(args, "setup").or_else(|| arg_str(args, "setup_id"));
     let op_filter = arg_str(args, "op").or_else(|| arg_str(args, "op_id"));
+    let want_cl = arg_str(args, "emit_cl_path").is_some();
 
     for (si, s) in project.setups.iter().enumerate() {
         if let Some(sf) = setup_filter
@@ -236,36 +247,107 @@ pub(crate) fn build_generate_response(
             return Err("unexpected query outcome for InspectToolpathSummary".to_string());
         };
 
-        for op_sum in &summary.operations {
+        let mut summary_by_op: BTreeMap<String, _> = summary
+            .operations
+            .iter()
+            .cloned()
+            .map(|op_sum| (op_sum.op_id.clone(), op_sum))
+            .collect();
+        let mut setup_op_ids = Vec::new();
+
+        for (oi, op) in s.operations.iter().enumerate() {
             if let Some(of) = op_filter
-                && !op_sum.op_id.eq_ignore_ascii_case(of)
-                && !op_sum.op_name.eq_ignore_ascii_case(of)
+                && !op.id.eq_ignore_ascii_case(of)
+                && !op.name.eq_ignore_ascii_case(of)
             {
                 continue;
             }
-            total_est_sec += op_sum.total_est_time_sec;
-            let mut op_val = serde_json::to_value(op_sum).map_err(|e| e.to_string())?;
-            if let Some(map) = op_val.as_object_mut() {
-                map.insert("setup_id".to_string(), json!(s.id));
-                map.insert("est_time_sec".to_string(), json!(op_sum.total_est_time_sec));
+            if op.suppressed {
+                ops_out.push(GenerateOpSummaryJson::empty_with_status(
+                    &s.id,
+                    &s.name,
+                    &op.id,
+                    &op.name,
+                    op.kind,
+                    "suppressed",
+                    None,
+                ));
+                continue;
             }
-            ops_out.push(op_val);
-
-            if arg_str(args, "emit_cl_path").is_some()
-                && let Some(oi) = s.operations.iter().position(|o| o.id == op_sum.op_id)
-                && let Some((_, tp)) = cache.get_for_operation(project, si, oi, assets.cad_revision)
-            {
-                cl_ops.insert(
-                    format!("{}/{}", s.id, op_sum.op_id),
-                    json!({
-                        "setup_id": s.id,
-                        "op_id": op_sum.op_id,
-                        "toolpath": tp.as_ref(),
-                    }),
-                );
+            if let Some(op_sum) = summary_by_op.remove(&op.id) {
+                let tp = cache
+                    .get_for_operation(project, si, oi, assets.cad_revision)
+                    .map(|(_, tp)| tp);
+                total_est_sec += op_sum.total_est_time_sec;
+                warning_count += op_sum.warnings.len();
+                ops_out.push(GenerateOpSummaryJson::from_toolpath_summary(
+                    &s.id,
+                    &s.name,
+                    "ok",
+                    op_sum,
+                    tp.as_deref(),
+                ));
+                setup_op_ids.push(op.id.clone());
+                if want_cl && let Some(tp_arc) = tp {
+                    cl_bundle.insert_operation(ClExportOperation {
+                        setup_id: s.id.clone(),
+                        setup_name: s.name.clone(),
+                        op_id: op.id.clone(),
+                        op_name: op.name.clone(),
+                        op_kind: op.kind.label().to_string(),
+                        toolpath: (*tp_arc).clone(),
+                    });
+                }
+            } else {
+                let scope_label = format!("Setup '{}' -> Op '{}'", s.name, op.name);
+                let hash_opt = compute_operation_input_hash(project, si, oi, assets.cad_revision);
+                let cached_err = hash_opt
+                    .and_then(|h| cache.get_error(&op.id, h))
+                    .map(str::to_string);
+                let msg = cached_err.unwrap_or_else(|| {
+                    rep.errors
+                        .iter()
+                        .find(|(sc, _)| sc == &scope_label)
+                        .map_or_else(
+                            || "toolpath generation produced no output".to_string(),
+                            |(_, m)| m.clone(),
+                        )
+                });
+                errors_out.push(GenerateErrorJson::new(
+                    Some(s.id.clone()),
+                    Some(op.id.clone()),
+                    scope_label,
+                    msg.clone(),
+                ));
+                ops_out.push(GenerateOpSummaryJson::empty_with_status(
+                    &s.id,
+                    &s.name,
+                    &op.id,
+                    &op.name,
+                    op.kind,
+                    "error",
+                    Some(msg),
+                ));
             }
         }
+
+        if !setup_op_ids.is_empty() {
+            cl_bundle.setups.push(ClExportSetup {
+                setup_id: s.id.clone(),
+                setup_name: s.name.clone(),
+                operation_ids: setup_op_ids,
+            });
+        }
         setup_summaries.push(summary);
+    }
+
+    for (scope, msg) in &rep.errors {
+        if !errors_out
+            .iter()
+            .any(|e| &e.scope == scope && &e.message == msg)
+        {
+            errors_out.push(GenerateErrorJson::from_scope(scope.clone(), msg.clone()));
+        }
     }
 
     let emitted_cl = if let Some(emit_path) = arg_str(args, "emit_cl_path") {
@@ -274,12 +356,7 @@ pub(crate) fn build_generate_response(
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("failed to create directory: {e}"))?;
         }
-        let bundle = json!({
-            "schema_version": 1,
-            "project_name": project.project_name,
-            "operations": cl_ops,
-        });
-        let text = serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(&cl_bundle).map_err(|e| e.to_string())?;
         std::fs::write(&p, text)
             .map_err(|e| format!("failed to write CL bundle '{}': {e}", p.display()))?;
         Some(p.display().to_string())
@@ -287,17 +364,27 @@ pub(crate) fn build_generate_response(
         None
     };
 
-    Ok(json!({
-        "project_name": project.project_name,
-        "passed": rep.is_ok(),
-        "generated_count": rep.generated.len(),
-        "error_count": rep.errors.len(),
-        "errors": rep.errors,
-        "total_est_time_sec": total_est_sec,
-        "emitted_cl_path": emitted_cl,
-        "operations": ops_out,
-        "setup_summaries": setup_summaries,
-    }))
+    let executed_op_ids: Vec<String> = rep
+        .generated
+        .iter()
+        .map(|(_, op_id, _)| op_id.clone())
+        .collect();
+    let report = GenerateReportJson {
+        project_name: project.project_name.clone(),
+        passed: rep.is_ok() && errors_out.is_empty(),
+        generated_count: rep.generated.len(),
+        cached_count: 0,
+        error_count: errors_out.len(),
+        warning_count,
+        total_est_time_sec: total_est_sec,
+        emitted_cl_path: emitted_cl,
+        operations: ops_out,
+        setup_summaries,
+        executed_op_ids,
+        errors: errors_out,
+    };
+
+    serde_json::to_value(&report).map_err(|e| e.to_string())
 }
 
 pub(crate) struct SimulatedSetupRunMeta {
@@ -368,7 +455,7 @@ pub(crate) fn exec_simulate_mutation(
     }
     let backend = match arg_str(args, "backend") {
         Some(raw) => SimComputeBackendChoice::from_str_loose(raw)?,
-        None => SimComputeBackendChoice::Cpu,
+        None => SimComputeBackendChoice::Auto,
     };
     let resolution = match arg_str(args, "resolution") {
         Some(raw) => SimResolution::from_str_loose(raw)?,
@@ -524,7 +611,7 @@ pub(crate) fn exec_simulate_mutation(
 }
 
 /// Projects `simulate` MCP JSON response via [`ProjectQuery::QuerySimulationMetrics`] and
-/// [`ProjectQuery::ProbeSimulatedStock`] (retiring all duplicated probers in `sim_parity.rs`).
+/// [`ProjectQuery::ProbeSimulatedStock`] using the canonical [`ProjectSimReportJson`] DTO.
 pub(crate) fn build_simulate_response(
     session: &ProjectSession,
     assets: &LoadedCadAssets,
@@ -534,7 +621,9 @@ pub(crate) fn build_simulate_response(
     args: &Value,
     meta: SimulateRunMeta,
 ) -> Result<Value, String> {
-    use super::sim_parity::{build_setup_sim_json, parse_probe_rays_arg, parse_rotary_u_zones_arg};
+    use super::sim_parity::{
+        build_setup_sim_report, parse_probe_rays_arg, parse_rotary_u_zones_arg,
+    };
 
     let project = session.doc();
     let parsed_rays = parse_probe_rays_arg(args)?;
@@ -552,16 +641,14 @@ pub(crate) fn build_simulate_response(
     }
 
     let sim_count = meta.setups.len();
-    let mut passed = true;
     let mut total_verified_tabs = 0usize;
-    let mut cumulative_error_report = None;
     let mut multi_setup_summary = None;
-    let mut setups_json = Vec::with_capacity(sim_count);
+    let mut setup_reports = Vec::with_capacity(sim_count);
 
     for (pos, entry) in meta.setups.iter().enumerate() {
         let si = entry.setup_idx;
         let is_last = pos + 1 == sim_count;
-        let QueryOutcome::SimulationMetrics(metrics) = session
+        let QueryOutcome::SimulationMetrics(mut metrics) = session
             .query(
                 ProjectQuery::QuerySimulationMetrics {
                     setup_idx: Some(si),
@@ -574,10 +661,6 @@ pub(crate) fn build_simulate_response(
         else {
             return Err("unexpected query outcome for QuerySimulationMetrics".to_string());
         };
-
-        if !metrics.passed {
-            passed = false;
-        }
 
         let mut rays = Vec::with_capacity(parsed_rays.len());
         for &(origin, dir) in &parsed_rays {
@@ -613,9 +696,6 @@ pub(crate) fn build_simulate_response(
                 return Err("unexpected query outcome for VerifyTabs probe".to_string());
             };
             total_verified_tabs += tab_rep.total_tabs;
-            if !tab_rep.passed {
-                passed = false;
-            }
             Some(tab_rep)
         } else {
             None
@@ -643,52 +723,38 @@ pub(crate) fn build_simulate_response(
             }
         };
 
-        if let Some(ref er) = metrics.error_report {
-            cumulative_error_report = Some(er.clone());
-        }
-        if let Some(ref ms) = metrics.multi_setup {
-            multi_setup_summary = Some(ms.clone());
+        if let Some(ms) = metrics.multi_setup.take() {
+            multi_setup_summary = Some(ms);
         }
 
-        setups_json.push(build_setup_sim_json(
-            &metrics,
-            entry.smooth_preview.as_ref(),
-            &rays,
-            tv.as_ref(),
-            rz.as_ref(),
-            entry.exported_stl.as_deref(),
+        let sim_opt = project.setups.get(si).and_then(|s| sim_results.get(&s.id));
+        let resolution = sim_opt.map_or(SimResolution::Standard, |s| s.resolution);
+        let timing = sim_opt.map_or_else(SimTimingBreakdown::default, |s| s.timing);
+
+        setup_reports.push(build_setup_sim_report(
+            metrics,
+            resolution,
+            timing,
+            entry.smooth_preview.clone(),
+            rays,
+            tv,
+            rz,
+            entry.exported_stl.clone(),
             entry.exported_stl_triangles,
         ));
     }
 
+    let mut dto = ProjectSimReportJson::from_setups(
+        project.project_name.clone(),
+        setup_reports,
+        meta.all_setups,
+        multi_setup_summary,
+    );
     if verify_tabs && total_verified_tabs == 0 {
-        passed = false;
+        dto.passed = false;
     }
 
-    let mut report = if meta.all_setups {
-        json!({
-            "project_name": project.project_name,
-            "passed": passed,
-            "all_setups": true,
-            "setups": setups_json,
-        })
-    } else {
-        json!({
-            "project_name": project.project_name,
-            "passed": passed,
-            "setups": setups_json,
-        })
-    };
-    if let Some(map) = report.as_object_mut() {
-        if meta.all_setups
-            && let Some(cum) = cumulative_error_report
-        {
-            map.insert("cumulative_error_report".to_string(), json!(cum));
-        }
-        if let Some(ms) = multi_setup_summary {
-            map.insert("multi_setup".to_string(), json!(ms));
-        }
-    }
+    let report = serde_json::to_value(&dto).map_err(|e| e.to_string())?;
 
     if let Some(rp) = arg_str(args, "report_path") {
         let p = PathBuf::from(rp);
@@ -714,7 +780,9 @@ pub(crate) fn tool_simulate_query_only(
     ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
-    use super::sim_parity::{build_setup_sim_json, parse_probe_rays_arg, parse_rotary_u_zones_arg};
+    use super::sim_parity::{
+        build_setup_sim_report, parse_probe_rays_arg, parse_rotary_u_zones_arg,
+    };
 
     let project = session.doc();
     let parsed_rays = parse_probe_rays_arg(args)?;
@@ -782,9 +850,8 @@ pub(crate) fn tool_simulate_query_only(
         vec![resolved_idx]
     };
 
-    let mut passed = true;
     let mut total_verified_tabs = 0usize;
-    let mut setups_json = Vec::with_capacity(target_indices.len());
+    let mut setup_reports = Vec::with_capacity(target_indices.len());
 
     for (pos, &si) in target_indices.iter().enumerate() {
         let is_last = pos + 1 == target_indices.len();
@@ -801,9 +868,6 @@ pub(crate) fn tool_simulate_query_only(
         else {
             return Err("unexpected query outcome for QuerySimulationMetrics".to_string());
         };
-        if !metrics.passed {
-            passed = false;
-        }
 
         let mut rays = Vec::with_capacity(parsed_rays.len());
         for &(origin, dir) in &parsed_rays {
@@ -839,9 +903,6 @@ pub(crate) fn tool_simulate_query_only(
                 return Err("unexpected query outcome for VerifyTabs probe".to_string());
             };
             total_verified_tabs += tab_rep.total_tabs;
-            if !tab_rep.passed {
-                passed = false;
-            }
             Some(tab_rep)
         } else {
             None
@@ -867,38 +928,29 @@ pub(crate) fn tool_simulate_query_only(
             }
         };
 
-        setups_json.push(build_setup_sim_json(
-            &metrics,
-            None,
-            &rays,
-            tv.as_ref(),
-            rz.as_ref(),
-            None,
-            None,
+        let sim_opt = project.setups.get(si).and_then(|s| sim_results.get(&s.id));
+        let resolution = sim_opt.map_or(SimResolution::Standard, |s| s.resolution);
+        let timing = sim_opt.map_or_else(SimTimingBreakdown::default, |s| s.timing);
+
+        setup_reports.push(build_setup_sim_report(
+            metrics, resolution, timing, None, rays, tv, rz, None, None,
         ));
     }
 
+    let mut dto = ProjectSimReportJson::from_setups(
+        project.project_name.clone(),
+        setup_reports,
+        include_multi_setup,
+        primary_metrics.multi_setup.clone(),
+    );
     if verify_tabs && total_verified_tabs == 0 {
-        passed = false;
+        dto.passed = false;
     }
 
-    let mut report = json!({
-        "project_name": project.project_name,
-        "query_only": true,
-        "passed": passed,
-        "setups": setups_json,
-        "metrics": primary_metrics,
-    });
+    let mut report = serde_json::to_value(&dto).map_err(|e| e.to_string())?;
     if let Some(map) = report.as_object_mut() {
-        if include_multi_setup {
-            map.insert("all_setups".to_string(), json!(true));
-        }
-        if let Some(ref ms) = primary_metrics.multi_setup {
-            map.insert("multi_setup".to_string(), json!(ms));
-            if let Some(ref cum) = ms.final_error_report {
-                map.insert("cumulative_error_report".to_string(), json!(cum));
-            }
-        }
+        map.insert("query_only".to_string(), json!(true));
+        map.insert("metrics".to_string(), json!(primary_metrics));
     }
 
     if let Some(rp) = arg_str(args, "report_path") {
@@ -925,6 +977,10 @@ pub(crate) fn tool_build_gcode(
     let out_dir = PathBuf::from(req_str(args, "output_dir")?);
     let allow_warnings = arg_bool(args, "allow_warnings").unwrap_or(false);
     let post_override = arg_str(args, "post");
+    let backend_choice = match arg_str(args, "backend") {
+        Some(raw) => SimComputeBackendChoice::from_str_loose(raw)?,
+        None => SimComputeBackendChoice::Auto,
+    };
 
     // 1. Validate project
     let machine = resolve_machine_for_session(session.doc(), ctx, None)?;
@@ -963,6 +1019,26 @@ pub(crate) fn tool_build_gcode(
         (0..project.setups.len()).collect()
     };
 
+    // When any setup carries over volumetric stock from an upstream setup, execute the full
+    // multi-setup Tri-Dexel carryover chain once so downstream setups simulate on exact
+    // carried-over stock rather than raw unmachined stock.
+    let mut carryover_sims: Option<Vec<Option<SetupSimulationResult>>> = if project
+        .setups
+        .iter()
+        .any(|s| s.carryover_from_setup_id.is_some())
+    {
+        let mut all_req =
+            AllSetupsSimRequest::new(project, assets.primary_cad(), assets.cad_revision, cache);
+        all_req.project_dir = ctx.project_dir.as_deref();
+        all_req.resolution = SimResolution::Standard;
+        all_req.engine = SimEngineKind::TriDexel;
+        all_req.backend_choice = backend_choice;
+        let all = simulate_all_setups_with_parts(&all_req, &assets.part_cads)?;
+        Some(all.into_iter().map(Some).collect())
+    } else {
+        None
+    };
+
     std::fs::create_dir_all(&out_dir).map_err(|e| {
         format!(
             "failed to create output directory '{}': {e}",
@@ -970,27 +1046,36 @@ pub(crate) fn tool_build_gcode(
         )
     })?;
 
-    let mut emitted_files = Vec::new();
+    let mut emitted_files: Vec<BuildFileSummaryJson> = Vec::new();
+    let mut sim_reports: Vec<SetupSimReportJson> = Vec::new();
+    let mut build_warnings: Vec<String> = Vec::new();
+
     for si in setup_indices {
         // 3. Mandatory pre-post physical simulation gate
-        let engine = if setup_requires_volumetric_sim(project, si) {
-            SimEngineKind::TriDexel
+        let sim = if let Some(slot) = carryover_sims.as_mut().and_then(|v| v.get_mut(si))
+            && let Some(precomputed) = slot.take()
+        {
+            precomputed
         } else {
-            SimEngineKind::Heightmap
+            let engine = if setup_requires_volumetric_sim(project, si) {
+                SimEngineKind::TriDexel
+            } else {
+                SimEngineKind::Heightmap
+            };
+            let mut sim_req = SetupSimRequest::new(
+                project,
+                si,
+                assets.primary_cad(),
+                assets.cad_revision,
+                cache,
+            );
+            sim_req.project_dir = ctx.project_dir.as_deref();
+            sim_req.kinematics = resolve_setup_kinematics(project, si, ctx.project_dir.as_deref());
+            sim_req.engine = engine;
+            sim_req.backend_choice = backend_choice;
+            simulate_project_setup_with_parts(&sim_req, &assets.part_cads)?
         };
-        let mut sim_req = SetupSimRequest::new(
-            project,
-            si,
-            assets.primary_cad(),
-            assets.cad_revision,
-            cache,
-        );
-        sim_req.project_dir = ctx.project_dir.as_deref();
-        sim_req.kinematics = resolve_setup_kinematics(project, si, ctx.project_dir.as_deref());
-        sim_req.engine = engine;
-        sim_req.backend_choice = SimComputeBackendChoice::Cpu;
 
-        let sim = simulate_project_setup_with_parts(&sim_req, &assets.part_cads)?;
         let counts = sim.diagnostic_counts();
         if counts.has_critical_errors() {
             let criticals: Vec<_> = sim.critical_diagnostics().collect();
@@ -1025,7 +1110,14 @@ pub(crate) fn tool_build_gcode(
             }
         };
 
-        let stem = project.setups[si].id.clone();
+        if profile.source == PostProfileSource::ProjectOrBundle {
+            build_warnings.push(format!(
+                "Setup '{}' uses custom post profile '{}' loaded from project/bundle directory; review emitted header/footer G-code before machining.",
+                project.setups[si].name, profile.id
+            ));
+        }
+
+        let stem = build_gcode_file_stem(&project.project_name, &project.setups[si].id);
         let composed_for_post = assets.composed_setup_cad(project, si)?;
         let post_req = SetupPostRequest {
             project,
@@ -1044,34 +1136,43 @@ pub(crate) fn tool_build_gcode(
             let dest = out_dir.join(&file.filename);
             std::fs::write(&dest, &file.content)
                 .map_err(|e| format!("failed to write '{}': {e}", dest.display()))?;
-            emitted_files.push(json!({
-                "setup_id": project.setups[si].id,
-                "filename": file.filename,
-                "path": dest.display().to_string(),
-                "line_count": file.line_count,
-                "byte_count": file.content.len(),
-                "byte_len": file.content.len(),
-                "max_line_chars": file.max_line_chars,
-                "tool_numbers": file.tool_numbers,
-                "operation_names": file.operation_names,
-                "est_time_sec": file.est_time_sec,
-                "warnings": file.warnings,
-            }));
+            emitted_files.push(BuildFileSummaryJson {
+                setup_id: project.setups[si].id.clone(),
+                setup_name: project.setups[si].name.clone(),
+                post_profile_id: profile.id.clone(),
+                filename: file.filename,
+                path: dest.display().to_string(),
+                line_count: file.line_count,
+                byte_count: file.content.len(),
+                max_line_chars: file.max_line_chars,
+                tool_numbers: file.tool_numbers,
+                operation_names: file.operation_names,
+                est_time_sec: file.est_time_sec,
+                warnings: file.warnings,
+            });
         }
+
+        sim_reports.push(SetupSimReportJson::from_setup_result(
+            &project.setups[si].id,
+            &project.setups[si].name,
+            &sim,
+            false,
+        ));
     }
 
-    let summary = json!({
-        "project_name": project.project_name,
-        "output_dir": out_dir.display().to_string(),
-        "file_count": emitted_files.len(),
-        "files": emitted_files,
-    });
+    let summary = BuildSummaryJson::new(
+        project.project_name.clone(),
+        out_dir.display().to_string(),
+        emitted_files,
+        sim_reports,
+        build_warnings,
+    );
     let summary_path = out_dir.join("build_summary.json");
     let summary_text = serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?;
     std::fs::write(&summary_path, summary_text)
         .map_err(|e| format!("failed to write '{}': {e}", summary_path.display()))?;
 
-    Ok(summary)
+    serde_json::to_value(&summary).map_err(|e| e.to_string())
 }
 
 pub(crate) fn tool_bundle_manage(

@@ -9,21 +9,21 @@
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use chip_cad::{CadDocument, encode_binary_stl};
-use chip_cam::{FixtureKind, GeneratedToolpath, resolve_setup_fixtures};
+use chip_cam::{FixtureKind, resolve_setup_fixtures};
 use chip_math::DVec3;
 use chip_project::{
     ProjectDocument, ToolpathCache, collect_ready_setup_operations, compute_operation_input_hash,
+    reports::{ClExportBundle, SetupSimReportJson},
     resolve_setup_kinematics,
 };
 use chip_sim::{
     SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice, SimEngineKind,
-    SimMeshOptions, SimOperationInput, SimResolution, SimStockColorMode, SimulationMetricsReport,
-    SmoothPreviewReport, TabVerificationReport, extract_tridexel_target_from_cad,
-    run_setup_simulation, stock_shape_spec_from_cam,
+    SimMeshOptions, SimOperationInput, SimResolution, SimStockColorMode, SimTimingBreakdown,
+    SimulationMetricsReport, SmoothPreviewReport, TabVerificationReport,
+    extract_tridexel_target_from_cad, run_setup_simulation, stock_shape_spec_from_cam,
 };
 use chip_stock::{RotaryUZoneSpec, RotaryUZonesReport, StockRayProbeReport, TriDexelStock};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{McpSessionContext, backplot::resolve_workspace_scoped_input_path};
 
@@ -190,18 +190,6 @@ pub(crate) fn simulate_setup_from_part_solid(
     run_setup_simulation(&input).map_err(|e| format!("simulation from part solid failed: {e}"))
 }
 
-#[derive(Debug, Deserialize)]
-struct ClBundleOpEntry {
-    #[serde(default)]
-    op_id: String,
-    toolpath: GeneratedToolpath,
-}
-
-#[derive(Debug, Deserialize)]
-struct ClBundleFile {
-    operations: BTreeMap<String, ClBundleOpEntry>,
-}
-
 pub(crate) fn load_cl_bundle_into_cache(
     project: &ProjectDocument,
     ctx: &McpSessionContext,
@@ -212,16 +200,11 @@ pub(crate) fn load_cl_bundle_into_cache(
     let scoped = resolve_workspace_scoped_input_path(ctx, raw_path, "cl_bundle_path")?;
     let raw_text = std::fs::read_to_string(&scoped)
         .map_err(|e| format!("failed to read CL bundle '{}': {e}", scoped.display()))?;
-    let bundle: ClBundleFile = serde_json::from_str(&raw_text)
+    let bundle: ClExportBundle = serde_json::from_str(&raw_text)
         .map_err(|e| format!("failed to parse CL bundle JSON '{}': {e}", scoped.display()))?;
     for (s_idx, setup) in project.setups.iter().enumerate() {
         for (o_idx, op) in setup.operations.iter().enumerate() {
-            let entry = bundle
-                .operations
-                .get(&op.id)
-                .or_else(|| bundle.operations.get(&format!("{}/{}", setup.id, op.id)))
-                .or_else(|| bundle.operations.values().find(|v| v.op_id == op.id));
-            if let Some(entry) = entry
+            if let Some(entry) = bundle.find_operation(&setup.id, &op.id)
                 && let Some(hash) =
                     compute_operation_input_hash(project, s_idx, o_idx, cad_revision)
             {
@@ -279,35 +262,21 @@ pub(crate) fn write_stock_mesh_stl(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn build_setup_sim_json(
-    metrics: &SimulationMetricsReport,
-    smooth_preview: Option<&SmoothPreviewReport>,
-    ray_probes: &[StockRayProbeReport],
-    tab_verification: Option<&TabVerificationReport>,
-    rotary_zone_metrics: Option<&RotaryUZonesReport>,
-    exported_stl: Option<&str>,
+pub(crate) fn build_setup_sim_report(
+    metrics: SimulationMetricsReport,
+    resolution: SimResolution,
+    timing: SimTimingBreakdown,
+    smooth_preview: Option<SmoothPreviewReport>,
+    ray_probes: Vec<StockRayProbeReport>,
+    tab_verification: Option<TabVerificationReport>,
+    rotary_zone_metrics: Option<RotaryUZonesReport>,
+    exported_stl: Option<String>,
     exported_stl_triangles: Option<usize>,
-) -> Value {
-    let tab_ok = tab_verification.is_none_or(|tv| tv.passed);
-    let mut obj = serde_json::to_value(metrics).unwrap_or_else(|_| json!({}));
-    if let Some(map) = obj.as_object_mut() {
-        map.insert("passed".to_string(), json!(metrics.passed && tab_ok));
-        map.insert("ray_probes".to_string(), json!(ray_probes));
-        if let Some(sp) = smooth_preview {
-            map.insert("smooth_preview".to_string(), json!(sp));
-        }
-        if let Some(tv) = tab_verification {
-            map.insert("tab_verification".to_string(), json!(tv));
-        }
-        if let Some(rz) = rotary_zone_metrics {
-            map.insert("rotary_zone_metrics".to_string(), json!(rz));
-        }
-        if let Some(stl) = exported_stl {
-            map.insert("exported_stock_stl".to_string(), json!(stl));
-        }
-        if let Some(tris) = exported_stl_triangles {
-            map.insert("exported_stock_stl_triangles".to_string(), json!(tris));
-        }
-    }
-    obj
+) -> SetupSimReportJson {
+    SetupSimReportJson::from_metrics(metrics, resolution, timing)
+        .with_smooth_preview(smooth_preview)
+        .with_ray_probes(ray_probes)
+        .with_tab_verification(tab_verification)
+        .with_rotary_zone_metrics(rotary_zone_metrics)
+        .with_exported_stock_stl(exported_stl, exported_stl_triangles)
 }

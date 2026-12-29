@@ -20,10 +20,11 @@ use super::{
     LoadedCadAssets, McpSessionContext, arg_bool, arg_str, arg_u32, arg_usize, arg_vec3,
     find_setup_index, req_str,
     workholding_helpers::{
-        apply_plate_clamp_overrides, build_fixture_body_for_add, explicit_string_arg,
-        find_fixture_plate_index, fixture_telemetry_json, opt_f64_strict, parse_bolt_pattern,
-        parse_clamp_axis, parse_pin_z_datum, parse_plate_grid_arg, parse_plate_preset,
-        require_non_negative_mm, require_positive_mm, resolve_fixture_index_for_command,
+        apply_fixture_body_updates, apply_plate_clamp_overrides, build_fixture_body_for_add,
+        explicit_string_arg, find_fixture_plate_index, fixture_telemetry_json, opt_f64_strict,
+        parse_bolt_pattern, parse_clamp_axis, parse_pin_z_datum, parse_plate_grid_arg,
+        parse_plate_preset, require_non_negative_mm, require_positive_mm,
+        resolve_fixture_index_for_command, resolve_fixture_index_for_update,
     },
 };
 
@@ -677,11 +678,90 @@ pub(crate) fn tool_workholding_list(
 
 fn handle_workholding_action(
     session: &mut ProjectSession,
+    assets: &LoadedCadAssets,
     setup_idx: usize,
     action: &str,
     args: &Value,
 ) -> Result<Value, String> {
     match action {
+        "update" => {
+            let fixture_idx =
+                resolve_fixture_index_for_update(&session.doc().setups[setup_idx], args)?;
+            let mut fixture = session.doc().setups[setup_idx]
+                .fixtures
+                .get(fixture_idx)
+                .cloned()
+                .ok_or_else(|| format!("fixture index {fixture_idx} out of range in setup"))?;
+            apply_fixture_body_updates(&mut fixture, session.doc(), args)?;
+            let qctx = cad_query_context(assets);
+            let outcome = session
+                .execute_with_context(
+                    ProjectCommand::UpdateFixture {
+                        setup_idx,
+                        fixture_idx,
+                        fixture: Box::new(fixture),
+                        undo_label: None,
+                    },
+                    &qctx,
+                )
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::FixtureUpdated {
+                setup_id,
+                fixture_idx,
+                fixture_id,
+                changed,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                ..
+            } = outcome
+            else {
+                return Err("unexpected command outcome for UpdateFixture".to_string());
+            };
+            let project = session.doc();
+            let composed_doc = assets
+                .composed_setup_cad(project, setup_idx)
+                .unwrap_or_else(|_| assets.primary_cad().clone());
+            let resolved_setup = project.setups[setup_idx]
+                .resolve_with_sketches(&composed_doc, &project.sketches, project.display_units)
+                .ok();
+            let resolved_solids = resolved_setup
+                .as_ref()
+                .and_then(|r| {
+                    resolve_setup_fixtures(
+                        &project.setups[setup_idx],
+                        r,
+                        project.display_units,
+                        |mid| assets.fixture_cads.get(mid),
+                    )
+                    .ok()
+                })
+                .unwrap_or_default();
+            let solid = resolved_solids.get(fixture_idx);
+            let f = &project.setups[setup_idx].fixtures[fixture_idx];
+            let mut resp = json!({
+                "setup_id": setup_id,
+                "action": "update",
+                "fixture_idx": fixture_idx,
+                "fixture_id": fixture_id,
+                "fixture_name": f.name,
+                "kind": f.kind.short_badge(),
+                "enabled": f.enabled,
+                "collision_margin_mm": f.clearance_margin.value_mm,
+                "changed": changed,
+                "triangle_count": solid.map(|s| s.mesh_wcs.triangles.len()).unwrap_or(0),
+                "aabb_min_wcs": solid.map(|s| [s.aabb_wcs.min.x, s.aabb_wcs.min.y, s.aabb_wcs.min.z]),
+                "aabb_max_wcs": solid.map(|s| [s.aabb_wcs.max.x, s.aabb_wcs.max.y, s.aabb_wcs.max.z]),
+                "invalidated_setup_ids": invalidated_setup_ids,
+                "invalidated_op_ids": invalidated_op_ids,
+            });
+            if let Some(telemetry) =
+                fixture_telemetry_json(f, resolved_setup.as_ref().map(|r| &r.stock))
+                && let Some(obj) = resp.as_object_mut()
+            {
+                obj.insert("telemetry".to_string(), telemetry);
+            }
+            Ok(resp)
+        }
         "duplicate" => {
             let fixture_idx = resolve_fixture_index_for_command(
                 &session.doc().setups[setup_idx],
@@ -968,7 +1048,7 @@ fn handle_workholding_action(
             }))
         }
         other => Err(format!(
-            "unsupported workholding_add action '{other}'; expected add, duplicate, reorder, set_auto_avoid, update_pin, or update_clamp"
+            "unsupported workholding_add action '{other}'; expected add, update, duplicate, reorder, set_auto_avoid, update_pin, or update_clamp"
         )),
     }
 }
@@ -983,7 +1063,7 @@ pub(crate) fn tool_workholding_add(
         .map(|s| s.trim().to_ascii_lowercase())
         .unwrap_or_else(|| "add".to_string());
     if action != "add" {
-        return handle_workholding_action(session, setup_idx, &action, args);
+        return handle_workholding_action(session, assets, setup_idx, &action, args);
     }
 
     let kind = req_str(args, "kind")?;
