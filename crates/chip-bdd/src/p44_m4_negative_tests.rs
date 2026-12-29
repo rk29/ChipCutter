@@ -6,7 +6,7 @@ use chip_cad::{
     MonstertruckKernel,
 };
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec3};
-use chip_sim::{SimDiagnostic, SimIssueKind, SimSeverity};
+use chip_sim::{SimDiagnostic, SimDiagnosticCounts, SimIssueKind, SimSeverity};
 
 use crate::{
     builders::model_archetypes::encode_torus_cone_fillet_housing_step,
@@ -254,14 +254,7 @@ fn dummy_sim(
     backend_is_gpu: bool,
     diagnostics: Vec<SimDiagnostic>,
 ) -> DriverSimResult {
-    let critical_error_count = diagnostics
-        .iter()
-        .filter(|d| d.severity == SimSeverity::CriticalError)
-        .count();
-    let warning_count = diagnostics
-        .iter()
-        .filter(|d| d.severity == SimSeverity::Warning)
-        .count();
+    let counts = SimDiagnosticCounts::from_diagnostics(&diagnostics);
     DriverSimResult {
         carried_over_from_setup: None,
         stock_kind: "tri_dexel".to_string(),
@@ -270,8 +263,8 @@ fn dummy_sim(
         remaining_stock_volume_mm3: rem_vol,
         removed_volume_mm3: rmv_vol,
         total_time_sec: 10.0,
-        critical_error_count,
-        warning_count,
+        critical_error_count: counts.critical_errors,
+        warning_count: counts.warnings,
         diagnostics,
         error_report: None,
         surface_finish_report: None,

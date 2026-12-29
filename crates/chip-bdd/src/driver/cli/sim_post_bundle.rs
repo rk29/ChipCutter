@@ -1,13 +1,16 @@
 //! Validation, project opening, single/multi-setup simulation, G-code posting/build, and
 //! `.chipz` bundle pack/unpack CLI actions.
 
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{fs, path::Path};
 
 use chip_cad::CadDocument;
 use chip_cli::CliRunOutput;
 use chip_machines::{MachineDefinition, export_machine_to_path};
 use chip_post::PostOutputFile;
-use chip_project::{ProjectDocument, ProjectValidationReport};
+use chip_project::{
+    BuildSummaryJson, ClExportBundle, ClExportOperation, ClExportSetup, ProjectDocument,
+    ProjectSimReportJson, ProjectValidationReport,
+};
 
 use crate::{
     driver::{
@@ -16,11 +19,7 @@ use crate::{
         DriverUnsafeBundleError, TempWorkspacePool,
         cli::{
             CliDriver, cli_error_text,
-            json_dto::{
-                BuildSummaryCliJson, ClExportBundleCliJson, ClExportOperationCliJson,
-                ClExportSetupCliJson, ProjectSimReportCliJson, ValidateReportCliJson,
-                convert_sim_report, sim_engine_cli_arg, sim_resolution_cli_arg,
-            },
+            json_dto::{ValidateReportCliJson, sim_engine_cli_arg, sim_resolution_cli_arg},
             parse_cli_json, reload_project, require_project_model_bytes, run_cli, run_cli_json,
             run_cli_ok, setup_id_at,
         },
@@ -195,7 +194,7 @@ impl CliDriver {
         }
         if let Some(cl_ops) = req.cl_override {
             let setup = &req.project.setups[req.setup_idx];
-            let mut ops_map = BTreeMap::new();
+            let mut bundle = ClExportBundle::new(req.project.project_name.clone());
             let mut op_ids = Vec::with_capacity(cl_ops.len());
             for (op_id, tp) in cl_ops {
                 let op_meta = setup.operations.iter().find(|o| &o.id == op_id);
@@ -203,28 +202,20 @@ impl CliDriver {
                 let op_kind =
                     op_meta.map_or_else(|| "Custom".to_string(), |o| o.kind.label().to_string());
                 op_ids.push(op_id.clone());
-                ops_map.insert(
-                    op_id.clone(),
-                    ClExportOperationCliJson {
-                        setup_id: setup.id.clone(),
-                        setup_name: setup.name.clone(),
-                        op_id: op_id.clone(),
-                        op_name,
-                        op_kind,
-                        toolpath: tp.clone(),
-                    },
-                );
-            }
-            let bundle = ClExportBundleCliJson {
-                schema_version: 1,
-                project_name: req.project.project_name.clone(),
-                setups: vec![ClExportSetupCliJson {
+                bundle.insert_operation(ClExportOperation {
                     setup_id: setup.id.clone(),
                     setup_name: setup.name.clone(),
-                    operation_ids: op_ids,
-                }],
-                operations: ops_map,
-            };
+                    op_id: op_id.clone(),
+                    op_name,
+                    op_kind,
+                    toolpath: tp.clone(),
+                });
+            }
+            bundle.push_setup(ClExportSetup {
+                setup_id: setup.id.clone(),
+                setup_name: setup.name.clone(),
+                operation_ids: op_ids,
+            });
             let cl_json = serde_json::to_string_pretty(&bundle)
                 .map_err(|e| StepError::Execution(format!("serialize cl_override bundle: {e}")))?;
             let cl_path =
@@ -236,7 +227,7 @@ impl CliDriver {
         let arg_refs: Vec<&str> = owned_args.iter().map(String::as_str).collect();
         let out = run_cli(&arg_refs);
 
-        let parsed: ProjectSimReportCliJson = parse_cli_json(&out, "simulate --json")?;
+        let parsed: ProjectSimReportJson = parse_cli_json(&out, "simulate --json")?;
         if out.success() != parsed.passed {
             return Err(StepError::Assertion(format!(
                 "`chipcutter simulate --json` exit_code={} disagrees with passed={}",
@@ -248,8 +239,8 @@ impl CliDriver {
                 "`chipcutter simulate --report` did not write readable JSON report file: {e}"
             ))
         })?;
-        let report_file_parsed: ProjectSimReportCliJson = serde_json::from_str(&report_raw)
-            .map_err(|e| {
+        let report_file_parsed: ProjectSimReportJson =
+            serde_json::from_str(&report_raw).map_err(|e| {
                 StepError::Assertion(format!(
                     "`chipcutter simulate --report` wrote invalid JSON: {e}"
                 ))
@@ -284,18 +275,15 @@ impl CliDriver {
         self.record_cli_sim_report(
             &setup_rep,
             super::json_dto::CliCachedSimMeta {
-                engine: setup_rep
-                    .engine
-                    .or(req.engine)
-                    .unwrap_or(chip_sim::SimEngineKind::Heightmap),
-                resolution: req.resolution.unwrap_or(chip_sim::SimResolution::Standard),
+                engine: setup_rep.engine,
+                resolution: req.resolution.unwrap_or(setup_rep.resolution),
                 backend: req
                     .backend_choice
                     .unwrap_or(chip_sim::SimComputeBackendChoice::Auto),
                 initial_stock_from_part: req.initial_stock_from_part,
             },
         );
-        let mut converted = convert_sim_report(setup_rep);
+        let mut converted = DriverSimResult::from_report_json(setup_rep);
         if let Some(ref stl_p) = stl_export_path {
             let stl_bytes = fs::read(stl_p).map_err(|e| {
                 StepError::Assertion(format!(
@@ -363,7 +351,7 @@ impl CliDriver {
         let mut json_args = base_args.clone();
         json_args.push("--json".to_string());
         let json_refs: Vec<&str> = json_args.iter().map(String::as_str).collect();
-        let parsed: ProjectSimReportCliJson =
+        let parsed: ProjectSimReportJson =
             run_cli_json(&json_refs, "simulate --all-setups --json")?;
         if !parsed.passed {
             return Err(StepError::Assertion(
@@ -393,11 +381,6 @@ impl CliDriver {
             }
         }
 
-        let eff_engine = req.engine.unwrap_or(if has_carryover {
-            chip_sim::SimEngineKind::TriDexel
-        } else {
-            chip_sim::SimEngineKind::Heightmap
-        });
         let eff_res = req.resolution.unwrap_or(chip_sim::SimResolution::Standard);
         let eff_backend = req
             .backend_choice
@@ -406,14 +389,18 @@ impl CliDriver {
             self.record_cli_sim_report(
                 rep,
                 super::json_dto::CliCachedSimMeta {
-                    engine: rep.engine.unwrap_or(eff_engine),
+                    engine: rep.engine,
                     resolution: eff_res,
                     backend: eff_backend,
                     initial_stock_from_part: false,
                 },
             );
         }
-        Ok(parsed.setups.into_iter().map(convert_sim_report).collect())
+        Ok(parsed
+            .setups
+            .into_iter()
+            .map(DriverSimResult::from_report_json)
+            .collect())
     }
 
     pub(super) fn post_project_setup_impl(
@@ -472,7 +459,7 @@ impl CliDriver {
                 "`chipcutter build` succeeded but did not write build_summary.json: {e}"
             ))
         })?;
-        let summary: BuildSummaryCliJson = serde_json::from_str(&summary_text)
+        let summary: BuildSummaryJson = serde_json::from_str(&summary_text)
             .map_err(|e| StepError::Assertion(format!("parse build_summary.json failed: {e}")))?;
 
         let mut files = Vec::with_capacity(summary.files.len());

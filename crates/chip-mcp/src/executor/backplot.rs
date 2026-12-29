@@ -9,7 +9,7 @@ use chip_cam::StockAxis;
 use chip_gcode::{ArcCenterInputMode, ParseOptions, UnitsFallback};
 use chip_math::DVec3;
 use chip_project::{
-    BackplotReport, BackplotRequest, BackplotStockSpec, BackplotToolBinding, ProjectDocument,
+    BackplotRequest, BackplotStockSpec, BackplotToolBinding, ProjectDocument,
     reports::VerifyGcodeReportJson, run_gcode_backplot,
 };
 use chip_sim::{
@@ -463,28 +463,6 @@ pub fn parse_backplot_stock_json(val: Option<&Value>) -> Result<BackplotStockSpe
     }
 }
 
-/// Converts a [`BackplotReport`] into the canonical deterministic JSON payload shared by MCP tools.
-pub fn backplot_report_to_json(
-    report: &BackplotReport,
-    engine: SimEngineKind,
-    resolution: SimResolution,
-    strict: bool,
-    exported_stock_stl: Option<String>,
-    exported_stock_stl_triangles: Option<usize>,
-    report_path: Option<String>,
-) -> Value {
-    let dto = VerifyGcodeReportJson::from_report_with_options(
-        report,
-        engine,
-        resolution,
-        strict,
-        exported_stock_stl,
-        exported_stock_stl_triangles,
-        report_path,
-    );
-    serde_json::to_value(&dto).unwrap_or_else(|_| json!({}))
-}
-
 fn export_stock_stl_to_path(
     sim: &chip_sim::SetupSimulationResult,
     out_path: &Path,
@@ -734,7 +712,7 @@ pub(crate) fn tool_verify_gcode(
     };
 
     let report_path_str = scoped_report_out.as_ref().map(|p| p.display().to_string());
-    let payload = backplot_report_to_json(
+    let dto = VerifyGcodeReportJson::from_report_with_options(
         &report,
         engine,
         resolution,
@@ -743,6 +721,7 @@ pub(crate) fn tool_verify_gcode(
         exported_stl_tris,
         report_path_str,
     );
+    let payload = serde_json::to_value(&dto).unwrap_or_else(|_| json!({}));
 
     if let Some(rep_path) = &scoped_report_out {
         if let Some(parent) = rep_path.parent()

@@ -1,26 +1,16 @@
 //! JSON DTO schemas, CLI enum argument mappers, stdout text parsers, and domain converters
 //! shared across [`super::CliDriver`] submodules.
 
-use std::collections::BTreeMap;
-
 use chip_cad::{FaceId, MeasureSnapTarget, MeasurementResult, MeshUnitKind};
-use chip_cam::{
-    FixturePlatePreset, GeneratedToolpath, PinWcsZDatum, ReachIssueKind, ReachSeverity,
-};
+use chip_cam::{FixturePlatePreset, PinWcsZDatum, ReachIssueKind, ReachSeverity};
 use chip_machines::MachineDefinition;
 use chip_math::{DVec2, DVec3};
 use chip_post::PostProfile;
-use chip_project::{ProjectMachinabilityReport, ValidationDiagnostic};
-use chip_sim::{SimDiagnostic, SimEngineKind, SimResolution};
+use chip_project::{ProjectMachinabilityReport, SetupSimReportJson, ValidationDiagnostic};
+use chip_sim::{SimDiagnosticCounts, SimEngineKind, SimResolution};
 use chip_sketch::{HersheyFontKind, VectorImportUnits};
-use chip_stock::StockErrorReport;
 use chip_tools::{CuttingPreset, FusionImportError};
-use serde::{Deserialize, Serialize};
-
-use crate::driver::{
-    DriverRayProbeResult, DriverRaySpan, DriverRotaryZoneMetrics, DriverSimResult,
-    DriverSmoothPreviewSummary, DriverTabCheck, DriverTabVerification,
-};
+use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 pub(super) struct ValidateReportCliJson {
@@ -28,187 +18,6 @@ pub(super) struct ValidateReportCliJson {
     pub(super) diagnostics: Vec<ValidationDiagnostic>,
     #[serde(default)]
     pub(super) physics: Option<ProjectMachinabilityReport>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct SmoothPreviewCliJson {
-    pub(super) raw_vertex_count: usize,
-    pub(super) raw_triangle_count: usize,
-    pub(super) raw_non_flat_quad_count: usize,
-    pub(super) smoothed_vertex_count: usize,
-    pub(super) smoothed_triangle_count: usize,
-    pub(super) smoothed_non_flat_quad_count: usize,
-    pub(super) volume_before_mm3: f64,
-    pub(super) volume_after_mm3: f64,
-    pub(super) volume_delta_mm3: f64,
-    pub(super) metrology_invariant: bool,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct RaySpanCliJson {
-    pub(super) t_enter: f64,
-    pub(super) t_exit: f64,
-    pub(super) length_mm: f64,
-    pub(super) entry_wcs: [f64; 3],
-    pub(super) exit_wcs: [f64; 3],
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct RayProbeResultCliJson {
-    pub(super) origin_wcs: [f64; 3],
-    pub(super) dir_wcs: [f64; 3],
-    pub(super) hit: bool,
-    pub(super) span_count: usize,
-    #[serde(default)]
-    pub(super) spans: Vec<RaySpanCliJson>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct TabCheckCliJson {
-    pub(super) op_id: String,
-    pub(super) op_name: String,
-    pub(super) tab_index: usize,
-    pub(super) expected_min_bridge_z_wcs: f64,
-    pub(super) actual_bridge_z_wcs: f64,
-    pub(super) adjacent_kerf_z_wcs: f64,
-    pub(super) intact: bool,
-    #[serde(default)]
-    pub(super) detail: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct TabVerificationCliJson {
-    pub(super) total_tabs: usize,
-    pub(super) intact_tabs: usize,
-    pub(super) failed_tabs: usize,
-    pub(super) passed: bool,
-    #[serde(default)]
-    pub(super) checks: Vec<TabCheckCliJson>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct RotaryZoneMetricsCliJson {
-    pub(super) sample_count: usize,
-    pub(super) rms_mm: f64,
-    pub(super) signed_bias_mm: f64,
-    pub(super) max_gouge_mm: f64,
-    pub(super) in_tol_pct: f64,
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub(super) struct SimBackendCliJson {
-    #[serde(default)]
-    pub(super) is_gpu: bool,
-    #[serde(default)]
-    pub(super) name: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct SetupSimReportCliJson {
-    #[serde(default)]
-    pub(super) setup_id: String,
-    #[serde(default)]
-    pub(super) setup_name: String,
-    #[serde(default)]
-    pub(super) engine: Option<SimEngineKind>,
-    #[serde(default)]
-    pub(super) carried_over_from_setup: Option<String>,
-    #[serde(default)]
-    pub(super) stock_kind: String,
-    #[serde(default)]
-    pub(super) backend: SimBackendCliJson,
-    pub(super) initial_stock_volume_mm3: f64,
-    #[serde(default)]
-    pub(super) starting_stock_volume_mm3: Option<f64>,
-    pub(super) remaining_stock_volume_mm3: f64,
-    pub(super) removed_volume_mm3: f64,
-    #[serde(default)]
-    pub(super) total_time_sec: f64,
-    #[serde(default)]
-    pub(super) cutting_time_sec: f64,
-    #[serde(default)]
-    pub(super) rapid_time_sec: f64,
-    #[serde(default)]
-    pub(super) tool_change_time_sec: f64,
-    pub(super) critical_error_count: usize,
-    pub(super) warning_count: usize,
-    #[serde(default)]
-    pub(super) diagnostics: Vec<SimDiagnostic>,
-    #[serde(default)]
-    pub(super) error_report: Option<StockErrorReport>,
-    #[serde(default)]
-    pub(super) surface_finish_report: Option<chip_sim::SurfaceFinishReport>,
-    #[serde(default)]
-    pub(super) smooth_preview: Option<SmoothPreviewCliJson>,
-    #[serde(default)]
-    pub(super) ray_probes: Vec<RayProbeResultCliJson>,
-    #[serde(default)]
-    pub(super) tab_verification: Option<TabVerificationCliJson>,
-    #[serde(default)]
-    pub(super) rotary_zone_metrics: Option<RotaryZoneMetricsCliJson>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct ProjectSimReportCliJson {
-    pub(super) passed: bool,
-    pub(super) setups: Vec<SetupSimReportCliJson>,
-    #[serde(default)]
-    pub(super) cumulative_error_report: Option<StockErrorReport>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct BuildFileSummaryCliJson {
-    pub(super) filename: String,
-    pub(super) line_count: usize,
-    pub(super) max_line_chars: usize,
-    pub(super) tool_numbers: Vec<u32>,
-    pub(super) operation_names: Vec<String>,
-    pub(super) est_time_sec: f64,
-    #[serde(default)]
-    pub(super) warnings: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct BuildSummaryCliJson {
-    pub(super) files: Vec<BuildFileSummaryCliJson>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct GenerateErrorCliJson {
-    pub(super) scope: String,
-    pub(super) message: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct GenerateReportCliJson {
-    pub(super) passed: bool,
-    #[serde(default)]
-    pub(super) errors: Vec<GenerateErrorCliJson>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub(super) struct ClExportSetupCliJson {
-    pub(super) setup_id: String,
-    pub(super) setup_name: String,
-    pub(super) operation_ids: Vec<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub(super) struct ClExportOperationCliJson {
-    pub(super) setup_id: String,
-    pub(super) setup_name: String,
-    pub(super) op_id: String,
-    pub(super) op_name: String,
-    pub(super) op_kind: String,
-    pub(super) toolpath: GeneratedToolpath,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub(super) struct ClExportBundleCliJson {
-    pub(super) schema_version: u32,
-    pub(super) project_name: String,
-    pub(super) setups: Vec<ClExportSetupCliJson>,
-    pub(super) operations: BTreeMap<String, ClExportOperationCliJson>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -338,12 +147,6 @@ pub(super) struct ReachReportCliJson {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct AdvisorFixReportCliJson {
-    pub(super) applied_count: usize,
-    pub(super) after_report: ProjectMachinabilityReport,
-}
-
-#[derive(Debug, Deserialize)]
 pub(super) struct RadialThinningCliJson {
     pub(super) thinning_active: bool,
     pub(super) thickness_ratio: f64,
@@ -438,88 +241,6 @@ pub(super) struct SketchExtractMisalignedCliJson {
 #[derive(Debug, Deserialize)]
 pub(super) struct ProjectSetPropsCliJson {
     pub(super) presets_updated: usize,
-}
-
-pub(super) fn convert_sim_report(s: SetupSimReportCliJson) -> DriverSimResult {
-    DriverSimResult {
-        carried_over_from_setup: s.carried_over_from_setup,
-        stock_kind: s.stock_kind,
-        initial_stock_volume_mm3: s.initial_stock_volume_mm3,
-        starting_stock_volume_mm3: s
-            .starting_stock_volume_mm3
-            .unwrap_or(s.initial_stock_volume_mm3),
-        remaining_stock_volume_mm3: s.remaining_stock_volume_mm3,
-        removed_volume_mm3: s.removed_volume_mm3,
-        total_time_sec: s.total_time_sec,
-        critical_error_count: s.critical_error_count,
-        warning_count: s.warning_count,
-        diagnostics: s.diagnostics,
-        error_report: s.error_report,
-        surface_finish_report: s.surface_finish_report,
-        smooth_preview: s.smooth_preview.map(|sp| DriverSmoothPreviewSummary {
-            raw_vertex_count: sp.raw_vertex_count,
-            raw_triangle_count: sp.raw_triangle_count,
-            raw_non_flat_quad_count: sp.raw_non_flat_quad_count,
-            smoothed_vertex_count: sp.smoothed_vertex_count,
-            smoothed_triangle_count: sp.smoothed_triangle_count,
-            smoothed_non_flat_quad_count: sp.smoothed_non_flat_quad_count,
-            volume_before_mm3: sp.volume_before_mm3,
-            volume_after_mm3: sp.volume_after_mm3,
-            volume_delta_mm3: sp.volume_delta_mm3,
-            metrology_invariant: sp.metrology_invariant,
-        }),
-        ray_probes: s
-            .ray_probes
-            .into_iter()
-            .map(|rp| DriverRayProbeResult {
-                origin_wcs: rp.origin_wcs,
-                dir_wcs: rp.dir_wcs,
-                hit: rp.hit,
-                span_count: rp.span_count,
-                spans: rp
-                    .spans
-                    .into_iter()
-                    .map(|sp| DriverRaySpan {
-                        t_enter: sp.t_enter,
-                        t_exit: sp.t_exit,
-                        length_mm: sp.length_mm,
-                        entry_wcs: sp.entry_wcs,
-                        exit_wcs: sp.exit_wcs,
-                    })
-                    .collect(),
-            })
-            .collect(),
-        tab_verification: s.tab_verification.map(|tv| DriverTabVerification {
-            total_tabs: tv.total_tabs,
-            intact_tabs: tv.intact_tabs,
-            failed_tabs: tv.failed_tabs,
-            passed: tv.passed,
-            checks: tv
-                .checks
-                .into_iter()
-                .map(|c| DriverTabCheck {
-                    op_id: c.op_id,
-                    op_name: c.op_name,
-                    tab_index: c.tab_index,
-                    expected_min_bridge_z_wcs: c.expected_min_bridge_z_wcs,
-                    actual_bridge_z_wcs: c.actual_bridge_z_wcs,
-                    adjacent_kerf_z_wcs: c.adjacent_kerf_z_wcs,
-                    intact: c.intact,
-                    detail: c.detail,
-                })
-                .collect(),
-        }),
-        rotary_zone_metrics: s.rotary_zone_metrics.map(|m| DriverRotaryZoneMetrics {
-            sample_count: m.sample_count,
-            rms_mm: m.rms_mm,
-            signed_bias_mm: m.signed_bias_mm,
-            max_gouge_mm: m.max_gouge_mm,
-            in_tol_pct: m.in_tol_pct,
-        }),
-        full_result: None,
-        backend_is_gpu: s.backend.is_gpu,
-        exported_stock_stl_bytes: None,
-    }
 }
 
 pub(super) fn measure_payload_to_result(payload: MeasurePayloadCliJson) -> MeasurementResult {
@@ -882,42 +603,10 @@ pub(super) struct CliStockProbeWrapper {
     pub probe: crate::driver::p54_types::StockCaliperReport,
 }
 
-#[derive(Debug, Serialize)]
-pub(super) struct ClBundleOpJson {
-    pub setup_id: String,
-    pub setup_name: String,
-    pub op_id: String,
-    pub op_name: String,
-    pub op_kind: String,
-    pub toolpath: chip_cam::GeneratedToolpath,
-}
-
-#[derive(Debug, Serialize)]
-pub(super) struct ClBundleSetupJson {
-    pub setup_id: String,
-    pub setup_name: String,
-    pub operation_ids: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub(super) struct ClBundleJson {
-    pub schema_version: u32,
-    pub project_name: String,
-    pub setups: Vec<ClBundleSetupJson>,
-    pub operations: std::collections::BTreeMap<String, ClBundleOpJson>,
-}
-
 pub(super) fn cli_setup_report_to_metrics(
-    r: &SetupSimReportCliJson,
+    r: &SetupSimReportJson,
 ) -> crate::driver::p54_types::SimulationMetricsReport {
-    let mut issue_counts = chip_sim::SimDiagnosticCounts::default();
-    for d in &r.diagnostics {
-        match d.severity {
-            chip_sim::SimSeverity::CriticalError => issue_counts.critical_errors += 1,
-            chip_sim::SimSeverity::Warning => issue_counts.warnings += 1,
-        }
-        issue_counts.total += 1;
-    }
+    let mut issue_counts = SimDiagnosticCounts::from_diagnostics(&r.diagnostics);
     issue_counts.critical_errors = issue_counts.critical_errors.max(r.critical_error_count);
     issue_counts.warnings = issue_counts.warnings.max(r.warning_count);
     issue_counts.total = issue_counts
@@ -926,30 +615,24 @@ pub(super) fn cli_setup_report_to_metrics(
     crate::driver::p54_types::SimulationMetricsReport {
         setup_id: r.setup_id.clone(),
         setup_name: r.setup_name.clone(),
-        engine: r.engine.unwrap_or(chip_sim::SimEngineKind::Heightmap),
-        backend: chip_stock::ActiveSimBackendInfo {
-            is_gpu: r.backend.is_gpu,
-            adapter_name: r.backend.name.clone(),
-            ..Default::default()
-        },
+        engine: r.engine,
+        backend: r.backend.clone(),
         stock_kind: r.stock_kind.clone(),
         carried_over_from_setup: r.carried_over_from_setup.clone(),
-        passed: r.critical_error_count == 0,
+        passed: r.passed,
         initial_stock_volume_mm3: r.initial_stock_volume_mm3,
-        starting_stock_volume_mm3: r
-            .starting_stock_volume_mm3
-            .unwrap_or(r.initial_stock_volume_mm3),
+        starting_stock_volume_mm3: r.starting_stock_volume_mm3,
         remaining_stock_volume_mm3: r.remaining_stock_volume_mm3,
         removed_volume_mm3: r.removed_volume_mm3,
         total_time_sec: r.total_time_sec,
         cutting_time_sec: r.cutting_time_sec,
         rapid_time_sec: r.rapid_time_sec,
-        dwell_time_sec: 0.0,
+        dwell_time_sec: r.dwell_time_sec,
         tool_change_time_sec: r.tool_change_time_sec,
-        total_distance_mm: 0.0,
+        total_distance_mm: r.total_distance_mm,
         critical_error_count: r.critical_error_count,
         warning_count: r.warning_count,
-        diagnostic_count: r.diagnostics.len(),
+        diagnostic_count: r.diagnostic_count.max(r.diagnostics.len()),
         issue_counts,
         diagnostics: r.diagnostics.clone(),
         error_report: r.error_report.clone(),

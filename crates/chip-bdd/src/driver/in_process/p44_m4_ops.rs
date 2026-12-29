@@ -115,9 +115,8 @@ pub(crate) fn scrub_sim_result_checkpoints(
 
     let (crash_diagnostic, crash_sample) = if scrub_crash_timestamp {
         let diag = sim
-            .diagnostics
-            .iter()
-            .find(|d| d.severity == chip_sim::SimSeverity::CriticalError)
+            .critical_diagnostics()
+            .next()
             .or_else(|| sim.diagnostics.first())
             .cloned();
         let sample = if let Some(ref d) = diag {

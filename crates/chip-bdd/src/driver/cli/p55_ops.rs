@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chip_cam::OperationStatus;
-use chip_project::ProjectDocument;
+use chip_project::{AdvisorFixReportJson, ProjectDocument};
 use chip_tools::{CutterGeometry, Tool, default_starter_tool_library};
 use serde::Deserialize;
 
@@ -42,13 +42,6 @@ struct CliKeepOutAddResp {
 #[derive(Debug, Deserialize)]
 struct CliKeepOutId {
     id: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct CliAdvisorFixResp {
-    applied_count: usize,
-    #[serde(default)]
-    invalidated_op_ids: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1041,7 +1034,7 @@ impl CliDriver {
             &["advisor", "fix", &proj_arg, "--all", "--json"],
             "advisor fix --all",
         )?;
-        let parsed: CliAdvisorFixResp = parse_cli_json(&out, "advisor fix --json")?;
+        let parsed: AdvisorFixReportJson = parse_cli_json(&out, "advisor fix --json")?;
         let mut reloaded = ProjectDocument::load_from_path(&proj_path)
             .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
         let do_: HashSet<String> = parsed.invalidated_op_ids.into_iter().collect();

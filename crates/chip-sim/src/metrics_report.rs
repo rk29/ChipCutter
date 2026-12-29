@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     result::SetupSimulationResult,
     surface_finish::SurfaceFinishReport,
-    verifier::{SimDiagnostic, SimDiagnosticCounts},
+    verifier::{SimDiagnostic, SimDiagnosticCounts, SimSeverity},
 };
 
 /// Cumulative multi-setup simulation metrology summary across ordered setups.
@@ -115,6 +115,13 @@ impl SimulationMetricsReport {
             },
             multi_setup: None,
         }
+    }
+
+    /// Iterates over all critical-error diagnostics reported by this simulation.
+    pub fn critical_diagnostics(&self) -> impl Iterator<Item = &SimDiagnostic> {
+        self.diagnostics
+            .iter()
+            .filter(|d| d.severity == SimSeverity::CriticalError)
     }
 
     /// Computes cumulative multi-setup metrics from an ordered slice of `(setup_id, result)` pairs.

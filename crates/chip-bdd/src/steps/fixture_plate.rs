@@ -738,9 +738,8 @@ fn then_toolpaths_stay_clear_of_plate_hardware(world: &mut BddWorld) -> Result<(
             ))
         })?;
     let has_fix_collision = sim_metrics
-        .diagnostics
-        .iter()
-        .any(|d| d.kind == SimIssueKind::FixtureCollision);
+        .issue_counts
+        .has_kind(SimIssueKind::FixtureCollision);
     ensure(
         !has_fix_collision,
         format!("unexpected FixtureCollision: {:?}", sim_metrics.diagnostics),

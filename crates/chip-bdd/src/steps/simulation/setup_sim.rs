@@ -570,9 +570,7 @@ pub fn verify_zero_critical_diagnostics_in_results(
     for (idx, sim) in sims.iter().enumerate() {
         if sim.critical_error_count > 0 {
             let details: Vec<String> = sim
-                .diagnostics
-                .iter()
-                .filter(|d| d.severity == chip_sim::SimSeverity::CriticalError)
+                .critical_diagnostics()
                 .take(5)
                 .map(|d| format!("{:?}: {}", d.kind, d.message))
                 .collect();
@@ -660,9 +658,7 @@ fn verify_zero_critical_sim_diagnostics(
     for (idx, m) in reports.iter().enumerate() {
         if m.critical_error_count > 0 {
             let details: Vec<String> = m
-                .diagnostics
-                .iter()
-                .filter(|d| d.severity == chip_sim::SimSeverity::CriticalError)
+                .critical_diagnostics()
                 .take(5)
                 .map(|d| format!("{:?}: {}", d.kind, d.message))
                 .collect();

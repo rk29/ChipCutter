@@ -16,11 +16,12 @@ use chip_math::{DVec2, DVec3};
 use chip_post::PostProfile;
 use chip_project::{
     CadReloadReport, FlipJigPlan, GenerationProgressSnapshot, ProjectDocument,
-    ProjectMachinabilityReport, ProjectValidationReport, SoftJawPlan, ToolpathCache,
+    ProjectMachinabilityReport, ProjectValidationReport, SetupSimReportJson, SoftJawPlan,
+    ToolpathCache,
 };
 use chip_sim::{
     SetupSimulationResult, SimComputeBackendChoice, SimDiagnostic, SimDiagnosticCounts,
-    SimEngineKind, SimIssueKind, SimResolution, SimVerificationConfig, SurfaceFinishReport,
+    SimEngineKind, SimResolution, SimSeverity, SimVerificationConfig, SurfaceFinishReport,
 };
 use chip_stock::StockErrorReport;
 use chip_tools::{ChipThinningHint, CuttingPreset};
@@ -153,12 +154,7 @@ impl DriverSimResult {
     #[must_use]
     pub fn from_in_process(sim: SetupSimulationResult) -> Self {
         let starting_stock_volume_mm3 = sim.reconstruct_stock_at_time(0.0).compute_volume_mm3();
-        let stock_kind = match sim.stock_kind() {
-            chip_sim::StockModelKind::Heightfield25D => "heightfield",
-            chip_sim::StockModelKind::TriDexel3D => "tri_dexel",
-            chip_sim::StockModelKind::Cylindrical4Axis(_) => "cylindrical",
-        }
-        .to_string();
+        let stock_kind = chip_stock::stock_kind_slug(sim.stock_kind()).to_string();
         let counts = sim.diagnostic_counts();
         let backend_is_gpu = sim.active_backend.is_gpu;
         Self {
@@ -184,20 +180,108 @@ impl DriverSimResult {
         }
     }
 
+    /// Projects a canonical [`SetupSimReportJson`] (from CLI, Standalone MCP, or Embedded GUI MCP)
+    /// into a driver-neutral [`DriverSimResult`].
+    #[must_use]
+    pub fn from_report_json(s: SetupSimReportJson) -> Self {
+        Self {
+            carried_over_from_setup: s.carried_over_from_setup,
+            stock_kind: s.stock_kind,
+            initial_stock_volume_mm3: s.initial_stock_volume_mm3,
+            starting_stock_volume_mm3: s.starting_stock_volume_mm3,
+            remaining_stock_volume_mm3: s.remaining_stock_volume_mm3,
+            removed_volume_mm3: s.removed_volume_mm3,
+            total_time_sec: s.total_time_sec,
+            critical_error_count: s.critical_error_count,
+            warning_count: s.warning_count,
+            diagnostics: s.diagnostics,
+            error_report: s.error_report,
+            surface_finish_report: s.surface_finish_report,
+            smooth_preview: s.smooth_preview.map(|sp| DriverSmoothPreviewSummary {
+                raw_vertex_count: sp.raw_vertex_count,
+                raw_triangle_count: sp.raw_triangle_count,
+                raw_non_flat_quad_count: sp.raw_non_flat_quad_count,
+                smoothed_vertex_count: sp.smoothed_vertex_count,
+                smoothed_triangle_count: sp.smoothed_triangle_count,
+                smoothed_non_flat_quad_count: sp.smoothed_non_flat_quad_count,
+                volume_before_mm3: sp.volume_before_mm3,
+                volume_after_mm3: sp.volume_after_mm3,
+                volume_delta_mm3: sp.volume_delta_mm3,
+                metrology_invariant: sp.metrology_invariant,
+            }),
+            ray_probes: s
+                .ray_probes
+                .into_iter()
+                .map(|rp| DriverRayProbeResult {
+                    origin_wcs: rp.origin_wcs,
+                    dir_wcs: rp.dir_wcs,
+                    hit: rp.hit,
+                    span_count: rp.span_count,
+                    spans: rp
+                        .spans
+                        .into_iter()
+                        .map(|sp| DriverRaySpan {
+                            t_enter: sp.t_enter,
+                            t_exit: sp.t_exit,
+                            length_mm: sp.length_mm,
+                            entry_wcs: sp.entry_wcs,
+                            exit_wcs: sp.exit_wcs,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            tab_verification: s.tab_verification.map(|tv| DriverTabVerification {
+                total_tabs: tv.total_tabs,
+                intact_tabs: tv.intact_tabs,
+                failed_tabs: tv.failed_tabs,
+                passed: tv.passed,
+                checks: tv
+                    .checks
+                    .into_iter()
+                    .map(|c| DriverTabCheck {
+                        op_id: c.op_id,
+                        op_name: c.op_name,
+                        tab_index: c.tab_index,
+                        expected_min_bridge_z_wcs: c.expected_min_bridge_z_wcs,
+                        actual_bridge_z_wcs: c.actual_bridge_z_wcs,
+                        adjacent_kerf_z_wcs: c.adjacent_kerf_z_wcs,
+                        intact: c.intact,
+                        detail: c.detail,
+                    })
+                    .collect(),
+            }),
+            rotary_zone_metrics: s.rotary_zone_metrics.map(|m| DriverRotaryZoneMetrics {
+                sample_count: m.sample_count,
+                rms_mm: m.rms_mm,
+                signed_bias_mm: m.signed_bias_mm,
+                max_gouge_mm: m.max_gouge_mm,
+                in_tol_pct: m.in_tol_pct,
+            }),
+            full_result: None,
+            backend_is_gpu: s.backend.is_gpu,
+            exported_stock_stl_bytes: None,
+        }
+    }
+
     /// Returns a single-pass canonical tally of all simulation diagnostics.
     #[must_use]
     pub fn diagnostic_counts(&self) -> SimDiagnosticCounts {
         SimDiagnosticCounts::from_diagnostics(&self.diagnostics)
     }
 
-    /// Returns the deduplicated, deterministically ordered set of fixture IDs that triggered
-    /// [`SimIssueKind::FixtureCollision`] diagnostics.
-    #[must_use]
-    pub fn colliding_fixture_ids(&self) -> BTreeSet<String> {
+    /// Iterates over all critical-error diagnostics reported by this simulation.
+    pub fn critical_diagnostics(&self) -> impl Iterator<Item = &SimDiagnostic> {
         self.diagnostics
             .iter()
-            .filter(|d| d.kind == SimIssueKind::FixtureCollision)
-            .filter_map(|d| d.fixture_id.clone())
+            .filter(|d| d.severity == SimSeverity::CriticalError)
+    }
+
+    /// Returns the deduplicated, deterministically ordered set of fixture IDs that triggered
+    /// [`chip_sim::SimIssueKind::FixtureCollision`] diagnostics.
+    #[must_use]
+    pub fn colliding_fixture_ids(&self) -> BTreeSet<String> {
+        SimDiagnosticCounts::colliding_fixture_ids(&self.diagnostics)
+            .into_iter()
             .collect()
     }
 

@@ -6,7 +6,9 @@ use std::{fs, sync::Arc};
 use chip_cad::CadDocument;
 use chip_cam::{CamError, OperationStatus};
 use chip_math::ArcPolyline2D;
-use chip_project::{ProjectDocument, compute_operation_input_hash};
+use chip_project::{
+    ClExportBundle, GenerateReportJson, ProjectDocument, compute_operation_input_hash,
+};
 use chip_sketch::{SketchFontSource, SketchTextSpec, TextHAlign, TextVAlign};
 use chip_tools::{FusionImportError, FusionImportReport, ToolLibrary};
 use serde_json::{Value, json};
@@ -17,7 +19,7 @@ use crate::{
         TempWorkspacePool,
         mcp::{
             McpDriver, McpSession, error_payload_text,
-            json_dto::{ClBundleMcpJson, hershey_mcp_name, synthetic_fusion_json_error},
+            json_dto::{hershey_mcp_name, synthetic_fusion_json_error},
             require_project_model_bytes, setup_id_at,
         },
     },
@@ -113,7 +115,7 @@ impl McpDriver {
                 obj.insert("op".to_string(), json!(of));
             }
         }
-        let payload = session.call_tool_ok("generate", args)?;
+        let parsed: GenerateReportJson = session.call_tool_typed("generate", args)?;
 
         let mut generated = Vec::new();
         if cl_path.exists() {
@@ -123,7 +125,7 @@ impl McpDriver {
                     cl_path.display()
                 ))
             })?;
-            let bundle: ClBundleMcpJson = serde_json::from_str(&cl_raw).map_err(|e| {
+            let bundle: ClExportBundle = serde_json::from_str(&cl_raw).map_err(|e| {
                 StepError::Assertion(format!("parse MCP emitted CL bundle JSON: {e}"))
             })?;
 
@@ -133,11 +135,7 @@ impl McpDriver {
                 for op in &mut setup.operations {
                     let op_id = op.id.clone();
                     let op_name = op.name.clone();
-                    let found = bundle
-                        .operations
-                        .get(&format!("{setup_id}/{op_id}"))
-                        .or_else(|| bundle.operations.get(&op_id));
-                    if let Some(cl_op) = found {
+                    if let Some(cl_op) = bundle.find_operation(&setup_id, &op_id) {
                         let tp_arc = Arc::new(cl_op.toolpath.clone());
                         op.runtime_status = OperationStatus::Clean;
                         generated.push((
@@ -166,22 +164,11 @@ impl McpDriver {
             }
         }
 
-        let errors: Vec<(String, String)> = payload["errors"]
-            .as_array()
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|item| {
-                        if let Some(pair) = item.as_array()
-                            && pair.len() == 2
-                        {
-                            Some((pair[0].as_str()?.to_string(), pair[1].as_str()?.to_string()))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let errors: Vec<(String, String)> = parsed
+            .errors
+            .into_iter()
+            .map(|e| (e.scope, e.message))
+            .collect();
 
         Ok(DriverGenerateOutcome { generated, errors })
     }

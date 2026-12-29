@@ -6,12 +6,35 @@ use serde::{Deserialize, Serialize};
 use super::simulation::SetupSimReportJson;
 
 /// Builds the canonical portable ASCII G-code file stem `{proj}_{setup}` for a project name (or
-/// manifest stem) and setup ID.
+/// manifest stem) and setup ID, bounded to `chip-post`'s 24-character slug limit so the setup
+/// suffix is preserved and multi-setup exports under long project names never overwrite each other.
 #[must_use]
 pub fn build_gcode_file_stem(project_name: &str, setup_id: &str) -> String {
+    const MAX_POST_STEM_LEN: usize = 24;
     let proj = crate::pipeline::sanitize_program_stem(project_name, "program");
     let setup = crate::pipeline::sanitize_program_stem(setup_id, "setup");
-    format!("{proj}_{setup}")
+    let combined = format!("{proj}_{setup}");
+    if combined.len() <= MAX_POST_STEM_LEN {
+        return combined;
+    }
+    if setup.len() >= MAX_POST_STEM_LEN {
+        let trimmed = setup[..MAX_POST_STEM_LEN].trim_end_matches(['_', '-']);
+        return if trimmed.is_empty() {
+            "setup".to_string()
+        } else {
+            trimmed.to_string()
+        };
+    }
+    let avail = MAX_POST_STEM_LEN.saturating_sub(setup.len() + 1);
+    if avail == 0 {
+        return setup;
+    }
+    let prefix = proj[..proj.len().min(avail)].trim_end_matches(['_', '-']);
+    if prefix.is_empty() {
+        setup
+    } else {
+        format!("{prefix}_{setup}")
+    }
 }
 
 /// Canonical summary of one emitted G-code file inside `build_summary.json`.

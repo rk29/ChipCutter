@@ -41,6 +41,11 @@ impl ClExportBundle {
         }
     }
 
+    /// Appends a [`ClExportSetup`] manifest entry to [`Self::setups`].
+    pub fn push_setup(&mut self, setup: ClExportSetup) {
+        self.setups.push(setup);
+    }
+
     /// Inserts `operation` under its canonical `"{setup_id}/{op_id}"` key and returns that key.
     pub fn insert_operation(&mut self, operation: ClExportOperation) -> String {
         let key = Self::op_key(&operation.setup_id, &operation.op_id);

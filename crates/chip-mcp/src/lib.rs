@@ -22,7 +22,7 @@ pub use catalog::{
 };
 pub use executor::{
     LoadedCadAssets, McpSessionContext, McpSessionExecutor, McpSessionState,
-    backplot::{backplot_report_to_json, parse_backplot_stock_json, parse_backplot_tools_json},
+    backplot::{parse_backplot_stock_json, parse_backplot_tools_json},
 };
 pub use headless::{HeadlessMcpBackend, HeadlessMcpConfig};
 pub use protocol::{

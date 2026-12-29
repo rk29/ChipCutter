@@ -242,9 +242,8 @@ impl GuiDriver {
         }
         if scrub_crash_timestamp
             && let Some(diag) = full
-                .diagnostics
-                .iter()
-                .find(|d| d.severity == chip_sim::SimSeverity::CriticalError)
+                .critical_diagnostics()
+                .next()
                 .or_else(|| full.diagnostics.first())
         {
             self.app.sim_panel_mut().current_time_sec = diag.timeline_time_sec;

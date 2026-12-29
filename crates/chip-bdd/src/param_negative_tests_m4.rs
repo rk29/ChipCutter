@@ -17,7 +17,7 @@ use chip_project::{
     CadReloadReport, DiagnosticSeverity, ProjectDocument, ProjectValidationReport,
     ValidationDiagnostic,
 };
-use chip_sim::{SimDiagnostic, SimIssueKind, SimSeverity};
+use chip_sim::{SimDiagnostic, SimDiagnosticCounts, SimIssueKind, SimSeverity};
 use chip_sketch::SketchLayer;
 use chip_tools::{FusionImportReport, Tool, ToolLibrary};
 use egui::{Pos2, Rect};
@@ -66,14 +66,7 @@ fn assert_fails_assertion(reg: &StepRegistry, text: &str, world: &mut BddWorld) 
 }
 
 fn make_driver_sim(diagnostics: Vec<SimDiagnostic>) -> DriverSimResult {
-    let critical_error_count = diagnostics
-        .iter()
-        .filter(|d| d.severity == SimSeverity::CriticalError)
-        .count();
-    let warning_count = diagnostics
-        .iter()
-        .filter(|d| d.severity == SimSeverity::Warning)
-        .count();
+    let counts = SimDiagnosticCounts::from_diagnostics(&diagnostics);
     DriverSimResult {
         carried_over_from_setup: None,
         stock_kind: "Box".to_string(),
@@ -82,8 +75,8 @@ fn make_driver_sim(diagnostics: Vec<SimDiagnostic>) -> DriverSimResult {
         remaining_stock_volume_mm3: 900.0,
         removed_volume_mm3: 100.0,
         total_time_sec: 12.0,
-        critical_error_count,
-        warning_count,
+        critical_error_count: counts.critical_errors,
+        warning_count: counts.warnings,
         diagnostics,
         error_report: None,
         surface_finish_report: None,

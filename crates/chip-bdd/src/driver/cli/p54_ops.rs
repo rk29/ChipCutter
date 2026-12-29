@@ -3,20 +3,22 @@
 //! `sketch inspect --json`, `tools inspect --json`, `simulate --json`, `op edit --bottom`)
 //! over scoped temporary disk workspaces.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::path::PathBuf;
 
 use chip_cad::CadDocument;
 use chip_cam::{HeightReference, HeightSpec};
 use chip_cli::CliRunOutput;
-use chip_project::{CommandError, CommandOutcome, ProjectDocument, QueryError, ToolpathCache};
+use chip_project::{
+    ClExportBundle, ClExportOperation, ClExportSetup, CommandError, CommandOutcome,
+    ProjectDocument, ProjectSimReportJson, QueryError, SetupSimReportJson, ToolpathCache,
+};
 
 use super::{
     CliDriver, cli_error_text,
     json_dto::{
-        ClBundleJson, ClBundleOpJson, ClBundleSetupJson, CliCachedSimMeta, CliCadInspectWrapper,
-        CliErrJson, CliMeasureReportWrapper, CliSetupInspectWrapper, CliSketchInspectWrapper,
-        CliStockProbeWrapper, CliToolInspectWrapper, ProjectSimReportCliJson,
-        SetupSimReportCliJson, cli_setup_report_to_metrics, sim_engine_cli_arg,
+        CliCachedSimMeta, CliCadInspectWrapper, CliErrJson, CliMeasureReportWrapper,
+        CliSetupInspectWrapper, CliSketchInspectWrapper, CliStockProbeWrapper,
+        CliToolInspectWrapper, cli_setup_report_to_metrics, sim_engine_cli_arg,
         sim_resolution_cli_arg,
     },
     parse_cli_json, reload_project, run_cli,
@@ -51,41 +53,31 @@ fn write_cl_bundle_for_env(
     cache: &ToolpathCache,
     cad_revision: u64,
 ) -> Result<Option<PathBuf>, StepError> {
-    let mut setups = Vec::new();
-    let mut operations = BTreeMap::new();
+    let mut bundle = ClExportBundle::new(project.project_name.clone());
     for (si, setup) in project.setups.iter().enumerate() {
         let mut op_ids = Vec::new();
         for (oi, op) in setup.operations.iter().enumerate() {
             if let Some((_, tp)) = cache.get_for_operation(project, si, oi, cad_revision) {
                 op_ids.push(op.id.clone());
-                operations.insert(
-                    op.id.clone(),
-                    ClBundleOpJson {
-                        setup_id: setup.id.clone(),
-                        setup_name: setup.name.clone(),
-                        op_id: op.id.clone(),
-                        op_name: op.name.clone(),
-                        op_kind: op.kind.label().to_string(),
-                        toolpath: (*tp).clone(),
-                    },
-                );
+                bundle.insert_operation(ClExportOperation {
+                    setup_id: setup.id.clone(),
+                    setup_name: setup.name.clone(),
+                    op_id: op.id.clone(),
+                    op_name: op.name.clone(),
+                    op_kind: op.kind.label().to_string(),
+                    toolpath: (*tp).clone(),
+                });
             }
         }
-        setups.push(ClBundleSetupJson {
+        bundle.push_setup(ClExportSetup {
             setup_id: setup.id.clone(),
             setup_name: setup.name.clone(),
             operation_ids: op_ids,
         });
     }
-    if operations.is_empty() {
+    if bundle.operations.is_empty() {
         return Ok(None);
     }
-    let bundle = ClBundleJson {
-        schema_version: 1,
-        project_name: project.project_name.clone(),
-        setups,
-        operations,
-    };
     let text = serde_json::to_string(&bundle)
         .map_err(|e| StepError::Execution(format!("serialize CL bundle for CLI query: {e}")))?;
     let path = TempWorkspacePool::write_file(dir, "cached_cl.json", text.as_bytes())?;
@@ -518,7 +510,7 @@ impl CliDriver {
         }
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let out = run_cli(&refs);
-        let parsed: ProjectSimReportCliJson = parse_cli_json(&out, "simulate --json")?;
+        let parsed: ProjectSimReportJson = parse_cli_json(&out, "simulate --json")?;
         for item in &parsed.setups {
             let m = cli_setup_report_to_metrics(item);
             self.cached_sim_metrics.insert(m.setup_id.clone(), m);
@@ -848,7 +840,7 @@ impl CliDriver {
     /// `chipcutter simulate --json` so subsequent CLI metrology/caliper queries stay faithful.
     pub(super) fn record_cli_sim_report(
         &mut self,
-        report: &SetupSimReportCliJson,
+        report: &SetupSimReportJson,
         meta: CliCachedSimMeta,
     ) {
         let metrics = cli_setup_report_to_metrics(report);

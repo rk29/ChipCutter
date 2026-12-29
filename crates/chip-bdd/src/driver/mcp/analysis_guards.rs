@@ -11,7 +11,7 @@ use chip_cam::{
 use chip_machines::MachineDefinition;
 use chip_mcp::catalog::resources::{URI_MACHINES, URI_POSTS};
 use chip_post::{PostError, PostProfile};
-use chip_project::{ProjectDocument, ProjectMachinabilityReport};
+use chip_project::{AdvisorFixReportJson, ProjectDocument, ProjectMachinabilityReport};
 use chip_tools::{ChipThinningHint, CutterGeometry, CuttingPreset, Tool};
 use serde_json::{Value, json};
 
@@ -251,21 +251,19 @@ impl McpDriver {
                 StepError::Assertion(format!("parse MCP `advisor_check` report: {e}"))
             })?;
 
-        let fix_val = session.call_tool_ok(
+        let fix_rep: AdvisorFixReportJson = session.call_tool_typed(
             "advisor_fix",
             json!({ "machine": machine_arg, "all": apply_all }),
         )?;
-        let applied_count = fix_val["applied_count"].as_u64().unwrap_or(0) as usize;
-        let after: ProjectMachinabilityReport =
-            serde_json::from_value(fix_val["after_report"].clone()).map_err(|e| {
-                StepError::Assertion(format!("parse MCP `advisor_fix` after_report: {e}"))
-            })?;
+        let after = fix_rep.after_report.ok_or_else(|| {
+            StepError::Assertion("MCP `advisor_fix` missing `after_report`".to_string())
+        })?;
 
         *project = session.read_project_manifest()?;
         Ok(DriverAdvisorFixOutcome {
             before,
             after,
-            applied_count,
+            applied_count: fix_rep.applied_count,
         })
     }
 

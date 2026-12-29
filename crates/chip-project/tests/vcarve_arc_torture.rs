@@ -407,14 +407,10 @@ fn run_vcarve_post_torture_matrix(sketch: &SketchLayer, flat_depth_mm: f64, artw
                 let mut sim_in = SetupSimulationInput::new(&empty_cad, &resolved, &sim_ops);
                 sim_in.resolution = SimResolution::Standard;
                 let sim = run_setup_simulation(&sim_in).unwrap();
-                let rapid_crashes: Vec<_> = sim
-                    .diagnostics
-                    .iter()
-                    .filter(|d| d.kind == SimIssueKind::RapidIntoStock)
-                    .collect();
                 assert!(
-                    rapid_crashes.is_empty(),
-                    "{case_lbl}: chip-sim rapid crash on backplotted G-code: {rapid_crashes:?}"
+                    !sim.has_issue(SimIssueKind::RapidIntoStock),
+                    "{case_lbl}: chip-sim rapid crash on backplotted G-code: {:?}",
+                    sim.diagnostics
                 );
                 assert!(
                     sim.removed_volume_mm3 > 1.0,

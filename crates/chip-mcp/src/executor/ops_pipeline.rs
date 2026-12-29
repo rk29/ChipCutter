@@ -332,7 +332,7 @@ pub(crate) fn build_generate_response(
         }
 
         if !setup_op_ids.is_empty() {
-            cl_bundle.setups.push(ClExportSetup {
+            cl_bundle.push_setup(ClExportSetup {
                 setup_id: s.id.clone(),
                 setup_name: s.name.clone(),
                 operation_ids: setup_op_ids,

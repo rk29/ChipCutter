@@ -1093,10 +1093,7 @@ fn catalog_fixtures_rule6_collision_and_rapid_avoidance_e2e() {
     };
 
     let count_fixture_collisions = |sim: &chip_sim::SetupSimulationResult| -> usize {
-        sim.diagnostics
-            .iter()
-            .filter(|d| d.kind == SimIssueKind::FixtureCollision)
-            .count()
+        sim.count_kind(SimIssueKind::FixtureCollision)
     };
 
     // --- A. Inception Machines Low Profile Vise (StepSmooth3mm) ---

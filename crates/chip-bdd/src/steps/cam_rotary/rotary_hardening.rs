@@ -773,9 +773,8 @@ fn then_volumetric_emits_no_centerline_void_warning(world: &mut BddWorld) -> Res
             StepError::Assertion(format!("volumetric void query_simulation_metrics: {e}"))
         })?;
     let td_eccentric_has_void_warn = metrics
-        .diagnostics
-        .iter()
-        .any(|d| d.kind == SimIssueKind::PolarRotaryCenterlineVoid);
+        .issue_counts
+        .has_kind(SimIssueKind::PolarRotaryCenterlineVoid);
     verify_volumetric_emits_no_centerline_void_warning(td_eccentric_has_void_warn)
 }
 

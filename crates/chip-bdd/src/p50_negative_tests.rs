@@ -14,7 +14,7 @@ use chip_project::{
     BackplotStockSource, BackplotToolSource, DiagnosticSeverity, ProjectValidationReport,
     ValidationDiagnostic,
 };
-use chip_sim::{SimDiagnostic, SimIssueKind, SimSeverity};
+use chip_sim::{SimDiagnostic, SimDiagnosticCounts, SimIssueKind, SimSeverity};
 use chip_tools::{CoolantMode, CutterGeometry, CutterKind, SpindleDirection, Tool, ToolId};
 
 use crate::{
@@ -76,6 +76,7 @@ fn make_tool(kind: CutterKind, dia_mm: f64) -> Tool {
 }
 
 fn blank_sim(diags: Vec<SimDiagnostic>) -> DriverSimResult {
+    let counts = SimDiagnosticCounts::from_diagnostics(&diags);
     DriverSimResult {
         carried_over_from_setup: None,
         stock_kind: "tridexel".into(),
@@ -84,11 +85,8 @@ fn blank_sim(diags: Vec<SimDiagnostic>) -> DriverSimResult {
         remaining_stock_volume_mm3: 9_800.0,
         removed_volume_mm3: 200.0,
         total_time_sec: 10.0,
-        critical_error_count: diags
-            .iter()
-            .filter(|d| d.severity == SimSeverity::CriticalError)
-            .count(),
-        warning_count: 0,
+        critical_error_count: counts.critical_errors,
+        warning_count: counts.warnings,
         diagnostics: diags,
         error_report: None,
         surface_finish_report: None,

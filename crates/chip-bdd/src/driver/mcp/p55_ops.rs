@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chip_cam::OperationStatus;
-use chip_project::ProjectDocument;
+use chip_project::{AdvisorFixReportJson, ProjectDocument};
 use chip_tools::{CutterGeometry, Tool, default_starter_tool_library};
 use serde_json::{Value, json};
 
@@ -945,17 +945,14 @@ impl McpDriver {
         let prev = snapshot_statuses(project);
         let (_dir, proj_path, mut session) =
             self.open_session_for_project("bdd_mcp_p55_adv", project, None, Some(model_files))?;
-        let resp = session.call_tool_ok("advisor_fix", json!({ "all": true }))?;
-        let applied_count = resp["applied_count"].as_u64().unwrap_or(0) as usize;
+        let parsed: AdvisorFixReportJson =
+            session.call_tool_typed("advisor_fix", json!({ "all": true }))?;
+        let applied_count = parsed.applied_count;
         let _ = session.call_tool_ok("project_save", json!({}))?;
         let mut reloaded = ProjectDocument::load_from_path(&proj_path)
             .map_err(|e| StepError::Execution(format!("reload MCP project: {e}")))?;
-        restore_unaffected_statuses(
-            &mut reloaded,
-            &prev,
-            &HashSet::new(),
-            &json_string_set(&resp, "invalidated_op_ids"),
-        );
+        let dirty_ops: HashSet<String> = parsed.invalidated_op_ids.into_iter().collect();
+        restore_unaffected_statuses(&mut reloaded, &prev, &HashSet::new(), &dirty_ops);
         *project = reloaded;
         Ok(P55CommandOutcome::AdvisorFixesApplied { applied_count })
     }

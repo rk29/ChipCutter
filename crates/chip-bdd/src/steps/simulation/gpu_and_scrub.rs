@@ -22,6 +22,7 @@ use crate::{
     steps::{
         common::{make_rect_sketch, sketch_layer_all},
         params::{ShapedCutterProfile, SimResolutionTier, TimelineScrubPoint},
+        simulation::volumetric_and_collision::verify_diagnostics_contain,
     },
     world::BddWorld,
 };
@@ -496,36 +497,26 @@ fn then_single_timeline_scrub_point_verified(
 
 /// Verifies `sim` contains at least one `CriticalError` `FluteLengthExceeded` (wide-shank collision).
 pub fn verify_critical_shank_collision(sim: &DriverSimResult) -> Result<(), StepError> {
-    let found = sim.diagnostics.iter().any(|d| {
-        d.severity == SimSeverity::CriticalError && d.kind == SimIssueKind::FluteLengthExceeded
-    });
-    if !found {
-        return Err(StepError::Assertion(format!(
-            "expected CriticalError FluteLengthExceeded (wide-shank collision), got diagnostics: {:?}",
-            sim.diagnostics
-                .iter()
-                .map(|d| (d.severity, d.kind, d.message.as_str()))
-                .collect::<Vec<_>>()
-        )));
-    }
-    Ok(())
+    verify_diagnostics_contain(
+        &sim.diagnostics,
+        SimIssueKind::FluteLengthExceeded,
+        Some(SimSeverity::CriticalError),
+        None,
+        false,
+        "wide-shank collision",
+    )
 }
 
 /// Verifies `sim` contains at least one `Warning` `HeightmapUndercutAdvisory`.
 pub fn verify_heightmap_undercut_warning(sim: &DriverSimResult) -> Result<(), StepError> {
-    let found = sim.diagnostics.iter().any(|d| {
-        d.severity == SimSeverity::Warning && d.kind == SimIssueKind::HeightmapUndercutAdvisory
-    });
-    if !found {
-        return Err(StepError::Assertion(format!(
-            "expected Warning HeightmapUndercutAdvisory from setup Heightmap sim, got diagnostics: {:?}",
-            sim.diagnostics
-                .iter()
-                .map(|d| (d.severity, d.kind, d.message.as_str()))
-                .collect::<Vec<_>>()
-        )));
-    }
-    Ok(())
+    verify_diagnostics_contain(
+        &sim.diagnostics,
+        SimIssueKind::HeightmapUndercutAdvisory,
+        Some(SimSeverity::Warning),
+        None,
+        false,
+        "setup Heightmap undercut advisory",
+    )
 }
 
 pub(super) fn then_volumetric_reports_critical_shank_collision(

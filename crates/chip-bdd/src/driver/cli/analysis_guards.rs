@@ -10,7 +10,7 @@ use chip_cam::{
 use chip_cli::CliRunOutput;
 use chip_machines::MachineDefinition;
 use chip_post::{PostError, PostProfile};
-use chip_project::{ProjectDocument, ProjectMachinabilityReport};
+use chip_project::{AdvisorFixReportJson, ProjectDocument, ProjectMachinabilityReport};
 use chip_tools::{ChipThinningHint, CutterGeometry, CuttingPreset, Tool};
 
 use crate::{
@@ -21,9 +21,9 @@ use crate::{
         cli::{
             CliDriver,
             json_dto::{
-                AdvisorFixReportCliJson, MachineCliJson, MatchPresetCliJson, MeasureReportCliJson,
-                PostProfileCliJson, ProjectSetPropsCliJson, ReachReportCliJson,
-                ToolsAddPresetCliJson, ToolsCalcCliJson, ToolsListCliJson, ValidateReportCliJson,
+                MachineCliJson, MatchPresetCliJson, MeasureReportCliJson, PostProfileCliJson,
+                ProjectSetPropsCliJson, ReachReportCliJson, ToolsAddPresetCliJson,
+                ToolsCalcCliJson, ToolsListCliJson, ValidateReportCliJson,
                 measure_payload_to_result, parse_reach_issue_kind, parse_reach_severity,
             },
             machine_cli_arg, parse_cli_json, reload_project, require_model_bytes,
@@ -277,13 +277,16 @@ impl CliDriver {
         if apply_all {
             fix_args.push("--all");
         }
-        let fix_rep: AdvisorFixReportCliJson = run_cli_json(&fix_args, "advisor fix --json")?;
+        let fix_rep: AdvisorFixReportJson = run_cli_json(&fix_args, "advisor fix --json")?;
+        let after = fix_rep.after_report.ok_or_else(|| {
+            StepError::Assertion("`advisor fix --json` missing `after_report`".to_string())
+        })?;
 
         *project = reload_project(&fixed_path, "fixed project")?;
 
         Ok(DriverAdvisorFixOutcome {
             before,
-            after: fix_rep.after_report,
+            after,
             applied_count: fix_rep.applied_count,
         })
     }

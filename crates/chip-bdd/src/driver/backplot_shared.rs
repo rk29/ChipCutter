@@ -11,7 +11,8 @@ use chip_cam::ResolvedStockGeometry;
 use chip_gcode::{ParseDiagnosticKind, ParseSeverity, UnitsFallback};
 use chip_math::DVec3;
 use chip_project::{
-    BackplotReport, BackplotStockSource, BackplotStockSpec, BackplotToolBinding, BackplotToolSource,
+    BackplotReport, BackplotStockSource, BackplotStockSpec, BackplotToolBinding,
+    BackplotToolSource, VerifyGcodeReportJson,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimIssueKind, SimResolution, SimSeverity};
 use chip_tools::ToolLibrary;
@@ -137,16 +138,19 @@ pub(crate) fn observe_backplot_report(label: &str, rep: &BackplotReport) -> Back
             raw_line: d.raw_line.clone(),
         })
         .collect();
-    let (
-        removed_volume_mm3,
-        total_time_sec,
-        cutting_distance_mm,
-        rapid_distance_mm,
-        sim_crit,
-        sim_warn,
-        sim_diagnostics,
-    ) = if let Some(sim) = &rep.sim_result {
-        let counts = sim.diagnostic_counts();
+    let cutting_distance_mm: f64 = rep
+        .parsed
+        .sections
+        .iter()
+        .map(|s| s.toolpath.stats.cutting_distance_mm)
+        .sum();
+    let rapid_distance_mm: f64 = rep
+        .parsed
+        .sections
+        .iter()
+        .map(|s| s.toolpath.stats.rapid_distance_mm)
+        .sum();
+    let (total_time_sec, sim_diagnostics) = if let Some(sim) = &rep.sim_result {
         let diags = sim
             .diagnostics
             .iter()
@@ -159,47 +163,10 @@ pub(crate) fn observe_backplot_report(label: &str, rep: &BackplotReport) -> Back
                 message: d.message.clone(),
             })
             .collect();
-        let cutting_dist: f64 = rep
-            .parsed
-            .sections
-            .iter()
-            .map(|s| s.toolpath.stats.cutting_distance_mm)
-            .sum();
-        let rapid_dist: f64 = rep
-            .parsed
-            .sections
-            .iter()
-            .map(|s| s.toolpath.stats.rapid_distance_mm)
-            .sum();
-        (
-            (sim.initial_stock_volume_mm3 - sim.remaining_stock_volume_mm3).max(0.0),
-            sim.timeline.total_time_sec,
-            cutting_dist,
-            rapid_dist,
-            counts.critical_errors,
-            counts.warnings,
-            diags,
-        )
+        (sim.timeline.total_time_sec, diags)
     } else {
-        let cutting_dist: f64 = rep
-            .parsed
-            .sections
-            .iter()
-            .map(|s| s.toolpath.stats.cutting_distance_mm)
-            .sum();
-        let rapid_dist: f64 = rep
-            .parsed
-            .sections
-            .iter()
-            .map(|s| s.toolpath.stats.rapid_distance_mm)
-            .sum();
-        (0.0, 0.0, cutting_dist, rapid_dist, 0, 0, Vec::new())
+        (0.0, Vec::new())
     };
-    let fallback_warns = rep
-        .resolved_tools
-        .values()
-        .filter(|r| r.warning.is_some())
-        .count();
     let header_tool_numbers: Vec<u32> = rep
         .resolved_tools
         .values()
@@ -282,14 +249,9 @@ pub(crate) fn observe_backplot_report(label: &str, rep: &BackplotReport) -> Back
         total_time_sec,
         cutting_distance_mm,
         rapid_distance_mm,
-        removed_volume_mm3,
-        critical_error_count: rep.parsed.error_count()
-            + sim_crit
-            + usize::from(rep.sim_error.is_some()),
-        warning_count: rep.parsed.warning_count()
-            + rep.machine_warnings.len()
-            + fallback_warns
-            + sim_warn,
+        removed_volume_mm3: rep.removed_volume_mm3(),
+        critical_error_count: rep.critical_error_count(),
+        warning_count: rep.warning_count(),
         machine_warnings: rep.machine_warnings.clone(),
         parse_diagnostics,
         sim_diagnostics,
@@ -297,216 +259,122 @@ pub(crate) fn observe_backplot_report(label: &str, rep: &BackplotReport) -> Back
 }
 
 /// Converts a `verify-gcode --json` / MCP `verify_gcode` JSON payload into a normalized
-/// [`BackplotRunObservation`].
+/// [`BackplotRunObservation`] via the canonical [`VerifyGcodeReportJson`] DTO.
 pub(crate) fn parse_cli_json_observation(
     label: &str,
     json: &Value,
     exit_code: u8,
 ) -> Result<BackplotRunObservation, StepError> {
-    let passed = json["passed"]
-        .as_bool()
-        .ok_or_else(|| StepError::Execution("missing 'passed' bool in CLI JSON".to_string()))?;
-    if passed && exit_code != 0 {
+    let dto: VerifyGcodeReportJson = serde_json::from_value(json.clone())
+        .map_err(|e| StepError::Execution(format!("invalid VerifyGcodeReportJson payload: {e}")))?;
+    if dto.passed && exit_code != 0 {
         return Err(StepError::Assertion(format!(
             "CLI verify-gcode reported passed=true but exited {exit_code}"
         )));
     }
-    if !passed && exit_code == 0 {
+    if !dto.passed && exit_code == 0 {
         return Err(StepError::Assertion(
             "CLI verify-gcode reported passed=false but exited 0".to_string(),
         ));
     }
 
-    let initial_units = match json["parse_summary"]["initial_units"].as_str() {
-        Some("in") => UnitsFallback::Inches,
+    let initial_units = match dto.parse_summary.initial_units.as_str() {
+        "in" => UnitsFallback::Inches,
         _ => UnitsFallback::Millimeters,
     };
-    let detected_rotary_axis = json["parse_summary"]["detected_rotary_axis"]
-        .as_str()
-        .and_then(|s| s.chars().next());
-    let total_segments = json["parse_summary"]["total_segments"]
-        .as_u64()
-        .unwrap_or(0) as usize;
-    let section_count = json["parse_summary"]["section_count"].as_u64().unwrap_or(0) as usize;
-    let tool_numbers_used: Vec<u32> = json["parse_summary"]["tool_numbers_used"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_u64().map(|n| n as u32))
-                .collect()
+    let header_tool_numbers: Vec<u32> = dto
+        .resolved_tools
+        .iter()
+        .filter(|t| t.source == BackplotToolSource::HeaderComment)
+        .map(|t| t.tool_number)
+        .collect();
+    let header_tool_diameters_mm: BTreeMap<u32, f64> = dto
+        .resolved_tools
+        .iter()
+        .filter(|t| t.source == BackplotToolSource::HeaderComment)
+        .map(|t| (t.tool_number, t.diameter_mm))
+        .collect();
+    let resolved_tools: BTreeMap<u32, (BackplotToolSource, f64)> = dto
+        .resolved_tools
+        .iter()
+        .map(|t| (t.tool_number, (t.source, t.diameter_mm)))
+        .collect();
+    let resolved_tool_details: BTreeMap<u32, BackplotResolvedToolDetail> = dto
+        .resolved_tools
+        .into_iter()
+        .map(|t| {
+            (
+                t.tool_number,
+                BackplotResolvedToolDetail {
+                    source: t.source,
+                    kind: t.kind,
+                    diameter_mm: t.diameter_mm,
+                    tip_diameter_mm: t.tip_diameter_mm,
+                    included_angle_deg: t.included_angle_deg,
+                    taper_angle_deg: t.taper_angle_deg,
+                },
+            )
         })
-        .unwrap_or_default();
-    let stock_source: BackplotStockSource =
-        serde_json::from_value(json["resolved_stock"]["source"].clone())
-            .unwrap_or(BackplotStockSource::AutoFitFromToolpath);
-    let stock_kind = json["resolved_stock"]["kind"]
-        .as_str()
-        .unwrap_or("box")
-        .to_string();
-    let stock_size_mm = json["resolved_stock"]["size_mm"]
-        .as_array()
-        .filter(|a| a.len() == 3)
-        .map(|a| {
-            [
-                a[0].as_f64().unwrap_or(0.0),
-                a[1].as_f64().unwrap_or(0.0),
-                a[2].as_f64().unwrap_or(0.0),
-            ]
+        .collect();
+    let (total_time_sec, cutting_distance_mm, rapid_distance_mm) =
+        dto.timeline.as_ref().map_or((0.0, 0.0, 0.0), |tl| {
+            (
+                tl.total_time_sec,
+                tl.cutting_distance_mm,
+                tl.rapid_distance_mm,
+            )
+        });
+    let parse_diagnostics: Vec<BackplotParseDiagObs> = dto
+        .parse_diagnostics
+        .into_iter()
+        .map(|diag| BackplotParseDiagObs {
+            line: diag.line,
+            severity: diag.severity,
+            kind: diag.kind,
+            code: diag.code,
+            message: diag.message,
+            raw_line: diag.raw_line,
         })
-        .unwrap_or([0.0; 3]);
-    let stock_rotary_axis = json["resolved_stock"]["rotary_axis"]
-        .as_str()
-        .and_then(|s| s.chars().next());
-    let header_tool_numbers: Vec<u32> = json["resolved_tools"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let src: BackplotToolSource =
-                        serde_json::from_value(item["source"].clone()).ok()?;
-                    (src == BackplotToolSource::HeaderComment)
-                        .then(|| item["tool_number"].as_u64().map(|n| n as u32))
-                        .flatten()
-                })
-                .collect()
+        .collect();
+    let sim_diagnostics: Vec<BackplotSimDiagObs> = dto
+        .diagnostics
+        .into_iter()
+        .map(|diag| BackplotSimDiagObs {
+            severity: diag.severity,
+            kind: diag.kind,
+            source_line: diag.source_line,
+            source_gcode: diag.source_gcode,
+            location_wcs: diag.location_wcs,
+            message: diag.message,
         })
-        .unwrap_or_default();
-    let header_tool_diameters_mm: BTreeMap<u32, f64> = json["resolved_tools"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let src: BackplotToolSource =
-                        serde_json::from_value(item["source"].clone()).ok()?;
-                    if src != BackplotToolSource::HeaderComment {
-                        return None;
-                    }
-                    let tn = item["tool_number"].as_u64()? as u32;
-                    let dia = item["diameter_mm"].as_f64()?;
-                    Some((tn, dia))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let resolved_tools: BTreeMap<u32, (BackplotToolSource, f64)> = json["resolved_tools"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let src: BackplotToolSource =
-                        serde_json::from_value(item["source"].clone()).ok()?;
-                    let tn = item["tool_number"].as_u64()? as u32;
-                    let dia = item["diameter_mm"].as_f64()?;
-                    Some((tn, (src, dia)))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let resolved_tool_details: BTreeMap<u32, BackplotResolvedToolDetail> = json["resolved_tools"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let src: BackplotToolSource =
-                        serde_json::from_value(item["source"].clone()).ok()?;
-                    let tn = item["tool_number"].as_u64()? as u32;
-                    let dia = item["diameter_mm"].as_f64()?;
-                    let kind = item["kind"].as_str().unwrap_or_default().to_string();
-                    Some((
-                        tn,
-                        BackplotResolvedToolDetail {
-                            source: src,
-                            kind,
-                            diameter_mm: dia,
-                            tip_diameter_mm: item["tip_diameter_mm"].as_f64(),
-                            included_angle_deg: item["included_angle_deg"].as_f64(),
-                            taper_angle_deg: item["taper_angle_deg"].as_f64(),
-                        },
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let total_time_sec = json["timeline"]["total_time_sec"].as_f64().unwrap_or(0.0);
-    let cutting_distance_mm = json["timeline"]["cutting_distance_mm"]
-        .as_f64()
-        .unwrap_or(0.0);
-    let rapid_distance_mm = json["timeline"]["rapid_distance_mm"]
-        .as_f64()
-        .unwrap_or(0.0);
-    let removed_volume_mm3 = json["removed_volume_mm3"].as_f64().unwrap_or(0.0);
-    let critical_error_count = json["critical_error_count"].as_u64().unwrap_or(0) as usize;
-    let warning_count = json["warning_count"].as_u64().unwrap_or(0) as usize;
-    let machine_warnings: Vec<String> = json["machine_warnings"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(ToOwned::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let mut parse_diagnostics = Vec::new();
-    if let Some(arr) = json["parse_diagnostics"].as_array() {
-        for item in arr {
-            let diag: chip_gcode::ParseDiagnostic = serde_json::from_value(item.clone())
-                .map_err(|e| StepError::Execution(format!("invalid ParseDiagnostic JSON: {e}")))?;
-            parse_diagnostics.push(BackplotParseDiagObs {
-                line: diag.line,
-                severity: diag.severity,
-                kind: diag.kind,
-                code: diag.code,
-                message: diag.message,
-                raw_line: diag.raw_line,
-            });
-        }
-    }
-
-    let mut sim_diagnostics = Vec::new();
-    if let Some(arr) = json["diagnostics"].as_array() {
-        for item in arr {
-            let diag: chip_sim::SimDiagnostic = serde_json::from_value(item.clone())
-                .map_err(|e| StepError::Execution(format!("invalid SimDiagnostic JSON: {e}")))?;
-            sim_diagnostics.push(BackplotSimDiagObs {
-                severity: diag.severity,
-                kind: diag.kind,
-                source_line: diag.source_line,
-                source_gcode: diag.source_gcode,
-                location_wcs: diag.location_wcs,
-                message: diag.message,
-            });
-        }
-    }
+        .collect();
 
     Ok(BackplotRunObservation {
         label: label.to_string(),
-        passed,
+        passed: dto.passed,
         initial_units,
-        detected_rotary_axis,
-        total_segments,
-        section_count,
-        tool_numbers_used,
-        stock_source,
-        stock_kind,
-        stock_size_mm,
-        stock_rotary_axis,
+        detected_rotary_axis: dto.parse_summary.detected_rotary_axis,
+        total_segments: dto.parse_summary.total_segments,
+        section_count: dto.parse_summary.section_count,
+        tool_numbers_used: dto.parse_summary.tool_numbers_used,
+        stock_source: dto.resolved_stock.source,
+        stock_kind: dto.resolved_stock.kind,
+        stock_size_mm: dto.resolved_stock.size_mm,
+        stock_rotary_axis: dto.resolved_stock.rotary_axis,
         header_tool_numbers,
         header_tool_diameters_mm,
-        header_wcs_origin_hint: json["parse_summary"]["wcs_origin_hint"]
-            .as_str()
-            .map(ToOwned::to_owned),
-        header_safe_clearance_z_mm: json["parse_summary"]["safe_clearance_z_mm"].as_f64(),
-        header_safe_retract_z_mm: json["parse_summary"]["safe_retract_z_mm"].as_f64(),
+        header_wcs_origin_hint: dto.parse_summary.wcs_origin_hint,
+        header_safe_clearance_z_mm: dto.parse_summary.safe_clearance_z_mm,
+        header_safe_retract_z_mm: dto.parse_summary.safe_retract_z_mm,
         resolved_tools,
         resolved_tool_details,
         total_time_sec,
         cutting_distance_mm,
         rapid_distance_mm,
-        removed_volume_mm3,
-        critical_error_count,
-        warning_count,
-        machine_warnings,
+        removed_volume_mm3: dto.removed_volume_mm3,
+        critical_error_count: dto.critical_error_count,
+        warning_count: dto.warning_count,
+        machine_warnings: dto.machine_warnings,
         parse_diagnostics,
         sim_diagnostics,
     })

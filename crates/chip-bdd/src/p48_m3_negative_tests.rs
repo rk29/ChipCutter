@@ -13,7 +13,9 @@ use chip_cam::{
     StockTransform, ToolpathSegment3D, ToolpathStats,
 };
 use chip_math::{ArcPolyline2D, DVec2, DVec3, ParamLength};
-use chip_project::{DiagnosticSeverity, ProjectValidationReport, ValidationDiagnostic};
+use chip_project::{
+    DiagnosticSeverity, ProjectMachinabilityReport, ProjectValidationReport, ValidationDiagnostic,
+};
 use chip_sim::{SimDiagnostic, SimIssueKind, SimSeverity};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_stock::StockErrorReport;
@@ -182,30 +184,28 @@ fn make_op_report(findings: Vec<MachinabilityFinding>) -> OperationMachinability
 
 fn make_setup_report(findings: Vec<MachinabilityFinding>) -> SetupMachinabilityReport {
     let op_rep = make_op_report(findings);
-    let crit = op_rep
-        .findings
-        .iter()
-        .filter(|f| f.severity == MachinabilitySeverity::Critical)
-        .count();
-    let warn = op_rep
-        .findings
-        .iter()
-        .filter(|f| f.severity == MachinabilitySeverity::Warning)
-        .count();
-    let info = op_rep
-        .findings
-        .iter()
-        .filter(|f| f.severity == MachinabilitySeverity::Info)
-        .count();
-    SetupMachinabilityReport {
-        setup_id: "setup_1".to_string(),
-        setup_name: "Setup 1".to_string(),
-        severity: op_rep.severity,
-        critical_count: crit,
-        warning_count: warn,
-        info_count: info,
-        operations: vec![op_rep],
-    }
+    let mut proj_rep = ProjectMachinabilityReport {
+        project_name: "Test Project".to_string(),
+        machine_id: "test_machine".to_string(),
+        machine_name: "Test Machine".to_string(),
+        material_id: "test_material".to_string(),
+        material_name: "Test Material".to_string(),
+        severity: MachinabilitySeverity::Ok,
+        critical_count: 0,
+        warning_count: 0,
+        info_count: 0,
+        setups: vec![SetupMachinabilityReport {
+            setup_id: "setup_1".to_string(),
+            setup_name: "Setup 1".to_string(),
+            severity: MachinabilitySeverity::Ok,
+            critical_count: 0,
+            warning_count: 0,
+            info_count: 0,
+            operations: vec![op_rep],
+        }],
+    };
+    proj_rep.recompute_counts();
+    proj_rep.setups.remove(0)
 }
 
 // ── 1. Sketches Negative Tests ───────────────────────────────────────────────────────────────────

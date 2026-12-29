@@ -372,6 +372,11 @@ fn build_summary_json_uses_single_byte_count_without_byte_len_and_canonical_stem
         "My_Widget_v2_0_setup_1"
     );
     assert_eq!(build_gcode_file_stem("   ", ""), "program_setup");
+    let long_s1 = build_gcode_file_stem("Batch Export Multi-Setup Project", "setup_1");
+    let long_s2 = build_gcode_file_stem("Batch Export Multi-Setup Project", "setup_2");
+    assert!(long_s1.len() <= 24 && long_s2.len() <= 24);
+    assert_ne!(long_s1, long_s2);
+    assert!(long_s1.ends_with("setup_1") && long_s2.ends_with("setup_2"));
 
     let file = BuildFileSummaryJson {
         setup_id: "s1".to_string(),

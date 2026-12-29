@@ -6,7 +6,9 @@ use std::{fs, sync::Arc};
 use chip_cad::CadDocument;
 use chip_cam::{CamError, OperationStatus};
 use chip_math::ArcPolyline2D;
-use chip_project::{ProjectDocument, compute_operation_input_hash};
+use chip_project::{
+    ClExportBundle, GenerateReportJson, ProjectDocument, compute_operation_input_hash,
+};
 use chip_sketch::{SketchFontSource, SketchTextSpec, TextHAlign, TextVAlign};
 use chip_tools::{FusionImportError, FusionImportReport, ToolLibrary};
 
@@ -17,8 +19,8 @@ use crate::{
         cli::{
             CliDriver, cli_error_text,
             json_dto::{
-                ClExportBundleCliJson, GenerateReportCliJson, OpEditCliJson,
-                SketchExtractMisalignedCliJson, hershey_cli_name, synthetic_json_error,
+                OpEditCliJson, SketchExtractMisalignedCliJson, hershey_cli_name,
+                synthetic_json_error,
             },
             parse_cli_json, reload_project, require_project_model_bytes, run_cli, run_cli_json,
             run_cli_ok, setup_id_at,
@@ -120,7 +122,7 @@ impl CliDriver {
         }
 
         let out = run_cli(&args);
-        let parsed: GenerateReportCliJson = parse_cli_json(&out, "generate --json")?;
+        let parsed: GenerateReportJson = parse_cli_json(&out, "generate --json")?;
         if out.success() != parsed.passed {
             return Err(StepError::Assertion(format!(
                 "`chipcutter generate --json` exit_code={} disagrees with passed={}",
@@ -136,15 +138,16 @@ impl CliDriver {
                     cl_path.display()
                 ))
             })?;
-            let bundle: ClExportBundleCliJson = serde_json::from_str(&cl_raw)
+            let bundle: ClExportBundle = serde_json::from_str(&cl_raw)
                 .map_err(|e| StepError::Assertion(format!("parse emitted CL bundle JSON: {e}")))?;
 
             for setup in &mut req.project.setups {
+                let setup_id = setup.id.clone();
                 let setup_name = setup.name.clone();
                 for op in &mut setup.operations {
                     let op_id = op.id.clone();
                     let op_name = op.name.clone();
-                    if let Some(cl_op) = bundle.operations.get(&op_id) {
+                    if let Some(cl_op) = bundle.find_operation(&setup_id, &op_id) {
                         let tp_arc = Arc::new(cl_op.toolpath.clone());
                         op.runtime_status = OperationStatus::Clean;
                         generated.push((

@@ -1,12 +1,15 @@
 //! Validation, project opening, single/multi-setup simulation, G-code posting/build, and
 //! `.chipz` bundle pack/unpack MCP driver implementations.
 
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{fs, path::Path};
 
 use chip_cad::CadDocument;
 use chip_machines::{MachineDefinition, export_machine_to_path};
 use chip_post::PostOutputFile;
-use chip_project::{ProjectDocument, ProjectValidationReport};
+use chip_project::{
+    BuildSummaryJson, ClExportBundle, ClExportOperation, ClExportSetup, ProjectDocument,
+    ProjectSimReportJson, ProjectValidationReport,
+};
 use serde_json::json;
 
 use crate::{
@@ -16,11 +19,7 @@ use crate::{
         DriverUnsafeBundleError, TempWorkspacePool,
         mcp::{
             McpDriver, McpSession, error_payload_text,
-            json_dto::{
-                BuildSummaryMcpJson, ClBundleMcpJson, ClBundleOpMcpJson, ProjectSimReportMcpJson,
-                ValidateReportMcpJson, convert_sim_report, sim_engine_mcp_arg,
-                sim_resolution_mcp_arg,
-            },
+            json_dto::{ValidateReportMcpJson, sim_engine_mcp_arg, sim_resolution_mcp_arg},
             require_project_model_bytes, setup_id_at,
         },
     },
@@ -199,22 +198,28 @@ impl McpDriver {
             }
             if let Some(cl_ops) = req.cl_override {
                 let setup = &req.project.setups[req.setup_idx];
-                let mut ops_map = BTreeMap::new();
+                let mut bundle = ClExportBundle::new(req.project.project_name.clone());
+                let mut op_ids = Vec::with_capacity(cl_ops.len());
                 for (op_id, tp) in cl_ops {
-                    ops_map.insert(
-                        op_id.clone(),
-                        ClBundleOpMcpJson {
-                            setup_id: setup.id.clone(),
-                            op_id: op_id.clone(),
-                            toolpath: tp.clone(),
-                        },
-                    );
+                    let op_meta = setup.operations.iter().find(|o| &o.id == op_id);
+                    let op_name = op_meta.map_or_else(|| op_id.clone(), |o| o.name.clone());
+                    let op_kind = op_meta
+                        .map_or_else(|| "Custom".to_string(), |o| o.kind.label().to_string());
+                    op_ids.push(op_id.clone());
+                    bundle.insert_operation(ClExportOperation {
+                        setup_id: setup.id.clone(),
+                        setup_name: setup.name.clone(),
+                        op_id: op_id.clone(),
+                        op_name,
+                        op_kind,
+                        toolpath: tp.clone(),
+                    });
                 }
-                let bundle = ClBundleMcpJson {
-                    schema_version: 1,
-                    project_name: req.project.project_name.clone(),
-                    operations: ops_map,
-                };
+                bundle.push_setup(ClExportSetup {
+                    setup_id: setup.id.clone(),
+                    setup_name: setup.name.clone(),
+                    operation_ids: op_ids,
+                });
                 let cl_json = serde_json::to_string_pretty(&bundle).map_err(|e| {
                     StepError::Execution(format!("serialize cl_override bundle: {e}"))
                 })?;
@@ -227,15 +232,15 @@ impl McpDriver {
             }
         }
 
-        let parsed: ProjectSimReportMcpJson = session.call_tool_typed("simulate", args)?;
+        let parsed: ProjectSimReportJson = session.call_tool_typed("simulate", args)?;
 
         let report_raw = fs::read_to_string(&report_path).map_err(|e| {
             StepError::Assertion(format!(
                 "MCP `simulate` with report_path did not write readable JSON file: {e}"
             ))
         })?;
-        let report_file_parsed: ProjectSimReportMcpJson = serde_json::from_str(&report_raw)
-            .map_err(|e| {
+        let report_file_parsed: ProjectSimReportJson =
+            serde_json::from_str(&report_raw).map_err(|e| {
                 StepError::Assertion(format!("MCP `simulate` wrote invalid report JSON: {e}"))
             })?;
         if report_file_parsed.passed != parsed.passed {
@@ -265,7 +270,7 @@ impl McpDriver {
             }
         }
         self.last_sim_session = Some(session);
-        let mut converted = convert_sim_report(setup_rep);
+        let mut converted = DriverSimResult::from_report_json(setup_rep);
         if let Some(ref stl_p) = stl_export_path {
             let stl_bytes = fs::read(stl_p).map_err(|e| {
                 StepError::Assertion(format!(
@@ -328,7 +333,7 @@ impl McpDriver {
                 );
             }
         }
-        let parsed: ProjectSimReportMcpJson = session.call_tool_typed("simulate", args)?;
+        let parsed: ProjectSimReportJson = session.call_tool_typed("simulate", args)?;
         if !parsed.passed {
             return Err(StepError::Assertion(
                 "MCP `simulate(all_setups=true)` reported passed=false".to_string(),
@@ -340,7 +345,11 @@ impl McpDriver {
             ));
         }
         self.last_sim_session = Some(session);
-        Ok(parsed.setups.into_iter().map(convert_sim_report).collect())
+        Ok(parsed
+            .setups
+            .into_iter()
+            .map(DriverSimResult::from_report_json)
+            .collect())
     }
 
     pub(super) fn post_project_setup_impl(
@@ -393,7 +402,7 @@ impl McpDriver {
                 "MCP `build_gcode` succeeded but did not write build_summary.json: {e}"
             ))
         })?;
-        let summary: BuildSummaryMcpJson = serde_json::from_str(&summary_text)
+        let summary: BuildSummaryJson = serde_json::from_str(&summary_text)
             .map_err(|e| StepError::Assertion(format!("parse build_summary.json failed: {e}")))?;
 
         let mut files = Vec::with_capacity(summary.files.len());

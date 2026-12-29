@@ -740,11 +740,7 @@ fn project_stl_all_25d_strategies_including_chamfer_and_threadmill_sim_verified(
         ..SetupSimRequest::new(&proj, 0, &doc, 1, &cache)
     })
     .unwrap();
-    let rapid_crashes = sim_all
-        .diagnostics
-        .iter()
-        .filter(|c| matches!(c.kind, chip_sim::SimIssueKind::RapidIntoStock))
-        .count();
+    let rapid_crashes = sim_all.count_kind(chip_sim::SimIssueKind::RapidIntoStock);
     assert_eq!(
         rapid_crashes, 0,
         "all 9 STL 2.5D ops (including ThreadMill + ChamferTrace) must have 0 rapid crashes: {:?}",
