@@ -162,11 +162,11 @@ pub fn register(reg: &mut StepRegistry) {
         when_inspect_preferred_tools_for_machine,
     );
     reg.then(
-        "the preferred tool catalog includes a 20 degree engraving bit with 0.1 mm tip diameter",
+        "the preferred tool catalog includes a narrow-angle fine-tip engraving bit",
         then_preferred_includes_carvera_v20_bit,
     );
     reg.then(
-        "the preferred tool catalog includes a 5 degree tapered ball-nose cutter",
+        "the preferred tool catalog includes a tapered ball-nose finishing cutter",
         then_preferred_includes_carvera_tapered_ball,
     );
 

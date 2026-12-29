@@ -74,7 +74,7 @@ pub fn register(reg: &mut StepRegistry) {
         when_client_sends_chunked_message,
     );
     reg.when(
-        "the automation client sends a health ping and an initialization notification",
+        "the automation client sends lifecycle probe requests",
         when_client_sends_health_ping_and_initialized,
     );
     reg.when_param(
@@ -111,8 +111,16 @@ pub fn register(reg: &mut StepRegistry) {
         then_chunked_request_returns_http_200,
     );
     reg.then(
-        "the health endpoint and ping return HTTP 200 and session initialization returns HTTP 202",
-        then_health_ping_and_init_return_expected_statuses,
+        "the automation health endpoint returns HTTP 200",
+        then_health_endpoint_returns_http_200,
+    );
+    reg.then(
+        "the automation JSON-RPC ping returns HTTP 200",
+        then_ping_returns_http_200,
+    );
+    reg.then(
+        "session initialization returns HTTP 202",
+        then_session_init_returns_http_202,
     );
     reg.then_param(
         "the local automation server refuses {case:McpHttpRejectCase} with its expected status and leaves the project unchanged",
@@ -440,22 +448,30 @@ pub fn verify_mcp_http_chunked_request(cap: &McpHttpChunkedPingCapture) -> Resul
     Ok(())
 }
 
-/// Verifies `/health`, JSON-RPC `ping`, and `initialize` / `notifications/initialized` statuses.
-pub fn verify_mcp_http_health_ping_and_init(
-    cap: &McpHttpChunkedPingCapture,
-) -> Result<(), StepError> {
+/// Verifies `GET /health` returns HTTP 200 OK.
+pub fn verify_mcp_http_health_ok(cap: &McpHttpChunkedPingCapture) -> Result<(), StepError> {
     if cap.health_http_status != 200 || !cap.health_status_ok {
         return Err(StepError::Assertion(format!(
             "GET /health failed: status={}, ok={}",
             cap.health_http_status, cap.health_status_ok
         )));
     }
+    Ok(())
+}
+
+/// Verifies JSON-RPC `ping` returns HTTP 200 with a valid result payload.
+pub fn verify_mcp_http_ping_ok(cap: &McpHttpChunkedPingCapture) -> Result<(), StepError> {
     if cap.ping_http_status != 200 || !cap.ping_has_result || cap.stateless_ping_count == 0 {
         return Err(StepError::Assertion(format!(
             "JSON-RPC ping failed: status={}, has_result={}, stateless_count={}",
             cap.ping_http_status, cap.ping_has_result, cap.stateless_ping_count
         )));
     }
+    Ok(())
+}
+
+/// Verifies `initialize` mints a session ID and `notifications/initialized` returns HTTP 202.
+pub fn verify_mcp_http_init_accepted(cap: &McpHttpChunkedPingCapture) -> Result<(), StepError> {
     if cap.init_http_status != 200
         || !cap.init_minted_session_id.starts_with("chipmcp-")
         || cap.initialized_notif_http_status != 202
@@ -466,6 +482,16 @@ pub fn verify_mcp_http_health_ping_and_init(
         )));
     }
     Ok(())
+}
+
+/// Verifies `/health`, JSON-RPC `ping`, and `initialize` / `notifications/initialized` statuses.
+#[cfg(test)]
+pub fn verify_mcp_http_health_ping_and_init(
+    cap: &McpHttpChunkedPingCapture,
+) -> Result<(), StepError> {
+    verify_mcp_http_health_ok(cap)?;
+    verify_mcp_http_ping_ok(cap)?;
+    verify_mcp_http_init_accepted(cap)
 }
 
 /// Verifies chunked transfer framing, `/health`, `ping`, and `notifications/initialized`.
@@ -665,21 +691,25 @@ fn then_chunked_request_returns_http_200(world: &mut BddWorld) -> Result<(), Ste
     verify_mcp_http_chunked_request(&cap)
 }
 
-fn then_health_ping_and_init_return_expected_statuses(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn then_health_endpoint_returns_http_200(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world.mcp_http_sessions.chunked_ping.clone();
+    world.record_observation("health_http_status", cap.health_http_status.to_string());
+    verify_mcp_http_health_ok(&cap)
+}
+
+fn then_ping_returns_http_200(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world.mcp_http_sessions.chunked_ping.clone();
+    world.record_observation("ping_http_status", cap.ping_http_status.to_string());
+    verify_mcp_http_ping_ok(&cap)
+}
+
+fn then_session_init_returns_http_202(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world.mcp_http_sessions.chunked_ping.clone();
     world.record_observation(
-        "http_statuses",
-        format!(
-            "health={} ping={} init={} notif={}",
-            cap.health_http_status,
-            cap.ping_http_status,
-            cap.init_http_status,
-            cap.initialized_notif_http_status
-        ),
+        "init_notif_http_status",
+        cap.initialized_notif_http_status.to_string(),
     );
-    verify_mcp_http_health_ping_and_init(&cap)
+    verify_mcp_http_init_accepted(&cap)
 }
 
 fn then_single_http_rejection_enforced_without_mutation(

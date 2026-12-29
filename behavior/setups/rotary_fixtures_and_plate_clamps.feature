@@ -9,7 +9,8 @@ Feature: 4th-Axis Rotary Module Fixtures, Metric Fixture Plate Defaults, and Bal
     And rotary-module-with-chuck-and-tailstock mounted on the setup
     When I generate toolpaths for the setup
     And I run stock simulation
-    Then the rotary module fixture defaults to a four-jaw chuck and resolves headstock, chuck, and tailstock keep-out geometry
+    Then the rotary module fixture defaults to a four-jaw chuck
+    And the rotary module fixture resolves headstock, chuck, and tailstock keep-out geometry
     And setup stock simulation reports zero fixture-collisions
 
   Scenario: A rotary cutter pass encroaching into the 4th-axis rotary module fixture reports a critical fixture collision

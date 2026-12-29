@@ -23,14 +23,14 @@ use crate::{
 };
 
 impl CliDriver {
-    pub(super) fn r2_sketch_create_and_author_primitives(
+    pub(super) fn r2_sketch_create_setup_xy(
         &mut self,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2SketchPrimitivesOutcome, StepError> {
         let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_sk_prim",
+            "bdd_r2_sk_create",
             project,
             model_bytes,
             Some(extra_model_files),
@@ -57,6 +57,31 @@ impl CliDriver {
             ],
             "sketch create setup-xy",
         )?;
+        *project = reload_project(&proj_path, "after r2 sketch create")?;
+
+        Ok(CliR2SketchPrimitivesOutcome {
+            sketch_id: "sk_xy_main".to_string(),
+            entity_count: 0,
+            region_count: 0,
+            hole_count: 0,
+            json_valid: true,
+        })
+    }
+
+    pub(super) fn r2_sketch_author_primitives(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2SketchPrimitivesOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_sk_prim",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+
         let _rect = run_cli_ok(
             &[
                 "sketch",

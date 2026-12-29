@@ -262,8 +262,8 @@ pub(super) fn when_update_project_properties_dialog(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-/// Pure read-only verifier for Application Settings dialog.
-pub fn verify_settings_modal_only(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
+/// Pure read-only verifier for Application Settings 10-frame modal stability and all sections.
+pub fn verify_settings_modal_stability(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
     let s_stab = cap
         .settings_stability
         .as_ref()
@@ -276,32 +276,62 @@ pub fn verify_settings_modal_only(cap: &SettingsAndPropsCapture) -> Result<(), S
             )));
         }
     }
-    if !cap.theme_switched_both_ways
-        || !cap.display_units_switched
-        || !cap.prefs_toggled
-        || !cap.mcp_controls_rendered
-    {
+    Ok(())
+}
+
+/// Pure read-only verifier for Application Settings theme, display units, and startup prefs.
+pub fn verify_settings_theme_and_units(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
+    if !cap.theme_switched_both_ways || !cap.display_units_switched || !cap.prefs_toggled {
         return Err(StepError::Assertion(format!(
-            "Application Settings workflow incomplete: {cap:?}"
+            "Application Settings theme/units/prefs incomplete: {cap:?}"
         )));
     }
     Ok(())
 }
 
-/// Pure read-only verifier for Project Properties dialog.
-pub fn verify_project_properties_modal_only(
-    cap: &SettingsAndPropsCapture,
-) -> Result<(), StepError> {
+/// Pure read-only verifier for Application Settings MCP controls rendering.
+pub fn verify_settings_mcp_controls(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
+    if !cap.mcp_controls_rendered {
+        return Err(StepError::Assertion(format!(
+            "Application Settings MCP controls did not render: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Application Settings dialog.
+#[cfg(test)]
+pub fn verify_settings_modal_only(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
+    verify_settings_modal_stability(cap)?;
+    verify_settings_theme_and_units(cap)?;
+    verify_settings_mcp_controls(cap)
+}
+
+/// Pure read-only verifier for Project Properties 10-frame modal stability.
+pub fn verify_project_properties_stability(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
     let p_stab = cap.project_props_stability.as_ref().ok_or_else(|| {
         StepError::Assertion("missing project properties stability report".to_string())
     })?;
-    verify_modal_stability_report("project-properties", p_stab)?;
+    verify_modal_stability_report("project-properties", p_stab)
+}
+
+/// Pure read-only verifier for Project Properties name and material persistence.
+pub fn verify_project_properties_saved(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
     if !cap.project_name_updated || !cap.project_material_updated {
         return Err(StepError::Assertion(format!(
             "Project Properties workflow incomplete: {cap:?}"
         )));
     }
     Ok(())
+}
+
+/// Pure read-only verifier for Project Properties dialog.
+#[cfg(test)]
+pub fn verify_project_properties_modal_only(
+    cap: &SettingsAndPropsCapture,
+) -> Result<(), StepError> {
+    verify_project_properties_stability(cap)?;
+    verify_project_properties_saved(cap)
 }
 
 /// Pure read-only composite verifier retained for unit tests.
@@ -311,26 +341,35 @@ pub fn verify_settings_and_props_capture(cap: &SettingsAndPropsCapture) -> Resul
     verify_project_properties_modal_only(cap)
 }
 
-pub(super) fn then_verify_settings_modal_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
+fn require_settings_props_cap(world: &BddWorld) -> Result<&SettingsAndPropsCapture, StepError> {
+    world
         .gui_state
         .inspectors_modals
         .settings_project_props
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("settings_project_props".to_string()))?;
-    verify_settings_modal_only(cap)
+        .ok_or_else(|| StepError::MissingState("settings_project_props".to_string()))
 }
 
-pub(super) fn then_verify_project_properties_modal_only(
+pub(super) fn then_verify_settings_modal_stability(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_settings_modal_stability(require_settings_props_cap(world)?)
+}
+
+pub(super) fn then_verify_settings_theme_and_units(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_settings_theme_and_units(require_settings_props_cap(world)?)
+}
+
+pub(super) fn then_verify_settings_mcp_controls(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_settings_mcp_controls(require_settings_props_cap(world)?)
+}
+
+pub(super) fn then_verify_project_properties_stability(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .settings_project_props
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("settings_project_props".to_string()))?;
-    verify_project_properties_modal_only(cap)
+    verify_project_properties_stability(require_settings_props_cap(world)?)
+}
+
+pub(super) fn then_verify_project_properties_saved(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_project_properties_saved(require_settings_props_cap(world)?)
 }
 
 // ── Workholding Wizards & Mesh/Vector Import Modals ──────────────────────────────────

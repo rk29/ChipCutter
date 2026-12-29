@@ -131,7 +131,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_verify_wcs_model_xyz_flips_and_clocking,
     );
     reg.then(
-        "Select Z and X Axes mode flips both axes and clocks X by 90 degrees",
+        "Select Z/X Axes orientation flips both axes and clocks X by 90 degrees",
         then_verify_wcs_select_zx_mode,
     );
     reg.then(
@@ -225,7 +225,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_delete_fixture_plate_pin2,
     );
     reg.when(
-        "I mount 2 bolt-down clamps and adjust clamp rotation and snap",
+        "I mount 2 bolt-down clamps with rotation and snap adjustments",
         when_mount_rotate_snap_fixture_plate_clamps,
     );
     reg.when(
@@ -359,7 +359,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_verify_multipart_all_included,
     );
     reg.then(
-        "XY arrangement separates part origins by over 10 mm",
+        "XY arrangement separates part origins clear of each other",
         then_verify_multipart_arranged_xy,
     );
     reg.then(

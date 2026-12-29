@@ -177,8 +177,12 @@ pub fn register(reg: &mut StepRegistry) {
         then_preferred_tools_prioritized_in_global_library,
     );
     reg.then(
-        "non-preferred built-in and custom global cutters remain available and assignable across machine switches",
-        then_global_cutters_available_across_machine_switches,
+        "non-preferred built-in cutters remain available across machine switches",
+        then_non_preferred_builtin_cutters_available,
+    );
+    reg.then(
+        "custom global cutters remain assignable across machine switches",
+        then_custom_global_cutters_assignable,
     );
 }
 
@@ -1119,7 +1123,8 @@ fn global_tool_outcome_from_world(world: &BddWorld) -> Result<GlobalToolCatalogO
 
 /// Verifies preferred-tool prioritization and cross-machine global tool availability.
 /// Exposed publicly for negative unit testing.
-pub fn verify_global_tool_cross_machine_availability(
+/// Verifies non-preferred built-in global cutters remain available and assignable across machines.
+pub fn verify_non_preferred_builtin_cutters_available(
     req: &GlobalToolCatalogRequest,
     out: &GlobalToolCatalogOutcome,
 ) -> Result<(), StepError> {
@@ -1133,12 +1138,6 @@ pub fn verify_global_tool_cross_machine_availability(
         return Err(StepError::Assertion(format!(
             "global catalog total ({}) must exceed source preferred set ({})",
             out.source_total_count, out.source_preferred_count
-        )));
-    }
-    if !out.custom_tool_present_on_source || out.custom_tool_preferred_on_source {
-        return Err(StepError::Assertion(format!(
-            "custom shop tool must be present (={}) and non-preferred (={}) on source machine",
-            out.custom_tool_present_on_source, out.custom_tool_preferred_on_source
         )));
     }
     if !out.foreign_builtin_present_on_source || out.foreign_builtin_preferred_on_source {
@@ -1157,16 +1156,30 @@ pub fn verify_global_tool_cross_machine_availability(
             out.foreign_builtin_tool_id, out.assigned_foreign_tool_id_on_source
         )));
     }
-    if out.assigned_custom_tool_id_on_source.as_deref() != Some(req.custom_tool_id.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "assigning custom global tool '{}' on source machine failed: got {:?}",
-            req.custom_tool_id, out.assigned_custom_tool_id_on_source
-        )));
-    }
     if !out.foreign_builtin_preferred_on_target {
         return Err(StepError::Assertion(format!(
             "foreign built-in tool '{}' must be prioritized as preferred after switching to '{}'",
             out.foreign_builtin_tool_id, req.target_machine_id
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies custom global cutters remain available and assignable across machine switches.
+pub fn verify_custom_global_cutters_assignable(
+    req: &GlobalToolCatalogRequest,
+    out: &GlobalToolCatalogOutcome,
+) -> Result<(), StepError> {
+    if !out.custom_tool_present_on_source || out.custom_tool_preferred_on_source {
+        return Err(StepError::Assertion(format!(
+            "custom shop tool must be present (={}) and non-preferred (={}) on source machine",
+            out.custom_tool_present_on_source, out.custom_tool_preferred_on_source
+        )));
+    }
+    if out.assigned_custom_tool_id_on_source.as_deref() != Some(req.custom_tool_id.as_str()) {
+        return Err(StepError::Assertion(format!(
+            "assigning custom global tool '{}' on source machine failed: got {:?}",
+            req.custom_tool_id, out.assigned_custom_tool_id_on_source
         )));
     }
     if !out.custom_tool_present_on_target
@@ -1180,6 +1193,15 @@ pub fn verify_global_tool_cross_machine_availability(
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_global_tool_cross_machine_availability(
+    req: &GlobalToolCatalogRequest,
+    out: &GlobalToolCatalogOutcome,
+) -> Result<(), StepError> {
+    verify_non_preferred_builtin_cutters_available(req, out)?;
+    verify_custom_global_cutters_assignable(req, out)
 }
 
 fn then_preferred_tools_prioritized_in_global_library(
@@ -1212,16 +1234,24 @@ fn then_preferred_tools_prioritized_in_global_library(
     Ok(())
 }
 
-fn then_global_cutters_available_across_machine_switches(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn then_non_preferred_builtin_cutters_available(world: &mut BddWorld) -> Result<(), StepError> {
     let req = world
         .global_tools_derived_presets
         .global_tools_req
         .as_ref()
         .ok_or_else(|| StepError::MissingState("global_tools_req".to_string()))?;
     let out = global_tool_outcome_from_world(world)?;
-    verify_global_tool_cross_machine_availability(req, &out)
+    verify_non_preferred_builtin_cutters_available(req, &out)
+}
+
+fn then_custom_global_cutters_assignable(world: &mut BddWorld) -> Result<(), StepError> {
+    let req = world
+        .global_tools_derived_presets
+        .global_tools_req
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("global_tools_req".to_string()))?;
+    let out = global_tool_outcome_from_world(world)?;
+    verify_custom_global_cutters_assignable(req, &out)
 }
 
 #[cfg(test)]

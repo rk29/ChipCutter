@@ -126,5 +126,5 @@ Feature: Application Settings, Machine Manager, G-Code Preview, and Simulation U
 
   Scenario: Capturing extended 3D viewport snapshots renders daylight, fixture-plate, rotary, and gizmo overlays
     Given an open desktop workspace
-    When I capture offscreen 3D viewport snapshots for daylight ghost-part, fixture-plate grid, and rotary and gizmo overlays
+    When I capture offscreen 3D viewport snapshots for daylight, fixture-plate, and rotary gizmo overlays
     Then every extended 3D viewport snapshot renders non-blank shaded pixels distinct from the baseline with pin and snap overlays

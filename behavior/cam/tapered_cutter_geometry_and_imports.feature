@@ -49,8 +49,8 @@ Feature: Tapered Cutting Tool Geometry, Validation, Imports, and 3D Steep-Wall P
     Then the 3D finishing toolpath produces positive cutting passes
     And no tapered ball-nose cutting pass gouges the vertical boss walls beyond tolerance
 
-  Scenario: Built-in Makera Carvera tool catalog includes the 20-degree engraving bit and 5-degree tapered ball-nose cutter
+  Scenario: Built-in Makera Carvera tool catalog includes a fine-tip engraving bit and tapered ball-nose cutter
     Given the built-in Makera Carvera machine profile
     When I inspect the preferred tools for the active machine
-    Then the preferred tool catalog includes a 20 degree engraving bit with 0.1 mm tip diameter
-    And the preferred tool catalog includes a 5 degree tapered ball-nose cutter
+    Then the preferred tool catalog includes a narrow-angle fine-tip engraving bit
+    And the preferred tool catalog includes a tapered ball-nose finishing cutter

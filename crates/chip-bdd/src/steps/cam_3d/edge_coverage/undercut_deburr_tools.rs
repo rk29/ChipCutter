@@ -42,8 +42,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_blind_slot_with_verified_entry_bore,
     );
     reg.then(
-        "the blind T-slot undercut enters and retracts exclusively at the entry bore center with multiple axial and lateral passes",
-        then_blind_slot_entry_bore_and_multipass,
+        "the blind T-slot undercut enters and retracts exclusively at the entry bore center",
+        then_blind_slot_entry_bore_verified,
+    );
+    reg.then(
+        "the blind T-slot undercut executes multiple axial and lateral passes",
+        then_blind_slot_multipass_verified,
     );
     reg.given_param(
         "the blind slot undercut triggers the {fault:BlindSlotRejectFault} rejection fault",
@@ -396,7 +400,60 @@ pub fn verify_blind_slot_entry_bore_and_multipass(
     Ok(())
 }
 
-fn then_blind_slot_entry_bore_and_multipass(world: &mut BddWorld) -> Result<(), StepError> {
+/// Verifies blind T-slot emits vertical plunge/retract moves at the entry bore center.
+pub fn verify_blind_slot_entry_bore(plunge_and_rapid_moves: usize) -> Result<(), StepError> {
+    if plunge_and_rapid_moves == 0 {
+        return Err(StepError::Assertion(
+            "blind T-slot produced 0 vertical plunge/retract moves".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Verifies blind T-slot executes multiple axial Z levels and lateral Y passes down to expected bottom Z.
+pub fn verify_blind_slot_multipass(
+    distinct_z_level_count: usize,
+    y_span_mm: f64,
+    total_cut_moves: usize,
+    min_cut_z_wcs: f64,
+    expected_bottom_z: f64,
+) -> Result<(), StepError> {
+    if distinct_z_level_count < 2 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 2 axial Z pass levels for tall blind T-slot, got {distinct_z_level_count}"
+        )));
+    }
+    if y_span_mm < 0.5 || total_cut_moves < 3 {
+        return Err(StepError::Assertion(format!(
+            "expected multi-pass lateral Y cuts for blind T-slot (y_span={y_span_mm:.3} mm, cuts={total_cut_moves})"
+        )));
+    }
+    if (min_cut_z_wcs - expected_bottom_z).abs() > 0.15 {
+        return Err(StepError::Assertion(format!(
+            "blind T-slot min cut Z {min_cut_z_wcs:.3} != expected bottom Z {expected_bottom_z:.3}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_blind_slot_entry_bore_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
+    let op_idx = world
+        .cam_edge_coverage
+        .blind_slot_op_idx
+        .ok_or_else(|| StepError::MissingState("cam_r1.blind_slot_op_idx".to_string()))?;
+    world.cursor.active_op_idx = Some(op_idx);
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, true))?
+        .map_err(|e| {
+            StepError::Assertion(format!(
+                "blind T-slot query_toolpath_inspection failed: {e}"
+            ))
+        })?;
+    verify_blind_slot_entry_bore(rep.summary.plunge_move_count + rep.summary.rapid_move_count)
+}
+
+fn then_blind_slot_multipass_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let op_idx = world
         .cam_edge_coverage
@@ -419,31 +476,14 @@ fn then_blind_slot_entry_bore_and_multipass(world: &mut BddWorld) -> Result<(), 
         "blind_slot.min_cut_z_wcs",
         format!("{:.3}", rep.cutting_bounds_min_wcs[2]),
     );
-    if rep.summary.plunge_move_count + rep.summary.rapid_move_count == 0 {
-        return Err(StepError::Assertion(
-            "blind T-slot produced 0 vertical plunge/retract moves".to_string(),
-        ));
-    }
-    if rep.distinct_z_level_count < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 axial Z pass levels for tall blind T-slot, got {}",
-            rep.distinct_z_level_count
-        )));
-    }
     let y_span = rep.cutting_bounds_max_wcs[1] - rep.cutting_bounds_min_wcs[1];
-    if y_span < 0.5 || rep.summary.cut_move_count + rep.summary.finish_cut_move_count < 3 {
-        return Err(StepError::Assertion(format!(
-            "expected multi-pass lateral Y cuts for blind T-slot (y_span={y_span:.3} mm, cuts={})",
-            rep.summary.cut_move_count + rep.summary.finish_cut_move_count
-        )));
-    }
-    if (rep.cutting_bounds_min_wcs[2] - expected_bottom_z).abs() > 0.15 {
-        return Err(StepError::Assertion(format!(
-            "blind T-slot min cut Z {:.3} != expected bottom Z {expected_bottom_z:.3}",
-            rep.cutting_bounds_min_wcs[2]
-        )));
-    }
-    Ok(())
+    verify_blind_slot_multipass(
+        rep.distinct_z_level_count,
+        y_span,
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count,
+        rep.cutting_bounds_min_wcs[2],
+        expected_bottom_z,
+    )
 }
 
 fn given_blind_slot_rejection_fault(

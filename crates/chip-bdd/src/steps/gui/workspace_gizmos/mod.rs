@@ -129,7 +129,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
     // BackplotInspector override/reverify vs exit
     reg.when(
-        "I override tool and stock settings in the Backplot Inspector and re-verify",
+        "I re-verify the Backplot Inspector with overridden tool and stock settings",
         when_override_and_reverify_backplot,
     );
     reg.when("I exit Backplot Mode", when_exit_backplot_mode);
@@ -168,7 +168,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_execute_palette_add_pocket,
     );
     reg.when(
-        "I render the top menu bar and toggle the Settings and Shortcuts Cheatsheet global shortcuts",
+        "I toggle the Settings and Shortcuts Cheatsheet global shortcuts from the menu bar",
         when_exercise_top_menus_and_dialog_shortcuts,
     );
     reg.when("I invoke undo via Ctrl+Z", when_invoke_ctrl_z);
@@ -186,8 +186,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_verify_palette_command_executed,
     );
     reg.then(
-        "the File and Edit menus render with 0 exotic glyphs and both global shortcuts open their dialogs",
-        then_verify_menus_and_dialog_shortcuts,
+        "the File and Edit menus render with 0 exotic glyphs",
+        then_verify_menus_rendered_cleanly,
+    );
+    reg.then(
+        "both global shortcuts open their dialogs",
+        then_verify_dialog_shortcuts_opened,
     );
     reg.then(
         "the active setup operation count matches the pre-add baseline",
@@ -246,19 +250,23 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_edit_keepout_inspector_clearances,
     );
     reg.then(
-        "the placed part X translation advances by a non-zero multiple of 5 mm and records 1 snapshot",
-        then_verify_part_gizmo_snapped_drag,
+        "the placed part X translation advances by a non-zero multiple of the snap grid",
+        then_verify_part_gizmo_snapped_translation,
+    );
+    reg.then(
+        "dragging the 3D part transform gizmo records 1 history snapshot",
+        then_verify_part_gizmo_undo_snapshot,
     );
     reg.then(
         "the placed part X translation returns to its pre-drag value",
         then_verify_part_gizmo_undo,
     );
     reg.then(
-        "the placed part moves off the 5 mm grid",
+        "the placed part moves off the snap grid",
         then_verify_part_gizmo_shift_bypass,
     );
     reg.then(
-        "the placed part rotates by at least 10 degrees around Z",
+        "the placed part rotates measurably around Z",
         then_verify_part_gizmo_rotate_z,
     );
     reg.then(

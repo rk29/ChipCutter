@@ -23,7 +23,7 @@ Feature: Unified Sample Catalog Slugs, Machine Limit Validation, and Workholding
     And setup-blocks-1-2-3 mounted on the setup
     When I duplicate the 1-2-3 setup block fixture
     Then the setup contains 2 setup-blocks-1-2-3 fixtures
-    And the duplicated 1-2-3 setup block is offset along X clear of the original block by at least 10 mm
+    And the duplicated 1-2-3 setup block is offset along X clear of the original block
 
   Scenario: An out-of-range fixture-plate clamp overhang is rejected consistently by project validation
     Given a 3-axis setup with a modular fixture plate

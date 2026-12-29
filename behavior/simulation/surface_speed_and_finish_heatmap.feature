@@ -22,7 +22,8 @@ Feature: Surface Cutting-Speed and Finish-Estimate Heatmap
     And toolpaths have been generated for the setup
     When I enable surface cutting-speed and finish analysis for stock simulation
     And I run stock simulation
-    Then stock simulation reports combined linear-and-rotary effective surface velocity along with dwell and speed-spike percentages
+    Then stock simulation reports combined linear-and-rotary effective surface velocity
+    And stock simulation reports finite dwell and speed-spike percentages
 
   Scenario: Enabling surface cutting-speed and finish analysis leaves remaining-stock metrology and collision diagnostics unchanged
     Given a prismatic-block 3D model
@@ -32,7 +33,8 @@ Feature: Surface Cutting-Speed and Finish-Estimate Heatmap
     And a baseline setup stock simulation has completed without surface finish analysis
     When I enable surface cutting-speed and finish analysis for stock simulation
     And I run stock simulation
-    Then remaining-stock metrology and collision verification diagnostics match identically with and without surface finish analysis
+    Then remaining-stock metrology matches identically with surface finish analysis enabled
+    And collision verification diagnostics match identically with surface finish analysis enabled
 
   Scenario Outline: Switching the 3D viewport to the <mode> stock heatmap updates the active mode and legend without layout drift
     Given an open desktop workspace

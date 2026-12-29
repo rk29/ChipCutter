@@ -72,6 +72,8 @@ impl CliDriver {
 
     pub(super) fn r2_tools_project_edit_flat(
         &mut self,
+        diameter_mm: f64,
+        flutes: u32,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
@@ -83,6 +85,8 @@ impl CliDriver {
             Some(extra_model_files),
         )?;
         let p = proj_path.to_string_lossy().into_owned();
+        let dia_s = format!("{diameter_mm:.3}");
+        let flutes_s = flutes.to_string();
         let j_edit: Value = run_cli_json(
             &[
                 "tools",
@@ -91,9 +95,9 @@ impl CliDriver {
                 "--project",
                 &p,
                 "--diameter",
-                "7.5",
+                &dia_s,
                 "--flutes",
-                "4",
+                &flutes_s,
                 "--spindle",
                 "ccw",
                 "--coolant",
@@ -462,6 +466,7 @@ impl CliDriver {
 
     pub(super) fn r2_tools_preset_overwrite_manual(
         &mut self,
+        rpm: u32,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
@@ -478,6 +483,7 @@ impl CliDriver {
             .first()
             .map(|t| t.id.0.clone())
             .ok_or_else(|| StepError::Execution("project has no tool".to_string()))?;
+        let rpm_s = rpm.to_string();
 
         let h_ovr = run_cli_ok(
             &[
@@ -493,7 +499,7 @@ impl CliDriver {
                 "--id",
                 "al_manual_sfm",
                 "--rpm",
-                "10500",
+                &rpm_s,
                 "--chipload",
                 "0.03",
             ],

@@ -72,7 +72,7 @@ Feature: Setup Inspector Tabs, Raw Stock, WCS Orientation, Workholding Catalog, 
     Given an open desktop workspace
     And the workspace contains a multi-body 3D solid model, a fixture plate with locating pins, and a legacy project pose
     When I configure Select Z and X Axes orientation mode in the Setup Inspector
-    Then Select Z and X Axes mode flips both axes and clocks X by 90 degrees
+    Then Select Z/X Axes orientation flips both axes and clocks X by 90 degrees
     And the Select Z and X Axes reference clears to Auto
 
   Scenario: Configuring Select XY Plane orientation mode and Fine Z Rotation updates WCS orientation
@@ -184,7 +184,7 @@ Feature: Setup Inspector Tabs, Raw Stock, WCS Orientation, Workholding Catalog, 
     Given an open desktop workspace
     And the workspace contains an imported 3D solid model and a setup
     And an SMW modular fixture plate has been added to the setup
-    When I mount 2 bolt-down clamps and adjust clamp rotation and snap
+    When I mount 2 bolt-down clamps with rotation and snap adjustments
     Then the modular fixture plate has 2 bolt-down clamps
     And the clamp yaw rotation and grid snap apply
 
@@ -213,7 +213,7 @@ Feature: Setup Inspector Tabs, Raw Stock, WCS Orientation, Workholding Catalog, 
     Given an open desktop workspace
     And the workspace contains multiple imported 3D part models in the setup
     When I click Arrange Parts in XY in the Setup Inspector
-    Then XY arrangement separates part origins by over 10 mm
+    Then XY arrangement separates part origins clear of each other
 
   Scenario: Activating Move placement gizmo mode enables translate mode on the active part
     Given an open desktop workspace

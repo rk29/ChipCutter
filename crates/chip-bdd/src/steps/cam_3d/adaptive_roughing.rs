@@ -24,8 +24,12 @@ pub use self::tests::{
 
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
-        "the fine step-up and flat-detecting 3D Adaptive operation inserts intermediate terrace passes and exact flat-plateau levels",
-        then_fine_stepup_and_flat_detection_verified,
+        "the fine step-up 3D Adaptive operation inserts intermediate terrace passes",
+        then_fine_stepup_terrace_passes_verified,
+    );
+    reg.then(
+        "the flat-detecting 3D Adaptive operation lands on exact flat-plateau levels",
+        then_flat_detecting_plateau_levels_verified,
     );
     reg.then(
         "the enclosed 3D cavity rougher enters via a helical ramp inside the cavity and retracts to full clearance between regions",
@@ -43,31 +47,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 // ── Fine Step-Ups & Flat-Plateau Detection ───────────────────────────────────────────
 
-fn then_fine_stepup_and_flat_detection_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let (s_c, o_c) = world.cursor.op_by_tag(OpTag::Adaptive3DCoarseNoFlats)?;
-    let (s_f, o_f) = world.cursor.op_by_tag(OpTag::Adaptive3DFineDetectFlats)?;
-    let p_f = world
-        .cursor
-        .op_params_by_tag(OpTag::Adaptive3DFineDetectFlats)?
-        .clone();
-    let shelf_z = p_f
-        .flat_shelf_z_wcs
-        .ok_or_else(|| StepError::MissingState("flat_shelf_z_wcs".to_string()))?;
-    let axial_stl = p_f.stock_to_leave_axial_mm.unwrap_or(0.0);
-    let z_top = p_f
-        .cut_z_top_wcs
-        .ok_or_else(|| StepError::MissingState("cut_z_top_wcs".to_string()))?;
-    let z_bottom = p_f
-        .cut_z_bottom_wcs
-        .ok_or_else(|| StepError::MissingState("cut_z_bottom_wcs".to_string()))?;
-    let expected_flat_target_z_wcs = shelf_z + axial_stl;
-
-    let rep_coarse = query_toolpath_inspection_ok(world, s_c, o_c, false)?;
-    let rep_fine = query_toolpath_inspection_ok(world, s_f, o_f, false)?;
-
-    let coarse_levels = &rep_coarse.distinct_z_levels_wcs;
-    let fine_levels = &rep_fine.distinct_z_levels_wcs;
-
+/// Verifies fine step-up 3D Adaptive inserts >= 2 more intermediate terrace Z levels than coarse.
+pub fn verify_adaptive3d_intermediate_terrace_levels(
+    coarse_levels: &[f64],
+    fine_levels: &[f64],
+    z_top: f64,
+    z_bottom: f64,
+) -> Result<(), StepError> {
     if coarse_levels.is_empty() {
         return Err(StepError::Assertion(
             "coarse-only 3D Adaptive baseline produced zero cutting Z levels".to_string(),
@@ -75,20 +61,9 @@ fn then_fine_stepup_and_flat_detection_verified(world: &mut BddWorld) -> Result<
     }
     if fine_levels.is_empty() {
         return Err(StepError::Assertion(
-            "fine step-up & flat-detecting 3D Adaptive op produced zero cutting Z levels"
-                .to_string(),
+            "fine step-up 3D Adaptive op produced zero cutting Z levels".to_string(),
         ));
     }
-
-    let coarse_hit_flat = coarse_levels
-        .iter()
-        .any(|&z| (z - expected_flat_target_z_wcs).abs() <= 0.30);
-    if coarse_hit_flat {
-        return Err(StepError::Assertion(format!(
-            "coarse-only baseline unexpectedly landed near flat target Z={expected_flat_target_z_wcs:.3} mm (levels={coarse_levels:?})"
-        )));
-    }
-
     let is_intermediate = |&z: &f64| z > z_bottom + 0.15 && z < z_top - 0.15;
     let coarse_inter = coarse_levels
         .iter()
@@ -101,7 +76,23 @@ fn then_fine_stepup_and_flat_detection_verified(world: &mut BddWorld) -> Result<
             "fine step-up 3D Adaptive did not insert enough intermediate terrace Z levels in ({z_bottom:.2}, {z_top:.2}): fine={fine_inter} ({fine_levels:?}) vs coarse={coarse_inter} ({coarse_levels:?})"
         )));
     }
+    Ok(())
+}
 
+/// Verifies flat-detecting 3D Adaptive lands within 0.05 mm of the horizontal flat target while coarse misses it.
+pub fn verify_adaptive3d_flat_plateau_levels(
+    coarse_levels: &[f64],
+    fine_levels: &[f64],
+    expected_flat_target_z_wcs: f64,
+) -> Result<(), StepError> {
+    let coarse_hit_flat = coarse_levels
+        .iter()
+        .any(|&z| (z - expected_flat_target_z_wcs).abs() <= 0.30);
+    if coarse_hit_flat {
+        return Err(StepError::Assertion(format!(
+            "coarse-only baseline unexpectedly landed near flat target Z={expected_flat_target_z_wcs:.3} mm (levels={coarse_levels:?})"
+        )));
+    }
     let nearest_flat_err = fine_levels
         .iter()
         .map(|&z| (z - expected_flat_target_z_wcs).abs())
@@ -112,6 +103,52 @@ fn then_fine_stepup_and_flat_detection_verified(world: &mut BddWorld) -> Result<
         )));
     }
     Ok(())
+}
+
+fn then_fine_stepup_terrace_passes_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let (s_c, o_c) = world.cursor.op_by_tag(OpTag::Adaptive3DCoarseNoFlats)?;
+    let (s_f, o_f) = world.cursor.op_by_tag(OpTag::Adaptive3DFineDetectFlats)?;
+    let p_f = world
+        .cursor
+        .op_params_by_tag(OpTag::Adaptive3DFineDetectFlats)?
+        .clone();
+    let z_top = p_f
+        .cut_z_top_wcs
+        .ok_or_else(|| StepError::MissingState("cut_z_top_wcs".to_string()))?;
+    let z_bottom = p_f
+        .cut_z_bottom_wcs
+        .ok_or_else(|| StepError::MissingState("cut_z_bottom_wcs".to_string()))?;
+
+    let rep_coarse = query_toolpath_inspection_ok(world, s_c, o_c, false)?;
+    let rep_fine = query_toolpath_inspection_ok(world, s_f, o_f, false)?;
+    verify_adaptive3d_intermediate_terrace_levels(
+        &rep_coarse.distinct_z_levels_wcs,
+        &rep_fine.distinct_z_levels_wcs,
+        z_top,
+        z_bottom,
+    )
+}
+
+fn then_flat_detecting_plateau_levels_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let (s_c, o_c) = world.cursor.op_by_tag(OpTag::Adaptive3DCoarseNoFlats)?;
+    let (s_f, o_f) = world.cursor.op_by_tag(OpTag::Adaptive3DFineDetectFlats)?;
+    let p_f = world
+        .cursor
+        .op_params_by_tag(OpTag::Adaptive3DFineDetectFlats)?
+        .clone();
+    let shelf_z = p_f
+        .flat_shelf_z_wcs
+        .ok_or_else(|| StepError::MissingState("flat_shelf_z_wcs".to_string()))?;
+    let axial_stl = p_f.stock_to_leave_axial_mm.unwrap_or(0.0);
+    let expected_flat_target_z_wcs = shelf_z + axial_stl;
+
+    let rep_coarse = query_toolpath_inspection_ok(world, s_c, o_c, false)?;
+    let rep_fine = query_toolpath_inspection_ok(world, s_f, o_f, false)?;
+    verify_adaptive3d_flat_plateau_levels(
+        &rep_coarse.distinct_z_levels_wcs,
+        &rep_fine.distinct_z_levels_wcs,
+        expected_flat_target_z_wcs,
+    )
 }
 
 // ── Enclosed 3D Cavity Helical Entry & Full-Clearance Retracts ───────────────────────

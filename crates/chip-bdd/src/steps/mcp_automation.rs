@@ -13,8 +13,8 @@ use crate::{
     registry::{StepError, StepRegistry},
     workflows::mcp_automation::{
         GuiMcpViewportOutcome, GuiMcpViewportRequest, McpSecurityUndoRequest, McpWorkflowOutcome,
-        McpWorkflowRequest, build_authoring_tool_calls, build_verify_and_post_tool_calls,
-        inspect_built_gcode_dir,
+        McpWorkflowRequest, build_authoring_tool_calls, build_post_gcode_tool_calls,
+        build_verify_tool_calls, inspect_built_gcode_dir,
     },
     world::BddWorld,
 };
@@ -104,17 +104,25 @@ pub fn register(reg: &mut StepRegistry) {
         "a randomized valid flat-plate machining job specification for automated CAM authoring",
         given_randomized_plate_for_automation,
     );
-    reg.when(
-        "I author and save the machining job through the write-enabled local automation server",
+    reg.given(
+        "the machining job has been authored through the local automation server",
         when_author_and_save_job_via_automation,
     );
     reg.when(
-        "I validate, simulate, and build G-code for the automated machining job through the local automation server",
-        when_validate_simulate_and_build_via_automation,
+        "I verify the automated machining job through the local automation server",
+        when_verify_automated_job_via_automation,
+    );
+    reg.when(
+        "I build G-code for the automated machining job through the local automation server",
+        when_build_gcode_via_automation,
     );
     reg.then(
-        "write-enabled automation passes project validation and stock simulation with zero rapid crashes or gouges",
-        then_automation_validation_and_sim_pass,
+        "write-enabled automation passes project validation",
+        then_automation_validation_passes,
+    );
+    reg.then(
+        "write-enabled automation passes stock simulation with zero rapid crashes or gouges",
+        then_automation_simulation_passes,
     );
     reg.then(
         "automated G-code generation writes at least 1 G-code file and a build summary",
@@ -131,7 +139,7 @@ pub fn register(reg: &mut StepRegistry) {
         given_authorized_edit_applied,
     );
     reg.when(
-        "I attempt an unauthenticated network bind and send unauthorized and cross-origin edit requests",
+        "I probe transport security guards on the local automation server",
         when_probe_unauthorized_and_cross_origin_requests,
     );
     reg.when(
@@ -143,8 +151,16 @@ pub fn register(reg: &mut StepRegistry) {
         when_invoke_undo_on_automation_server,
     );
     reg.then(
-        "unauthenticated network binds, HTTP 401 unauthorized requests, and HTTP 403 cross-origin requests are refused without modifying the project",
-        then_unauthorized_and_cross_origin_refused,
+        "unauthenticated non-loopback network binds are refused",
+        then_unauthenticated_bind_refused,
+    );
+    reg.then(
+        "unauthorized edit requests return HTTP 401 without modifying the project",
+        then_unauthorized_edit_returns_401,
+    );
+    reg.then(
+        "cross-origin edit requests return HTTP 403 without modifying the project",
+        then_cross_origin_edit_returns_403,
     );
     reg.then(
         "the authorized edit adds the new operation to the active project",
@@ -244,7 +260,7 @@ fn when_author_and_save_job_via_automation(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-fn when_validate_simulate_and_build_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_verify_automated_job_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
     let cfg_dir = world
         .mcp_automation
         .workflow_cfg_dir
@@ -255,13 +271,8 @@ fn when_validate_simulate_and_build_via_automation(world: &mut BddWorld) -> Resu
         .workflow_proj_path
         .clone()
         .ok_or_else(|| StepError::MissingState("workflow_proj_path".to_string()))?;
-    let out_dir = world
-        .mcp_automation
-        .workflow_out_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("workflow_out_dir".to_string()))?;
 
-    let (calls, val_idx, sim_idx) = build_verify_and_post_tool_calls(&proj_path, &out_dir);
+    let (calls, val_idx, sim_idx) = build_verify_tool_calls(&proj_path);
     let responses =
         world
             .driver
@@ -279,17 +290,46 @@ fn when_validate_simulate_and_build_via_automation(world: &mut BddWorld) -> Resu
     let critical_error_count = sim_payload["setups"][0]["critical_error_count"]
         .as_u64()
         .unwrap_or(u64::MAX) as usize;
-    let (gcode_file_count, summary_file_exists) = inspect_built_gcode_dir(&out_dir)?;
 
     world.mcp_automation.validation_passed = Some(validation_passed);
     world.mcp_automation.simulation_passed = Some(simulation_passed);
     world.mcp_automation.critical_error_count = Some(critical_error_count);
+    Ok(())
+}
+
+fn when_build_gcode_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
+    let cfg_dir = world
+        .mcp_automation
+        .workflow_cfg_dir
+        .clone()
+        .ok_or_else(|| StepError::MissingState("workflow_cfg_dir".to_string()))?;
+    let proj_path = world
+        .mcp_automation
+        .workflow_proj_path
+        .clone()
+        .ok_or_else(|| StepError::MissingState("workflow_proj_path".to_string()))?;
+    let out_dir = world
+        .mcp_automation
+        .workflow_out_dir
+        .clone()
+        .ok_or_else(|| StepError::MissingState("workflow_out_dir".to_string()))?;
+
+    let calls = build_post_gcode_tool_calls(&proj_path, &out_dir);
+    let _ = world
+        .driver
+        .run_mcp_tool_sequence(&cfg_dir, &calls, Some(proj_path.as_path()))?;
+    world.mark_driver_exercised();
+    let (gcode_file_count, summary_file_exists) = inspect_built_gcode_dir(&out_dir)?;
+
     world.mcp_automation.gcode_file_count = Some(gcode_file_count);
     world.mcp_automation.summary_file_exists = Some(summary_file_exists);
     world.mcp_automation.workflow_outcome = Some(McpWorkflowOutcome {
-        validation_passed,
-        simulation_passed,
-        critical_error_count,
+        validation_passed: world.mcp_automation.validation_passed.unwrap_or(false),
+        simulation_passed: world.mcp_automation.simulation_passed.unwrap_or(false),
+        critical_error_count: world
+            .mcp_automation
+            .critical_error_count
+            .unwrap_or(usize::MAX),
         gcode_file_count,
         summary_file_exists,
     });
@@ -325,11 +365,39 @@ pub fn verify_mcp_gcode_and_summary(
     Ok(())
 }
 
-fn then_automation_validation_and_sim_pass(world: &mut BddWorld) -> Result<(), StepError> {
+/// Verifies automated project validation passed.
+pub fn verify_mcp_validation_passed(validation_passed: bool) -> Result<(), StepError> {
+    if !validation_passed {
+        return Err(StepError::Assertion(
+            "write-enabled automated CAM workflow validation must pass".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Verifies automated stock simulation passed with zero critical errors.
+pub fn verify_mcp_simulation_passed(
+    simulation_passed: bool,
+    critical_error_count: usize,
+) -> Result<(), StepError> {
+    if !simulation_passed || critical_error_count != 0 {
+        return Err(StepError::Assertion(format!(
+            "stock simulation must pass with 0 critical errors (passed={simulation_passed}, critical={critical_error_count})"
+        )));
+    }
+    Ok(())
+}
+
+fn then_automation_validation_passes(world: &mut BddWorld) -> Result<(), StepError> {
     let val_ok = world
         .mcp_automation
         .validation_passed
         .ok_or_else(|| StepError::MissingState("validation_passed".to_string()))?;
+    world.record_observation("automation_val_passed", val_ok.to_string());
+    verify_mcp_validation_passed(val_ok)
+}
+
+fn then_automation_simulation_passes(world: &mut BddWorld) -> Result<(), StepError> {
     let sim_ok = world
         .mcp_automation
         .simulation_passed
@@ -339,20 +407,10 @@ fn then_automation_validation_and_sim_pass(world: &mut BddWorld) -> Result<(), S
         .critical_error_count
         .ok_or_else(|| StepError::MissingState("critical_error_count".to_string()))?;
     world.record_observation(
-        "automation_val_sim",
-        format!("val_passed={val_ok} sim_passed={sim_ok} critical_errors={critical}"),
+        "automation_sim",
+        format!("sim_passed={sim_ok} critical_errors={critical}"),
     );
-    if !val_ok {
-        return Err(StepError::Assertion(
-            "write-enabled automated CAM workflow validation must pass".to_string(),
-        ));
-    }
-    if !sim_ok || critical != 0 {
-        return Err(StepError::Assertion(format!(
-            "stock simulation must pass with 0 critical errors (passed={sim_ok}, critical={critical})"
-        )));
-    }
-    Ok(())
+    verify_mcp_simulation_passed(sim_ok, critical)
 }
 
 fn then_automation_writes_gcode_and_summary(world: &mut BddWorld) -> Result<(), StepError> {
@@ -481,8 +539,8 @@ pub(crate) fn verify_mcp_security_and_undo_outcome(
     verify_mcp_undo_restored_prior_state(&edit_undo)
 }
 
-/// Verifies non-loopback bind refusal, HTTP 401 unauthorized, and HTTP 403 cross-origin rejections.
-pub fn verify_mcp_security_rejections(
+/// Verifies non-loopback `0.0.0.0` bind without a bearer token is refused.
+pub fn verify_mcp_unauthenticated_bind_refused(
     rej: &DriverMcpSecurityRejectionOutcome,
 ) -> Result<(), StepError> {
     if !rej.unauthenticated_network_bind_refused {
@@ -490,6 +548,13 @@ pub fn verify_mcp_security_rejections(
             "non-loopback 0.0.0.0 bind without a bearer token must be strictly refused".to_string(),
         ));
     }
+    Ok(())
+}
+
+/// Verifies missing and wrong bearer token edit requests return HTTP 401 without mutating the project.
+pub fn verify_mcp_unauthorized_edit_401(
+    rej: &DriverMcpSecurityRejectionOutcome,
+) -> Result<(), StepError> {
     if rej.missing_token_status != 401 {
         return Err(StepError::Assertion(format!(
             "missing bearer token must return HTTP 401, got {}",
@@ -502,6 +567,18 @@ pub fn verify_mcp_security_rejections(
             rej.wrong_token_status
         )));
     }
+    if !rej.project_untouched_after_rejections {
+        return Err(StepError::Assertion(
+            "rejected unauthorized requests must not modify the project".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Verifies cross-origin edit requests return HTTP 403 without mutating the project.
+pub fn verify_mcp_cross_origin_edit_403(
+    rej: &DriverMcpSecurityRejectionOutcome,
+) -> Result<(), StepError> {
     if rej.cross_origin_status != 403 {
         return Err(StepError::Assertion(format!(
             "cross-origin Origin header must return HTTP 403, got {}",
@@ -510,10 +587,20 @@ pub fn verify_mcp_security_rejections(
     }
     if !rej.project_untouched_after_rejections {
         return Err(StepError::Assertion(
-            "rejected unauthorized/cross-origin requests must not modify the project".to_string(),
+            "rejected cross-origin requests must not modify the project".to_string(),
         ));
     }
     Ok(())
+}
+
+/// Verifies non-loopback bind refusal, HTTP 401 unauthorized, and HTTP 403 cross-origin rejections.
+#[cfg(test)]
+pub fn verify_mcp_security_rejections(
+    rej: &DriverMcpSecurityRejectionOutcome,
+) -> Result<(), StepError> {
+    verify_mcp_unauthenticated_bind_refused(rej)?;
+    verify_mcp_unauthorized_edit_401(rej)?;
+    verify_mcp_cross_origin_edit_403(rej)
 }
 
 /// Verifies an authorized edit with a valid bearer token persisted the new operation.
@@ -545,23 +632,43 @@ pub fn verify_mcp_undo_restored_prior_state(
     Ok(())
 }
 
-fn then_unauthorized_and_cross_origin_refused(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_unauthenticated_bind_refused(world: &mut BddWorld) -> Result<(), StepError> {
     let rej = world
         .mcp_automation
         .security_rejection_out
         .clone()
         .ok_or_else(|| StepError::MissingState("security_rejection_out".to_string()))?;
     world.record_observation(
-        "mcp_security_statuses",
+        "unauth_bind_refused",
+        rej.unauthenticated_network_bind_refused.to_string(),
+    );
+    verify_mcp_unauthenticated_bind_refused(&rej)
+}
+
+fn then_unauthorized_edit_returns_401(world: &mut BddWorld) -> Result<(), StepError> {
+    let rej = world
+        .mcp_automation
+        .security_rejection_out
+        .clone()
+        .ok_or_else(|| StepError::MissingState("security_rejection_out".to_string()))?;
+    world.record_observation(
+        "unauth_statuses",
         format!(
-            "missing={} wrong={} cross_origin={} untouched={}",
-            rej.missing_token_status,
-            rej.wrong_token_status,
-            rej.cross_origin_status,
-            rej.project_untouched_after_rejections
+            "missing={} wrong={}",
+            rej.missing_token_status, rej.wrong_token_status
         ),
     );
-    verify_mcp_security_rejections(&rej)
+    verify_mcp_unauthorized_edit_401(&rej)
+}
+
+fn then_cross_origin_edit_returns_403(world: &mut BddWorld) -> Result<(), StepError> {
+    let rej = world
+        .mcp_automation
+        .security_rejection_out
+        .clone()
+        .ok_or_else(|| StepError::MissingState("security_rejection_out".to_string()))?;
+    world.record_observation("cross_origin_status", rej.cross_origin_status.to_string());
+    verify_mcp_cross_origin_edit_403(&rej)
 }
 
 fn then_authorized_edit_applied(world: &mut BddWorld) -> Result<(), StepError> {

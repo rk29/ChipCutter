@@ -92,7 +92,7 @@ fn empty_sim_metrics() -> SimulationMetricsReport {
     }
 }
 
-fn empty_toolpath_report() -> ToolpathInspectionReport {
+pub(super) fn empty_toolpath_report() -> ToolpathInspectionReport {
     ToolpathInspectionReport {
         summary: ToolpathSummaryReport {
             op_id: "op_1".into(),

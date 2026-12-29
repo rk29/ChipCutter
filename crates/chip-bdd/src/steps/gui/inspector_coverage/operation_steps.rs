@@ -130,7 +130,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_drive_op_geometry_rotary_window,
     );
     reg.when(
-        "I configure 2D pocket and contour cutting areas and quick-add sketch selections in the Geometry tab",
+        "I configure 2D pocket/contour cutting areas and quick-add sketch selections in the Geometry tab",
         when_drive_op_geometry_pocket_contour_and_quick_add,
     );
     reg.when(
@@ -150,12 +150,28 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_drive_op_geometry_detach_shared_avoid,
     );
     reg.then(
-        "all 4 boundary sources and 3 tool containment modes update and silhouette fill-through-holes toggles",
-        then_verify_op_geometry_3d_boundaries,
+        "all 4 3D machining boundary sources update",
+        then_verify_op_geometry_boundary_sources,
     );
     reg.then(
-        "the Geometry tab renders the live Effective U readout and applies all 4 axial sources and 3 angular presets",
-        then_verify_op_geometry_rotary_window,
+        "all 3 tool containment modes update",
+        then_verify_op_geometry_tool_containment,
+    );
+    reg.then(
+        "silhouette fill-through-holes toggles",
+        then_verify_op_geometry_silhouette_fill,
+    );
+    reg.then(
+        "the Geometry tab renders the live Effective U readout",
+        then_verify_op_geometry_rotary_readout,
+    );
+    reg.then(
+        "all 4 rotary axial sources apply",
+        then_verify_op_geometry_rotary_axial,
+    );
+    reg.then(
+        "all 3 rotary angular presets apply",
+        then_verify_op_geometry_rotary_angular,
     );
     reg.then(
         "pocket boundary mode and 6 pick modes update",
@@ -206,11 +222,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_op_passes_3d_rotary_workspace,
     );
     reg.when(
-        "I edit 3D surfacing, deburr and undercut, and 4th-axis rotary pass options in the Passes tab",
+        "I edit 3D surfacing, undercut/deburr, and 4th-axis rotary pass options in the Passes tab",
         when_drive_op_passes_3d_and_rotary,
     );
     reg.when(
-        "I toggle Show Z-Planes and switch Bottom Ref across rotary and V-carve operations in the Heights tab",
+        "I toggle Show Z-Planes with Bottom Ref edits across rotary and V-carve operations in the Heights tab",
         when_drive_op_heights_planes_and_banners,
     );
     reg.when(
@@ -218,12 +234,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_drive_op_linking_retract_entry_and_leads,
     );
     reg.then(
-        "all 5 3D surfacing passes, deburr and undercut cards, and rotary pass modes update in the Operation Inspector",
-        then_verify_op_passes_3d_and_rotary,
+        "all 5 3D surfacing pass modes update in the Operation Inspector",
+        then_verify_op_passes_3d_surfacing,
     );
     reg.then(
-        "Show Z-Planes and Bottom Ref toggle and rotary Outer Radius and V-carve Flat Depth notices render",
-        then_verify_op_heights_planes_and_banners,
+        "3D deburring and undercut cards update in the Operation Inspector",
+        then_verify_op_passes_deburr_undercut,
+    );
+    reg.then(
+        "4th-axis rotary pass modes update in the Operation Inspector",
+        then_verify_op_passes_rotary,
+    );
+    reg.then(
+        "Show Z-Planes and Bottom Ref toggle in the Heights tab",
+        then_verify_op_heights_planes_toggled,
+    );
+    reg.then(
+        "rotary Outer Radius and V-carve Flat Depth notices render in the Heights tab",
+        then_verify_op_heights_banners_rendered,
     );
     reg.then(
         "all 4 entry modes apply including Pre-Drill X and disabling Mirror Lead-In reveals Tangent Lead-Out",
@@ -639,32 +667,80 @@ fn then_verify_op_tool_overrides_inherited(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-/// Pure read-only verifier for Geometry tab 3D machining boundaries & tool containment.
-pub fn verify_op_geometry_3d_boundaries(cap: &OpGeometryCapture) -> Result<(), StepError> {
-    if cap.machining_boundary_modes_cycled < 4
-        || cap.tool_containment_modes_cycled < 3
-        || !cap.silhouette_fill_holes_toggled
-        || cap.frames_audited < 2
-    {
+/// Pure read-only verifier for all 4 3D machining boundary sources.
+pub fn verify_op_geometry_boundary_sources(cap: &OpGeometryCapture) -> Result<(), StepError> {
+    if cap.machining_boundary_modes_cycled < 4 || cap.frames_audited < 2 {
         return Err(StepError::Assertion(format!(
-            "Operation Inspector Geometry 3D boundaries check failed: {cap:?}"
+            "Operation Inspector Geometry 3D boundary sources failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for all 3 tool containment modes.
+pub fn verify_op_geometry_tool_containment(cap: &OpGeometryCapture) -> Result<(), StepError> {
+    if cap.tool_containment_modes_cycled < 3 || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Operation Inspector Geometry tool containment modes failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for silhouette fill-through-holes toggle.
+pub fn verify_op_geometry_silhouette_fill(cap: &OpGeometryCapture) -> Result<(), StepError> {
+    if !cap.silhouette_fill_holes_toggled || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Operation Inspector Geometry silhouette fill-through-holes failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Geometry tab 3D machining boundaries & tool containment.
+#[cfg(test)]
+pub fn verify_op_geometry_3d_boundaries(cap: &OpGeometryCapture) -> Result<(), StepError> {
+    verify_op_geometry_boundary_sources(cap)?;
+    verify_op_geometry_tool_containment(cap)?;
+    verify_op_geometry_silhouette_fill(cap)
+}
+
+/// Pure read-only verifier for Geometry tab live Effective U readout.
+pub fn verify_op_geometry_rotary_readout(cap: &OpGeometryCapture) -> Result<(), StepError> {
+    if !cap.rotary_readout_rendered || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Operation Inspector Geometry live Effective U readout missing: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for all 4 rotary axial sources.
+pub fn verify_op_geometry_rotary_axial(cap: &OpGeometryCapture) -> Result<(), StepError> {
+    if cap.rotary_axial_modes_cycled < 4 || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Operation Inspector Geometry rotary axial sources failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for all 3 rotary angular presets.
+pub fn verify_op_geometry_rotary_angular(cap: &OpGeometryCapture) -> Result<(), StepError> {
+    if cap.rotary_angular_presets_cycled < 3 || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Operation Inspector Geometry rotary angular presets failed: {cap:?}"
         )));
     }
     Ok(())
 }
 
 /// Pure read-only verifier for Geometry tab rotary axial & angular windows.
+#[cfg(test)]
 pub fn verify_op_geometry_rotary_window(cap: &OpGeometryCapture) -> Result<(), StepError> {
-    if cap.rotary_axial_modes_cycled < 4
-        || cap.rotary_angular_presets_cycled < 3
-        || !cap.rotary_readout_rendered
-        || cap.frames_audited < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Geometry rotary window check failed: {cap:?}"
-        )));
-    }
-    Ok(())
+    verify_op_geometry_rotary_readout(cap)?;
+    verify_op_geometry_rotary_axial(cap)?;
+    verify_op_geometry_rotary_angular(cap)
 }
 
 /// Pure read-only verifier for Geometry tab 2D pocket/contour modes & pick/quick-select controls (unit tests).
@@ -721,12 +797,28 @@ fn require_op_geometry_cap(world: &BddWorld) -> Result<&OpGeometryCapture, StepE
         .ok_or_else(|| StepError::MissingState("op_geometry".to_string()))
 }
 
-fn then_verify_op_geometry_3d_boundaries(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_op_geometry_3d_boundaries(require_op_geometry_cap(world)?)
+fn then_verify_op_geometry_boundary_sources(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_op_geometry_boundary_sources(require_op_geometry_cap(world)?)
 }
 
-fn then_verify_op_geometry_rotary_window(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_op_geometry_rotary_window(require_op_geometry_cap(world)?)
+fn then_verify_op_geometry_tool_containment(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_op_geometry_tool_containment(require_op_geometry_cap(world)?)
+}
+
+fn then_verify_op_geometry_silhouette_fill(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_op_geometry_silhouette_fill(require_op_geometry_cap(world)?)
+}
+
+fn then_verify_op_geometry_rotary_readout(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_op_geometry_rotary_readout(require_op_geometry_cap(world)?)
+}
+
+fn then_verify_op_geometry_rotary_axial(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_op_geometry_rotary_axial(require_op_geometry_cap(world)?)
+}
+
+fn then_verify_op_geometry_rotary_angular(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_op_geometry_rotary_angular(require_op_geometry_cap(world)?)
 }
 
 fn then_verify_op_geometry_pocket_and_picks(world: &mut BddWorld) -> Result<(), StepError> {
@@ -870,35 +962,81 @@ fn then_verify_op_passes_25d_strategy(
     verify_op_passes_25d_strategy(cap, strategy)
 }
 
+/// Pure read-only verifier for all 5 3D surfacing pass modes.
+pub fn verify_op_passes_3d_surfacing(
+    cap: &OpPasses3dHeightsLinkingCapture,
+) -> Result<(), StepError> {
+    if cap.surface_3d_strategies_updated < 5 || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Operation Inspector 3D surfacing passes failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for 3D deburring and undercut cards.
+pub fn verify_op_passes_deburr_undercut(
+    cap: &OpPasses3dHeightsLinkingCapture,
+) -> Result<(), StepError> {
+    if !cap.deburr3d_and_undercut3d_updated || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Operation Inspector 3D deburr/undercut cards failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for 4th-axis rotary pass modes.
+pub fn verify_op_passes_rotary(cap: &OpPasses3dHeightsLinkingCapture) -> Result<(), StepError> {
+    if !cap.rotary_strategies_and_indexed_card_updated || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Operation Inspector 4th-axis rotary passes failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
 /// Pure read-only verifier for 3D surfacing, Deburr3D, Undercut3D, and 4th-axis rotary passes.
+#[cfg(test)]
 pub fn verify_op_passes_3d_and_rotary(
     cap: &OpPasses3dHeightsLinkingCapture,
 ) -> Result<(), StepError> {
-    if cap.surface_3d_strategies_updated < 5
-        || !cap.deburr3d_and_undercut3d_updated
-        || !cap.rotary_strategies_and_indexed_card_updated
-        || cap.frames_audited < 2
-    {
+    verify_op_passes_3d_surfacing(cap)?;
+    verify_op_passes_deburr_undercut(cap)?;
+    verify_op_passes_rotary(cap)
+}
+
+/// Pure read-only verifier for Heights tab Show Z-Planes and Bottom Ref toggle.
+pub fn verify_op_heights_planes_toggled(
+    cap: &OpPasses3dHeightsLinkingCapture,
+) -> Result<(), StepError> {
+    if !cap.heights_refs_and_z_planes_toggled || cap.frames_audited < 2 {
         return Err(StepError::Assertion(format!(
-            "Operation Inspector 3D/Rotary Passes verification failed: {cap:?}"
+            "Operation Inspector Heights Z-Planes/Bottom Ref failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Heights tab rotary Outer Radius and V-carve Flat Depth notices.
+pub fn verify_op_heights_banners_rendered(
+    cap: &OpPasses3dHeightsLinkingCapture,
+) -> Result<(), StepError> {
+    if !cap.heights_contextual_and_error_banners_rendered || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Operation Inspector Heights contextual notices failed: {cap:?}"
         )));
     }
     Ok(())
 }
 
 /// Pure read-only verifier for Heights tab Z-planes, Bottom Ref, and contextual banners.
+#[cfg(test)]
 pub fn verify_op_heights_planes_and_banners(
     cap: &OpPasses3dHeightsLinkingCapture,
 ) -> Result<(), StepError> {
-    if !cap.heights_refs_and_z_planes_toggled
-        || !cap.heights_contextual_and_error_banners_rendered
-        || cap.frames_audited < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Heights verification failed: {cap:?}"
-        )));
-    }
-    Ok(())
+    verify_op_heights_planes_toggled(cap)?;
+    verify_op_heights_banners_rendered(cap)
 }
 
 /// Pure read-only verifier for Linking tab retract policy, entry modes, and independent lead-out.
@@ -933,24 +1071,35 @@ pub fn verify_op_passes_3d_heights_linking(
     Ok(())
 }
 
-fn then_verify_op_passes_3d_and_rotary(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
+fn require_op_passes_3d_cap(
+    world: &BddWorld,
+) -> Result<&OpPasses3dHeightsLinkingCapture, StepError> {
+    world
         .gui_state
         .inspector_coverage
         .op_passes_3d_heights_linking
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("op_passes_3d_heights_linking".to_string()))?;
-    verify_op_passes_3d_and_rotary(cap)
+        .ok_or_else(|| StepError::MissingState("op_passes_3d_heights_linking".to_string()))
 }
 
-fn then_verify_op_heights_planes_and_banners(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspector_coverage
-        .op_passes_3d_heights_linking
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("op_passes_3d_heights_linking".to_string()))?;
-    verify_op_heights_planes_and_banners(cap)
+fn then_verify_op_passes_3d_surfacing(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_op_passes_3d_surfacing(require_op_passes_3d_cap(world)?)
+}
+
+fn then_verify_op_passes_deburr_undercut(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_op_passes_deburr_undercut(require_op_passes_3d_cap(world)?)
+}
+
+fn then_verify_op_passes_rotary(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_op_passes_rotary(require_op_passes_3d_cap(world)?)
+}
+
+fn then_verify_op_heights_planes_toggled(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_op_heights_planes_toggled(require_op_passes_3d_cap(world)?)
+}
+
+fn then_verify_op_heights_banners_rendered(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_op_heights_banners_rendered(require_op_passes_3d_cap(world)?)
 }
 
 fn then_verify_op_linking_retract_entry_and_leads(world: &mut BddWorld) -> Result<(), StepError> {

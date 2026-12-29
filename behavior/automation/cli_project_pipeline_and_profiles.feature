@@ -9,7 +9,7 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
     When I create a pure-2D project via the command-line
-    Then the command-line project JSON reports pure_2d true
+    Then the command-line project JSON reports pure-2D mode enabled
 
   Scenario: Command-line project set-properties persists material updates
     Given a prismatic-block 3D model
@@ -43,32 +43,33 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I author shared keep-out ko_box_1 via the command-line
-    Then the reloaded project contains shared keep-out ko_box_1
+    When I author a shared box keep-out region via the command-line
+    Then the reloaded project contains the shared box keep-out region
 
   Scenario: Command-line shared keep-out edit updates clearance on an existing region
-    Given a prismatic-block 3D model
+    Given a variable "radial_clearance" with an arbitrary value between 1.0 and 4.0
+    And a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    And shared keep-out ko_box_1 exists in the project
-    When I edit shared keep-out ko_box_1 clearance to 1.5 mm via the command-line
-    Then shared keep-out ko_box_1 persists radial clearance 1.5 mm
+    And a shared box keep-out region exists in the project
+    When I edit the shared box keep-out radial clearance to $radial_clearance mm via the command-line
+    Then the shared box keep-out region persists radial clearance $radial_clearance mm
 
   Scenario: Command-line shared keep-out apply-to-setup links an existing region to setup 0
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    And shared keep-out ko_box_1 exists in the project
-    When I apply shared keep-out ko_box_1 to setup 0 via the command-line
+    And a shared box keep-out region exists in the project
+    When I apply the shared box keep-out region to setup 0 via the command-line
     Then the command-line keep-out JSON confirms setup application
 
   Scenario: Command-line shared keep-out remove deletes an existing region
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    And shared keep-out ko_box_1 exists in the project
-    When I remove shared keep-out ko_box_1 via the command-line
-    Then shared keep-out ko_box_1 is absent from the reloaded project
+    And a shared box keep-out region exists in the project
+    When I remove the shared box keep-out region via the command-line
+    Then the shared box keep-out region is absent from the reloaded project
 
   Scenario Outline: Command-line custom <domain> profile clone creates an editable profile
     Given a prismatic-block 3D model
@@ -159,11 +160,17 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
     Then the command-line generate JSON reports passed true
     And the command-line generate writes a schema version 1 CL-data bundle
 
-  Scenario: Command-line CAD inspection reports STEP, STL mesh, and SVG vector metadata
+  Scenario Outline: Command-line CAD inspection reports <format> metadata
     Given a through-hole-plate 3D model
     And a 3-axis setup with facing-allowance-box stock
-    When I inspect STEP, STL mesh, and SVG files via the command-line
-    Then the command-line inspect JSON reports kinds step, mesh, and vector_2d
+    When I inspect a <format> file via the command-line
+    Then the command-line inspect JSON reports kind <format>
+
+    Examples:
+      | format    |
+      | step      |
+      | mesh      |
+      | vector-2d |
 
   Scenario: Command-line strict machinability advisor exits non-zero on an aggressive operation
     Given a through-hole-plate 3D model
@@ -227,13 +234,23 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
     When I run strict-physics command-line project validation
     Then the command-line validation exits non-zero with error diagnostics
 
-  Scenario: Command-line stock simulation reports ray probes, smooth preview, and surface finish metrology
+  Scenario: Command-line tri-dexel stock simulation reports ray probes, smooth preview, and surface finish metrology
     Given a prismatic-block 3D model
     And a 3-axis setup with facing-allowance-box stock
     And a facing operation with a flat-endmill cutter
-    When I run command-line tri-dexel and heightmap simulations with ray probes and surface finish
-    Then the command-line simulation reports hit ray probes and smooth preview metrics
+    When I run command-line tri-dexel stock simulation with metrology reports
+    Then the command-line tri-dexel simulation reports hit ray probes
+    And the command-line tri-dexel simulation reports smooth preview metrics
+    And the command-line tri-dexel simulation reports surface finish metrics
     And the command-line simulation exports a final stock STL
+
+  Scenario: Command-line heightmap stock simulation reports ray probes and smooth preview metrics
+    Given a prismatic-block 3D model
+    And a 3-axis setup with facing-allowance-box stock
+    And a facing operation with a flat-endmill cutter
+    When I run command-line heightmap stock simulation with ray probes
+    Then the command-line heightmap simulation reports hit ray probes
+    And the command-line heightmap simulation reports smooth preview metrics
 
   Scenario: Command-line cumulative carryover build exports G-code summaries for multi-setup projects
     Given a prismatic-block 3D model

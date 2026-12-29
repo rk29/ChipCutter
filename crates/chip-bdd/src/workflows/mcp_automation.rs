@@ -142,11 +142,9 @@ pub(crate) fn build_authoring_tool_calls(
 }
 
 /// Builds the MCP tool-call sequence to open the saved project, validate, generate toolpaths,
-/// run stock simulation, and build G-code into `out_dir`.
-/// Returns `(calls, validate_response_idx, simulate_response_idx)`.
-pub(crate) fn build_verify_and_post_tool_calls(
+/// and run stock simulation. Returns `(calls, validate_response_idx, simulate_response_idx)`.
+pub(crate) fn build_verify_tool_calls(
     proj_path: &Path,
-    out_dir: &Path,
 ) -> (Vec<(&'static str, Value)>, usize, usize) {
     let calls = vec![
         (
@@ -162,12 +160,25 @@ pub(crate) fn build_verify_and_post_tool_calls(
             "simulate",
             json!({ "engine": "heightmap", "backend": "cpu" }),
         ),
+    ];
+    (calls, 1, 3)
+}
+
+/// Builds the MCP tool-call sequence to open the saved project and build G-code into `out_dir`.
+pub(crate) fn build_post_gcode_tool_calls(
+    proj_path: &Path,
+    out_dir: &Path,
+) -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "project_open",
+            json!({ "path": proj_path.display().to_string() }),
+        ),
         (
             "build_gcode",
             json!({ "output_dir": out_dir.display().to_string() }),
         ),
-    ];
-    (calls, 1, 3)
+    ]
 }
 
 /// Counts posted `.nc`/`.ngc` files and checks whether `build_summary.json` exists in `out_dir`.

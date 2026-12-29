@@ -24,6 +24,8 @@ pub use overhang_clearance::{
     verify_overhang_bridge_default_warning, verify_prismatic_op_zero_overhang_warnings,
 };
 pub use state::{BoundaryGenWarnKind, CamBoundariesState, OverhangReachWarnKind};
+#[cfg(test)]
+pub use verify::{verify_report_lollipop_neck_clipping, verify_report_lollipop_open_air_entry};
 
 /// Registers all boundary, overhang, and undercut/thread-verification BDD steps.
 pub fn register(reg: &mut StepRegistry) {

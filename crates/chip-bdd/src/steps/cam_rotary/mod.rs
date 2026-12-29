@@ -30,6 +30,8 @@ pub(crate) use rotary_quality::then_wrap_over_360_warns;
 #[cfg(test)]
 pub use rotary_quality::verify_wrap_over_360_warning;
 pub use state::*;
+#[cfg(test)]
+pub use verify::{verify_indexed_rotary_angle_report, verify_indexed_rotary_retract_report};
 
 use crate::registry::StepRegistry;
 

@@ -12,7 +12,8 @@ Feature: Blind Undercuts, Explicit 3D Deburring, Simultaneous Rotary Spirals, Fi
     And simulation engine is configured to volumetric-3d
     When I generate toolpaths for the setup
     And I run stock simulation
-    Then the blind T-slot undercut enters and retracts exclusively at the entry bore center with multiple axial and lateral passes
+    Then the blind T-slot undercut enters and retracts exclusively at the entry bore center
+    And the blind T-slot undercut executes multiple axial and lateral passes
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
   @undercut
@@ -142,7 +143,8 @@ Feature: Blind Undercuts, Explicit 3D Deburring, Simultaneous Rotary Spirals, Fi
     And the rotary-2-linear operation uses axial-parallel partial-sector passes bounded by selected STEP faces and edges
     When I generate toolpaths for the setup
     And I run stock simulation
-    Then the axial-parallel rotary toolpath stays within the projected STEP face and edge axial U window and angular sector
+    Then the axial-parallel rotary toolpath stays within the projected STEP axial U window
+    And the axial-parallel rotary toolpath stays within the configured angular sector
     And 4th-axis-rotary stock simulation reports zero collisions
 
   @rotary @simulation

@@ -489,8 +489,10 @@ pub(super) fn when_edit_keepout_inspector_clearances(
     Ok(())
 }
 
-/// Pure read-only verifier for snapped 3D part gizmo translate drag.
-pub fn verify_part_gizmo_snapped_drag(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
+/// Pure read-only verifier for snapped 3D part gizmo quantized translation.
+pub fn verify_part_gizmo_snapped_translation(
+    cap: &PartGizmoKeepoutCapture,
+) -> Result<(), StepError> {
     let snapped_delta = (cap.snapped_translate_x_mm - cap.initial_translate_x_mm).abs();
     let snapped_rem = (snapped_delta % 5.0).min(5.0 - (snapped_delta % 5.0));
     if snapped_delta < 4.5 || snapped_rem > 1e-4 {
@@ -498,6 +500,11 @@ pub fn verify_part_gizmo_snapped_drag(cap: &PartGizmoKeepoutCapture) -> Result<(
             "snapped gizmo translate delta {snapped_delta:.4} mm was not quantized to 5 mm grid"
         )));
     }
+    Ok(())
+}
+
+/// Pure read-only verifier for snapped 3D part gizmo single Undo snapshot recording.
+pub fn verify_part_gizmo_undo_snapshot(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
     if cap.undo_len_after_drag != cap.undo_len_before_drag + 1 {
         return Err(StepError::Assertion(format!(
             "gizmo drag must record exactly 1 atomic Undo snapshot (before={}, after={})",
@@ -505,6 +512,13 @@ pub fn verify_part_gizmo_snapped_drag(cap: &PartGizmoKeepoutCapture) -> Result<(
         )));
     }
     Ok(())
+}
+
+/// Pure read-only verifier for snapped 3D part gizmo translate drag.
+#[cfg(test)]
+pub fn verify_part_gizmo_snapped_drag(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
+    verify_part_gizmo_snapped_translation(cap)?;
+    verify_part_gizmo_undo_snapshot(cap)
 }
 
 /// Pure read-only verifier for standalone Undo of a snapped 3D part gizmo drag.
@@ -573,14 +587,26 @@ pub fn verify_part_gizmo_keepout_capture(cap: &PartGizmoKeepoutCapture) -> Resul
     verify_keepout_inspector_clearances(cap)
 }
 
-pub(super) fn then_verify_part_gizmo_snapped_drag(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_verify_part_gizmo_snapped_translation(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .workspace_gizmos
         .part_gizmo_keepout
         .as_ref()
         .ok_or_else(|| StepError::MissingState("part_gizmo_keepout".to_string()))?;
-    verify_part_gizmo_snapped_drag(cap)
+    verify_part_gizmo_snapped_translation(cap)
+}
+
+pub(super) fn then_verify_part_gizmo_undo_snapshot(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .part_gizmo_keepout
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("part_gizmo_keepout".to_string()))?;
+    verify_part_gizmo_undo_snapshot(cap)
 }
 
 pub(super) fn then_verify_part_gizmo_undo(world: &mut BddWorld) -> Result<(), StepError> {

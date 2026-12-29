@@ -57,12 +57,20 @@ pub fn register(reg: &mut StepRegistry) {
         then_flags_low_speed_center_tip_rubbing,
     );
     reg.then(
-        "stock simulation reports combined linear-and-rotary effective surface velocity along with dwell and speed-spike percentages",
-        then_reports_combined_rotary_velocity_dwell_and_spikes,
+        "stock simulation reports combined linear-and-rotary effective surface velocity",
+        then_reports_combined_rotary_velocity,
     );
     reg.then(
-        "remaining-stock metrology and collision verification diagnostics match identically with and without surface finish analysis",
-        then_metrology_and_diagnostics_match_identically,
+        "stock simulation reports finite dwell and speed-spike percentages",
+        then_reports_dwell_and_speed_spikes,
+    );
+    reg.then(
+        "remaining-stock metrology matches identically with surface finish analysis enabled",
+        then_remaining_stock_metrology_matches_identically,
+    );
+    reg.then(
+        "collision verification diagnostics match identically with surface finish analysis enabled",
+        then_collision_diagnostics_match_identically,
     );
     reg.then_param(
         "the 3D viewport displays the {mode:ViewportHeatmapMode} stock heatmap and matching scale legend within 1 px layout stability",
@@ -205,10 +213,10 @@ fn then_flags_low_speed_center_tip_rubbing(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-fn then_reports_combined_rotary_velocity_dwell_and_spikes(
-    world: &mut BddWorld,
+/// Verifies rotary surface finish report reports positive monotonic combined linear-and-rotary surface velocity.
+pub fn verify_combined_rotary_surface_velocity(
+    rep: &chip_sim::SurfaceFinishReport,
 ) -> Result<(), StepError> {
-    let rep = query_surface_finish_report(world)?;
     if rep.analyzed_vertex_count == 0 {
         return Err(StepError::Assertion(
             "rotary surface_finish_report analyzed 0 vertices".to_string(),
@@ -230,6 +238,13 @@ fn then_reports_combined_rotary_velocity_dwell_and_spikes(
             rep.max_surface_feed_mm_min
         )));
     }
+    Ok(())
+}
+
+/// Verifies rotary surface finish report reports finite dwell and speed-spike percentages in [0, 100].
+pub fn verify_rotary_dwell_and_speed_spikes(
+    rep: &chip_sim::SurfaceFinishReport,
+) -> Result<(), StepError> {
     if !rep.dwell_area_pct.is_finite() || !(0.0..=100.0).contains(&rep.dwell_area_pct) {
         return Err(StepError::Assertion(format!(
             "dwell_area_pct out of range: {}",
@@ -245,20 +260,21 @@ fn then_reports_combined_rotary_velocity_dwell_and_spikes(
     Ok(())
 }
 
-fn then_metrology_and_diagnostics_match_identically(world: &mut BddWorld) -> Result<(), StepError> {
-    let base = world
-        .simulation
-        .baseline_sim_without_surface_finish
-        .as_ref()
-        .ok_or_else(|| {
-            StepError::MissingState("baseline_sim_without_surface_finish".to_string())
-        })?;
-    let rerun = world
-        .simulation
-        .surface_finish_rerun_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("surface_finish_rerun_sim".to_string()))?;
+fn then_reports_combined_rotary_velocity(world: &mut BddWorld) -> Result<(), StepError> {
+    let rep = query_surface_finish_report(world)?;
+    verify_combined_rotary_surface_velocity(&rep)
+}
 
+fn then_reports_dwell_and_speed_spikes(world: &mut BddWorld) -> Result<(), StepError> {
+    let rep = query_surface_finish_report(world)?;
+    verify_rotary_dwell_and_speed_spikes(&rep)
+}
+
+/// Verifies remaining-stock volumes and error metrology match identically with surface finish analysis enabled.
+pub fn verify_remaining_stock_metrology_matches(
+    base: &crate::driver::DriverSimResult,
+    rerun: &crate::driver::DriverSimResult,
+) -> Result<(), StepError> {
     if base.surface_finish_report.is_some() {
         return Err(StepError::Assertion(
             "baseline simulation without --surface-finish unexpectedly produced surface_finish_report"
@@ -294,16 +310,6 @@ fn then_metrology_and_diagnostics_match_identically(world: &mut BddWorld) -> Res
                 "{label} drifted when surface finish analysis was enabled: baseline={a} vs rerun={b}"
             )));
         }
-    }
-
-    if base.critical_error_count != rerun.critical_error_count
-        || base.warning_count != rerun.warning_count
-        || base.diagnostics != rerun.diagnostics
-    {
-        return Err(StepError::Assertion(format!(
-            "collision/verification diagnostics differed: baseline={:?} vs rerun={:?}",
-            base.diagnostics, rerun.diagnostics
-        )));
     }
 
     match (&base.error_report, &rerun.error_report) {
@@ -353,6 +359,57 @@ fn then_metrology_and_diagnostics_match_identically(world: &mut BddWorld) -> Res
         }
     }
     Ok(())
+}
+
+/// Verifies collision and verification diagnostics match identically with surface finish analysis enabled.
+pub fn verify_collision_diagnostics_match(
+    base: &crate::driver::DriverSimResult,
+    rerun: &crate::driver::DriverSimResult,
+) -> Result<(), StepError> {
+    if base.critical_error_count != rerun.critical_error_count
+        || base.warning_count != rerun.warning_count
+        || base.diagnostics != rerun.diagnostics
+    {
+        return Err(StepError::Assertion(format!(
+            "collision/verification diagnostics differed: baseline={:?} vs rerun={:?}",
+            base.diagnostics, rerun.diagnostics
+        )));
+    }
+    Ok(())
+}
+
+fn then_remaining_stock_metrology_matches_identically(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let base = world
+        .simulation
+        .baseline_sim_without_surface_finish
+        .as_ref()
+        .ok_or_else(|| {
+            StepError::MissingState("baseline_sim_without_surface_finish".to_string())
+        })?;
+    let rerun = world
+        .simulation
+        .surface_finish_rerun_sim
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("surface_finish_rerun_sim".to_string()))?;
+    verify_remaining_stock_metrology_matches(base, rerun)
+}
+
+fn then_collision_diagnostics_match_identically(world: &mut BddWorld) -> Result<(), StepError> {
+    let base = world
+        .simulation
+        .baseline_sim_without_surface_finish
+        .as_ref()
+        .ok_or_else(|| {
+            StepError::MissingState("baseline_sim_without_surface_finish".to_string())
+        })?;
+    let rerun = world
+        .simulation
+        .surface_finish_rerun_sim
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("surface_finish_rerun_sim".to_string()))?;
+    verify_collision_diagnostics_match(base, rerun)
 }
 
 // ── Viewport Stock Heatmap Mode Switching & Scale Legend Stability (`p38-m2`) ────

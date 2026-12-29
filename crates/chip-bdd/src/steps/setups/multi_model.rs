@@ -70,8 +70,12 @@ pub fn register(reg: &mut StepRegistry) {
         when_generate_toolpaths_for_all_setups,
     );
     reg.then(
-        "Setup 1 shared stock bounds and toolpaths enclose and machine only the first part model",
-        then_setup1_encloses_and_machines_only_first_part,
+        "Setup 1 shared stock bounds enclose only the first part model",
+        then_setup1_stock_encloses_only_first_part,
+    );
+    reg.then(
+        "Setup 1 toolpaths machine only the first part model",
+        then_setup1_toolpaths_machine_only_first_part,
     );
     reg.then(
         "Setup 2 remains able to enclose and machine the second part model independently",
@@ -545,10 +549,9 @@ fn when_generate_toolpaths_for_all_setups(world: &mut BddWorld) -> Result<(), St
 
 /// Public verifier checking a Setup's stock and toolpath enclose ONLY `included_aabb` and stay
 /// completely clear of `excluded_aabb` (negative-testable).
-pub fn verify_setup_encloses_only_included_part(
+pub fn verify_setup_stock_encloses_only_included_part(
     setup_label: &str,
     stock_world: &Aabb3,
-    tp_xy_world: (DVec2, DVec2),
     included_aabb: &Aabb3,
     excluded_aabb: &Aabb3,
     pads_side_top_bottom_mm: [f64; 3],
@@ -562,7 +565,6 @@ pub fn verify_setup_encloses_only_included_part(
         bottom_pad_mm,
         MULTIMODEL_STOCK_TOL_MM,
     )?;
-    // Verify stock does not overlap excluded part's X span
     let overlaps_excluded_x =
         stock_world.max.x >= excluded_aabb.min.x && stock_world.min.x <= excluded_aabb.max.x;
     if overlaps_excluded_x {
@@ -571,6 +573,15 @@ pub fn verify_setup_encloses_only_included_part(
             stock_world.min.x, stock_world.max.x, excluded_aabb.min.x, excluded_aabb.max.x
         )));
     }
+    Ok(())
+}
+
+pub fn verify_setup_toolpath_machines_only_included_part(
+    setup_label: &str,
+    tp_xy_world: (DVec2, DVec2),
+    included_aabb: &Aabb3,
+    excluded_aabb: &Aabb3,
+) -> Result<(), StepError> {
     let (tp_min, tp_max) = tp_xy_world;
     if tp_max.x < included_aabb.min.x || tp_min.x > included_aabb.max.x {
         return Err(StepError::Assertion(format!(
@@ -588,13 +599,55 @@ pub fn verify_setup_encloses_only_included_part(
     Ok(())
 }
 
-fn then_setup1_encloses_and_machines_only_first_part(
-    world: &mut BddWorld,
+pub fn verify_setup_encloses_only_included_part(
+    setup_label: &str,
+    stock_world: &Aabb3,
+    tp_xy_world: (DVec2, DVec2),
+    included_aabb: &Aabb3,
+    excluded_aabb: &Aabb3,
+    pads_side_top_bottom_mm: [f64; 3],
 ) -> Result<(), StepError> {
+    verify_setup_stock_encloses_only_included_part(
+        setup_label,
+        stock_world,
+        included_aabb,
+        excluded_aabb,
+        pads_side_top_bottom_mm,
+    )?;
+    verify_setup_toolpath_machines_only_included_part(
+        setup_label,
+        tp_xy_world,
+        included_aabb,
+        excluded_aabb,
+    )
+}
+
+fn then_setup1_stock_encloses_only_first_part(world: &mut BddWorld) -> Result<(), StepError> {
     let insp = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
         .map_err(|e| StepError::Execution(format!("inspect setup 1: {e}")))?;
-    let (frame, stock_world) = inspection_frame_and_stock_world(&insp);
+    let (_frame, stock_world) = inspection_frame_and_stock_world(&insp);
+    let st = &world.setups_state.multi_model;
+    let bb_a = posed_box_aabb(st.part_a_size, &st.part_a_pose);
+    let bb_b = posed_box_aabb(st.part_b_size, &st.part_b_pose);
+    verify_setup_stock_encloses_only_included_part(
+        "Setup 1",
+        &stock_world,
+        &bb_a,
+        &bb_b,
+        [
+            st.stock_side_pad_mm,
+            st.stock_top_pad_mm,
+            st.stock_bottom_pad_mm,
+        ],
+    )
+}
+
+fn then_setup1_toolpaths_machine_only_first_part(world: &mut BddWorld) -> Result<(), StepError> {
+    let insp = world
+        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+        .map_err(|e| StepError::Execution(format!("inspect setup 1: {e}")))?;
+    let (frame, _stock_world) = inspection_frame_and_stock_world(&insp);
     let tp_rep = world
         .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, false))?
         .map_err(|e| StepError::Assertion(format!("inspect Setup 1 toolpath: {e}")))?;
@@ -612,18 +665,7 @@ fn then_setup1_encloses_and_machines_only_first_part(
     let st = &world.setups_state.multi_model;
     let bb_a = posed_box_aabb(st.part_a_size, &st.part_a_pose);
     let bb_b = posed_box_aabb(st.part_b_size, &st.part_b_pose);
-    verify_setup_encloses_only_included_part(
-        "Setup 1",
-        &stock_world,
-        tp_xy,
-        &bb_a,
-        &bb_b,
-        [
-            st.stock_side_pad_mm,
-            st.stock_top_pad_mm,
-            st.stock_bottom_pad_mm,
-        ],
-    )
+    verify_setup_toolpath_machines_only_included_part("Setup 1", tp_xy, &bb_a, &bb_b)
 }
 
 fn then_setup2_encloses_and_machines_second_part(world: &mut BddWorld) -> Result<(), StepError> {

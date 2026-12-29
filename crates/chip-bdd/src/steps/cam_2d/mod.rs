@@ -70,9 +70,9 @@ pub(crate) use tools_and_fusion::{
 };
 #[cfg(test)]
 pub use tools_and_fusion::{
-    verify_coupled_feeds_and_speeds, verify_fusion_malformed_rejected,
-    verify_fusion_traversal_rejected, verify_invalid_cutter_diagnostics,
-    verify_radial_chip_thinning_hint,
+    verify_coupled_feeds_and_speeds, verify_fusion_imported_presets,
+    verify_fusion_malformed_rejected, verify_fusion_traversal_rejected,
+    verify_invalid_cutter_diagnostics, verify_radial_chip_thinning_hint,
 };
 
 pub fn register(reg: &mut StepRegistry) {

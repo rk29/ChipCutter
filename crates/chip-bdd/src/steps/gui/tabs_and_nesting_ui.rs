@@ -57,7 +57,7 @@ pub fn register(reg: &mut StepRegistry) {
         given_distinct_edits_in_each_tab,
     );
     reg.when(
-        "I edit and select distinct items in each project tab and switch between tabs",
+        "I switch tabs after editing distinct items in each project tab",
         when_edit_select_and_switch_tabs,
     );
     reg.then(
@@ -178,16 +178,24 @@ pub fn register(reg: &mut StepRegistry) {
         then_verify_active_setup_instance_count,
     );
     reg.then_template(
-        "the Measure tool reports {dx:VarNum} mm horizontal and 0 mm vertical spacing along rows and {dy:VarNum} mm vertical spacing between rows",
-        then_verify_rect_pattern_measured_gaps,
+        "the Measure tool reports {dx:VarNum} mm horizontal and 0 mm vertical spacing along rows",
+        then_verify_rect_pattern_row_gaps,
+    );
+    reg.then_template(
+        "the Measure tool reports {dy:VarNum} mm vertical spacing between rows",
+        then_verify_rect_pattern_col_gap,
     );
     reg.then_template(
         "the Measure tool reports radial distance {radius:VarNum} mm from pattern center to all {count:usize} instances spaced 60 degrees apart with matching rotation",
         then_verify_polar_pattern_measured_radius,
     );
+    reg.then(
+        "the Measure tool reports the mirrored twin flagged mirrored across X",
+        then_verify_mirror_x_flagged,
+    );
     reg.then_template(
-        "the Measure tool reports the mirrored twin flagged mirrored across X and equidistant from X equals {offset:VarNum} mm with identical Y and Z",
-        then_verify_mirror_x_measured_symmetry,
+        "the mirrored twin is equidistant from X equals {offset:VarNum} mm with matching Y and Z",
+        then_verify_mirror_x_equidistant,
     );
     reg.then(
         "the active setup contains 1 placed instance at the original pre-pattern position and orientation",
@@ -228,8 +236,12 @@ pub fn register(reg: &mut StepRegistry) {
         then_verify_contour_shared_tabs_stability,
     );
     reg.then(
-        "the Setup Inspector pattern and nesting controls maintain layout drift within 1 px and zero exotic glyphs",
-        then_verify_setup_pattern_nesting_stability,
+        "the Setup Inspector pattern and nesting controls maintain layout drift within 1 px",
+        then_verify_setup_pattern_nesting_drift,
+    );
+    reg.then(
+        "the Setup Inspector pattern and nesting controls render with zero exotic glyphs",
+        then_verify_setup_pattern_nesting_glyphs,
     );
 }
 
@@ -1146,10 +1158,10 @@ pub fn verify_pattern_instance_count(
 }
 
 /// Pure read-only verifier checking Measure-tool horizontal/vertical gaps on a 3x2 rectangular array.
-pub fn verify_rect_pattern_measure_gaps(
+/// Pure read-only verifier checking rectangular array Measure-tool horizontal row pitch.
+pub fn verify_rect_pattern_row_gaps(
     obs: &P47PatternMeasureObs,
     expected_dx_mm: f64,
-    expected_dy_mm: f64,
 ) -> Result<(), StepError> {
     const TOL: f64 = 0.05;
     if obs.mode != PartPatternUiMode::RectangularArray || obs.pairs.len() < 5 {
@@ -1167,6 +1179,22 @@ pub fn verify_rect_pattern_measure_gaps(
             )));
         }
     }
+    Ok(())
+}
+
+/// Pure read-only verifier checking rectangular array Measure-tool vertical spacing between rows.
+pub fn verify_rect_pattern_col_gap(
+    obs: &P47PatternMeasureObs,
+    expected_dy_mm: f64,
+) -> Result<(), StepError> {
+    const TOL: f64 = 0.05;
+    if obs.mode != PartPatternUiMode::RectangularArray || obs.pairs.len() < 5 {
+        return Err(StepError::Assertion(format!(
+            "expected 5 rectangular Measure-tool pairs, got mode={:?} pairs={}",
+            obs.mode,
+            obs.pairs.len()
+        )));
+    }
     let col_pair = &obs.pairs[4];
     if col_pair.delta_x_mm.abs() > TOL || (col_pair.delta_y_mm - expected_dy_mm).abs() > TOL {
         return Err(StepError::Assertion(format!(
@@ -1175,6 +1203,16 @@ pub fn verify_rect_pattern_measure_gaps(
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_rect_pattern_measure_gaps(
+    obs: &P47PatternMeasureObs,
+    expected_dx_mm: f64,
+    expected_dy_mm: f64,
+) -> Result<(), StepError> {
+    verify_rect_pattern_row_gaps(obs, expected_dx_mm)?;
+    verify_rect_pattern_col_gap(obs, expected_dy_mm)
 }
 
 /// Pure read-only verifier checking Measure-tool radial distance, 60-degree spacing, and Z rotation.
@@ -1230,11 +1268,8 @@ pub fn verify_polar_pattern_measure_radius(
 }
 
 /// Pure read-only verifier checking Measure-tool X-mirror equidistance, identical Y/Z, and mirror flag.
-pub fn verify_mirror_x_measure_symmetry(
-    obs: &P47PatternMeasureObs,
-    expected_offset_mm: f64,
-) -> Result<(), StepError> {
-    const TOL: f64 = 0.08;
+/// Pure read-only verifier checking X-mirror mirrored flag on part 2.
+pub fn verify_mirror_x_flagged(obs: &P47PatternMeasureObs) -> Result<(), StepError> {
     if obs.mode != PartPatternUiMode::Mirrored
         || obs.pairs.len() < 3
         || obs.mirrored_flags.len() < 2
@@ -1250,6 +1285,25 @@ pub fn verify_mirror_x_measure_symmetry(
         return Err(StepError::Assertion(format!(
             "expected part 1 unmirrored and part 2 flagged mirrored across X, got {:?}",
             obs.mirrored_flags
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier checking X-mirror equidistance from X=$offset with matching Y and Z.
+pub fn verify_mirror_x_equidistant(
+    obs: &P47PatternMeasureObs,
+    expected_offset_mm: f64,
+) -> Result<(), StepError> {
+    const TOL: f64 = 0.08;
+    if obs.mode != PartPatternUiMode::Mirrored
+        || obs.pairs.len() < 3
+        || obs.instance_centers_wcs.len() < 2
+    {
+        return Err(StepError::Assertion(format!(
+            "expected X-mirror observations for 2 instances, got mode={:?} pairs={}",
+            obs.mode,
+            obs.pairs.len()
         )));
     }
     let d1 = obs.pairs[0].distance_xy_mm;
@@ -1270,6 +1324,15 @@ pub fn verify_mirror_x_measure_symmetry(
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_mirror_x_measure_symmetry(
+    obs: &P47PatternMeasureObs,
+    expected_offset_mm: f64,
+) -> Result<(), StepError> {
+    verify_mirror_x_flagged(obs)?;
+    verify_mirror_x_equidistant(obs, expected_offset_mm)
 }
 
 /// Pure read-only verifier checking pattern Undo restored 1 instance at pre-pattern pose.
@@ -1316,18 +1379,30 @@ fn then_verify_active_setup_instance_count(
     verify_pattern_instance_count(obs, expected)
 }
 
-fn then_verify_rect_pattern_measured_gaps(
+fn then_verify_rect_pattern_row_gaps(
     world: &mut BddWorld,
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let dx = args.var_num("dx")?;
+    let obs = world
+        .nesting_patterns
+        .pattern_measure_obs
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("p47.pattern_measure_obs".into()))?;
+    verify_rect_pattern_row_gaps(obs, dx)
+}
+
+fn then_verify_rect_pattern_col_gap(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
     let dy = args.var_num("dy")?;
     let obs = world
         .nesting_patterns
         .pattern_measure_obs
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p47.pattern_measure_obs".into()))?;
-    verify_rect_pattern_measure_gaps(obs, dx, dy)
+    verify_rect_pattern_col_gap(obs, dy)
 }
 
 fn then_verify_polar_pattern_measured_radius(
@@ -1344,7 +1419,16 @@ fn then_verify_polar_pattern_measured_radius(
     verify_polar_pattern_measure_radius(obs, count, radius)
 }
 
-fn then_verify_mirror_x_measured_symmetry(
+fn then_verify_mirror_x_flagged(world: &mut BddWorld) -> Result<(), StepError> {
+    let obs = world
+        .nesting_patterns
+        .pattern_measure_obs
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("p47.pattern_measure_obs".into()))?;
+    verify_mirror_x_flagged(obs)
+}
+
+fn then_verify_mirror_x_equidistant(
     world: &mut BddWorld,
     args: &StepArgs,
 ) -> Result<(), StepError> {
@@ -1354,7 +1438,7 @@ fn then_verify_mirror_x_measured_symmetry(
         .pattern_measure_obs
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p47.pattern_measure_obs".into()))?;
-    verify_mirror_x_measure_symmetry(obs, offset)
+    verify_mirror_x_equidistant(obs, offset)
 }
 
 fn then_verify_pattern_undo_restored_pose(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1580,7 +1664,7 @@ pub fn verify_contour_shared_tabs_stability(obs: &P47SharedTabsUiObs) -> Result<
 
 /// Pure read-only verifier ensuring pattern & nesting Setup Inspector controls maintain `<= 1.0 px`
 /// multi-frame layout stability and zero exotic glyphs.
-pub fn verify_inspector_ui_stability(obs: &P47InspectorStabilityObs) -> Result<(), StepError> {
+pub fn verify_inspector_ui_drift_only(obs: &P47InspectorStabilityObs) -> Result<(), StepError> {
     if obs.frames_checked < 8 {
         return Err(StepError::Assertion(format!(
             "expected >= 8 stability frames checked, got {}",
@@ -1598,6 +1682,10 @@ pub fn verify_inspector_ui_stability(obs: &P47InspectorStabilityObs) -> Result<(
             obs.contour_passes_max_drift_px
         )));
     }
+    Ok(())
+}
+
+pub fn verify_inspector_ui_glyphs_only(obs: &P47InspectorStabilityObs) -> Result<(), StepError> {
     if !obs.exotic_glyph_violations.is_empty() {
         return Err(StepError::Assertion(format!(
             "inspector controls rendered banned exotic glyphs: {:?}",
@@ -1605,6 +1693,12 @@ pub fn verify_inspector_ui_stability(obs: &P47InspectorStabilityObs) -> Result<(
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_inspector_ui_stability(obs: &P47InspectorStabilityObs) -> Result<(), StepError> {
+    verify_inspector_ui_drift_only(obs)?;
+    verify_inspector_ui_glyphs_only(obs)
 }
 
 fn then_verify_shared_tabs_enabled_on_contour(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1625,11 +1719,20 @@ fn then_verify_contour_shared_tabs_stability(world: &mut BddWorld) -> Result<(),
     verify_contour_shared_tabs_stability(obs)
 }
 
-fn then_verify_setup_pattern_nesting_stability(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_setup_pattern_nesting_drift(world: &mut BddWorld) -> Result<(), StepError> {
     let obs = world
         .nesting_patterns
         .inspector_stability
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p47.inspector_stability".into()))?;
-    verify_inspector_ui_stability(obs)
+    verify_inspector_ui_drift_only(obs)
+}
+
+fn then_verify_setup_pattern_nesting_glyphs(world: &mut BddWorld) -> Result<(), StepError> {
+    let obs = world
+        .nesting_patterns
+        .inspector_stability
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("p47.inspector_stability".into()))?;
+    verify_inspector_ui_glyphs_only(obs)
 }

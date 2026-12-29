@@ -40,7 +40,8 @@ Feature: 4th-Axis Rotary Machining Strategies, Safety Guards, and Surface Qualit
     And the operation uses indexed-four-shaft-flats
     When I generate toolpaths for the setup
     And I run stock simulation
-    Then every indexed operation emits its rotary index angle and retracts to rotary clearance at entry and exit
+    Then every indexed operation emits its rotary index angle
+    And every indexed operation retracts to rotary clearance at entry and exit
     And 4th-axis rotary stock simulation removes substantial stock material
     And 4th-axis-rotary stock simulation reports zero collisions
 

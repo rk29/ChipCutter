@@ -36,8 +36,10 @@ Feature: Local Automation Session Lifecycle, Message Handling, Security Validati
 
   Scenario: Local automation server responds to health check, ping, and session initialization
     Given a local automation server running with an active machining project
-    When the automation client sends a health ping and an initialization notification
-    Then the health endpoint and ping return HTTP 200 and session initialization returns HTTP 202
+    When the automation client sends lifecycle probe requests
+    Then the automation health endpoint returns HTTP 200
+    And the automation JSON-RPC ping returns HTTP 200
+    And session initialization returns HTTP 202
 
   Scenario Outline: Local automation server rejects invalid HTTP and JSON-RPC requests without mutating project state
     Given a local automation server running with an active machining project

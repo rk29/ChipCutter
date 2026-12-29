@@ -29,6 +29,11 @@ pub(crate) use expanded_workholding::{
 };
 #[cfg(test)]
 pub use heights::verify_inverted_heights_validation_error;
+#[cfg(test)]
+pub use multi_model::{
+    verify_setup_stock_encloses_only_included_part,
+    verify_setup_toolpath_machines_only_included_part,
+};
 pub use state::SetupsState;
 #[cfg(test)]
 pub use stock::verify_stock_validation_error;

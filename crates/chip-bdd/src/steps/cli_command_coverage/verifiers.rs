@@ -401,6 +401,7 @@ pub fn verify_r2_filtered_generate_cl(out: &CliR2FilteredGenerateOutcome) -> Res
     Ok(())
 }
 
+#[cfg(test)]
 pub fn verify_r2_inspect_formats(out: &CliR2InspectFormatsOutcome) -> Result<(), StepError> {
     if out.step_kind != "step"
         || out.mesh_kind != "mesh"
@@ -409,6 +410,62 @@ pub fn verify_r2_inspect_formats(out: &CliR2InspectFormatsOutcome) -> Result<(),
     {
         return Err(StepError::Assertion(format!(
             "CLI inspect formats check failed: {out:?}"
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r2_inspect_single_format(
+    out: &CliR2InspectFormatsOutcome,
+    format: crate::steps::params::CliInspectFormatKind,
+) -> Result<(), StepError> {
+    let expected = format.expected_json_kind();
+    if out.inspected_kind != expected || !out.imperial_human_non_empty {
+        return Err(StepError::Assertion(format!(
+            "CLI inspect format expected '{expected}' (imperial ok={}), got {out:?}",
+            out.imperial_human_non_empty
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r2_tools_project_edit_flat(
+    out: &CliR2ToolsProjectEditOutcome,
+    expected_dia_mm: f64,
+    expected_flutes: u32,
+) -> Result<(), StepError> {
+    if out.edited_tool_id != "t_flat_r2"
+        || (out.persisted_diameter_mm - expected_dia_mm).abs() > 1e-2
+        || out.persisted_flutes != expected_flutes
+        || !out.inspect_human_non_empty
+    {
+        return Err(StepError::Assertion(format!(
+            "CLI tools project edit expected dia={expected_dia_mm:.3} flutes={expected_flutes}, got {out:?}"
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r2_preset_overwritten_rpm(
+    out: &CliR2PresetsCrudOutcome,
+    expected_rpm: f64,
+) -> Result<(), StepError> {
+    if !out.overwrite_succeeded || (out.persisted_rpm - expected_rpm).abs() > 1.0 {
+        return Err(StepError::Assertion(format!(
+            "CLI overwritten preset RPM mismatch (expected {expected_rpm:.1}): {out:?}"
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r2_keepout_clearance(
+    out: &CliR2KeepoutLifecycleOutcome,
+    expected_radial_mm: f64,
+) -> Result<(), StepError> {
+    if (out.radial_clearance_mm - expected_radial_mm).abs() > 1e-2 {
+        return Err(StepError::Assertion(format!(
+            "CLI keepout radial clearance {:.3} != expected {:.3}",
+            out.radial_clearance_mm, expected_radial_mm
         )));
     }
     Ok(())
@@ -467,6 +524,7 @@ pub fn verify_r2_validate_pass(out: &CliR2ValidatePassOutcome) -> Result<(), Ste
     Ok(())
 }
 
+#[cfg(test)]
 pub fn verify_r2_simulate_metrology(out: &CliR2SimulateMetrologyOutcome) -> Result<(), StepError> {
     if out.tridexel_ray_hits == 0
         || out.heightmap_ray_hits == 0
@@ -476,6 +534,53 @@ pub fn verify_r2_simulate_metrology(out: &CliR2SimulateMetrologyOutcome) -> Resu
     {
         return Err(StepError::Assertion(format!(
             "CLI simulate metrology check failed: {out:?}"
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r2_sim_tridexel_probes(out: &CliR2SimulateMetrologyOutcome) -> Result<(), StepError> {
+    if out.tridexel_ray_hits == 0 {
+        return Err(StepError::Assertion(format!(
+            "CLI tri-dexel simulation reported 0 hit ray probes: {out:?}"
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r2_sim_heightmap_probes(
+    out: &CliR2SimulateMetrologyOutcome,
+) -> Result<(), StepError> {
+    if out.heightmap_ray_hits == 0 {
+        return Err(StepError::Assertion(format!(
+            "CLI heightmap simulation reported 0 hit ray probes: {out:?}"
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r2_sim_smooth_preview(out: &CliR2SimulateMetrologyOutcome) -> Result<(), StepError> {
+    if !out.smooth_preview_present {
+        return Err(StepError::Assertion(format!(
+            "CLI simulation missing smooth preview metrics: {out:?}"
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r2_sim_surface_finish(out: &CliR2SimulateMetrologyOutcome) -> Result<(), StepError> {
+    if !out.surface_finish_present {
+        return Err(StepError::Assertion(format!(
+            "CLI simulation missing surface finish metrics: {out:?}"
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r2_sim_stock_stl(out: &CliR2SimulateMetrologyOutcome) -> Result<(), StepError> {
+    if !out.stock_stl_exists {
+        return Err(StepError::Assertion(format!(
+            "CLI simulation did not export final stock STL: {out:?}"
         )));
     }
     Ok(())

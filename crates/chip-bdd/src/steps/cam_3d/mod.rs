@@ -23,7 +23,8 @@ pub(crate) use adaptive_roughing::then_adaptive3d_empty_cad_error;
 pub use adaptive_roughing::{
     verify_adaptive3d_analytical_previous_tool_rest, verify_adaptive3d_empty_cad_error,
     verify_adaptive3d_enclosed_cavity_helical_and_full_clearance,
-    verify_adaptive3d_fine_stepup_and_flat_detection, verify_adaptive3d_preceding_op_rest,
+    verify_adaptive3d_fine_stepup_and_flat_detection, verify_adaptive3d_flat_plateau_levels,
+    verify_adaptive3d_intermediate_terrace_levels, verify_adaptive3d_preceding_op_rest,
 };
 pub(crate) use deburr_undercut::{
     then_validation_rejects_dovetail_angle_mismatch,
@@ -40,12 +41,14 @@ pub use deburr_undercut::{
 pub use edge_coverage::CamEdgeCoverageState;
 #[cfg(test)]
 pub use edge_coverage::{
-    verify_b_axis_y_cylinder_rotary, verify_blind_slot_entry_bore_and_multipass,
+    verify_b_axis_y_cylinder_rotary, verify_blind_slot_entry_bore,
+    verify_blind_slot_entry_bore_and_multipass, verify_blind_slot_multipass,
     verify_blind_slot_rejection_error, verify_composed_multipart_toolpath_spans_both,
     verify_explicit_deburr_bore_and_open_chain, verify_facing_covers_aligned_fixed_box_stock,
     verify_full_turn_box_spiral_multi_radial_passes, verify_fusion_coolant_modes,
     verify_fusion_zero_diameter_skipped, verify_parallel_3d_clears_cad_face_avoid_region,
     verify_partial_sector_spiral_window, verify_rapid_fixture_routing_lifted_over_clamp,
+    verify_rotary2linear_step_angular_sector_report, verify_rotary2linear_step_u_window_report,
     verify_rotary2linear_step_window, verify_single_specialty_fusion_cutter,
     verify_specialty_fusion_import,
 };
@@ -105,7 +108,9 @@ pub use waterline_steps::{
     verify_waterline_by_depth_region_conventional, verify_waterline_by_level_climb,
     verify_waterline_even_stepdowns, verify_waterline_even_vs_uneven_stepdowns,
     verify_waterline_excluded_slope_error, verify_waterline_ordering_and_cut_direction,
-    verify_waterline_steep_walls_only, verify_waterline_uneven_stepdowns,
+    verify_waterline_ramped_descents, verify_waterline_ramped_inside_silhouette,
+    verify_waterline_ramped_stock_allowance, verify_waterline_steep_walls_only,
+    verify_waterline_uneven_stepdowns,
 };
 
 pub fn register(reg: &mut StepRegistry) {

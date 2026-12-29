@@ -30,6 +30,7 @@ mod mesh_math_gcode_sketches;
 mod models_persistence_commands;
 mod multimodel_and_backplot;
 mod nesting_patterns_and_tabs;
+mod p61_m4_atomic_verifiers;
 mod param_parsing_extended;
 mod part_placement_and_gizmos;
 mod pocket_and_clearing;

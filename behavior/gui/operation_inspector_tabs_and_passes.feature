@@ -66,18 +66,22 @@ Feature: Operation Inspector Tool Data, Cutting Areas, Strategy Passes, Z-Height
     Given an open desktop workspace
     And the workspace contains 2D, 3D, and 4th-axis rotary operations with a 3D model, 2D sketches, and shared keep-out regions
     When I cycle 3D machining boundary sources, silhouette hole fill, and tool containment modes in the Geometry tab
-    Then all 4 boundary sources and 3 tool containment modes update and silhouette fill-through-holes toggles
+    Then all 4 3D machining boundary sources update
+    And all 3 tool containment modes update
+    And silhouette fill-through-holes toggles
 
   Scenario: Configuring 4th-axis rotary axial sources and angular presets updates the rotary cutting area readout
     Given an open desktop workspace
     And the workspace contains 2D, 3D, and 4th-axis rotary operations with a 3D model, 2D sketches, and shared keep-out regions
     When I cycle 4th-axis rotary axial sources, containment, and angular presets in the Operation Inspector Geometry tab
-    Then the Geometry tab renders the live Effective U readout and applies all 4 axial sources and 3 angular presets
+    Then the Geometry tab renders the live Effective U readout
+    And all 4 rotary axial sources apply
+    And all 3 rotary angular presets apply
 
   Scenario: Configuring 2D pocket and contour cutting areas, pick modes, and sketch quick-select updates operation selections
     Given an open desktop workspace
     And the workspace contains 2D, 3D, and 4th-axis rotary operations with a 3D model, 2D sketches, and shared keep-out regions
-    When I configure 2D pocket and contour cutting areas and quick-add sketch selections in the Geometry tab
+    When I configure 2D pocket/contour cutting areas and quick-add sketch selections in the Geometry tab
     Then pocket boundary mode and 6 pick modes update
     And the 2D pocket operation contains the quick-added sketch selections
     And contour stock clipping toggles
@@ -129,14 +133,17 @@ Feature: Operation Inspector Tool Data, Cutting Areas, Strategy Passes, Z-Height
   Scenario: Editing 3D surfacing, deburring, undercut, and 4th-axis rotary pass options updates strategy state in the Operation Inspector
     Given an open desktop workspace
     And the workspace contains 3D surfacing, 3D deburring, 3D undercut, and 4th-axis rotary operations
-    When I edit 3D surfacing, deburr and undercut, and 4th-axis rotary pass options in the Passes tab
-    Then all 5 3D surfacing passes, deburr and undercut cards, and rotary pass modes update in the Operation Inspector
+    When I edit 3D surfacing, undercut/deburr, and 4th-axis rotary pass options in the Passes tab
+    Then all 5 3D surfacing pass modes update in the Operation Inspector
+    And 3D deburring and undercut cards update in the Operation Inspector
+    And 4th-axis rotary pass modes update in the Operation Inspector
 
   Scenario: Toggling Z-planes and switching height references renders rotary and V-carve contextual banners in the Heights tab
     Given an open desktop workspace
     And the workspace contains 3D surfacing, 3D deburring, 3D undercut, and 4th-axis rotary operations
-    When I toggle Show Z-Planes and switch Bottom Ref across rotary and V-carve operations in the Heights tab
-    Then Show Z-Planes and Bottom Ref toggle and rotary Outer Radius and V-carve Flat Depth notices render
+    When I toggle Show Z-Planes with Bottom Ref edits across rotary and V-carve operations in the Heights tab
+    Then Show Z-Planes and Bottom Ref toggle in the Heights tab
+    And rotary Outer Radius and V-carve Flat Depth notices render in the Heights tab
 
   Scenario: Cycling retract policy, entry modes, and independent lead-out controls updates the Operation Inspector Linking tab
     Given an open desktop workspace

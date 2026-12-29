@@ -46,7 +46,8 @@ Feature: Extended Post-Processor Dialects, Formatting Controls, and Profile Port
     And wear-compensated 2D contour operations with XZ and YZ vertical lead-in arcs
     When I generate toolpaths for the setup
     And I post G-code for the setup with custom formatting controls
-    Then posted G-code emits G41 and G42 cutter compensation with G40 cancel and G18 and G19 vertical-plane arcs
+    Then posted G-code emits G41 and G42 cutter compensation with G40 cancel
+    And posted G-code emits G18 and G19 vertical-plane arcs
 
   Scenario: Post-processing emits flood and mist coolant with simple, spot-dwell, and chip-break canned drill cycles
     Given a through-hole-plate 3D model
@@ -55,7 +56,8 @@ Feature: Extended Post-Processor Dialects, Formatting Controls, and Profile Port
     And flood-cooled spot-dwell, simple, and mist-cooled chip-break drilling operations
     When I generate toolpaths for the setup
     And I post G-code for the setup with custom formatting controls
-    Then posted G-code emits M8 flood, M7 mist, and M9 coolant-off with G81, G82 dwell, G73 chip-break, and G80 cancel
+    Then posted G-code emits M8 flood, M7 mist, and M9 coolant-off
+    And posted G-code emits G81, G82 dwell, G73 chip-break, and G80 cancel
 
   Scenario: Post-processing emits sequential line numbers and G64 path blending tolerance
     Given a prismatic-block 3D model
@@ -63,7 +65,8 @@ Feature: Extended Post-Processor Dialects, Formatting Controls, and Profile Port
     And a facing operation with a flat-endmill cutter
     When I generate toolpaths for the setup
     And I post G-code for the setup with custom formatting controls
-    Then posted G-code emits sequential N10 and N20 line numbers and G64 path blending tolerance
+    Then posted G-code emits sequential N10 and N20 line numbers
+    And posted G-code emits G64 path blending tolerance
 
   Scenario: Post-processing rejects an unsupported extended work offset on a standard post-processor
     Given a prismatic-block 3D model

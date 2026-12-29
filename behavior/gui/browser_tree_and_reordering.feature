@@ -12,7 +12,8 @@ Feature: Project Browser Selection and Drag-and-Drop Reordering
   Scenario: Same-section drag-and-drop reordering in the Project Browser updates item order and preserves selection focus
     Given an open project with multiple-reorderable-sections in the Project Browser
     When I reorder items within their own sections in the Project Browser
-    Then same-section drag-and-drop reordering updates item order and preserves selection focus
+    Then same-section drag-and-drop reordering updates item order
+    And same-section drag-and-drop reordering preserves selection focus
 
   Scenario: Cross-section drag-and-drop attempts in the Project Browser are rejected without changing section order
     Given an open project with multiple-reorderable-sections in the Project Browser

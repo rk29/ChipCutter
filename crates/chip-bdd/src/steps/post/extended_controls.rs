@@ -114,16 +114,28 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_attempt_post_unsupported_extended_wcs,
     );
     reg.then(
-        "posted G-code emits G41 and G42 cutter compensation with G40 cancel and G18 and G19 vertical-plane arcs",
-        then_posted_gcode_emits_cutter_comp_and_vertical_arcs,
+        "posted G-code emits G41 and G42 cutter compensation with G40 cancel",
+        then_posted_gcode_emits_cutter_comp,
     );
     reg.then(
-        "posted G-code emits M8 flood, M7 mist, and M9 coolant-off with G81, G82 dwell, G73 chip-break, and G80 cancel",
-        then_posted_gcode_emits_coolant_and_canned_cycles,
+        "posted G-code emits G18 and G19 vertical-plane arcs",
+        then_posted_gcode_emits_vertical_arcs,
     );
     reg.then(
-        "posted G-code emits sequential N10 and N20 line numbers and G64 path blending tolerance",
-        then_posted_gcode_emits_line_numbers_and_path_blending,
+        "posted G-code emits M8 flood, M7 mist, and M9 coolant-off",
+        then_posted_gcode_emits_coolant,
+    );
+    reg.then(
+        "posted G-code emits G81, G82 dwell, G73 chip-break, and G80 cancel",
+        then_posted_gcode_emits_canned_cycles,
+    );
+    reg.then(
+        "posted G-code emits sequential N10 and N20 line numbers",
+        then_posted_gcode_emits_line_numbers,
+    );
+    reg.then(
+        "posted G-code emits G64 path blending tolerance",
+        then_posted_gcode_emits_path_blending,
     );
 
     // Profile export/import portability + machine limit validation (L3)
@@ -628,11 +640,8 @@ fn when_attempt_post_unsupported_extended_wcs(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-/// Verifies posted G-code contains cutter comp (`G41`, `G42`, `G40`) and vertical-plane arcs
-/// (`G18`, `G19`).
-pub fn verify_post_emits_cutter_comp_and_vertical_arcs(
-    files: &[PostOutputFile],
-) -> Result<(), StepError> {
+/// Verifies posted G-code contains cutter comp (`G41`, `G42`, `G40`).
+pub fn verify_post_emits_cutter_comp(files: &[PostOutputFile]) -> Result<(), StepError> {
     if files.len() != 1 {
         return Err(StepError::Assertion(format!(
             "expected 1 posted controls file, got {}",
@@ -644,6 +653,26 @@ pub fn verify_post_emits_cutter_comp_and_vertical_arcs(
         ("G41", "cutter comp left G41"),
         ("G42", "cutter comp right G42"),
         ("G40", "cutter comp cancel G40"),
+    ] {
+        if !nc.contains(needle) {
+            return Err(StepError::Assertion(format!(
+                "posted controls G-code missing {label} ('{needle}')"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Verifies posted G-code contains vertical-plane arcs (`G18`, `G19`).
+pub fn verify_post_emits_vertical_arcs(files: &[PostOutputFile]) -> Result<(), StepError> {
+    if files.len() != 1 {
+        return Err(StepError::Assertion(format!(
+            "expected 1 posted controls file, got {}",
+            files.len()
+        )));
+    }
+    let nc = &files[0].content;
+    for (needle, label) in [
         ("G18", "XZ vertical-plane arc G18"),
         ("G19", "YZ vertical-plane arc G19"),
     ] {
@@ -656,11 +685,18 @@ pub fn verify_post_emits_cutter_comp_and_vertical_arcs(
     Ok(())
 }
 
-/// Verifies posted G-code contains coolant (`M8`, `M7`, `M9`) and canned drill cycles with dwell
-/// (`G81`, `G82` + `P0.5`, `G73`, `G80`).
-pub fn verify_post_emits_coolant_and_canned_cycles(
+/// Verifies posted G-code contains cutter comp (`G41`, `G42`, `G40`) and vertical-plane arcs
+/// (`G18`, `G19`).
+#[cfg(test)]
+pub fn verify_post_emits_cutter_comp_and_vertical_arcs(
     files: &[PostOutputFile],
 ) -> Result<(), StepError> {
+    verify_post_emits_cutter_comp(files)?;
+    verify_post_emits_vertical_arcs(files)
+}
+
+/// Verifies posted G-code contains coolant (`M8`, `M7`, `M9`).
+pub fn verify_post_emits_coolant(files: &[PostOutputFile]) -> Result<(), StepError> {
     if files.len() != 1 {
         return Err(StepError::Assertion(format!(
             "expected 1 posted controls file, got {}",
@@ -672,6 +708,26 @@ pub fn verify_post_emits_coolant_and_canned_cycles(
         ("M8", "flood coolant M8"),
         ("M7", "mist coolant M7"),
         ("M9", "coolant off M9"),
+    ] {
+        if !nc.contains(needle) {
+            return Err(StepError::Assertion(format!(
+                "posted controls G-code missing {label} ('{needle}')"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Verifies posted G-code contains canned drill cycles with dwell (`G81`, `G82` + `P0.5`, `G73`, `G80`).
+pub fn verify_post_emits_canned_cycles(files: &[PostOutputFile]) -> Result<(), StepError> {
+    if files.len() != 1 {
+        return Err(StepError::Assertion(format!(
+            "expected 1 posted controls file, got {}",
+            files.len()
+        )));
+    }
+    let nc = &files[0].content;
+    for (needle, label) in [
         ("G81", "simple drill cycle G81"),
         ("G82", "spot drill dwell cycle G82"),
         ("G73", "chip-break cycle G73"),
@@ -692,10 +748,18 @@ pub fn verify_post_emits_coolant_and_canned_cycles(
     Ok(())
 }
 
-/// Verifies posted G-code contains sequential `N10`/`N20` line numbers and `G64 P` path blending.
-pub fn verify_post_emits_line_numbers_and_path_blending(
+/// Verifies posted G-code contains coolant (`M8`, `M7`, `M9`) and canned drill cycles with dwell
+/// (`G81`, `G82` + `P0.5`, `G73`, `G80`).
+#[cfg(test)]
+pub fn verify_post_emits_coolant_and_canned_cycles(
     files: &[PostOutputFile],
 ) -> Result<(), StepError> {
+    verify_post_emits_coolant(files)?;
+    verify_post_emits_canned_cycles(files)
+}
+
+/// Verifies posted G-code contains sequential `N10`/`N20` line numbers.
+pub fn verify_post_emits_line_numbers(files: &[PostOutputFile]) -> Result<(), StepError> {
     if files.len() != 1 {
         return Err(StepError::Assertion(format!(
             "expected 1 posted controls file, got {}",
@@ -703,11 +767,7 @@ pub fn verify_post_emits_line_numbers_and_path_blending(
         )));
     }
     let nc = &files[0].content;
-    for (needle, label) in [
-        ("N10 ", "line number N10"),
-        ("N20 ", "line number N20"),
-        ("G64 P", "path blending G64 P"),
-    ] {
+    for (needle, label) in [("N10 ", "line number N10"), ("N20 ", "line number N20")] {
         if !nc.contains(needle) {
             return Err(StepError::Assertion(format!(
                 "posted controls G-code missing {label} ('{needle}')"
@@ -715,6 +775,32 @@ pub fn verify_post_emits_line_numbers_and_path_blending(
         }
     }
     Ok(())
+}
+
+/// Verifies posted G-code contains `G64 P` path blending tolerance.
+pub fn verify_post_emits_path_blending(files: &[PostOutputFile]) -> Result<(), StepError> {
+    if files.len() != 1 {
+        return Err(StepError::Assertion(format!(
+            "expected 1 posted controls file, got {}",
+            files.len()
+        )));
+    }
+    let nc = &files[0].content;
+    if !nc.contains("G64 P") {
+        return Err(StepError::Assertion(
+            "posted controls G-code missing path blending G64 P ('G64 P')".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Verifies posted G-code contains sequential `N10`/`N20` line numbers and `G64 P` path blending.
+#[cfg(test)]
+pub fn verify_post_emits_line_numbers_and_path_blending(
+    files: &[PostOutputFile],
+) -> Result<(), StepError> {
+    verify_post_emits_line_numbers(files)?;
+    verify_post_emits_path_blending(files)
 }
 
 /// Verifies posted G-code contains all formatting controls (kept for `p44_m3_negative_tests`).
@@ -741,26 +827,28 @@ pub fn verify_extended_wcs_rejected(err: Option<&str>) -> Result<(), StepError> 
     Ok(())
 }
 
-fn then_posted_gcode_emits_cutter_comp_and_vertical_arcs(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    verify_post_emits_cutter_comp_and_vertical_arcs(
-        &world.post_state.extended.controls_posted_files,
-    )
+fn then_posted_gcode_emits_cutter_comp(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_post_emits_cutter_comp(&world.post_state.extended.controls_posted_files)
 }
 
-fn then_posted_gcode_emits_coolant_and_canned_cycles(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    verify_post_emits_coolant_and_canned_cycles(&world.post_state.extended.controls_posted_files)
+fn then_posted_gcode_emits_vertical_arcs(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_post_emits_vertical_arcs(&world.post_state.extended.controls_posted_files)
 }
 
-fn then_posted_gcode_emits_line_numbers_and_path_blending(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    verify_post_emits_line_numbers_and_path_blending(
-        &world.post_state.extended.controls_posted_files,
-    )
+fn then_posted_gcode_emits_coolant(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_post_emits_coolant(&world.post_state.extended.controls_posted_files)
+}
+
+fn then_posted_gcode_emits_canned_cycles(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_post_emits_canned_cycles(&world.post_state.extended.controls_posted_files)
+}
+
+fn then_posted_gcode_emits_line_numbers(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_post_emits_line_numbers(&world.post_state.extended.controls_posted_files)
+}
+
+fn then_posted_gcode_emits_path_blending(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_post_emits_path_blending(&world.post_state.extended.controls_posted_files)
 }
 
 pub(super) fn then_post_rejects_extended_wcs_unsupported(

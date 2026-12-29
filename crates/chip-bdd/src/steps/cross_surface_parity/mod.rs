@@ -203,7 +203,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_setup_contains_two_block123_fixtures,
     );
     reg.then(
-        "the duplicated 1-2-3 setup block is offset along X clear of the original block by at least 10 mm",
+        "the duplicated 1-2-3 setup block is offset along X clear of the original block",
         then_duplicated_block123_offset_clear_by_10mm,
     );
     reg.given(

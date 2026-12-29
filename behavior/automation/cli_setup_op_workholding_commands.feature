@@ -20,23 +20,24 @@ Feature: Command-Line Setup Stock, Work Coordinate Systems, Model Poses, Operati
   Scenario: Command-line setup work coordinate system configures slot, datum pin, and alignment
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
-    When I configure setup work coordinate slot, fixture datum pin, and face alignment via the command-line
+    When I probe a fixture datum pin for the setup work coordinate system via the command-line
+    And I align the setup work coordinate system to a model face via the command-line
     Then the command-line setup WCS JSON reports a probed datum pin
     And the command-line setup WCS alignment persists in the reloaded project
 
   Scenario: Command-line setup stock carryover links a downstream setup to an upstream setup
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
-    And a second setup s_carry exists in the project
-    When I link stock carryover on setup s_carry from setup 0 via the command-line
-    Then setup s_carry persists carryover from setup 0
+    And a secondary carryover setup exists in the project
+    When I link stock carryover on the secondary carryover setup from setup 0 via the command-line
+    Then the secondary carryover setup persists carryover from setup 0
 
   Scenario: Command-line setup stock carryover clears an existing upstream link
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
-    And a second setup s_carry linked to setup 0 carryover exists in the project
-    When I clear stock carryover on setup s_carry via the command-line
-    Then setup s_carry has no stock carryover link
+    And a secondary carryover setup linked to setup 0 carryover exists in the project
+    When I clear stock carryover on the secondary carryover setup via the command-line
+    Then the secondary carryover setup has no stock carryover link
 
   Scenario: Command-line setup configuration rejects invalid stock modes and work coordinate options
     Given a through-hole-plate 3D model
@@ -131,30 +132,30 @@ Feature: Command-Line Setup Stock, Work Coordinate Systems, Model Poses, Operati
   Scenario: Command-line op suppress marks a setup operation suppressed
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
-    And a facing operation op_life_1 exists in setup 0
-    When I suppress operation op_life_1 via the command-line
-    Then operation op_life_1 is suppressed in setup 0
+    And a primary facing operation exists in setup 0
+    When I suppress the primary facing operation via the command-line
+    Then the primary facing operation is suppressed in setup 0
 
   Scenario: Command-line op duplicate clones an existing setup operation
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
-    And a facing operation op_life_1 exists in setup 0
-    When I duplicate operation op_life_1 as Dup Op via the command-line
+    And a primary facing operation exists in setup 0
+    When I duplicate the primary facing operation as Dup Op via the command-line
     Then setup 0 contains the duplicated operation Dup Op
 
   Scenario: Command-line op reorder moves a setup operation to index 0
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
-    And setup 0 contains operations op_life_1 and op_life_2
-    When I reorder operation op_life_2 to index 0 via the command-line
-    Then operation op_life_2 appears first in setup 0
+    And setup 0 contains primary and secondary facing operations
+    When I reorder the secondary facing operation to index 0 via the command-line
+    Then the secondary facing operation appears first in setup 0
 
   Scenario: Command-line op remove deletes an existing setup operation
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
-    And setup 0 contains operations op_life_1 and op_life_2
-    When I remove operation op_life_2 via the command-line
-    Then operation op_life_2 is absent from setup 0
+    And setup 0 contains primary and secondary facing operations
+    When I remove the secondary facing operation via the command-line
+    Then the secondary facing operation is absent from setup 0
 
   Scenario: Command-line operation commands reject unknown strategies and invalid parameters
     Given a through-hole-plate 3D model

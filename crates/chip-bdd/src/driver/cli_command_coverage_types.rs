@@ -7,15 +7,16 @@
 use std::collections::BTreeSet;
 
 use crate::steps::params::{
-    CliOpStrategyFamily, CliProfileDomain, CliStockMode, CliTransformScope, WorkholdingFixtureKind,
-    WorkholdingWizardKind,
+    CliInspectFormatKind, CliOpStrategyFamily, CliProfileDomain, CliStockMode, CliTransformScope,
+    WorkholdingFixtureKind, WorkholdingWizardKind,
 };
 
 /// Focused atomic CLI action dispatched through [`crate::driver::BddDriver::cli_run_command_coverage_action`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CliCommandCoverageAction {
     // ── Sketches & Tools ──
-    SketchCreateAndAuthorPrimitives,
+    SketchCreateSetupXy,
+    SketchAuthorPrimitives,
     SketchMoveEntity,
     SketchSetConstruction,
     SketchRemoveEntity,
@@ -23,7 +24,7 @@ pub enum CliCommandCoverageAction {
     SketchRejectInvalidParams,
     SketchRejectMisalignedSideFace,
     ToolsProjectAddDovetail,
-    ToolsProjectEditFlat,
+    ToolsProjectEditFlat { diameter_mm: f64, flutes: u32 },
     ToolsGlobalSeedFlat,
     ToolsGlobalAdd,
     ToolsGlobalListPreferred,
@@ -32,7 +33,7 @@ pub enum CliCommandCoverageAction {
     ToolsRejectInvalidAndDuplicate,
     ToolsPresetAddManual,
     ToolsPresetAddDerived,
-    ToolsPresetOverwriteManual,
+    ToolsPresetOverwriteManual { rpm: u32 },
     ToolsPresetDeleteDerived,
     ToolsCalcRadialChipThinning,
     ToolsCalcRejectInvalidParams,
@@ -40,7 +41,8 @@ pub enum CliCommandCoverageAction {
     ToolsImportFusionLibrary,
     // ── Setup, Transforms, Operations, Workholding ──
     SetupConfigureStock(CliStockMode),
-    SetupConfigureWcsPinAndAlign,
+    SetupProbeWcsDatumPin,
+    SetupAlignWcsToModelFace,
     SetupCarryoverLink,
     SetupCarryoverClear,
     SetupRejectInvalidStockAndWcs,
@@ -71,7 +73,7 @@ pub enum CliCommandCoverageAction {
     ProjectMachineSwapDryRun,
     ProjectMachineSwapApply,
     KeepoutAddBox,
-    KeepoutEditClearance,
+    KeepoutEditClearance { radial_clearance_mm: f64 },
     KeepoutApplyToSetup,
     KeepoutRemoveBox,
     ProfileCustomSeedCloned(CliProfileDomain),
@@ -84,7 +86,7 @@ pub enum CliCommandCoverageAction {
     ProfileRejectBuiltinEdit(CliProfileDomain),
     ProfileRejectBuiltinDelete(CliProfileDomain),
     PipelineFilteredGenerateClData,
-    PipelineInspectStepMeshSvg,
+    PipelineInspectFormat(CliInspectFormatKind),
     PipelineAdvisorStrictCheck,
     PipelineAdvisorAutoFix,
     PipelineReachAnalysis,
@@ -93,7 +95,8 @@ pub enum CliCommandCoverageAction {
     PipelineValidatePhysicsPass,
     PipelineValidateRejectMissingTool,
     PipelineValidateRejectStrictPhysics,
-    PipelineSimulateRayProbesAndFinish,
+    PipelineSimulateTriDexel,
+    PipelineSimulateHeightmap,
     PipelineBuildMultiSetupCarryover,
     PipelineReloadStepInPlace,
     PipelineBundleSeedPacked,
@@ -368,6 +371,7 @@ pub struct CliR2FilteredGenerateOutcome {
 
 #[derive(Debug, Clone, Default)]
 pub struct CliR2InspectFormatsOutcome {
+    pub inspected_kind: String,
     pub step_kind: String,
     pub mesh_kind: String,
     pub vector_kind: String,

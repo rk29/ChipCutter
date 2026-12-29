@@ -24,7 +24,8 @@ use crate::{
 use super::{
     state::{SingleRotary2LinearState, SingleRotary4AxisState},
     verify::{
-        verify_indexed_rotary_retract_and_angle_report, verify_rotary_centerline_lock_report,
+        verify_indexed_rotary_angle_report, verify_indexed_rotary_retract_report,
+        verify_rotary_centerline_lock_report,
     },
 };
 
@@ -65,8 +66,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_wrapped_2d_pocket_removes_stock,
     );
     reg.then(
-        "every indexed operation emits its rotary index angle and retracts to rotary clearance at entry and exit",
-        then_indexed_four_flats_angles_and_retracts,
+        "every indexed operation emits its rotary index angle",
+        then_indexed_four_flats_angles,
+    );
+    reg.then(
+        "every indexed operation retracts to rotary clearance at entry and exit",
+        then_indexed_four_flats_retracts,
     );
     reg.then(
         "the simultaneous 4th-axis passes move smoothly off the rotary centerline",
@@ -452,15 +457,14 @@ fn then_wrapped_2d_pocket_removes_stock(world: &mut BddWorld) -> Result<(), Step
 
 // ── Indexed 3+1 Four Shaft Faces ─────────────────────────────────────────────────────────────────
 
-fn then_indexed_four_flats_angles_and_retracts(world: &mut BddWorld) -> Result<(), StepError> {
-    let (expected_angles_deg, safe_z_wcs) = {
-        let st = world
-            .cam_rotary
-            .indexed_four_flats
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("indexed_four_flats".to_string()))?;
-        (st.expected_angles_deg.clone(), st.safe_z_wcs)
-    };
+fn then_indexed_four_flats_angles(world: &mut BddWorld) -> Result<(), StepError> {
+    let expected_angles_deg = world
+        .cam_rotary
+        .indexed_four_flats
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("indexed_four_flats".to_string()))?
+        .expected_angles_deg
+        .clone();
 
     for (idx, angle_deg) in expected_angles_deg.into_iter().enumerate() {
         let rep = world
@@ -475,7 +479,28 @@ fn then_indexed_four_flats_angles_and_retracts(world: &mut BddWorld) -> Result<(
                 rep.rotary_angle_min_deg, rep.rotary_angle_max_deg
             ),
         );
-        verify_indexed_rotary_retract_and_angle_report(&rep, angle_deg, safe_z_wcs)?;
+        verify_indexed_rotary_angle_report(&rep, angle_deg)?;
+    }
+    Ok(())
+}
+
+fn then_indexed_four_flats_retracts(world: &mut BddWorld) -> Result<(), StepError> {
+    let (count, safe_z_wcs) = {
+        let st = world
+            .cam_rotary
+            .indexed_four_flats
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("indexed_four_flats".to_string()))?;
+        (st.expected_angles_deg.len(), st.safe_z_wcs)
+    };
+
+    for idx in 0..count {
+        let rep = world
+            .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, idx, false))?
+            .map_err(|e| {
+                StepError::Assertion(format!("indexed op {idx} toolpath inspect failed: {e}"))
+            })?;
+        verify_indexed_rotary_retract_report(&rep, safe_z_wcs)?;
     }
     Ok(())
 }

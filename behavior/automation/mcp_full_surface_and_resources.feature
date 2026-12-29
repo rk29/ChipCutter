@@ -202,8 +202,10 @@ Feature: Full Local Automation Tool Surface, Resources, Prompts, Security, and L
   @gui
   Scenario: Live desktop automation focuses browser items, selects models, and frames setup parts
     Given a desktop session with an open machining project and the embedded local automation server enabled
-    When I focus the browser item, select the target model, and frame the setup part through desktop automation
-    Then the desktop workspace focuses the requested browser item, selects the target model, and frames the setup part
+    When I navigate desktop selection targets through desktop automation
+    Then the desktop workspace focuses the requested browser item
+    And the desktop workspace selects the target model
+    And the desktop workspace frames the setup part
 
   @gui
   Scenario: Live desktop automation opens external G-code in standalone backplot mode without mutating the project

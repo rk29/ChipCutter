@@ -111,7 +111,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_run_sim_heatmap_visual,
     );
     reg.when(
-        "I capture offscreen 3D viewport snapshots for daylight ghost-part, fixture-plate grid, and rotary and gizmo overlays",
+        "I capture offscreen 3D viewport snapshots for daylight, fixture-plate, and rotary gizmo overlays",
         when_run_viewport_extended_modes,
     );
 

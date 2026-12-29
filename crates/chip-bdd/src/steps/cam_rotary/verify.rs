@@ -55,10 +55,9 @@ pub fn verify_rotary_centerline_lock_report(
 
 /// Verifies an indexed 3+1 toolpath report stays at `expected_angle_deg` across all segments and
 /// retracts/rapids to at least `safe_z_wcs`.
-pub fn verify_indexed_rotary_retract_and_angle_report(
+pub fn verify_indexed_rotary_angle_report(
     rep: &ToolpathInspectionReport,
     expected_angle_deg: f64,
-    safe_z_wcs: f64,
 ) -> Result<(), StepError> {
     if rep.summary.segment_count == 0 {
         return Err(StepError::Assertion(
@@ -80,6 +79,13 @@ pub fn verify_indexed_rotary_retract_and_angle_report(
             "indexed rotary angle span [{a_min:.3}°, {a_max:.3}°] diverged from {expected_angle_deg:.3}°"
         )));
     }
+    Ok(())
+}
+
+pub fn verify_indexed_rotary_retract_report(
+    rep: &ToolpathInspectionReport,
+    safe_z_wcs: f64,
+) -> Result<(), StepError> {
     let rapid_max_z = rep.rapid_bounds_max_wcs[2];
     if rapid_max_z < safe_z_wcs - 1e-3 {
         return Err(StepError::Assertion(format!(
@@ -94,6 +100,16 @@ pub fn verify_indexed_rotary_retract_and_angle_report(
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_indexed_rotary_retract_and_angle_report(
+    rep: &ToolpathInspectionReport,
+    expected_angle_deg: f64,
+    safe_z_wcs: f64,
+) -> Result<(), StepError> {
+    verify_indexed_rotary_angle_report(rep, expected_angle_deg)?;
+    verify_indexed_rotary_retract_report(rep, safe_z_wcs)
 }
 
 /// Verifies every segment in `tp` stays strictly locked on the cross-axis centerline.

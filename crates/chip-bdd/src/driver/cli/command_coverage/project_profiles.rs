@@ -264,6 +264,7 @@ impl CliDriver {
 
     pub(super) fn r2_keepout_edit_clearance(
         &mut self,
+        radial_clearance_mm: f64,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
@@ -275,6 +276,7 @@ impl CliDriver {
             Some(extra_model_files),
         )?;
         let p = proj_path.to_string_lossy().into_owned();
+        let clr_s = format!("{radial_clearance_mm:.3}");
         let _j_ed: Value = run_cli_json(
             &[
                 "keepout",
@@ -283,7 +285,7 @@ impl CliDriver {
                 "--id",
                 "ko_box_1",
                 "--radial-clearance",
-                "1.5",
+                &clr_s,
                 "--json",
             ],
             "keepout edit (json)",

@@ -394,22 +394,19 @@ impl CliDriver {
         })
     }
 
-    pub(super) fn r2_setup_wcs_pin_and_align(
+    pub(super) fn r2_setup_probe_wcs_datum_pin(
         &mut self,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2WcsPinAlignOutcome, StepError> {
-        let (dir, proj_path) = self.write_project_and_models(
+        let (_dir, proj_path) = self.write_project_and_models(
             "bdd_r2_wcs_pin",
             project,
             model_bytes,
             Some(extra_model_files),
         )?;
         let p = proj_path.to_string_lossy().into_owned();
-        let ids = inspect_cad_entities(project, &dir)?;
-        let top_s = ids.top_plane_face.to_string();
-        let edge_s = ids.line_edge.to_string();
 
         let plate_j: Value = run_cli_json(
             &[
@@ -469,6 +466,36 @@ impl CliDriver {
             ],
             "set-wcs fixture-pin (json)",
         )?;
+        *project = reload_project(&proj_path, "after r2 wcs pin")?;
+
+        Ok(CliR2WcsPinAlignOutcome {
+            setup_id: j_pin["setup"]["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            probed_pin_datum_present: j_pin["setup"]["probed_pin_datum"].is_object(),
+            alignment_updated: false,
+            human_output_non_empty: false,
+        })
+    }
+
+    pub(super) fn r2_setup_align_wcs_face(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2WcsPinAlignOutcome, StepError> {
+        let (dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_wcs_align",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+        let ids = inspect_cad_entities(project, &dir)?;
+        let top_s = ids.top_plane_face.to_string();
+        let edge_s = ids.line_edge.to_string();
+
         let h_align = run_cli_ok(
             &[
                 "setup",
@@ -487,14 +514,11 @@ impl CliDriver {
             ],
             "set-wcs align selected-face-edge",
         )?;
-        *project = reload_project(&proj_path, "after r2 wcs pin/align")?;
+        *project = reload_project(&proj_path, "after r2 wcs align")?;
 
         Ok(CliR2WcsPinAlignOutcome {
-            setup_id: j_pin["setup"]["id"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
-            probed_pin_datum_present: j_pin["setup"]["probed_pin_datum"].is_object(),
+            setup_id: project.setups[0].id.clone(),
+            probed_pin_datum_present: false,
             alignment_updated: h_align.success(),
             human_output_non_empty: is_human_text(&h_align.stdout),
         })

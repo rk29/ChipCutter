@@ -17,7 +17,8 @@ Feature: Multi-Model Shared Stock, Part Inclusion, and Unified Verification
     Given a multi-model project with two part models across two 3-axis setups
     When I exclude the second part model from Setup 1 and include it in Setup 2
     And I generate toolpaths for all setups
-    Then Setup 1 shared stock bounds and toolpaths enclose and machine only the first part model
+    Then Setup 1 shared stock bounds enclose only the first part model
+    And Setup 1 toolpaths machine only the first part model
     And Setup 2 remains able to enclose and machine the second part model independently
 
   Scenario: Saving and reloading a multi-model project preserves part counts, placements, and inclusion flags

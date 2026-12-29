@@ -72,8 +72,12 @@ pub fn register(reg: &mut StepRegistry) {
         given_rotary_module_fixture_encroaching_project,
     );
     reg.then(
-        "the rotary module fixture defaults to a four-jaw chuck and resolves headstock, chuck, and tailstock keep-out geometry",
-        then_rotary_fixture_resolves_geometry_and_jaws,
+        "the rotary module fixture defaults to a four-jaw chuck",
+        then_rotary_fixture_defaults_to_four_jaw_chuck,
+    );
+    reg.then(
+        "the rotary module fixture resolves headstock, chuck, and tailstock keep-out geometry",
+        then_rotary_fixture_resolves_keepout_geometry,
     );
 
     reg.when(
@@ -99,7 +103,7 @@ pub fn register(reg: &mut StepRegistry) {
         given_independent_model_poses_applied,
     );
     reg.when_template(
-        "I orient and position the part in Setup {setup:usize} using {rotation:PoseRotationMode} and linear placement",
+        "I position the part in Setup {setup:usize} using {rotation:PoseRotationMode} orientation with linear placement",
         when_orient_part_in_setup_pose,
     );
     reg.then(
@@ -285,15 +289,19 @@ pub(crate) fn when_add_rotary_module_fixture_to_setup(
     Ok(())
 }
 
-pub(crate) fn verify_rotary_fixture_geometry(
-    req: &RotaryFixtureRequest,
-    out: &RotaryFixtureOutcome,
-) -> Result<(), StepError> {
+pub fn verify_rotary_fixture_default_four_jaw(out: &RotaryFixtureOutcome) -> Result<(), StepError> {
     if !out.default_chuck_is_four_jaw {
         return Err(StepError::Assertion(
             "Carvera Air and Makera Z1 rotary presets must default to 4-jaw chuck".to_string(),
         ));
     }
+    Ok(())
+}
+
+pub fn verify_rotary_fixture_keepout_geometry(
+    req: &RotaryFixtureRequest,
+    out: &RotaryFixtureOutcome,
+) -> Result<(), StepError> {
     if out.applied_chuck_kind != req.chuck_kind {
         return Err(StepError::Assertion(format!(
             "applied chuck kind {:?} != requested {:?}",
@@ -346,14 +354,9 @@ pub(crate) fn verify_rotary_fixture_collisions(
     Ok(())
 }
 
-fn then_rotary_fixture_resolves_geometry_and_jaws(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = world
-        .orientation_workholding
-        .rotary_req
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_req".to_string()))?;
+fn build_rotary_fixture_outcome(world: &BddWorld) -> Result<RotaryFixtureOutcome, StepError> {
     let st = &world.orientation_workholding;
-    let out = RotaryFixtureOutcome {
+    Ok(RotaryFixtureOutcome {
         default_chuck_is_four_jaw: st.rotary_default_chuck_is_four_jaw,
         applied_chuck_kind: st
             .rotary_applied_chuck_kind
@@ -368,8 +371,22 @@ fn then_rotary_fixture_resolves_geometry_and_jaws(world: &mut BddWorld) -> Resul
         encroaching_fixture_collisions: 0,
         #[cfg(test)]
         safe_fixture_collisions: 0,
-    };
-    verify_rotary_fixture_geometry(req, &out)
+    })
+}
+
+fn then_rotary_fixture_defaults_to_four_jaw_chuck(world: &mut BddWorld) -> Result<(), StepError> {
+    let out = build_rotary_fixture_outcome(world)?;
+    verify_rotary_fixture_default_four_jaw(&out)
+}
+
+fn then_rotary_fixture_resolves_keepout_geometry(world: &mut BddWorld) -> Result<(), StepError> {
+    let req = world
+        .orientation_workholding
+        .rotary_req
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("rotary_req".to_string()))?;
+    let out = build_rotary_fixture_outcome(world)?;
+    verify_rotary_fixture_keepout_geometry(req, &out)
 }
 
 // ── SMW 20mm Staggered + Makera Z1 Alias + Opposing Clamps ───────────────────────────────────────

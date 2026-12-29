@@ -50,8 +50,16 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_waterline_by_depth_region_conventional_verified,
     );
     reg.then(
-        "the ramped 3D Waterline operation stays inside the model silhouette, preserves radial and axial stock-to-leave, and descends smoothly along contour-following ramps",
-        then_waterline_boundary_stock_and_ramp_verified,
+        "the ramped 3D Waterline operation stays inside the model silhouette",
+        then_waterline_ramped_inside_silhouette_verified,
+    );
+    reg.then(
+        "the ramped 3D Waterline operation preserves radial and axial stock-to-leave",
+        then_waterline_ramped_stock_allowance_verified,
+    );
+    reg.then(
+        "the ramped 3D Waterline operation descends smoothly along contour-following ramps",
+        then_waterline_ramped_descents_verified,
     );
 }
 
@@ -369,7 +377,60 @@ fn then_waterline_by_depth_region_conventional_verified(
 
 // ── Boundary, Radial & Axial Stock-to-Leave, & Contour-Following Ramping ─────────────
 
-fn then_waterline_boundary_stock_and_ramp_verified(world: &mut BddWorld) -> Result<(), StepError> {
+/// Verifies ramped 3D Waterline stays inside the model silhouette ToolInside radius.
+pub fn verify_waterline_ramped_inside_silhouette(
+    cutting_bounds_min_wcs: [f64; 3],
+    cutting_bounds_max_wcs: [f64; 3],
+    max_inside_r: f64,
+) -> Result<(), StepError> {
+    let max_abs_x = cutting_bounds_min_wcs[0]
+        .abs()
+        .max(cutting_bounds_max_wcs[0].abs());
+    let max_abs_y = cutting_bounds_min_wcs[1]
+        .abs()
+        .max(cutting_bounds_max_wcs[1].abs());
+    if max_abs_x > max_inside_r + 0.15 || max_abs_y > max_inside_r + 0.15 {
+        return Err(StepError::Assertion(format!(
+            "ramped 3D Waterline cutting extents ({max_abs_x:.2}, {max_abs_y:.2}) exceeded ModelSilhouette ToolInside radius {max_inside_r:.2} mm"
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies ramped 3D Waterline produces >= 2 cutting Z levels with cutting moves honoring stock allowance.
+pub fn verify_waterline_ramped_stock_allowance(
+    distinct_z_level_count: usize,
+    total_cut_moves: usize,
+) -> Result<(), StepError> {
+    if distinct_z_level_count < 2 || total_cut_moves == 0 {
+        return Err(StepError::Assertion(format!(
+            "ramped 3D Waterline expected >= 2 cutting Z levels with cutting moves, got levels={distinct_z_level_count} cuts={total_cut_moves}"
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies ramped 3D Waterline descends along contour-following ramps (>= 3 ramp moves).
+pub fn verify_waterline_ramped_descents(
+    ramp_move_count: usize,
+    detected_entry_modes: &[DetectedEntryMode],
+) -> Result<(), StepError> {
+    if ramp_move_count < 3
+        || !detected_entry_modes.iter().any(|m| {
+            matches!(
+                m,
+                DetectedEntryMode::LinearRamp | DetectedEntryMode::HelicalRamp
+            )
+        })
+    {
+        return Err(StepError::Assertion(format!(
+            "ramped 3D Waterline expected contour-following ramp descents (ramps >= 3), got ramps={ramp_move_count} modes={detected_entry_modes:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_waterline_ramped_inside_silhouette_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let (s_idx, o_idx) = world
         .cursor
         .op_by_tag(OpTag::WaterlineRampedStockAllowance)?;
@@ -382,42 +443,31 @@ fn then_waterline_boundary_stock_and_ramp_verified(world: &mut BddWorld) -> Resu
         .outer_radius_mm
         .ok_or_else(|| StepError::MissingState("ModelFeatures.outer_radius_mm".to_string()))?;
     let tool_r = p.tool_radius_mm.unwrap_or(3.0);
-
     let rep = query_toolpath_inspection_ok(world, s_idx, o_idx, false)?;
-    let max_inside_r = dome_r - tool_r;
-    let max_abs_x = rep.cutting_bounds_min_wcs[0]
-        .abs()
-        .max(rep.cutting_bounds_max_wcs[0].abs());
-    let max_abs_y = rep.cutting_bounds_min_wcs[1]
-        .abs()
-        .max(rep.cutting_bounds_max_wcs[1].abs());
-    if max_abs_x > max_inside_r + 0.15 || max_abs_y > max_inside_r + 0.15 {
-        return Err(StepError::Assertion(format!(
-            "ramped 3D Waterline cutting extents ({max_abs_x:.2}, {max_abs_y:.2}) exceeded ModelSilhouette ToolInside radius {max_inside_r:.2} mm"
-        )));
-    }
-    if rep.distinct_z_level_count < 2
-        || rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0
-    {
-        return Err(StepError::Assertion(format!(
-            "ramped 3D Waterline expected >= 2 cutting Z levels, got {}",
-            rep.distinct_z_level_count
-        )));
-    }
-    if rep.summary.ramp_move_count < 3
-        || !rep.detected_entry_modes.iter().any(|m| {
-            matches!(
-                m,
-                DetectedEntryMode::LinearRamp | DetectedEntryMode::HelicalRamp
-            )
-        })
-    {
-        return Err(StepError::Assertion(format!(
-            "ramped 3D Waterline expected contour-following ramp descents (ramps >= 3), got ramps={} modes={:?}",
-            rep.summary.ramp_move_count, rep.detected_entry_modes
-        )));
-    }
-    Ok(())
+    verify_waterline_ramped_inside_silhouette(
+        rep.cutting_bounds_min_wcs,
+        rep.cutting_bounds_max_wcs,
+        dome_r - tool_r,
+    )
+}
+
+fn then_waterline_ramped_stock_allowance_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let (s_idx, o_idx) = world
+        .cursor
+        .op_by_tag(OpTag::WaterlineRampedStockAllowance)?;
+    let rep = query_toolpath_inspection_ok(world, s_idx, o_idx, false)?;
+    verify_waterline_ramped_stock_allowance(
+        rep.distinct_z_level_count,
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count,
+    )
+}
+
+fn then_waterline_ramped_descents_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let (s_idx, o_idx) = world
+        .cursor
+        .op_by_tag(OpTag::WaterlineRampedStockAllowance)?;
+    let rep = query_toolpath_inspection_ok(world, s_idx, o_idx, false)?;
+    verify_waterline_ramped_descents(rep.summary.ramp_move_count, &rep.detected_entry_modes)
 }
 
 #[cfg(test)]

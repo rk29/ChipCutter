@@ -31,13 +31,17 @@ Feature: Interactive Workholding Wizards, Sketch Editor, and Asset Import Modals
 
   Scenario: Inspecting all 2D sketch entity editors, typography modes, snap grid, and construction toggle
     Given an open desktop workspace
-    When I inspect all 9 sketch entity editors, toggle snap and construction, and invoke Look At Sketch
-    Then all 9 entity editors and 2 typography modes render, snap and construction toggle, and 0 exotic glyphs appear
+    When I inspect all 9 sketch entity editors, toggle controls, and invoke Look At Sketch
+    Then all 9 sketch entity editors and 2 typography modes render
+    And sketch snap grid, construction role, and Look At Sketch update
+    And the Sketch Inspector renders with 0 exotic glyphs
 
   Scenario: Adding quick sketch primitives and quick CAM operations rebuilds non-empty sketch regions
     Given an open desktop workspace
     When I add 6 quick sketch primitives and create 5 quick CAM operations in the Sketch Inspector
-    Then at least 5 quick primitives and 5 quick operations are added and rebuilt sketch regions are non-empty with 0 exotic glyphs
+    Then at least 5 quick sketch primitives and 5 quick operations are added
+    And rebuilt sketch regions are non-empty
+    And quick sketch authoring renders with 0 exotic glyphs
 
   Scenario Outline: Previewing and committing a <format> asset in its import modal loads geometry
     Given an open desktop workspace

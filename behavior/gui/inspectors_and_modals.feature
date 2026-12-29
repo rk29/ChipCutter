@@ -212,14 +212,17 @@ Feature: Desktop Operation, Setup, and Sketch Inspectors and Configuration Dialo
   @gui
   Scenario: Application Settings dialog renders all sections and toggles theme, display units, and startup preferences
     Given an open desktop workspace
-    When I open the Application Settings dialog and switch theme, display units, and startup preferences
-    Then the Application Settings dialog stays within 1 px drift across 10 frames, switches theme and units, and renders MCP controls
+    When I switch theme, display units, and startup preferences in the Application Settings dialog
+    Then the Application Settings dialog stays within 1 px drift across 10 frames
+    And Application Settings switches theme and display units
+    And Application Settings renders MCP controls
 
   @gui
   Scenario: Project Properties dialog updates the project name and workpiece material
     Given an open desktop workspace
-    When I open the Project Properties dialog and update the project name and workpiece material
-    Then the Project Properties dialog stays within 1 px drift across 10 frames and saves the updated project name and material
+    When I update the project name and workpiece material in the Project Properties dialog
+    Then the Project Properties dialog stays within 1 px drift across 10 frames
+    And Project Properties saves the updated project name and material
 
   @gui
   Scenario Outline: Applying the <wizard> workholding wizard dialog stays stable and populates setup geometry
@@ -259,10 +262,10 @@ Feature: Desktop Operation, Setup, and Sketch Inspectors and Configuration Dialo
       | vector |
 
   @gui
-  Scenario: Authoring snapped 2D sketch entities in the Sketch Inspector aligns rectangle dimensions to the 5 mm grid
+  Scenario: Authoring snapped 2D sketch entities in the Sketch Inspector aligns rectangle dimensions to the snap grid
     Given an open desktop workspace
     And an open project with sketch in the Project Browser
-    When I author 6 snapped 2D entities in the Sketch Inspector on a 5 mm grid
+    When I author 6 snapped 2D entities in the Sketch Inspector on the snap grid
     Then the sketch gains 6 entities with grid-aligned dimensions and renders the Sketch Inspector with 0 exotic glyphs
 
   @gui

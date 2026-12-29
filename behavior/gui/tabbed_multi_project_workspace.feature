@@ -16,7 +16,7 @@ Feature: Tabbed Multi-Project Desktop Workspace
 
   Scenario: Switching between open workspace tabs isolates each tab's active selection and 3D viewport geometry
     Given an open desktop workspace with two distinct saved projects open in separate workspace tabs
-    When I edit and select distinct items in each project tab and switch between tabs
+    When I switch tabs after editing distinct items in each project tab
     Then each open project appears in its own workspace tab
     And switching between open workspace tabs isolates each tab's active selection and 3D viewport geometry
 

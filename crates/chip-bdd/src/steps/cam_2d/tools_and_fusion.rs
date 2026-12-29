@@ -28,7 +28,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_cutting_tool_preset_params,
     );
     reg.when(
-        "I recalculate coupled feeds and speeds across speed and feed edits",
+        "I recalculate coupled cutting speeds across speed and feed edits",
         when_update_feeds_and_speeds,
     );
     reg.when_template(
@@ -48,8 +48,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_fusion_archive_supported_and_unsupported,
     );
     reg.then_template(
-        "all {tools:usize} supported Fusion 360 cutters and {presets:usize} presets convert to exact canonical millimeter dimensions and cutting parameters",
-        then_fusion_cutters_and_presets_converted,
+        "all {tools:usize} supported Fusion 360 cutters convert to exact canonical millimeter dimensions",
+        then_fusion_cutters_converted,
+    );
+    reg.then_template(
+        "all {presets:usize} imported Fusion 360 presets preserve exact cutting parameters",
+        then_fusion_presets_converted,
     );
     reg.then(
         "the import report includes a warning for the unsupported tool type without failing the import",
@@ -437,21 +441,13 @@ pub(super) fn when_import_fusion_library(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn then_fusion_cutters_and_presets_converted(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
+fn then_fusion_cutters_converted(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected_tools = args.usize("tools")?;
-    let expected_presets = args.usize("presets")?;
     let (
         imported_tool_count,
-        imported_preset_count,
         tools,
         exp_flat_d,
-        exp_flat_rpm,
-        exp_flat_fz,
         exp_ball_d_in,
-        exp_ball_sfm,
         exp_chamfer_ang,
         exp_drill_d,
         exp_tm_pitch,
@@ -463,13 +459,9 @@ fn then_fusion_cutters_and_presets_converted(
             .ok_or_else(|| StepError::MissingState("fusion_report".to_string()))?;
         (
             rep.imported_tool_count,
-            rep.imported_preset_count,
             rep.library.tools.clone(),
             st.fusion_metric_flat_d_mm,
-            st.fusion_metric_flat_rpm,
-            st.fusion_metric_flat_fz,
             st.fusion_inch_ball_d_in,
-            st.fusion_inch_ball_sfm,
             st.fusion_chamfer_angle_deg,
             st.fusion_drill_d_mm,
             st.fusion_thread_pitch_mm,
@@ -479,11 +471,6 @@ fn then_fusion_cutters_and_presets_converted(
     if imported_tool_count != expected_tools {
         return Err(StepError::Assertion(format!(
             "expected {expected_tools} supported Fusion tools, got {imported_tool_count}"
-        )));
-    }
-    if imported_preset_count != expected_presets {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_presets} imported presets, got {imported_preset_count}"
         )));
     }
 
@@ -516,7 +503,7 @@ fn then_fusion_cutters_and_presets_converted(
         profiles.push((t, prof));
     }
 
-    let (flat, flat_prof) = profiles
+    let (_, flat_prof) = profiles
         .iter()
         .find(|(_, p)| p.cutter_kind == CutterKind::FlatEndmill)
         .ok_or_else(|| StepError::Assertion("missing imported FlatEndmill".to_string()))?;
@@ -524,17 +511,6 @@ fn then_fusion_cutters_and_presets_converted(
         return Err(StepError::Assertion(format!(
             "imported flat diameter {:.4} != expected {exp_flat_d:.4}",
             flat_prof.cutting_diameter_mm
-        )));
-    }
-    let flat_preset = flat
-        .presets
-        .first()
-        .ok_or_else(|| StepError::Assertion("missing flat preset".to_string()))?;
-    let expected_vf = feed_from_chipload(exp_flat_rpm, 3, exp_flat_fz);
-    if (flat_preset.cutting_feed_mm_min - expected_vf).abs() > 1e-2 {
-        return Err(StepError::Assertion(format!(
-            "imported flat preset feed {:.2} != expected {expected_vf:.2}",
-            flat_preset.cutting_feed_mm_min
         )));
     }
 
@@ -553,17 +529,6 @@ fn then_fusion_cutters_and_presets_converted(
         return Err(StepError::Assertion(format!(
             "expected inch native_unit for ball mill, got {:?}",
             ball.native_unit
-        )));
-    }
-    let ball_preset = ball
-        .presets
-        .first()
-        .ok_or_else(|| StepError::Assertion("missing ball preset".to_string()))?;
-    let expected_vc_m_min = exp_ball_sfm * METERS_PER_FOOT;
-    if (ball_preset.surface_speed_m_min - expected_vc_m_min).abs() > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "imported inch SFM converted to {:.3} m/min != expected {expected_vc_m_min:.3} m/min",
-            ball_preset.surface_speed_m_min
         )));
     }
 
@@ -597,6 +562,70 @@ fn then_fusion_cutters_and_presets_converted(
     }
     world.record_observation("fusion.verified_profiles", profiles.len().to_string());
     Ok(())
+}
+
+/// Verifies imported Fusion 360 cutting presets preserve exact millimeter feedrates and cutting speeds.
+pub fn verify_fusion_imported_presets(
+    imported_preset_count: usize,
+    expected_presets: usize,
+    tools: &[chip_tools::Tool],
+    exp_flat_rpm: f64,
+    exp_flat_fz: f64,
+    exp_ball_sfm: f64,
+) -> Result<(), StepError> {
+    if imported_preset_count != expected_presets {
+        return Err(StepError::Assertion(format!(
+            "expected {expected_presets} imported presets, got {imported_preset_count}"
+        )));
+    }
+    let flat = tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
+        .ok_or_else(|| StepError::Assertion("missing imported FlatEndmill".to_string()))?;
+    let flat_preset = flat
+        .presets
+        .first()
+        .ok_or_else(|| StepError::Assertion("missing flat preset".to_string()))?;
+    let expected_vf = feed_from_chipload(exp_flat_rpm, 3, exp_flat_fz);
+    if (flat_preset.cutting_feed_mm_min - expected_vf).abs() > 1e-2 {
+        return Err(StepError::Assertion(format!(
+            "imported flat preset feed {:.2} != expected {expected_vf:.2}",
+            flat_preset.cutting_feed_mm_min
+        )));
+    }
+    let ball = tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. }))
+        .ok_or_else(|| StepError::Assertion("missing imported BallEndmill".to_string()))?;
+    let ball_preset = ball
+        .presets
+        .first()
+        .ok_or_else(|| StepError::Assertion("missing ball preset".to_string()))?;
+    let expected_vc_m_min = exp_ball_sfm * METERS_PER_FOOT;
+    if (ball_preset.surface_speed_m_min - expected_vc_m_min).abs() > 1e-3 {
+        return Err(StepError::Assertion(format!(
+            "imported inch SFM converted to {:.3} m/min != expected {expected_vc_m_min:.3} m/min",
+            ball_preset.surface_speed_m_min
+        )));
+    }
+    Ok(())
+}
+
+fn then_fusion_presets_converted(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let expected_presets = args.usize("presets")?;
+    let st = &world.cam_2d;
+    let rep = st
+        .fusion_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("fusion_report".to_string()))?;
+    verify_fusion_imported_presets(
+        rep.imported_preset_count,
+        expected_presets,
+        &rep.library.tools,
+        st.fusion_metric_flat_rpm,
+        st.fusion_metric_flat_fz,
+        st.fusion_inch_ball_sfm,
+    )
 }
 
 fn then_fusion_warns_on_unsupported_type(world: &mut BddWorld) -> Result<(), StepError> {

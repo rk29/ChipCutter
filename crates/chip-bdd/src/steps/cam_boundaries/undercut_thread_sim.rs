@@ -13,7 +13,8 @@ use chip_sim::{SimIssueKind, SimSeverity};
 use chip_tools::{CutterGeometry, SpindleDirection, default_starter_tool_library};
 
 use super::verify::{
-    verify_diagnostics_report_issue, verify_report_lollipop_neck_clipping_and_open_air,
+    verify_diagnostics_report_issue, verify_report_lollipop_neck_clipping,
+    verify_report_lollipop_open_air_entry,
 };
 use crate::{
     driver::measurement_queries_types::{StockCaliperProbe, StockCaliperReport},
@@ -35,8 +36,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_auto_detect_sharp_edges_at_depth,
     );
     reg.then(
-        "the 3D lollipop undercut passes preserve neck clearance beneath the overhanging lip and enter and exit in open air",
-        then_lollipop_undercut_preserves_neck_clearance_and_open_air,
+        "the 3D lollipop undercut passes preserve neck clearance beneath the overhanging lip",
+        then_lollipop_undercut_preserves_neck_clearance,
+    );
+    reg.then(
+        "the 3D lollipop undercut passes enter and exit in open air",
+        then_lollipop_undercut_enters_exits_open_air,
     );
     reg.given_param(
         "a helical thread milling {fault:ThreadMillFault} fault target is configured",
@@ -108,17 +113,24 @@ fn then_auto_detect_sharp_edges_at_depth(world: &mut BddWorld) -> Result<(), Ste
 
 // ── 3D Lollipop Undercut Neck Clipping & Open-Air Entry ──────────────────────────────────────────
 
-fn then_lollipop_undercut_preserves_neck_clearance_and_open_air(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let (lip_y, r_sphere, r_neck, neck_clr) = (
+fn then_lollipop_undercut_preserves_neck_clearance(world: &mut BddWorld) -> Result<(), StepError> {
+    let (lip_y, r_neck, neck_clr) = (
         world.cam_boundaries.lollipop_lip_y_mm,
-        world.cam_boundaries.lollipop_r_sphere_mm,
         world.cam_boundaries.lollipop_r_neck_mm,
         world.cam_boundaries.lollipop_neck_clr_mm,
     );
     let rep = query_toolpath_inspection_ok(world, 0, 0, true)?;
-    verify_report_lollipop_neck_clipping_and_open_air(&rep, lip_y, r_sphere, r_neck, neck_clr)
+    verify_report_lollipop_neck_clipping(&rep, lip_y, r_neck, neck_clr)
+}
+
+fn then_lollipop_undercut_enters_exits_open_air(world: &mut BddWorld) -> Result<(), StepError> {
+    let (lip_y, r_sphere, neck_clr) = (
+        world.cam_boundaries.lollipop_lip_y_mm,
+        world.cam_boundaries.lollipop_r_sphere_mm,
+        world.cam_boundaries.lollipop_neck_clr_mm,
+    );
+    let rep = query_toolpath_inspection_ok(world, 0, 0, true)?;
+    verify_report_lollipop_open_air_entry(&rep, lip_y, r_sphere, neck_clr)
 }
 
 pub(super) fn then_lollipop_undercut_carves_cavity_preserves_roof(

@@ -85,10 +85,9 @@ pub fn verify_report_cut_x_span_within(
 
 /// Verifies lollipop undercut cutting bounds preserve neck clearance `y >= lip_y + r_neck + neck_clr`
 /// and vertical entry/exit reaches open air `y >= lip_y + r_sphere + neck_clr`.
-pub fn verify_report_lollipop_neck_clipping_and_open_air(
+pub fn verify_report_lollipop_neck_clipping(
     rep: &ToolpathInspectionReport,
     lip_y_mm: f64,
-    r_sphere_mm: f64,
     r_neck_mm: f64,
     neck_clr_mm: f64,
 ) -> Result<(), StepError> {
@@ -105,18 +104,27 @@ pub fn verify_report_lollipop_neck_clipping_and_open_air(
             rep.cutting_bounds_min_wcs[1]
         )));
     }
-    let min_allowed_vert_y = lip_y_mm + r_sphere_mm + neck_clr_mm - 0.02;
-    if rep.summary.bounds_max_wcs[1] < min_allowed_vert_y {
-        return Err(StepError::Assertion(format!(
-            "vertical plunge/retract must reach open air past overhang lip (Y >= {min_allowed_vert_y:.3}), got max_y={:.3}",
-            rep.summary.bounds_max_wcs[1]
-        )));
-    }
     if let Some(neck_clr) = rep.min_relieved_neck_clearance_mm
         && neck_clr <= 0.0
     {
         return Err(StepError::Assertion(format!(
             "expected positive relieved neck clearance, got {neck_clr:.3} mm"
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_report_lollipop_open_air_entry(
+    rep: &ToolpathInspectionReport,
+    lip_y_mm: f64,
+    r_sphere_mm: f64,
+    neck_clr_mm: f64,
+) -> Result<(), StepError> {
+    let min_allowed_vert_y = lip_y_mm + r_sphere_mm + neck_clr_mm - 0.02;
+    if rep.summary.bounds_max_wcs[1] < min_allowed_vert_y {
+        return Err(StepError::Assertion(format!(
+            "vertical plunge/retract must reach open air past overhang lip (Y >= {min_allowed_vert_y:.3}), got max_y={:.3}",
+            rep.summary.bounds_max_wcs[1]
         )));
     }
     Ok(())

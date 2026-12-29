@@ -6,8 +6,8 @@ Feature: Per-Setup Model Orientation and Arbitrary Stock Placement
 
   Scenario: Orienting and positioning the shared part independently in Setup 1 and Setup 2 resolves separate bounds without cross-setup mutation
     Given a 3-axis setup with carryover-box stock
-    When I orient and position the part in Setup 1 using axis-angle and linear placement
-    And I orient and position the part in Setup 2 using euler-angles and linear placement
+    When I position the part in Setup 1 using axis-angle orientation with linear placement
+    And I position the part in Setup 2 using euler-angles orientation with linear placement
     Then Setup 1 and Setup 2 resolve independent part bounds without altering each other
 
   Scenario: Two-setup volumetric stock carryover reduces Setup 2 starting stock across independently posed setups

@@ -26,9 +26,10 @@ use crate::{
     driver::cli_command_coverage_types::*,
     registry::{StepError, StepRegistry},
     steps::params::{
-        CliOpStrategyFamily, CliProfileDomain, CliStockMode, CliTransformScope,
-        WorkholdingFixtureKind, WorkholdingWizardKind,
+        CliInspectFormatKind, CliOpStrategyFamily, CliProfileDomain, CliStockMode,
+        CliTransformScope, WorkholdingFixtureKind, WorkholdingWizardKind,
     },
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -42,30 +43,31 @@ pub struct CliCommandCoverageState {
 pub fn register(reg: &mut StepRegistry) {
     // ── Prerequisite Given Fixtures ──────────────────────────────────────────────────────────────
     reg.given(
-        "a setup-anchored 2D sketch sk_edit with rectangle entity e_rect_1 exists",
+        "an editable setup-anchored 2D sketch with a rectangle entity exists",
         given_r2_sketch_sk_edit_exists,
     );
     reg.given(
-        "flat cutter t_flat_r2 exists in the project tool library",
+        "a flat-endmill cutter exists in the project tool library",
         given_r2_flat_cutter_exists,
     );
-    reg.given("cutter g_flat_1 exists in the global tool library", |w| {
-        dispatch_store(w, CliCommandCoverageAction::ToolsGlobalSeedFlat)
-    });
     reg.given(
-        "manual preset al_manual_sfm exists on the project cutter",
+        "a custom flat-endmill cutter exists in the global tool library",
+        |w| dispatch_store(w, CliCommandCoverageAction::ToolsGlobalSeedFlat),
+    );
+    reg.given(
+        "a manual cutting preset exists on the project cutter",
         given_r2_manual_preset_exists,
     );
     reg.given(
-        "derived preset al_derived_ovr exists on the project cutter",
+        "a derived cutting preset exists on the project cutter",
         given_r2_derived_preset_exists,
     );
     reg.given(
-        "a second setup s_carry exists in the project",
+        "a secondary carryover setup exists in the project",
         given_r2_second_setup_carry,
     );
     reg.given(
-        "a second setup s_carry linked to setup 0 carryover exists in the project",
+        "a secondary carryover setup linked to setup 0 carryover exists in the project",
         given_r2_second_setup_carry_linked,
     );
     reg.given(
@@ -83,11 +85,11 @@ pub fn register(reg: &mut StepRegistry) {
         },
     );
     reg.given(
-        "a facing operation op_life_1 exists in setup 0",
+        "a primary facing operation exists in setup 0",
         given_r2_op_life_1_exists,
     );
     reg.given(
-        "setup 0 contains operations op_life_1 and op_life_2",
+        "setup 0 contains primary and secondary facing operations",
         given_r2_ops_life_1_and_2_exist,
     );
     reg.given_param(
@@ -100,7 +102,7 @@ pub fn register(reg: &mut StepRegistry) {
         },
     );
     reg.given(
-        "shared keep-out ko_box_1 exists in the project",
+        "a shared box keep-out region exists in the project",
         given_r2_keepout_ko_box_1_exists,
     );
     reg.given_param(
@@ -132,37 +134,42 @@ pub fn register(reg: &mut StepRegistry) {
 
     // ── Feature 1: Sketches & Tools ──────────────────────────────────────────────────────────────
     reg.when(
-        "I create a setup-anchored 2D sketch and add rectangle, circle, and bolt-circle entities via the command-line",
-        |w| dispatch_store(w, CliCommandCoverageAction::SketchCreateAndAuthorPrimitives),
+        "I create a setup-anchored 2D sketch via the command-line",
+        |w| dispatch_store(w, CliCommandCoverageAction::SketchCreateSetupXy),
+    );
+    reg.when(
+        "I author geometric primitives in the setup-anchored sketch via the command-line",
+        |w| dispatch_store(w, CliCommandCoverageAction::SketchAuthorPrimitives),
     );
     reg.then(
         "the command-line sketch inspection reports at least 3 entities, 1 closed region, and 4 bolt holes",
         then_sketch_primitives,
     );
 
-    reg.when("I move sketch entity e_rect_1 via the command-line", |w| {
-        dispatch_store(w, CliCommandCoverageAction::SketchMoveEntity)
-    });
+    reg.when(
+        "I move the rectangle sketch entity via the command-line",
+        |w| dispatch_store(w, CliCommandCoverageAction::SketchMoveEntity),
+    );
     reg.then(
-        "sketch entity e_rect_1 persists its translated position",
+        "the rectangle sketch entity persists its translated position",
         then_sketch_moved,
     );
 
     reg.when(
-        "I enable construction state on sketch entity e_rect_1 via the command-line",
+        "I enable construction state on the rectangle sketch entity via the command-line",
         |w| dispatch_store(w, CliCommandCoverageAction::SketchSetConstruction),
     );
     reg.then(
-        "sketch entity e_rect_1 is marked as construction geometry",
+        "the rectangle sketch entity is marked as construction geometry",
         then_sketch_construction_enabled,
     );
 
     reg.when(
-        "I remove sketch entity e_rect_1 via the command-line",
+        "I remove the rectangle sketch entity via the command-line",
         |w| dispatch_store(w, CliCommandCoverageAction::SketchRemoveEntity),
     );
     reg.then(
-        "sketch entity e_rect_1 is absent from sketch sk_edit",
+        "the rectangle sketch entity is absent from the editable 2D sketch",
         then_sketch_entity_removed,
     );
 
@@ -193,7 +200,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_sketch_misaligned_nonzero,
     );
     reg.then(
-        "the command-line feature extraction reports error kind sketch_not_aligned_with_setup_z",
+        "the command-line feature extraction reports error kind sketch-not-aligned-with-setup-z",
         then_sketch_misaligned_kind,
     );
 
@@ -202,25 +209,25 @@ pub fn register(reg: &mut StepRegistry) {
         |w| dispatch_store(w, CliCommandCoverageAction::ToolsProjectAddDovetail),
     );
     reg.then(
-        "the project tool library contains cutter t_dove_r2",
+        "the project tool library contains the added dovetail specialty cutter",
         then_tools_project_contains_dovetail,
     );
 
-    reg.when(
-        "I edit project cutter t_flat_r2 via the command-line",
-        |w| dispatch_store(w, CliCommandCoverageAction::ToolsProjectEditFlat),
+    reg.when_template(
+        "I edit the project flat-endmill cutter to diameter {dia:VarNum} mm and {flutes:VarInt} flutes via the command-line",
+        when_tools_project_edit_flat,
     );
-    reg.then(
-        "project cutter t_flat_r2 persists diameter 7.5 mm and 4 flutes",
+    reg.then_template(
+        "the project flat-endmill cutter persists diameter {dia:VarNum} mm and {flutes:VarInt} flutes",
         then_tools_project_edit_flat,
     );
 
     reg.when(
-        "I add cutter g_flat_1 to the global tool library via the command-line",
+        "I add a custom flat-endmill cutter to the global tool library via the command-line",
         |w| dispatch_store(w, CliCommandCoverageAction::ToolsGlobalAdd),
     );
     reg.then(
-        "the global tool library lists cutter g_flat_1",
+        "the global tool library lists the custom flat-endmill cutter",
         then_tools_global_lists_cutter,
     );
 
@@ -234,7 +241,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     reg.when(
-        "I duplicate global cutter g_flat_1 via the command-line",
+        "I duplicate the custom global flat-endmill cutter via the command-line",
         |w| dispatch_store(w, CliCommandCoverageAction::ToolsGlobalDuplicate),
     );
     reg.then(
@@ -243,11 +250,11 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     reg.when(
-        "I remove cutter g_flat_1 from the global tool library via the command-line",
+        "I remove the custom flat-endmill cutter from the global tool library via the command-line",
         |w| dispatch_store(w, CliCommandCoverageAction::ToolsGlobalRemove),
     );
     reg.then(
-        "cutter g_flat_1 is absent from the global tool library",
+        "the custom flat-endmill cutter is absent from the global tool library",
         then_tools_global_removed,
     );
 
@@ -260,44 +267,43 @@ pub fn register(reg: &mut StepRegistry) {
         then_reject_batch_exact,
     );
 
-    reg.when(
-        "I add manual cutting preset al_manual_sfm via the command-line",
-        |w| dispatch_store(w, CliCommandCoverageAction::ToolsPresetAddManual),
-    );
+    reg.when("I add a manual cutting preset via the command-line", |w| {
+        dispatch_store(w, CliCommandCoverageAction::ToolsPresetAddManual)
+    });
     reg.then(
-        "the project cutter contains cutting preset al_manual_sfm",
+        "the project cutter contains the manual cutting preset",
         then_preset_manual_present,
     );
 
     reg.when(
-        "I derive cutting preset al_derived_ovr via the command-line",
+        "I derive a material cutting preset via the command-line",
         |w| dispatch_store(w, CliCommandCoverageAction::ToolsPresetAddDerived),
     );
     reg.then(
-        "the project cutter contains cutting preset al_derived_ovr",
+        "the project cutter contains the derived cutting preset",
         then_preset_derived_present,
     );
 
-    reg.when(
-        "I overwrite cutting preset al_manual_sfm with 10500 RPM via the command-line",
-        |w| dispatch_store(w, CliCommandCoverageAction::ToolsPresetOverwriteManual),
+    reg.when_template(
+        "I overwrite the manual cutting preset with {rpm:VarInt} RPM via the command-line",
+        when_preset_overwrite_manual,
     );
-    reg.then(
-        "cutting preset al_manual_sfm persists 10500 RPM",
+    reg.then_template(
+        "the manual cutting preset persists {rpm:VarInt} RPM",
         then_preset_overwritten_rpm,
     );
 
     reg.when(
-        "I delete cutting preset al_derived_ovr via the command-line",
+        "I delete the derived cutting preset via the command-line",
         |w| dispatch_store(w, CliCommandCoverageAction::ToolsPresetDeleteDerived),
     );
     reg.then(
-        "cutting preset al_derived_ovr is absent from the project cutter",
+        "the derived cutting preset is absent from the project cutter",
         then_preset_deleted_absent,
     );
 
     reg.when(
-        "I run command-line speeds-and-feeds calculations at narrow and wide radial engagements",
+        "I run command-line chip-thinning calculations at narrow and wide radial engagements",
         |w| dispatch_store(w, CliCommandCoverageAction::ToolsCalcRadialChipThinning),
     );
     reg.then(
@@ -353,8 +359,12 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     reg.when(
-        "I configure setup work coordinate slot, fixture datum pin, and face alignment via the command-line",
-        |w| dispatch_store(w, CliCommandCoverageAction::SetupConfigureWcsPinAndAlign),
+        "I probe a fixture datum pin for the setup work coordinate system via the command-line",
+        |w| dispatch_store(w, CliCommandCoverageAction::SetupProbeWcsDatumPin),
+    );
+    reg.when(
+        "I align the setup work coordinate system to a model face via the command-line",
+        when_setup_align_wcs_face,
     );
     reg.then(
         "the command-line setup WCS JSON reports a probed datum pin",
@@ -366,20 +376,20 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     reg.when(
-        "I link stock carryover on setup s_carry from setup 0 via the command-line",
+        "I link stock carryover on the secondary carryover setup from setup 0 via the command-line",
         |w| dispatch_store(w, CliCommandCoverageAction::SetupCarryoverLink),
     );
     reg.then(
-        "setup s_carry persists carryover from setup 0",
+        "the secondary carryover setup persists carryover from setup 0",
         then_carryover_linked,
     );
 
     reg.when(
-        "I clear stock carryover on setup s_carry via the command-line",
+        "I clear stock carryover on the secondary carryover setup via the command-line",
         |w| dispatch_store(w, CliCommandCoverageAction::SetupCarryoverClear),
     );
     reg.then(
-        "setup s_carry has no stock carryover link",
+        "the secondary carryover setup has no stock carryover link",
         then_carryover_cleared,
     );
 
@@ -489,16 +499,17 @@ pub fn register(reg: &mut StepRegistry) {
         then_op_select_persisted,
     );
 
-    reg.when("I suppress operation op_life_1 via the command-line", |w| {
-        dispatch_store(w, CliCommandCoverageAction::OpSuppressSingle)
-    });
+    reg.when(
+        "I suppress the primary facing operation via the command-line",
+        |w| dispatch_store(w, CliCommandCoverageAction::OpSuppressSingle),
+    );
     reg.then(
-        "operation op_life_1 is suppressed in setup 0",
+        "the primary facing operation is suppressed in setup 0",
         then_op_suppressed_in_setup0,
     );
 
     reg.when(
-        "I duplicate operation op_life_1 as Dup Op via the command-line",
+        "I duplicate the primary facing operation as Dup Op via the command-line",
         |w| dispatch_store(w, CliCommandCoverageAction::OpDuplicateSingle),
     );
     reg.then(
@@ -507,19 +518,20 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     reg.when(
-        "I reorder operation op_life_2 to index 0 via the command-line",
+        "I reorder the secondary facing operation to index 0 via the command-line",
         |w| dispatch_store(w, CliCommandCoverageAction::OpReorderSingle),
     );
     reg.then(
-        "operation op_life_2 appears first in setup 0",
+        "the secondary facing operation appears first in setup 0",
         then_op_reordered_first_in_setup0,
     );
 
-    reg.when("I remove operation op_life_2 via the command-line", |w| {
-        dispatch_store(w, CliCommandCoverageAction::OpRemoveSingle)
-    });
+    reg.when(
+        "I remove the secondary facing operation via the command-line",
+        |w| dispatch_store(w, CliCommandCoverageAction::OpRemoveSingle),
+    );
     reg.then(
-        "operation op_life_2 is absent from setup 0",
+        "the secondary facing operation is absent from setup 0",
         then_op_removed_from_setup0,
     );
 
@@ -594,7 +606,7 @@ pub fn register(reg: &mut StepRegistry) {
         dispatch_store(w, CliCommandCoverageAction::ProjectNewPure2d)
     });
     reg.then(
-        "the command-line project JSON reports pure_2d true",
+        "the command-line project JSON reports pure-2D mode enabled",
         then_project_pure_2d,
     );
 
@@ -633,25 +645,25 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     reg.when(
-        "I author shared keep-out ko_box_1 via the command-line",
+        "I author a shared box keep-out region via the command-line",
         |w| dispatch_store(w, CliCommandCoverageAction::KeepoutAddBox),
     );
     reg.then(
-        "the reloaded project contains shared keep-out ko_box_1",
+        "the reloaded project contains the shared box keep-out region",
         then_keepout_ko_box_1_present,
     );
 
-    reg.when(
-        "I edit shared keep-out ko_box_1 clearance to 1.5 mm via the command-line",
-        |w| dispatch_store(w, CliCommandCoverageAction::KeepoutEditClearance),
+    reg.when_template(
+        "I edit the shared box keep-out radial clearance to {radial:VarNum} mm via the command-line",
+        when_keepout_edit_clearance,
     );
-    reg.then(
-        "shared keep-out ko_box_1 persists radial clearance 1.5 mm",
+    reg.then_template(
+        "the shared box keep-out region persists radial clearance {radial:VarNum} mm",
         then_keepout_ko_box_1_clearance,
     );
 
     reg.when(
-        "I apply shared keep-out ko_box_1 to setup 0 via the command-line",
+        "I apply the shared box keep-out region to setup 0 via the command-line",
         |w| dispatch_store(w, CliCommandCoverageAction::KeepoutApplyToSetup),
     );
     reg.then(
@@ -660,11 +672,11 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     reg.when(
-        "I remove shared keep-out ko_box_1 via the command-line",
+        "I remove the shared box keep-out region via the command-line",
         |w| dispatch_store(w, CliCommandCoverageAction::KeepoutRemoveBox),
     );
     reg.then(
-        "shared keep-out ko_box_1 is absent from the reloaded project",
+        "the shared box keep-out region is absent from the reloaded project",
         then_keepout_ko_box_1_absent,
     );
 
@@ -755,13 +767,15 @@ pub fn register(reg: &mut StepRegistry) {
         then_filtered_generate_cl_bundle,
     );
 
-    reg.when(
-        "I inspect STEP, STL mesh, and SVG files via the command-line",
-        |w| dispatch_store(w, CliCommandCoverageAction::PipelineInspectStepMeshSvg),
+    reg.when_param(
+        "I inspect a {format:CliInspectFormatKind} file via the command-line",
+        |w, format: CliInspectFormatKind| {
+            dispatch_store(w, CliCommandCoverageAction::PipelineInspectFormat(format))
+        },
     );
-    reg.then(
-        "the command-line inspect JSON reports kinds step, mesh, and vector_2d",
-        then_inspect_formats,
+    reg.then_param(
+        "the command-line inspect JSON reports kind {format:CliInspectFormatKind}",
+        then_inspect_single_format,
     );
 
     reg.when(
@@ -851,17 +865,32 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     reg.when(
-        "I run command-line tri-dexel and heightmap simulations with ray probes and surface finish",
-        |w| {
-            dispatch_store(
-                w,
-                CliCommandCoverageAction::PipelineSimulateRayProbesAndFinish,
-            )
-        },
+        "I run command-line tri-dexel stock simulation with metrology reports",
+        |w| dispatch_store(w, CliCommandCoverageAction::PipelineSimulateTriDexel),
+    );
+    reg.when(
+        "I run command-line heightmap stock simulation with ray probes",
+        |w| dispatch_store(w, CliCommandCoverageAction::PipelineSimulateHeightmap),
     );
     reg.then(
-        "the command-line simulation reports hit ray probes and smooth preview metrics",
-        then_simulate_probes_metrics,
+        "the command-line tri-dexel simulation reports hit ray probes",
+        then_simulate_tridexel_probes,
+    );
+    reg.then(
+        "the command-line tri-dexel simulation reports smooth preview metrics",
+        then_simulate_smooth_preview,
+    );
+    reg.then(
+        "the command-line tri-dexel simulation reports surface finish metrics",
+        then_simulate_surface_finish,
+    );
+    reg.then(
+        "the command-line heightmap simulation reports hit ray probes",
+        then_simulate_heightmap_probes,
+    );
+    reg.then(
+        "the command-line heightmap simulation reports smooth preview metrics",
+        then_simulate_smooth_preview,
     );
     reg.then(
         "the command-line simulation exports a final stock STL",
@@ -1080,6 +1109,52 @@ fn given_r2_facing_op_missing_tool(world: &mut BddWorld) -> Result<(), StepError
         .and_then(|s| s.operations.first_mut())
         .ok_or_else(|| StepError::MissingState("facing operation".to_string()))?;
     op.tool_id = Some(ToolId("missing_tool_r2".to_string()));
+    Ok(())
+}
+
+// ── Parameterized & Merged When Handlers ─────────────────────────────────────────────────────────
+
+fn when_tools_project_edit_flat(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let diameter_mm = args.var_num("dia")?;
+    let flutes = args.var_int("flutes")? as u32;
+    dispatch_store(
+        world,
+        CliCommandCoverageAction::ToolsProjectEditFlat {
+            diameter_mm,
+            flutes,
+        },
+    )
+}
+
+fn when_preset_overwrite_manual(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let rpm = args.var_int("rpm")? as u32;
+    dispatch_store(
+        world,
+        CliCommandCoverageAction::ToolsPresetOverwriteManual { rpm },
+    )
+}
+
+fn when_keepout_edit_clearance(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let radial_clearance_mm = args.var_num("radial")?;
+    dispatch_store(
+        world,
+        CliCommandCoverageAction::KeepoutEditClearance {
+            radial_clearance_mm,
+        },
+    )
+}
+
+fn when_setup_align_wcs_face(world: &mut BddWorld) -> Result<(), StepError> {
+    let prev_probed = matches!(
+        world.cli_command_coverage.last_outcome,
+        Some(CliCommandCoverageOutcome::WcsPinAlign(ref prev)) if prev.probed_pin_datum_present
+    );
+    dispatch_store(world, CliCommandCoverageAction::SetupAlignWcsToModelFace)?;
+    if let Some(CliCommandCoverageOutcome::WcsPinAlign(ref mut cur)) =
+        world.cli_command_coverage.last_outcome
+    {
+        cur.probed_pin_datum_present |= prev_probed;
+    }
     Ok(())
 }
 

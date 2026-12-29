@@ -96,40 +96,66 @@ impl CliDriver {
         })
     }
 
-    pub(super) fn r2_pipeline_inspect_formats(
+    pub(super) fn r2_pipeline_inspect_format(
         &mut self,
+        format: crate::steps::params::CliInspectFormatKind,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2InspectFormatsOutcome, StepError> {
+        use crate::steps::params::CliInspectFormatKind;
         let (dir, _proj_path) = self.write_project_and_models(
             "bdd_r2_inspect",
             project,
             model_bytes,
             Some(extra_model_files),
         )?;
-        let step_rel = project
-            .primary_part_model()
-            .map(|m| m.path.clone())
-            .unwrap_or_else(|| "part.step".to_string());
-        let step_s = dir.join(&step_rel).to_string_lossy().into_owned();
-        let mesh_path = TempWorkspacePool::write_file(&dir, "insp.stl", &tiny_mesh_stl())?;
-        let mesh_s = mesh_path.to_string_lossy().into_owned();
-        let svg_bytes = b"<svg xmlns='http://www.w3.org/2000/svg' width='50mm' height='30mm' viewBox='0 0 50 30'><rect x='2' y='2' width='40' height='20'/></svg>";
-        let svg_path = TempWorkspacePool::write_file(&dir, "insp.svg", svg_bytes)?;
-        let svg_s = svg_path.to_string_lossy().into_owned();
-
-        let h_in = run_cli_ok(&["inspect", &step_s, "--units", "in"], "inspect step in")?;
-        let j_step: Value = run_cli_json(&["inspect", &step_s, "--json"], "inspect step json")?;
-        let j_mesh: Value = run_cli_json(&["inspect", &mesh_s, "--json"], "inspect stl json")?;
-        let j_svg: Value = run_cli_json(&["inspect", &svg_s, "--json"], "inspect svg json")?;
-
-        Ok(CliR2InspectFormatsOutcome {
-            step_kind: j_step["kind"].as_str().unwrap_or_default().to_string(),
-            mesh_kind: j_mesh["kind"].as_str().unwrap_or_default().to_string(),
-            vector_kind: j_svg["kind"].as_str().unwrap_or_default().to_string(),
-            imperial_human_non_empty: is_human_text(&h_in.stdout),
-        })
+        match format {
+            CliInspectFormatKind::Step => {
+                let step_rel = project
+                    .primary_part_model()
+                    .map(|m| m.path.clone())
+                    .unwrap_or_else(|| "part.step".to_string());
+                let step_s = dir.join(&step_rel).to_string_lossy().into_owned();
+                let h_in = run_cli_ok(&["inspect", &step_s, "--units", "in"], "inspect step in")?;
+                let j_step: Value =
+                    run_cli_json(&["inspect", &step_s, "--json"], "inspect step json")?;
+                let kind = j_step["kind"].as_str().unwrap_or_default().to_string();
+                Ok(CliR2InspectFormatsOutcome {
+                    inspected_kind: kind.clone(),
+                    step_kind: kind,
+                    imperial_human_non_empty: is_human_text(&h_in.stdout),
+                    ..Default::default()
+                })
+            }
+            CliInspectFormatKind::Mesh => {
+                let mesh_path = TempWorkspacePool::write_file(&dir, "insp.stl", &tiny_mesh_stl())?;
+                let mesh_s = mesh_path.to_string_lossy().into_owned();
+                let j_mesh: Value =
+                    run_cli_json(&["inspect", &mesh_s, "--json"], "inspect stl json")?;
+                let kind = j_mesh["kind"].as_str().unwrap_or_default().to_string();
+                Ok(CliR2InspectFormatsOutcome {
+                    inspected_kind: kind.clone(),
+                    mesh_kind: kind,
+                    imperial_human_non_empty: true,
+                    ..Default::default()
+                })
+            }
+            CliInspectFormatKind::Vector2d => {
+                let svg_bytes = b"<svg xmlns='http://www.w3.org/2000/svg' width='50mm' height='30mm' viewBox='0 0 50 30'><rect x='2' y='2' width='40' height='20'/></svg>";
+                let svg_path = TempWorkspacePool::write_file(&dir, "insp.svg", svg_bytes)?;
+                let svg_s = svg_path.to_string_lossy().into_owned();
+                let j_svg: Value =
+                    run_cli_json(&["inspect", &svg_s, "--json"], "inspect svg json")?;
+                let kind = j_svg["kind"].as_str().unwrap_or_default().to_string();
+                Ok(CliR2InspectFormatsOutcome {
+                    inspected_kind: kind.clone(),
+                    vector_kind: kind,
+                    imperial_human_non_empty: true,
+                    ..Default::default()
+                })
+            }
+        }
     }
 
     pub(super) fn r2_pipeline_advisor_strict_check(
@@ -447,14 +473,14 @@ impl CliDriver {
         )])
     }
 
-    pub(super) fn r2_pipeline_simulate_metrology(
+    pub(super) fn r2_pipeline_simulate_tridexel(
         &mut self,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2SimulateMetrologyOutcome, StepError> {
         let (dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_sim_met",
+            "bdd_r2_sim_td",
             project,
             model_bytes,
             Some(extra_model_files),
@@ -498,6 +524,29 @@ impl CliDriver {
                     .count()
             });
 
+        Ok(CliR2SimulateMetrologyOutcome {
+            tridexel_ray_hits: td_hits,
+            heightmap_ray_hits: 0,
+            smooth_preview_present: h_td.stdout.contains("Smooth Preview:"),
+            surface_finish_present: h_td.stdout.contains("Surface Speed & Finish"),
+            stock_stl_exists: stl_out.exists(),
+        })
+    }
+
+    pub(super) fn r2_pipeline_simulate_heightmap(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2SimulateMetrologyOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_sim_hm",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+
         let j_hm: Value = run_cli_json(
             &[
                 "simulate",
@@ -522,12 +571,11 @@ impl CliDriver {
         });
 
         Ok(CliR2SimulateMetrologyOutcome {
-            tridexel_ray_hits: td_hits,
+            tridexel_ray_hits: 0,
             heightmap_ray_hits: hm_hits,
-            smooth_preview_present: j_hm["setups"][0]["smooth_preview"].is_object()
-                && h_td.stdout.contains("Smooth Preview:"),
-            surface_finish_present: h_td.stdout.contains("Surface Speed & Finish"),
-            stock_stl_exists: stl_out.exists(),
+            smooth_preview_present: j_hm["setups"][0]["smooth_preview"].is_object(),
+            surface_finish_present: false,
+            stock_stl_exists: false,
         })
     }
 

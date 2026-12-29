@@ -21,7 +21,7 @@ Feature: Desktop Workspace Panes, Backplot Inspector, Shortcuts, Welcome Screen,
   Scenario: Overriding tool and stock settings in the Backplot Inspector re-verifies the external G-code program
     Given an open desktop workspace
     And standalone backplot mode has loaded an external G-code file with verification diagnostics
-    When I override tool and stock settings in the Backplot Inspector and re-verify
+    When I re-verify the Backplot Inspector with overridden tool and stock settings
     Then the Backplot Inspector renders with 0 exotic glyphs and produces an updated verification report
 
   @gui
@@ -46,8 +46,9 @@ Feature: Desktop Workspace Panes, Backplot Inspector, Shortcuts, Welcome Screen,
   @gui
   Scenario: Top menus and global shortcuts toggle Settings and Shortcuts Cheatsheet dialogs
     Given an open desktop workspace
-    When I render the top menu bar and toggle the Settings and Shortcuts Cheatsheet global shortcuts
-    Then the File and Edit menus render with 0 exotic glyphs and both global shortcuts open their dialogs
+    When I toggle the Settings and Shortcuts Cheatsheet global shortcuts from the menu bar
+    Then the File and Edit menus render with 0 exotic glyphs
+    And both global shortcuts open their dialogs
 
   @gui
   Scenario: Global Ctrl+Z keyboard shortcut undoes a Command Palette operation edit
@@ -86,11 +87,12 @@ Feature: Desktop Workspace Panes, Backplot Inspector, Shortcuts, Welcome Screen,
     Then launching a built-in sample from the Welcome screen creates 1 workspace tab with a loaded project, records it in recent projects, and fits the 3D viewport camera
 
   @gui
-  Scenario: Dragging the 3D part transform gizmo with grid snapping quantizes translation to the 5 mm grid
+  Scenario: Dragging the 3D part transform gizmo with grid snapping quantizes translation to the snap grid
     Given an open desktop workspace
     And a workspace project containing a placed part and a reusable keep-out region
     When I drag the 3D part transform gizmo with grid snapping
-    Then the placed part X translation advances by a non-zero multiple of 5 mm and records 1 snapshot
+    Then the placed part X translation advances by a non-zero multiple of the snap grid
+    And dragging the 3D part transform gizmo records 1 history snapshot
 
   @gui
   Scenario: Undoing a snapped 3D part transform gizmo drag reverts the part X translation in 1 step
@@ -105,14 +107,14 @@ Feature: Desktop Workspace Panes, Backplot Inspector, Shortcuts, Welcome Screen,
     Given an open desktop workspace
     And a workspace project containing a placed part and a reusable keep-out region
     When I drag the 3D part transform gizmo with Shift snap-bypass
-    Then the placed part moves off the 5 mm grid
+    Then the placed part moves off the snap grid
 
   @gui
   Scenario: Rotating the 3D part transform gizmo around Z updates part Z rotation
     Given an open desktop workspace
     And a workspace project containing a placed part and a reusable keep-out region
     When I rotate the 3D part transform gizmo around Z
-    Then the placed part rotates by at least 10 degrees around Z
+    Then the placed part rotates measurably around Z
 
   @gui
   Scenario: Editing clearances in the Keep-Out Inspector persists the updated radial clearance

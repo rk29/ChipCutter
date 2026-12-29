@@ -39,8 +39,12 @@ pub fn register(reg: &mut StepRegistry) {
         when_attempt_cross_section_drops,
     );
     reg.then(
-        "same-section drag-and-drop reordering updates item order and preserves selection focus",
-        then_verify_same_section_reordering,
+        "same-section drag-and-drop reordering updates item order",
+        then_verify_same_section_reorder_order,
+    );
+    reg.then(
+        "same-section drag-and-drop reordering preserves selection focus",
+        then_verify_same_section_reorder_focus,
     );
     reg.then(
         "every cross-section drop in the Project Browser is rejected",

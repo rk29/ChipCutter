@@ -447,19 +447,11 @@ pub(super) fn when_attempt_cross_section_drops(world: &mut BddWorld) -> Result<(
 }
 
 /// Verifies same-section reordering results and focus preservation.
-pub fn verify_same_section_reorder_observations(
-    obs: &DragReorderObservations,
-) -> Result<(), StepError> {
+pub fn verify_same_section_reorder_order(obs: &DragReorderObservations) -> Result<(), StepError> {
     if obs.setup_order_after != obs.expected_setup_order {
         return Err(StepError::Assertion(format!(
             "setup order {:?} != expected {:?}",
             obs.setup_order_after, obs.expected_setup_order
-        )));
-    }
-    if obs.setup_focus_after != obs.expected_setup_focus {
-        return Err(StepError::Assertion(format!(
-            "setup focus {:?} != expected {:?}",
-            obs.setup_focus_after, obs.expected_setup_focus
         )));
     }
     if !obs.carryover_op_dirty {
@@ -474,29 +466,61 @@ pub fn verify_same_section_reorder_observations(
             obs.op_order_after, obs.rest_op_dirty
         )));
     }
-    if obs.sketch_order_after != obs.expected_sketch_order
-        || obs.sketch_focus_after != Some(InspectorFocus::Sketch { sketch_idx: 1 })
-    {
+    if obs.sketch_order_after != obs.expected_sketch_order {
         return Err(StepError::Assertion(format!(
-            "sketch reorder failed (order={:?}, focus={:?})",
-            obs.sketch_order_after, obs.sketch_focus_after
+            "sketch reorder order mismatch: {:?} != {:?}",
+            obs.sketch_order_after, obs.expected_sketch_order
         )));
     }
-    if obs.avoid_order_after != obs.expected_avoid_order
-        || obs.avoid_focus_after != Some(InspectorFocus::KeepOutRegion { region_idx: 0 })
-    {
+    if obs.avoid_order_after != obs.expected_avoid_order {
         return Err(StepError::Assertion(format!(
-            "keep-out region reorder failed (order={:?}, focus={:?})",
-            obs.avoid_order_after, obs.avoid_focus_after
+            "keep-out region reorder order mismatch: {:?} != {:?}",
+            obs.avoid_order_after, obs.expected_avoid_order
         )));
     }
-    if obs.fixture_order_after != obs.expected_fixture_order || obs.fixture_sel_after != Some(1) {
+    if obs.fixture_order_after != obs.expected_fixture_order {
         return Err(StepError::Assertion(format!(
-            "fixture reorder failed (order={:?}, sel={:?})",
-            obs.fixture_order_after, obs.fixture_sel_after
+            "fixture reorder order mismatch: {:?} != {:?}",
+            obs.fixture_order_after, obs.expected_fixture_order
         )));
     }
     Ok(())
+}
+
+pub fn verify_same_section_reorder_focus(obs: &DragReorderObservations) -> Result<(), StepError> {
+    if obs.setup_focus_after != obs.expected_setup_focus {
+        return Err(StepError::Assertion(format!(
+            "setup focus {:?} != expected {:?}",
+            obs.setup_focus_after, obs.expected_setup_focus
+        )));
+    }
+    if obs.sketch_focus_after != Some(InspectorFocus::Sketch { sketch_idx: 1 }) {
+        return Err(StepError::Assertion(format!(
+            "sketch reorder focus mismatch: {:?}",
+            obs.sketch_focus_after
+        )));
+    }
+    if obs.avoid_focus_after != Some(InspectorFocus::KeepOutRegion { region_idx: 0 }) {
+        return Err(StepError::Assertion(format!(
+            "keep-out region reorder focus mismatch: {:?}",
+            obs.avoid_focus_after
+        )));
+    }
+    if obs.fixture_sel_after != Some(1) {
+        return Err(StepError::Assertion(format!(
+            "fixture reorder selection mismatch: {:?}",
+            obs.fixture_sel_after
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_same_section_reorder_observations(
+    obs: &DragReorderObservations,
+) -> Result<(), StepError> {
+    verify_same_section_reorder_order(obs)?;
+    verify_same_section_reorder_focus(obs)
 }
 
 /// Verifies every cross-section drop attempt was rejected (`None`).
@@ -524,8 +548,16 @@ pub fn verify_drag_reorder_observations(obs: &DragReorderObservations) -> Result
     verify_cross_section_drops_rejected(obs)
 }
 
-pub(super) fn then_verify_same_section_reordering(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_same_section_reorder_observations(&world.gui_state.drag_obs)
+pub(super) fn then_verify_same_section_reorder_order(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    verify_same_section_reorder_order(&world.gui_state.drag_obs)
+}
+
+pub(super) fn then_verify_same_section_reorder_focus(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    verify_same_section_reorder_focus(&world.gui_state.drag_obs)
 }
 
 pub(super) fn then_verify_cross_section_drops_rejected(

@@ -494,20 +494,32 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
     // Settings & Project Properties
     reg.when(
-        "I open the Application Settings dialog and switch theme, display units, and startup preferences",
+        "I switch theme, display units, and startup preferences in the Application Settings dialog",
         when_configure_application_settings_dialog,
     );
     reg.when(
-        "I open the Project Properties dialog and update the project name and workpiece material",
+        "I update the project name and workpiece material in the Project Properties dialog",
         when_update_project_properties_dialog,
     );
     reg.then(
-        "the Application Settings dialog stays within 1 px drift across 10 frames, switches theme and units, and renders MCP controls",
-        then_verify_settings_modal_only,
+        "the Application Settings dialog stays within 1 px drift across 10 frames",
+        then_verify_settings_modal_stability,
     );
     reg.then(
-        "the Project Properties dialog stays within 1 px drift across 10 frames and saves the updated project name and material",
-        then_verify_project_properties_modal_only,
+        "Application Settings switches theme and display units",
+        then_verify_settings_theme_and_units,
+    );
+    reg.then(
+        "Application Settings renders MCP controls",
+        then_verify_settings_mcp_controls,
+    );
+    reg.then(
+        "the Project Properties dialog stays within 1 px drift across 10 frames",
+        then_verify_project_properties_stability,
+    );
+    reg.then(
+        "Project Properties saves the updated project name and material",
+        then_verify_project_properties_saved,
     );
 
     // Workholding wizards & Mesh/Vector import modals (Scenario Outlines)
@@ -538,7 +550,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
     // Sketch Inspector interactive authoring
     reg.when(
-        "I author 6 snapped 2D entities in the Sketch Inspector on a 5 mm grid",
+        "I author 6 snapped 2D entities in the Sketch Inspector on the snap grid",
         when_author_snapped_sketch_entities,
     );
     reg.when(

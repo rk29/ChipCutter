@@ -13,7 +13,8 @@ Feature: 3D Adaptive Roughing Step-Ups, Cavity Entry, Rest Machining, and Valida
     And the operation uses fine-stepup-and-detect-flats-adaptive-3d
     When I generate toolpaths for the setup
     And I run stock simulation
-    Then the fine step-up and flat-detecting 3D Adaptive operation inserts intermediate terrace passes and exact flat-plateau levels
+    Then the fine step-up 3D Adaptive operation inserts intermediate terrace passes
+    And the flat-detecting 3D Adaptive operation lands on exact flat-plateau levels
     And setup stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: 3D Adaptive roughing inside an enclosed 3D cavity enters via a helical ramp and honors full-clearance retracts

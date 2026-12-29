@@ -5,9 +5,10 @@ use crate::{
     driver::cli_command_coverage_types::*,
     registry::StepError,
     steps::params::{
-        CliOpStrategyFamily, CliProfileDomain, CliStockMode, CliTransformScope,
-        WorkholdingFixtureKind, WorkholdingWizardKind,
+        CliInspectFormatKind, CliOpStrategyFamily, CliProfileDomain, CliStockMode,
+        CliTransformScope, WorkholdingFixtureKind, WorkholdingWizardKind,
     },
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -145,7 +146,12 @@ pub(super) fn then_tools_project_contains_dovetail(world: &mut BddWorld) -> Resu
     Ok(())
 }
 
-pub(super) fn then_tools_project_edit_flat(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_tools_project_edit_flat(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let expected_dia = args.var_num("dia")?;
+    let expected_flutes = args.var_int("flutes")? as u32;
     let Some(CliCommandCoverageOutcome::ToolsProjectEdit(out)) =
         world.cli_command_coverage.last_outcome.clone()
     else {
@@ -154,16 +160,12 @@ pub(super) fn then_tools_project_edit_flat(world: &mut BddWorld) -> Result<(), S
         ));
     };
     world.record_observation("edited_tool_id", out.edited_tool_id.clone());
-    if out.edited_tool_id != "t_flat_r2"
-        || (out.persisted_diameter_mm - 7.5).abs() > 1e-6
-        || out.persisted_flutes != 4
-        || !out.inspect_human_non_empty
-    {
-        return Err(StepError::Assertion(format!(
-            "CLI tools project edit check failed: {out:?}"
-        )));
-    }
-    Ok(())
+    world.record_observation(
+        "persisted_diameter_mm",
+        format!("{:.3}", out.persisted_diameter_mm),
+    );
+    world.record_observation("persisted_flutes", out.persisted_flutes.to_string());
+    verify_r2_tools_project_edit_flat(&out, expected_dia, expected_flutes)
 }
 
 pub(super) fn then_tools_global_lists_cutter(world: &mut BddWorld) -> Result<(), StepError> {
@@ -254,18 +256,18 @@ pub(super) fn then_preset_derived_present(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-pub(super) fn then_preset_overwritten_rpm(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_preset_overwritten_rpm(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let expected_rpm = args.var_int("rpm")? as f64;
     let Some(CliCommandCoverageOutcome::PresetsCrud(out)) =
         world.cli_command_coverage.last_outcome.clone()
     else {
         return Err(StepError::MissingState("cli_r2.presets_crud".to_string()));
     };
-    if !out.overwrite_succeeded || (out.persisted_rpm - 10_500.0).abs() > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "CLI overwritten preset RPM mismatch: {out:?}"
-        )));
-    }
-    Ok(())
+    world.record_observation("persisted_rpm", format!("{:.1}", out.persisted_rpm));
+    verify_r2_preset_overwritten_rpm(&out, expected_rpm)
 }
 
 pub(super) fn then_preset_deleted_absent(world: &mut BddWorld) -> Result<(), StepError> {
@@ -767,7 +769,11 @@ pub(super) fn then_keepout_ko_box_1_present(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-pub(super) fn then_keepout_ko_box_1_clearance(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_keepout_ko_box_1_clearance(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let expected_radial = args.var_num("radial")?;
     let Some(CliCommandCoverageOutcome::KeepoutLifecycle(out)) =
         world.cli_command_coverage.last_outcome.clone()
     else {
@@ -775,13 +781,11 @@ pub(super) fn then_keepout_ko_box_1_clearance(world: &mut BddWorld) -> Result<()
             "cli_r2.keepout_lifecycle".to_string(),
         ));
     };
-    if (out.radial_clearance_mm - 1.5).abs() > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "CLI keepout radial clearance {:.3} != 1.5",
-            out.radial_clearance_mm
-        )));
-    }
-    Ok(())
+    world.record_observation(
+        "radial_clearance_mm",
+        format!("{:.3}", out.radial_clearance_mm),
+    );
+    verify_r2_keepout_clearance(&out, expected_radial)
 }
 
 pub(super) fn then_keepout_applied_to_setup(world: &mut BddWorld) -> Result<(), StepError> {
@@ -939,7 +943,10 @@ pub(super) fn then_filtered_generate_cl_bundle(world: &mut BddWorld) -> Result<(
     verify_r2_filtered_generate_cl(&out)
 }
 
-pub(super) fn then_inspect_formats(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_inspect_single_format(
+    world: &mut BddWorld,
+    format: CliInspectFormatKind,
+) -> Result<(), StepError> {
     let Some(CliCommandCoverageOutcome::InspectFormats(out)) =
         world.cli_command_coverage.last_outcome.clone()
     else {
@@ -947,7 +954,8 @@ pub(super) fn then_inspect_formats(world: &mut BddWorld) -> Result<(), StepError
             "cli_r2.inspect_formats".to_string(),
         ));
     };
-    verify_r2_inspect_formats(&out)
+    world.record_observation("inspected_kind", out.inspected_kind.clone());
+    verify_r2_inspect_single_format(&out, format)
 }
 
 pub(super) fn then_advisor_strict_failed(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1068,7 +1076,7 @@ pub(super) fn then_validate_physics_json(world: &mut BddWorld) -> Result<(), Ste
     verify_r2_validate_pass(&out)
 }
 
-pub(super) fn then_simulate_probes_metrics(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_simulate_tridexel_probes(world: &mut BddWorld) -> Result<(), StepError> {
     let Some(CliCommandCoverageOutcome::SimulateMetrology(out)) =
         world.cli_command_coverage.last_outcome.clone()
     else {
@@ -1077,16 +1085,41 @@ pub(super) fn then_simulate_probes_metrics(world: &mut BddWorld) -> Result<(), S
         ));
     };
     world.record_observation("tridexel_ray_hits", out.tridexel_ray_hits.to_string());
-    if out.tridexel_ray_hits == 0
-        || out.heightmap_ray_hits == 0
-        || !out.smooth_preview_present
-        || !out.surface_finish_present
-    {
-        return Err(StepError::Assertion(format!(
-            "CLI simulate probes/metrics failed: {out:?}"
-        )));
-    }
-    Ok(())
+    verify_r2_sim_tridexel_probes(&out)
+}
+
+pub(super) fn then_simulate_heightmap_probes(world: &mut BddWorld) -> Result<(), StepError> {
+    let Some(CliCommandCoverageOutcome::SimulateMetrology(out)) =
+        world.cli_command_coverage.last_outcome.clone()
+    else {
+        return Err(StepError::MissingState(
+            "cli_r2.simulate_metrology".to_string(),
+        ));
+    };
+    world.record_observation("heightmap_ray_hits", out.heightmap_ray_hits.to_string());
+    verify_r2_sim_heightmap_probes(&out)
+}
+
+pub(super) fn then_simulate_smooth_preview(world: &mut BddWorld) -> Result<(), StepError> {
+    let Some(CliCommandCoverageOutcome::SimulateMetrology(out)) =
+        world.cli_command_coverage.last_outcome.clone()
+    else {
+        return Err(StepError::MissingState(
+            "cli_r2.simulate_metrology".to_string(),
+        ));
+    };
+    verify_r2_sim_smooth_preview(&out)
+}
+
+pub(super) fn then_simulate_surface_finish(world: &mut BddWorld) -> Result<(), StepError> {
+    let Some(CliCommandCoverageOutcome::SimulateMetrology(out)) =
+        world.cli_command_coverage.last_outcome.clone()
+    else {
+        return Err(StepError::MissingState(
+            "cli_r2.simulate_metrology".to_string(),
+        ));
+    };
+    verify_r2_sim_surface_finish(&out)
 }
 
 pub(super) fn then_simulate_stock_stl(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1097,7 +1130,7 @@ pub(super) fn then_simulate_stock_stl(world: &mut BddWorld) -> Result<(), StepEr
             "cli_r2.simulate_metrology".to_string(),
         ));
     };
-    verify_r2_simulate_metrology(&out)
+    verify_r2_sim_stock_stl(&out)
 }
 
 pub(super) fn then_carryover_build_banner(world: &mut BddWorld) -> Result<(), StepError> {

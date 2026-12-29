@@ -42,4 +42,5 @@ Feature: Global Tool Library Availability and Physics-Derived Material Presets
     And available cutters have been inspected across machine profiles
     When I assign non-preferred built-in and custom global cutters to operations on the active machine
     And I switch the project to another machine profile and assign the custom global cutter to a new operation
-    Then non-preferred built-in and custom global cutters remain available and assignable across machine switches
+    Then non-preferred built-in cutters remain available across machine switches
+    And custom global cutters remain assignable across machine switches

@@ -7,29 +7,30 @@ Feature: Command-Line 2D Sketch Authoring, Cutter Geometry Library, and Cutting 
   Scenario: Command-line sketch creation and primitive authoring rebuild closed regions
     Given a pocketed-plate 3D model
     And a 3-axis setup with rectangular-box stock
-    When I create a setup-anchored 2D sketch and add rectangle, circle, and bolt-circle entities via the command-line
+    When I create a setup-anchored 2D sketch via the command-line
+    And I author geometric primitives in the setup-anchored sketch via the command-line
     Then the command-line sketch inspection reports at least 3 entities, 1 closed region, and 4 bolt holes
 
   Scenario: Command-line sketch move-entity translates an authored sketch entity
     Given a pocketed-plate 3D model
     And a 3-axis setup with rectangular-box stock
-    And a setup-anchored 2D sketch sk_edit with rectangle entity e_rect_1 exists
-    When I move sketch entity e_rect_1 via the command-line
-    Then sketch entity e_rect_1 persists its translated position
+    And an editable setup-anchored 2D sketch with a rectangle entity exists
+    When I move the rectangle sketch entity via the command-line
+    Then the rectangle sketch entity persists its translated position
 
   Scenario: Command-line sketch set-construction toggles construction state on an entity
     Given a pocketed-plate 3D model
     And a 3-axis setup with rectangular-box stock
-    And a setup-anchored 2D sketch sk_edit with rectangle entity e_rect_1 exists
-    When I enable construction state on sketch entity e_rect_1 via the command-line
-    Then sketch entity e_rect_1 is marked as construction geometry
+    And an editable setup-anchored 2D sketch with a rectangle entity exists
+    When I enable construction state on the rectangle sketch entity via the command-line
+    Then the rectangle sketch entity is marked as construction geometry
 
   Scenario: Command-line sketch remove-entity deletes an authored sketch entity
     Given a pocketed-plate 3D model
     And a 3-axis setup with rectangular-box stock
-    And a setup-anchored 2D sketch sk_edit with rectangle entity e_rect_1 exists
-    When I remove sketch entity e_rect_1 via the command-line
-    Then sketch entity e_rect_1 is absent from sketch sk_edit
+    And an editable setup-anchored 2D sketch with a rectangle entity exists
+    When I remove the rectangle sketch entity via the command-line
+    Then the rectangle sketch entity is absent from the editable 2D sketch
 
   Scenario: Command-line sketch feature extraction returns aligned 2D features
     Given a pocketed-plate 3D model
@@ -48,47 +49,49 @@ Feature: Command-Line 2D Sketch Authoring, Cutter Geometry Library, and Cutting 
     And a 3-axis setup with rectangular-box stock
     When I extract features from a vertical side-face sketch via the command-line
     Then the command-line feature extraction exits non-zero
-    And the command-line feature extraction reports error kind sketch_not_aligned_with_setup_z
+    And the command-line feature extraction reports error kind sketch-not-aligned-with-setup-z
 
   Scenario: Command-line tool library adds a specialty dovetail cutter to the project
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     When I add a dovetail specialty cutter to the project tool library via the command-line
-    Then the project tool library contains cutter t_dove_r2
+    Then the project tool library contains the added dovetail specialty cutter
 
   Scenario: Command-line tool library edits persisted cutter dimensions and flute count
-    Given a prismatic-block 3D model
+    Given a variable "cutter_dia" with an arbitrary value between 4.0 and 10.0
+    And a variable "flute_count" with an arbitrary integer between 2 and 6
+    And a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    And flat cutter t_flat_r2 exists in the project tool library
-    When I edit project cutter t_flat_r2 via the command-line
-    Then project cutter t_flat_r2 persists diameter 7.5 mm and 4 flutes
+    And a flat-endmill cutter exists in the project tool library
+    When I edit the project flat-endmill cutter to diameter $cutter_dia mm and $flute_count flutes via the command-line
+    Then the project flat-endmill cutter persists diameter $cutter_dia mm and $flute_count flutes
 
   Scenario: Command-line global tool library adds a custom cutter
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I add cutter g_flat_1 to the global tool library via the command-line
-    Then the global tool library lists cutter g_flat_1
+    When I add a custom flat-endmill cutter to the global tool library via the command-line
+    Then the global tool library lists the custom flat-endmill cutter
 
   Scenario: Command-line global tool library filters preferred cutters for a machine
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    And cutter g_flat_1 exists in the global tool library
+    And a custom flat-endmill cutter exists in the global tool library
     When I list preferred global cutters for carvera-air via the command-line
     Then the global tool library JSON reports at least 1 preferred cutter
 
   Scenario: Command-line global tool library duplicates an existing cutter
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    And cutter g_flat_1 exists in the global tool library
-    When I duplicate global cutter g_flat_1 via the command-line
+    And a custom flat-endmill cutter exists in the global tool library
+    When I duplicate the custom global flat-endmill cutter via the command-line
     Then the global tool library contains the duplicated cutter
 
   Scenario: Command-line global tool library removes an existing cutter
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    And cutter g_flat_1 exists in the global tool library
-    When I remove cutter g_flat_1 from the global tool library via the command-line
-    Then cutter g_flat_1 is absent from the global tool library
+    And a custom flat-endmill cutter exists in the global tool library
+    When I remove the custom flat-endmill cutter from the global tool library via the command-line
+    Then the custom flat-endmill cutter is absent from the global tool library
 
   Scenario: Command-line tool library rejects unknown cutter types and duplicate tool IDs
     Given a prismatic-block 3D model
@@ -100,37 +103,38 @@ Feature: Command-Line 2D Sketch Authoring, Cutter Geometry Library, and Cutting 
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I add manual cutting preset al_manual_sfm via the command-line
-    Then the project cutter contains cutting preset al_manual_sfm
+    When I add a manual cutting preset via the command-line
+    Then the project cutter contains the manual cutting preset
 
   Scenario: Command-line cutting preset add derives a material-based preset
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I derive cutting preset al_derived_ovr via the command-line
-    Then the project cutter contains cutting preset al_derived_ovr
+    When I derive a material cutting preset via the command-line
+    Then the project cutter contains the derived cutting preset
 
   Scenario: Command-line cutting preset add overwrites an existing preset
-    Given a prismatic-block 3D model
+    Given a variable "target_rpm" with an arbitrary integer between 8000 and 18000
+    And a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    And manual preset al_manual_sfm exists on the project cutter
-    When I overwrite cutting preset al_manual_sfm with 10500 RPM via the command-line
-    Then cutting preset al_manual_sfm persists 10500 RPM
+    And a manual cutting preset exists on the project cutter
+    When I overwrite the manual cutting preset with $target_rpm RPM via the command-line
+    Then the manual cutting preset persists $target_rpm RPM
 
   Scenario: Command-line cutting preset delete removes an existing preset
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    And derived preset al_derived_ovr exists on the project cutter
-    When I delete cutting preset al_derived_ovr via the command-line
-    Then cutting preset al_derived_ovr is absent from the project cutter
+    And a derived cutting preset exists on the project cutter
+    When I delete the derived cutting preset via the command-line
+    Then the derived cutting preset is absent from the project cutter
 
   Scenario: Command-line speeds-and-feeds calculator applies radial chip thinning when stepover is narrow
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I run command-line speeds-and-feeds calculations at narrow and wide radial engagements
+    When I run command-line chip-thinning calculations at narrow and wide radial engagements
     Then the command-line calculator JSON reports a boosted chip-thinning multiplier at narrow engagement
     And the command-line calculator JSON reports unity multiplier at wide engagement
 

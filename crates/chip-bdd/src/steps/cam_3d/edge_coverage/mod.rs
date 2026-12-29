@@ -19,11 +19,13 @@ use crate::registry::StepRegistry;
 pub use rotary_stock_compose::{
     verify_b_axis_y_cylinder_rotary, verify_composed_multipart_toolpath_spans_both,
     verify_facing_covers_aligned_fixed_box_stock, verify_full_turn_box_spiral_multi_radial_passes,
-    verify_partial_sector_spiral_window, verify_rotary2linear_step_window,
+    verify_partial_sector_spiral_window, verify_rotary2linear_step_angular_sector_report,
+    verify_rotary2linear_step_u_window_report, verify_rotary2linear_step_window,
 };
 #[cfg(test)]
 pub use undercut_deburr_tools::{
-    verify_blind_slot_entry_bore_and_multipass, verify_blind_slot_rejection_error,
+    verify_blind_slot_entry_bore, verify_blind_slot_entry_bore_and_multipass,
+    verify_blind_slot_multipass, verify_blind_slot_rejection_error,
     verify_explicit_deburr_bore_and_open_chain, verify_fusion_coolant_modes,
     verify_fusion_zero_diameter_skipped, verify_parallel_3d_clears_cad_face_avoid_region,
     verify_rapid_fixture_routing_lifted_over_clamp, verify_single_specialty_fusion_cutter,

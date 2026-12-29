@@ -86,13 +86,14 @@ impl CliDriver {
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliCommandCoverageOutcome, StepError> {
         match action {
-            CliCommandCoverageAction::SketchCreateAndAuthorPrimitives => {
+            CliCommandCoverageAction::SketchCreateSetupXy => {
                 Ok(CliCommandCoverageOutcome::SketchPrimitives(
-                    self.r2_sketch_create_and_author_primitives(
-                        project,
-                        model_bytes,
-                        extra_model_files,
-                    )?,
+                    self.r2_sketch_create_setup_xy(project, model_bytes, extra_model_files)?,
+                ))
+            }
+            CliCommandCoverageAction::SketchAuthorPrimitives => {
+                Ok(CliCommandCoverageOutcome::SketchPrimitives(
+                    self.r2_sketch_author_primitives(project, model_bytes, extra_model_files)?,
                 ))
             }
             CliCommandCoverageAction::SketchMoveEntity => {
@@ -130,11 +131,18 @@ impl CliDriver {
                     self.r2_tools_project_add_dovetail(project, model_bytes, extra_model_files)?,
                 ))
             }
-            CliCommandCoverageAction::ToolsProjectEditFlat => {
-                Ok(CliCommandCoverageOutcome::ToolsProjectEdit(
-                    self.r2_tools_project_edit_flat(project, model_bytes, extra_model_files)?,
-                ))
-            }
+            CliCommandCoverageAction::ToolsProjectEditFlat {
+                diameter_mm,
+                flutes,
+            } => Ok(CliCommandCoverageOutcome::ToolsProjectEdit(
+                self.r2_tools_project_edit_flat(
+                    diameter_mm,
+                    flutes,
+                    project,
+                    model_bytes,
+                    extra_model_files,
+                )?,
+            )),
             CliCommandCoverageAction::ToolsGlobalSeedFlat => {
                 self.r2_tools_global_seed_flat()?;
                 Ok(CliCommandCoverageOutcome::Seeded)
@@ -166,11 +174,14 @@ impl CliDriver {
                     self.r2_tools_preset_add_derived(project, model_bytes, extra_model_files)?,
                 ))
             }
-            CliCommandCoverageAction::ToolsPresetOverwriteManual => {
-                Ok(CliCommandCoverageOutcome::PresetsCrud(
-                    self.r2_tools_preset_overwrite_manual(project, model_bytes, extra_model_files)?,
-                ))
-            }
+            CliCommandCoverageAction::ToolsPresetOverwriteManual { rpm } => Ok(
+                CliCommandCoverageOutcome::PresetsCrud(self.r2_tools_preset_overwrite_manual(
+                    rpm,
+                    project,
+                    model_bytes,
+                    extra_model_files,
+                )?),
+            ),
             CliCommandCoverageAction::ToolsPresetDeleteDerived => {
                 Ok(CliCommandCoverageOutcome::PresetsCrud(
                     self.r2_tools_preset_delete_derived(project, model_bytes, extra_model_files)?,
@@ -197,9 +208,14 @@ impl CliDriver {
                     self.r2_setup_configure_stock(mode, project, model_bytes, extra_model_files)?,
                 ))
             }
-            CliCommandCoverageAction::SetupConfigureWcsPinAndAlign => {
+            CliCommandCoverageAction::SetupProbeWcsDatumPin => {
                 Ok(CliCommandCoverageOutcome::WcsPinAlign(
-                    self.r2_setup_wcs_pin_and_align(project, model_bytes, extra_model_files)?,
+                    self.r2_setup_probe_wcs_datum_pin(project, model_bytes, extra_model_files)?,
+                ))
+            }
+            CliCommandCoverageAction::SetupAlignWcsToModelFace => {
+                Ok(CliCommandCoverageOutcome::WcsPinAlign(
+                    self.r2_setup_align_wcs_face(project, model_bytes, extra_model_files)?,
                 ))
             }
             CliCommandCoverageAction::SetupCarryoverLink => {
@@ -374,11 +390,16 @@ impl CliDriver {
                     self.r2_keepout_add_box(project, model_bytes, extra_model_files)?,
                 ))
             }
-            CliCommandCoverageAction::KeepoutEditClearance => {
-                Ok(CliCommandCoverageOutcome::KeepoutLifecycle(
-                    self.r2_keepout_edit_clearance(project, model_bytes, extra_model_files)?,
-                ))
-            }
+            CliCommandCoverageAction::KeepoutEditClearance {
+                radial_clearance_mm,
+            } => Ok(CliCommandCoverageOutcome::KeepoutLifecycle(
+                self.r2_keepout_edit_clearance(
+                    radial_clearance_mm,
+                    project,
+                    model_bytes,
+                    extra_model_files,
+                )?,
+            )),
             CliCommandCoverageAction::KeepoutApplyToSetup => {
                 Ok(CliCommandCoverageOutcome::KeepoutLifecycle(
                     self.r2_keepout_apply_to_setup(project, model_bytes, extra_model_files)?,
@@ -427,9 +448,9 @@ impl CliDriver {
                     self.r2_pipeline_filtered_generate_cl(project, model_bytes, extra_model_files)?,
                 ))
             }
-            CliCommandCoverageAction::PipelineInspectStepMeshSvg => {
+            CliCommandCoverageAction::PipelineInspectFormat(fmt) => {
                 Ok(CliCommandCoverageOutcome::InspectFormats(
-                    self.r2_pipeline_inspect_formats(project, model_bytes, extra_model_files)?,
+                    self.r2_pipeline_inspect_format(fmt, project, model_bytes, extra_model_files)?,
                 ))
             }
             CliCommandCoverageAction::PipelineAdvisorStrictCheck => {
@@ -488,9 +509,14 @@ impl CliDriver {
                     )?,
                 ))
             }
-            CliCommandCoverageAction::PipelineSimulateRayProbesAndFinish => {
+            CliCommandCoverageAction::PipelineSimulateTriDexel => {
                 Ok(CliCommandCoverageOutcome::SimulateMetrology(
-                    self.r2_pipeline_simulate_metrology(project, model_bytes, extra_model_files)?,
+                    self.r2_pipeline_simulate_tridexel(project, model_bytes, extra_model_files)?,
+                ))
+            }
+            CliCommandCoverageAction::PipelineSimulateHeightmap => {
+                Ok(CliCommandCoverageOutcome::SimulateMetrology(
+                    self.r2_pipeline_simulate_heightmap(project, model_bytes, extra_model_files)?,
                 ))
             }
             CliCommandCoverageAction::PipelineBuildMultiSetupCarryover => {

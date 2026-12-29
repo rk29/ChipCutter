@@ -12,6 +12,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<CliStockMode>();
     reg.register_param::<CliTransformScope>();
     reg.register_param::<CliProfileDomain>();
+    reg.register_param::<CliInspectFormatKind>();
     reg.register_param::<CliOpStrategyFamily>();
     reg.register_param::<McpBackplotStockKind>();
 }
@@ -489,6 +490,41 @@ impl StepParam for CliOpStrategyFamily {
             "3d-surfacing" => Some(Self::Surfacing3d),
             "specialty-cutting" => Some(Self::SpecialtyCutting),
             "rotary-indexing" => Some(Self::RotaryIndexing),
+            _ => None,
+        }
+    }
+}
+
+// ── CliInspectFormatKind ─────────────────────────────────────────────────────────────────────────
+
+/// File format inspected via `chipcutter inspect` CLI subcommand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum CliInspectFormatKind {
+    Step,
+    Mesh,
+    Vector2d,
+}
+
+impl CliInspectFormatKind {
+    #[must_use]
+    pub const fn expected_json_kind(self) -> &'static str {
+        match self {
+            Self::Step => "step",
+            Self::Mesh => "mesh",
+            Self::Vector2d => "vector_2d",
+        }
+    }
+}
+
+impl StepParam for CliInspectFormatKind {
+    const TYPE_NAME: &'static str = "CliInspectFormatKind";
+    const VARIANTS: &'static [&'static str] = &["step", "mesh", "vector-2d"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "step" => Some(Self::Step),
+            "mesh" => Some(Self::Mesh),
+            "vector-2d" => Some(Self::Vector2d),
             _ => None,
         }
     }

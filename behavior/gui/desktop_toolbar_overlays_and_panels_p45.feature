@@ -7,7 +7,9 @@ Feature: Desktop quick toolbar, rotary and GPU viewport overlays, specialty insp
   Scenario: Quick toolbar buttons, cancel generation log, and Revision v2 reload banner update workspace state
     Given an open desktop workspace
     When I invoke quick toolbar actions, cancel generation, and reload Revision v2
-    Then the toolbar creates a sketch and at least 2 operations, logs cancellation, and renders the reload banner with 0 exotic glyphs
+    Then the quick toolbar creates a sketch and at least 2 operations
+    And generation cancellation is logged with the reload banner rendered
+    And the quick toolbar renders with 0 exotic glyphs
 
   Scenario: Built-in pure-2D and 3D catalog sample loaders populate workspace models and sketches
     Given an open desktop workspace
@@ -40,13 +42,17 @@ Feature: Desktop quick toolbar, rotary and GPU viewport overlays, specialty insp
 
   Scenario: Project Browser models and tools sections render multi-body assemblies, fixture and transform badges, and tool catalogs
     Given an open desktop workspace
-    When I inspect multi-body STEP assemblies, fixture and transform badges, and tools sections in the Project Browser
-    Then multi-body rows, Fixture and Xf badges, Models add menu, and Project Tools render with 0 exotic glyphs
+    When I inspect multi-body STEP assemblies, badges, and tools sections in the Project Browser
+    Then Project Browser renders multi-body rows with Fixture and Xf badges
+    And Project Browser renders the Models add menu and Project Tools
+    And Project Browser sections render with 0 exotic glyphs
 
   Scenario: Application Settings MCP client guides and Project Properties custom materials render with stable layout
     Given an open desktop workspace
     When I open MCP Server settings, generate a token, and inspect a custom workpiece material
-    Then Settings stays within 1 px drift across 10 frames, renders MCP guides and token, and displays the custom material with 0 exotic glyphs
+    Then Application Settings stays within 1 px drift across 10 frames
+    And Application Settings renders MCP guides and a generated token
+    And Project Properties displays the custom material with 0 exotic glyphs
 
   Scenario: Post Profile Inspector clones a 4-axis profile and renders all 4 editable tabs within 1 px drift
     Given an open desktop workspace
@@ -65,13 +71,17 @@ Feature: Desktop quick toolbar, rotary and GPU viewport overlays, specialty insp
 
   Scenario: Live GUI automation bridge focuses all 7 entity kinds and runs background generation, simulation, and export jobs
     Given an open desktop workspace
-    When I focus all 7 workspace entity kinds and run live GUI bridge generate, simulate, and export jobs
-    Then all 7 focus targets succeed, background jobs emit STL, report, and G-code files, and finish breakdown renders with 0 exotic glyphs
+    When I run live GUI bridge focus, generation, and export jobs
+    Then all 7 live GUI bridge focus targets succeed
+    And background jobs emit STL, report, and G-code files
+    And the finish breakdown renders with 0 exotic glyphs
 
   Scenario: Viewport Lay Flat face picks and Align Edge picks orient single-part and multi-part setups
     Given an open desktop workspace
-    When I apply viewport Lay Flat face picks and Align Edge picks across single-part and multi-part setups
-    Then single-part and multi-part Lay Flat and Align Edge picks push at least 2 history entries with 0 exotic glyphs
+    When I apply Lay Flat and Align Edge viewport picks across setups
+    Then single-part Lay Flat and Align Edge orientation picks apply
+    And multi-part Lay Flat and Align Edge orientation picks apply
+    And viewport orientation picks push at least 2 history entries with 0 exotic glyphs
 
   Scenario: Undoing a viewport orientation pick decrements document history depth by 1
     Given an open desktop workspace
@@ -82,7 +92,9 @@ Feature: Desktop quick toolbar, rotary and GPU viewport overlays, specialty insp
   Scenario: Command Palette commands, bottom status bar controls, and Diagnostics Log severity filters update workspace state
     Given an open desktop workspace
     When I execute Command Palette commands, inspect the bottom status bar, and filter Diagnostics Log severities
-    Then at least 40 commands run, 15 ops are created, status bar and 4 modes render, and 2 Diagnostics filters toggle with 0 exotic glyphs
+    Then at least 40 Command Palette commands run and create 15 operations
+    And the bottom status bar and 4 workspace modes render
+    And at least 2 Diagnostics Log filters toggle with 0 exotic glyphs
 
   Scenario Outline: Interactive <modal> modal option toggles update previews with stable layout
     Given an open desktop workspace

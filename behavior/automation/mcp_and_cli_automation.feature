@@ -6,15 +6,19 @@ Feature: Local CAM automation and desktop assistant collaboration
 
   Scenario: Write-enabled local automation server authors, verifies, and posts a machining job
     Given a randomized valid flat-plate machining job specification for automated CAM authoring
-    When I author and save the machining job through the write-enabled local automation server
-    And I validate, simulate, and build G-code for the automated machining job through the local automation server
-    Then write-enabled automation passes project validation and stock simulation with zero rapid crashes or gouges
+    And the machining job has been authored through the local automation server
+    When I verify the automated machining job through the local automation server
+    And I build G-code for the automated machining job through the local automation server
+    Then write-enabled automation passes project validation
+    And write-enabled automation passes stock simulation with zero rapid crashes or gouges
     And automated G-code generation writes at least 1 G-code file and a build summary
 
   Scenario: Local automation server rejects unauthenticated binds, unauthorized requests, and cross-origin requests
     Given a local automation server configured with access token protection and an active machining project
-    When I attempt an unauthenticated network bind and send unauthorized and cross-origin edit requests
-    Then unauthenticated network binds, HTTP 401 unauthorized requests, and HTTP 403 cross-origin requests are refused without modifying the project
+    When I probe transport security guards on the local automation server
+    Then unauthenticated non-loopback network binds are refused
+    And unauthorized edit requests return HTTP 401 without modifying the project
+    And cross-origin edit requests return HTTP 403 without modifying the project
 
   Scenario: Local automation server applies an authorized edit request with a valid access token
     Given a local automation server configured with access token protection and an active machining project

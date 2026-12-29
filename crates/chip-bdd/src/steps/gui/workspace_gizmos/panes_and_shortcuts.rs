@@ -799,13 +799,30 @@ pub fn verify_palette_command_executed(cap: &ShortcutsPaletteCapture) -> Result<
 }
 
 /// Pure read-only verifier for top menus & dialog shortcuts.
-pub fn verify_menus_and_dialog_shortcuts(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
-    if !cap.top_menus_and_toolbar_rendered || !cap.shortcuts_toggled_cleanly {
+/// Pure read-only verifier for File/Edit top menu rendering with zero exotic glyphs.
+pub fn verify_menus_rendered_cleanly(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
+    if !cap.top_menus_and_toolbar_rendered {
         return Err(StepError::Assertion(format!(
-            "Top menus / global dialog shortcuts check failed: {cap:?}"
+            "Top File/Edit menus render check failed: {cap:?}"
         )));
     }
     Ok(())
+}
+
+/// Pure read-only verifier for global Settings and Shortcuts Cheatsheet dialog shortcuts.
+pub fn verify_dialog_shortcuts_opened(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
+    if !cap.shortcuts_toggled_cleanly {
+        return Err(StepError::Assertion(format!(
+            "Global dialog shortcuts check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_menus_and_dialog_shortcuts(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
+    verify_menus_rendered_cleanly(cap)?;
+    verify_dialog_shortcuts_opened(cap)
 }
 
 /// Pure read-only verifier for standalone Ctrl+Z undo restoring pre-add baseline.
@@ -871,16 +888,24 @@ pub(super) fn then_verify_palette_command_executed(world: &mut BddWorld) -> Resu
     verify_palette_command_executed(cap)
 }
 
-pub(super) fn then_verify_menus_and_dialog_shortcuts(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+pub(super) fn then_verify_menus_rendered_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .workspace_gizmos
         .shortcuts_palette
         .as_ref()
         .ok_or_else(|| StepError::MissingState("shortcuts_palette".to_string()))?;
-    verify_menus_and_dialog_shortcuts(cap)
+    verify_menus_rendered_cleanly(cap)
+}
+
+pub(super) fn then_verify_dialog_shortcuts_opened(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .shortcuts_palette
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("shortcuts_palette".to_string()))?;
+    verify_dialog_shortcuts_opened(cap)
 }
 
 pub(super) fn then_verify_ctrl_z_restores_baseline(world: &mut BddWorld) -> Result<(), StepError> {

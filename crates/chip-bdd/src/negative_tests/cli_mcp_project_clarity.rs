@@ -1040,6 +1040,7 @@ fn negative_cli_r2_setup_op_workholding_and_pipeline_verifiers() {
     assert!(verify_r2_filtered_generate_cl(&bad).is_err());
 
     let insp = CliR2InspectFormatsOutcome {
+        inspected_kind: "step".to_string(),
         step_kind: "step".to_string(),
         mesh_kind: "mesh".to_string(),
         vector_kind: "vector_2d".to_string(),

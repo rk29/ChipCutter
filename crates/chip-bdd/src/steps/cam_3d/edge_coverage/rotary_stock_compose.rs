@@ -67,8 +67,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_rotary2linear_step_face_edge_axial_parallel,
     );
     reg.then(
-        "the axial-parallel rotary toolpath stays within the projected STEP face and edge axial U window and angular sector",
-        then_rotary2linear_step_window_verified,
+        "the axial-parallel rotary toolpath stays within the projected STEP axial U window",
+        then_rotary2linear_step_u_window_verified,
+    );
+    reg.then(
+        "the axial-parallel rotary toolpath stays within the configured angular sector",
+        then_rotary2linear_step_angular_sector_verified,
     );
 
     // Y-axis relative cylindrical stock B-axis rotary
@@ -792,27 +796,15 @@ fn given_rotary2linear_step_face_edge_axial_parallel(
 /// Verifies STEP face/edge bounded axial-parallel rotary toolpath emits cutting passes strictly
 /// within BOTH the configured angular sector AND the projected STEP face/edge axial U window via
 /// [`ToolpathInspectionReport`].
-pub fn verify_rotary2linear_step_window_report(
+/// Verifies STEP-bounded axial-parallel rotary toolpath stays within the projected axial U window.
+pub fn verify_rotary2linear_step_u_window_report(
     rep: &ToolpathInspectionReport,
-    angle_bounds_deg: (f64, f64),
     u_bounds_mm: (f64, f64),
 ) -> Result<(), StepError> {
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
     if cut_count < 8 {
         return Err(StepError::Assertion(format!(
             "STEP-bounded axial-parallel rotary generated too few cutting segments: {cut_count}"
-        )));
-    }
-    let min_a = rep.rotary_angle_min_deg.ok_or_else(|| {
-        StepError::Assertion("STEP-bounded axial-parallel missing rotary_angle_min_deg".into())
-    })?;
-    let max_a = rep.rotary_angle_max_deg.ok_or_else(|| {
-        StepError::Assertion("STEP-bounded axial-parallel missing rotary_angle_max_deg".into())
-    })?;
-    if min_a < angle_bounds_deg.0 - 2.0 || max_a > angle_bounds_deg.1 + 2.0 {
-        return Err(StepError::Assertion(format!(
-            "STEP-bounded axial-parallel angles [{min_a:.1}°, {max_a:.1}°] exceeded [{:.1}°, {:.1}°]",
-            angle_bounds_deg.0, angle_bounds_deg.1
         )));
     }
     let min_u = rep.cutting_bounds_min_wcs[0];
@@ -825,6 +817,36 @@ pub fn verify_rotary2linear_step_window_report(
         )));
     }
     Ok(())
+}
+
+/// Verifies STEP-bounded axial-parallel rotary toolpath stays within the configured angular sector.
+pub fn verify_rotary2linear_step_angular_sector_report(
+    rep: &ToolpathInspectionReport,
+    angle_bounds_deg: (f64, f64),
+) -> Result<(), StepError> {
+    let min_a = rep.rotary_angle_min_deg.ok_or_else(|| {
+        StepError::Assertion("STEP-bounded axial-parallel missing rotary_angle_min_deg".into())
+    })?;
+    let max_a = rep.rotary_angle_max_deg.ok_or_else(|| {
+        StepError::Assertion("STEP-bounded axial-parallel missing rotary_angle_max_deg".into())
+    })?;
+    if min_a < angle_bounds_deg.0 - 2.0 || max_a > angle_bounds_deg.1 + 2.0 {
+        return Err(StepError::Assertion(format!(
+            "STEP-bounded axial-parallel angles [{min_a:.1}°, {max_a:.1}°] exceeded [{:.1}°, {:.1}°]",
+            angle_bounds_deg.0, angle_bounds_deg.1
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_rotary2linear_step_window_report(
+    rep: &ToolpathInspectionReport,
+    angle_bounds_deg: (f64, f64),
+    u_bounds_mm: (f64, f64),
+) -> Result<(), StepError> {
+    verify_rotary2linear_step_u_window_report(rep, u_bounds_mm)?;
+    verify_rotary2linear_step_angular_sector_report(rep, angle_bounds_deg)
 }
 
 /// Verifies STEP face/edge bounded axial-parallel rotary toolpath emits cutting passes strictly
@@ -876,12 +898,11 @@ pub fn verify_rotary2linear_step_window(
     Ok(())
 }
 
-fn then_rotary2linear_step_window_verified(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_rotary2linear_step_u_window_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let op_idx = world
         .cam_edge_coverage
         .step_rotary_op_idx
         .ok_or_else(|| StepError::MissingState("cam_r1.step_rotary_op_idx".to_string()))?;
-    let angle_bounds_deg = world.cam_edge_coverage.step_rotary_angle_bounds_deg;
     let u_bounds_mm = world.cam_edge_coverage.step_rotary_u_bounds_mm;
     let setup_idx = world.active_setup_idx;
     let rep = world
@@ -890,16 +911,35 @@ fn then_rotary2linear_step_window_verified(world: &mut BddWorld) -> Result<(), S
             StepError::Assertion(format!("STEP-bounded axial-parallel inspect failed: {e}"))
         })?;
     world.record_observation(
-        "r1_step_rotary.u_and_angle",
+        "r1_step_rotary.u",
         format!(
-            "U=[{:.2}, {:.2}] mm, A=[{:?}, {:?}] deg",
-            rep.cutting_bounds_min_wcs[0],
-            rep.cutting_bounds_max_wcs[0],
-            rep.rotary_angle_min_deg,
-            rep.rotary_angle_max_deg
+            "U=[{:.2}, {:.2}] mm",
+            rep.cutting_bounds_min_wcs[0], rep.cutting_bounds_max_wcs[0]
         ),
     );
-    verify_rotary2linear_step_window_report(&rep, angle_bounds_deg, u_bounds_mm)
+    verify_rotary2linear_step_u_window_report(&rep, u_bounds_mm)
+}
+
+fn then_rotary2linear_step_angular_sector_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let op_idx = world
+        .cam_edge_coverage
+        .step_rotary_op_idx
+        .ok_or_else(|| StepError::MissingState("cam_r1.step_rotary_op_idx".to_string()))?;
+    let angle_bounds_deg = world.cam_edge_coverage.step_rotary_angle_bounds_deg;
+    let setup_idx = world.active_setup_idx;
+    let rep = world
+        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, false))?
+        .map_err(|e| {
+            StepError::Assertion(format!("STEP-bounded axial-parallel inspect failed: {e}"))
+        })?;
+    world.record_observation(
+        "r1_step_rotary.angle",
+        format!(
+            "A=[{:?}, {:?}] deg",
+            rep.rotary_angle_min_deg, rep.rotary_angle_max_deg
+        ),
+    );
+    verify_rotary2linear_step_angular_sector_report(&rep, angle_bounds_deg)
 }
 
 // ── Y-axis relative cylindrical stock B-axis rotary ──────────────────────────────────────────────

@@ -80,5 +80,7 @@ Feature: 3D Waterline Z-Level Machining Strategies, Stepdowns, Slope Filtering, 
     And the operation uses waterline-ramped-with-stock-allowance
     When I generate toolpaths for the setup
     And I run stock simulation
-    Then the ramped 3D Waterline operation stays inside the model silhouette, preserves radial and axial stock-to-leave, and descends smoothly along contour-following ramps
+    Then the ramped 3D Waterline operation stays inside the model silhouette
+    And the ramped 3D Waterline operation preserves radial and axial stock-to-leave
+    And the ramped 3D Waterline operation descends smoothly along contour-following ramps
     And setup stock simulation reports zero critical-crashes-or-gouges

@@ -234,7 +234,7 @@ pub fn register(reg: &mut StepRegistry) {
         when_send_stdio_queries,
     );
     reg.when(
-        "I focus the browser item, select the target model, and frame the setup part through desktop automation",
+        "I navigate desktop selection targets through desktop automation",
         when_run_gui_focus_workflow,
     );
     reg.when(
@@ -374,8 +374,16 @@ pub fn register(reg: &mut StepRegistry) {
         then_stdio_transport_returns_consistent_results,
     );
     reg.then(
-        "the desktop workspace focuses the requested browser item, selects the target model, and frames the setup part",
-        then_desktop_focuses_item_model_and_setup_part,
+        "the desktop workspace focuses the requested browser item",
+        then_desktop_focuses_browser_item,
+    );
+    reg.then(
+        "the desktop workspace selects the target model",
+        then_desktop_selects_target_model,
+    );
+    reg.then(
+        "the desktop workspace frames the setup part",
+        then_desktop_frames_setup_part,
     );
     reg.then(
         "the desktop workspace opens the external G-code program in standalone backplot mode with positive removed volume",
@@ -785,18 +793,28 @@ pub fn verify_stdio_transport_capture(cap: &McpStdioTransportCapture) -> Result<
     Ok(())
 }
 
-/// Verifies live desktop focus/select/setup-part capture.
-pub fn verify_gui_focus_and_model_capture(cap: &McpGuiFocusCapture) -> Result<(), StepError> {
+/// Verifies live desktop `gui_focus_item` focused the requested Project Browser item.
+pub fn verify_gui_focus_item_ok(cap: &McpGuiFocusCapture) -> Result<(), StepError> {
     if !cap.focus_item_ok {
         return Err(StepError::Assertion(
             "gui_focus_item did not focus the requested Project Browser operation item".to_string(),
         ));
     }
+    Ok(())
+}
+
+/// Verifies live desktop `gui_select_model` selected the target 3D model in Inspector.
+pub fn verify_gui_select_model_ok(cap: &McpGuiFocusCapture) -> Result<(), StepError> {
     if !cap.select_model_ok {
         return Err(StepError::Assertion(
             "gui_select_model did not select the target 3D model in desktop Inspector".to_string(),
         ));
     }
+    Ok(())
+}
+
+/// Verifies live desktop `gui_focus_setup_part` framed the setup part and enabled the gizmo.
+pub fn verify_gui_frame_setup_part_ok(cap: &McpGuiFocusCapture) -> Result<(), StepError> {
     if !cap.focus_setup_part_ok
         || cap.target_model_id.is_empty()
         || cap.reported_model_id != cap.target_model_id
@@ -808,6 +826,14 @@ pub fn verify_gui_focus_and_model_capture(cap: &McpGuiFocusCapture) -> Result<()
         )));
     }
     Ok(())
+}
+
+/// Verifies live desktop focus/select/setup-part capture.
+#[cfg(test)]
+pub fn verify_gui_focus_and_model_capture(cap: &McpGuiFocusCapture) -> Result<(), StepError> {
+    verify_gui_focus_item_ok(cap)?;
+    verify_gui_select_model_ok(cap)?;
+    verify_gui_frame_setup_part_ok(cap)
 }
 
 /// Verifies live desktop standalone backplot capture.
@@ -966,8 +992,30 @@ fn then_stdio_transport_returns_consistent_results(world: &mut BddWorld) -> Resu
     verify_stdio_transport_capture(&cap)
 }
 
-fn then_desktop_focuses_item_model_and_setup_part(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("gui_focus_and_select")?;
+fn then_desktop_focuses_browser_item(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("gui_focus_item")?;
+    let cap = world
+        .mcp_automation
+        .full_surface
+        .gui_focus
+        .clone()
+        .ok_or_else(|| StepError::MissingState("mcp_full_surface.gui_focus".to_string()))?;
+    verify_gui_focus_item_ok(&cap)
+}
+
+fn then_desktop_selects_target_model(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("gui_select_model")?;
+    let cap = world
+        .mcp_automation
+        .full_surface
+        .gui_focus
+        .clone()
+        .ok_or_else(|| StepError::MissingState("mcp_full_surface.gui_focus".to_string()))?;
+    verify_gui_select_model_ok(&cap)
+}
+
+fn then_desktop_frames_setup_part(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("gui_focus_setup_part")?;
     let cap = world
         .mcp_automation
         .full_surface
@@ -981,7 +1029,7 @@ fn then_desktop_focuses_item_model_and_setup_part(world: &mut BddWorld) -> Resul
             cap.reported_model_id, cap.gizmo_enabled
         ),
     );
-    verify_gui_focus_and_model_capture(&cap)
+    verify_gui_frame_setup_part_ok(&cap)
 }
 
 fn then_desktop_opens_external_gcode_in_backplot_mode(
