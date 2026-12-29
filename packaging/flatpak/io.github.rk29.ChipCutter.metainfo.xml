@@ -50,6 +50,18 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.60.0" date="2026-12-29">
+      <description>
+        <p>Post-encapsulation codebase audit, cross-surface parity, command completeness, &amp; machine/library command release completing Phase 60 (p60-m1–p60-m5):</p>
+        <ul>
+          <li>Unified JSON reporting across CLI, Standalone MCP, Embedded GUI MCP, and chip-bdd onto canonical Serialize + Deserialize DTOs in crates/chip-project/src/reports/ (GenerateReportJson, ClExportBundle, BuildSummaryJson, AdvisorFixReportJson, VerifyGcodeReportJson, ProjectSimReportJson) and shared domain tally/filter helpers in chip-project, chip-sim, and chip-cam with zero new external Rust crates and zero breaking .chip.toml schema changes.</li>
+          <li>Closed audited cross-surface parity and command-completeness gaps: added 18 missing CLI commands (preserving Cli &lt;= 64 B and Commands &lt;= 32 B with regenerated CLI reference and agent skill docs), added MCP workholding_add(action="update") (preserving exact 56 core / 65 GUI tools), added TriDexel carryover and custom-post provenance warnings to MCP build_gcode, aligned CLI advisor fix --op explicit --all and canonical FixtureBody/Auto simulation defaults, fixed Embedded GUI MCP simulate, GUI backplot sim_error, and Validate Project Invariants menu, and added the pre-export simulation safety gate to Desktop GUI Export All Setups.</li>
+          <li>Elevated Global Tool Library (ToolLibraryCommand/ToolLibrarySession), Machine Definitions (MachineLibraryCommand/MachineLibrarySession), and Post Profiles (PostProfileCommand/PostProfileSession) into typed command sessions across GUI, CLI, and MCP with load-time drift detection (detect_machine_library_drift), an explicit Desktop GUI ModalShell Re-Sync from Machine Setup vs. Keep Project Values prompt, and non-destructive CLI/MCP drift reporting.</li>
+          <li>Ratcheted static guards and enforced AGENTS.md dependency boundaries (severing chip-post to chip-machines and chip-bdd to monstertruck-* by moving 7 parametric STEP builders into chip-fixtures), deleted 23 zero-caller chip-project legacy helpers and 2 dead BddDriver methods, and eliminated release-history naming leakage across shipped crates, 29 integration test files, and chip-bdd/src/ with zero edits to all 162 pre-existing .feature files.</li>
+          <li>Promoted 53 new 4-driver parity BDD scenarios across 4 new .feature files backed by deterministic negative-assertion tests (1,653 Active scenarios across 166 features; 4,779/4,779 per seed / 14,337/14,337 over 3 seeds; 0 @ignore, 0 @disabled, 0 unsupported; 18/18 honesty_guards at 0 allowlists; 7/7 command_encapsulation_guard at 0/0/0/0 direct sites / 100.0% 4-surface routing; 0 production .rs files over 2,500 LOC).</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.59.0" date="2026-12-28">
       <description>
         <p>BDD 100% query completion &amp; simulation/precondition honesty release completing Phase 59 (p59-m1–p59-m5):</p>

@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 60 — Post-Encapsulation Codebase Audit, Cross-Surface Parity, & Command Completeness (Completed — p60-m1–p60-m5)
+# Phase 60 — Post-Encapsulation Codebase Audit, Cross-Surface Parity, & Command Completeness (Shipped — v0.60.0, p60-m1–p60-m5)
 
 **Bottom Line:** Phase 60 resolves all correctness, schema-drift, dependency-boundary, command-completeness, machine/library-command, and release-history naming findings from the post-`v0.59.0` codebase audit across five milestones (`p60-m1`–`p60-m5`) with **zero edits to pre-existing `.feature` files**. It unifies JSON reporting onto canonical DTOs in `crates/chip-project/src/reports/`, closes every audited cross-surface bug and default divergence (including the Desktop GUI `Export All Setups…` simulation safety gate), adds the `1` missing MCP fixture-update action and `18` missing CLI commands, elevates Machine Setup / Global Tool & Profile Libraries into first-class command-driven entities with load-time drift detection and explicit re-sync prompts, eliminates release-history naming across shipped crates and `chip-bdd`, and closes with full 4-driver 3-seed and LLVM coverage verification.
 
