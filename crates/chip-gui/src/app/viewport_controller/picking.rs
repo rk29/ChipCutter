@@ -588,13 +588,7 @@ impl ProjectTab {
                         {
                             *z_ref = z_axis_ref;
                         }
-                        let _ = self.execute_command(ProjectCommand::ConfigureSetupWcs {
-                            setup_idx,
-                            wcs_slot: None,
-                            wcs: Some(Box::new(next_wcs)),
-                            heights: None,
-                            emit_probe_datum_macro: None,
-                        });
+                        let _ = self.set_setup_wcs(setup_idx, next_wcs);
                         self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     }
                 }
@@ -616,13 +610,7 @@ impl ProjectTab {
                         {
                             *x_ref = Some(x_axis_ref);
                         }
-                        let _ = self.execute_command(ProjectCommand::ConfigureSetupWcs {
-                            setup_idx,
-                            wcs_slot: None,
-                            wcs: Some(Box::new(next_wcs)),
-                            heights: None,
-                            emit_probe_datum_macro: None,
-                        });
+                        let _ = self.set_setup_wcs(setup_idx, next_wcs);
                         self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     }
                 }
@@ -638,13 +626,7 @@ impl ProjectTab {
                     {
                         *face_ref = bind;
                     }
-                    let _ = self.execute_command(ProjectCommand::ConfigureSetupWcs {
-                        setup_idx,
-                        wcs_slot: None,
-                        wcs: Some(Box::new(next_wcs)),
-                        heights: None,
-                        emit_probe_datum_macro: None,
-                    });
+                    let _ = self.set_setup_wcs(setup_idx, next_wcs);
                     self.selection.pick_mode = ViewportPickMode::InspectEntity;
                 }
             }
@@ -663,13 +645,7 @@ impl ProjectTab {
                         {
                             *x_edge_ref = Some(bind);
                         }
-                        let _ = self.execute_command(ProjectCommand::ConfigureSetupWcs {
-                            setup_idx,
-                            wcs_slot: None,
-                            wcs: Some(Box::new(next_wcs)),
-                            heights: None,
-                            emit_probe_datum_macro: None,
-                        });
+                        let _ = self.set_setup_wcs(setup_idx, next_wcs);
                         self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     }
                 }
@@ -711,13 +687,7 @@ impl ProjectTab {
                     if let Some(feature) = feat_opt {
                         let mut next_wcs = self.project().setups[setup_idx].wcs.clone();
                         next_wcs.origin = WcsOriginMode::SelectedCadFeature { feature };
-                        let _ = self.execute_command(ProjectCommand::ConfigureSetupWcs {
-                            setup_idx,
-                            wcs_slot: None,
-                            wcs: Some(Box::new(next_wcs)),
-                            heights: None,
-                            emit_probe_datum_macro: None,
-                        });
+                        let _ = self.set_setup_wcs(setup_idx, next_wcs);
                         self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     }
                 }

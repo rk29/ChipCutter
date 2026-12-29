@@ -17,10 +17,10 @@ use std::{
 use chip_cad::{CadDocument, load_model_bytes_cad_doc};
 use chip_gcode::ParseOptions;
 use chip_math::{DVec3, RigidFrame3};
-use chip_mcp::{CallToolResult, backplot_report_to_json};
+use chip_mcp::CallToolResult;
 use chip_project::{
     BackplotReport, BackplotRequest, BackplotStockSpec, BackplotToolBinding, ProjectDocument,
-    run_gcode_backplot,
+    reports::VerifyGcodeReportJson, run_gcode_backplot,
 };
 use chip_sim::{
     SimComputeBackendChoice, SimDiagnostic, SimEngineKind, SimResolution, SimVerificationConfig,
@@ -77,8 +77,6 @@ pub(crate) struct BackplotWorkerOutput {
 pub(crate) struct PendingBackplotMcpReply {
     pub generation: u64,
     pub strict: bool,
-    pub engine: SimEngineKind,
-    pub resolution: SimResolution,
     pub reply_tx: Sender<GuiMcpResponse>,
 }
 
@@ -226,31 +224,17 @@ impl BackplotSessionState {
 
     #[must_use]
     pub fn warning_count(&self) -> usize {
-        let Some(rep) = self.last_report.as_ref() else {
-            return 0;
-        };
-        let fallback_warns = rep
-            .resolved_tools
-            .values()
-            .filter(|t| t.warning.is_some())
-            .count();
-        let sim_warns = rep
-            .sim_result
-            .as_ref()
-            .map_or(0, |s| s.diagnostic_counts().warnings);
-        rep.parsed.warning_count() + rep.machine_warnings.len() + fallback_warns + sim_warns
+        self.last_report
+            .as_deref()
+            .map_or(0, BackplotReport::warning_count)
     }
 
     #[must_use]
     pub fn critical_error_count(&self) -> usize {
-        let Some(rep) = self.last_report.as_ref() else {
-            return usize::from(self.last_error.is_some());
-        };
-        let sim_crit = rep
-            .sim_result
-            .as_ref()
-            .map_or(0, |s| s.diagnostic_counts().critical_errors);
-        rep.parsed.error_count() + sim_crit + usize::from(rep.sim_error.is_some())
+        self.last_report.as_deref().map_or_else(
+            || usize::from(self.last_error.is_some()),
+            BackplotReport::critical_error_count,
+        )
     }
 }
 
@@ -478,11 +462,7 @@ impl ChipCutterApp {
 
                 let stock_aabb = report.resolved_stock.geometry.aabb_wcs();
                 let passed = report.passed;
-                let crit = report.parsed.error_count()
-                    + report
-                        .sim_result
-                        .as_ref()
-                        .map_or(0, |s| s.diagnostic_counts().critical_errors);
+                let crit = report.critical_error_count();
                 let label = tab.backplot.source_label.clone();
 
                 let report_arc = Arc::new(report);
@@ -503,15 +483,8 @@ impl ChipCutterApp {
                 let mut remaining = Vec::new();
                 for pending in tab.backplot.pending_mcp_replies.drain(..) {
                     if pending.generation <= output.generation {
-                        let payload = backplot_report_to_json(
-                            &report_arc,
-                            pending.engine,
-                            pending.resolution,
-                            pending.strict,
-                            None,
-                            None,
-                            None,
-                        );
+                        let payload =
+                            VerifyGcodeReportJson::from_report(&report_arc, pending.strict);
                         let _ = pending
                             .reply_tx
                             .send(GuiMcpResponse::Tool(CallToolResult::json(&payload)));

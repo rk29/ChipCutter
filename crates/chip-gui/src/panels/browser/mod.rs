@@ -713,21 +713,17 @@ pub fn show_cam_browser_with_machinability(
 
         if let Some(new_tool) = pending.add_tool {
             let label = new_tool.summary_label();
-            let already_present = doc_session.doc().tool(&new_tool.id).is_some();
-            let cmd = if already_present {
-                ProjectCommand::SyncProjectTools {
-                    tools: vec![new_tool],
-                    overwrite_existing: false,
-                    prune_unused: false,
-                    undo_label: Some("Add Project Tool".to_string()),
-                }
-            } else {
-                ProjectCommand::AddProjectTool {
-                    tool: Box::new(new_tool),
-                    undo_label: Some("Add Project Tool".to_string()),
-                }
-            };
-            if doc_session.execute_with_context(cmd, &qctx).is_ok() {
+            if doc_session.doc().tool(&new_tool.id).is_none()
+                && doc_session
+                    .execute_with_context(
+                        ProjectCommand::AddProjectTool {
+                            tool: Box::new(new_tool),
+                            undo_label: Some("Add Project Tool".to_string()),
+                        },
+                        &qctx,
+                    )
+                    .is_ok()
+            {
                 emitted_action = Some(BrowserAction::Log(format!(
                     "Added tool to project: {label}."
                 )));

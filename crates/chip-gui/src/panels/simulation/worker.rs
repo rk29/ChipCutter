@@ -15,10 +15,10 @@ use chip_project::{
 #[cfg(feature = "gpu-compute")]
 use chip_sim::{GpuSimContext, WgpuComputeBackend};
 use chip_sim::{
-    ScrubSnapshot, SetupSimulationInput, SetupSimulationResult, SimDiagnosticCounts, SimEngineKind,
-    SimError, SimMeshOptions, SimOperationInput, SimProgressTracker, SimStockColorMode,
-    SimStockMesh, SimulatedStock, SimulatedStockPlaybackExt, StockPlaybackCursor,
-    SurfaceFinishReport, evaluate_mesh_surface_finish, format_cycle_time_hms, run_setup_simulation,
+    ScrubSnapshot, SetupSimulationInput, SetupSimulationResult, SimEngineKind, SimError,
+    SimMeshOptions, SimOperationInput, SimProgressTracker, SimStockColorMode, SimStockMesh,
+    SimulatedStock, SimulatedStockPlaybackExt, StockPlaybackCursor, SurfaceFinishReport,
+    evaluate_mesh_surface_finish, format_cycle_time_hms, run_setup_simulation,
 };
 #[cfg(feature = "gpu-compute")]
 use chip_stock::GpuCheckpointCache;
@@ -75,6 +75,7 @@ pub(super) enum SimWorkerMsg {
         run_id: u64,
         active_setup_idx: usize,
         active_signature: u64,
+        setup_signatures: Vec<(usize, u64)>,
         engine: SimEngineKind,
         resolution: chip_sim::SimResolution,
         elapsed: Duration,
@@ -1001,6 +1002,14 @@ impl SimulationPanelState {
 
         let active_signature =
             self.compute_setup_sim_signature(project, setup_idx, cache, cad_revision);
+        let setup_signatures: Vec<(usize, u64)> = (0..project.setups.len())
+            .map(|si| {
+                (
+                    si,
+                    self.compute_setup_sim_signature(project, si, cache, cad_revision),
+                )
+            })
+            .collect();
         let engine = self.engine;
         let backend_choice = self.backend_choice;
         let resolution = self.resolution;
@@ -1060,6 +1069,7 @@ impl SimulationPanelState {
                 run_id,
                 active_setup_idx: setup_idx,
                 active_signature,
+                setup_signatures,
                 engine,
                 resolution,
                 elapsed: t0.elapsed(),
@@ -1116,6 +1126,8 @@ impl SimulationPanelState {
                             self.active_run_id = run_id;
                             self.active_setup_idx = setup_idx;
                             self.active_signature = signature;
+                            self.verified_setup_results
+                                .insert(setup_idx, (signature, Arc::clone(&sim)));
                             self.active_result = Some(sim);
                             self.show_simulation = true;
                             self.last_error = None;
@@ -1135,6 +1147,7 @@ impl SimulationPanelState {
                     run_id,
                     active_setup_idx,
                     active_signature,
+                    setup_signatures,
                     engine,
                     resolution,
                     elapsed,
@@ -1152,14 +1165,21 @@ impl SimulationPanelState {
                     let wall = format_exec_duration(elapsed);
                     match result {
                         Ok(entries) => {
-                            let total_counts: SimDiagnosticCounts =
-                                entries.iter().map(|e| e.result.diagnostic_counts()).sum();
-                            let total_crit = total_counts.critical_errors;
-                            let total_warn = total_counts.warnings;
-                            let total_time: f64 = entries
+                            let pair_refs: Vec<(&str, &SetupSimulationResult)> = entries
                                 .iter()
-                                .map(|e| e.result.timeline.total_time_sec)
-                                .sum();
+                                .map(|e| (e.setup_id.as_str(), e.result.as_ref()))
+                                .collect();
+                            let (total_crit, total_warn, total_time) =
+                                chip_sim::SimulationMetricsReport::build_multi_setup_summary(
+                                    &pair_refs,
+                                )
+                                .map_or((0, 0, 0.0), |ms| {
+                                    (
+                                        ms.total_critical_errors,
+                                        ms.total_warnings,
+                                        ms.total_time_sec,
+                                    )
+                                });
                             let tol_mm = self.heatmap_tolerance_mm.clamp(1e-4, 50.0);
                             let cumulative_error_report = entries.iter().rev().find_map(|e| {
                                 let base = e.result.error_report.as_ref()?;
@@ -1177,6 +1197,15 @@ impl SimulationPanelState {
                                 engine.label(),
                                 format_cycle_time_hms(total_time),
                             ));
+                            for entry in &entries {
+                                if let Some(&(_, sig)) = setup_signatures
+                                    .iter()
+                                    .find(|&&(si, _)| si == entry.setup_idx)
+                                {
+                                    self.verified_setup_results
+                                        .insert(entry.setup_idx, (sig, Arc::clone(&entry.result)));
+                                }
+                            }
                             if let Some(active_entry) = entries
                                 .iter()
                                 .find(|e| e.setup_idx == active_setup_idx)

@@ -344,12 +344,12 @@ pub(super) fn show_rotary_tab(
                         rot.chuck_end_positive = setup.rotary.chuck_end_positive;
                         rot.center_offset_wcs = setup.rotary.center_offset_wcs.clone();
                     }
-                    pending_cmds.push(ProjectCommand::AddFixture {
+                    super::push_add_fixture(
+                        pending_cmds,
                         setup_idx,
-                        fixture: Box::new(body),
-                        register_fixture_model: None,
-                        undo_label: Some("Add 4th-Axis Rotary Fixture".to_string()),
-                    });
+                        body,
+                        "Add 4th-Axis Rotary Fixture",
+                    );
                 }
             });
         },

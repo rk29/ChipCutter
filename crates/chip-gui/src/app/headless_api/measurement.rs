@@ -8,8 +8,8 @@
 use chip_cad::{CadMeasureTargetSpec, CadMeasurementReport, CadModelInspectionReport};
 use chip_cam::ToolpathInspectionReport;
 use chip_project::{
-    CommandError, CommandOutcome, ProjectCommand, ProjectQuery, QueryError, QueryOutcome,
-    SetupClearanceReport, SetupInspectionReport, SetupToolpathSummaryReport,
+    CommandError, CommandOutcome, ProjectQuery, QueryError, QueryOutcome, SetupClearanceReport,
+    SetupInspectionReport, SetupToolpathSummaryReport,
 };
 use chip_sim::{SimulationMetricsReport, StockCaliperProbe, StockCaliperReport};
 use chip_sketch::SketchInspectionReport;
@@ -286,11 +286,7 @@ impl ChipCutterApp {
         };
         tab.selection.active_setup_idx = setup_idx;
         tab.selection.inspector_focus = InspectorFocus::Operation { setup_idx, op_idx };
-        let outcome = tab.execute_command(ProjectCommand::SetOperationBottomHeightWcs {
-            setup_idx,
-            op_idx,
-            z_wcs,
-        })?;
+        let outcome = tab.set_op_bottom_height_wcs(setup_idx, op_idx, z_wcs)?;
         self.invalidate_headless_preview_caches();
         self.sync_viewport_scene_state();
         Ok(outcome)

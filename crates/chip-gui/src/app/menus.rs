@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use chip_project::{CommandOutcome, ProjectCommand, validate_project};
+use chip_project::{CommandOutcome, ProjectCommand, validate_project_with_machine_and_parts};
 
 use crate::{
     app::ChipCutterApp,
@@ -581,12 +581,15 @@ impl ChipCutterApp {
                 .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
+                let active_machine = self.active_machine().cloned();
                 if let Some(tab) = self.tab_manager.active_tab_mut() {
                     let proj_dir = tab.active_project_dir().map(Path::to_path_buf);
-                    let rep = validate_project(
+                    let parts = tab.assets.part_cad_docs(tab.project());
+                    let rep = validate_project_with_machine_and_parts(
                         tab.project(),
                         proj_dir.as_deref(),
-                        tab.assets.model.as_ref().map(|m| m.doc.as_ref()),
+                        (!parts.is_empty()).then_some(&parts),
+                        active_machine.as_ref(),
                     );
                     tab.logs.push(format!(
                         "Validation check: {} error(s), {} warning(s).",

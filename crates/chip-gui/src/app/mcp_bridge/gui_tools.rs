@@ -1007,8 +1007,6 @@ impl ChipCutterApp {
                     .push(PendingBackplotMcpReply {
                         generation: job_gen,
                         strict,
-                        engine,
-                        resolution,
                         reply_tx,
                     });
             } else {

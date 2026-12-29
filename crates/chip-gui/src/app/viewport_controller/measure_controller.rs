@@ -7,7 +7,7 @@ use chip_cam::{
     resolve_sketch_world_frame_with_doc, snap_sketch_to_measure_target,
 };
 use chip_math::{Aabb3, DMat4, DVec2, DVec3, Ray3, RigidFrame3};
-use chip_project::{CommandOutcome, ProjectCommand, ProjectQuery, QueryOutcome};
+use chip_project::{CommandOutcome, ProjectQuery, QueryOutcome};
 use chip_sim::StockCaliperProbe;
 use chip_sketch::SketchAnchor;
 
@@ -442,11 +442,7 @@ impl ChipCutterApp {
                 .name
                 .clone();
             let fmt_z = tab.project().display_units.format_length(z_wcs);
-            match tab.execute_command(ProjectCommand::SetOperationBottomHeightWcs {
-                setup_idx,
-                op_idx,
-                z_wcs,
-            }) {
+            match tab.set_op_bottom_height_wcs(setup_idx, op_idx, z_wcs) {
                 Ok(CommandOutcome::OperationBottomHeightUpdated { .. }) => {
                     tab.workers.cached_frame_geo = None;
                     tab.logs.push(format!(

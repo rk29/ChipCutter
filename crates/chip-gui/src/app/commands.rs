@@ -405,17 +405,10 @@ impl ChipCutterApp {
                 if let Some(tab) = self.tab_manager.active_tab_mut()
                     && tab
                         .execute_command_with_context(
-                            ProjectCommand::UpdateProjectProperties {
-                                name: None,
-                                display_units: Some(DisplayUnit::Millimeter),
-                                workpiece_material: None,
-                                machine_id: None,
-                                machine_definition: None,
-                                sync_setups: false,
-                                apply_matching_presets: false,
-                                undo_label: Some("Set Units to mm".to_string()),
-                                undo_coalesce_key: None,
-                            },
+                            ProjectCommand::update_project_properties()
+                                .with_display_units(DisplayUnit::Millimeter)
+                                .with_undo_label("Set Units to mm")
+                                .build(),
                             Some(&self.global_tools),
                         )
                         .is_ok()
@@ -428,17 +421,10 @@ impl ChipCutterApp {
                 if let Some(tab) = self.tab_manager.active_tab_mut()
                     && tab
                         .execute_command_with_context(
-                            ProjectCommand::UpdateProjectProperties {
-                                name: None,
-                                display_units: Some(DisplayUnit::Inch),
-                                workpiece_material: None,
-                                machine_id: None,
-                                machine_definition: None,
-                                sync_setups: false,
-                                apply_matching_presets: false,
-                                undo_label: Some("Set Units to in".to_string()),
-                                undo_coalesce_key: None,
-                            },
+                            ProjectCommand::update_project_properties()
+                                .with_display_units(DisplayUnit::Inch)
+                                .with_undo_label("Set Units to in")
+                                .build(),
                             Some(&self.global_tools),
                         )
                         .is_ok()
@@ -522,12 +508,13 @@ impl ChipCutterApp {
         let virtual_proj_path = tab.virtual_project_file_path();
         let proj_dir = virtual_proj_path.as_deref().and_then(Path::parent);
         tab.gcode_panel.ensure_profiles_loaded(proj_dir);
-        tab.gcode_panel.export_all_setups_with_dialog(
+        tab.gcode_panel.trigger_export_all_setups_action(
             tab.doc_session.doc(),
             cad_doc.as_ref(),
             cad_rev,
             &tab.toolpath_cache,
             virtual_proj_path.as_deref(),
+            &tab.sim_panel,
             &mut tab.logs,
         );
     }

@@ -29,12 +29,7 @@ impl ChipCutterApp {
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
         let f_idx = match tab
-            .execute_command(ProjectCommand::AddFixture {
-                setup_idx,
-                fixture: Box::new(fixture),
-                register_fixture_model: None,
-                undo_label: Some(undo_label.to_string()),
-            })
+            .add_fixture(setup_idx, fixture, None, undo_label)
             .map_err(|e| e.to_string())?
         {
             CommandOutcome::FixtureAdded { fixture_idx, .. } => fixture_idx,

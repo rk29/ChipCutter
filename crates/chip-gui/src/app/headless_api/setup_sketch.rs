@@ -98,14 +98,8 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.execute_command(ProjectCommand::ConfigureSetupWcs {
-            setup_idx,
-            wcs_slot: None,
-            wcs: Some(Box::new(wcs)),
-            heights: None,
-            emit_probe_datum_macro: None,
-        })
-        .map_err(|e| e.to_string())?;
+        tab.set_setup_wcs(setup_idx, wcs)
+            .map_err(|e| e.to_string())?;
         self.invalidate_headless_preview_caches();
         Ok(())
     }
@@ -235,14 +229,8 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.execute_command(ProjectCommand::ConfigureSetupWcs {
-            setup_idx,
-            wcs_slot: None,
-            wcs: None,
-            heights: Some(heights),
-            emit_probe_datum_macro: None,
-        })
-        .map_err(|e| e.to_string())?;
+        tab.set_setup_heights(setup_idx, heights)
+            .map_err(|e| e.to_string())?;
         self.invalidate_headless_preview_caches();
         Ok(())
     }
@@ -451,18 +439,12 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.execute_command_with_context(
-            ProjectCommand::UpdateSketchEntity {
-                sketch_idx,
-                entity_idx,
-                id: None,
-                name: Some(new_name),
-                sub_layer: None,
-                is_construction: None,
-                entity: None,
-                undo_label: Some("Edit Sketch Entity Name".to_string()),
-                undo_coalesce_key: None,
-            },
+        tab.update_sketch_entity(
+            sketch_idx,
+            entity_idx,
+            Some(new_name),
+            None,
+            "Edit Sketch Entity Name",
             Some(&self.global_tools),
         )
         .map_err(|e| e.to_string())?;
@@ -666,18 +648,12 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.execute_command_with_context(
-            ProjectCommand::UpdateSketchEntity {
-                sketch_idx,
-                entity_idx,
-                id: None,
-                name: None,
-                sub_layer: None,
-                is_construction: Some(is_construction),
-                entity: None,
-                undo_label: Some("Set Sketch Entity Construction".to_string()),
-                undo_coalesce_key: None,
-            },
+        tab.update_sketch_entity(
+            sketch_idx,
+            entity_idx,
+            None,
+            Some(is_construction),
+            "Set Sketch Entity Construction",
             Some(&self.global_tools),
         )
         .map_err(|e| e.to_string())?;
@@ -700,14 +676,12 @@ impl ChipCutterApp {
             let sid = sk.anchor.setup_id();
             tab.project().setups.iter().position(|s| s.id == sid)
         });
-        tab.execute_command_with_context(
-            ProjectCommand::AddSketchEntity {
-                sketch_idx,
-                entity: SketchEntityInsert::Entry {
-                    entry: Box::new(entry),
-                },
-                undo_label: Some("Add Sketch Entity".to_string()),
+        tab.add_sketch_entity(
+            sketch_idx,
+            SketchEntityInsert::Entry {
+                entry: Box::new(entry),
             },
+            "Add Sketch Entity",
             Some(&self.global_tools),
         )
         .map_err(|e| e.to_string())?;
@@ -867,14 +841,12 @@ impl ChipCutterApp {
             is_construction: false,
             entity: SketchEntity::Text(spec.clone()),
         };
-        tab.execute_command_with_context(
-            ProjectCommand::AddSketchEntity {
-                sketch_idx: sk_idx,
-                entity: SketchEntityInsert::Entry {
-                    entry: Box::new(entry),
-                },
-                undo_label: Some("Add Typography Sketch Entity".to_string()),
+        tab.add_sketch_entity(
+            sk_idx,
+            SketchEntityInsert::Entry {
+                entry: Box::new(entry),
             },
+            "Add Typography Sketch Entity",
             Some(&self.global_tools),
         )
         .map_err(|e| e.to_string())?;

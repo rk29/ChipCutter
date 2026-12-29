@@ -296,14 +296,12 @@ impl ChipCutterApp {
             }
         };
 
-        if let Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) =
-            tab.execute_command(ProjectCommand::AddFixture {
-                setup_idx,
-                fixture: Box::new(fixture),
-                register_fixture_model: None,
-                undo_label: Some(format!("Place {} in Viewport", kind.label())),
-            })
-        {
+        if let Ok(CommandOutcome::FixtureAdded { fixture_idx, .. }) = tab.add_fixture(
+            setup_idx,
+            fixture,
+            None,
+            format!("Place {} in Viewport", kind.label()),
+        ) {
             tab.selection.selected_fixture_idx = Some(fixture_idx);
             tab.highlight.show_fixtures = true;
             tab.workers.cached_frame_geo = None;

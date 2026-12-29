@@ -894,3 +894,143 @@ fn embedded_gui_mcp_capture_viewport_png_and_nonblocking_generate() {
     let rgba = decoded.to_rgba8();
     assert_eq!(rgba.as_raw().len(), 320 * 240 * 4);
 }
+
+#[test]
+fn embedded_gui_mcp_generate_and_simulate_canonical_dtos_and_strict_enum_parsing() {
+    use chip_project::reports::{ClExportBundle, GenerateReportJson, ProjectSimReportJson};
+
+    let ctx = egui::Context::default();
+    let mut app = ChipCutterApp::new_headless(&ctx);
+    let tools = chip_tools::default_starter_tool_library().tools;
+    let demo_proj = chip_demos::build_pure2d_router_panel_demo_project(None, &tools);
+    app.install_headless_scene(
+        demo_proj,
+        Arc::new(chip_cad::CadDocument::empty()),
+        0,
+        chip_project::ToolpathCache::new(128),
+        0,
+    );
+
+    let addr = app
+        .start_embedded_mcp_server(&ctx, HttpServerConfig::loopback(0))
+        .expect("start loopback GUI MCP server");
+    let host = format!("127.0.0.1:{}", addr.port());
+
+    let tmp_dir =
+        chip_project::create_private_temp_extract_dir("chipcutter_p60_m3c_gui_mcp").unwrap();
+    let cl_path = tmp_dir.join("bundle.cl.json");
+
+    // 1. Canonical `generate` DTO + `ClExportBundle`
+    let gen_req = json!({
+        "jsonrpc": "2.0",
+        "id": 10,
+        "method": "tools/call",
+        "params": {
+            "name": "generate",
+            "arguments": { "emit_cl_path": cl_path.display().to_string() }
+        }
+    });
+    let (gen_status, gen_resp) = run_with_ui_pump(&mut app, &ctx, {
+        let h = host.clone();
+        move || post_mcp_json(addr, &h, None, &gen_req)
+    });
+    assert_eq!(gen_status, 200);
+    assert_ne!(
+        gen_resp["result"]["isError"], true,
+        "generate failed: {gen_resp}"
+    );
+    let gen_report: GenerateReportJson =
+        serde_json::from_str(gen_resp["result"]["content"][0]["text"].as_str().unwrap())
+            .expect("generate response must deserialize into canonical GenerateReportJson");
+    assert!(gen_report.passed);
+    assert!(gen_report.generated_count >= 1);
+    assert!(!gen_report.setup_summaries.is_empty());
+    assert!(!gen_report.executed_op_ids.is_empty());
+    assert!(gen_report.emitted_cl_path.is_some());
+
+    let cl_raw = std::fs::read_to_string(&cl_path).expect("read emitted CL bundle");
+    let cl_bundle: ClExportBundle =
+        serde_json::from_str(&cl_raw).expect("CL bundle must deserialize into ClExportBundle");
+    assert_eq!(
+        cl_bundle.schema_version,
+        ClExportBundle::CURRENT_SCHEMA_VERSION
+    );
+    assert!(!cl_bundle.setups.is_empty());
+    assert!(!cl_bundle.operations.is_empty());
+    for (k, op) in &cl_bundle.operations {
+        assert_eq!(k, &ClExportBundle::op_key(&op.setup_id, &op.op_id));
+        assert!(!op.setup_name.is_empty());
+        assert!(!op.op_name.is_empty());
+        assert!(!op.op_kind.is_empty());
+    }
+
+    // 2. Invalid `engine`, `resolution`, and `backend` strings are cleanly rejected (no silent fallback)
+    for (idx, bad_args) in [
+        json!({ "engine": "bogus_engine" }),
+        json!({ "resolution": "mega_ultra" }),
+        json!({ "backend": "quantum" }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let bad_req = json!({
+            "jsonrpc": "2.0",
+            "id": 20 + idx,
+            "method": "tools/call",
+            "params": { "name": "simulate", "arguments": bad_args }
+        });
+        let (st, resp) = run_with_ui_pump(&mut app, &ctx, {
+            let h = host.clone();
+            move || post_mcp_json(addr, &h, None, &bad_req)
+        });
+        assert_eq!(st, 200);
+        assert_eq!(
+            resp["result"]["isError"], true,
+            "expected invalid enum error for {bad_args}, got: {resp}"
+        );
+    }
+
+    // 3. Single-setup `simulate` (`all_setups=false`) with `from_cl_bundle`, `surface_finish`,
+    //    `smooth_preview`, `probe_rays`, and `tolerance_mm` emits canonical `ProjectSimReportJson`
+    let sim_req = json!({
+        "jsonrpc": "2.0",
+        "id": 30,
+        "method": "tools/call",
+        "params": {
+            "name": "simulate",
+            "arguments": {
+                "engine": "heightmap",
+                "resolution": "standard",
+                "backend": "cpu",
+                "from_cl_bundle": cl_path.display().to_string(),
+                "surface_finish": true,
+                "smooth_preview": true,
+                "tolerance_mm": 0.1,
+                "probe_rays": [{ "origin": [0.0, 0.0, 50.0], "dir": [0.0, 0.0, -1.0] }]
+            }
+        }
+    });
+    let (sim_status, sim_resp) = run_with_ui_pump(&mut app, &ctx, {
+        let h = host.clone();
+        move || post_mcp_json(addr, &h, None, &sim_req)
+    });
+    assert_eq!(sim_status, 200);
+    assert_ne!(
+        sim_resp["result"]["isError"], true,
+        "simulate failed: {sim_resp}"
+    );
+    let sim_report: ProjectSimReportJson =
+        serde_json::from_str(sim_resp["result"]["content"][0]["text"].as_str().unwrap())
+            .expect("simulate response must deserialize into canonical ProjectSimReportJson");
+    assert!(sim_report.passed);
+    assert_eq!(sim_report.setups.len(), 1);
+    let s0 = &sim_report.setups[0];
+    assert_eq!(s0.stock_kind, "heightfield");
+    assert!(!s0.total_time_hms.is_empty());
+    assert!(s0.surface_finish_report.is_some());
+    assert!(s0.smooth_preview.is_some());
+    assert_eq!(s0.ray_probes.len(), 1);
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    app.stop_embedded_mcp_server();
+}

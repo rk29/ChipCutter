@@ -146,12 +146,12 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                         anchor,
                         yaw,
                     );
-                    pending_cmds.push(ProjectCommand::AddFixture {
+                    super::push_add_fixture(
+                        pending_cmds,
                         setup_idx,
-                        fixture: Box::new(body),
-                        register_fixture_model: None,
-                        undo_label: Some("Add Toe Clamp Fixture".to_string()),
-                    });
+                        body,
+                        "Add Toe Clamp Fixture",
+                    );
                 }
 
                 if ui
@@ -162,12 +162,12 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                     .clicked()
                 {
                     let body = FixtureBody::default_spoilboard(String::new(), "MDF Spoilboard");
-                    pending_cmds.push(ProjectCommand::AddFixture {
+                    super::push_add_fixture(
+                        pending_cmds,
                         setup_idx,
-                        fixture: Box::new(body),
-                        register_fixture_model: None,
-                        undo_label: Some("Add Spoilboard Fixture".to_string()),
-                    });
+                        body,
+                        "Add Spoilboard Fixture",
+                    );
                 }
 
                 show_add_fixture_plate_menu(ui, setup, setup_idx, pending_cmds);
@@ -202,12 +202,12 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                                 rot.chuck_end_positive = setup.rotary.chuck_end_positive;
                                 rot.center_offset_wcs = setup.rotary.center_offset_wcs.clone();
                             }
-                            pending_cmds.push(ProjectCommand::AddFixture {
+                            super::push_add_fixture(
+                                pending_cmds,
                                 setup_idx,
-                                fixture: Box::new(body),
-                                register_fixture_model: None,
-                                undo_label: Some("Add 4th-Axis Rotary Fixture".to_string()),
-                            });
+                                body,
+                                "Add 4th-Axis Rotary Fixture",
+                            );
                             ui.close();
                         }
                     }
@@ -245,12 +245,7 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                         format!("Keep-Out Box {n}"),
                         center,
                     );
-                    pending_cmds.push(ProjectCommand::AddFixture {
-                        setup_idx,
-                        fixture: Box::new(body),
-                        register_fixture_model: None,
-                        undo_label: Some("Add Box Keep-Out".to_string()),
-                    });
+                    super::push_add_fixture(pending_cmds, setup_idx, body, "Add Box Keep-Out");
                 }
 
                 if ui
@@ -281,12 +276,12 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                         zb,
                         zt,
                     );
-                    pending_cmds.push(ProjectCommand::AddFixture {
+                    super::push_add_fixture(
+                        pending_cmds,
                         setup_idx,
-                        fixture: Box::new(body),
-                        register_fixture_model: None,
-                        undo_label: Some("Add Cylinder Keep-Out".to_string()),
-                    });
+                        body,
+                        "Add Cylinder Keep-Out",
+                    );
                 }
 
                 if ui

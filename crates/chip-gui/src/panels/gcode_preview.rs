@@ -52,6 +52,25 @@ pub struct GCodePanelCtx<'a> {
     pub logs: &'a mut Vec<String>,
 }
 
+/// Target export mode guarded by the pre-export simulation safety gate modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum SafetyGateExportTarget {
+    #[default]
+    ActiveSetup,
+    AllSetups,
+}
+
+/// Deterministic verdict produced by the batch pre-export simulation safety gate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExportSafetyGateVerdict {
+    /// Every setup has up-to-date simulation verification with zero critical errors.
+    ProceedImmediately,
+    /// One or more setups contain critical crashes/gouges (`critical_error_count() > 0`).
+    BlockCriticalErrors { affected_setups: Vec<String> },
+    /// Zero setups have critical errors, but one or more lack up-to-date verification.
+    WarnUnverified { unverified_setups: Vec<String> },
+}
+
 #[derive(Default)]
 pub struct GCodePreviewPanelState {
     available_profiles: Vec<PostProfile>,
@@ -63,6 +82,8 @@ pub struct GCodePreviewPanelState {
     pub selected_file_tab: usize,
     show_safety_gate_modal: bool,
     pending_unverified_warning: bool,
+    safety_gate_target: SafetyGateExportTarget,
+    safety_gate_affected_setups: Vec<String>,
     pub last_batch_export_banner: Option<(bool, String)>,
 }
 
@@ -106,6 +127,8 @@ impl GCodePreviewPanelState {
         self.selected_file_tab = 0;
         self.show_safety_gate_modal = false;
         self.pending_unverified_warning = false;
+        self.safety_gate_target = SafetyGateExportTarget::ActiveSetup;
+        self.safety_gate_affected_setups.clear();
     }
 
     /// Clears cached G-code preview state, safety-gate modal flags, and project-loaded custom
@@ -504,9 +527,13 @@ impl GCodePreviewPanelState {
                 if crit_count > 0 {
                     self.show_safety_gate_modal = true;
                     self.pending_unverified_warning = false;
+                    self.safety_gate_target = SafetyGateExportTarget::ActiveSetup;
+                    self.safety_gate_affected_setups.clear();
                 } else if !verified {
                     self.show_safety_gate_modal = true;
                     self.pending_unverified_warning = true;
+                    self.safety_gate_target = SafetyGateExportTarget::ActiveSetup;
+                    self.safety_gate_affected_setups.clear();
                 } else {
                     self.export_files_with_dialog(logs);
                 }
@@ -516,17 +543,18 @@ impl GCodePreviewPanelState {
                 && ui
                     .add_enabled(cad_doc.is_some(), egui::Button::new("Export All Setups…"))
                     .on_hover_text(
-                        "Choose an output folder and batch-export sanitized G-code files for every Setup in this project",
+                        "Verify simulation across all Setups, then choose an output folder to batch-export sanitized G-code files",
                     )
                     .clicked()
                 && let Some(doc) = cad_doc
             {
-                self.export_all_setups_with_dialog(
+                self.trigger_export_all_setups_action(
                     project,
                     doc.as_ref(),
                     cad_revision,
                     cache,
                     project_file_path,
+                    sim_state,
                     logs,
                 );
             }
@@ -544,6 +572,8 @@ impl GCodePreviewPanelState {
         // Safety Gate Confirmation Modal (`06-simulation.md` §4)
         if self.show_safety_gate_modal {
             let pending_unverified = self.pending_unverified_warning;
+            let export_target = self.safety_gate_target;
+            let affected_setups = self.safety_gate_affected_setups.clone();
             let title = if pending_unverified {
                 "Simulation Not Yet Verified"
             } else {
@@ -560,15 +590,49 @@ impl GCodePreviewPanelState {
                     &mut open,
                     |ui| {
                         if pending_unverified {
-                            callout_banner(ui, BannerKind::Warn, None, |ui| {
+                            if export_target == SafetyGateExportTarget::AllSetups {
+                                callout_banner(ui, BannerKind::Warn, None, |ui| {
+                                    ui.label(
+                                        "Simulation verification is not up to date for one or more Setups in this project:",
+                                    );
+                                });
+                                ui.add_space(4.0);
+                                if !affected_setups.is_empty() {
+                                    code_frame(ui, |ui| {
+                                        for s in &affected_setups {
+                                            ui.monospace(format!("• {s}"));
+                                        }
+                                    });
+                                    ui.add_space(4.0);
+                                }
                                 ui.label(
-                                    "Heightmap crash & gouge verification has not been run on the current toolpaths.",
+                                    "Run Simulation across all Setups first to verify zero G0 rapid crashes, gouges, or holder collisions.",
+                                );
+                            } else {
+                                callout_banner(ui, BannerKind::Warn, None, |ui| {
+                                    ui.label(
+                                        "Heightmap crash & gouge verification has not been run on the current toolpaths.",
+                                    );
+                                });
+                                ui.add_space(4.0);
+                                ui.label(
+                                    "Run Simulation first to verify zero G0 rapid crashes, gouges, or holder collisions.",
+                                );
+                            }
+                        } else if export_target == SafetyGateExportTarget::AllSetups {
+                            callout_banner(ui, BannerKind::Error, None, |ui| {
+                                ui.label(
+                                    "ChipCutter detected critical physical collisions or part gouges in one or more Setups:",
                                 );
                             });
                             ui.add_space(4.0);
-                            ui.label(
-                                "Run Simulation first to verify zero G0 rapid crashes, gouges, or holder collisions.",
-                            );
+                            if !affected_setups.is_empty() {
+                                code_frame(ui, |ui| {
+                                    for s in &affected_setups {
+                                        ui.monospace(format!("• {s}"));
+                                    }
+                                });
+                            }
                         } else {
                             callout_banner(ui, BannerKind::Error, None, |ui| {
                                 ui.label(
@@ -656,7 +720,23 @@ impl GCodePreviewPanelState {
             }
             self.show_safety_gate_modal = open;
             if export_now {
-                self.export_files_with_dialog(logs);
+                match export_target {
+                    SafetyGateExportTarget::ActiveSetup => {
+                        self.export_files_with_dialog(logs);
+                    }
+                    SafetyGateExportTarget::AllSetups => {
+                        if let Some(doc) = cad_doc {
+                            self.export_all_setups_with_dialog(
+                                project,
+                                doc.as_ref(),
+                                cad_revision,
+                                cache,
+                                project_file_path,
+                                logs,
+                            );
+                        }
+                    }
+                }
             }
         }
 
@@ -766,12 +846,149 @@ impl GCodePreviewPanelState {
         if crit_count > 0 {
             self.show_safety_gate_modal = true;
             self.pending_unverified_warning = false;
+            self.safety_gate_target = SafetyGateExportTarget::ActiveSetup;
+            self.safety_gate_affected_setups.clear();
         } else if !verified {
             self.show_safety_gate_modal = true;
             self.pending_unverified_warning = true;
+            self.safety_gate_target = SafetyGateExportTarget::ActiveSetup;
+            self.safety_gate_affected_setups.clear();
         } else {
             self.export_files_with_dialog(logs);
         }
+    }
+
+    /// Evaluates simulation verification and critical error status across every Setup in `project`
+    /// before batch G-code export (`Export All Setups…`).
+    #[must_use]
+    pub fn evaluate_batch_export_safety_gate(
+        project: &ProjectDocument,
+        cache: &ToolpathCache,
+        cad_revision: u64,
+        sim_state: &SimulationPanelState,
+    ) -> ExportSafetyGateVerdict {
+        let mut critical_setups = Vec::new();
+        let mut unverified_setups = Vec::new();
+        for (si, setup) in project.setups.iter().enumerate() {
+            let (verified, crit_count, _) =
+                sim_state.setup_verification_status(project, si, cache, cad_revision);
+            if crit_count > 0 {
+                critical_setups.push(format!("{} ({crit_count} critical error(s))", setup.name));
+            } else if !verified {
+                unverified_setups.push(setup.name.clone());
+            }
+        }
+        if !critical_setups.is_empty() {
+            ExportSafetyGateVerdict::BlockCriticalErrors {
+                affected_setups: critical_setups,
+            }
+        } else if !unverified_setups.is_empty() {
+            ExportSafetyGateVerdict::WarnUnverified { unverified_setups }
+        } else {
+            ExportSafetyGateVerdict::ProceedImmediately
+        }
+    }
+
+    /// Runs the batch pre-export safety gate without opening an OS folder dialog.
+    ///
+    /// Returns `ExportSafetyGateVerdict::ProceedImmediately` when every Setup is verified with
+    /// zero critical errors; otherwise configures and opens the safety gate `ModalShell`.
+    pub fn gate_batch_export_request(
+        &mut self,
+        project: &ProjectDocument,
+        cache: &ToolpathCache,
+        cad_revision: u64,
+        sim_state: &SimulationPanelState,
+    ) -> ExportSafetyGateVerdict {
+        let verdict =
+            Self::evaluate_batch_export_safety_gate(project, cache, cad_revision, sim_state);
+        match &verdict {
+            ExportSafetyGateVerdict::BlockCriticalErrors { affected_setups } => {
+                self.show_safety_gate_modal = true;
+                self.pending_unverified_warning = false;
+                self.safety_gate_target = SafetyGateExportTarget::AllSetups;
+                self.safety_gate_affected_setups = affected_setups.clone();
+            }
+            ExportSafetyGateVerdict::WarnUnverified { unverified_setups } => {
+                self.show_safety_gate_modal = true;
+                self.pending_unverified_warning = true;
+                self.safety_gate_target = SafetyGateExportTarget::AllSetups;
+                self.safety_gate_affected_setups = unverified_setups.clone();
+            }
+            ExportSafetyGateVerdict::ProceedImmediately => {
+                self.show_safety_gate_modal = false;
+                self.pending_unverified_warning = false;
+                self.safety_gate_target = SafetyGateExportTarget::AllSetups;
+                self.safety_gate_affected_setups.clear();
+            }
+        }
+        verdict
+    }
+
+    /// Runs the batch pre-export simulation safety gate and opens the folder picker immediately
+    /// only when every Setup is verified with zero critical errors.
+    #[allow(clippy::too_many_arguments)]
+    pub fn trigger_export_all_setups_action(
+        &mut self,
+        project: &ProjectDocument,
+        cad_doc: &CadDocument,
+        cad_revision: u64,
+        cache: &ToolpathCache,
+        project_file_path: Option<&Path>,
+        sim_state: &SimulationPanelState,
+        logs: &mut Vec<String>,
+    ) {
+        if matches!(
+            self.gate_batch_export_request(project, cache, cad_revision, sim_state),
+            ExportSafetyGateVerdict::ProceedImmediately
+        ) {
+            self.export_all_setups_with_dialog(
+                project,
+                cad_doc,
+                cad_revision,
+                cache,
+                project_file_path,
+                logs,
+            );
+        }
+    }
+
+    /// Explicitly acknowledges the active batch safety gate and writes all Setups to `dir`
+    /// (headless override path shared by tests and automation).
+    #[allow(clippy::too_many_arguments)]
+    pub fn override_export_all_setups_to_dir(
+        &mut self,
+        project: &ProjectDocument,
+        cad_doc: &CadDocument,
+        cad_revision: u64,
+        cache: &ToolpathCache,
+        project_file_path: Option<&Path>,
+        dir: &Path,
+        logs: &mut Vec<String>,
+    ) -> Result<BatchExportSummary, String> {
+        self.show_safety_gate_modal = false;
+        self.pending_unverified_warning = false;
+        self.safety_gate_affected_setups.clear();
+        let res = export_all_setups_to_dir(
+            project,
+            cad_doc,
+            cad_revision,
+            cache,
+            project_file_path,
+            &self.custom_loaded_profiles,
+            dir,
+        );
+        if let Ok(ref summary) = res {
+            let banner = format!(
+                "Batch Export (override) to '{}': {}/{} Setup(s) exported.",
+                summary.output_dir.display(),
+                summary.succeeded_setup_count(),
+                summary.setups.len(),
+            );
+            logs.push(format!("[BATCH POST] {banner}"));
+            self.last_batch_export_banner = Some((summary.failed_setup_count() > 0, banner));
+        }
+        res
     }
 
     pub fn export_all_setups_with_dialog(
@@ -1293,5 +1510,213 @@ mod tests {
             !panel.show_safety_gate_modal,
             "expected Escape key to close the Safety Gate ModalShell"
         );
+    }
+
+    fn build_two_setup_gate_fixture() -> (ProjectDocument, ToolpathCache) {
+        let lib = default_starter_tool_library();
+        let tool = lib.tools[0].clone();
+
+        let mut project = ProjectDocument::new("Batch Gate Test");
+        project.tools = lib.tools.clone();
+
+        let make_setup = |id: &str, name: &str, slot: WorkOffsetSlot| -> Setup {
+            let mut s = Setup::new(id, name, slot);
+            s.post_profile = "grbl".to_string();
+            s.wcs.origin = WcsOriginMode::StockBoxPoint {
+                anchor: BoxAnchor27::TOP_CENTER,
+            };
+            s.stock = StockConfig::FixedBox {
+                width_x: ParamLength::from_mm(100.0),
+                depth_y: ParamLength::from_mm(100.0),
+                height_z: ParamLength::from_mm(20.0),
+                xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+                z_align: chip_cam::FixedBoxZAlign::CenterZ,
+            };
+            let mut op = Operation::new(format!("{id}_op1"), "Face Pass", OperationKind::Facing);
+            op.tool_id = Some(tool.id.clone());
+            s.operations.push(op);
+            s
+        };
+        project.setups = vec![
+            make_setup("setup_1", "Setup 1 - Top", WorkOffsetSlot::G54),
+            make_setup("setup_2", "Setup 2 - Bottom", WorkOffsetSlot::G55),
+        ];
+
+        let mut cache = ToolpathCache::new(16);
+        for s_idx in 0..2 {
+            let mut b = ToolpathBuilder::new(format!("op_{s_idx}"));
+            b.push_event(ClEvent::ToolChange {
+                tool_number: tool.tool_number,
+                length_offset: tool.length_offset_number,
+                diameter_offset: tool.diameter_offset_number,
+                tool_desc: tool.name.clone(),
+                is_first_tool: true,
+            });
+            b.push_event(ClEvent::SpindleStart {
+                rpm: 12_000.0,
+                direction: SpindleDirection::Cw,
+            });
+            b.rapid_to(DVec3::new(-20.0, 0.0, 10.0));
+            b.linear_to(DVec3::new(-20.0, 0.0, -1.0), 300.0, MotionRole::Plunge);
+            b.linear_to(DVec3::new(20.0, 0.0, -1.0), 800.0, MotionRole::Cut);
+            b.rapid_to(DVec3::new(20.0, 0.0, 10.0));
+            let hk = compute_operation_input_hash(&project, s_idx, 0, 1).unwrap();
+            let op_id = project.setups[s_idx].operations[0].id.clone();
+            cache.insert(op_id, hk, Arc::new(b.finish()));
+        }
+        (project, cache)
+    }
+
+    fn simulate_setup_for_gate_test(
+        project: &ProjectDocument,
+        setup_idx: usize,
+        cache: &ToolpathCache,
+        inject_crash: bool,
+    ) -> Arc<chip_sim::SetupSimulationResult> {
+        let doc = CadDocument::empty();
+        let mut setup = project.setups[setup_idx].clone();
+        let resolved = setup
+            .resolve(&doc, chip_math::DisplayUnit::Millimeter)
+            .unwrap();
+        let tool = &project.tools[0];
+        let tp = if inject_crash {
+            let mut b = ToolpathBuilder::new("crash_op");
+            b.rapid_to(DVec3::new(-20.0, 0.0, 10.0));
+            b.rapid_to(DVec3::new(20.0, 0.0, -5.0)); // G0 rapid crash into solid stock
+            b.rapid_to(DVec3::new(20.0, 0.0, 10.0));
+            Arc::new(b.finish())
+        } else {
+            cache.get_for_operation(project, setup_idx, 0, 1).unwrap().1
+        };
+        let sim = chip_sim::run_setup_simulation(&chip_sim::SetupSimulationInput::new(
+            &doc,
+            &resolved,
+            &[chip_sim::SimOperationInput {
+                op_id: &setup.operations[0].id,
+                op_name: &setup.operations[0].name,
+                tool,
+                fallback_spindle_rpm: 12_000.0,
+                intentional_edge_break_mm: 0.0,
+                toolpath: tp.as_ref(),
+                source_provenance: None,
+            }],
+        ))
+        .unwrap();
+        Arc::new(sim)
+    }
+
+    #[test]
+    fn batch_export_safety_gate_warns_unverified_blocks_critical_allows_override_and_proceeds_when_verified()
+     {
+        use super::{
+            ExportSafetyGateVerdict, GCodePanelCtx, GCodePreviewPanelState, SafetyGateExportTarget,
+        };
+        use crate::panels::simulation::SimulationPanelState;
+
+        let (project, cache) = build_two_setup_gate_fixture();
+        let mut sim_state = SimulationPanelState::default();
+        let mut panel = GCodePreviewPanelState::default();
+
+        // 1. Neither setup simulated -> WarnUnverified listing both setups
+        let v1 = panel.gate_batch_export_request(&project, &cache, 1, &sim_state);
+        assert_eq!(
+            v1,
+            ExportSafetyGateVerdict::WarnUnverified {
+                unverified_setups: vec![
+                    "Setup 1 - Top".to_string(),
+                    "Setup 2 - Bottom".to_string(),
+                ],
+            }
+        );
+        assert!(panel.show_safety_gate_modal);
+        assert!(panel.pending_unverified_warning);
+        assert_eq!(panel.safety_gate_target, SafetyGateExportTarget::AllSetups);
+
+        // Render modal to confirm warning modal text + "Export Unverified Anyway" button
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 500.0));
+        let mut logs = Vec::new();
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = panel.show_ui(
+                        ui,
+                        GCodePanelCtx {
+                            project: &project,
+                            setup_idx: 0,
+                            cad_doc: None,
+                            cad_revision: 1,
+                            cache: &cache,
+                            project_file_path: None,
+                            sim_state: &sim_state,
+                            logs: &mut logs,
+                        },
+                    );
+                });
+            },
+        );
+        out.textures_delta.clear();
+        assert!(panel.show_safety_gate_modal);
+
+        // 2. Setup 1 verified cleanly, Setup 2 unverified -> WarnUnverified listing only Setup 2
+        let sim_ok_0 = simulate_setup_for_gate_test(&project, 0, &cache, false);
+        assert_eq!(sim_ok_0.critical_error_count(), 0);
+        sim_state.record_verified_setup_result(&project, 0, &cache, 1, sim_ok_0);
+        let v2 = panel.gate_batch_export_request(&project, &cache, 1, &sim_state);
+        assert_eq!(
+            v2,
+            ExportSafetyGateVerdict::WarnUnverified {
+                unverified_setups: vec!["Setup 2 - Bottom".to_string()],
+            }
+        );
+        assert!(panel.show_safety_gate_modal);
+        assert!(panel.pending_unverified_warning);
+
+        // 3. Setup 2 has a critical rapid crash -> BlockCriticalErrors listing Setup 2
+        let sim_crash_1 = simulate_setup_for_gate_test(&project, 1, &cache, true);
+        assert!(
+            sim_crash_1.critical_error_count() > 0,
+            "expected rapid crash diagnostic"
+        );
+        sim_state.record_verified_setup_result(&project, 1, &cache, 1, sim_crash_1);
+        let v3 = panel.gate_batch_export_request(&project, &cache, 1, &sim_state);
+        match v3 {
+            ExportSafetyGateVerdict::BlockCriticalErrors { affected_setups } => {
+                assert_eq!(affected_setups.len(), 1);
+                assert!(affected_setups[0].contains("Setup 2 - Bottom"));
+            }
+            other => panic!("expected BlockCriticalErrors, got {other:?}"),
+        }
+        assert!(panel.show_safety_gate_modal);
+        assert!(!panel.pending_unverified_warning);
+
+        // Explicit override writes all setups to disk and closes the gate modal
+        let tmp = create_private_temp_extract_dir("chipcutter_p60_batch_gate_override").unwrap();
+        let summary = panel
+            .override_export_all_setups_to_dir(
+                &project,
+                &CadDocument::empty(),
+                1,
+                &cache,
+                None,
+                &tmp,
+                &mut logs,
+            )
+            .unwrap();
+        assert!(!panel.show_safety_gate_modal);
+        assert_eq!(summary.succeeded_setup_count(), 2);
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        // 4. Both setups verified cleanly -> ProceedImmediately without opening modal
+        let sim_ok_1 = simulate_setup_for_gate_test(&project, 1, &cache, false);
+        assert_eq!(sim_ok_1.critical_error_count(), 0);
+        sim_state.record_verified_setup_result(&project, 1, &cache, 1, sim_ok_1);
+        let v4 = panel.gate_batch_export_request(&project, &cache, 1, &sim_state);
+        assert_eq!(v4, ExportSafetyGateVerdict::ProceedImmediately);
+        assert!(!panel.show_safety_gate_modal);
     }
 }

@@ -1,7 +1,7 @@
 use chip_cad::CurveKind;
 use chip_cam::{resolve_sketch_world_frame, resolve_sketch_world_frame_with_doc};
 use chip_math::{Aabb2, DVec2, DVec3, ParamLength};
-use chip_project::{CommandOutcome, ProjectCommand, SketchEntityInsert};
+use chip_project::{CommandOutcome, SketchEntityInsert};
 use chip_sketch::{
     PointPatternSpec, PolygonEvalSpec, PolygonSizingMode, RectAnchorMode, RectEvalSpec,
     SketchEntity, SketchEntityEntry, SketchSnapContext, SketchTextSpec, SlotLengthMode,
@@ -163,18 +163,14 @@ impl ChipCutterApp {
                 is_construction: false,
                 entity: SketchEntity::Text(spec),
             };
-            if let Ok(CommandOutcome::SketchEntityAdded { entity_idx, .. }) = tab
-                .execute_command_with_context(
-                    ProjectCommand::AddSketchEntity {
-                        sketch_idx,
-                        entity: SketchEntityInsert::Entry {
-                            entry: Box::new(entry),
-                        },
-                        undo_label: Some("Place CAM Text".to_string()),
-                    },
-                    Some(&self.global_tools),
-                )
-            {
+            if let Ok(CommandOutcome::SketchEntityAdded { entity_idx, .. }) = tab.add_sketch_entity(
+                sketch_idx,
+                SketchEntityInsert::Entry {
+                    entry: Box::new(entry),
+                },
+                "Place CAM Text",
+                Some(&self.global_tools),
+            ) {
                 tab.selection.selected_sketch_entity_idx = Some(entity_idx);
                 tab.workers.cached_frame_geo = None;
             }
@@ -279,18 +275,14 @@ impl ChipCutterApp {
                 }
             }
         };
-        if let Ok(CommandOutcome::SketchEntityAdded { entity_idx, .. }) = tab
-            .execute_command_with_context(
-                ProjectCommand::AddSketchEntity {
-                    sketch_idx,
-                    entity: SketchEntityInsert::Entry {
-                        entry: Box::new(new_entry),
-                    },
-                    undo_label: Some(format!("Draw Sketch {}", tool.short_label())),
-                },
-                Some(&self.global_tools),
-            )
-        {
+        if let Ok(CommandOutcome::SketchEntityAdded { entity_idx, .. }) = tab.add_sketch_entity(
+            sketch_idx,
+            SketchEntityInsert::Entry {
+                entry: Box::new(new_entry),
+            },
+            format!("Draw Sketch {}", tool.short_label()),
+            Some(&self.global_tools),
+        ) {
             tab.selection.selected_sketch_entity_idx = Some(entity_idx);
             tab.workers.cached_frame_geo = None;
         }

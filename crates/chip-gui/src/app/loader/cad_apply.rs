@@ -157,17 +157,11 @@ impl ChipCutterApp {
                 {
                     let mut boot_session = chip_project::ProjectSession::new(boot_doc);
                     let _ = boot_session.execute(
-                        chip_project::ProjectCommand::UpdateProjectProperties {
-                            name: None,
-                            display_units: None,
-                            workpiece_material: None,
-                            machine_id: Some(m.id.clone()),
-                            machine_definition: Some(Box::new(m)),
-                            sync_setups: true,
-                            apply_matching_presets: false,
-                            undo_label: None,
-                            undo_coalesce_key: None,
-                        },
+                        chip_project::ProjectCommand::update_project_properties()
+                            .with_machine_id(m.id.clone())
+                            .with_machine_definition(m)
+                            .with_sync_setups(true)
+                            .build(),
                     );
                     boot_session.doc().clone()
                 } else {

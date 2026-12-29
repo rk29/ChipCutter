@@ -1,9 +1,7 @@
 //! Live **Machinability & Safety** advisor card for the Operation Inspector (`[Tool]` card +
 //! `[Passes]` alert banner) and shared setup/browser evaluation helpers (`chip-gui`, Milestone 96).
 
-use chip_cam::{
-    MachinabilityFinding, MachinabilityFix, MachinabilitySeverity, OperationMachinabilityReport,
-};
+use chip_cam::{MachinabilityFix, MachinabilitySeverity, OperationMachinabilityReport};
 pub use chip_project::{evaluate_operation_machinability, evaluate_setup_machinability};
 use egui::{RichText, Ui};
 
@@ -43,27 +41,17 @@ pub fn compact_browser_warning_summary(report: &OperationMachinabilityReport) ->
     if report.suppressed || report.severity < MachinabilitySeverity::Warning {
         return None;
     }
-    let severe: Vec<&MachinabilityFinding> = report
-        .findings
-        .iter()
-        .filter(|f| f.severity >= MachinabilitySeverity::Warning)
-        .collect();
-    if severe.is_empty() {
-        return None;
-    }
-    let top_title = severe
-        .iter()
-        .max_by_key(|f| f.severity)
-        .map(|f| sanitize_physics_text(&f.title))
-        .unwrap_or_default();
+    let severe_count = report.warning_or_critical_count();
+    let top_finding = report.highest_warning_or_critical()?;
+    let top_title = sanitize_physics_text(&top_finding.title);
     let tag = match report.severity {
         MachinabilitySeverity::Critical => "CRITICAL",
         MachinabilitySeverity::Warning => "WARN",
         MachinabilitySeverity::Info => "INFO",
         MachinabilitySeverity::Ok => "OK",
     };
-    let extra = if severe.len() > 1 {
-        format!(" (+{} more)", severe.len() - 1)
+    let extra = if severe_count > 1 {
+        format!(" (+{} more)", severe_count - 1)
     } else {
         String::new()
     };
@@ -394,16 +382,8 @@ pub fn show_passes_machinability_banner(
 
     let tok = ThemeTokens::from_ui(ui);
     let (banner_kind, badge_tone, fg, tag) = severity_style(&tok, report.severity);
-    let severe_count = report
-        .findings
-        .iter()
-        .filter(|f| f.severity >= MachinabilitySeverity::Warning)
-        .count();
-    let top_finding = report
-        .findings
-        .iter()
-        .filter(|f| f.severity >= MachinabilitySeverity::Warning)
-        .max_by_key(|f| f.severity);
+    let severe_count = report.warning_or_critical_count();
+    let top_finding = report.highest_warning_or_critical();
     let fix_candidate = report.primary_fixable_finding();
 
     let mut action = PassesMachinabilityBannerAction::None;

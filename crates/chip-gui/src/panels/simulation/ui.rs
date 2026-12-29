@@ -3,8 +3,8 @@ use std::{collections::BTreeMap, sync::Arc};
 use chip_math::{DisplayUnit, MM_PER_INCH};
 use chip_project::{ProjectQuery, ProjectSession, QueryContext, QueryOutcome};
 use chip_sim::{
-    ScrubSnapshot, SimComputeBackendChoice, SimDiagnosticCounts, SimEngineKind, SimIssueKind,
-    SimVerificationConfig, SimulationMetricsReport, format_cycle_time_hms,
+    ScrubSnapshot, SimComputeBackendChoice, SimEngineKind, SimIssueKind, SimVerificationConfig,
+    SimulationMetricsReport, format_cycle_time_hms,
 };
 
 use crate::{
@@ -983,18 +983,22 @@ fn show_multi_setup_summary_card(
     display_unit: DisplayUnit,
 ) {
     let tok = ThemeTokens::from_ui(ui);
-    let total_counts: SimDiagnosticCounts = summary
+    let pair_refs: Vec<(&str, &chip_sim::SetupSimulationResult)> = summary
         .setups
         .iter()
-        .map(|s| s.result.diagnostic_counts())
-        .sum();
-    let total_crit = total_counts.critical_errors;
-    let total_warn = total_counts.warnings;
-    let total_time: f64 = summary
-        .setups
-        .iter()
-        .map(|s| s.result.timeline.total_time_sec)
-        .sum();
+        .map(|s| (s.setup_id.as_str(), s.result.as_ref()))
+        .collect();
+    let (total_crit, total_warn, total_time) =
+        chip_sim::SimulationMetricsReport::build_multi_setup_summary(&pair_refs).map_or(
+            (0, 0, 0.0),
+            |ms| {
+                (
+                    ms.total_critical_errors,
+                    ms.total_warnings,
+                    ms.total_time_sec,
+                )
+            },
+        );
 
     ui.add_space(4.0);
     egui::Frame::group(ui.style())

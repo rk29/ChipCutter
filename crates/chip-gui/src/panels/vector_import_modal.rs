@@ -1260,17 +1260,11 @@ mod tests {
 
         // Switch project display units to Inch and verify unit conversion at UI boundary
         session
-            .execute(ProjectCommand::UpdateProjectProperties {
-                name: None,
-                display_units: Some(DisplayUnit::Inch),
-                workpiece_material: None,
-                machine_id: None,
-                machine_definition: None,
-                sync_setups: false,
-                apply_matching_presets: false,
-                undo_label: None,
-                undo_coalesce_key: None,
-            })
+            .execute(
+                ProjectCommand::update_project_properties()
+                    .with_display_units(DisplayUnit::Inch)
+                    .build(),
+            )
             .expect("switch units");
         let mut out_in = ctx.run_ui(
             egui::RawInput {

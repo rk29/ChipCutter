@@ -1692,16 +1692,12 @@ impl ChipCutterApp {
             f_num += 1;
         };
 
-        match tab.execute_command(chip_project::ProjectCommand::AddFixture {
+        match tab.add_fixture(
             setup_idx,
-            fixture: Box::new(FixtureBody::default_imported_model(
-                fix_id,
-                stem.clone(),
-                model_id.clone(),
-            )),
-            register_fixture_model: Some(ModelEntry::new_fixture(model_id.clone(), rel_path, sha)),
-            undo_label: Some("Import 3D Fixture Model".to_string()),
-        }) {
+            FixtureBody::default_imported_model(fix_id, stem.clone(), model_id.clone()),
+            Some(ModelEntry::new_fixture(model_id.clone(), rel_path, sha)),
+            "Import 3D Fixture Model",
+        ) {
             Ok(chip_project::CommandOutcome::FixtureAdded { fixture_idx, .. }) => {
                 tab.selection.selected_fixture_idx = Some(fixture_idx);
                 tab.highlight.show_fixtures = true;

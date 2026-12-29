@@ -109,6 +109,21 @@ pub struct SetupInspectorCtx<'a> {
 
 /// Clones only the Setup's lightweight header/config/fixture/placement fields without cloning
 /// `setup.operations` or `project.tools` on idle 60 FPS frames.
+/// Shared helper for queuing a granular [`ProjectCommand::AddFixture`] inside Setup Inspector tabs.
+pub(super) fn push_add_fixture(
+    pending_cmds: &mut Vec<ProjectCommand>,
+    setup_idx: usize,
+    fixture: chip_cam::FixtureBody,
+    undo_label: impl Into<String>,
+) {
+    pending_cmds.push(ProjectCommand::AddFixture {
+        setup_idx,
+        fixture: Box::new(fixture),
+        register_fixture_model: None,
+        undo_label: Some(undo_label.into()),
+    });
+}
+
 fn clone_setup_draft_without_ops(setup: &Setup) -> Setup {
     Setup {
         id: setup.id.clone(),
@@ -269,7 +284,7 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
     let mut legacy_pose_action: Option<LegacyPoseAction> = None;
     let mut batch_action: Option<part_placements_card::PartPlacementBatchAction> = None;
     let mut mutated_label: Option<&'static str> = None;
-    let mut draft_setup = {
+    let draft_setup = {
         let project = doc_session.doc();
         let display_unit = project.display_units;
         let mut draft_setup = clone_setup_draft_without_ops(&project.setups[setup_idx]);
@@ -877,7 +892,6 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
         let auto_avoid_changed =
             draft_setup.auto_avoid_fixtures_on_rapids != orig.auto_avoid_fixtures_on_rapids;
         let model_pose_changed = draft_setup.model_transform != orig.model_transform;
-        let placements_changed = draft_setup.part_placements != orig.part_placements;
 
         let fixtures_non_rotary_sync = if draft_setup.fixtures == orig.fixtures {
             false
@@ -931,34 +945,19 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                 enabled: draft_setup.auto_avoid_fixtures_on_rapids,
             });
         }
-        if fixtures_non_rotary_sync {
-            if draft_setup.fixtures.len() == orig.fixtures.len() {
-                let changed_indices: Vec<usize> = draft_setup
-                    .fixtures
-                    .iter()
-                    .zip(&orig.fixtures)
-                    .enumerate()
-                    .filter_map(|(i, (a, b))| (a != b).then_some(i))
-                    .collect();
-                if changed_indices.len() == 1 {
-                    let i = changed_indices[0];
-                    pending_cmds.push(ProjectCommand::UpdateFixture {
-                        setup_idx,
-                        fixture_idx: i,
-                        fixture: Box::new(draft_setup.fixtures[i].clone()),
-                        undo_label: Some(action.to_string()),
-                    });
-                } else if !changed_indices.is_empty() {
-                    pending_cmds.push(ProjectCommand::ReplaceSetupFixtures {
-                        setup_idx,
-                        fixtures: std::mem::take(&mut draft_setup.fixtures),
-                        undo_label: Some(action.to_string()),
-                    });
-                }
-            } else {
-                pending_cmds.push(ProjectCommand::ReplaceSetupFixtures {
+        if fixtures_non_rotary_sync && draft_setup.fixtures.len() == orig.fixtures.len() {
+            let changed_indices: Vec<usize> = draft_setup
+                .fixtures
+                .iter()
+                .zip(&orig.fixtures)
+                .enumerate()
+                .filter_map(|(i, (a, b))| (a != b).then_some(i))
+                .collect();
+            for i in changed_indices {
+                pending_cmds.push(ProjectCommand::UpdateFixture {
                     setup_idx,
-                    fixtures: std::mem::take(&mut draft_setup.fixtures),
+                    fixture_idx: i,
+                    fixture: Box::new(draft_setup.fixtures[i].clone()),
                     undo_label: Some(action.to_string()),
                 });
             }
@@ -974,13 +973,6 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                 setup_idx,
                 transform: Some(draft_setup.model_transform),
                 patch: None,
-                undo_label: Some(action.to_string()),
-            });
-        }
-        if placements_changed {
-            pending_cmds.push(ProjectCommand::ReplaceSetupPartPlacements {
-                setup_idx,
-                placements: std::mem::take(&mut draft_setup.part_placements),
                 undo_label: Some(action.to_string()),
             });
         }
@@ -1011,9 +1003,6 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                         } else {
                             Some(idx.min(remaining_fixtures - 1))
                         };
-                    }
-                    CommandOutcome::SetupPartPlacementsReplaced { changed: true, .. } => {
-                        result.part_placements_changed = true;
                     }
                     _ => {}
                 }

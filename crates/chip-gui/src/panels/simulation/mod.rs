@@ -20,8 +20,8 @@ use chip_sim::GpuSimContext;
 use chip_sim::{
     ActiveSimBackendInfo, SetupSimulationResult, SimComputeBackendChoice, SimDiagnostic,
     SimEngineKind, SimProgressSnapshot, SimProgressTracker, SimResolution, SimStockColorMode,
-    SimStockMesh, SimTimingBreakdown, SimVerificationConfig, StockErrorReport, StockModelKind,
-    SurfaceFinishReport, default_surface_finish_material, format_cycle_time_hms,
+    SimStockMesh, SimTimingBreakdown, SimVerificationConfig, StockErrorReport, SurfaceFinishReport,
+    default_surface_finish_material, format_cycle_time_hms,
 };
 use chip_tools::{ToolId, WorkpieceMaterialProfile};
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -354,6 +354,7 @@ pub struct SimulationPanelState {
     active_signature: u64,
     pub active_result: Option<Arc<SetupSimulationResult>>,
     pub multi_setup_summary: Option<MultiSetupSimSummary>,
+    verified_setup_results: std::collections::BTreeMap<usize, (u64, Arc<SetupSimulationResult>)>,
     pub(crate) last_error: Option<String>,
 
     remesh_worker: StockRemeshWorker,
@@ -470,6 +471,7 @@ impl Default for SimulationPanelState {
             active_signature: 0,
             active_result: None,
             multi_setup_summary: None,
+            verified_setup_results: std::collections::BTreeMap::new(),
             last_error: None,
             remesh_worker: StockRemeshWorker::new(),
             next_remesh_request_id: 1,
@@ -545,6 +547,7 @@ impl SimulationPanelState {
         self.is_playing = false;
         self.current_time_sec = 0.0;
         self.active_result = None;
+        self.verified_setup_results.clear();
         self.last_error = None;
         self.clear_stock_display_cache();
     }
@@ -677,6 +680,7 @@ impl SimulationPanelState {
         self.active_signature = 0;
         self.active_result = None;
         self.multi_setup_summary = None;
+        self.verified_setup_results.clear();
         self.last_error = None;
         self.clear_stock_display_cache();
         self.cached_tool_key = None;
@@ -746,10 +750,68 @@ impl SimulationPanelState {
         cache: &ToolpathCache,
         cad_revision: u64,
     ) -> bool {
-        self.active_result.is_some()
+        let expected = self.compute_setup_sim_signature(project, setup_idx, cache, cad_revision);
+        (self.active_result.is_some()
             && self.active_setup_idx == setup_idx
-            && self.active_signature
-                == self.compute_setup_sim_signature(project, setup_idx, cache, cad_revision)
+            && self.active_signature == expected)
+            || self
+                .verified_setup_results
+                .get(&setup_idx)
+                .is_some_and(|(sig, _)| *sig == expected)
+    }
+
+    /// Evaluates verification freshness and critical error count for a specific `setup_idx`,
+    /// consulting the active single-setup result, per-setup verified cache, and multi-setup
+    /// summary so both single-setup and batch G-code export safety gates share one source of truth.
+    #[must_use]
+    pub fn setup_verification_status(
+        &self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        cache: &ToolpathCache,
+        cad_revision: u64,
+    ) -> (bool, usize, Option<&SetupSimulationResult>) {
+        let expected = self.compute_setup_sim_signature(project, setup_idx, cache, cad_revision);
+        if self.active_setup_idx == setup_idx
+            && let Some(res) = self.active_result.as_deref()
+        {
+            return (
+                self.active_signature == expected,
+                res.critical_error_count(),
+                Some(res),
+            );
+        }
+        if let Some((sig, res)) = self.verified_setup_results.get(&setup_idx) {
+            return (
+                *sig == expected,
+                res.critical_error_count(),
+                Some(res.as_ref()),
+            );
+        }
+        if let Some(summary) = &self.multi_setup_summary
+            && let Some(entry) = summary.setups.iter().find(|e| e.setup_idx == setup_idx)
+        {
+            return (
+                false,
+                entry.result.critical_error_count(),
+                Some(entry.result.as_ref()),
+            );
+        }
+        (false, 0, None)
+    }
+
+    /// Records a verified per-setup [`SetupSimulationResult`] stamped with the setup's current
+    /// deterministic signature (used by background workers and deterministic unit tests).
+    pub fn record_verified_setup_result(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        cache: &ToolpathCache,
+        cad_revision: u64,
+        result: Arc<SetupSimulationResult>,
+    ) {
+        let sig = self.compute_setup_sim_signature(project, setup_idx, cache, cad_revision);
+        self.verified_setup_results.insert(setup_idx, (sig, result));
     }
 
     fn active_run_identity(&self) -> Option<(u64, usize)> {
@@ -1098,11 +1160,7 @@ impl SimulationPanelState {
                         .unwrap_or_else(|| base.clone())
                 }
             });
-            let stock_kind = match sim.stock_kind() {
-                StockModelKind::Heightfield25D => "heightfield",
-                StockModelKind::TriDexel3D => "tri_dexel",
-                StockModelKind::Cylindrical4Axis(_) => "cylindrical",
-            };
+            let stock_kind = chip_stock::stock_kind_slug(sim.stock_kind());
             let counts = sim.diagnostic_counts();
             SetupMetrologyReportJson {
                 setup_id: setup_id.to_string(),

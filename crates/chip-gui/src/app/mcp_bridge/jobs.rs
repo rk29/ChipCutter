@@ -1,12 +1,26 @@
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use chip_cam::OperationStatus;
+use chip_cam::{OperationStatus, summarize_toolpath};
 use chip_math::DVec3;
 use chip_mcp::{CallToolResult, McpError, McpSessionExecutor};
-use chip_project::{ProjectQuery, ProjectSession, QueryOutcome};
-use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
+use chip_project::{
+    ProjectDocument, ProjectQuery, ProjectSession, QueryOutcome, ToolpathCache,
+    compute_operation_input_hash,
+    reports::{
+        ClExportBundle, ClExportOperation, ClExportSetup, GenerateErrorJson, GenerateOpSummaryJson,
+        GenerateReportJson, ProjectSimReportJson, SetupSimReportJson,
+    },
+};
+use chip_sim::{
+    SimComputeBackendChoice, SimEngineKind, SimResolution, SimulationMetricsReport,
+    StockCaliperProbe, StockCaliperReport, evaluate_smooth_preview,
+};
+use chip_stock::RotaryUZoneSpec;
 use crossbeam_channel::{Receiver, Sender, bounded};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{
     GuiMcpResponse,
@@ -17,6 +31,18 @@ use crate::app::{ChipCutterApp, tabs::TabId};
 const TAB_CLOSED_ERROR: &str = "Target project tab was closed before job completed";
 const NO_TAB_OPEN_ERROR: &str =
     "No project tab is currently open (Welcome View is active). Open or create a project first.";
+
+/// Post-simulation options forwarded through background GUI MCP `simulate` jobs (`all_setups=false`).
+pub(crate) struct PendingSimulateOpts {
+    pub(crate) verify_tabs: bool,
+    pub(crate) probe_rays: Vec<(DVec3, DVec3)>,
+    pub(crate) rotary_u_zones: Vec<RotaryUZoneSpec>,
+    pub(crate) surface_finish: bool,
+    pub(crate) smooth_preview: bool,
+    pub(crate) tolerance_mm: f64,
+    pub(crate) export_stock_stl: Option<String>,
+    pub(crate) report_path: Option<String>,
+}
 
 /// Pending asynchronous MCP job parked across frames while background workers execute.
 ///
@@ -35,21 +61,142 @@ pub(crate) enum PendingMcpJob {
         tab_id: TabId,
         reply_tx: Sender<GuiMcpResponse>,
         setup_idx: usize,
-        export_stock_stl: Option<String>,
-        report_path: Option<String>,
+        opts: Box<PendingSimulateOpts>,
     },
     Simulate {
         tab_id: TabId,
         reply_tx: Sender<GuiMcpResponse>,
         setup_idx: usize,
-        export_stock_stl: Option<String>,
-        report_path: Option<String>,
+        opts: Box<PendingSimulateOpts>,
     },
     BackgroundResult {
         tab_id: TabId,
         reply_tx: Sender<GuiMcpResponse>,
         result_rx: Receiver<Result<CallToolResult, McpError>>,
     },
+}
+
+fn parse_vec3_value(val: &Value, field: &str) -> Result<DVec3, String> {
+    let arr = val
+        .as_array()
+        .ok_or_else(|| format!("'{field}' must be a 3-element number array [x, y, z]"))?;
+    if arr.len() != 3 {
+        return Err(format!("'{field}' must have exactly 3 elements"));
+    }
+    let mut out = [0.0_f64; 3];
+    for (i, item) in arr.iter().enumerate() {
+        let v = item
+            .as_f64()
+            .filter(|x| x.is_finite())
+            .ok_or_else(|| format!("'{field}[{i}]' must be a finite number"))?;
+        out[i] = v;
+    }
+    Ok(DVec3::new(out[0], out[1], out[2]))
+}
+
+fn parse_probe_rays_arg(args: &Value) -> Result<Vec<(DVec3, DVec3)>, String> {
+    let Some(val) = args.get("probe_rays") else {
+        return Ok(Vec::new());
+    };
+    let arr = val
+        .as_array()
+        .ok_or_else(|| "'probe_rays' must be an array of {origin, dir} objects".to_string())?;
+    let mut out = Vec::with_capacity(arr.len());
+    for (i, entry) in arr.iter().enumerate() {
+        let origin_v = entry
+            .get("origin")
+            .or_else(|| entry.get("origin_wcs"))
+            .ok_or_else(|| format!("probe_rays[{i}] missing 'origin'"))?;
+        let dir_v = entry
+            .get("dir")
+            .or_else(|| entry.get("dir_wcs"))
+            .ok_or_else(|| format!("probe_rays[{i}] missing 'dir'"))?;
+        let origin = parse_vec3_value(origin_v, &format!("probe_rays[{i}].origin"))?;
+        let dir = parse_vec3_value(dir_v, &format!("probe_rays[{i}].dir"))?;
+        let len = dir.length();
+        if len <= 1e-12 {
+            return Err(format!(
+                "[zero-length-ray] probe_rays[{i}].dir cannot be a zero vector"
+            ));
+        }
+        out.push((origin, dir / len));
+    }
+    Ok(out)
+}
+
+fn parse_rotary_u_zones_arg(args: &Value) -> Result<Vec<RotaryUZoneSpec>, String> {
+    let Some(val) = args.get("rotary_u_zones") else {
+        return Ok(Vec::new());
+    };
+    let arr = val.as_array().ok_or_else(|| {
+        "'rotary_u_zones' must be an array of {u_min_mm, u_max_mm} objects".to_string()
+    })?;
+    let mut out = Vec::with_capacity(arr.len());
+    for (i, entry) in arr.iter().enumerate() {
+        let (u_min_mm, u_max_mm) = if let Some(pair) = entry.as_array() {
+            if pair.len() != 2 {
+                return Err(format!("rotary_u_zones[{i}] array must have 2 elements"));
+            }
+            let lo = pair[0]
+                .as_f64()
+                .ok_or_else(|| format!("rotary_u_zones[{i}][0] must be a number"))?;
+            let hi = pair[1]
+                .as_f64()
+                .ok_or_else(|| format!("rotary_u_zones[{i}][1] must be a number"))?;
+            (lo, hi)
+        } else {
+            let lo = entry
+                .get("u_min_mm")
+                .or_else(|| entry.get("u_min"))
+                .and_then(Value::as_f64)
+                .ok_or_else(|| format!("rotary_u_zones[{i}] missing finite 'u_min_mm'"))?;
+            let hi = entry
+                .get("u_max_mm")
+                .or_else(|| entry.get("u_max"))
+                .and_then(Value::as_f64)
+                .ok_or_else(|| format!("rotary_u_zones[{i}] missing finite 'u_max_mm'"))?;
+            (lo, hi)
+        };
+        if !u_min_mm.is_finite() || !u_max_mm.is_finite() || u_min_mm > u_max_mm {
+            return Err(format!(
+                "rotary_u_zones[{i}] requires finite u_min_mm <= u_max_mm (got {u_min_mm}, {u_max_mm})"
+            ));
+        }
+        out.push(RotaryUZoneSpec { u_min_mm, u_max_mm });
+    }
+    Ok(out)
+}
+
+fn load_cl_bundle_into_tab_cache(
+    project: &ProjectDocument,
+    project_dir: Option<&Path>,
+    raw_path: &str,
+    cad_revision: u64,
+    cache: &mut ToolpathCache,
+) -> Result<(), String> {
+    let path = {
+        let candidate = PathBuf::from(raw_path);
+        if candidate.is_relative() {
+            project_dir.map_or(candidate.clone(), |dir| dir.join(&candidate))
+        } else {
+            candidate
+        }
+    };
+    let raw_text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("failed to read CL bundle '{}': {e}", path.display()))?;
+    let bundle: ClExportBundle = serde_json::from_str(&raw_text)
+        .map_err(|e| format!("failed to parse CL bundle JSON '{}': {e}", path.display()))?;
+    for (s_idx, setup) in project.setups.iter().enumerate() {
+        for (o_idx, op) in setup.operations.iter().enumerate() {
+            if let Some(entry) = bundle.find_operation(&setup.id, &op.id)
+                && let Some(hash) =
+                    compute_operation_input_hash(project, s_idx, o_idx, cad_revision)
+            {
+                cache.insert(op.id.clone(), hash, Arc::new(entry.toolpath.clone()));
+            }
+        }
+    }
+    Ok(())
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -105,8 +252,7 @@ impl ChipCutterApp {
                     tab_id,
                     reply_tx,
                     setup_idx,
-                    export_stock_stl,
-                    report_path,
+                    opts,
                 } => {
                     let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
                         let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(
@@ -119,8 +265,7 @@ impl ChipCutterApp {
                             tab_id,
                             reply_tx,
                             setup_idx,
-                            export_stock_stl,
-                            report_path,
+                            opts,
                         });
                     } else {
                         let gen_errors = self.collect_setup_op_errors(tab_id, setup_idx);
@@ -139,8 +284,7 @@ impl ChipCutterApp {
                                 tab_id,
                                 reply_tx,
                                 setup_idx,
-                                export_stock_stl,
-                                report_path,
+                                opts,
                             });
                         }
                     }
@@ -149,8 +293,7 @@ impl ChipCutterApp {
                     tab_id,
                     reply_tx,
                     setup_idx,
-                    export_stock_stl,
-                    report_path,
+                    opts,
                 } => {
                     let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
                         let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(
@@ -163,20 +306,14 @@ impl ChipCutterApp {
                             tab_id,
                             reply_tx,
                             setup_idx,
-                            export_stock_stl,
-                            report_path,
+                            opts,
                         });
                     } else {
                         if self.tab_manager.active_tab_id() == Some(tab_id) {
                             self.sync_viewport_scene_state();
                         }
                         ctx.request_repaint();
-                        let res = self.build_simulate_mcp_response(
-                            tab_id,
-                            setup_idx,
-                            export_stock_stl.as_deref(),
-                            report_path.as_deref(),
-                        );
+                        let res = self.build_simulate_mcp_response(tab_id, setup_idx, &opts);
                         let _ = reply_tx.send(GuiMcpResponse::Tool(res));
                     }
                 }
@@ -237,8 +374,12 @@ impl ChipCutterApp {
             return;
         }
 
-        let setup_filter = json_str(args, "setup").map(str::to_string);
-        let op_filter = json_str(args, "op").map(str::to_string);
+        let setup_filter = json_str(args, "setup")
+            .or_else(|| json_str(args, "setup_id"))
+            .map(str::to_string);
+        let op_filter = json_str(args, "op")
+            .or_else(|| json_str(args, "op_id"))
+            .map(str::to_string);
         let emit_cl_path = json_str(args, "emit_cl_path").map(str::to_string);
 
         let (only_setup_idx, resolved_op_id) = {
@@ -321,9 +462,13 @@ impl ChipCutterApp {
         };
 
         let mut ops_out = Vec::new();
-        let mut cl_ops = BTreeMap::new();
+        let mut setup_summaries = Vec::new();
+        let mut executed_op_ids = Vec::new();
         let mut errors = Vec::new();
+        let mut cl_bundle = ClExportBundle::new(&tab.project().project_name);
+        let mut cl_setups = Vec::new();
         let mut generated_count = 0usize;
+        let mut warning_count = 0usize;
         let mut total_est_sec = 0.0_f64;
 
         for (si, setup) in tab.project().setups.iter().enumerate() {
@@ -342,6 +487,7 @@ impl ChipCutterApp {
                 Ok(QueryOutcome::ToolpathSummary(rep)) => Some(rep),
                 _ => None,
             };
+            let mut setup_cl_op_ids = Vec::new();
             for (oi, op) in setup.operations.iter().enumerate() {
                 if let Some(of) = op_filter
                     && !op.id.eq_ignore_ascii_case(of)
@@ -353,50 +499,68 @@ impl ChipCutterApp {
                     continue;
                 }
                 if let OperationStatus::Error { message } = &op.runtime_status {
-                    errors.push(format!("{}/{}: {message}", setup.id, op.id));
+                    errors.push(GenerateErrorJson::new(
+                        Some(setup.id.clone()),
+                        Some(op.id.clone()),
+                        format!("{}/{}", setup.id, op.id),
+                        message.clone(),
+                    ));
                 }
                 if let Some((_, tp)) =
                     tab.toolpath_cache
                         .get_for_operation(tab.project(), si, oi, cad_rev)
                 {
                     generated_count += 1;
-                    total_est_sec += tp.stats.total_est_time_sec;
-                    let sum = setup_summary
+                    executed_op_ids.push(op.id.clone());
+                    let op_summary = setup_summary
                         .as_ref()
-                        .and_then(|s| s.operations.iter().find(|r| r.op_id == op.id));
-                    ops_out.push(json!({
-                        "setup_id": setup.id,
-                        "op_id": op.id,
-                        "op_name": op.name,
-                        "pass_count": sum.map_or(tp.stats.pass_count, |r| r.pass_count),
-                        "segment_count": sum.map_or(tp.segments_wcs.len(), |r| r.segment_count),
-                        "rapid_move_count": sum.map_or(0, |r| r.rapid_move_count),
-                        "linear_move_count": sum.map_or(tp.stats.linear_move_count, |r| r.linear_move_count),
-                        "arc_move_count": sum.map_or(tp.stats.arc_move_count, |r| r.arc_move_count),
-                        "drill_cycle_count": sum.map_or(tp.stats.drill_cycle_count, |r| r.drill_cycle_count),
-                        "cutting_distance_mm": sum.map_or(tp.stats.cutting_distance_mm, |r| r.cutting_distance_mm),
-                        "rapid_distance_mm": sum.map_or(tp.stats.rapid_distance_mm, |r| r.rapid_distance_mm),
-                        "est_time_sec": sum.map_or(tp.stats.total_est_time_sec, |r| r.total_est_time_sec),
-                        "min_feed_mm_min": sum.map_or(0.0, |r| r.min_feed_mm_min),
-                        "max_feed_mm_min": sum.map_or(0.0, |r| r.max_feed_mm_min),
-                        "rapid_lifts_inserted": sum.map_or(tp.rapid_lifts_inserted, |r| r.rapid_lifts_inserted),
-                        "bounds_min_wcs": sum.map(|r| r.bounds_min_wcs),
-                        "bounds_max_wcs": sum.map(|r| r.bounds_max_wcs),
-                        "warnings": tp.warnings,
-                    }));
+                        .and_then(|s| s.operations.iter().find(|r| r.op_id == op.id))
+                        .cloned()
+                        .unwrap_or_else(|| summarize_toolpath(op, tp.as_ref()));
+                    total_est_sec += op_summary.total_est_time_sec;
+                    warning_count += op_summary.warnings.len();
+                    ops_out.push(GenerateOpSummaryJson::from_toolpath_summary(
+                        &setup.id,
+                        &setup.name,
+                        "clean",
+                        op_summary,
+                        Some(tp.as_ref()),
+                    ));
                     if emit_cl_path.is_some() {
-                        cl_ops.insert(
-                            format!("{}/{}", setup.id, op.id),
-                            json!({
-                                "setup_id": setup.id,
-                                "op_id": op.id,
-                                "toolpath": tp.as_ref(),
-                            }),
-                        );
+                        setup_cl_op_ids.push(op.id.clone());
+                        cl_bundle.insert_operation(ClExportOperation {
+                            setup_id: setup.id.clone(),
+                            setup_name: setup.name.clone(),
+                            op_id: op.id.clone(),
+                            op_name: op.name.clone(),
+                            op_kind: op.kind.label().to_string(),
+                            toolpath: (*tp).clone(),
+                        });
                     }
+                } else if let OperationStatus::Error { message } = &op.runtime_status {
+                    ops_out.push(GenerateOpSummaryJson::empty_with_status(
+                        &setup.id,
+                        &setup.name,
+                        &op.id,
+                        &op.name,
+                        op.kind,
+                        "error",
+                        Some(message.clone()),
+                    ));
                 }
             }
+            if emit_cl_path.is_some() && !setup_cl_op_ids.is_empty() {
+                cl_setups.push(ClExportSetup {
+                    setup_id: setup.id.clone(),
+                    setup_name: setup.name.clone(),
+                    operation_ids: setup_cl_op_ids,
+                });
+            }
+            if let Some(summary) = setup_summary {
+                setup_summaries.push(summary);
+            }
         }
+        cl_bundle.setups = cl_setups;
 
         let emitted_cl = if let Some(emit_path) = emit_cl_path {
             let p = PathBuf::from(emit_path);
@@ -407,12 +571,7 @@ impl ChipCutterApp {
                     "failed to create directory: {e}"
                 )));
             }
-            let bundle = json!({
-                "schema_version": 1,
-                "project_name": tab.project().project_name,
-                "operations": cl_ops,
-            });
-            let text = serde_json::to_string_pretty(&bundle)
+            let text = serde_json::to_string_pretty(&cl_bundle)
                 .map_err(|e| McpError::Internal(e.to_string()))?;
             if let Err(e) = std::fs::write(&p, text) {
                 return Ok(CallToolResult::error(format!(
@@ -425,16 +584,21 @@ impl ChipCutterApp {
             None
         };
 
-        CallToolResult::json(&json!({
-            "project_name": tab.project().project_name,
-            "passed": errors.is_empty(),
-            "generated_count": generated_count,
-            "error_count": errors.len(),
-            "errors": errors,
-            "total_est_time_sec": total_est_sec,
-            "emitted_cl_path": emitted_cl,
-            "operations": ops_out,
-        }))
+        let report = GenerateReportJson {
+            project_name: tab.project().project_name.clone(),
+            passed: errors.is_empty(),
+            generated_count,
+            cached_count: 0,
+            error_count: errors.len(),
+            warning_count,
+            total_est_time_sec: total_est_sec,
+            emitted_cl_path: emitted_cl,
+            operations: ops_out,
+            setup_summaries,
+            executed_op_ids,
+            errors,
+        };
+        CallToolResult::json(&report)
     }
 
     pub(super) fn dispatch_mcp_simulate(
@@ -460,7 +624,11 @@ impl ChipCutterApp {
             .get("all_setups")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        if all_setups {
+        let initial_stock_from_part = args
+            .get("initial_stock_from_part")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if all_setups || initial_stock_from_part {
             let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
                 let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(
                     TAB_CLOSED_ERROR.to_string(),
@@ -496,6 +664,74 @@ impl ChipCutterApp {
             return;
         }
 
+        // Parse & validate all simulation arguments strictly before mutating panel state.
+        let parsed_engine = match json_str(args, "engine") {
+            Some(raw) => match SimEngineKind::from_str_loose(raw) {
+                Ok(e) => Some(e),
+                Err(e) => {
+                    let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                    return;
+                }
+            },
+            None => None,
+        };
+        let parsed_resolution = match json_str(args, "resolution") {
+            Some(raw) => match SimResolution::from_str_loose(raw) {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                    return;
+                }
+            },
+            None => SimResolution::Standard,
+        };
+        let parsed_backend = match json_str(args, "backend") {
+            Some(raw) => match SimComputeBackendChoice::from_str_loose(raw) {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                    return;
+                }
+            },
+            None => SimComputeBackendChoice::Auto,
+        };
+        let probe_rays = match parse_probe_rays_arg(args) {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                return;
+            }
+        };
+        let rotary_u_zones = match parse_rotary_u_zones_arg(args) {
+            Ok(z) => z,
+            Err(e) => {
+                let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                return;
+            }
+        };
+        let verify_tabs = args
+            .get("verify_tabs")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let surface_finish = args
+            .get("surface_finish")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let smooth_preview = args
+            .get("smooth_preview")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let tolerance_mm = args
+            .get("tolerance_mm")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.05)
+            .abs()
+            .max(1e-4);
+        let cl_bundle_path = json_str(args, "cl_bundle_path")
+            .or_else(|| json_str(args, "from_cl_bundle"))
+            .map(str::to_string);
+
         let (setup_idx, needs_gen) = {
             let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) else {
                 let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(
@@ -511,42 +747,59 @@ impl ChipCutterApp {
                 }
             };
 
-            if let Some(eng) = json_str(args, "engine") {
-                tab.sim_panel.engine = match eng.to_ascii_lowercase().as_str() {
-                    "tri-dexel" | "tri_dexel" => SimEngineKind::TriDexel,
-                    _ => SimEngineKind::Heightmap,
-                };
+            if let Some(eng) = parsed_engine {
+                tab.sim_panel.engine = eng;
+                tab.sim_panel.engine_explicit = true;
+            } else {
+                tab.sim_panel.engine = SimEngineKind::Heightmap;
+                tab.sim_panel.engine_explicit = false;
             }
-            if let Some(res) = json_str(args, "resolution") {
-                tab.sim_panel.resolution = match res.to_ascii_lowercase().as_str() {
-                    "fine" => SimResolution::Fine,
-                    "ultra" => SimResolution::Ultra,
-                    _ => SimResolution::Standard,
-                };
-            }
-            if let Some(bk) = json_str(args, "backend") {
-                tab.sim_panel.backend_choice = match bk.to_ascii_lowercase().as_str() {
-                    "auto" => SimComputeBackendChoice::Auto,
-                    "gpu" => SimComputeBackendChoice::Gpu,
-                    _ => SimComputeBackendChoice::Cpu,
-                };
-            }
+            tab.sim_panel.resolution = parsed_resolution;
+            tab.sim_panel.backend_choice = parsed_backend;
             if let Some(gt) = args.get("gouge_tol_mm").and_then(Value::as_f64)
                 && gt.is_finite()
             {
-                tab.sim_panel.verify_config.gouge_tol_mm = gt.max(1e-4);
+                tab.sim_panel.verify_config.gouge_tol_mm = gt.abs().max(1e-4);
             }
 
-            let needs_gen = tab.project().setups[setup_idx]
-                .operations
-                .iter()
-                .any(|o| !o.suppressed && !matches!(o.runtime_status, OperationStatus::Clean));
+            let needs_gen = if let Some(ref cl_path) = cl_bundle_path {
+                let cad_rev = tab.effective_cad_arc().map_or(0, |(_, r)| r);
+                let proj_dir = tab.active_project_dir().map(Path::to_path_buf);
+                let project_clone = tab.project().clone();
+                if let Err(e) = load_cl_bundle_into_tab_cache(
+                    &project_clone,
+                    proj_dir.as_deref(),
+                    cl_path,
+                    cad_rev,
+                    &mut tab.toolpath_cache,
+                ) {
+                    let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                    return;
+                }
+                let inflight = tab.workers.dispatcher.in_flight_ids();
+                tab.doc_session
+                    .reconcile_runtime_statuses(&tab.toolpath_cache, cad_rev, &inflight);
+                false
+            } else {
+                tab.project().setups[setup_idx]
+                    .operations
+                    .iter()
+                    .any(|o| !o.suppressed && !matches!(o.runtime_status, OperationStatus::Clean))
+            };
             tab.overlay_prefs.auto_sim_after_gen = false;
             (setup_idx, needs_gen)
         };
 
-        let export_stock_stl = json_str(args, "export_stock_stl").map(str::to_string);
-        let report_path = json_str(args, "report_path").map(str::to_string);
+        let opts = Box::new(PendingSimulateOpts {
+            verify_tabs,
+            probe_rays,
+            rotary_u_zones,
+            surface_finish,
+            smooth_preview,
+            tolerance_mm,
+            export_stock_stl: json_str(args, "export_stock_stl").map(str::to_string),
+            report_path: json_str(args, "report_path").map(str::to_string),
+        });
 
         if needs_gen {
             self.trigger_generate_dirty(Some(setup_idx), None);
@@ -562,8 +815,7 @@ impl ChipCutterApp {
                     tab_id,
                     reply_tx,
                     setup_idx,
-                    export_stock_stl,
-                    report_path,
+                    opts,
                 });
             ctx.request_repaint();
             return;
@@ -590,17 +842,11 @@ impl ChipCutterApp {
                 tab_id,
                 reply_tx,
                 setup_idx,
-                export_stock_stl,
-                report_path,
+                opts,
             });
             ctx.request_repaint();
         } else {
-            let res = self.build_simulate_mcp_response(
-                tab_id,
-                setup_idx,
-                export_stock_stl.as_deref(),
-                report_path.as_deref(),
-            );
+            let res = self.build_simulate_mcp_response(tab_id, setup_idx, &opts);
             let _ = reply_tx.send(GuiMcpResponse::Tool(res));
         }
     }
@@ -628,8 +874,7 @@ impl ChipCutterApp {
         &self,
         tab_id: TabId,
         setup_idx: usize,
-        export_stock_stl: Option<&str>,
-        report_path: Option<&str>,
+        opts: &PendingSimulateOpts,
     ) -> Result<CallToolResult, McpError> {
         let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
             return Err(McpError::Internal(TAB_CLOSED_ERROR.to_string()));
@@ -648,75 +893,189 @@ impl ChipCutterApp {
             .get(setup_idx)
             .ok_or_else(|| McpError::Internal(format!("invalid setup index {setup_idx}")))?;
 
-        let counts = res.diagnostic_counts();
+        let mut metrics = SimulationMetricsReport::from_setup_result(
+            &setup.id,
+            &setup.name,
+            res,
+            opts.surface_finish,
+        );
+        if (opts.tolerance_mm - 0.05).abs() > 1e-6
+            && let Some(recomputed) = res.compute_error_report_at_tolerance(opts.tolerance_mm)
+        {
+            metrics.error_report = Some(recomputed);
+        }
+        if opts.surface_finish && metrics.surface_finish_report.is_none() {
+            let material = tab.project().effective_workpiece_material();
+            metrics.surface_finish_report =
+                Some(res.evaluate_surface_finish(&res.final_stock, &material, None));
+        }
 
-        let exported_stl = if let Some(stl_path) = export_stock_stl {
-            let p = PathBuf::from(stl_path);
-            let mesh = res.extract_stock_mesh_with_options(
-                &res.final_stock,
-                chip_sim::SimMeshOptions::new(chip_sim::SimStockColorMode::Metallic, false),
-            );
-            let mut tris = Vec::with_capacity(mesh.indices.len() / 3);
-            for tri in mesh.indices.as_chunks::<3>().0 {
-                let (Some(v0), Some(v1), Some(v2)) = (
-                    mesh.vertices.get(tri[0] as usize),
-                    mesh.vertices.get(tri[1] as usize),
-                    mesh.vertices.get(tri[2] as usize),
-                ) else {
-                    continue;
-                };
-                tris.push([
-                    DVec3::new(
-                        f64::from(v0.pos_mm[0]),
-                        f64::from(v0.pos_mm[1]),
-                        f64::from(v0.pos_mm[2]),
-                    ),
-                    DVec3::new(
-                        f64::from(v1.pos_mm[0]),
-                        f64::from(v1.pos_mm[1]),
-                        f64::from(v1.pos_mm[2]),
-                    ),
-                    DVec3::new(
-                        f64::from(v2.pos_mm[0]),
-                        f64::from(v2.pos_mm[1]),
-                        f64::from(v2.pos_mm[2]),
-                    ),
-                ]);
+        let smooth_preview = opts
+            .smooth_preview
+            .then(|| evaluate_smooth_preview(res, opts.tolerance_mm));
+
+        let mut ray_probes = Vec::with_capacity(opts.probe_rays.len());
+        for &(origin, dir) in &opts.probe_rays {
+            match tab.query_project(
+                ProjectQuery::ProbeSimulatedStock {
+                    setup_idx,
+                    probe: StockCaliperProbe::Ray {
+                        origin_wcs: [origin.x, origin.y, origin.z],
+                        dir_wcs: [dir.x, dir.y, dir.z],
+                    },
+                },
+                Some(&self.global_tools),
+            ) {
+                Ok(QueryOutcome::StockCaliper(StockCaliperReport::Ray(ray_rep))) => {
+                    ray_probes.push(ray_rep);
+                }
+                Ok(_) => {
+                    return Ok(CallToolResult::error(
+                        "unexpected query outcome for Ray probe",
+                    ));
+                }
+                Err(e) => {
+                    return Ok(CallToolResult::error(format!("ray probe failed: {e}")));
+                }
             }
-            let stl_bytes = chip_cad::encode_binary_stl("chipcutter_sim_stock", &tris);
-            if let Err(e) = std::fs::write(&p, stl_bytes) {
-                return Ok(CallToolResult::error(format!(
-                    "failed to write STL '{}': {e}",
-                    p.display()
-                )));
+        }
+
+        let tab_verification = if opts.verify_tabs {
+            match tab.query_project(
+                ProjectQuery::ProbeSimulatedStock {
+                    setup_idx,
+                    probe: StockCaliperProbe::VerifyTabs,
+                },
+                Some(&self.global_tools),
+            ) {
+                Ok(QueryOutcome::StockCaliper(StockCaliperReport::VerifyTabs(tab_rep))) => {
+                    Some(tab_rep)
+                }
+                Ok(_) => {
+                    return Ok(CallToolResult::error(
+                        "unexpected query outcome for VerifyTabs probe",
+                    ));
+                }
+                Err(e) => {
+                    return Ok(CallToolResult::error(format!(
+                        "tab verification failed: {e}"
+                    )));
+                }
             }
-            Some(p.display().to_string())
         } else {
             None
         };
 
-        let report = json!({
-            "project_name": tab.project().project_name,
-            "passed": counts.passed(),
-            "setups": [{
-                "setup_id": setup.id,
-                "setup_name": setup.name,
-                "engine": res.engine,
-                "passed": counts.passed(),
-                "total_time_sec": res.timeline.total_time_sec,
-                "initial_stock_volume_mm3": res.initial_stock_volume_mm3,
-                "remaining_stock_volume_mm3": res.remaining_stock_volume_mm3,
-                "critical_error_count": counts.critical_errors,
-                "warning_count": counts.warnings,
-                "diagnostic_count": counts.total,
-                "issue_counts": counts,
-                "diagnostics": res.diagnostics,
-                "exported_stock_stl": exported_stl,
-            }],
-        });
+        let rotary_zone_metrics = if opts.rotary_u_zones.is_empty() {
+            None
+        } else {
+            match tab.query_project(
+                ProjectQuery::ProbeSimulatedStock {
+                    setup_idx,
+                    probe: StockCaliperProbe::RotaryUZones {
+                        zones: opts.rotary_u_zones.clone(),
+                        tolerance_mm: opts.tolerance_mm,
+                    },
+                },
+                Some(&self.global_tools),
+            ) {
+                Ok(QueryOutcome::StockCaliper(StockCaliperReport::RotaryUZones(rot_rep))) => {
+                    Some(rot_rep)
+                }
+                // Match standalone MCP: non-cylindrical setups omit rotary_zone_metrics.
+                Ok(_) | Err(_) => None,
+            }
+        };
 
-        if let Some(rp) = report_path {
+        let (exported_stl, exported_stl_triangles) =
+            if let Some(stl_path) = opts.export_stock_stl.as_deref() {
+                let p = PathBuf::from(stl_path);
+                let mesh = res.extract_stock_mesh_with_options(
+                    &res.final_stock,
+                    chip_sim::SimMeshOptions::new(
+                        chip_sim::SimStockColorMode::Metallic,
+                        opts.smooth_preview,
+                    ),
+                );
+                let mut tris = Vec::with_capacity(mesh.indices.len() / 3);
+                for tri in mesh.indices.as_chunks::<3>().0 {
+                    let (Some(v0), Some(v1), Some(v2)) = (
+                        mesh.vertices.get(tri[0] as usize),
+                        mesh.vertices.get(tri[1] as usize),
+                        mesh.vertices.get(tri[2] as usize),
+                    ) else {
+                        continue;
+                    };
+                    tris.push([
+                        DVec3::new(
+                            f64::from(v0.pos_mm[0]),
+                            f64::from(v0.pos_mm[1]),
+                            f64::from(v0.pos_mm[2]),
+                        ),
+                        DVec3::new(
+                            f64::from(v1.pos_mm[0]),
+                            f64::from(v1.pos_mm[1]),
+                            f64::from(v1.pos_mm[2]),
+                        ),
+                        DVec3::new(
+                            f64::from(v2.pos_mm[0]),
+                            f64::from(v2.pos_mm[1]),
+                            f64::from(v2.pos_mm[2]),
+                        ),
+                    ]);
+                }
+                if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty())
+                    && let Err(e) = std::fs::create_dir_all(parent)
+                {
+                    return Ok(CallToolResult::error(format!(
+                        "failed to create directory '{}': {e}",
+                        parent.display()
+                    )));
+                }
+                let stl_bytes = chip_cad::encode_binary_stl("chipcutter_sim_stock", &tris);
+                if let Err(e) = std::fs::write(&p, stl_bytes) {
+                    return Ok(CallToolResult::error(format!(
+                        "failed to write STL '{}': {e}",
+                        p.display()
+                    )));
+                }
+                (Some(p.display().to_string()), Some(tris.len()))
+            } else {
+                (None, None)
+            };
+
+        let zero_tabs_fail = opts.verify_tabs
+            && tab_verification
+                .as_ref()
+                .is_none_or(|tv| tv.total_tabs == 0);
+        let mut setup_report =
+            SetupSimReportJson::from_metrics(metrics, res.resolution, res.timing)
+                .with_smooth_preview(smooth_preview)
+                .with_ray_probes(ray_probes)
+                .with_tab_verification(tab_verification)
+                .with_rotary_zone_metrics(rotary_zone_metrics)
+                .with_exported_stock_stl(exported_stl, exported_stl_triangles);
+        if zero_tabs_fail {
+            setup_report.passed = false;
+        }
+
+        let report = ProjectSimReportJson::from_setups(
+            &tab.project().project_name,
+            vec![setup_report],
+            false,
+            None,
+        );
+
+        if let Some(rp) = opts.report_path.as_deref() {
             let p = PathBuf::from(rp);
+            if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty())
+                && let Err(e) = std::fs::create_dir_all(parent)
+            {
+                return Ok(CallToolResult::error(format!(
+                    "failed to create directory '{}': {e}",
+                    parent.display()
+                )));
+            }
             let text = serde_json::to_string_pretty(&report)
                 .map_err(|e| McpError::Internal(e.to_string()))?;
             if let Err(e) = std::fs::write(&p, text) {
@@ -736,6 +1095,19 @@ impl ChipCutterApp {
 mod tab_job_tests {
     use super::*;
     use crate::app::tabs::TabId;
+
+    fn empty_sim_opts() -> Box<PendingSimulateOpts> {
+        Box::new(PendingSimulateOpts {
+            verify_tabs: false,
+            probe_rays: Vec::new(),
+            rotary_u_zones: Vec::new(),
+            surface_finish: false,
+            smooth_preview: false,
+            tolerance_mm: 0.05,
+            export_stock_stl: None,
+            report_path: None,
+        })
+    }
 
     #[test]
     fn pending_mcp_job_returns_error_if_pinned_tab_was_closed() {
@@ -778,8 +1150,7 @@ mod tab_job_tests {
             tab_id: TabId(9999),
             reply_tx: tx2,
             setup_idx: 0,
-            export_stock_stl: None,
-            report_path: None,
+            opts: empty_sim_opts(),
         });
         app.poll_pending_mcp_jobs(&ctx);
         let reply2 = rx2.try_recv().expect("expected closed-tab sim reply");

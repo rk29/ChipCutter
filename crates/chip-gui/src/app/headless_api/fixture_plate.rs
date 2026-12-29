@@ -37,12 +37,7 @@ impl ChipCutterApp {
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
         let f_idx = match tab
-            .execute_command(ProjectCommand::AddFixture {
-                setup_idx,
-                fixture: Box::new(body),
-                register_fixture_model: None,
-                undo_label: Some("Add Fixture Plate".to_string()),
-            })
+            .add_fixture(setup_idx, body, None, "Add Fixture Plate")
             .map_err(|e| e.to_string())?
         {
             CommandOutcome::FixtureAdded { fixture_idx, .. } => fixture_idx,
@@ -135,14 +130,8 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.execute_command(ProjectCommand::ConfigureSetupWcs {
-            setup_idx,
-            wcs_slot: None,
-            wcs: Some(Box::new(next_wcs)),
-            heights: None,
-            emit_probe_datum_macro: Some(emit_probe_datum_macro),
-        })
-        .map_err(|e| e.to_string())?;
+        tab.set_setup_wcs_with_probe(setup_idx, Some(next_wcs), Some(emit_probe_datum_macro))
+            .map_err(|e| e.to_string())?;
         self.invalidate_headless_preview_caches();
         Ok(())
     }
@@ -160,14 +149,8 @@ impl ChipCutterApp {
             .tab_manager
             .active_tab_mut()
             .ok_or_else(|| "no active project tab".to_string())?;
-        tab.execute_command(ProjectCommand::ConfigureSetupWcs {
-            setup_idx,
-            wcs_slot: None,
-            wcs: None,
-            heights: None,
-            emit_probe_datum_macro: Some(emit_probe_datum_macro),
-        })
-        .map_err(|e| e.to_string())?;
+        tab.set_setup_wcs_with_probe(setup_idx, None, Some(emit_probe_datum_macro))
+            .map_err(|e| e.to_string())?;
         tab.gcode_panel.invalidate_preview();
         Ok(())
     }

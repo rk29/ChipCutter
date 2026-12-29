@@ -134,17 +134,10 @@ impl ChipCutterApp {
             if let Some(new_name) = pp_actions.rename_project
                 && let Ok(CommandOutcome::ProjectPropertiesUpdated { changed: true, .. }) = tab
                     .execute_command_with_context(
-                        ProjectCommand::UpdateProjectProperties {
-                            name: Some(new_name),
-                            display_units: None,
-                            workpiece_material: None,
-                            machine_id: None,
-                            machine_definition: None,
-                            sync_setups: false,
-                            apply_matching_presets: false,
-                            undo_label: Some("Rename Project".to_string()),
-                            undo_coalesce_key: None,
-                        },
+                        ProjectCommand::update_project_properties()
+                            .with_name(new_name)
+                            .with_undo_label("Rename Project")
+                            .build(),
                         Some(&self.global_tools),
                     )
             {
@@ -155,17 +148,10 @@ impl ChipCutterApp {
             if let Some(new_units) = pp_actions.display_units_changed
                 && let Ok(CommandOutcome::ProjectPropertiesUpdated { changed: true, .. }) = tab
                     .execute_command_with_context(
-                        ProjectCommand::UpdateProjectProperties {
-                            name: None,
-                            display_units: Some(new_units),
-                            workpiece_material: None,
-                            machine_id: None,
-                            machine_definition: None,
-                            sync_setups: false,
-                            apply_matching_presets: false,
-                            undo_label: Some("Change Display Units".to_string()),
-                            undo_coalesce_key: None,
-                        },
+                        ProjectCommand::update_project_properties()
+                            .with_display_units(new_units)
+                            .with_undo_label("Change Display Units")
+                            .build(),
                         Some(&self.global_tools),
                     )
             {
@@ -177,17 +163,11 @@ impl ChipCutterApp {
                     .then(|| "project_workpiece_material_custom".to_string());
                 if let Ok(CommandOutcome::ProjectPropertiesUpdated { changed: true, .. }) = tab
                     .execute_command_with_context(
-                        ProjectCommand::UpdateProjectProperties {
-                            name: None,
-                            display_units: None,
-                            workpiece_material: Some(new_mat),
-                            machine_id: None,
-                            machine_definition: None,
-                            sync_setups: false,
-                            apply_matching_presets: false,
-                            undo_label: Some("Change Workpiece Material".to_string()),
-                            undo_coalesce_key: coalesce_key,
-                        },
+                        ProjectCommand::update_project_properties()
+                            .with_workpiece_material(new_mat)
+                            .with_undo_label("Change Workpiece Material")
+                            .with_undo_coalesce_key(coalesce_key)
+                            .build(),
                         Some(&self.global_tools),
                     )
                 {
@@ -282,17 +262,11 @@ impl ChipCutterApp {
         else {
             if let Some(tab) = self.tab_manager.active_tab_mut()
                 && let Err(err) = tab.execute_command_with_context(
-                    ProjectCommand::UpdateProjectProperties {
-                        name: None,
-                        display_units: None,
-                        workpiece_material: None,
-                        machine_id: Some(target_machine_id),
-                        machine_definition: None,
-                        sync_setups,
-                        apply_matching_presets: false,
-                        undo_label: Some("Change Target Machine".to_string()),
-                        undo_coalesce_key: None,
-                    },
+                    ProjectCommand::update_project_properties()
+                        .with_machine_id(target_machine_id)
+                        .with_sync_setups(sync_setups)
+                        .with_undo_label("Change Target Machine")
+                        .build(),
                     Some(&self.global_tools),
                 )
             {
@@ -328,17 +302,12 @@ impl ChipCutterApp {
                 };
                 if tab
                     .execute_command_with_context(
-                        ProjectCommand::UpdateProjectProperties {
-                            name: None,
-                            display_units: None,
-                            workpiece_material: None,
-                            machine_id: Some(target_machine.id.clone()),
-                            machine_definition: Some(Box::new(target_machine.clone())),
-                            sync_setups,
-                            apply_matching_presets: false,
-                            undo_label: Some(label.to_string()),
-                            undo_coalesce_key: None,
-                        },
+                        ProjectCommand::update_project_properties()
+                            .with_machine_id(target_machine.id.clone())
+                            .with_machine_definition(target_machine.clone())
+                            .with_sync_setups(sync_setups)
+                            .with_undo_label(label)
+                            .build(),
                         Some(&self.global_tools),
                     )
                     .is_ok()
@@ -455,17 +424,11 @@ impl ChipCutterApp {
                         self.modals.tool_library.status_banner = Some(msg);
                         if let Some(tab) = self.tab_manager.active_tab_mut() {
                             let _ = tab.execute_command_with_context(
-                                ProjectCommand::UpdateProjectProperties {
-                                    name: None,
-                                    display_units: None,
-                                    workpiece_material: None,
-                                    machine_id: Some(cloned.id.clone()),
-                                    machine_definition: Some(Box::new(cloned.clone())),
-                                    sync_setups: false,
-                                    apply_matching_presets: false,
-                                    undo_label: Some("Change Target Machine".to_string()),
-                                    undo_coalesce_key: None,
-                                },
+                                ProjectCommand::update_project_properties()
+                                    .with_machine_id(cloned.id.clone())
+                                    .with_machine_definition(cloned.clone())
+                                    .with_undo_label("Change Target Machine")
+                                    .build(),
                                 Some(&self.global_tools),
                             );
                         }
@@ -533,20 +496,13 @@ impl ChipCutterApp {
                 .find(|m| m.id.eq_ignore_ascii_case(&tl_mid))
                 .cloned();
             if let Some(tab) = self.tab_manager.active_tab_mut() {
-                let _ = tab.execute_command_with_context(
-                    ProjectCommand::UpdateProjectProperties {
-                        name: None,
-                        display_units: None,
-                        workpiece_material: None,
-                        machine_id: Some(tl_mid),
-                        machine_definition: target_def.map(Box::new),
-                        sync_setups: false,
-                        apply_matching_presets: false,
-                        undo_label: Some("Change Target Machine".to_string()),
-                        undo_coalesce_key: None,
-                    },
-                    Some(&self.global_tools),
-                );
+                let mut builder = ProjectCommand::update_project_properties()
+                    .with_machine_id(tl_mid)
+                    .with_undo_label("Change Target Machine");
+                if let Some(def) = target_def {
+                    builder = builder.with_machine_definition(def);
+                }
+                let _ = tab.execute_command_with_context(builder.build(), Some(&self.global_tools));
             } else {
                 self.session.prefs.default_machine_id = tl_mid;
             }
@@ -727,17 +683,10 @@ impl ChipCutterApp {
             if let Some(tab) = self.tab_manager.active_tab_mut() {
                 if tab
                     .execute_command_with_context(
-                        ProjectCommand::UpdateProjectProperties {
-                            name: None,
-                            display_units: Some(new_units),
-                            workpiece_material: None,
-                            machine_id: None,
-                            machine_definition: None,
-                            sync_setups: false,
-                            apply_matching_presets: false,
-                            undo_label: Some("Change Display Units".to_string()),
-                            undo_coalesce_key: None,
-                        },
+                        ProjectCommand::update_project_properties()
+                            .with_display_units(new_units)
+                            .with_undo_label("Change Display Units")
+                            .build(),
                         Some(&self.global_tools),
                     )
                     .is_ok()

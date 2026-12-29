@@ -184,18 +184,130 @@ impl ProjectTab {
         new_name: String,
     ) -> Result<CommandOutcome, CommandError> {
         self.execute_command_with_context(
-            ProjectCommand::UpdateProjectProperties {
-                name: Some(new_name),
-                display_units: None,
-                workpiece_material: None,
-                machine_id: None,
-                machine_definition: None,
-                sync_setups: false,
-                apply_matching_presets: false,
-                undo_label: Some(description.to_string()),
+            ProjectCommand::update_project_properties()
+                .with_name(new_name)
+                .with_undo_label(description)
+                .build(),
+            None,
+        )
+    }
+
+    /// Sets the focused operation's Bottom Height directly to a WCS Z coordinate via
+    /// [`ProjectCommand::SetOperationBottomHeightWcs`].
+    pub(crate) fn set_op_bottom_height_wcs(
+        &mut self,
+        setup_idx: usize,
+        op_idx: usize,
+        z_wcs: f64,
+    ) -> Result<CommandOutcome, CommandError> {
+        self.execute_command(ProjectCommand::SetOperationBottomHeightWcs {
+            setup_idx,
+            op_idx,
+            z_wcs,
+        })
+    }
+
+    /// Appends a workholding [`chip_cam::FixtureBody`] to `setup_idx` via
+    /// [`ProjectCommand::AddFixture`].
+    pub(crate) fn add_fixture(
+        &mut self,
+        setup_idx: usize,
+        fixture: chip_cam::FixtureBody,
+        register_fixture_model: Option<chip_project::ModelEntry>,
+        undo_label: impl Into<String>,
+    ) -> Result<CommandOutcome, CommandError> {
+        self.execute_command(ProjectCommand::AddFixture {
+            setup_idx,
+            fixture: Box::new(fixture),
+            register_fixture_model,
+            undo_label: Some(undo_label.into()),
+        })
+    }
+
+    /// Updates `wcs` on `setup_idx` via [`ProjectCommand::ConfigureSetupWcs`].
+    pub(crate) fn set_setup_wcs(
+        &mut self,
+        setup_idx: usize,
+        wcs: chip_cam::WcsConfig,
+    ) -> Result<CommandOutcome, CommandError> {
+        self.set_setup_wcs_with_probe(setup_idx, Some(wcs), None)
+    }
+
+    /// Updates `wcs` and/or `emit_probe_datum_macro` on `setup_idx` via
+    /// [`ProjectCommand::ConfigureSetupWcs`].
+    pub(crate) fn set_setup_wcs_with_probe(
+        &mut self,
+        setup_idx: usize,
+        wcs: Option<chip_cam::WcsConfig>,
+        emit_probe_datum_macro: Option<bool>,
+    ) -> Result<CommandOutcome, CommandError> {
+        self.execute_command(ProjectCommand::ConfigureSetupWcs {
+            setup_idx,
+            wcs_slot: None,
+            wcs: wcs.map(Box::new),
+            heights: None,
+            emit_probe_datum_macro,
+        })
+    }
+
+    /// Updates `heights` on `setup_idx` via [`ProjectCommand::ConfigureSetupWcs`].
+    pub(crate) fn set_setup_heights(
+        &mut self,
+        setup_idx: usize,
+        heights: chip_cam::SetupHeights,
+    ) -> Result<CommandOutcome, CommandError> {
+        self.execute_command(ProjectCommand::ConfigureSetupWcs {
+            setup_idx,
+            wcs_slot: None,
+            wcs: None,
+            heights: Some(heights),
+            emit_probe_datum_macro: None,
+        })
+    }
+
+    /// Inserts a sketch entity into `sketch_idx` via [`ProjectCommand::AddSketchEntity`].
+    pub(crate) fn add_sketch_entity(
+        &mut self,
+        sketch_idx: usize,
+        entity: SketchEntityInsert,
+        undo_label: impl Into<String>,
+        tool_library: Option<&chip_tools::ToolLibrary>,
+    ) -> Result<CommandOutcome, CommandError> {
+        self.execute_command_with_context(
+            ProjectCommand::AddSketchEntity {
+                sketch_idx,
+                entity,
+                undo_label: Some(undo_label.into()),
+            },
+            tool_library,
+        )
+    }
+
+    /// Patches fields on `sketches[sketch_idx].entities[entity_idx]` via
+    /// [`ProjectCommand::UpdateSketchEntity`].
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn update_sketch_entity(
+        &mut self,
+        sketch_idx: usize,
+        entity_idx: usize,
+        name: Option<String>,
+        is_construction: Option<bool>,
+        undo_label: impl Into<String>,
+        tool_library: Option<&chip_tools::ToolLibrary>,
+    ) -> Result<CommandOutcome, CommandError> {
+        self.execute_command_with_context(
+            ProjectCommand::UpdateSketchEntity {
+                sketch_idx,
+                entity_idx,
+                id: None,
+                name,
+                sub_layer: None,
+                is_construction,
+                entity: None,
+                undo_label: Some(undo_label.into()),
                 undo_coalesce_key: None,
             },
-            None,
+            tool_library,
         )
     }
 

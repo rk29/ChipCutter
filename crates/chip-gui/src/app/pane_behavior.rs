@@ -534,13 +534,7 @@ impl PaneBehavior<'_> {
                     } else {
                         WcsOriginMode::ModelBoxPoint { anchor: new_anchor }
                     };
-                    let _ = tab.execute_command(ProjectCommand::ConfigureSetupWcs {
-                        setup_idx,
-                        wcs_slot: None,
-                        wcs: Some(Box::new(next_wcs)),
-                        heights: None,
-                        emit_probe_datum_macro: None,
-                    });
+                    let _ = tab.set_setup_wcs(setup_idx, next_wcs);
                 }
             }
         }

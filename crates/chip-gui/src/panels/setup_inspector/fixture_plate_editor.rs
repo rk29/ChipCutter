@@ -45,12 +45,7 @@ pub(super) fn show_add_fixture_plate_menu(
                     format!("{} {count}", preset.short_name())
                 };
                 let body = FixtureBody::default_fixture_plate(String::new(), name, preset);
-                pending_cmds.push(ProjectCommand::AddFixture {
-                    setup_idx,
-                    fixture: Box::new(body),
-                    register_fixture_model: None,
-                    undo_label: Some("Add Fixture Plate".to_string()),
-                });
+                super::push_add_fixture(pending_cmds, setup_idx, body, "Add Fixture Plate");
                 ui.close();
             }
         }

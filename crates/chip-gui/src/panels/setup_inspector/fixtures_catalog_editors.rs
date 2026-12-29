@@ -64,12 +64,7 @@ pub(super) fn show_add_vise_menu(
                     format!("{} {n}", preset.short_name())
                 };
                 let body = FixtureBody::default_vise_preset(String::new(), name, preset, jaw_mode);
-                pending_cmds.push(ProjectCommand::AddFixture {
-                    setup_idx,
-                    fixture: Box::new(body),
-                    register_fixture_model: None,
-                    undo_label: Some("Add Vise Fixture".to_string()),
-                });
+                super::push_add_fixture(pending_cmds, setup_idx, body, "Add Vise Fixture");
                 ui.close();
             }
         }
@@ -107,12 +102,7 @@ pub(super) fn show_add_catalog_fixture_buttons(
         };
         let mut body = FixtureBody::default_vblock(String::new(), name);
         body.kind = FixtureKind::VBlock(Box::default());
-        pending_cmds.push(ProjectCommand::AddFixture {
-            setup_idx,
-            fixture: Box::new(body),
-            register_fixture_model: None,
-            undo_label: Some("Add V-Block Fixture".to_string()),
-        });
+        super::push_add_fixture(pending_cmds, setup_idx, body, "Add V-Block Fixture");
     }
 
     if ui
@@ -136,12 +126,7 @@ pub(super) fn show_add_catalog_fixture_buttons(
         };
         let mut body = FixtureBody::default_parallels_pair(String::new(), name, spec.preset);
         body.kind = FixtureKind::ParallelsPair(Box::new(spec));
-        pending_cmds.push(ProjectCommand::AddFixture {
-            setup_idx,
-            fixture: Box::new(body),
-            register_fixture_model: None,
-            undo_label: Some("Add Parallels Fixture".to_string()),
-        });
+        super::push_add_fixture(pending_cmds, setup_idx, body, "Add Parallels Fixture");
     }
 
     if ui
@@ -170,12 +155,7 @@ pub(super) fn show_add_catalog_fixture_buttons(
         };
         let mut body = FixtureBody::default_setup_block_123(String::new(), name);
         body.kind = FixtureKind::SetupBlock123(Box::new(spec));
-        pending_cmds.push(ProjectCommand::AddFixture {
-            setup_idx,
-            fixture: Box::new(body),
-            register_fixture_model: None,
-            undo_label: Some("Add 1-2-3 Setup Block".to_string()),
-        });
+        super::push_add_fixture(pending_cmds, setup_idx, body, "Add 1-2-3 Setup Block");
     }
 }
 
