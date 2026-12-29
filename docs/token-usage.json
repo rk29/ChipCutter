@@ -507,7 +507,9 @@
     "2026-12-29T10": {"calls": 125, "input_tokens": 1177829, "cache_read_tokens": 36967386, "output_tokens": 212374},
     "2026-12-29T11": {"calls": 63, "input_tokens": 1312498, "cache_read_tokens": 14959584, "output_tokens": 103666},
     "2026-12-29T12": {"calls": 100, "input_tokens": 636292, "cache_read_tokens": 30417601, "output_tokens": 196087},
-    "2026-12-29T13": {"calls": 7, "input_tokens": 22778, "cache_read_tokens": 991606, "output_tokens": 3471}
+    "2026-12-29T13": {"calls": 28, "input_tokens": 547229, "cache_read_tokens": 4646264, "output_tokens": 26754},
+    "2026-12-29T19": {"calls": 21, "input_tokens": 554065, "cache_read_tokens": 1260019, "output_tokens": 12353},
+    "2026-12-29T20": {"calls": 12, "input_tokens": 55474, "cache_read_tokens": 1034504, "output_tokens": 6965}
   },
   "daily_by_model": {
     "2026-11-17": {
@@ -665,7 +667,7 @@
       "unspecified": {"calls": 2, "input_tokens": 57809, "cache_read_tokens": 1012878, "output_tokens": 12068}
     },
     "2026-12-29": {
-      "gemini-4-neon-high": {"calls": 1287, "input_tokens": 12328808, "cache_read_tokens": 273605315, "output_tokens": 1944714},
+      "gemini-4-neon-high": {"calls": 1341, "input_tokens": 13462798, "cache_read_tokens": 279554496, "output_tokens": 1987315},
       "unspecified": {"calls": 3, "input_tokens": 44352, "cache_read_tokens": 1504841, "output_tokens": 19673}
     }
   },
@@ -674,7 +676,7 @@
     "gemini-4-carbon-medium": {"calls": 1523, "input_tokens": 17110475, "cache_read_tokens": 362804504, "output_tokens": 2278265},
     "gemini-4-hydrogen-medium": {"calls": 793, "input_tokens": 5802890, "cache_read_tokens": 97540710, "output_tokens": 528405},
     "gemini-4-hydrogen-tiered-high": {"calls": 9, "input_tokens": 26690, "cache_read_tokens": 19367, "output_tokens": 7688},
-    "gemini-4-neon-high": {"calls": 39988, "input_tokens": 354468219, "cache_read_tokens": 8819833863, "output_tokens": 58060073},
+    "gemini-4-neon-high": {"calls": 40042, "input_tokens": 355602209, "cache_read_tokens": 8825783044, "output_tokens": 58102674},
     "unspecified": {"calls": 353, "input_tokens": 9914700, "cache_read_tokens": 88240085, "output_tokens": 1126419}
   }
 }

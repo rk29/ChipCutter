@@ -467,6 +467,16 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+14,982 Rust SLOC (+39 #[test] + +53 BDD -> 3,408 distinct tests: 1,755 #[test] + 1,653 Active BDD), "
         "106/106 Python tests, 0 new Rust deps, template-aware reuse 758/2,817 (26.91%, 3.13x across 8,811 inv, 684 templates), all-time low avg_fn_cx 4.13 (-0.03), max prod file 2,269 (+/-0), p95 1,755 (+24), 0 files >2.5k"
     ),
+    "v0.61.0": (
+        "Phase 61 (p61-m1\u2013p61-m4): BDD Architecture Modernization, MCP Read-Only Removal, & .feature Contract Cleanup \u2014 "
+        "split all 3 remaining integration test files > 2,500 LOC (project_integration.rs, gpu_parity.rs, strategies_invariants.rs) and near-ceiling chip-bdd files (modals.rs, cross_surface_parity.rs) to 0 .rs files > 2,500 LOC workspace-wide (max .rs 2,455, max prod 2,201 [-68], max chip-bdd 2,109 [-340]), consolidated 91 duplicated local BDD builders into crates/chip-bdd/src/builders/, extracted shared CLI/MCP response helpers into driver/json_dto_shared.rs, removed setup_sim.rs cross-module peeks, and retired 4 non-contextual fn try_* interceptors (MAX_TOTAL_TRY_FNS 6 -> 2) (p61-m1), "
+        "decomposed 20 Tier 4 multiplexed BddDriver routers (512 variants) and non-wizard Tier 3 composites into cohesive domain workflows under crates/chip-bdd/src/workflows/ over Tier 2 atomic primitives, split the 92-variant OpPassModifier catch-all enum into per-domain pass-modifier enums, and replaced all 79 GuiDriver When-action direct ProjectCommand shortcuts with real egui widget driving behind permanent static guard zero_gui_driver_when_project_command_shortcuts (19/19 honesty_guards at 0 allowlists) (p61-m2), "
+        "completely removed MCP read-only mode (allow_write, mcp_read_only, require_write_access, --allow-write, GUI Settings Read-Only Mode, SERVER_INSTRUCTIONS_READ_ONLY, tool_requires_write) across chip-mcp, chip-cli, chip-gui, chip-bdd, docs, skills, specs, README.md, and strictly 4 .feature files, replacing tool_requires_write in mcp_bridge/dispatch.rs with pure chip_mcp::tool_mutates_project(tool_name, args) while preserving ToolAnnotations::read_only_hint, built-in read-only presets, ProjectQuery, all transport/sandbox security guards, and exact 56 core / 65 GUI MCP tools (p61-m3), "
+        "landed the isolated .feature contract-cleanup pass (9537da63, zero product-crate edits: 43 -> 0 multi-invariant Then lines backed by deterministic negative verifier unit tests in atomic_step_verifiers.rs, 24 -> 0 high-density compound When steps, 14 -> 0 audited non-tolerance physical-unit literals, 65 -> 0 arbitrary snake_case CLI IDs) and locked 0/0/0/0 direct sites / 1,400 cmd-query routed (100.0% 4-surface routing; 7/7 command_encapsulation_guard, 19/19 honesty_guards at 0 allowlists) with 1,651 Active BDD scenarios across 166 features (4,772/4,772 per seed = 14,316/14,316 over 3 seeds; 1,314 IP, 1,096 CLI, 1,353 GUI, 1,009 MCP; 0 NYS, 0 @ignore, 0 @disabled) (p61-m4); "
+        "verified live 4-backend LLVM 23.1.8 (rustc 1.101.0) coverage stamped at tagged v0.61.0 via NON_CODE_RELEASE_BUMP single-seed 4-driver gate (Core 18: 80.24% L [+0.23 pp, 181,127/225,739, +1,240 cov] / 60.62% B [+0.18 pp, 28,913/47,694, +94 cov]; All 20: 80.30% L [+0.21 pp, 190,520/237,262, +1,240 cov] / 60.49% B [+0.18 pp, 29,630/48,982, +94 cov]; 16/20 >= 80.0% incl. chip-gui 80.01% & chip-sketch 80.07%, 5/5 proofs, 0 double-counting, 35 history); "
+        "+66 Rust SLOC (-996 in chip-bdd; +6 #[test] / -2 BDD -> 3,412 distinct tests: 1,761 #[test] + 1,651 Active BDD), "
+        "106/106 Python tests, 0 new Rust deps, template-aware reuse 772/2,898 (26.64%, 3.06x across 8,871 inv, 709 templates), all-time low avg_fn_cx 4.11 (-0.02), max prod file 2,201 (-68), p95 1,755 (+/-0), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -630,6 +640,13 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "00fc1c1": [271],  # p60-m3
     "687631a": [272],  # p60-m4
     "ea4e52e": [273],  # p60-m5
+    "c189dda": [],     # p61-m1-a (credited upon p61-m1 completion in 3782554)
+    "3782554": [274],  # p61-m1
+    "96fd4e2": [275],  # p61-m2
+    "c8004cb": [276],  # p61-m3
+    "9537da6": [277],  # p61-m4
+    "b1c18bc": [],     # p61-m4 docs/dashboard refresh
+    "acc45d6": [],     # pre-release negative-test module rename hygiene
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -823,6 +840,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798534720,
         "label": "Phase 60 \u00b7 v0.60.0 Audit, Cross-Surface Parity, +18 CLI, & Library Commands",
         "detail": "p60-m1\u2013p60-m5: Ratcheted ui_hygiene_guards (geometry_editor 11 -> 8), deleted 23 zero-caller chip-project helpers & 2 dead BddDriver methods, fixed 4 GUI MCP bridge defects, severed chip-post -> chip-machines & chip-bdd -> monstertruck-* (7 parametric STEP builders moved to chip-fixtures), updated AGENTS.md/audit docs to 21 crates; introduced canonical Serialize+Deserialize report DTOs in chip-project/src/reports/ & shared tally/filter helpers across CLI, MCP, GUI MCP, & chip-bdd; closed audited parity gaps (+18 CLI commands with Cli <= 64 B / Commands <= 32 B, MCP workholding_add action=update preserving 56 core / 65 GUI tools, MCP build_gcode TriDexel carryover & custom-post warnings, CLI explicit advisor fix --all, canonical FixtureBody & Auto defaults, GUI Export All Setups pre-export simulation safety gate, GUI backplot sim_error & Validate menu fixes); elevated Global Tool/Machine/Post libraries into typed command sessions (ToolLibrarySession, MachineLibrarySession, PostProfileSession) with load-time drift detection & explicit Desktop GUI ModalShell Re-Sync vs. Keep prompt; eliminated release-history naming across shipped crates, 29 int test files, & chip-bdd/src/ (0 edits to 162 pre-existing .feature files); +53 BDD (+4 .feature -> 1,653 Active across 166 features; 4,779/4,779 per seed = 14,337/14,337 over 3 seeds; 0 NYS, 0 @ignore, 18/18 honesty_guards at 0 allowlists, 7/7 command_encapsulation_guard at 0/0/0/0 direct / 1,441 cmd-query routed = 100.0%); live 4-backend LLVM 23.1.8 stamped at v0.60.0: Core 18 80.01% L (+2,428 cov) / 60.44% B (+376 cov), All 20 80.09% L (+2,663 cov) / 60.31% B (+380 cov) (14/20 >= 80%, 5/5 proofs, 0 double-counting, 33 history); +14,982 SLOC, 3,408 tests (+92) + 106 Py, reuse 758/2,817 (26.91%, 3.13x, 684 templates), all-time low Cx 4.13 (-0.03), max prod 2,269, p95 1,755, 0 >2.5k, 0 new deps",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798575056,
+        "label": "Phase 61 \u00b7 v0.61.0 BDD Workflows, MCP Cleanup, & .feature Contracts",
+        "detail": "p61-m1\u2013p61-m4: Split all 3 remaining integration test files > 2,500 LOC & near-ceiling chip-bdd modules (0 .rs files > 2,500 LOC workspace-wide; max .rs 2,455, max prod 2,201 [-68], max chip-bdd 2,109 [-340]), consolidated 91 duplicated BDD builders into builders/, extracted driver/json_dto_shared.rs, cleaned setup_sim.rs peeks, & retired 4 non-contextual try_* interceptors (MAX_TOTAL_TRY_FNS 6 -> 2); decomposed 20 Tier 4 BddDriver routers (512 variants) into workflows/ over Tier 2 primitives, split 92-variant OpPassModifier into domain enums, & replaced all 79 GuiDriver When ProjectCommand shortcuts with real egui widget driving (zero_gui_driver_when_project_command_shortcuts PASS; 19/19 honesty_guards at 0 allowlists); removed MCP read-only mode across 4 crates + 4 .feature files while introducing pure tool_mutates_project & preserving read_only_hint, transport/sandbox security guards, and 56 core / 65 GUI MCP tools; landed isolated .feature contract cleanup (43 -> 0 multi-invariant Then backed by atomic_step_verifiers.rs, 24 -> 0 high-density compound When, 14 -> 0 non-tolerance literals, 65 -> 0 snake_case CLI IDs); 1,651 Active BDD across 166 features (4,772/4,772 per seed = 14,316/14,316 over 3 seeds; 0 NYS, 0 @ignore, 7/7 command_encapsulation_guard at 0/0/0/0 direct / 1,400 cmd-query routed = 100.0%); live 4-backend LLVM 23.1.8 stamped at v0.61.0: Core 18 80.24% L (+0.23 pp, +1,240 cov) / 60.62% B (+0.18 pp, +94 cov), All 20 80.30% L (+0.21 pp) / 60.49% B (+0.18 pp) (16/20 >= 80.0% incl. chip-gui 80.01% & chip-sketch 80.07%, 5/5 proofs, 0 double-counting, 35 history); +66 SLOC (-996 in chip-bdd), 3,412 tests (+4) + 106 Py, reuse 772/2,898 (26.64%, 3.06x, 709 templates), all-time low Cx 4.11 (-0.02), max prod 2,201 (-68), p95 1,755, 0 >2.5k, 0 new deps",
         "kind": "milestone",
     },
 ]
@@ -2307,6 +2330,8 @@ def parse_milestones_from_subject(sha: str, subj: str, old_ms_map: dict[str, lis
         found.add(263 + int(m.group(1)))
     for m in re.finditer(r"\bp60-m([1-5])\b", subj, re.I):
         found.add(268 + int(m.group(1)))
+    for m in re.finditer(r"\bp61-m([1-4])\b", subj, re.I):
+        found.add(273 + int(m.group(1)))
     return sorted(found)
 
 
@@ -2357,6 +2382,8 @@ def fmt_ms_id(m: int) -> str:
         return f"p59-m{m - 263}"
     if 269 <= m <= 273:
         return f"p60-m{m - 268}"
+    if 274 <= m <= 277:
+        return f"p61-m{m - 273}"
     return f"M{m}"
 
 

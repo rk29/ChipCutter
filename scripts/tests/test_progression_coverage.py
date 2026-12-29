@@ -976,8 +976,12 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
             271: "p60-m3",
             272: "p60-m4",
             273: "p60-m5",
+            274: "p61-m1",
+            275: "p61-m2",
+            276: "p61-m3",
+            277: "p61-m4",
             145: "M145",
-            274: "M274",
+            278: "M278",
         }
         for ms_num, label in expected.items():
             self.assertEqual(up.fmt_ms_id(ms_num), label)
@@ -1011,6 +1015,7 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
             "m >= 259 && m <= 263",
             "m >= 264 && m <= 268",
             "m >= 269 && m <= 273",
+            "m >= 274 && m <= 277",
         ):
             self.assertIn(phrase, js_body)
 
