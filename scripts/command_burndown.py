@@ -621,6 +621,66 @@ def validate_command_burndown_schema(payload: Any) -> list[str]:
     return errors
 
 
+def _is_shallow_repo(repo_dir: Path) -> bool:
+    try:
+        return _git_out(["rev-parse", "--is-shallow-repository"], repo_dir).strip() == "true"
+    except subprocess.CalledProcessError:
+        return False
+
+
+def _compare_point_metrics(
+    embedded_pt: dict[str, Any],
+    expected_pt: dict[str, Any],
+    label: str,
+) -> list[str]:
+    """Compare per-surface counts and totals between an embedded and live point."""
+    violations: list[str] = []
+    if embedded_pt.get("surfaces") != expected_pt["surfaces"]:
+        for s in SURFACE_ORDER:
+            es = (embedded_pt.get("surfaces") or {}).get(s)
+            xs = expected_pt["surfaces"][s]
+            if es != xs:
+                violations.append(
+                    f"Stale `command_burndown` metrics at {label!r} surface `{s}`: "
+                    f"embedded={es!r}, expected={xs!r} "
+                    "(re-run `python3 scripts/update_progression.py --update-html`)"
+                )
+    if embedded_pt.get("total") != expected_pt["total"]:
+        violations.append(
+            f"Stale `command_burndown` total at {label!r}: "
+            f"embedded={embedded_pt.get('total')!r}, expected={expected_pt['total']!r}"
+        )
+    return violations
+
+
+def _compare_point_pair(
+    ep: dict[str, Any],
+    xp: dict[str, Any],
+    *,
+    allow_head_flag_diff: bool = False,
+) -> list[str]:
+    """Compare metadata and metrics for a matched `(embedded, expected)` timeline point."""
+    violations: list[str] = []
+    lbl = xp["label"]
+    if ep.get("tag") != xp["tag"]:
+        violations.append(
+            f"Point {lbl!r} tag mismatch: embedded={ep.get('tag')!r}, expected={xp['tag']!r}"
+        )
+    if ep.get("is_release") != xp["is_release"]:
+        violations.append(f"Point {lbl!r} is_release mismatch")
+    if not allow_head_flag_diff and ep.get("is_head") != xp["is_head"]:
+        violations.append(f"Point {lbl!r} is_head mismatch")
+    # Release tags are immutable, so check exact commit SHA on tagged releases.
+    # For the live `HEAD (unreleased)` point, commit SHA naturally advances when
+    # docs/progression.html itself is committed, so verify exact metric counts instead.
+    if xp["is_release"] and ep.get("sha") != xp["sha"]:
+        violations.append(
+            f"Point {lbl!r} sha mismatch: embedded={ep.get('sha')!r}, expected={xp['sha']!r}"
+        )
+    violations.extend(_compare_point_metrics(ep, xp, lbl))
+    return violations
+
+
 def check_command_burndown_freshness(
     repo_dir: Path,
     html_path: Path,
@@ -680,44 +740,96 @@ def check_command_burndown_freshness(
 
     emb_labels = [p.get("label") for p in emb_pts]
     exp_labels = [p.get("label") for p in exp_pts]
-    if emb_labels != exp_labels:
-        violations.append(
-            f"Stale `command_burndown.points` timeline: embedded={emb_labels!r}, expected={exp_labels!r} "
-            "(re-run `python3 scripts/update_progression.py --update-html`)"
-        )
+    emb_has_releases = any(bool(p.get("is_release")) for p in emb_pts)
+    exp_has_releases = any(bool(p.get("is_release")) for p in exp_pts)
+
+    # Case 1: Exact timeline match.
+    if emb_labels == exp_labels:
+        for ep, xp in zip(emb_pts, exp_pts):
+            violations.extend(_compare_point_pair(ep, xp))
         return violations
 
-    for idx, (ep, xp) in enumerate(zip(emb_pts, exp_pts)):
-        lbl = xp["label"]
-        if ep.get("tag") != xp["tag"]:
-            violations.append(f"Point {lbl!r} tag mismatch: embedded={ep.get('tag')!r}, expected={xp['tag']!r}")
-        if ep.get("is_release") != xp["is_release"]:
-            violations.append(f"Point {lbl!r} is_release mismatch")
-        if ep.get("is_head") != xp["is_head"]:
-            violations.append(f"Point {lbl!r} is_head mismatch")
-        # Release tags are immutable, so check exact commit SHA on tagged releases.
-        # For the live `HEAD (unreleased)` point, commit SHA naturally advances when
-        # docs/progression.html itself is committed, so verify exact metric counts instead.
-        if xp["is_release"] and ep.get("sha") != xp["sha"]:
-            violations.append(
-                f"Point {lbl!r} sha mismatch: embedded={ep.get('sha')!r}, expected={xp['sha']!r}"
+    # Case 2: `HEAD` is ahead of the latest embedded release tag (so live `expected`
+    # appends `HEAD (unreleased)` after the exact same release-tag list).
+    # Verify all embedded release points, and compare live HEAD counts against the
+    # latest embedded release point: non-code commits (e.g. `.gitignore`, docs) with
+    # identical counts pass cleanly, while any code drift or tampered HTML fails with
+    # the exact surface drift message.
+    if (
+        len(exp_pts) == len(emb_pts) + 1
+        and exp_pts[-1].get("label") == "HEAD (unreleased)"
+        and exp_pts[-1].get("is_head")
+        and not exp_pts[-1].get("is_release")
+        and exp_labels[:-1] == emb_labels
+        and bool(emb_pts[-1].get("is_release"))
+    ):
+        for idx, (ep, xp) in enumerate(zip(emb_pts, exp_pts[:-1])):
+            violations.extend(
+                _compare_point_pair(
+                    ep,
+                    xp,
+                    allow_head_flag_diff=(idx == len(emb_pts) - 1),
+                )
             )
-        if ep.get("surfaces") != xp["surfaces"]:
-            for s in SURFACE_ORDER:
-                es = (ep.get("surfaces") or {}).get(s)
-                xs = xp["surfaces"][s]
-                if es != xs:
-                    violations.append(
-                        f"Stale `command_burndown` metrics at {lbl!r} surface `{s}`: "
-                        f"embedded={es!r}, expected={xs!r} "
-                        "(re-run `python3 scripts/update_progression.py --update-html`)"
-                    )
-        if ep.get("total") != xp["total"]:
-            violations.append(
-                f"Stale `command_burndown` total at {lbl!r}: "
-                f"embedded={ep.get('total')!r}, expected={xp['total']!r}"
-            )
+        live_head = exp_pts[-1]
+        latest_tag = exp_pts[-2]
+        if (
+            live_head["surfaces"] != latest_tag["surfaces"]
+            or live_head["total"] != latest_tag["total"]
+        ):
+            violations.extend(_compare_point_metrics(emb_pts[-1], live_head, live_head["label"]))
+        return violations
 
+    # Case 3a: Shallow clone (or tagless checkout) where `list_release_tags_since`
+    # returned no historical tags even though embedded HTML has release points.
+    # Still validate live HEAD surface counts against `emb_pts[-1]`.
+    if (
+        not exp_has_releases
+        and emb_has_releases
+        and len(exp_pts) == 1
+        and exp_pts[0].get("is_head")
+    ):
+        violations.extend(_compare_point_metrics(emb_pts[-1], exp_pts[0], exp_pts[0]["label"]))
+        return violations
+
+    # Case 3b: Shallow clone that has only a trailing subset of release tags locally.
+    if _is_shallow_repo(repo_dir) and emb_has_releases:
+        if len(exp_labels) < len(emb_labels) and emb_labels[-len(exp_labels) :] == exp_labels:
+            for ep, xp in zip(emb_pts[-len(exp_pts) :], exp_pts):
+                violations.extend(_compare_point_pair(ep, xp))
+            return violations
+        if (
+            len(exp_pts) >= 2
+            and exp_pts[-1].get("label") == "HEAD (unreleased)"
+            and exp_pts[-1].get("is_head")
+            and not exp_pts[-1].get("is_release")
+            and len(exp_labels) - 1 < len(emb_labels)
+            and emb_labels[-(len(exp_labels) - 1) :] == exp_labels[:-1]
+            and bool(emb_pts[-1].get("is_release"))
+        ):
+            matched_emb = emb_pts[-(len(exp_pts) - 1) :]
+            matched_exp = exp_pts[:-1]
+            for idx, (ep, xp) in enumerate(zip(matched_emb, matched_exp)):
+                violations.extend(
+                    _compare_point_pair(
+                        ep,
+                        xp,
+                        allow_head_flag_diff=(idx == len(matched_emb) - 1),
+                    )
+                )
+            live_head = exp_pts[-1]
+            latest_tag = exp_pts[-2]
+            if (
+                live_head["surfaces"] != latest_tag["surfaces"]
+                or live_head["total"] != latest_tag["total"]
+            ):
+                violations.extend(_compare_point_metrics(emb_pts[-1], live_head, live_head["label"]))
+            return violations
+
+    violations.append(
+        f"Stale `command_burndown.points` timeline: embedded={emb_labels!r}, expected={exp_labels!r} "
+        "(re-run `python3 scripts/update_progression.py --update-html`)"
+    )
     return violations
 
 

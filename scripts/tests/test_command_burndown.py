@@ -21,6 +21,37 @@ if str(SCRIPTS_DIR) not in sys.path:
 import command_burndown as cb  # noqa: E402
 
 
+def _missing_git_tags(repo_dir: Path, *tags: str) -> list[str]:
+    """Return any release tags missing from `repo_dir` (e.g., shallow CI clones)."""
+    missing: list[str] = []
+    for tag in tags:
+        probe = subprocess.run(
+            ["git", "rev-parse", "--verify", "-q", f"refs/tags/{tag}"],
+            cwd=str(repo_dir),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if probe.returncode != 0:
+            missing.append(tag)
+    return missing
+
+
+def _render_minimal_progression_html(burndown_payload: dict[str, Any]) -> str:
+    """Build a minimal progression HTML containing the required burndown tokens and DATA block."""
+    data_line = "const DATA = " + json.dumps({"command_burndown": burndown_payload}, separators=(",", ":")) + ";"
+    return (
+        "<!doctype html>\n<html><body>\n"
+        '<div id="command-burndown-panel">'
+        '<canvas id="command-burndown-canvas"></canvas>'
+        '<table id="command-burndown-table"></table>'
+        "</div>\n<script>\n"
+        f"{data_line}\n"
+        "function renderCommandBurndown() {}\n"
+        "</script></body></html>\n"
+    )
+
+
 def _parse_guard_ceilings(guard_path: Path) -> dict[str, dict[str, int]]:
     """Parse exact locked ceilings from `crates/chip-project/tests/command_encapsulation_guard.rs`."""
     src = guard_path.read_text(encoding="utf-8")
@@ -139,6 +170,12 @@ fn check_sim(world: &mut BddWorld) {
 
 class TestHistoricalReleasesAndGuardParity(unittest.TestCase):
     def test_v052_vs_v053_burndown_and_locked_helper_elimination(self) -> None:
+        missing = _missing_git_tags(REPO_ROOT, "v0.52.0", "v0.53.0")
+        if missing:
+            self.skipTest(
+                f"shallow git checkout is missing historical release tag(s): {', '.join(missing)}"
+            )
+
         v52_surfs, v52_tot = cb.measure_ref(REPO_ROOT, "v0.52.0")
         v53_surfs, v53_tot = cb.measure_ref(REPO_ROOT, "v0.53.0")
 
@@ -181,17 +218,196 @@ class TestHistoricalReleasesAndGuardParity(unittest.TestCase):
                 self.assertEqual(head_surfs[surf]["direct_sites"], sum(expected.values()))
 
     def test_tagged_ref_has_no_duplicate_head_point_while_ahead_head_appends_unreleased(self) -> None:
+        at_head = cb.build_command_burndown(REPO_ROOT, ref="HEAD", scan_working_tree=True)
+        self.assertEqual(cb.validate_command_burndown_schema(at_head), [])
+        self.assertTrue(at_head["points"][-1]["is_head"])
+
+        missing = _missing_git_tags(REPO_ROOT, "v0.52.0", "v0.53.0")
+        if missing:
+            self.skipTest(
+                f"shallow git checkout is missing historical release tag(s): {', '.join(missing)}"
+            )
+
         at_tag = cb.build_command_burndown(REPO_ROOT, ref="v0.53.0", scan_working_tree=False)
         self.assertEqual(cb.validate_command_burndown_schema(at_tag), [])
         self.assertEqual([p["label"] for p in at_tag["points"]], ["v0.52.0", "v0.53.0"])
         self.assertTrue(at_tag["points"][-1]["is_release"])
         self.assertTrue(at_tag["points"][-1]["is_head"])
 
-        at_head = cb.build_command_burndown(REPO_ROOT, ref="HEAD", scan_working_tree=True)
-        self.assertEqual(cb.validate_command_burndown_schema(at_head), [])
         labels = [p["label"] for p in at_head["points"]]
         self.assertEqual(labels[:2], ["v0.52.0", "v0.53.0"])
-        self.assertTrue(at_head["points"][-1]["is_head"])
+
+
+class TestIsolatedGitRepoBurndownFreshness(unittest.TestCase):
+    """Deterministic, self-contained temp-git-repo tests independent of CI checkout depth."""
+
+    def _init_sample_repo(self, repo: Path) -> Path:
+        def run_git(*args: str) -> None:
+            subprocess.run(
+                ["git", *args],
+                cwd=str(repo),
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+        run_git("init", "-q")
+        run_git("config", "user.name", "Test")
+        run_git("config", "user.email", "test@example.com")
+
+        gui_src = repo / "crates" / "chip-gui" / "src" / "app.rs"
+        cli_src = repo / "crates" / "chip-cli" / "src" / "main.rs"
+        gui_src.parent.mkdir(parents=True, exist_ok=True)
+        cli_src.parent.mkdir(parents=True, exist_ok=True)
+
+        # v0.52.0 baseline: 1 direct escape hatch in GUI, 0 commands
+        gui_src.write_text("fn edit(tab: &mut Tab) { let _ = tab.legacy_doc_mut(); }\n", encoding="utf-8")
+        cli_src.write_text("fn main() {}\n", encoding="utf-8")
+        run_git("add", "crates/chip-gui/src/app.rs", "crates/chip-cli/src/main.rs")
+        run_git("commit", "-q", "-m", "v0.52.0 baseline")
+        run_git("tag", "v0.52.0")
+
+        # v0.53.0 release: 0 direct sites, 1 command each in GUI and CLI
+        gui_src.write_text("fn edit() { let _ = ProjectCommand::AddSetup; }\n", encoding="utf-8")
+        cli_src.write_text("fn main() { let _ = ProjectCommand::AddSetup; }\n", encoding="utf-8")
+        run_git("add", "crates/chip-gui/src/app.rs", "crates/chip-cli/src/main.rs")
+        run_git("commit", "-q", "-m", "v0.53.0 release")
+        run_git("tag", "v0.53.0")
+
+        html_path = repo / "docs" / "progression.html"
+        html_path.parent.mkdir(parents=True, exist_ok=True)
+        tagged_payload = cb.build_command_burndown(repo, ref="v0.53.0", scan_working_tree=False)
+        html_path.write_text(_render_minimal_progression_html(tagged_payload), encoding="utf-8")
+        return html_path
+
+    def test_tagged_non_code_post_tag_code_drift_and_tampered_html(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            html_path = self._init_sample_repo(repo)
+
+            def run_git(*args: str) -> None:
+                subprocess.run(
+                    ["git", *args],
+                    cwd=str(repo),
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+
+            # 1. Tagged ref produces no duplicate 'HEAD (unreleased)' point and passes freshness
+            at_tag = cb.build_command_burndown(repo, ref="v0.53.0", scan_working_tree=False)
+            self.assertEqual([p["label"] for p in at_tag["points"]], ["v0.52.0", "v0.53.0"])
+            self.assertTrue(at_tag["points"][-1]["is_release"])
+            self.assertTrue(at_tag["points"][-1]["is_head"])
+            self.assertEqual(cb.check_command_burndown_freshness(repo, html_path), [])
+
+            # 2. Ahead-of-tag non-code commit (.gitignore / docs) has identical counts -> passes cleanly
+            (repo / ".gitignore").write_text("__pycache__/\n*.py[cod]\n", encoding="utf-8")
+            (repo / "README.md").write_text("# ChipCutter\n", encoding="utf-8")
+            run_git("add", ".gitignore", "README.md", "docs/progression.html")
+            run_git("commit", "-q", "-m", "chore(git): ignore pycache and docs")
+
+            at_non_code_head = cb.build_command_burndown(repo, ref="HEAD", scan_working_tree=True)
+            self.assertEqual(
+                [p["label"] for p in at_non_code_head["points"]],
+                ["v0.52.0", "v0.53.0", "HEAD (unreleased)"],
+            )
+            self.assertEqual(cb.check_command_burndown_freshness(repo, html_path), [])
+
+            # 3. Tampered HTML on that same post-tag non-code commit is rejected with exact surface drift
+            tampered_payload = copy.deepcopy(at_tag)
+            gui_pt = tampered_payload["points"][-1]["surfaces"]["gui"]
+            gui_pt["breakdown"]["legacy_doc_mut"] += 1
+            gui_pt["direct_sites"] += 1
+            gui_pt["command_pct"] = cb.compute_command_pct(
+                gui_pt["command_sites"], gui_pt["direct_sites"]
+            )
+            tot_pt = tampered_payload["points"][-1]["total"]
+            tot_pt["direct_sites"] += 1
+            tot_pt["command_pct"] = cb.compute_command_pct(
+                tot_pt["command_sites"], tot_pt["direct_sites"]
+            )
+            tampered_html = repo / "docs" / "tampered.html"
+            tampered_html.write_text(
+                _render_minimal_progression_html(tampered_payload), encoding="utf-8"
+            )
+            tampered_violations = cb.check_command_burndown_freshness(repo, tampered_html)
+            self.assertTrue(
+                any("surface `gui`" in v for v in tampered_violations),
+                f"Expected GUI drift violation, got: {tampered_violations}",
+            )
+
+            # 4. Ahead-of-tag code commit changing CLI command count is rejected with exact surface drift
+            cli_src = repo / "crates" / "chip-cli" / "src" / "main.rs"
+            cli_src.write_text(
+                "fn main() { let _ = (ProjectCommand::AddSetup, ProjectCommand::RemoveSetup); }\n",
+                encoding="utf-8",
+            )
+            run_git("add", "crates/chip-cli/src/main.rs")
+            run_git("commit", "-q", "-m", "feat(cli): add second command")
+
+            drift_violations = cb.check_command_burndown_freshness(repo, html_path)
+            self.assertTrue(
+                any("HEAD (unreleased)" in v and "surface `cli`" in v for v in drift_violations),
+                f"Expected CLI drift violation, got: {drift_violations}",
+            )
+
+            # Refreshing HTML with live HEAD counts restores clean freshness pass
+            refreshed_payload = cb.build_command_burndown(repo, ref="HEAD", scan_working_tree=True)
+            html_path.write_text(
+                _render_minimal_progression_html(refreshed_payload), encoding="utf-8"
+            )
+            self.assertEqual(cb.check_command_burndown_freshness(repo, html_path), [])
+
+    def test_shallow_clone_without_tags_still_validates_live_head_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            origin = base / "origin"
+            shallow = base / "shallow"
+            origin.mkdir()
+
+            html_path = self._init_sample_repo(origin)
+            (origin / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+            subprocess.run(
+                ["git", "add", ".gitignore", "docs/progression.html"],
+                cwd=str(origin),
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            subprocess.run(
+                ["git", "commit", "-q", "-m", "chore: post-tag non-code commit"],
+                cwd=str(origin),
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            # Simulate GitHub Actions shallow checkout (`fetch-depth: 1`, no historical tags)
+            subprocess.run(
+                ["git", "clone", "-q", "--depth", "1", "--no-tags", origin.as_uri(), str(shallow)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(cb.list_release_tags_since(shallow), [])
+
+            shallow_html = shallow / "docs" / "progression.html"
+            self.assertEqual(cb.check_command_burndown_freshness(shallow, shallow_html), [])
+
+            # Live code drift in shallow clone is still caught immediately
+            cli_src = shallow / "crates" / "chip-cli" / "src" / "main.rs"
+            cli_src.write_text(
+                "fn main() { let _ = (ProjectCommand::AddSetup, ProjectCommand::RemoveSetup); }\n",
+                encoding="utf-8",
+            )
+            violations = cb.check_command_burndown_freshness(shallow, shallow_html)
+            self.assertTrue(
+                any("surface `cli`" in v for v in violations),
+                f"Expected CLI drift violation in shallow clone, got: {violations}",
+            )
+            # Silence unused variable lint for html_path
+            self.assertTrue(html_path.is_file())
 
 
 class TestEmbeddedProgressionHtmlAndFreshness(unittest.TestCase):
