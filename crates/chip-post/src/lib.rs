@@ -3,6 +3,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod commands;
 mod cycles_arcs;
 pub(crate) mod emitter;
 mod modal;
@@ -10,6 +11,7 @@ pub(crate) mod partition;
 pub(crate) mod profile;
 pub(crate) mod rotary;
 
+pub use commands::{PostProfileCommand, PostProfileError, PostProfileOutcome, PostProfileSession};
 pub use emitter::post_process_setup;
 pub use partition::{
     OperationPostInput, PostFixtureDatumSummary, PostOutputFile, PostRotarySetup, PostStockSummary,

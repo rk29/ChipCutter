@@ -4,23 +4,23 @@
 use std::path::PathBuf;
 
 use chip_machines::{
-    clone_machine_definition, delete_user_machine_in, export_machine_to_path,
-    import_machine_from_path_in, is_builtin_machine_id, load_available_machines_in,
-    resolve_machine_definition_in, save_user_machine_in,
+    MachineLibraryCommand, MachineLibraryOutcome, MachineLibrarySession, export_machine_to_path,
+    is_builtin_machine_id, load_available_machines_in, resolve_machine_definition_in,
 };
 use chip_math::DisplayUnit;
 use chip_post::{
-    PostUnits, clone_post_profile, delete_user_post_profile_in, export_post_profile_to_path,
-    import_post_profile_from_path_in, is_builtin_post_id, load_available_post_profiles_in,
-    resolve_post_profile, save_user_post_profile_in,
+    PostProfileCommand, PostProfileOutcome, PostProfileSession, PostUnits,
+    export_post_profile_to_path, is_builtin_post_id, load_available_post_profiles_in,
+    resolve_post_profile,
 };
 use chip_project::{CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession};
 use chip_tools::{
-    CutterGeometry, CutterKind, CuttingPreset, Tool, ToolId, builtin_workpiece_material_by_id,
+    CutterGeometry, CutterKind, CuttingPreset, Tool, ToolId, ToolLibraryCommand,
+    ToolLibraryOutcome, ToolLibrarySession, builtin_workpiece_material_by_id,
     builtin_workpiece_materials, chipload_from_feed, compute_adaptive_thinning_feed,
     compute_radial_chip_thinning, derive_preset_for_material, feed_from_chipload,
-    import_fusion_library_path, load_user_global_tool_library_from, match_best_preset_with_quality,
-    rpm_from_surface_speed, save_user_global_tool_library_to, surface_speed_from_rpm,
+    import_fusion_library_path, match_best_preset_with_quality, rpm_from_surface_speed,
+    surface_speed_from_rpm,
 };
 use serde_json::{Value, json};
 
@@ -572,14 +572,14 @@ pub(crate) fn tool_tools_manage(
                 let path = ctx
                     .user_global_tools_path()
                     .ok_or_else(|| "cannot resolve user global tool library path".to_string())?;
-                let mut lib = load_user_global_tool_library_from(&path).unwrap_or_default();
-                let mut updated_tools = lib.tools;
-                updated_tools.push(new_tool.clone());
-                lib.tools = updated_tools;
-                lib.sort_deterministically();
                 let builtins = chip_machines::builtin_global_tool_ids();
-                save_user_global_tool_library_to(&lib, &path, &builtins)
-                    .map_err(|e| format!("failed to save global tools: {e}"))?;
+                let mut lib_session = ToolLibrarySession::load_or_empty(path, builtins)
+                    .map_err(|e| format!("failed to load global tools: {e}"))?;
+                let _ = lib_session
+                    .execute(ToolLibraryCommand::UpsertTool {
+                        tool: Box::new(new_tool),
+                    })
+                    .map_err(|e| format!("failed to save global tool: {e}"))?;
                 Ok(json!({
                     "added_tool_id": id_str,
                     "tool_number": next_num,
@@ -616,6 +616,60 @@ pub(crate) fn tool_tools_manage(
         }
         "edit" => {
             let sel = req_str(args, "tool")?;
+            if scope == "global" {
+                let path = ctx
+                    .user_global_tools_path()
+                    .ok_or_else(|| "cannot resolve user global tool library path".to_string())?;
+                let builtins = chip_machines::builtin_global_tool_ids();
+                let mut lib_session = ToolLibrarySession::load_or_empty(path, builtins)
+                    .map_err(|e| format!("failed to load global tools: {e}"))?;
+                let catalog =
+                    load_global_catalog_for_session(ctx, session.doc().machine_id.as_deref());
+                let orig = find_tool_by_filter(&catalog.library.tools, sel)
+                    .ok_or_else(|| format!("tool '{sel}' not found in global library"))?
+                    .clone();
+                let orig_id = orig.id.clone();
+                let mut edited = orig;
+                if let Some(new_id) = explicit_string_arg(args, "new_id")? {
+                    edited.id = ToolId(new_id);
+                }
+                if let Some(name) = explicit_string_arg(args, "name")? {
+                    edited.name = name;
+                }
+                if let Some(num) = arg_u32(args, "tool_number") {
+                    edited.tool_number = num;
+                    edited.length_offset_number = num;
+                    edited.diameter_offset_number = num;
+                }
+                if let Some(st) = opt_f64_strict(args, "stickout_mm")?
+                    .or(opt_f64_strict(args, "stickout_length_mm")?)
+                {
+                    edited.stickout_length_mm = st;
+                }
+                apply_mcp_tool_geometry_edits(&mut edited.geometry, args);
+                if orig_id != edited.id {
+                    let _ = lib_session
+                        .execute(ToolLibraryCommand::RenameTool {
+                            tool_id: orig_id,
+                            new_id: Some(edited.id.clone()),
+                            new_name: Some(edited.name.clone()),
+                        })
+                        .map_err(|e| e.to_string())?;
+                }
+                let _ = lib_session
+                    .execute(ToolLibraryCommand::UpsertTool {
+                        tool: Box::new(edited.clone()),
+                    })
+                    .map_err(|e| e.to_string())?;
+                return Ok(json!({
+                    "updated_tool_id": edited.id.0,
+                    "tool_number": edited.tool_number,
+                    "name": edited.name,
+                    "geometry": edited.geometry,
+                    "scope": scope,
+                    "changed": true,
+                }));
+            }
             let orig = find_tool_by_filter(&session.doc().tools, sel)
                 .ok_or_else(|| format!("tool '{sel}' not found in project"))?
                 .clone();
@@ -676,6 +730,41 @@ pub(crate) fn tool_tools_manage(
         }
         "duplicate" => {
             let sel = req_str(args, "tool")?;
+            if scope == "global" {
+                let path = ctx
+                    .user_global_tools_path()
+                    .ok_or_else(|| "cannot resolve user global tool library path".to_string())?;
+                let builtins = chip_machines::builtin_global_tool_ids();
+                let mut lib_session = ToolLibrarySession::load_or_empty(path, builtins)
+                    .map_err(|e| format!("failed to load global tools: {e}"))?;
+                let catalog =
+                    load_global_catalog_for_session(ctx, session.doc().machine_id.as_deref());
+                let src = find_tool_by_filter(&catalog.library.tools, sel)
+                    .ok_or_else(|| format!("tool '{sel}' not found in global library"))?
+                    .clone();
+                let out = lib_session
+                    .execute(ToolLibraryCommand::CloneBuiltinTool {
+                        source_tool: Box::new(src),
+                        new_id: explicit_string_arg(args, "new_id")?.map(ToolId),
+                        new_name: explicit_string_arg(args, "name")?,
+                        new_tool_number: arg_u32(args, "tool_number"),
+                    })
+                    .map_err(|e| e.to_string())?;
+                let ToolLibraryOutcome::ToolCloned { new_tool_id, .. } = out else {
+                    unreachable!("CloneBuiltinTool always yields ToolCloned");
+                };
+                let created = lib_session
+                    .library()
+                    .tool(&new_tool_id)
+                    .ok_or_else(|| format!("cloned tool '{}' missing", new_tool_id.0))?;
+                return Ok(json!({
+                    "duplicated_tool_id": created.id.0,
+                    "tool_number": created.tool_number,
+                    "name": created.name,
+                    "scope": scope,
+                    "tool_count": lib_session.library().tools.len(),
+                }));
+            }
             let source_id = find_tool_by_filter(&session.doc().tools, sel)
                 .map(|t| t.id.clone())
                 .ok_or_else(|| format!("tool '{sel}' not found in project"))?;
@@ -713,6 +802,35 @@ pub(crate) fn tool_tools_manage(
         }
         "remove" => {
             let sel = req_str(args, "tool")?;
+            if scope == "global" {
+                let path = ctx
+                    .user_global_tools_path()
+                    .ok_or_else(|| "cannot resolve user global tool library path".to_string())?;
+                let builtins = chip_machines::builtin_global_tool_ids();
+                let mut lib_session = ToolLibrarySession::load_or_empty(path, builtins)
+                    .map_err(|e| format!("failed to load global tools: {e}"))?;
+                let catalog =
+                    load_global_catalog_for_session(ctx, session.doc().machine_id.as_deref());
+                let target_id = find_tool_by_filter(&catalog.library.tools, sel)
+                    .map(|t| t.id.clone())
+                    .ok_or_else(|| format!("tool '{sel}' not found in global library"))?;
+                let out = lib_session
+                    .execute(ToolLibraryCommand::DeleteTool { tool_id: target_id })
+                    .map_err(|e| e.to_string())?;
+                let ToolLibraryOutcome::ToolDeleted {
+                    tool_id,
+                    remaining_tools,
+                    ..
+                } = out
+                else {
+                    unreachable!("DeleteTool always yields ToolDeleted");
+                };
+                return Ok(json!({
+                    "removed_tool_id": tool_id.0,
+                    "remaining_tools": remaining_tools,
+                    "scope": scope,
+                }));
+            }
             let target_id = find_tool_by_filter(&session.doc().tools, sel)
                 .map(|t| t.id.clone())
                 .ok_or_else(|| format!("tool '{sel}' not found in project"))?;
@@ -1519,23 +1637,22 @@ pub(crate) fn tool_machines_manage(ctx: &McpSessionContext, args: &Value) -> Res
         "clone" => {
             let src_id = req_str(args, "id")?;
             let new_id = req_str(args, "new_id")?;
-            let src = resolve_machine_definition_in(
-                src_id,
-                user_dir.as_deref(),
-                ctx.project_dir.as_deref(),
-            )
-            .map_err(|e| format!("failed to resolve source machine '{src_id}': {e}"))?;
             let dir = user_dir
-                .as_deref()
+                .clone()
                 .ok_or_else(|| "cannot resolve user machines directory".to_string())?;
-            let name = arg_str(args, "name")
-                .map(ToOwned::to_owned)
-                .unwrap_or_else(|| format!("{} (Custom)", src.name));
-            let cloned = clone_machine_definition(&src, new_id, &name)
+            let mut lib_session =
+                MachineLibrarySession::load(Some(dir), ctx.project_dir.as_deref());
+            let out = lib_session
+                .execute(MachineLibraryCommand::CloneMachine {
+                    source_id: src_id.to_string(),
+                    new_id: Some(new_id.to_string()),
+                    new_name: arg_str(args, "name").map(ToOwned::to_owned),
+                })
                 .map_err(|e| format!("clone machine failed: {e}"))?;
-            save_user_machine_in(&cloned, dir)
-                .map_err(|e| format!("failed to save cloned machine: {e}"))?;
-            Ok(json!({ "cloned_id": cloned.id, "name": cloned.name }))
+            let MachineLibraryOutcome::MachineCloned { machine, .. } = out else {
+                unreachable!("CloneMachine always yields MachineCloned");
+            };
+            Ok(json!({ "cloned_id": machine.id, "name": machine.name }))
         }
         "edit" => {
             let id = req_str(args, "id")?;
@@ -1545,9 +1662,11 @@ pub(crate) fn tool_machines_manage(ctx: &McpSessionContext, args: &Value) -> Res
                 ));
             }
             let dir = user_dir
-                .as_deref()
+                .clone()
                 .ok_or_else(|| "cannot resolve user machines directory".to_string())?;
-            let mut m = resolve_machine_definition_in(id, Some(dir), ctx.project_dir.as_deref())
+            let mut lib_session =
+                MachineLibrarySession::load(Some(dir.clone()), ctx.project_dir.as_deref());
+            let mut m = resolve_machine_definition_in(id, Some(&dir), ctx.project_dir.as_deref())
                 .map_err(|e| format!("machine '{id}' not found: {e}"))?;
             if let Some(name) = arg_str(args, "name") {
                 m.name = name.to_string();
@@ -1575,20 +1694,30 @@ pub(crate) fn tool_machines_manage(ctx: &McpSessionContext, args: &Value) -> Res
             if let Some(tz) = arg_f64(args, "travel_z_mm") {
                 m.travel_mm.z_mm = tz;
             }
-            m.validate().map_err(|e| format!("invalid machine: {e}"))?;
-            save_user_machine_in(&m, dir).map_err(|e| format!("save machine failed: {e}"))?;
+            let out = lib_session
+                .execute(MachineLibraryCommand::SaveUserMachine {
+                    machine: Box::new(m),
+                })
+                .map_err(|e| format!("save machine failed: {e}"))?;
+            let MachineLibraryOutcome::MachineSaved { machine, .. } = out else {
+                unreachable!("SaveUserMachine always yields MachineSaved");
+            };
             Ok(json!({
-                "updated_machine_id": m.id,
-                "name": m.name,
-                "travel_mm": [m.travel_mm.x_mm, m.travel_mm.y_mm, m.travel_mm.z_mm],
+                "updated_machine_id": machine.id,
+                "name": machine.name,
+                "travel_mm": [machine.travel_mm.x_mm, machine.travel_mm.y_mm, machine.travel_mm.z_mm],
             }))
         }
         "delete" => {
             let id = req_str(args, "id")?;
             let dir = user_dir
-                .as_deref()
+                .clone()
                 .ok_or_else(|| "cannot resolve user machines directory".to_string())?;
-            delete_user_machine_in(id, dir).map_err(|e| format!("delete machine failed: {e}"))?;
+            let mut lib_session =
+                MachineLibrarySession::load(Some(dir), ctx.project_dir.as_deref());
+            let _ = lib_session
+                .execute(MachineLibraryCommand::DeleteUserMachine { id: id.to_string() })
+                .map_err(|e| format!("delete machine failed: {e}"))?;
             Ok(json!({ "deleted_machine_id": id }))
         }
         "export" => {
@@ -1603,17 +1732,20 @@ pub(crate) fn tool_machines_manage(ctx: &McpSessionContext, args: &Value) -> Res
         "import" => {
             let path = PathBuf::from(req_str(args, "path")?);
             let dir = user_dir
-                .as_deref()
+                .clone()
                 .ok_or_else(|| "cannot resolve user machines directory".to_string())?;
-            let existing: Vec<String> =
-                load_available_machines_in(Some(dir), ctx.project_dir.as_deref())
-                    .into_iter()
-                    .map(|m| m.id)
-                    .collect();
-            let imported =
-                import_machine_from_path_in(&path, dir, &existing, arg_str(args, "new_id"))
-                    .map_err(|e| format!("import machine failed: {e}"))?;
-            Ok(json!({ "imported_machine_id": imported.id, "name": imported.name }))
+            let mut lib_session =
+                MachineLibrarySession::load(Some(dir), ctx.project_dir.as_deref());
+            let out = lib_session
+                .execute(MachineLibraryCommand::ImportMachine {
+                    source_path: path,
+                    id_override: arg_str(args, "new_id").map(ToOwned::to_owned),
+                })
+                .map_err(|e| format!("import machine failed: {e}"))?;
+            let MachineLibraryOutcome::MachineImported { machine, .. } = out else {
+                unreachable!("ImportMachine always yields MachineImported");
+            };
+            Ok(json!({ "imported_machine_id": machine.id, "name": machine.name }))
         }
         other => Err(format!("unsupported machines_manage action '{other}'")),
     }
@@ -1655,21 +1787,20 @@ pub(crate) fn tool_posts_manage(ctx: &McpSessionContext, args: &Value) -> Result
             let src_id = req_str(args, "id")?;
             let new_id = req_str(args, "new_id")?;
             let dir = user_dir
-                .as_deref()
+                .clone()
                 .ok_or_else(|| "cannot resolve user posts directory".to_string())?;
-            let all = load_available_post_profiles_in(Some(dir), ctx.project_dir.as_deref());
-            let src = all
-                .into_iter()
-                .find(|p| p.id.eq_ignore_ascii_case(src_id))
-                .ok_or_else(|| format!("source post '{src_id}' not found"))?;
-            let name = arg_str(args, "name")
-                .map(ToOwned::to_owned)
-                .unwrap_or_else(|| format!("{} (Custom)", src.name));
-            let cloned = clone_post_profile(&src, new_id, &name)
+            let mut lib_session = PostProfileSession::load(Some(dir), ctx.project_dir.as_deref());
+            let out = lib_session
+                .execute(PostProfileCommand::ClonePostProfile {
+                    source_id: src_id.to_string(),
+                    new_id: Some(new_id.to_string()),
+                    new_name: arg_str(args, "name").map(ToOwned::to_owned),
+                })
                 .map_err(|e| format!("clone post failed: {e}"))?;
-            save_user_post_profile_in(&cloned, dir)
-                .map_err(|e| format!("save cloned post failed: {e}"))?;
-            Ok(json!({ "cloned_post_id": cloned.id, "name": cloned.name }))
+            let PostProfileOutcome::ProfileCloned { profile, .. } = out else {
+                unreachable!("ClonePostProfile always yields ProfileCloned");
+            };
+            Ok(json!({ "cloned_post_id": profile.id, "name": profile.name }))
         }
         "edit" => {
             let id = req_str(args, "id")?;
@@ -1679,11 +1810,12 @@ pub(crate) fn tool_posts_manage(ctx: &McpSessionContext, args: &Value) -> Result
                 ));
             }
             let dir = user_dir
-                .as_deref()
+                .clone()
                 .ok_or_else(|| "cannot resolve user posts directory".to_string())?;
-            let mut p = load_available_post_profiles_in(Some(dir), ctx.project_dir.as_deref())
-                .into_iter()
-                .find(|x| x.id.eq_ignore_ascii_case(id))
+            let mut lib_session = PostProfileSession::load(Some(dir), ctx.project_dir.as_deref());
+            let mut p = lib_session
+                .find(id)
+                .cloned()
                 .ok_or_else(|| format!("custom post '{id}' not found"))?;
             if let Some(name) = arg_str(args, "name") {
                 p.name = name.to_string();
@@ -1703,19 +1835,29 @@ pub(crate) fn tool_posts_manage(ctx: &McpSessionContext, args: &Value) -> Result
                 }
                 p.coord_decimals = dec;
             }
-            save_user_post_profile_in(&p, dir).map_err(|e| format!("save post failed: {e}"))?;
+            let out = lib_session
+                .execute(PostProfileCommand::SaveUserPostProfile {
+                    profile: Box::new(p),
+                })
+                .map_err(|e| format!("save post failed: {e}"))?;
+            let PostProfileOutcome::ProfileSaved { profile, .. } = out else {
+                unreachable!("SaveUserPostProfile always yields ProfileSaved");
+            };
             Ok(json!({
-                "updated_post_id": p.id,
-                "name": p.name,
-                "coord_decimals": p.coord_decimals,
+                "updated_post_id": profile.id,
+                "name": profile.name,
+                "coord_decimals": profile.coord_decimals,
             }))
         }
         "delete" => {
             let id = req_str(args, "id")?;
             let dir = user_dir
-                .as_deref()
+                .clone()
                 .ok_or_else(|| "cannot resolve user posts directory".to_string())?;
-            delete_user_post_profile_in(id, dir).map_err(|e| format!("delete post failed: {e}"))?;
+            let mut lib_session = PostProfileSession::load(Some(dir), ctx.project_dir.as_deref());
+            let _ = lib_session
+                .execute(PostProfileCommand::DeleteUserPostProfile { id: id.to_string() })
+                .map_err(|e| format!("delete post failed: {e}"))?;
             Ok(json!({ "deleted_post_id": id }))
         }
         "export" => {
@@ -1733,16 +1875,16 @@ pub(crate) fn tool_posts_manage(ctx: &McpSessionContext, args: &Value) -> Result
         "import" => {
             let path = PathBuf::from(req_str(args, "path")?);
             let dir = user_dir
-                .as_deref()
+                .clone()
                 .ok_or_else(|| "cannot resolve user posts directory".to_string())?;
-            let existing: Vec<String> =
-                load_available_post_profiles_in(Some(dir), ctx.project_dir.as_deref())
-                    .into_iter()
-                    .map(|p| p.id)
-                    .collect();
-            let imported = import_post_profile_from_path_in(&path, dir, &existing)
+            let mut lib_session = PostProfileSession::load(Some(dir), ctx.project_dir.as_deref());
+            let out = lib_session
+                .execute(PostProfileCommand::ImportPostProfile { source_path: path })
                 .map_err(|e| format!("import post failed: {e}"))?;
-            Ok(json!({ "imported_post_id": imported.id, "name": imported.name }))
+            let PostProfileOutcome::ProfileImported { profile, .. } = out else {
+                unreachable!("ImportPostProfile always yields ProfileImported");
+            };
+            Ok(json!({ "imported_post_id": profile.id, "name": profile.name }))
         }
         other => Err(format!("unsupported posts_manage action '{other}'")),
     }

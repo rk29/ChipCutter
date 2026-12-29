@@ -292,7 +292,10 @@ impl GuiDriver {
         app.backplot_mut().backend_choice = req.backend_choice;
         app.backplot_mut().resolution = req.resolution;
         if let Some(lib) = req.tool_library {
-            *app.global_tools_mut() = lib.clone();
+            let _ = app.execute_tool_library_command(chip_tools::ToolLibraryCommand::ImportTools {
+                tools: lib.tools.clone(),
+                overwrite_existing: true,
+            });
         }
         app.open_gcode_backplot_file(&nc_path, &ctx)
             .map_err(StepError::Execution)?;

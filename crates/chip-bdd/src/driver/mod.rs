@@ -26,6 +26,7 @@ pub mod p55_types;
 pub mod p56_types;
 pub mod p57_types;
 pub mod p58_types;
+pub mod p60_types;
 pub mod remediation_r1_types;
 pub mod remediation_r2_types;
 pub mod remediation_r3_types;
@@ -1927,6 +1928,21 @@ pub trait BddDriver {
         _req: p58_types::P58CommandRequest,
     ) -> Result<p58_types::P58CommandOutcome, StepError> {
         Err(unsupported(self.kind(), "p58_execute"))
+    }
+
+    /// Executes a typed command-completeness, automation parity, canonical DTO, desktop safety
+    /// gate, or machine setup library / load-time drift request through this driver's native UI.
+    #[allow(clippy::too_many_arguments)]
+    fn p60_execute(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _model_files: &BTreeMap<String, Vec<u8>>,
+        _cad_doc: Option<&CadDocument>,
+        _cad_revision: u64,
+        _cache: &mut ToolpathCache,
+        _req: p60_types::P60CommandRequest,
+    ) -> Result<p60_types::P60CommandOutcome, StepError> {
+        Err(unsupported(self.kind(), "p60_execute"))
     }
 
     /// Attempts to apply an invalid stock simulation configuration (`engine`, `backend`, or

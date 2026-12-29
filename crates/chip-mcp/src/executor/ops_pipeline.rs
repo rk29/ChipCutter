@@ -156,6 +156,14 @@ pub(crate) fn tool_validate(
         None
     };
 
+    let drift_catalog = load_global_catalog_for_session(ctx, Some(machine.id.as_str()));
+    let drift_report = chip_project::detect_machine_library_drift(
+        session.doc(),
+        &drift_catalog.library,
+        Some(&machine),
+    );
+    let machine_library_drift = (!drift_report.is_empty()).then_some(drift_report);
+
     Ok(json!({
         "project_name": session.doc().project_name,
         "machine_id": machine.id,
@@ -165,6 +173,7 @@ pub(crate) fn tool_validate(
         "diagnostics": report.diagnostics,
         "generation": gen_summary,
         "physics": physics,
+        "machine_library_drift": machine_library_drift,
     }))
 }
 

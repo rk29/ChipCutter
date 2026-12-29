@@ -4,10 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use chip_machines::{
-    MachineDefinition, MachineStorageError, clone_machine_definition, delete_user_machine_in,
-    export_machine_to_path, import_machine_from_path_in, is_builtin_machine_id,
-    load_available_machines_in, resolve_machine_definition_cli_override_in, save_user_machine_in,
-    user_machines_dir,
+    MachineDefinition, MachineLibraryCommand, MachineLibraryOutcome, MachineLibrarySession,
+    MachineStorageError, export_machine_to_path, is_builtin_machine_id, load_available_machines_in,
+    resolve_machine_definition_cli_override_in, user_machines_dir,
 };
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -354,12 +353,52 @@ pub fn run_machines_clone(
     args: MachinesCloneArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let user_dir = resolve_machines_user_dir(args.config_dir.as_deref())?;
-    let source = resolve_machine_definition_cli_override_in(&args.source, Some(&user_dir), None)?;
-    let display_name = args
-        .name
-        .unwrap_or_else(|| format!("{} (Custom)", source.name));
-    let cloned = clone_machine_definition(&source, &args.new_id, display_name)?;
-    let saved = save_user_machine_in(&cloned, &user_dir)?;
+    let mut session = MachineLibrarySession::load(Some(user_dir.clone()), None);
+    let source_path = Path::new(&args.source);
+    let (source_id_label, cloned, saved) = if source_path.is_file() {
+        let mut loaded = MachineDefinition::load_from_path(source_path)?;
+        let src_id = loaded.id.clone();
+        loaded.id = args.new_id;
+        if let Some(name) = args.name {
+            loaded.name = name;
+        } else {
+            loaded.name = format!("{} (Custom)", loaded.name);
+        }
+        loaded.is_builtin = false;
+        let out = session.execute(MachineLibraryCommand::SaveUserMachine {
+            machine: Box::new(loaded),
+        })?;
+        match out {
+            MachineLibraryOutcome::MachineSaved {
+                machine,
+                persisted_path,
+                ..
+            } => (
+                src_id,
+                *machine,
+                persisted_path.unwrap_or_else(|| user_dir.clone()),
+            ),
+            _ => return Err("unexpected outcome from SaveUserMachine".into()),
+        }
+    } else {
+        let out = session.execute(MachineLibraryCommand::CloneMachine {
+            source_id: args.source,
+            new_id: Some(args.new_id),
+            new_name: args.name,
+        })?;
+        match out {
+            MachineLibraryOutcome::MachineCloned {
+                source_id,
+                machine,
+                persisted_path,
+            } => (
+                source_id,
+                *machine,
+                persisted_path.unwrap_or_else(|| user_dir.clone()),
+            ),
+            _ => return Err("unexpected outcome from CloneMachine".into()),
+        }
+    };
 
     if args.json {
         let payload = MachineMutationJson {
@@ -372,7 +411,7 @@ pub fn run_machines_clone(
     } else {
         crate::cli_println!(
             "Cloned machine '{}' -> '{}' ({} tools) to {}",
-            source.id,
+            source_id_label,
             cloned.id,
             cloned.tools.len(),
             saved.display()
@@ -391,6 +430,7 @@ pub fn run_machines_edit(
         }));
     }
     let user_dir = resolve_machines_user_dir(args.config_dir.as_deref())?;
+    let mut session = MachineLibrarySession::load(Some(user_dir.clone()), None);
     let mut machine = resolve_machine_definition_cli_override_in(&args.id, Some(&user_dir), None)?;
     if machine.is_builtin {
         return Err(Box::new(MachineStorageError::BuiltInReadOnly {
@@ -452,8 +492,17 @@ pub fn run_machines_edit(
     }
 
     machine.is_builtin = false;
-    machine.validate()?;
-    let saved = save_user_machine_in(&machine, &user_dir)?;
+    let out = session.execute(MachineLibraryCommand::SaveUserMachine {
+        machine: Box::new(machine),
+    })?;
+    let (machine, saved) = match out {
+        MachineLibraryOutcome::MachineSaved {
+            machine,
+            persisted_path,
+            ..
+        } => (*machine, persisted_path.unwrap_or(user_dir)),
+        _ => return Err("unexpected outcome from SaveUserMachine".into()),
+    };
 
     if args.json {
         let payload = MachineMutationJson {
@@ -474,7 +523,10 @@ pub fn run_machines_delete(
     args: MachinesDeleteArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let user_dir = resolve_machines_user_dir(args.config_dir.as_deref())?;
-    delete_user_machine_in(&args.id, &user_dir)?;
+    let mut session = MachineLibrarySession::load(Some(user_dir), None);
+    let _ = session.execute(MachineLibraryCommand::DeleteUserMachine {
+        id: args.id.clone(),
+    })?;
 
     if args.json {
         let payload = MachineMutationJson {
@@ -522,20 +574,26 @@ pub fn run_machines_import(
     args: MachinesImportArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let user_dir = resolve_machines_user_dir(args.config_dir.as_deref())?;
-    let existing: Vec<String> = load_available_machines_in(Some(&user_dir), None)
-        .into_iter()
-        .map(|m| m.id)
-        .collect();
-    let imported =
-        import_machine_from_path_in(&args.input, &user_dir, &existing, args.id.as_deref())?;
+    let mut session = MachineLibrarySession::load(Some(user_dir.clone()), None);
+    let out = session.execute(MachineLibraryCommand::ImportMachine {
+        source_path: args.input,
+        id_override: args.id,
+    })?;
+    let (imported, persisted_path) = match out {
+        MachineLibraryOutcome::MachineImported {
+            machine,
+            persisted_path,
+        } => (*machine, persisted_path),
+        _ => return Err("unexpected outcome from ImportMachine".into()),
+    };
 
     if args.json {
         let payload = MachineMutationJson {
             action: "import",
             id: imported.id.clone(),
             path: Some(
-                user_dir
-                    .join(format!("{}.machine.toml", imported.id))
+                persisted_path
+                    .unwrap_or_else(|| user_dir.join(format!("{}.machine.toml", imported.id)))
                     .display()
                     .to_string(),
             ),

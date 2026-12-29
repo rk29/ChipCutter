@@ -18,6 +18,7 @@ mod p55_ops;
 pub(crate) mod p56_ops;
 pub(crate) mod p57_ops;
 pub(crate) mod p58_ops;
+pub(crate) mod p60_parity;
 mod sim_post_bundle;
 mod workholding;
 
@@ -1513,6 +1514,18 @@ impl BddDriver for InProcessDriver {
         req: crate::driver::p58_types::P58CommandRequest,
     ) -> Result<crate::driver::p58_types::P58CommandOutcome, StepError> {
         self.p58_execute_impl(project, model_files, cad_doc, cad_revision, cache, req)
+    }
+
+    fn p60_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+        cad_doc: Option<&CadDocument>,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        req: crate::driver::p60_types::P60CommandRequest,
+    ) -> Result<crate::driver::p60_types::P60CommandOutcome, StepError> {
+        self.p60_execute_impl(project, model_files, cad_doc, cad_revision, cache, req)
     }
 
     fn is_prefix_snapshot_eligible(&self) -> bool {

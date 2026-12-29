@@ -8,6 +8,7 @@ pub mod commands;
 pub(crate) mod dispatcher;
 pub(crate) mod document;
 pub(crate) mod history;
+pub mod library_drift;
 pub(crate) mod mutations;
 pub(crate) mod nesting;
 pub(crate) mod patterns;
@@ -57,6 +58,10 @@ pub use document::{
     setup_requires_volumetric_sim,
 };
 pub use history::UndoHistory;
+pub use library_drift::{
+    MACHINE_DRIFT_FLOAT_TOL, MachineFieldDriftEntry, MachineLibraryDriftReport, ToolDriftEntry,
+    detect_machine_library_drift,
+};
 pub use mutations::{
     QuickFixturePreset, next_unique_setup_id_with_base, next_work_offset_slot,
     pick_flat_endmill_id, pick_pin_tool, remap_index_after_slot_move,

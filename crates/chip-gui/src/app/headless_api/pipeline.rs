@@ -17,9 +17,12 @@ use chip_sim::{
 
 use crate::{
     app::ChipCutterApp,
-    panels::simulation::{
-        SimPanelCtx, SimStockDisplayMode, SimTriggerArgs, SimulationPanelState,
-        ViewportStockHeatmapLegend,
+    panels::{
+        gcode_preview::ExportSafetyGateVerdict,
+        simulation::{
+            SimPanelCtx, SimStockDisplayMode, SimTriggerArgs, SimulationPanelState,
+            ViewportStockHeatmapLegend,
+        },
     },
     viewport::draw_sim_heatmap_legend_overlay,
 };
@@ -903,6 +906,49 @@ impl ChipCutterApp {
             self.active_project_dir(),
             &[],
             output_dir,
+        )
+    }
+
+    /// Evaluates the desktop batch G-code pre-export safety gate without opening OS dialogs.
+    pub fn gate_batch_export_headless(&mut self) -> Result<ExportSafetyGateVerdict, String> {
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        let Some((_cad_arc, cad_rev)) = tab.effective_cad_arc() else {
+            return Err("No CAD document loaded for batch G-code export.".to_string());
+        };
+        let proj = tab.project().clone();
+        Ok(tab.gcode_panel.gate_batch_export_request(
+            &proj,
+            &tab.toolpath_cache,
+            cad_rev,
+            &tab.sim_panel,
+        ))
+    }
+
+    /// Overrides the desktop batch G-code safety gate and writes all Setups to `output_dir`.
+    pub fn override_batch_export_all_setups_headless(
+        &mut self,
+        output_dir: &Path,
+    ) -> Result<BatchExportSummary, String> {
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        let Some((cad_arc, cad_rev)) = tab.effective_cad_arc() else {
+            return Err("No CAD document loaded for batch G-code export.".to_string());
+        };
+        let proj = tab.project().clone();
+        let project_file_path = tab.session.project_file_path.clone();
+        tab.gcode_panel.override_export_all_setups_to_dir(
+            &proj,
+            cad_arc.as_ref(),
+            cad_rev,
+            &tab.toolpath_cache,
+            project_file_path.as_deref(),
+            output_dir,
+            &mut tab.logs,
         )
     }
 

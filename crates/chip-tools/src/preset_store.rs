@@ -2,7 +2,29 @@
 //! and `chip-post` (`.post.toml`), enforcing read-only built-in protection, deterministic
 //! discovery order, and upgrade-safe user config persistence (`AGENTS.md` §2.8).
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+
+thread_local! {
+    static THREAD_CONFIG_DIR_OVERRIDE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+/// Temporarily overrides [`chipcutter_config_dir`] on the current thread for isolated parallel
+/// CLI/in-process runs without mutating process-global environment variables.
+pub fn with_config_dir_override<R>(dir: &Path, f: impl FnOnce() -> R) -> R {
+    struct Guard(Option<PathBuf>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let prev = self.0.take();
+            THREAD_CONFIG_DIR_OVERRIDE.with(|cell| {
+                *cell.borrow_mut() = prev;
+            });
+        }
+    }
+    let prev = THREAD_CONFIG_DIR_OVERRIDE.with(|cell| cell.borrow_mut().replace(dir.to_path_buf()));
+    let _guard = Guard(prev);
+    f()
+}
 
 /// Origin tier of a discovered preset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -77,6 +99,9 @@ pub enum PresetStoreError<E> {
 /// (e.g. `~/.config/chipcutter` on Linux), honoring an explicit `CHIPCUTTER_CONFIG_DIR`
 /// environment variable override when set and non-empty.
 pub fn chipcutter_config_dir() -> Option<PathBuf> {
+    if let Some(local_dir) = THREAD_CONFIG_DIR_OVERRIDE.with(|cell| cell.borrow().clone()) {
+        return Some(local_dir);
+    }
     if let Some(env_dir) = std::env::var_os("CHIPCUTTER_CONFIG_DIR")
         && !env_dir.is_empty()
     {
@@ -280,10 +305,22 @@ where
         source,
     })?;
     let dest = user_dir.join(format!("{id}{}", spec.file_suffix));
-    std::fs::write(&dest, raw).map_err(|source| PresetStoreError::Io {
-        path: dest.display().to_string(),
+    let tmp_path = user_dir.join(format!(
+        ".{id}{}.tmp.{}",
+        spec.file_suffix,
+        std::process::id()
+    ));
+    std::fs::write(&tmp_path, raw).map_err(|source| PresetStoreError::Io {
+        path: tmp_path.display().to_string(),
         source,
     })?;
+    if let Err(rename_err) = std::fs::rename(&tmp_path, &dest) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(PresetStoreError::Io {
+            path: dest.display().to_string(),
+            source: rename_err,
+        });
+    }
     Ok(dest)
 }
 

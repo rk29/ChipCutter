@@ -1,9 +1,15 @@
+use chip_machines::{MachineLibraryCommand, MachineLibraryOutcome};
 use chip_project::{
-    CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, SwapToolChoice,
+    CommandOutcome, MachineLibraryDriftReport, ProjectCommand, ProjectDocument, ProjectSession,
+    SwapToolChoice,
 };
+use chip_tools::ToolLibraryCommand;
 
 use crate::{
-    app::{ChipCutterApp, tabs::PendingCloseKind},
+    app::{
+        ChipCutterApp,
+        tabs::{PendingCloseKind, TabId},
+    },
     panels::{
         InspectorFocus,
         about::{AboutModalState, show_about_modal},
@@ -33,12 +39,21 @@ use crate::{
     widgets::{ModalShell, danger_button, modal_footer, primary_button},
 };
 
+/// Pending load-time drift prompt shown when an opened project differs from the current
+/// machine setup (global tool library or active machine profile).
+#[derive(Debug, Clone)]
+pub struct MachineLibraryDriftPrompt {
+    pub tab_id: TabId,
+    pub report: MachineLibraryDriftReport,
+}
+
 /// Grouped modal and overlay dialog states owned by [`ChipCutterApp`].
 pub struct ModalStates {
     pub(crate) tool_library: ToolLibraryModalState,
     pub(crate) machine_manager: MachineManagerModalState,
     pub(crate) post_profile_inspector: PostProfileInspectorModalState,
     pub(crate) machine_tool_swap: MachineToolSwapModalState,
+    pub(crate) machine_library_drift_prompt: Option<MachineLibraryDriftPrompt>,
     pub(crate) project_properties: ProjectPropertiesModalState,
     pub(crate) settings: SettingsModalState,
     pub(crate) mesh_import: MeshImportModalState,
@@ -66,6 +81,7 @@ impl ModalStates {
             machine_manager: MachineManagerModalState::new(),
             post_profile_inspector: PostProfileInspectorModalState::new(),
             machine_tool_swap: MachineToolSwapModalState::default(),
+            machine_library_drift_prompt: None,
             project_properties: ProjectPropertiesModalState::default(),
             settings: SettingsModalState::default(),
             mesh_import: MeshImportModalState::default(),
@@ -369,22 +385,52 @@ impl ChipCutterApp {
                 .tools
                 .get(self.modals.tool_library.selected_tool_idx)
                 .map(|t| t.id.clone());
-            self.user_global_tools.tools = self
+            let desired_user_tools: Vec<chip_tools::Tool> = self
                 .global_tools
                 .tools
                 .iter()
-                .filter(|t| self.global_tool_catalog.is_user_tool(&t.id))
+                .filter(|t| {
+                    self.global_tool_catalog.is_user_tool(&t.id)
+                        && !self.global_tool_catalog.is_builtin(&t.id)
+                })
                 .cloned()
                 .collect();
-            self.user_global_tools.sort_deterministically();
-            if !self.session.suppress_prefs_save
-                && self.self_test.is_none()
-                && !cfg!(test)
-                && let Err(err) = chip_tools::save_user_global_tool_library(
-                    &self.user_global_tools,
-                    &self.global_tool_catalog.builtin_tool_ids,
-                )
-            {
+            let desired_ids: std::collections::BTreeSet<chip_tools::ToolId> =
+                desired_user_tools.iter().map(|t| t.id.clone()).collect();
+            let removed_ids: Vec<chip_tools::ToolId> = self
+                .tool_library_session
+                .library()
+                .tools
+                .iter()
+                .filter(|t| !desired_ids.contains(&t.id))
+                .map(|t| t.id.clone())
+                .collect();
+            let mut last_err: Option<String> = None;
+            for tool_id in removed_ids {
+                if let Err(err) = self
+                    .tool_library_session
+                    .execute(ToolLibraryCommand::DeleteTool { tool_id })
+                {
+                    last_err = Some(err.to_string());
+                }
+            }
+            for tool in desired_user_tools {
+                let changed = self
+                    .tool_library_session
+                    .library()
+                    .tool(&tool.id)
+                    .is_none_or(|existing| existing != &tool);
+                if changed
+                    && let Err(err) =
+                        self.tool_library_session
+                            .execute(ToolLibraryCommand::UpsertTool {
+                                tool: Box::new(tool),
+                            })
+                {
+                    last_err = Some(err.to_string());
+                }
+            }
+            if let Some(err) = last_err {
                 self.modals.tool_library.status_banner =
                     Some(format!("Save global tool library failed: {err}"));
             }
@@ -400,61 +446,53 @@ impl ChipCutterApp {
         }
         if tl_actions.clone_active_machine {
             let src_id = self.active_machine_id_string();
-            if let Some(src) = self
+            let src_name = self
                 .machines
                 .iter()
                 .find(|m| m.id.eq_ignore_ascii_case(&src_id))
-                .cloned()
-            {
-                let existing: Vec<String> = self.machines.iter().map(|m| m.id.clone()).collect();
-                let new_id = chip_machines::allocate_unique_custom_machine_id(&src.id, &existing);
-                let new_name = format!("{} (Custom)", src.name);
-                match chip_machines::clone_machine_definition(&src, &new_id, &new_name).and_then(
-                    |cloned| {
-                        chip_machines::save_user_machine(&cloned)?;
-                        Ok(cloned)
-                    },
-                ) {
-                    Ok(cloned) => {
-                        let msg = format!(
-                            "Cloned '{}' -> editable custom machine '{}' ({}).",
-                            src.name, cloned.name, cloned.id
+                .map_or_else(|| src_id.clone(), |m| m.name.clone());
+            match self.execute_machine_library_command(MachineLibraryCommand::CloneMachine {
+                source_id: src_id,
+                new_id: None,
+                new_name: None,
+            }) {
+                Ok(MachineLibraryOutcome::MachineCloned { machine, .. }) => {
+                    let cloned = *machine;
+                    let msg = format!(
+                        "Cloned '{}' -> editable custom machine '{}' ({}).",
+                        src_name, cloned.name, cloned.id
+                    );
+                    self.push_log(format!("[MACHINES] {msg}"));
+                    self.modals.tool_library.status_banner = Some(msg);
+                    if let Some(tab) = self.tab_manager.active_tab_mut() {
+                        let _ = tab.execute_command_with_context(
+                            ProjectCommand::update_project_properties()
+                                .with_machine_id(cloned.id.clone())
+                                .with_machine_definition(cloned)
+                                .with_undo_label("Change Target Machine")
+                                .build(),
+                            Some(&self.global_tools),
                         );
-                        self.push_log(format!("[MACHINES] {msg}"));
-                        self.modals.tool_library.status_banner = Some(msg);
-                        if let Some(tab) = self.tab_manager.active_tab_mut() {
-                            let _ = tab.execute_command_with_context(
-                                ProjectCommand::update_project_properties()
-                                    .with_machine_id(cloned.id.clone())
-                                    .with_machine_definition(cloned.clone())
-                                    .with_undo_label("Change Target Machine")
-                                    .build(),
-                                Some(&self.global_tools),
-                            );
-                        }
-                        self.machines.push(cloned);
-                        self.sync_active_machine_tools();
                     }
-                    Err(err) => {
-                        self.modals.tool_library.status_banner =
-                            Some(format!("Clone error: {err}"));
-                    }
+                    self.sync_active_machine_tools();
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    self.modals.tool_library.status_banner = Some(format!("Clone error: {err}"));
                 }
             }
         }
         if tl_actions.save_active_machine_tools {
             let cur_id = self.active_machine_id_string();
-            if let Some(m) = self
-                .machines
-                .iter_mut()
-                .find(|m| !m.is_builtin && m.id.eq_ignore_ascii_case(&cur_id))
+            let tools = self.global_tools.tools.clone();
+            if let Err(err) =
+                self.execute_machine_library_command(MachineLibraryCommand::UpdatePreferredTools {
+                    machine_id: cur_id,
+                    tools,
+                })
             {
-                m.tools = self.global_tools.tools.clone();
-                m.sort_tools_deterministically();
-                if let Err(err) = chip_machines::save_user_machine(m) {
-                    self.modals.tool_library.status_banner =
-                        Some(format!("Save machine tools failed: {err}"));
-                }
+                self.modals.tool_library.status_banner =
+                    Some(format!("Save machine tools failed: {err}"));
             }
         }
         if tl_actions.open_machine_manager {
@@ -548,6 +586,8 @@ impl ChipCutterApp {
                 tab.gcode_panel.invalidate_preview();
             }
         }
+
+        self.show_machine_library_drift_modal(ctx);
 
         if let Some(commit) = self.modals.machine_tool_swap.show(ctx, self.theme) {
             if let Some(tab) = self.tab_manager.active_tab_mut() {
@@ -1040,6 +1080,145 @@ impl ChipCutterApp {
         }
         if cancel_clicked || !keep_open {
             self.resolve_pending_close_cancel();
+        }
+    }
+
+    pub(crate) fn show_machine_library_drift_modal(&mut self, ctx: &egui::Context) {
+        let Some(prompt_snapshot) = self.modals.machine_library_drift_prompt.clone() else {
+            return;
+        };
+        let mut keep_open = true;
+        let mut resync_clicked = false;
+        let mut keep_project_clicked = false;
+
+        let _ = ModalShell::new(
+            "chipcutter_machine_library_drift_modal",
+            "Machine Setup Drift Detected",
+        )
+        .default_size([560.0, 380.0])
+        .min_size([440.0, 260.0])
+        .resizable(true)
+        .show(
+            ctx,
+            &mut keep_open,
+            |ui| {
+                ui.label(
+                    "This project contains embedded tool or machine-derived settings that differ from your current Machine Setup. Choose whether to update the project or keep its saved values:",
+                );
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical()
+                    .max_height(220.0)
+                    .show(ui, |ui| {
+                        if !prompt_snapshot.report.tool_drifts.is_empty() {
+                            ui.strong(format!(
+                                "Tools Differing from Global Tool Library ({}):",
+                                prompt_snapshot.report.tool_drifts.len()
+                            ));
+                            for td in &prompt_snapshot.report.tool_drifts {
+                                ui.label(format!(
+                                    "• {} ({}): {}",
+                                    td.tool_name,
+                                    td.tool_id.0,
+                                    td.details.join("; ")
+                                ));
+                            }
+                            ui.add_space(6.0);
+                        }
+                        if !prompt_snapshot.report.machine_field_drifts.is_empty() {
+                            ui.strong(format!(
+                                "Machine-Derived Setup Settings ({}):",
+                                prompt_snapshot.report.machine_field_drifts.len()
+                            ));
+                            for md in &prompt_snapshot.report.machine_field_drifts {
+                                ui.label(format!(
+                                    "• {}: {} -> {}",
+                                    md.field, md.project_value, md.machine_value
+                                ));
+                            }
+                        }
+                    });
+            },
+            |ui| {
+                modal_footer(
+                    ui,
+                    |ui| {
+                        if ui
+                            .button("Keep Project Values")
+                            .on_hover_text(
+                                "Leave the loaded project's embedded tools and setup parameters untouched.",
+                            )
+                            .clicked()
+                        {
+                            keep_project_clicked = true;
+                        }
+                    },
+                    |ui| {
+                        if primary_button(ui, "Re-Sync from Machine Setup")
+                            .on_hover_text(
+                                "Update differing project tools and machine-derived setup settings from Machine Setup (atomic Undo).",
+                            )
+                            .clicked()
+                        {
+                            resync_clicked = true;
+                        }
+                    },
+                );
+            },
+        );
+
+        if resync_clicked {
+            self.modals.machine_library_drift_prompt = None;
+            let tools_to_sync: Vec<chip_tools::Tool> = prompt_snapshot
+                .report
+                .drifting_tool_ids()
+                .into_iter()
+                .filter_map(|id| self.global_tools.tool(&id).cloned())
+                .collect();
+            let target_machine = self
+                .machines
+                .iter()
+                .find(|m| {
+                    m.id.eq_ignore_ascii_case(&prompt_snapshot.report.machine_id)
+                })
+                .cloned();
+            let global_tools_snap = self.global_tools.clone();
+            if let Some(tab) = self.tab_manager.tab_by_id_mut(prompt_snapshot.tab_id) {
+                if !tools_to_sync.is_empty()
+                    && let Err(err) = tab.execute_command_with_context(
+                        ProjectCommand::SyncProjectTools {
+                            tools: tools_to_sync,
+                            overwrite_existing: true,
+                            prune_unused: false,
+                            undo_label: Some("Re-Sync from Machine Setup".to_string()),
+                        },
+                        Some(&global_tools_snap),
+                    )
+                {
+                    tab.logs
+                        .push(format!("[MACHINES] Tool drift re-sync failed: {err}"));
+                }
+                if !prompt_snapshot.report.machine_field_drifts.is_empty()
+                    && let Some(machine) = target_machine
+                    && let Err(err) = tab.execute_command_with_context(
+                        ProjectCommand::update_project_properties()
+                            .with_machine_id(machine.id.clone())
+                            .with_machine_definition(machine)
+                            .with_sync_setups(true)
+                            .with_undo_label("Re-Sync Machine Setup")
+                            .build(),
+                        Some(&global_tools_snap),
+                    )
+                {
+                    tab.logs.push(format!(
+                        "[MACHINES] Machine field drift re-sync failed: {err}"
+                    ));
+                }
+                tab.logs
+                    .push("[MACHINES] Re-synced project values from Machine Setup.".to_string());
+            }
+            self.sync_active_machine_tools();
+        } else if keep_project_clicked || !keep_open {
+            self.modals.machine_library_drift_prompt = None;
         }
     }
 }

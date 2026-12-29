@@ -122,7 +122,43 @@ impl ChipCutterApp {
             self.modals.vector_import.open = false;
             self.invalidate_viewport_for_tab_change();
         }
-        self.machines = chip_machines::load_available_machines(project_dir);
+        if let Some(udir) = self
+            .machine_library_session
+            .user_dir()
+            .map(Path::to_path_buf)
+        {
+            self.machine_library_session =
+                chip_machines::MachineLibrarySession::load(Some(udir), project_dir);
+            self.machines = self.machine_library_session.machines().to_vec();
+        } else if self.self_test.is_none() && !cfg!(test) {
+            self.machines = chip_machines::load_available_machines(project_dir);
+        }
+    }
+
+    pub(crate) fn check_and_queue_machine_library_drift(&mut self, tab_id: TabId) {
+        let active_machine = self
+            .tab_manager
+            .tab_by_id(tab_id)
+            .and_then(|t| {
+                let mid = t.project().effective_machine_id();
+                self.machines
+                    .iter()
+                    .find(|m| m.id.eq_ignore_ascii_case(mid))
+            })
+            .cloned();
+        let report = self.tab_manager.tab_by_id(tab_id).map(|t| {
+            chip_project::detect_machine_library_drift(
+                t.project(),
+                &self.global_tools,
+                active_machine.as_ref(),
+            )
+        });
+        if let Some(report) = report
+            && !report.is_empty()
+        {
+            self.modals.machine_library_drift_prompt =
+                Some(crate::app::modals::MachineLibraryDriftPrompt { tab_id, report });
+        }
     }
 
     pub(crate) fn prepare_for_project_replacement(
@@ -292,6 +328,7 @@ impl ChipCutterApp {
                 }
                 self.record_recent_file(path);
                 self.sync_active_machine_tools();
+                self.check_and_queue_machine_library_drift(tab_id);
                 self.refresh_dependent_expressions();
                 self.reload_fixture_models_from_disk();
                 if let Some((stored_path, unit_override)) = primary_model_info {
@@ -373,6 +410,7 @@ impl ChipCutterApp {
                 }
                 self.record_recent_file(archive_path);
                 self.sync_active_machine_tools();
+                self.check_and_queue_machine_library_drift(tab_id);
                 self.refresh_dependent_expressions();
                 self.reload_fixture_models_from_disk();
                 if let Some((stored_path, unit_override)) = primary_model_info {

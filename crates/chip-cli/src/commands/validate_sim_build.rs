@@ -62,6 +62,8 @@ struct ValidateReportJson {
     diagnostics: Vec<ValidationDiagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     physics: Option<ProjectMachinabilityReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    machine_library_drift: Option<chip_project::MachineLibraryDriftReport>,
 }
 
 #[inline(never)]
@@ -167,12 +169,35 @@ pub fn run_validate(opts: ValidateOptions) -> Result<CliExitCode, Box<dyn std::e
     }
 
     let proj_doc = opened.session.doc();
+    let resolved_machine_for_drift = match explicit_machine.as_ref() {
+        Some(m) => Some(m.clone()),
+        None => resolve_machine_definition(proj_doc.effective_machine_id(), proj_dir).ok(),
+    };
+    let drift_catalog = crate::commands::tools::load_cli_global_tool_catalog(
+        None,
+        Some(active_machine_label.as_str()),
+        proj_dir,
+    );
+    let drift_report = chip_project::detect_machine_library_drift(
+        proj_doc,
+        &drift_catalog.library,
+        resolved_machine_for_drift.as_ref(),
+    );
+    let machine_library_drift = (!drift_report.is_empty()).then_some(drift_report);
+    if !opts.json
+        && let Some(drift) = &machine_library_drift
+    {
+        crate::cli_println!(
+            "  [INFO ] Machine Setup Drift: {} tool(s), {} machine field(s) differ from global machine setup (project values preserved; run explicit sync to update).",
+            drift.tool_drifts.len(),
+            drift.machine_field_drifts.len()
+        );
+    }
 
     let physics_report = if opts.physics {
         let resolved_machine = match explicit_machine {
             Some(m) => m,
-            None => resolve_machine_definition(proj_doc.effective_machine_id(), proj_dir)
-                .unwrap_or_else(|_| builtin_generic_machine()),
+            None => resolved_machine_for_drift.unwrap_or_else(builtin_generic_machine),
         };
         let phys = analyze_project_machinability(proj_doc, &resolved_machine, loaded_cad.as_ref());
         if !opts.json {
@@ -252,6 +277,7 @@ pub fn run_validate(opts: ValidateOptions) -> Result<CliExitCode, Box<dyn std::e
             warning_count: report.warning_count(),
             diagnostics: report.diagnostics,
             physics: physics_report,
+            machine_library_drift,
         };
         crate::cli_println!("{}", serde_json::to_string_pretty(&payload)?);
     } else if passed {

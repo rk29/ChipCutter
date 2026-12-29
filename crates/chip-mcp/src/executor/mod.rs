@@ -180,11 +180,11 @@ impl McpSessionContext {
         self.effective_config_dir().map(|d| d.join("posts"))
     }
 
-    /// Returns the user global tool library path (`<config_dir>/tools/default.tools.toml`).
+    /// Returns the user global tool library path (`<config_dir>/default.tools.toml`).
     #[must_use]
     pub fn user_global_tools_path(&self) -> Option<PathBuf> {
         if let Some(cfg) = &self.config_dir {
-            Some(cfg.join("tools").join("default.tools.toml"))
+            Some(cfg.join("default.tools.toml"))
         } else {
             default_global_tool_library_path()
         }
@@ -1190,12 +1190,20 @@ pub(crate) fn project_summary_json(project: &ProjectDocument, ctx: &McpSessionCo
         })
         .collect();
 
-    json!({
+    let active_mid = project.effective_machine_id();
+    let drift_catalog = load_global_catalog_for_session(ctx, Some(active_mid));
+    let active_machine = resolve_machine_for_session(project, ctx, None).ok();
+    let drift = chip_project::detect_machine_library_drift(
+        project,
+        &drift_catalog.library,
+        active_machine.as_ref(),
+    );
+    let mut payload = json!({
         "schema_version": project.schema_version,
         "project_name": project.project_name,
         "project_path": ctx.project_path.as_ref().map(|p| p.display().to_string()),
         "display_units": format!("{:?}", project.display_units),
-        "effective_machine_id": project.effective_machine_id(),
+        "effective_machine_id": active_mid,
         "workpiece_material_id": mat.id,
         "workpiece_material_name": mat.name,
         "preset_match_summary": preset_match,
@@ -1205,5 +1213,11 @@ pub(crate) fn project_summary_json(project: &ProjectDocument, ctx: &McpSessionCo
         "avoid_region_count": project.avoid_regions.len(),
         "tools": tools,
         "setups": setups,
-    })
+    });
+    if !drift.is_empty()
+        && let Some(obj) = payload.as_object_mut()
+    {
+        obj.insert("machine_library_drift".to_string(), json!(drift));
+    }
+    payload
 }

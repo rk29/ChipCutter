@@ -874,3 +874,58 @@ fn bdd_surface_has_zero_direct_peeks_or_project_mut() {
         violations.join("\n  - ")
     );
 }
+
+#[test]
+fn frontends_have_zero_raw_library_disk_writers_or_global_tools_mut() {
+    // Permanent lockout ensuring GUI, CLI, and MCP route all global tool library, user machine
+    // profile, and user post-processor profile mutations exclusively through `ToolLibrarySession`,
+    // `MachineLibrarySession`, and `PostProfileSession` — never calling raw disk writers or the
+    // retired `global_tools_mut()` escape hatch directly.
+    const FORBIDDEN_FRONTEND_CALLS: &[&str] = &[
+        "save_user_global_tool_library",
+        "save_user_global_tool_library_to",
+        "save_user_machine",
+        "save_user_machine_in",
+        "delete_user_machine",
+        "delete_user_machine_in",
+        "save_user_post_profile",
+        "save_user_post_profile_in",
+        "delete_user_post_profile",
+        "delete_user_post_profile_in",
+        "global_tools_mut",
+    ];
+
+    let root = workspace_root();
+    let mut violations = Vec::new();
+
+    for crate_name in ["chip-gui", "chip-cli", "chip-mcp"] {
+        let src_dir = root.join("crates").join(crate_name).join("src");
+        let mut files = Vec::new();
+        collect_rs_files(&src_dir, &mut files);
+        for file in files {
+            if is_test_source_file(&file) {
+                continue;
+            }
+            let src = fs::read_to_string(&file)
+                .unwrap_or_else(|e| panic!("failed to read '{}': {e}", file.display()));
+            let rel = rel_path(&root, &file);
+            for (line_no, code) in production_code_lines(&src) {
+                let clean = strip_line_comment_and_strings(code);
+                for &ident in FORBIDDEN_FRONTEND_CALLS {
+                    if count_identifier_occurrences(&clean, ident) > 0 {
+                        violations.push(format!(
+                            "{rel}:{line_no}: forbidden raw library writer or retired accessor `{ident}` in production front-end"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Front-end library command encapsulation guard failed ({} violation(s)):\n  - {}",
+        violations.len(),
+        violations.join("\n  - ")
+    );
+}

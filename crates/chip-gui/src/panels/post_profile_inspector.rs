@@ -1,11 +1,11 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use chip_cam::RotaryUnwindMode;
 use chip_post::{
-    ArcCenterMode, CommentStyle, LineNumberConfig, PostError, PostProfile, PostProfileSource,
-    PostUnits, SwapAxisTarget, ToolChangeMode, allocate_unique_custom_post_id, clone_post_profile,
-    delete_user_post_profile, export_post_profile_to_path, import_post_profile_from_path,
-    save_user_post_profile,
+    ArcCenterMode, CommentStyle, LineNumberConfig, PostProfile, PostProfileCommand,
+    PostProfileError, PostProfileOutcome, PostProfileSession, PostProfileSource, PostUnits,
+    SwapAxisTarget, ToolChangeMode, allocate_unique_custom_post_id, export_post_profile_to_path,
+    user_post_profiles_dir,
 };
 
 use crate::widgets::{
@@ -65,30 +65,22 @@ impl PostProfileInspectorModalState {
         }
     }
 
-    fn persist_profile(&self, profile: &PostProfile) -> Result<PathBuf, PostError> {
-        if let Some(dir) = &self.custom_save_dir {
-            return chip_post::save_user_post_profile_in(profile, dir);
+    fn post_session(&self, profiles: &[PostProfile]) -> PostProfileSession {
+        match self.custom_save_dir.clone().or_else(user_post_profiles_dir) {
+            Some(dir) => PostProfileSession::with_user_dir(profiles.to_vec(), dir),
+            None => PostProfileSession::in_memory(profiles.to_vec()),
         }
-        save_user_post_profile(profile)
     }
 
-    fn delete_profile(&self, id: &str) -> Result<(), PostError> {
-        if let Some(dir) = &self.custom_save_dir {
-            return chip_post::delete_user_post_profile_in(id, dir);
-        }
-        delete_user_post_profile(id)
-    }
-
-    fn import_profile(
+    fn execute_post_cmd(
         &self,
-        src: &Path,
-        existing_ids: &[String],
-    ) -> Result<PostProfile, PostError> {
-        if let Some(dir) = &self.custom_save_dir {
-            return chip_post::import_post_profile_from_path_in(src, dir, existing_ids);
-        }
-        let _ = existing_ids;
-        import_post_profile_from_path(src)
+        profiles: &mut Vec<PostProfile>,
+        cmd: PostProfileCommand,
+    ) -> Result<PostProfileOutcome, PostProfileError> {
+        let mut session = self.post_session(profiles);
+        let outcome = session.execute(cmd)?;
+        *profiles = session.profiles().to_vec();
+        Ok(outcome)
     }
 
     pub fn show(
@@ -153,20 +145,21 @@ impl PostProfileInspectorModalState {
                             .add_filter("ChipCutter Post Profile", &["toml"])
                             .pick_file()
                     {
-                        let existing: Vec<String> =
-                            profiles.iter().map(|p| p.id.clone()).collect();
-                        match self.import_profile(&path, &existing) {
-                            Ok(imported) => {
+                        match self.execute_post_cmd(
+                            profiles,
+                            PostProfileCommand::ImportPostProfile { source_path: path },
+                        ) {
+                            Ok(PostProfileOutcome::ProfileImported { profile, .. }) => {
                                 let msg = format!(
                                     "Imported custom post profile '{}' ({}) into user configuration.",
-                                    imported.name, imported.id
+                                    profile.name, profile.id
                                 );
                                 logs.push(format!("[POST] {msg}"));
                                 self.status_banner = Some((false, msg));
-                                profiles.push(imported);
-                                self.selected_idx = profiles.len() - 1;
+                                self.selected_idx = profiles.len().saturating_sub(1);
                                 actions.profiles_modified = true;
                             }
+                            Ok(_) => {}
                             Err(err) => {
                                 let msg = format!("Import failed: {err}");
                                 logs.push(format!("[POST] {msg}"));
@@ -233,15 +226,19 @@ impl PostProfileInspectorModalState {
                         })
                         .inner;
                     if del_clicked {
-                        match self.delete_profile(&selected_id) {
-                            Ok(()) => {
+                        match self.execute_post_cmd(
+                            profiles,
+                            PostProfileCommand::DeleteUserPostProfile {
+                                id: selected_id.clone(),
+                            },
+                        ) {
+                            Ok(_) => {
                                 let msg = format!(
                                     "Deleted custom post profile '{}' ({}).",
                                     selected_name, selected_id
                                 );
                                 logs.push(format!("[POST] {msg}"));
                                 self.status_banner = Some((false, msg));
-                                profiles.remove(self.selected_idx);
                                 if self.selected_idx >= profiles.len() {
                                     self.selected_idx = profiles.len().saturating_sub(1);
                                 }
@@ -261,26 +258,32 @@ impl PostProfileInspectorModalState {
                     if let InlineCloneAction::Confirm { id, name } =
                         inline_clone_bar(ui, &mut self.clone_state, "Post Profile")
                     {
-                        match clone_post_profile(&profiles[self.selected_idx], &id, &name)
-                            .and_then(|cloned| {
-                                let dest = self.persist_profile(&cloned)?;
-                                Ok((cloned, dest))
-                            })
-                        {
-                            Ok((cloned, dest)) => {
+                        match self.execute_post_cmd(
+                            profiles,
+                            PostProfileCommand::ClonePostProfile {
+                                source_id: selected_id.clone(),
+                                new_id: Some(id),
+                                new_name: Some(name),
+                            },
+                        ) {
+                            Ok(PostProfileOutcome::ProfileCloned {
+                                profile,
+                                persisted_path,
+                                ..
+                            }) => {
+                                let dest_str = persisted_path
+                                    .as_ref()
+                                    .map_or_else(|| "in-memory".to_string(), |p| p.display().to_string());
                                 let msg = format!(
                                     "Cloned '{}' -> '{}' ({}) at '{}'.",
-                                    selected_name,
-                                    cloned.name,
-                                    cloned.id,
-                                    dest.display()
+                                    selected_name, profile.name, profile.id, dest_str
                                 );
                                 logs.push(format!("[POST] {msg}"));
                                 self.status_banner = Some((false, msg));
-                                profiles.push(cloned);
-                                self.selected_idx = profiles.len() - 1;
+                                self.selected_idx = profiles.len().saturating_sub(1);
                                 actions.profiles_modified = true;
                             }
+                            Ok(_) => {}
                             Err(err) => {
                                 self.status_banner =
                                     Some((true, format!("Clone failed: {err}")));
@@ -488,19 +491,29 @@ impl PostProfileInspectorModalState {
                                 });
 
                                 if dirty && !is_read_only {
-                                    let prof = &profiles[self.selected_idx];
-                                    match self.persist_profile(prof) {
-                                        Ok(dest) => {
+                                    let edited = profiles[self.selected_idx].clone();
+                                    let edited_name = edited.name.clone();
+                                    match self.execute_post_cmd(
+                                        profiles,
+                                        PostProfileCommand::SaveUserPostProfile {
+                                            profile: Box::new(edited),
+                                        },
+                                    ) {
+                                        Ok(PostProfileOutcome::ProfileSaved {
+                                            persisted_path,
+                                            ..
+                                        }) => {
+                                            let dest_str = persisted_path.as_ref().map_or_else(
+                                                || "in-memory".to_string(),
+                                                |p| p.display().to_string(),
+                                            );
                                             self.status_banner = Some((
                                                 false,
-                                                format!(
-                                                    "Saved '{}' to '{}'.",
-                                                    prof.name,
-                                                    dest.display()
-                                                ),
+                                                format!("Saved '{edited_name}' to '{dest_str}'."),
                                             ));
                                             actions.profiles_modified = true;
                                         }
+                                        Ok(_) => {}
                                         Err(err) => {
                                             self.status_banner =
                                                 Some((true, format!("Save failed: {err}")));

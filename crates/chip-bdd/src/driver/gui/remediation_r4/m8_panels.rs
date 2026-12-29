@@ -465,7 +465,9 @@ pub(super) fn run_m8_browser_models_and_tools(
                 tool: Box::new(custom_tool.clone()),
                 undo_label: None,
             });
-        app.global_tools_mut().tools.push(custom_tool);
+        let _ = app.execute_tool_library_command(chip_tools::ToolLibraryCommand::UpsertTool {
+            tool: Box::new(custom_tool),
+        });
     }
 
     // Render CamBrowser pane at tall height so Models, Multi-Body children, Fixtures, Tools, and

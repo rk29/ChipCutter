@@ -311,6 +311,8 @@ struct ProjectInfoJson {
     avoid_regions: Vec<AvoidSummaryJson>,
     tools: Vec<ToolSummaryJson>,
     setups: Vec<SetupSummaryJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    machine_library_drift: Option<chip_project::MachineLibraryDriftReport>,
 }
 
 #[derive(Debug, Serialize)]
@@ -360,8 +362,18 @@ pub fn dispatch_project(cmd: ProjectCommands) -> Result<CliExitCode, Box<dyn std
     }
 }
 
-fn build_project_info(proj: &ProjectDocument) -> ProjectInfoJson {
+fn build_project_info(
+    proj: &ProjectDocument,
+    proj_dir: Option<&std::path::Path>,
+) -> ProjectInfoJson {
     let mat = proj.effective_workpiece_material();
+    let active_mid = proj.effective_machine_id();
+    let catalog =
+        crate::commands::tools::load_cli_global_tool_catalog(None, Some(active_mid), proj_dir);
+    let active_machine = chip_machines::resolve_machine_definition(active_mid, proj_dir).ok();
+    let drift =
+        chip_project::detect_machine_library_drift(proj, &catalog.library, active_machine.as_ref());
+    let machine_library_drift = (!drift.is_empty()).then_some(drift);
     ProjectInfoJson {
         schema_version: proj.schema_version,
         project_name: proj.project_name.clone(),
@@ -435,6 +447,7 @@ fn build_project_info(proj: &ProjectDocument) -> ProjectInfoJson {
                 carryover_from_setup_id: s.carryover_from_setup_id.clone(),
             })
             .collect(),
+        machine_library_drift,
     }
 }
 
@@ -504,7 +517,7 @@ pub fn run_project_new(args: ProjectNewArgs) -> Result<CliExitCode, Box<dyn std:
         }
         print_json(&NewResp {
             output_path: args.output.display().to_string(),
-            info: build_project_info(proj),
+            info: build_project_info(proj, args.output.parent()),
         })?;
     } else {
         crate::cli_println!(
@@ -524,7 +537,7 @@ pub fn run_project_new(args: ProjectNewArgs) -> Result<CliExitCode, Box<dyn std:
 #[inline(never)]
 pub fn run_project_info(args: ProjectInfoArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let loaded = load_project_or_chipz(&args.project)?;
-    let info = build_project_info(&loaded.proj);
+    let info = build_project_info(&loaded.proj, loaded.dir.as_deref());
     if args.json {
         print_json(&info)?;
     } else {
@@ -576,6 +589,13 @@ pub fn run_project_info(args: ProjectInfoArgs) -> Result<CliExitCode, Box<dyn st
                 s.post_profile,
                 s.operation_count,
                 s.fixture_count
+            );
+        }
+        if let Some(drift) = &info.machine_library_drift {
+            crate::cli_println!(
+                "Machine Setup Drift: {} tool(s), {} machine field(s) differ from global machine setup (project values preserved; sync explicitly to update)",
+                drift.tool_drifts.len(),
+                drift.machine_field_drifts.len()
             );
         }
     }
@@ -696,7 +716,7 @@ pub fn run_project_set_properties(
             invalidated_setup_ids,
             invalidated_op_ids,
             preset_match_summary,
-            info: build_project_info(session.doc()),
+            info: build_project_info(session.doc(), args.project.parent()),
         })?;
     } else {
         crate::cli_println!(

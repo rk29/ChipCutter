@@ -4,20 +4,19 @@
 use std::path::{Path, PathBuf};
 
 use chip_machines::{
-    MachineDefinition, MachineStorageError, clone_machine_definition, delete_user_machine_in,
-    export_machine_to_path, import_machine_from_path_in, load_available_machines_in,
-    resolve_machine_definition_in, save_user_machine_in,
+    MachineDefinition, MachineLibraryCommand, MachineLibraryError, MachineLibraryOutcome,
+    MachineLibrarySession, MachineStorageError, export_machine_to_path, load_available_machines_in,
 };
 use chip_post::{
-    PostError, PostProfile, clone_post_profile, delete_user_post_profile_in,
-    export_post_profile_to_path, import_post_profile_from_path_in, load_available_post_profiles_in,
-    save_user_post_profile_in,
+    PostError, PostProfile, PostProfileCommand, PostProfileError, PostProfileOutcome,
+    PostProfileSession, export_post_profile_to_path, load_available_post_profiles_in,
 };
-use chip_project::{CommandOutcome, ProjectCommand};
+use chip_project::{CommandOutcome, MachineLibraryDriftReport, ProjectCommand};
 use chip_tools::{
     ChipThinningHint, CuttingPreset, FusionImportError, FusionImportReport,
-    ProjectMaterialSelection, SurfaceSpeedPresetSpec, Tool, ToolId, compute_adaptive_thinning_feed,
-    compute_radial_chip_thinning, match_best_preset_for_material, resolve_workpiece_material,
+    ProjectMaterialSelection, SurfaceSpeedPresetSpec, Tool, ToolId, ToolLibraryCommand,
+    compute_adaptive_thinning_feed, compute_radial_chip_thinning, match_best_preset_for_material,
+    resolve_workpiece_material,
 };
 
 use crate::app::ChipCutterApp;
@@ -34,6 +33,49 @@ pub struct HeadlessFeedsEval {
     pub thinning_hint: Option<ChipThinningHint>,
     pub no_thinning_hint: Option<ChipThinningHint>,
     pub adaptive_feed: f64,
+}
+
+fn map_machine_lib_err(err: MachineLibraryError) -> MachineStorageError {
+    match err {
+        MachineLibraryError::BuiltInReadOnly { id } => MachineStorageError::BuiltInReadOnly { id },
+        MachineLibraryError::InvalidMachineId { id } => {
+            MachineStorageError::InvalidMachineId { id }
+        }
+        MachineLibraryError::MachineNotFound { id } => {
+            MachineStorageError::UnknownMachine { id_or_path: id }
+        }
+        MachineLibraryError::MachineAlreadyExists { id } => {
+            MachineStorageError::MachineAlreadyExists { id }
+        }
+        MachineLibraryError::Storage(e) => e,
+    }
+}
+
+fn map_post_lib_err(err: PostProfileError) -> PostError {
+    match err {
+        PostProfileError::BuiltInReadOnly { id } => PostError::BuiltInReadOnly { id },
+        PostProfileError::InvalidProfileId { id } => PostError::InvalidProfileId { id },
+        PostProfileError::ProfileNotFound { id } => PostError::UnknownProfile { id_or_path: id },
+        PostProfileError::ProfileAlreadyExists { id } => PostError::InvalidProfileId { id },
+        PostProfileError::Validation { id, message } => PostError::Validation { id, message },
+        PostProfileError::Post(e) => e,
+    }
+}
+
+fn find_text_center_in_shapes(
+    shapes: &[egui::epaint::ClippedShape],
+    needle: &str,
+) -> Option<egui::Pos2> {
+    fn visit(shape: &egui::Shape, needle: &str) -> Option<egui::Pos2> {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == needle => {
+                Some(t.pos + t.galley.size() * 0.5)
+            }
+            egui::Shape::Vec(v) => v.iter().find_map(|s| visit(s, needle)),
+            _ => None,
+        }
+    }
+    shapes.iter().find_map(|cs| visit(&cs.shape, needle))
 }
 
 impl ChipCutterApp {
@@ -100,18 +142,10 @@ impl ChipCutterApp {
             &mut self.global_tools,
             logs_target,
         )?;
-        for t in &rep.library.tools {
-            if self.global_tool_catalog.is_builtin(&t.id) {
-                continue;
-            }
-            if let Some(existing) = self.user_global_tools.tool_mut(&t.id) {
-                *existing = t.clone();
-            } else {
-                self.user_global_tools.tools.push(t.clone());
-            }
-        }
-        self.user_global_tools.sort_deterministically();
-        self.sync_active_machine_tools();
+        let _ = self.execute_tool_library_command(ToolLibraryCommand::ImportTools {
+            tools: rep.library.tools.clone(),
+            overwrite_existing: true,
+        });
         Ok(rep)
     }
 
@@ -125,25 +159,19 @@ impl ChipCutterApp {
         new_name: &str,
         config_dir: &Path,
     ) -> Result<MachineDefinition, MachineStorageError> {
-        let source = self
-            .machines
-            .iter()
-            .find(|m| m.id.eq_ignore_ascii_case(source_id))
-            .cloned()
-            .or_else(|| {
-                resolve_machine_definition_in(
-                    source_id,
-                    Some(config_dir),
-                    self.active_project_dir(),
-                )
-                .ok()
+        let mut session =
+            MachineLibrarySession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
+        let out = session
+            .execute(MachineLibraryCommand::CloneMachine {
+                source_id: source_id.to_string(),
+                new_id: Some(new_id.to_string()),
+                new_name: Some(new_name.to_string()),
             })
-            .ok_or_else(|| MachineStorageError::UnknownMachine {
-                id_or_path: source_id.to_string(),
-            })?;
-
-        let cloned = clone_machine_definition(&source, new_id, new_name)?;
-        let _ = save_user_machine_in(&cloned, config_dir)?;
+            .map_err(map_machine_lib_err)?;
+        let MachineLibraryOutcome::MachineCloned { machine, .. } = out else {
+            unreachable!("CloneMachine always yields MachineCloned");
+        };
+        let cloned = *machine;
         self.upsert_custom_machine(&cloned, true);
 
         let msg = format!(
@@ -165,9 +193,23 @@ impl ChipCutterApp {
         machine: &MachineDefinition,
         config_dir: &Path,
     ) -> Result<PathBuf, MachineStorageError> {
-        let path = save_user_machine_in(machine, config_dir)?;
-        self.upsert_custom_machine(machine, false);
-        Ok(path)
+        let mut session =
+            MachineLibrarySession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
+        let out = session
+            .execute(MachineLibraryCommand::SaveUserMachine {
+                machine: Box::new(machine.clone()),
+            })
+            .map_err(map_machine_lib_err)?;
+        let MachineLibraryOutcome::MachineSaved {
+            machine: saved,
+            persisted_path,
+            ..
+        } = out
+        else {
+            unreachable!("SaveUserMachine always yields MachineSaved");
+        };
+        self.upsert_custom_machine(&saved, false);
+        Ok(persisted_path.unwrap_or_else(|| config_dir.join(format!("{}.machine.toml", saved.id))))
     }
 
     /// Deletes custom machine `id` strictly inside caller-supplied `config_dir`.
@@ -177,7 +219,11 @@ impl ChipCutterApp {
         id: &str,
         config_dir: &Path,
     ) -> Result<(), MachineStorageError> {
-        delete_user_machine_in(id, config_dir)?;
+        let mut session =
+            MachineLibrarySession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
+        let _ = session
+            .execute(MachineLibraryCommand::DeleteUserMachine { id: id.to_string() })
+            .map_err(map_machine_lib_err)?;
         self.machines
             .retain(|m| m.is_builtin || !m.id.eq_ignore_ascii_case(id));
         if self.modals.machine_manager.selected_idx >= self.machines.len() {
@@ -216,12 +262,18 @@ impl ChipCutterApp {
         src: &Path,
         config_dir: &Path,
     ) -> Result<MachineDefinition, MachineStorageError> {
-        let existing: Vec<String> = self
-            .load_available_machines_headless(config_dir)
-            .into_iter()
-            .map(|m| m.id)
-            .collect();
-        let imported = import_machine_from_path_in(src, config_dir, &existing, None)?;
+        let mut session =
+            MachineLibrarySession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
+        let out = session
+            .execute(MachineLibraryCommand::ImportMachine {
+                source_path: src.to_path_buf(),
+                id_override: None,
+            })
+            .map_err(map_machine_lib_err)?;
+        let MachineLibraryOutcome::MachineImported { machine, .. } = out else {
+            unreachable!("ImportMachine always yields MachineImported");
+        };
+        let imported = *machine;
         self.upsert_custom_machine(&imported, true);
         self.push_log(format!(
             "[MACHINES] Imported custom machine '{}' ({}).",
@@ -241,37 +293,37 @@ impl ChipCutterApp {
         new_name: &str,
         config_dir: &Path,
     ) -> Result<PostProfile, PostError> {
-        let discovered =
-            load_available_post_profiles_in(Some(config_dir), self.active_project_dir());
-        let source = self
-            .tab_manager
-            .active_tab()
-            .and_then(|t| {
-                t.gcode_panel
-                    .available_profiles()
-                    .iter()
-                    .find(|p| p.id.eq_ignore_ascii_case(source_id))
+        let mut session =
+            PostProfileSession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
+        let discovered = session.profiles().to_vec();
+        let src_name = session
+            .find(source_id)
+            .map_or_else(|| source_id.to_string(), |p| p.name.clone());
+        let out = session
+            .execute(PostProfileCommand::ClonePostProfile {
+                source_id: source_id.to_string(),
+                new_id: Some(new_id.to_string()),
+                new_name: Some(new_name.to_string()),
             })
-            .or_else(|| {
-                discovered
-                    .iter()
-                    .find(|p| p.id.eq_ignore_ascii_case(source_id))
-            })
-            .cloned()
-            .ok_or_else(|| PostError::UnknownProfile {
-                id_or_path: source_id.to_string(),
-            })?;
-
-        let cloned = clone_post_profile(&source, new_id, new_name)?;
-        let dest = save_user_post_profile_in(&cloned, config_dir)?;
+            .map_err(map_post_lib_err)?;
+        let PostProfileOutcome::ProfileCloned {
+            profile,
+            persisted_path,
+            ..
+        } = out
+        else {
+            unreachable!("ClonePostProfile always yields ProfileCloned");
+        };
+        let cloned = *profile;
+        let dest_str = persisted_path.as_ref().map_or_else(
+            || config_dir.display().to_string(),
+            |p| p.display().to_string(),
+        );
         self.upsert_custom_post_profile(&cloned, Some(discovered), true);
 
         let msg = format!(
             "Cloned '{}' -> '{}' ({}) at '{}'.",
-            source.name,
-            cloned.name,
-            cloned.id,
-            dest.display()
+            src_name, cloned.name, cloned.id, dest_str
         );
         self.push_log(format!("[POST] {msg}"));
         self.modals.post_profile_inspector.status_banner = Some((false, msg));
@@ -286,9 +338,23 @@ impl ChipCutterApp {
         profile: &PostProfile,
         config_dir: &Path,
     ) -> Result<PathBuf, PostError> {
-        let path = save_user_post_profile_in(profile, config_dir)?;
-        self.upsert_custom_post_profile(profile, None, false);
-        Ok(path)
+        let mut session =
+            PostProfileSession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
+        let out = session
+            .execute(PostProfileCommand::SaveUserPostProfile {
+                profile: Box::new(profile.clone()),
+            })
+            .map_err(map_post_lib_err)?;
+        let PostProfileOutcome::ProfileSaved {
+            profile: saved,
+            persisted_path,
+            ..
+        } = out
+        else {
+            unreachable!("SaveUserPostProfile always yields ProfileSaved");
+        };
+        self.upsert_custom_post_profile(&saved, None, false);
+        Ok(persisted_path.unwrap_or_else(|| config_dir.join(format!("{}.post.toml", saved.id))))
     }
 
     /// Deletes custom post profile `id` strictly inside caller-supplied `config_dir`.
@@ -298,7 +364,11 @@ impl ChipCutterApp {
         id: &str,
         config_dir: &Path,
     ) -> Result<(), PostError> {
-        delete_user_post_profile_in(id, config_dir)?;
+        let mut session =
+            PostProfileSession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
+        let _ = session
+            .execute(PostProfileCommand::DeleteUserPostProfile { id: id.to_string() })
+            .map_err(map_post_lib_err)?;
         if let Some(tab) = self.tab_manager.active_tab_mut() {
             let profiles = tab.gcode_panel.available_profiles_mut();
             profiles.retain(|p| p.is_builtin || !p.id.eq_ignore_ascii_case(id));
@@ -340,12 +410,17 @@ impl ChipCutterApp {
         src: &Path,
         config_dir: &Path,
     ) -> Result<PostProfile, PostError> {
-        let existing: Vec<String> = self
-            .load_available_post_profiles_headless(config_dir)
-            .into_iter()
-            .map(|p| p.id)
-            .collect();
-        let imported = import_post_profile_from_path_in(src, config_dir, &existing)?;
+        let mut session =
+            PostProfileSession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
+        let out = session
+            .execute(PostProfileCommand::ImportPostProfile {
+                source_path: src.to_path_buf(),
+            })
+            .map_err(map_post_lib_err)?;
+        let PostProfileOutcome::ProfileImported { profile, .. } = out else {
+            unreachable!("ImportPostProfile always yields ProfileImported");
+        };
+        let imported = *profile;
         self.upsert_custom_post_profile(&imported, None, true);
         self.push_log(format!(
             "[POST] Imported custom post profile '{}' ({}).",
@@ -449,23 +524,97 @@ impl ChipCutterApp {
         match_best_preset_for_material(tool, &mat).map(|p| p.id.clone())
     }
 
-    /// Inserts or updates a user tool in the headless app's in-memory global tool library and
+    /// Inserts or updates a user tool in the headless app's global tool library session and
     /// rebuilds `self.global_tool_catalog` / `self.global_tools` without writing to `$HOME`.
     pub fn add_user_global_tool_headless(&mut self, tool: Tool) -> Result<(), String> {
-        if self.global_tool_catalog.is_builtin(&tool.id) {
-            return Err(format!(
-                "cannot shadow built-in global tool '{}'",
-                tool.id.0
-            ));
+        self.execute_tool_library_command(ToolLibraryCommand::UpsertTool {
+            tool: Box::new(tool),
+        })
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    /// Returns the pending load-time machine setup drift report when the drift confirmation
+    /// `ModalShell` dialog is open.
+    pub fn pending_machine_drift_prompt(&self) -> Option<&MachineLibraryDriftReport> {
+        self.modals
+            .machine_library_drift_prompt
+            .as_ref()
+            .map(|p| &p.report)
+    }
+
+    fn click_machine_drift_modal_button(
+        &mut self,
+        ctx: &egui::Context,
+        button_label: &str,
+    ) -> bool {
+        if self.modals.machine_library_drift_prompt.is_none() {
+            return false;
         }
-        if let Some(existing) = self.user_global_tools.tool_mut(&tool.id) {
-            *existing = tool;
-        } else {
-            self.user_global_tools.tools.push(tool);
+        let screen_rect =
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let mut button_pos = None;
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen_rect),
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| {
+                self.show_machine_library_drift_modal(ui.ctx());
+            });
+            button_pos = find_text_center_in_shapes(&out.shapes, button_label);
+            if button_pos.is_some() {
+                break;
+            }
         }
-        self.user_global_tools.sort_deterministically();
-        self.sync_active_machine_tools();
-        Ok(())
+        let Some(pos) = button_pos else {
+            return false;
+        };
+        let press_input = egui::RawInput {
+            screen_rect: Some(screen_rect),
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(press_input, |ui| {
+            self.show_machine_library_drift_modal(ui.ctx());
+        });
+        let release_input = egui::RawInput {
+            screen_rect: Some(screen_rect),
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(release_input, |ui| {
+            self.show_machine_library_drift_modal(ui.ctx());
+        });
+        self.modals.machine_library_drift_prompt.is_none()
+    }
+
+    /// Drives the real `ModalShell` **`Re-Sync from Machine Setup`** button on the pending
+    /// load-time drift prompt, returning `true` when the modal was open and confirmed.
+    pub fn confirm_machine_drift_resync(&mut self, ctx: &egui::Context) -> bool {
+        self.click_machine_drift_modal_button(ctx, "Re-Sync from Machine Setup")
+    }
+
+    /// Drives the real `ModalShell` **`Keep Project Values`** button on the pending load-time
+    /// drift prompt, returning `true` when the modal was open and dismissed cleanly.
+    pub fn keep_project_values_on_drift(&mut self, ctx: &egui::Context) -> bool {
+        self.click_machine_drift_modal_button(ctx, "Keep Project Values")
     }
 
     /// Assigns `tool_id` from the unified global tool catalog (or embedded project tools) to

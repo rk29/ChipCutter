@@ -832,10 +832,6 @@ impl ChipCutterApp {
         &self.global_tools
     }
 
-    pub fn global_tools_mut(&mut self) -> &mut ToolLibrary {
-        &mut self.global_tools
-    }
-
     pub fn undo_len(&self) -> usize {
         self.tab_manager.active_tab().map_or(0, |t| t.undo_len())
     }

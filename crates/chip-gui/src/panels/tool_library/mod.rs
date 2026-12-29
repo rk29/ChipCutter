@@ -9,8 +9,8 @@ use chip_project::{ProjectCommand, ProjectSession, QueryContext};
 use chip_tools::{
     ALUMINUM_6061_T6_ID, CoolantMode, CutterGeometry, CuttingPreset, FusionImportError,
     FusionImportReport, SpindleDirection, SurfaceSpeedPresetSpec, Tool, ToolId, ToolLibrary,
-    default_global_tool_library_path, import_fusion_library_bytes, import_fusion_library_path,
-    starter_dovetail_60deg_12mm, starter_lollipop_6mm, starter_tslot_12mm,
+    import_fusion_library_bytes, import_fusion_library_path, starter_dovetail_60deg_12mm,
+    starter_lollipop_6mm, starter_tslot_12mm,
 };
 
 use crate::widgets::{
@@ -593,19 +593,10 @@ impl ToolLibraryModalState {
                         .button("Save Global Library")
                         .on_hover_text("Save edits to the user's default global tool library file")
                         .clicked()
-                        && let Some(def_path) = default_global_tool_library_path()
                     {
-                        match global_lib.save_to_path(&def_path) {
-                            Ok(()) => {
-                                self.status_banner = Some(format!(
-                                    "Saved global tool library to '{}'.",
-                                    def_path.display()
-                                ));
-                            }
-                            Err(e) => {
-                                self.status_banner = Some(format!("Save failed: {e}"));
-                            }
-                        }
+                        actions.save_user_global_tools = true;
+                        self.status_banner =
+                            Some("Saved custom tools to Global Tool Library.".to_string());
                     }
 
                     if ui

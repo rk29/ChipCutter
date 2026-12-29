@@ -3,6 +3,7 @@
 
 pub mod builtin;
 pub mod caliper;
+pub mod commands;
 pub(crate) mod envelope;
 pub(crate) mod feeds_speeds;
 #[cfg(feature = "fusion-import")]
@@ -21,6 +22,10 @@ pub use builtin::{
 pub use caliper::{
     AxialProfileProbe, CutterProfileZone, HolderStepEntry, ToolCaliperError, ToolProfileReport,
     inspect_tool_profile,
+};
+pub use commands::{
+    ToolLibraryCommand, ToolLibraryError, ToolLibraryOutcome, ToolLibrarySession,
+    validate_cutting_preset,
 };
 pub use envelope::{
     AnalyticCutterEnvelope, CutterEnvelopeShape, HolderProfile, ProfileExtent, ProfileStation,

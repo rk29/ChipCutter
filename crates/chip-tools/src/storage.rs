@@ -2,6 +2,40 @@ use std::collections::BTreeSet;
 use std::path::Path;
 #[cfg(feature = "user-config")]
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static ATOMIC_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Writes `content` atomically to `path` via a unique sibling temporary file + rename.
+pub(crate) fn write_file_atomic(path: &Path, content: &str) -> Result<(), ToolStorageError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|source| ToolStorageError::Io {
+            path: parent.display().to_string(),
+            source,
+        })?;
+    }
+    let seq = ATOMIC_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("library.toml");
+    let tmp_name = format!(".{file_name}.tmp.{}.{seq}", std::process::id());
+    let tmp_path = path.with_file_name(tmp_name);
+    std::fs::write(&tmp_path, content).map_err(|source| ToolStorageError::Io {
+        path: tmp_path.display().to_string(),
+        source,
+    })?;
+    if let Err(rename_err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(ToolStorageError::Io {
+            path: path.display().to_string(),
+            source: rename_err,
+        });
+    }
+    Ok(())
+}
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -103,18 +137,7 @@ impl ToolLibrary {
     pub fn save_to_path(&self, path: &Path) -> Result<(), ToolStorageError> {
         self.validate_all()?;
         let text = self.to_toml_string()?;
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent).map_err(|source| ToolStorageError::Io {
-                path: parent.display().to_string(),
-                source,
-            })?;
-        }
-        std::fs::write(path, text).map_err(|source| ToolStorageError::Io {
-            path: path.display().to_string(),
-            source,
-        })
+        write_file_atomic(path, &text)
     }
 }
 

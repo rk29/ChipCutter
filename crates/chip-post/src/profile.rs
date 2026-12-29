@@ -71,6 +71,8 @@ pub enum PostError {
     InvalidProfileId { id: String },
     #[error("built-in post-processor profile '{id}' is read-only; clone it to a custom ID first")]
     BuiltInReadOnly { id: String },
+    #[error("invalid post-processor profile '{id}': {message}")]
+    Validation { id: String, message: String },
     #[error("could not determine OS user configuration directory")]
     NoUserConfigDir,
     #[error("unsafe output filename '{filename}' rejected")]
@@ -436,6 +438,112 @@ impl PostProfile {
             source_name: self.id.clone(),
             message: e.to_string(),
         })
+    }
+
+    /// Validates profile identity, formatting decimals, arc bounds, and rotary dialect parameters.
+    pub fn validate(&self) -> Result<(), PostError> {
+        validate_post_id(&self.id)?;
+        if self.name.trim().is_empty() {
+            return Err(PostError::Validation {
+                id: self.id.clone(),
+                message: "post profile name cannot be empty".to_string(),
+            });
+        }
+        if self.coord_decimals > 8 || self.feed_decimals > 6 || self.spindle_decimals > 6 {
+            return Err(PostError::Validation {
+                id: self.id.clone(),
+                message: "coord_decimals must be <= 8 and feed/spindle decimals must be <= 6"
+                    .to_string(),
+            });
+        }
+        if !self.max_arc_sweep_deg.is_finite() || !(1.0..=360.0).contains(&self.max_arc_sweep_deg) {
+            return Err(PostError::Validation {
+                id: self.id.clone(),
+                message: "max_arc_sweep_deg must be finite and in 1.0..=360.0".to_string(),
+            });
+        }
+        if !self.min_arc_chord_mm.is_finite() || self.min_arc_chord_mm < 0.0 {
+            return Err(PostError::Validation {
+                id: self.id.clone(),
+                message: "min_arc_chord_mm must be finite and >= 0".to_string(),
+            });
+        }
+        if !self.min_arc_radius_mm.is_finite()
+            || self.min_arc_radius_mm < 0.0
+            || !self.max_arc_radius_mm.is_finite()
+            || self.max_arc_radius_mm <= 0.0
+            || self.max_arc_radius_mm < self.min_arc_radius_mm
+        {
+            return Err(PostError::Validation {
+                id: self.id.clone(),
+                message: "arc radius bounds must be finite with 0 <= min_arc_radius_mm <= max_arc_radius_mm and max > 0"
+                    .to_string(),
+            });
+        }
+        if !self.helical_linearize_tol_mm.is_finite() || self.helical_linearize_tol_mm <= 0.0 {
+            return Err(PostError::Validation {
+                id: self.id.clone(),
+                message: "helical_linearize_tol_mm must be finite and > 0".to_string(),
+            });
+        }
+        if !self.rapid_rate_mm_min.is_finite()
+            || self.rapid_rate_mm_min <= 0.0
+            || !self.accel_mm_s2.is_finite()
+            || self.accel_mm_s2 <= 0.0
+            || !self.tool_change_time_sec.is_finite()
+            || self.tool_change_time_sec < 0.0
+        {
+            return Err(PostError::Validation {
+                id: self.id.clone(),
+                message: "rapid_rate_mm_min and accel_mm_s2 must be > 0, and tool_change_time_sec must be >= 0"
+                    .to_string(),
+            });
+        }
+        if let Some(tol) = self.path_blend_tol_mm
+            && (!tol.is_finite() || tol < 0.0)
+        {
+            return Err(PostError::Validation {
+                id: self.id.clone(),
+                message: "path_blend_tol_mm must be finite and >= 0".to_string(),
+            });
+        }
+        if let Some(max_len) = self.max_line_length
+            && max_len < 16
+        {
+            return Err(PostError::Validation {
+                id: self.id.clone(),
+                message: "max_line_length must be >= 16".to_string(),
+            });
+        }
+        if let Some(ln) = self.line_numbers
+            && ln.increment == 0
+        {
+            return Err(PostError::Validation {
+                id: self.id.clone(),
+                message: "line_numbers.increment must be > 0".to_string(),
+            });
+        }
+        if self.rotary.enabled {
+            let axis = self.rotary.axis_letter.to_ascii_uppercase();
+            if !matches!(axis, 'A'..='C') {
+                return Err(PostError::Validation {
+                    id: self.id.clone(),
+                    message: format!(
+                        "rotary.axis_letter '{}' must be 'A', 'B', or 'C'",
+                        self.rotary.axis_letter
+                    ),
+                });
+            }
+            if !self.rotary.max_rotary_feed_deg_min.is_finite()
+                || self.rotary.max_rotary_feed_deg_min <= 0.0
+            {
+                return Err(PostError::Validation {
+                    id: self.id.clone(),
+                    message: "rotary.max_rotary_feed_deg_min must be finite and > 0".to_string(),
+                });
+            }
+        }
+        Ok(())
     }
 }
 

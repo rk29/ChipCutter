@@ -3,13 +3,13 @@
 use std::path::{Path, PathBuf};
 
 use chip_machines::{
-    GlobalToolCatalog, build_global_tool_catalog, load_available_machines,
+    GlobalToolCatalog, build_global_tool_catalog, builtin_global_tool_ids, load_available_machines,
     load_available_machines_in, resolve_machine_definition_cli_override_in,
 };
 use chip_project::{CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, QueryContext};
 use chip_tools::{
-    CoolantMode, CuttingPreset, SpindleDirection, Tool, ToolId, ToolLibrary,
-    default_global_tool_library_path, default_starter_tool_library,
+    CoolantMode, CuttingPreset, SpindleDirection, Tool, ToolId, ToolLibrary, ToolLibraryCommand,
+    ToolLibraryOutcome, ToolLibrarySession, default_global_tool_library_path,
 };
 
 use crate::commands::author_util::save_project_to_dest;
@@ -25,11 +25,26 @@ pub(super) enum ToolStore {
     },
     Global {
         path: PathBuf,
-        lib: ToolLibrary,
+        session: Box<ToolLibrarySession>,
+        catalog: Box<GlobalToolCatalog>,
+        config_dir: Option<PathBuf>,
     },
 }
 
 impl ToolStore {
+    fn rebuild_global_catalog(
+        session: &ToolLibrarySession,
+        config_dir: Option<&Path>,
+    ) -> GlobalToolCatalog {
+        let machines = if let Some(dir) = config_dir {
+            let user_machines = dir.join("machines");
+            load_available_machines_in(Some(&user_machines), Some(dir))
+        } else {
+            load_available_machines(None)
+        };
+        build_global_tool_catalog(Some(session.library()), &machines, None)
+    }
+
     pub(super) fn open_for_write(
         project: Option<PathBuf>,
         config_dir: Option<PathBuf>,
@@ -43,15 +58,17 @@ impl ToolStore {
                 session: Box::new(ProjectSession::new(doc)),
             })
         } else {
-            let path = resolve_global_library_path(config_dir.as_deref())?;
-            let lib = if path.exists() {
-                ToolLibrary::load_from_path(&path)?
-            } else {
-                default_starter_tool_library()
-            };
+            let source_path = resolve_global_library_path(config_dir.as_deref())?;
+            let dest_path = output.unwrap_or_else(|| source_path.clone());
+            let builtins = builtin_global_tool_ids();
+            let mut session = ToolLibrarySession::load_or_empty(source_path, builtins)?;
+            session.set_storage_path(Some(dest_path.clone()));
+            let catalog = Self::rebuild_global_catalog(&session, config_dir.as_deref());
             Ok(Self::Global {
-                path: output.unwrap_or(path),
-                lib,
+                path: dest_path,
+                session: Box::new(session),
+                catalog: Box::new(catalog),
+                config_dir,
             })
         }
     }
@@ -59,7 +76,7 @@ impl ToolStore {
     pub(super) fn tools(&self) -> &[Tool] {
         match self {
             Self::Project { session, .. } => &session.doc().tools,
-            Self::Global { lib, .. } => &lib.tools,
+            Self::Global { catalog, .. } => &catalog.library.tools,
         }
     }
 
@@ -101,20 +118,31 @@ impl ToolStore {
                 let dest = save_project_to_dest(session.doc(), source, output.clone())?;
                 Ok((saved_tool, dest))
             }
-            Self::Global { path, lib } => {
-                tool.validate()?;
-                let list = &mut lib.tools;
-                list.push(tool.clone());
-                lib.sort_deterministically();
-                lib.save_to_path(path)?;
-                Ok((tool, path.clone()))
+            Self::Global {
+                path,
+                session,
+                catalog,
+                config_dir,
+            } => {
+                let outcome = session.execute(ToolLibraryCommand::UpsertTool {
+                    tool: Box::new(tool.clone()),
+                })?;
+                let persisted = match outcome {
+                    ToolLibraryOutcome::ToolUpserted { persisted_path, .. } => {
+                        persisted_path.unwrap_or_else(|| path.clone())
+                    }
+                    _ => path.clone(),
+                };
+                **catalog = Self::rebuild_global_catalog(session, config_dir.as_deref());
+                let saved = session.library().tool(&tool.id).cloned().unwrap_or(tool);
+                Ok((saved, persisted))
             }
         }
     }
 
     pub(super) fn update_tool(
         &mut self,
-        idx: usize,
+        _idx: usize,
         original_tool_id: ToolId,
         edited: Tool,
     ) -> ToolStoreMutation<Tool> {
@@ -152,12 +180,35 @@ impl ToolStore {
                 let dest = save_project_to_dest(session.doc(), source, output.clone())?;
                 Ok((saved_tool, dest, inv_setups, inv_ops))
             }
-            Self::Global { path, lib } => {
-                edited.validate()?;
-                lib.tools[idx] = edited.clone();
-                lib.sort_deterministically();
-                lib.save_to_path(path)?;
-                Ok((edited, path.clone(), Vec::new(), Vec::new()))
+            Self::Global {
+                path,
+                session,
+                catalog,
+                config_dir,
+            } => {
+                if original_tool_id != edited.id {
+                    let _ = session.execute(ToolLibraryCommand::RenameTool {
+                        tool_id: original_tool_id,
+                        new_id: Some(edited.id.clone()),
+                        new_name: Some(edited.name.clone()),
+                    })?;
+                }
+                let outcome = session.execute(ToolLibraryCommand::UpsertTool {
+                    tool: Box::new(edited.clone()),
+                })?;
+                let persisted = match outcome {
+                    ToolLibraryOutcome::ToolUpserted { persisted_path, .. } => {
+                        persisted_path.unwrap_or_else(|| path.clone())
+                    }
+                    _ => path.clone(),
+                };
+                **catalog = Self::rebuild_global_catalog(session, config_dir.as_deref());
+                let saved = session
+                    .library()
+                    .tool(&edited.id)
+                    .cloned()
+                    .unwrap_or(edited);
+                Ok((saved, persisted, Vec::new(), Vec::new()))
             }
         }
     }
@@ -198,47 +249,46 @@ impl ToolStore {
                 let dest = save_project_to_dest(session.doc(), source, output.clone())?;
                 Ok((saved_tool, dest))
             }
-            Self::Global { path, lib } => {
-                let mut dup = lib.tools[src_idx].clone();
-                let num = new_number.unwrap_or_else(|| next_tool_number(&lib.tools));
-                dup.tool_number = num;
-                dup.length_offset_number = num;
-                dup.diameter_offset_number = num;
-                dup.id = ToolId(match new_id {
-                    Some(ref explicit) => {
-                        if explicit.trim().is_empty() {
-                            return Err("--new-id must not be empty".into());
-                        }
-                        if lib.tools.iter().any(|t| t.id.0 == *explicit) {
-                            return Err(format!("tool ID '{explicit}' already exists").into());
-                        }
-                        explicit.clone()
-                    }
-                    None => {
-                        let base = format!("{}_copy", dup.id.0);
-                        let mut cand = base.clone();
-                        let mut k = 2usize;
-                        while lib.tools.iter().any(|t| t.id.0 == cand) {
-                            cand = format!("{base}_{k}");
-                            k += 1;
-                        }
-                        cand
-                    }
-                });
-                dup.name = new_name.unwrap_or_else(|| format!("{} (Copy)", dup.name));
-                dup.validate()?;
-                let list = &mut lib.tools;
-                list.push(dup.clone());
-                lib.sort_deterministically();
-                lib.save_to_path(path)?;
-                Ok((dup, path.clone()))
+            Self::Global {
+                path,
+                session,
+                catalog,
+                config_dir,
+            } => {
+                let src = catalog.library.tools[src_idx].clone();
+                let target_num =
+                    new_number.unwrap_or_else(|| next_tool_number(&catalog.library.tools));
+                let target_name = new_name.unwrap_or_else(|| format!("{} (Copy)", src.name));
+                let outcome = session.execute(ToolLibraryCommand::CloneBuiltinTool {
+                    source_tool: Box::new(src),
+                    new_id: new_id.map(ToolId),
+                    new_name: Some(target_name),
+                    new_tool_number: Some(target_num),
+                })?;
+                let (created_id, persisted) = match outcome {
+                    ToolLibraryOutcome::ToolCloned {
+                        new_tool_id,
+                        persisted_path,
+                        ..
+                    } => (new_tool_id, persisted_path.unwrap_or_else(|| path.clone())),
+                    _ => return Err("unexpected command outcome for CloneBuiltinTool".into()),
+                };
+                **catalog = Self::rebuild_global_catalog(session, config_dir.as_deref());
+                let saved = session
+                    .library()
+                    .tool(&created_id)
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!("cloned tool '{}' missing from global library", created_id.0)
+                    })?;
+                Ok((saved, persisted))
             }
         }
     }
 
     pub(super) fn remove_tool(
         &mut self,
-        idx: usize,
+        _idx: usize,
         tool_id: ToolId,
         force: bool,
     ) -> ToolStoreMutation<usize> {
@@ -267,20 +317,33 @@ impl ToolStore {
                 let dest = save_project_to_dest(session.doc(), source, output.clone())?;
                 Ok((remaining, dest, inv_setups, inv_ops))
             }
-            Self::Global { path, lib } => {
-                let list = &mut lib.tools;
-                list.remove(idx);
-                let remaining = lib.tools.len();
-                lib.sort_deterministically();
-                lib.save_to_path(path)?;
-                Ok((remaining, path.clone(), Vec::new(), Vec::new()))
+            Self::Global {
+                path,
+                session,
+                catalog,
+                config_dir,
+            } => {
+                let outcome = session.execute(ToolLibraryCommand::DeleteTool { tool_id })?;
+                let (remaining, persisted) = match outcome {
+                    ToolLibraryOutcome::ToolDeleted {
+                        remaining_tools,
+                        persisted_path,
+                        ..
+                    } => (
+                        remaining_tools,
+                        persisted_path.unwrap_or_else(|| path.clone()),
+                    ),
+                    _ => return Err("unexpected command outcome for DeleteTool".into()),
+                };
+                **catalog = Self::rebuild_global_catalog(session, config_dir.as_deref());
+                Ok((remaining, persisted, Vec::new(), Vec::new()))
             }
         }
     }
 
     pub(super) fn upsert_preset(
         &mut self,
-        idx: usize,
+        _idx: usize,
         tool_id: ToolId,
         preset: CuttingPreset,
     ) -> ToolStoreMutation<CuttingPreset> {
@@ -321,25 +384,33 @@ impl ToolStore {
                 let dest = save_project_to_dest(session.doc(), source, output.clone())?;
                 Ok((saved_preset, dest, inv_setups, inv_ops))
             }
-            Self::Global { path, lib } => {
-                let presets = &mut lib.tools[idx].presets;
-                if let Some(existing) = presets.iter_mut().find(|p| p.id == preset.id) {
-                    *existing = preset.clone();
-                } else {
-                    presets.push(preset.clone());
-                }
-                lib.sort_deterministically();
-                lib.save_to_path(path)?;
-                Ok((preset, path.clone(), Vec::new(), Vec::new()))
+            Self::Global {
+                path,
+                session,
+                catalog,
+                config_dir,
+            } => {
+                let outcome = session.execute(ToolLibraryCommand::UpsertMaterialPreset {
+                    tool_id: tool_id.clone(),
+                    preset: Box::new(preset.clone()),
+                })?;
+                let persisted = match outcome {
+                    ToolLibraryOutcome::MaterialPresetUpserted { persisted_path, .. } => {
+                        persisted_path.unwrap_or_else(|| path.clone())
+                    }
+                    _ => path.clone(),
+                };
+                **catalog = Self::rebuild_global_catalog(session, config_dir.as_deref());
+                Ok((preset, persisted, Vec::new(), Vec::new()))
             }
         }
     }
 
     pub(super) fn delete_preset(
         &mut self,
-        idx: usize,
+        _idx: usize,
         tool_id: ToolId,
-        preset_idx: usize,
+        _preset_idx: usize,
         preset_id: String,
     ) -> Result<(String, usize, PathBuf), Box<dyn std::error::Error>> {
         match self {
@@ -368,12 +439,29 @@ impl ToolStore {
                 let dest = save_project_to_dest(session.doc(), source, output.clone())?;
                 Ok((removed_id, remaining, dest))
             }
-            Self::Global { path, lib } => {
-                let removed = lib.tools[idx].presets.remove(preset_idx);
-                let remaining = lib.tools[idx].presets.len();
-                lib.sort_deterministically();
-                lib.save_to_path(path)?;
-                Ok((removed.id, remaining, path.clone()))
+            Self::Global {
+                path,
+                session,
+                catalog,
+                config_dir,
+            } => {
+                let outcome = session
+                    .execute(ToolLibraryCommand::DeleteMaterialPreset { tool_id, preset_id })?;
+                let (removed_id, remaining, persisted) = match outcome {
+                    ToolLibraryOutcome::MaterialPresetDeleted {
+                        preset_id,
+                        remaining_presets,
+                        persisted_path,
+                        ..
+                    } => (
+                        preset_id,
+                        remaining_presets,
+                        persisted_path.unwrap_or_else(|| path.clone()),
+                    ),
+                    _ => return Err("unexpected command outcome for DeleteMaterialPreset".into()),
+                };
+                **catalog = Self::rebuild_global_catalog(session, config_dir.as_deref());
+                Ok((removed_id, remaining, persisted))
             }
         }
     }

@@ -4,10 +4,10 @@
 use std::path::{Path, PathBuf};
 
 use chip_post::{
-    ArcCenterMode, CommentStyle, PostError, PostProfile, PostProfileSource, PostUnits,
-    ToolChangeMode, clone_post_profile, delete_user_post_profile_in, export_post_profile_to_path,
-    import_post_profile_from_path_in, is_builtin_post_id, load_available_post_profiles,
-    load_available_post_profiles_in, save_user_post_profile_in, user_post_profiles_dir,
+    ArcCenterMode, CommentStyle, PostError, PostProfile, PostProfileCommand, PostProfileOutcome,
+    PostProfileSession, PostProfileSource, PostUnits, ToolChangeMode, export_post_profile_to_path,
+    is_builtin_post_id, load_available_post_profiles, load_available_post_profiles_in,
+    user_post_profiles_dir,
 };
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -385,12 +385,45 @@ pub fn run_posts_inspect(
 #[inline(never)]
 pub fn run_posts_clone(args: PostsCloneArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let user_dir = resolve_posts_user_dir(args.config_dir.as_deref())?;
-    let source = resolve_post_in(&args.source, Some(&user_dir))?;
-    let display_name = args
-        .name
-        .unwrap_or_else(|| format!("{} (Custom)", source.name));
-    let cloned = clone_post_profile(&source, &args.new_id, display_name)?;
-    let saved = save_user_post_profile_in(&cloned, &user_dir)?;
+    let mut session = PostProfileSession::load(Some(user_dir.clone()), None);
+    let source_path = Path::new(&args.source);
+    let (source_id_label, cloned, saved) = if source_path.is_file() {
+        let mut loaded = PostProfile::load_from_path(source_path)?;
+        let src_id = loaded.id.clone();
+        loaded.id = args.new_id;
+        if let Some(name) = args.name {
+            loaded.name = name;
+        } else {
+            loaded.name = format!("{} (Custom)", loaded.name);
+        }
+        loaded.is_builtin = false;
+        loaded.source = PostProfileSource::UserConfig;
+        let out = session.execute(PostProfileCommand::SaveUserPostProfile {
+            profile: Box::new(loaded),
+        })?;
+        match out {
+            PostProfileOutcome::ProfileSaved {
+                profile,
+                persisted_path,
+                ..
+            } => (src_id, *profile, persisted_path.unwrap_or(user_dir)),
+            _ => return Err("unexpected outcome from SaveUserPostProfile".into()),
+        }
+    } else {
+        let out = session.execute(PostProfileCommand::ClonePostProfile {
+            source_id: args.source,
+            new_id: Some(args.new_id),
+            new_name: args.name,
+        })?;
+        match out {
+            PostProfileOutcome::ProfileCloned {
+                source_id,
+                profile,
+                persisted_path,
+            } => (source_id, *profile, persisted_path.unwrap_or(user_dir)),
+            _ => return Err("unexpected outcome from ClonePostProfile".into()),
+        }
+    };
 
     if args.json {
         let payload = PostMutationJson {
@@ -403,7 +436,7 @@ pub fn run_posts_clone(args: PostsCloneArgs) -> Result<CliExitCode, Box<dyn std:
     } else {
         crate::cli_println!(
             "Cloned post profile '{}' -> '{}' to {}",
-            source.id,
+            source_id_label,
             cloned.id,
             saved.display()
         );
@@ -417,6 +450,7 @@ pub fn run_posts_edit(args: PostsEditArgs) -> Result<CliExitCode, Box<dyn std::e
         return Err(Box::new(PostError::BuiltInReadOnly { id: args.id }));
     }
     let user_dir = resolve_posts_user_dir(args.config_dir.as_deref())?;
+    let mut session = PostProfileSession::load(Some(user_dir.clone()), None);
     let mut profile = resolve_post_in(&args.id, Some(&user_dir))?;
     if profile.is_builtin {
         return Err(Box::new(PostError::BuiltInReadOnly { id: profile.id }));
@@ -484,7 +518,17 @@ pub fn run_posts_edit(args: PostsEditArgs) -> Result<CliExitCode, Box<dyn std::e
 
     profile.is_builtin = false;
     profile.source = PostProfileSource::UserConfig;
-    let saved = save_user_post_profile_in(&profile, &user_dir)?;
+    let out = session.execute(PostProfileCommand::SaveUserPostProfile {
+        profile: Box::new(profile),
+    })?;
+    let (profile, saved) = match out {
+        PostProfileOutcome::ProfileSaved {
+            profile,
+            persisted_path,
+            ..
+        } => (*profile, persisted_path.unwrap_or(user_dir)),
+        _ => return Err("unexpected outcome from SaveUserPostProfile".into()),
+    };
 
     if args.json {
         let payload = PostMutationJson {
@@ -507,7 +551,10 @@ pub fn run_posts_edit(args: PostsEditArgs) -> Result<CliExitCode, Box<dyn std::e
 #[inline(never)]
 pub fn run_posts_delete(args: PostsDeleteArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let user_dir = resolve_posts_user_dir(args.config_dir.as_deref())?;
-    delete_user_post_profile_in(&args.id, &user_dir)?;
+    let mut session = PostProfileSession::load(Some(user_dir), None);
+    let _ = session.execute(PostProfileCommand::DeleteUserPostProfile {
+        id: args.id.clone(),
+    })?;
 
     if args.json {
         let payload = PostMutationJson {
@@ -554,19 +601,25 @@ pub fn run_posts_export(args: PostsExportArgs) -> Result<CliExitCode, Box<dyn st
 #[inline(never)]
 pub fn run_posts_import(args: PostsImportArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let user_dir = resolve_posts_user_dir(args.config_dir.as_deref())?;
-    let existing: Vec<String> = load_available_post_profiles_in(Some(&user_dir), None)
-        .into_iter()
-        .map(|p| p.id)
-        .collect();
-    let imported = import_post_profile_from_path_in(&args.input, &user_dir, &existing)?;
+    let mut session = PostProfileSession::load(Some(user_dir.clone()), None);
+    let out = session.execute(PostProfileCommand::ImportPostProfile {
+        source_path: args.input,
+    })?;
+    let (imported, persisted_path) = match out {
+        PostProfileOutcome::ProfileImported {
+            profile,
+            persisted_path,
+        } => (*profile, persisted_path),
+        _ => return Err("unexpected outcome from ImportPostProfile".into()),
+    };
 
     if args.json {
         let payload = PostMutationJson {
             action: "import",
             id: imported.id.clone(),
             path: Some(
-                user_dir
-                    .join(format!("{}.post.toml", imported.id))
+                persisted_path
+                    .unwrap_or_else(|| user_dir.join(format!("{}.post.toml", imported.id)))
                     .display()
                     .to_string(),
             ),

@@ -48,7 +48,10 @@ use chip_project::{
     portable_model_path,
 };
 use chip_sim::SimDiagnostic;
-use chip_tools::{ToolLibrary, load_user_global_tool_library};
+use chip_tools::{
+    ToolLibrary, ToolLibraryCommand, ToolLibraryError, ToolLibraryOutcome, ToolLibrarySession,
+    default_global_tool_library_path,
+};
 use crossbeam_channel::{Receiver, Sender};
 
 use crate::{
@@ -539,7 +542,9 @@ pub struct ChipCutterApp {
     pub(crate) shared_gpu_ctx: Option<Arc<chip_sim::GpuSimContext>>,
 
     pub(crate) machines: Vec<chip_machines::MachineDefinition>,
-    pub(crate) user_global_tools: ToolLibrary,
+    pub(crate) machine_library_session: chip_machines::MachineLibrarySession,
+    pub(crate) post_profile_session: chip_post::PostProfileSession,
+    pub(crate) tool_library_session: ToolLibrarySession,
     pub(crate) global_tool_catalog: chip_machines::GlobalToolCatalog,
     pub(crate) global_tools: ToolLibrary,
 
@@ -596,28 +601,42 @@ impl ChipCutterApp {
             ))
         });
 
-        let machines = chip_machines::load_available_machines(None);
+        let is_isolated = self_test.is_some() || cfg!(test);
+        let machine_library_session = if is_isolated {
+            chip_machines::MachineLibrarySession::in_memory(chip_machines::load_available_machines(
+                None,
+            ))
+        } else {
+            chip_machines::MachineLibrarySession::load(chip_machines::user_machines_dir(), None)
+        };
+        let post_profile_session = if is_isolated {
+            chip_post::PostProfileSession::in_memory(chip_post::load_available_post_profiles(None))
+        } else {
+            chip_post::PostProfileSession::load(chip_post::user_post_profiles_dir(), None)
+        };
+        let machines = machine_library_session.machines().to_vec();
         let default_mid = prefs.default_machine_id.clone();
         let initial_machine = machines
             .iter()
             .find(|m| m.id.eq_ignore_ascii_case(&default_mid))
             .or_else(|| machines.first());
-        let user_global_tools = if self_test.is_some() || cfg!(test) {
-            ToolLibrary {
-                schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
-                name: "User Global Tools".to_string(),
-                tools: Vec::new(),
-            }
+        let builtins = chip_machines::builtin_global_tool_ids();
+        let empty_user_tools = ToolLibrary {
+            schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+            name: "User Global Tools".to_string(),
+            tools: Vec::new(),
+        };
+        let tool_library_session = if is_isolated {
+            ToolLibrarySession::in_memory(empty_user_tools, builtins)
+        } else if let Some(path) = default_global_tool_library_path() {
+            ToolLibrarySession::load_or_empty(path, builtins.clone())
+                .unwrap_or_else(|_| ToolLibrarySession::in_memory(empty_user_tools, builtins))
         } else {
-            load_user_global_tool_library().unwrap_or_else(|| ToolLibrary {
-                schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
-                name: "User Global Tools".to_string(),
-                tools: Vec::new(),
-            })
+            ToolLibrarySession::in_memory(empty_user_tools, builtins)
         };
         let active_mid_str = initial_machine.map(|m| m.id.as_str());
         let global_tool_catalog = chip_machines::build_global_tool_catalog(
-            Some(&user_global_tools),
+            Some(tool_library_session.library()),
             &machines,
             active_mid_str,
         );
@@ -637,7 +656,9 @@ impl ChipCutterApp {
             #[cfg(feature = "gpu-compute")]
             shared_gpu_ctx,
             machines,
-            user_global_tools,
+            machine_library_session,
+            post_profile_session,
+            tool_library_session,
             global_tool_catalog,
             global_tools,
             modals: ModalStates::new(),
@@ -742,13 +763,20 @@ impl ChipCutterApp {
         let prefs = UserPreferences::default();
         let active_theme = prefs.theme;
         let machines = chip_machines::load_available_machines(None);
-        let user_global_tools = ToolLibrary {
-            schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
-            name: "User Global Tools".to_string(),
-            tools: Vec::new(),
-        };
+        let machine_library_session =
+            chip_machines::MachineLibrarySession::in_memory(machines.clone());
+        let post_profile_session =
+            chip_post::PostProfileSession::in_memory(chip_post::load_available_post_profiles(None));
+        let tool_library_session = ToolLibrarySession::in_memory(
+            ToolLibrary {
+                schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+                name: "User Global Tools".to_string(),
+                tools: Vec::new(),
+            },
+            chip_machines::builtin_global_tool_ids(),
+        );
         let global_tool_catalog = chip_machines::build_global_tool_catalog(
-            Some(&user_global_tools),
+            Some(tool_library_session.library()),
             &machines,
             machines.first().map(|m| m.id.as_str()),
         );
@@ -763,7 +791,9 @@ impl ChipCutterApp {
             #[cfg(feature = "gpu-compute")]
             shared_gpu_ctx: None,
             machines,
-            user_global_tools,
+            machine_library_session,
+            post_profile_session,
+            tool_library_session,
             global_tool_catalog,
             global_tools,
             modals: ModalStates::new(),
@@ -1508,11 +1538,49 @@ impl ChipCutterApp {
             |t| t.project().effective_machine_id().to_string(),
         );
         self.global_tool_catalog = chip_machines::build_global_tool_catalog(
-            Some(&self.user_global_tools),
+            Some(self.tool_library_session.library()),
             &self.machines,
             Some(&active_mid),
         );
         self.global_tools = self.global_tool_catalog.library.clone();
+    }
+
+    /// Executes a typed [`ToolLibraryCommand`] against the app's global tool library session and
+    /// rebuilds `global_tool_catalog` / `global_tools` automatically.
+    pub fn execute_tool_library_command(
+        &mut self,
+        cmd: ToolLibraryCommand,
+    ) -> Result<ToolLibraryOutcome, ToolLibraryError> {
+        let out = self.tool_library_session.execute(cmd)?;
+        self.sync_active_machine_tools();
+        Ok(out)
+    }
+
+    /// Executes a typed [`chip_machines::MachineLibraryCommand`] against the app's machine library
+    /// session, syncing `self.machines` and rebuilding `global_tool_catalog`.
+    pub fn execute_machine_library_command(
+        &mut self,
+        cmd: chip_machines::MachineLibraryCommand,
+    ) -> Result<chip_machines::MachineLibraryOutcome, chip_machines::MachineLibraryError> {
+        let out = self.machine_library_session.execute(cmd)?;
+        self.machines = self.machine_library_session.machines().to_vec();
+        self.sync_active_machine_tools();
+        Ok(out)
+    }
+
+    /// Executes a typed [`chip_post::PostProfileCommand`] against the app's post profile session
+    /// and updates the active tab's G-code preview panel profile roster.
+    pub fn execute_post_profile_command(
+        &mut self,
+        cmd: chip_post::PostProfileCommand,
+    ) -> Result<chip_post::PostProfileOutcome, chip_post::PostProfileError> {
+        let out = self.post_profile_session.execute(cmd)?;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            *tab.gcode_panel.available_profiles_mut() =
+                self.post_profile_session.profiles().to_vec();
+            tab.gcode_panel.invalidate_preview();
+        }
+        Ok(out)
     }
 
     /// Returns the active machine's preferred starter tools (falling back to the starter shop

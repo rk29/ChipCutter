@@ -169,6 +169,7 @@ pub struct BddWorld {
     pub p56: crate::driver::p56_types::P56CommandState,
     pub p57: crate::driver::p57_types::P57CommandState,
     pub p58: crate::driver::p58_types::P58CommandState,
+    pub p60: crate::driver::p60_types::P60ParityState,
 }
 
 impl BddWorld {
@@ -239,6 +240,7 @@ impl BddWorld {
             p56: Default::default(),
             p57: Default::default(),
             p58: Default::default(),
+            p60: Default::default(),
         }
     }
 
@@ -622,6 +624,36 @@ impl BddWorld {
             });
         let cad_doc = self.cad_doc.as_ref();
         let res = self.driver.p58_execute(
+            &mut project,
+            &self.model_files,
+            cad_doc,
+            self.cad_revision,
+            &mut self.toolpath_cache,
+            req,
+        );
+        self.session = Some(ProjectSession::from_parts(project, history));
+        self.driver_invoked = true;
+        res
+    }
+
+    /// Dispatches a typed command-completeness, automation parity, canonical DTO, desktop safety
+    /// gate, or machine setup library / load-time drift request through the active [`BddDriver`].
+    pub fn dispatch_p60(
+        &mut self,
+        req: crate::driver::p60_types::P60CommandRequest,
+    ) -> Result<crate::driver::p60_types::P60CommandOutcome, StepError> {
+        let (mut project, history) = self
+            .session
+            .take()
+            .map(ProjectSession::into_parts)
+            .unwrap_or_else(|| {
+                (
+                    ProjectDocument::new("Pending Project"),
+                    chip_project::UndoHistory::default(),
+                )
+            });
+        let cad_doc = self.cad_doc.as_ref();
+        let res = self.driver.p60_execute(
             &mut project,
             &self.model_files,
             cad_doc,

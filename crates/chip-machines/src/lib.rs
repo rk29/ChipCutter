@@ -4,6 +4,7 @@
 
 pub(crate) mod builtin_machines;
 pub(crate) mod catalog;
+pub mod commands;
 pub(crate) mod machine;
 
 pub use builtin_machines::{
@@ -11,6 +12,9 @@ pub use builtin_machines::{
     builtin_carvera_z1_machine, builtin_milo_1_5_machine,
 };
 pub use catalog::{GlobalToolCatalog, build_global_tool_catalog, builtin_global_tool_ids};
+pub use commands::{
+    MachineLibraryCommand, MachineLibraryError, MachineLibraryOutcome, MachineLibrarySession,
+};
 pub use machine::{
     DEFAULT_MACHINE_ID, MachineDefinition, MachineKinematicsSpec, MachineLimitViolation,
     MachineLimitViolationKind, MachineRotaryDefaults, MachineSpindleSpec, MachineStorageError,
