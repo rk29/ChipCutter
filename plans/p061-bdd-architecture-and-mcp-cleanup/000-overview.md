@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 61 — BDD Architecture Modernization, MCP Read-Only Removal, & `.feature` Contract Cleanup (Planned — p61-m1–p61-m4)
+# Phase 61 — BDD Architecture Modernization, MCP Read-Only Removal, & `.feature` Contract Cleanup (Completed — p61-m1–p61-m4)
 
 **Bottom Line:** Phase 61 completes the structural BDD harness modernization, MCP read-only mode removal, and isolated `.feature` contract cleanup sequenced cleanly after [Phase 60](../p060-audit-and-command-parity/000-overview.md) across four milestones (`p61-m1`–`p61-m4`). It splits all remaining `> 2,500` LOC integration tests and near-ceiling `chip-bdd` files, consolidates `91` duplicated BDD builders, retires `4` non-contextual `fn try_*` interceptors (`MAX_TOTAL_TRY_FNS: 6 -> 2`), decomposes `20` Tier 4 multiplexed `BddDriver` routers (`512` variants) into `workflows/`, splits `OpPassModifier` (`92` variants), remediates all `79` `GuiDriver` `When`-action direct `ProjectCommand` shortcuts behind a static guard, removes MCP read-only mode across all crates/docs/skills/specs/`README.md` and `4` exact `.feature` files (preserving `tool_mutates_project`, `ToolAnnotations::read_only_hint`, and all transport/sandbox security guards), and lands the isolated `.feature` contract-cleanup pass plus full 4-driver 3-seed / LLVM coverage verification.
 
@@ -27,19 +27,20 @@ All work stays within the existing 21-crate workspace with **zero new external R
 
 ---
 
-## Baseline (Post-Phase 60) vs. Phase 61 Target
+## Baseline (Post-Phase 60) vs. Phase 61 Verified Result
 
-| Metric | Post-Phase 60 Baseline | Phase 61 Target (`p61-m4`) |
+| Metric | Post-Phase 60 Baseline | Phase 61 Verified Result (`p61-m4`) |
 | :--- | :--- | :--- |
-| Files `> 2,500` LOC across all `src/` and `tests/` | `3` integration test files (`2,949`, `2,881`, `2,660`); `modals.rs` `2,449` (`51` headroom) | **`0` `.rs` files `> 2,500` LOC workspace-wide (`>= 300` LOC headroom on split targets)** |
-| Duplicated local BDD builder helpers | `91` local helpers + `10` non-harness GUI app/context sites | **Consolidated into `crates/chip-bdd/src/builders/`** |
-| `fn try_*` side-channel interceptors (`MAX_TOTAL_TRY_FNS`) | `6` (`4` non-contextual + `2` contextual sub-dispatch) | **`2` (`MAX_TOTAL_TRY_FNS == 2`)** |
-| `BddDriver` Tier 4 routers & `GuiDriver` `When` shortcuts | `20` Tier 4 routers (`512` variants) / `79` `When` `ProjectCommand` shortcuts | **Decomposed into `workflows/` over Tier 2 primitives / `0` `GuiDriver` `When` shortcuts (guard-locked)** |
+| Files `> 2,500` LOC across all `src/` and `tests/` | `3` integration test files (`2,949`, `2,881`, `2,660`); `modals.rs` `2,449` (`51` headroom) | **`0` `.rs` files `> 2,500` LOC workspace-wide (max `.rs`: `2,455` LOC; max prod `.rs`: `2,201` LOC)** |
+| Duplicated local BDD builder helpers | `91` local helpers + `10` non-harness GUI app/context sites | **Consolidated into `crates/chip-bdd/src/builders/` (`p61-m1-b`)** |
+| `fn try_*` side-channel interceptors (`MAX_TOTAL_TRY_FNS`) | `6` (`4` non-contextual + `2` contextual sub-dispatch) | **`2` (`MAX_TOTAL_TRY_FNS == 2`, `19/19` `honesty_guards` at `0` allowlists)** |
+| `BddDriver` Tier 4 routers & `GuiDriver` `When` shortcuts | `20` Tier 4 routers (`512` variants) / `79` `When` `ProjectCommand` shortcuts | **Decomposed into `workflows/` over Tier 2 primitives / `0` `GuiDriver` `When` shortcuts (`zero_gui_driver_when_project_command_shortcuts` PASS)** |
 | `OpPassModifier` catch-all enum variants | `92` variants (frozen legacy ceiling) | **Split into cohesive domain pass-modifier enums (`<= 25` variants each, ratcheted)** |
-| MCP read-only mode (`allow_write` / `mcp_read_only`) | Active across `4` crates + `4` `.feature` files | **Removed completely (`tool_mutates_project`, `read_only_hint`, & all security guards preserved)** |
-| `.feature` multi-invariant `Then`, compound `When`, & hardcoded literals/IDs | `41` multi-invariant `Then`; `190` compound `When`; `14` literals + `72` CLI IDs | **Split & `$var`-migrated in isolated contract-cleanup commit** |
-| Command Architecture Burndown (4 surfaces) | `0 / 0 / 0 / 0` direct sites (`100.0%`) | **`0 / 0 / 0 / 0` direct sites (`100.0%`, `command_encapsulation_guard` PASS)** |
-| Live 4-Backend LLVM Coverage (`Core 18` / `All 20`) | `>= 80.0%` L / `>= 60.0%` B | **`>= 80.0%` L / `>= 60.0%` B across `Core 18` & `All 20` (`5/5` exact proofs)** |
+| MCP read-only mode (`allow_write` / `mcp_read_only`) | Active across `4` crates + `4` `.feature` files | **Removed completely (`tool_mutates_project`, `read_only_hint`, & all transport/sandbox security guards preserved)** |
+| `.feature` multi-invariant `Then`, compound `When`, & hardcoded literals/IDs | `41` multi-invariant `Then` (`43` total `2+` `" and "`); `24` high-density `2+` `" and "` `When`; `14` literals + `65` arbitrary `snake_case` CLI IDs | **`0` multi-invariant `Then` (`43 -> 0`), `0` high-density `2+` `" and "` `When` (`24 -> 0`), `0` audited non-tolerance literals (`14 -> 0`), `0` arbitrary `snake_case` CLI IDs (`65 -> 0`) in isolated Commit `9537da63`** |
+| Active BDD Catalog & 4-Driver × 3-Seed Parity | `1,653` scenarios / `4,779` per seed (`14,337` over 3 seeds) | **`1,651` Active scenarios (`691` outline rows, `166` `.feature` files) / `4,772/4,772` per seed (`14,316/14,316` over 3 seeds; `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported`, `0` unused bindings/variants)** |
+| Command Architecture Burndown (4 surfaces) | `0 / 0 / 0 / 0` direct sites (`100.0%`) | **`0 / 0 / 0 / 0` direct sites (`1,400` cmd-routed = `100.0%`, `command_encapsulation_guard` PASS)** |
+| Live 4-Backend LLVM Coverage (`Core 18` / `All 20`) | `Core 18: 80.01%` L / `60.44%` B; `All 20: 80.09%` L / `60.31%` B (`14/20 >= 80%`) | **`Core 18: 80.24%` L (`+0.23 pp`) / `60.62%` B (`+0.18 pp`); `All 20: 80.30%` L (`+0.21 pp`) / `60.49%` B (`+0.18 pp`); `16/20 >= 80.0%` (`5/5` exact proofs)** |
 | Static Guards, `fmt`, dual `clippy`, dual `deny` | `100%` passing; `0` warnings; `0` advisories | **`100%` passing; `0` warnings; `0` advisories; `0` new external crates** |
 
 ---
@@ -102,7 +103,7 @@ main (Post-Phase 60 baseline — all domain renames from p60-m5 already landed)
 
 ## Phase Exit Criteria
 
-- [ ] All `3` integration test files `> 2,500` LOC and `chip-bdd` files near headroom (`modals.rs`, `cross_surface_parity.rs`) are split below `2,000` LOC (`0` `.rs` files `> 2,500` LOC across all `src/` and `tests/`); `91` duplicated BDD builders are consolidated into `builders/`; `setup_sim.rs` peeks are removed; `MAX_TOTAL_TRY_FNS` ratchets `6 -> 2` (`p61-m1`).
-- [ ] `BddDriver` Tier 4 routers (`20` routers / `512` variants) and non-wizard Tier 3 composites are decomposed into `workflows/` over Tier 2 primitives, `OpPassModifier` (`92` variants) is split into cohesive per-domain enums, and all `79` `GuiDriver` `When`-action direct `ProjectCommand` shortcuts are replaced with real widget/UI driving (guard-locked, `25` `Given` seeders isolated) (`p61-m2`).
-- [ ] MCP read-only mode is completely removed across all crates, docs, skills, specs, `README.md`, and strictly `4` `.feature` files; `tool_mutates_project` preserves read-action dirty-skip fidelity; `ToolAnnotations::read_only_hint`, built-in read-only profiles, `ProjectQuery`, and all transport/sandbox security guards remain intact and tested (`p61-m3`).
-- [ ] Isolated `.feature` contract cleanup (`41` multi-invariant `Then`, top compound `When`, `14` physical-unit literals + `72` CLI IDs -> `$var`) passes across all 4 drivers (`CHIP_BDD_SEEDS=3`, `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported`, `100%` `honesty_guards` at `0` allowlists, `command_encapsulation_guard` at `0 / 0 / 0 / 0`, `>= 80.0%` L / `>= 60.0%` B LLVM coverage on `Core 18` and `All 20`, `0` files `> 2,500` LOC, `0` new external crates, synchronized dashboards and specs) (`p61-m4`).
+- [x] All `3` integration test files `> 2,500` LOC and `chip-bdd` files near headroom (`modals.rs`, `cross_surface_parity.rs`) are split below `2,000` LOC (`0` `.rs` files `> 2,500` LOC across all `src/` and `tests/`); `91` duplicated BDD builders are consolidated into `builders/`; `setup_sim.rs` peeks are removed; `MAX_TOTAL_TRY_FNS` ratchets `6 -> 2` (`p61-m1`).
+- [x] `BddDriver` Tier 4 routers (`20` routers / `512` variants) and non-wizard Tier 3 composites are decomposed into `workflows/` over Tier 2 primitives, `OpPassModifier` (`92` variants) is split into cohesive per-domain enums, and all `79` `GuiDriver` `When`-action direct `ProjectCommand` shortcuts are replaced with real widget/UI driving (guard-locked, `25` `Given` seeders isolated) (`p61-m2`).
+- [x] MCP read-only mode is completely removed across all crates, docs, skills, specs, `README.md`, and strictly `4` `.feature` files; `tool_mutates_project` preserves read-action dirty-skip fidelity; `ToolAnnotations::read_only_hint`, built-in read-only profiles, `ProjectQuery`, and all transport/sandbox security guards remain intact and tested (`p61-m3`).
+- [x] Isolated `.feature` contract cleanup (`43 -> 0` multi-invariant `Then`, `24 -> 0` high-density compound `When`, `14 -> 0` non-tolerance physical-unit literals, `65 -> 0` arbitrary `snake_case` CLI IDs) passes across all 4 drivers (`CHIP_BDD_SEEDS=3`, `4,772/4,772` per seed = `14,316/14,316`, `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported`, `19/19` `honesty_guards` at `0` allowlists, `command_encapsulation_guard` at `0 / 0 / 0 / 0`, `Core 18: 80.24%` L / `60.62%` B and `All 20: 80.30%` L / `60.49%` B LLVM coverage with `16/20 >= 80.0%` and `5/5` exact proofs, `0` files `> 2,500` LOC, `0` new external crates, synchronized dashboards and specs) (`p61-m4`).

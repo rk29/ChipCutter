@@ -1409,7 +1409,11 @@ class TestDynamicRecommendationsAndBacklog(unittest.TestCase):
             tampered["recommendations"]["latest_release"]["tag"] = "v0.47.0"
             tampered["recommendations"]["latest_release"]["next_phase"] = 48
             tampered["recommendations"]["watchlists"]["coverage_below_floor"] = []
-            tampered["recommendations"]["watchlists"]["modularity_prod"] = []
+            tampered["recommendations"]["watchlists"]["modularity_prod"] = (
+                []
+                if tampered["recommendations"]["watchlists"]["modularity_prod"]
+                else [{"path": "crates/chip-cam/src/stale_monolith.rs", "loc": 2499, "headroom": 1}]
+            )
             tampered_html = tmp_dir / "tampered.html"
             payload = "const DATA = " + json.dumps(tampered, separators=(",", ":")) + ";"
             tampered_html.write_text(
