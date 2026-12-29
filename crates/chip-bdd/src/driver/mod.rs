@@ -10,31 +10,31 @@
 //!   resource, and prompt dispatch over isolated on-disk workspaces.
 
 pub(crate) mod backplot_shared;
+pub mod cam_config_commands_types;
+pub mod cam_mcp_edge_coverage_types;
 pub mod cli;
+pub mod cli_command_coverage_types;
+pub mod cross_surface_parity_types;
 pub mod gui;
+pub mod gui_inspector_coverage_types;
+pub mod gui_shell_panels_coverage_types;
 pub mod in_process;
+pub mod lifecycle_commands_types;
 pub mod mcp;
 pub(crate) mod mcp_shared;
-pub mod p46_types;
-pub mod p47_types;
-pub mod p49_types;
-pub mod p50_types;
-pub mod p52_types;
-pub mod p53_types;
-pub mod p54_types;
-pub mod p55_types;
-pub mod p56_types;
-pub mod p57_types;
-pub mod p58_types;
-pub mod p60_types;
-pub mod remediation_r1_types;
-pub mod remediation_r2_types;
-pub mod remediation_r3_types;
-pub mod remediation_r4_types;
+pub mod measurement_queries_types;
+pub mod mesh_features_vcarve_types;
+pub mod models_persistence_commands_types;
+pub mod nesting_patterns_types;
+pub mod part_placement_types;
+pub mod project_tools_sketch_commands_types;
+pub mod surface_command_parity_types;
 pub mod surface_types;
+pub mod tapered_cutters_types;
 pub mod types;
-pub use remediation_r1_types::*;
-pub use remediation_r3_types::*;
+pub mod workholding_placement_commands_types;
+pub use cam_mcp_edge_coverage_types::*;
+pub use gui_inspector_coverage_types::*;
 
 use std::{
     collections::BTreeMap,
@@ -75,9 +75,9 @@ pub use backplot_shared::BackplotParseDiagObs;
 pub use backplot_shared::{BackplotRunObservation, BackplotSimDiagObs, DriverBackplotRequest};
 pub use cli::CliDriver;
 pub use gui::GuiDriver;
+pub use gui_shell_panels_coverage_types::*;
 pub use in_process::InProcessDriver;
 pub use mcp::McpDriver;
-pub use remediation_r4_types::*;
 pub use surface_types::*;
 pub use types::*;
 
@@ -1637,16 +1637,16 @@ pub trait BddDriver {
         &mut self,
         _app: &mut chip_gui::app::ChipCutterApp,
         _ctx: &egui::Context,
-        _req: GuiR3Request,
-    ) -> Result<GuiR3Outcome, StepError> {
+        _req: GuiInspectorCoverageRequest,
+    ) -> Result<GuiInspectorCoverageOutcome, StepError> {
         Err(not_applicable(self.kind(), "GUI-only desktop r3"))
     }
-    fn gui_r4_execute(
+    fn gui_shell_panels_execute(
         &mut self,
         _app: &mut chip_gui::app::ChipCutterApp,
         _ctx: &egui::Context,
-        _req: GuiR4Request,
-    ) -> Result<GuiR4Outcome, StepError> {
+        _req: GuiShellPanelsRequest,
+    ) -> Result<GuiShellPanelsOutcome, StepError> {
         Err(not_applicable(self.kind(), "GUI-only desktop r4"))
     }
     fn mcp_execute_edge_workflow(
@@ -1655,96 +1655,96 @@ pub trait BddDriver {
     ) -> Result<McpEdgeWorkflowOutcome, StepError> {
         Err(not_applicable(self.kind(), "MCP-only executor workflow"))
     }
-    fn cli_run_r2_action(
+    fn cli_run_command_coverage_action(
         &mut self,
-        _action: remediation_r2_types::CliR2Action,
+        _action: cli_command_coverage_types::CliCommandCoverageAction,
         _project: &mut ProjectDocument,
         _model_bytes: Option<(&str, &[u8])>,
         _extra_model_files: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<remediation_r2_types::CliR2Outcome, StepError> {
+    ) -> Result<cli_command_coverage_types::CliCommandCoverageOutcome, StepError> {
         Err(not_applicable(self.kind(), "CLI-only subcommand workflow"))
     }
-    fn p46_execute(
+    fn part_placement_execute(
         &mut self,
         _project: &mut ProjectDocument,
         _model_files: &BTreeMap<String, Vec<u8>>,
-        _req: p46_types::P46CoreRequest,
-    ) -> Result<p46_types::P46CoreOutcome, StepError> {
+        _req: part_placement_types::PartPlacementRequest,
+    ) -> Result<part_placement_types::PartPlacementOutcome, StepError> {
         Err(not_applicable(self.kind(), "Phase 46 core workflow"))
     }
-    fn p46_gui_execute(
+    fn part_placement_gui_execute(
         &mut self,
         _app: &mut chip_gui::app::ChipCutterApp,
         _ctx: &egui::Context,
-        _req: p46_types::P46GuiRequest,
-    ) -> Result<p46_types::P46GuiOutcome, StepError> {
+        _req: part_placement_types::PartPlacementGuiRequest,
+    ) -> Result<part_placement_types::PartPlacementGuiOutcome, StepError> {
         Err(not_applicable(self.kind(), "Phase 46 GUI workflow"))
     }
-    fn p47_execute(
+    fn nesting_patterns_execute(
         &mut self,
         _project: &mut ProjectDocument,
         _model_files: &BTreeMap<String, Vec<u8>>,
-        _req: p47_types::P47CoreRequest,
-    ) -> Result<p47_types::P47CoreOutcome, StepError> {
+        _req: nesting_patterns_types::NestingPatternsRequest,
+    ) -> Result<nesting_patterns_types::NestingPatternsOutcome, StepError> {
         Err(not_applicable(self.kind(), "Phase 47 core workflow"))
     }
-    fn p47_gui_execute(
+    fn nesting_patterns_gui_execute(
         &mut self,
         _app: &mut chip_gui::app::ChipCutterApp,
         _ctx: &egui::Context,
-        _req: p47_types::P47GuiRequest,
-    ) -> Result<p47_types::P47GuiOutcome, StepError> {
+        _req: nesting_patterns_types::NestingPatternsGuiRequest,
+    ) -> Result<nesting_patterns_types::NestingPatternsGuiOutcome, StepError> {
         Err(not_applicable(self.kind(), "Phase 47 GUI workflow"))
     }
-    fn p49_execute(
+    fn tapered_cutters_execute(
         &mut self,
         _project: &mut ProjectDocument,
         _model_files: &BTreeMap<String, Vec<u8>>,
-        _req: p49_types::P49CoreRequest,
-    ) -> Result<p49_types::P49CoreOutcome, StepError> {
+        _req: tapered_cutters_types::TaperedCuttersRequest,
+    ) -> Result<tapered_cutters_types::TaperedCuttersOutcome, StepError> {
         Err(not_applicable(self.kind(), "Phase 49 core workflow"))
     }
-    fn p49_gui_execute(
+    fn tapered_cutters_gui_execute(
         &mut self,
         _app: &mut chip_gui::app::ChipCutterApp,
         _ctx: &egui::Context,
-        _req: p49_types::P49GuiRequest,
-    ) -> Result<p49_types::P49GuiOutcome, StepError> {
+        _req: tapered_cutters_types::TaperedCuttersGuiRequest,
+    ) -> Result<tapered_cutters_types::TaperedCuttersGuiOutcome, StepError> {
         Err(not_applicable(self.kind(), "Phase 49 GUI workflow"))
     }
-    fn p50_execute(
+    fn cross_surface_parity_execute(
         &mut self,
         _project: &mut ProjectDocument,
         _model_files: &BTreeMap<String, Vec<u8>>,
-        _req: p50_types::P50CoreRequest,
-    ) -> Result<p50_types::P50CoreOutcome, StepError> {
+        _req: cross_surface_parity_types::CrossSurfaceParityRequest,
+    ) -> Result<cross_surface_parity_types::CrossSurfaceParityOutcome, StepError> {
         Err(not_applicable(self.kind(), "Phase 50 core workflow"))
     }
-    fn p50_gui_execute(
+    fn cross_surface_parity_gui_execute(
         &mut self,
         _app: &mut chip_gui::app::ChipCutterApp,
         _ctx: &egui::Context,
-        _req: p50_types::P50GuiRequest,
-    ) -> Result<p50_types::P50GuiOutcome, StepError> {
+        _req: cross_surface_parity_types::CrossSurfaceParityGuiRequest,
+    ) -> Result<cross_surface_parity_types::CrossSurfaceParityGuiOutcome, StepError> {
         Err(not_applicable(self.kind(), "Phase 50 GUI workflow"))
     }
-    fn p52_execute(
+    fn mesh_features_vcarve_execute(
         &mut self,
         _project: &mut ProjectDocument,
         _model_files: &BTreeMap<String, Vec<u8>>,
-        _req: p52_types::P52CoreRequest,
-    ) -> Result<p52_types::P52CoreOutcome, StepError> {
+        _req: mesh_features_vcarve_types::MeshFeaturesVcarveRequest,
+    ) -> Result<mesh_features_vcarve_types::MeshFeaturesVcarveOutcome, StepError> {
         Err(not_applicable(self.kind(), "Phase 52 core workflow"))
     }
-    fn p53_execute(
+    fn lifecycle_command_execute(
         &mut self,
         _project: &mut ProjectDocument,
         _model_files: &BTreeMap<String, Vec<u8>>,
         _cad_doc: Option<&CadDocument>,
         _cad_revision: u64,
         _cache: &mut ToolpathCache,
-        _req: p53_types::P53LifecycleRequest,
-    ) -> Result<p53_types::P53LifecycleOutcome, StepError> {
+        _req: lifecycle_commands_types::LifecycleCommandRequest,
+    ) -> Result<lifecycle_commands_types::LifecycleCommandOutcome, StepError> {
         Err(not_applicable(self.kind(), "Phase 53 lifecycle workflow"))
     }
 
@@ -1752,95 +1752,151 @@ pub trait BddDriver {
 
     fn query_cad_inspection(
         &mut self,
-        _env: &p54_types::P54QueryEnv<'_>,
+        _env: &measurement_queries_types::DriverQueryEnv<'_>,
         _model_key: Option<&str>,
         _include_topology: bool,
         _expansion_seed_face: Option<u32>,
-    ) -> Result<Result<p54_types::CadModelInspectionReport, p54_types::QueryError>, StepError> {
+    ) -> Result<
+        Result<
+            measurement_queries_types::CadModelInspectionReport,
+            measurement_queries_types::QueryError,
+        >,
+        StepError,
+    > {
         Err(unsupported(self.kind(), "query_cad_inspection"))
     }
 
     fn query_cad_measure(
         &mut self,
-        _env: &p54_types::P54QueryEnv<'_>,
+        _env: &measurement_queries_types::DriverQueryEnv<'_>,
         _setup_idx: Option<usize>,
-        _target_a: p54_types::CadMeasureTargetSpec,
-        _target_b: Option<p54_types::CadMeasureTargetSpec>,
-    ) -> Result<Result<p54_types::CadMeasurementReport, p54_types::QueryError>, StepError> {
+        _target_a: measurement_queries_types::CadMeasureTargetSpec,
+        _target_b: Option<measurement_queries_types::CadMeasureTargetSpec>,
+    ) -> Result<
+        Result<
+            measurement_queries_types::CadMeasurementReport,
+            measurement_queries_types::QueryError,
+        >,
+        StepError,
+    > {
         Err(unsupported(self.kind(), "query_cad_measure"))
     }
 
     fn query_setup_inspection(
         &mut self,
-        _env: &p54_types::P54QueryEnv<'_>,
+        _env: &measurement_queries_types::DriverQueryEnv<'_>,
         _setup_idx: usize,
-    ) -> Result<Result<p54_types::SetupInspectionReport, p54_types::QueryError>, StepError> {
+    ) -> Result<
+        Result<
+            measurement_queries_types::SetupInspectionReport,
+            measurement_queries_types::QueryError,
+        >,
+        StepError,
+    > {
         Err(unsupported(self.kind(), "query_setup_inspection"))
     }
 
     fn query_toolpath_summary(
         &mut self,
-        _env: &p54_types::P54QueryEnv<'_>,
+        _env: &measurement_queries_types::DriverQueryEnv<'_>,
         _setup_idx: usize,
         _op_idx: Option<usize>,
-    ) -> Result<Result<p54_types::SetupToolpathSummaryReport, p54_types::QueryError>, StepError>
-    {
+    ) -> Result<
+        Result<
+            measurement_queries_types::SetupToolpathSummaryReport,
+            measurement_queries_types::QueryError,
+        >,
+        StepError,
+    > {
         Err(unsupported(self.kind(), "query_toolpath_summary"))
     }
 
     fn query_toolpath_inspection(
         &mut self,
-        _env: &p54_types::P54QueryEnv<'_>,
+        _env: &measurement_queries_types::DriverQueryEnv<'_>,
         _setup_idx: usize,
         _op_idx: usize,
         _include_clearances: bool,
-    ) -> Result<Result<p54_types::ToolpathInspectionReport, p54_types::QueryError>, StepError> {
+    ) -> Result<
+        Result<
+            measurement_queries_types::ToolpathInspectionReport,
+            measurement_queries_types::QueryError,
+        >,
+        StepError,
+    > {
         Err(unsupported(self.kind(), "query_toolpath_inspection"))
     }
 
     fn query_simulation_metrics(
         &mut self,
-        _env: &p54_types::P54QueryEnv<'_>,
+        _env: &measurement_queries_types::DriverQueryEnv<'_>,
         _setup_idx: Option<usize>,
         _include_multi_setup: bool,
         _include_surface_finish: bool,
-    ) -> Result<Result<p54_types::SimulationMetricsReport, p54_types::QueryError>, StepError> {
+    ) -> Result<
+        Result<
+            measurement_queries_types::SimulationMetricsReport,
+            measurement_queries_types::QueryError,
+        >,
+        StepError,
+    > {
         Err(unsupported(self.kind(), "query_simulation_metrics"))
     }
 
     fn probe_simulated_stock(
         &mut self,
-        _env: &p54_types::P54QueryEnv<'_>,
+        _env: &measurement_queries_types::DriverQueryEnv<'_>,
         _setup_idx: usize,
-        _probe: p54_types::StockCaliperProbe,
-    ) -> Result<Result<p54_types::StockCaliperReport, p54_types::QueryError>, StepError> {
+        _probe: measurement_queries_types::StockCaliperProbe,
+    ) -> Result<
+        Result<
+            measurement_queries_types::StockCaliperReport,
+            measurement_queries_types::QueryError,
+        >,
+        StepError,
+    > {
         Err(unsupported(self.kind(), "probe_simulated_stock"))
     }
 
     fn query_setup_clearances(
         &mut self,
-        _env: &p54_types::P54QueryEnv<'_>,
+        _env: &measurement_queries_types::DriverQueryEnv<'_>,
         _setup_idx: usize,
-    ) -> Result<Result<p54_types::SetupClearanceReport, p54_types::QueryError>, StepError> {
+    ) -> Result<
+        Result<
+            measurement_queries_types::SetupClearanceReport,
+            measurement_queries_types::QueryError,
+        >,
+        StepError,
+    > {
         Err(unsupported(self.kind(), "query_setup_clearances"))
     }
 
     fn query_sketch_inspection(
         &mut self,
-        _env: &p54_types::P54QueryEnv<'_>,
+        _env: &measurement_queries_types::DriverQueryEnv<'_>,
         _sketch_id: &str,
         _measure_pair: Option<(usize, usize)>,
         _setup_idx: Option<usize>,
-    ) -> Result<Result<p54_types::SketchInspectionReport, p54_types::QueryError>, StepError> {
+    ) -> Result<
+        Result<
+            measurement_queries_types::SketchInspectionReport,
+            measurement_queries_types::QueryError,
+        >,
+        StepError,
+    > {
         Err(unsupported(self.kind(), "query_sketch_inspection"))
     }
 
     fn query_tool_profile(
         &mut self,
-        _env: &p54_types::P54QueryEnv<'_>,
+        _env: &measurement_queries_types::DriverQueryEnv<'_>,
         _tool_id: &str,
         _probe_dz_mm: &[f64],
-    ) -> Result<Result<p54_types::ToolProfileReport, p54_types::QueryError>, StepError> {
+    ) -> Result<
+        Result<measurement_queries_types::ToolProfileReport, measurement_queries_types::QueryError>,
+        StepError,
+    > {
         Err(unsupported(self.kind(), "query_tool_profile"))
     }
 
@@ -1850,8 +1906,11 @@ pub trait BddDriver {
         _cad_doc: Option<&CadDocument>,
         _cad_revision: u64,
         _cache: &ToolpathCache,
-        _req: p54_types::SetOperationBottomHeightRequest,
-    ) -> Result<Result<p54_types::CommandOutcome, p54_types::CommandError>, StepError> {
+        _req: measurement_queries_types::SetOperationBottomHeightRequest,
+    ) -> Result<
+        Result<measurement_queries_types::CommandOutcome, measurement_queries_types::CommandError>,
+        StepError,
+    > {
         Err(unsupported(
             self.kind(),
             "apply_measured_operation_bottom_height",
@@ -1871,78 +1930,89 @@ pub trait BddDriver {
     /// Executes a Phase 55 Core CAM Editing command (`D1` Setup Config, `D3` Keep-Out,
     /// `D2` Operation Config/Advisor, or Undo) through this driver's native user interface.
     #[allow(clippy::too_many_arguments)]
-    fn p55_execute(
+    fn cam_config_command_execute(
         &mut self,
         _project: &mut ProjectDocument,
         _model_files: &BTreeMap<String, Vec<u8>>,
         _cad_doc: Option<&CadDocument>,
         _cad_revision: u64,
         _cache: &mut ToolpathCache,
-        _req: p55_types::P55CommandRequest,
-    ) -> Result<p55_types::P55CommandOutcome, StepError> {
-        Err(unsupported(self.kind(), "p55_execute"))
+        _req: cam_config_commands_types::CamConfigCommandRequest,
+    ) -> Result<cam_config_commands_types::CamConfigCommandOutcome, StepError> {
+        Err(unsupported(self.kind(), "cam_config_command_execute"))
     }
 
     /// Executes a Phase 56 Workholding / Placement command (`D4` Workholding Fixtures, Plate
     /// Hardware, & Wizards; `D5` Part Placements, Model Pose, Arrange/Align, Patterns, & Sheet
     /// Nesting; or Undo) through this driver's native user interface.
     #[allow(clippy::too_many_arguments)]
-    fn p56_execute(
+    fn workholding_placement_command_execute(
         &mut self,
         _project: &mut ProjectDocument,
         _model_files: &BTreeMap<String, Vec<u8>>,
         _cad_doc: Option<&CadDocument>,
         _cad_revision: u64,
         _cache: &mut ToolpathCache,
-        _req: p56_types::P56CommandRequest,
-    ) -> Result<p56_types::P56CommandOutcome, StepError> {
-        Err(unsupported(self.kind(), "p56_execute"))
+        _req: workholding_placement_commands_types::WorkholdingPlacementCommandRequest,
+    ) -> Result<workholding_placement_commands_types::WorkholdingPlacementCommandOutcome, StepError>
+    {
+        Err(unsupported(
+            self.kind(),
+            "workholding_placement_command_execute",
+        ))
     }
 
     /// Executes a typed Project Properties, Tool Library, Material Presets, Machine Swap, or
     /// 2D Sketch command parity request (or Undo) through this driver's native user interface.
     #[allow(clippy::too_many_arguments)]
-    fn p57_execute(
+    fn project_tools_sketch_command_execute(
         &mut self,
         _project: &mut ProjectDocument,
         _model_files: &BTreeMap<String, Vec<u8>>,
         _cad_doc: Option<&CadDocument>,
         _cad_revision: u64,
         _cache: &mut ToolpathCache,
-        _req: p57_types::P57CommandRequest,
-    ) -> Result<p57_types::P57CommandOutcome, StepError> {
-        Err(unsupported(self.kind(), "p57_execute"))
+        _req: project_tools_sketch_commands_types::ProjectToolsSketchCommandRequest,
+    ) -> Result<project_tools_sketch_commands_types::ProjectToolsSketchCommandOutcome, StepError>
+    {
+        Err(unsupported(
+            self.kind(),
+            "project_tools_sketch_command_execute",
+        ))
     }
 
     /// Executes a typed CAD Model Management, Associative Reload, Persistence (`D8`), or Read-Only
     /// Filtered Generation (`D9`) command parity request (or Undo) through this driver's native
     /// user interface.
     #[allow(clippy::too_many_arguments)]
-    fn p58_execute(
+    fn models_persistence_command_execute(
         &mut self,
         _project: &mut ProjectDocument,
         _model_files: &BTreeMap<String, Vec<u8>>,
         _cad_doc: Option<&CadDocument>,
         _cad_revision: u64,
         _cache: &mut ToolpathCache,
-        _req: p58_types::P58CommandRequest,
-    ) -> Result<p58_types::P58CommandOutcome, StepError> {
-        Err(unsupported(self.kind(), "p58_execute"))
+        _req: models_persistence_commands_types::ModelsPersistenceCommandRequest,
+    ) -> Result<models_persistence_commands_types::ModelsPersistenceCommandOutcome, StepError> {
+        Err(unsupported(
+            self.kind(),
+            "models_persistence_command_execute",
+        ))
     }
 
     /// Executes a typed command-completeness, automation parity, canonical DTO, desktop safety
     /// gate, or machine setup library / load-time drift request through this driver's native UI.
     #[allow(clippy::too_many_arguments)]
-    fn p60_execute(
+    fn surface_command_parity_execute(
         &mut self,
         _project: &mut ProjectDocument,
         _model_files: &BTreeMap<String, Vec<u8>>,
         _cad_doc: Option<&CadDocument>,
         _cad_revision: u64,
         _cache: &mut ToolpathCache,
-        _req: p60_types::P60CommandRequest,
-    ) -> Result<p60_types::P60CommandOutcome, StepError> {
-        Err(unsupported(self.kind(), "p60_execute"))
+        _req: surface_command_parity_types::SurfaceCommandParityRequest,
+    ) -> Result<surface_command_parity_types::SurfaceCommandParityOutcome, StepError> {
+        Err(unsupported(self.kind(), "surface_command_parity_execute"))
     }
 
     /// Attempts to apply an invalid stock simulation configuration (`engine`, `backend`, or

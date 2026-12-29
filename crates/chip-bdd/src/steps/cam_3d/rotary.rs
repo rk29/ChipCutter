@@ -12,7 +12,7 @@ use chip_project::{DiagnosticSeverity, ProjectValidationReport, ToolpathCache};
 #[cfg(test)]
 use crate::steps::common::cutting_path_length_mm;
 use crate::{
-    driver::p54_types::P54QueryEnv,
+    driver::measurement_queries_types::DriverQueryEnv,
     registry::{StepError, StepRegistry},
     steps::common::generate_for_project,
     world::BddWorld,
@@ -365,7 +365,7 @@ fn then_indexed_rotary_carries_stock_and_cuts_less(world: &mut BddWorld) -> Resu
         )));
     }
     let empty_files = std::collections::BTreeMap::new();
-    let baseline_env = P54QueryEnv {
+    let baseline_env = DriverQueryEnv {
         project: Some(&baseline_proj),
         cad_doc: Some(&cad_doc),
         primary_model_bytes: model_ref,

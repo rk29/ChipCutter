@@ -920,7 +920,7 @@ mod tests {
             ..Undercut3DParams::default()
         };
 
-        // Verify Undercut3D cusp-height slicing flows through M58 feed_opt & M61 fixture avoidance
+        // Verify Undercut3D cusp-height slicing flows through feed optimization & fixture avoidance
         // Steep ~68° overhang (`dx_y = 2.0` over `dz = 5.0`, `Z ∈ [11..16]`) gives 3+ reachable cusp passes!
         let prof_yz: [(f64, f64); 6] = [
             (0.0, 0.0),

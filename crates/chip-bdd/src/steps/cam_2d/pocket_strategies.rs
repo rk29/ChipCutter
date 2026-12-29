@@ -9,12 +9,14 @@ use crate::{
     context::OpTag,
     driver::{
         DriverRayProbeResult,
-        p54_types::{StockCaliperProbe, StockCaliperReport, stock_ray_report_to_driver_probe},
+        measurement_queries_types::{
+            StockCaliperProbe, StockCaliperReport, stock_ray_report_to_driver_probe,
+        },
     },
     registry::{StepError, StepRegistry},
     steps::{
         cam_2d::facing_and_pocket::verify_rest_report_corners,
-        p54_toolpath_inspector::query_toolpath_inspection_ok,
+        measurement_toolpath_inspector::query_toolpath_inspection_ok,
         params::{CavityEntryMode, PocketAdaptiveOptionKind},
     },
     world::BddWorld,
@@ -78,7 +80,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 1: Open-Channel U-Bracket ───────────────────────────────────────────────────────────
+// ── Open-Channel U-Bracket ───────────────────────────────────────────────────────────
 
 pub fn verify_u_channel_simulated_stock_probes(
     probes: &[DriverRayProbeResult],
@@ -262,7 +264,7 @@ fn then_simulated_stock_clears_u_channel_floor_without_rim_walls(
     verify_u_channel_simulated_stock_probes(&probes, -wall_h)
 }
 
-// ── Scenario 2: Zig-Zag Raster Angles & Perimeter Cleanup ────────────────────────────────────────
+// ── Zig-Zag Raster Angles & Perimeter Cleanup ────────────────────────────────────────
 
 fn then_zig_zag_pocket_honors_angle_and_cleans_perimeter(
     world: &mut BddWorld,
@@ -329,7 +331,7 @@ fn then_zig_zag_pocket_honors_angle_and_cleans_perimeter(
     Ok(())
 }
 
-// ── Scenario 3: Wall-Finish Tangent Leads, Seam Overlap, & Stock-to-Leave ────────────────────────
+// ── Wall-Finish Tangent Leads, Seam Overlap, & Stock-to-Leave ────────────────────────
 
 /// Specification for wall-finish verification.
 #[derive(Debug, Clone, Copy)]
@@ -479,7 +481,7 @@ fn then_rough_only_pocket_omits_wall_finish(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-// ── Scenario 4: Cavity Entry Modes & Narrow-Slot Helical Fallback ────────────────────────────────
+// ── Cavity Entry Modes & Narrow-Slot Helical Fallback ────────────────────────────────
 
 fn verify_linear_ramp_report(
     rep: &ToolpathInspectionReport,
@@ -609,7 +611,7 @@ pub(crate) fn then_narrow_slot_helical_fallback_warns(
     verify_linear_ramp_report(&rep, true, "narrow-slot-helical-fallback")
 }
 
-// ── Scenario 5: Multi-Depth Stepdowns & Retract Policies ─────────────────────────────────────────
+// ── Multi-Depth Stepdowns & Retract Policies ─────────────────────────────────────────
 
 fn then_even_stepdown_minimum_retract_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.op_by_tag(OpTag::EvenStepdownMinRetract)?;
@@ -723,7 +725,7 @@ fn then_uneven_stepdown_full_clearance_verified(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-// ── Scenario 6: Analytical Previous-Tool 2D Rest Pocket ──────────────────────────────────────────
+// ── Analytical Previous-Tool 2D Rest Pocket ──────────────────────────────────────────
 
 fn then_analytical_previous_tool_rest_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.op_by_tag(OpTag::AnalyticalRestPocket)?;
@@ -767,7 +769,7 @@ fn then_analytical_previous_tool_rest_verified(world: &mut BddWorld) -> Result<(
     verify_rest_report_corners(&rep, size.x, size.y, 0.5 * prev_d)
 }
 
-// ── Scenario 7: 2D Adaptive Cut Direction, Radial Chip-Thinning, & Micro-Lift ────────────────────
+// ── 2D Adaptive Cut Direction, Radial Chip-Thinning, & Micro-Lift ────────────────────
 
 fn then_adaptive_option_verified(
     world: &mut BddWorld,
@@ -838,7 +840,7 @@ fn then_adaptive_option_verified(
     }
 }
 
-// ── Scenario 8: Invalid Pocket Inputs (EmptySelection & Oversized Stepover) ──────────────────────
+// ── Invalid Pocket Inputs (EmptySelection & Oversized Stepover) ──────────────────────
 
 /// Verifies empty-selection 2D pocket fails with an EmptySelection error.
 pub fn verify_empty_selection_pocket_error(errors: &[(String, String)]) -> Result<(), StepError> {

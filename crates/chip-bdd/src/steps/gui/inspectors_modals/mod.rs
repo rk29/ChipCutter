@@ -498,11 +498,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
     // Workholding wizards & Mesh/Vector import modals (Scenario Outlines)
     reg.when_template(
-        "I open and apply the {wizard:WorkholdingWizardParam} workholding wizard dialog",
+        "I open and apply the {wizard:WorkholdingWizardKind} workholding wizard dialog",
         when_run_single_workholding_wizard,
     );
     reg.then_template(
-        "the {wizard:WorkholdingWizardParam} wizard dialog stays within 1 px drift across 10 frames and applies its {expected:WorkholdingWizardParam} setup geometry",
+        "the {wizard:WorkholdingWizardKind} wizard dialog stays within 1 px drift across 10 frames and applies its {expected:WorkholdingWizardKind} setup geometry",
         then_verify_single_workholding_wizard,
     );
     reg.when_template(
@@ -813,7 +813,7 @@ fn then_undo_restores_passes_3d_rotary(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-// ── Scenario 1: 2.5D & Specialty Operation Pass Tabs ─────────────────────────────────────────────
+// ── 2.5D & Specialty Operation Pass Tabs ─────────────────────────────────────────────
 
 fn given_workspace_project_25d_and_specialty(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_workspace_project_25d_and_specialty")?;
@@ -1075,7 +1075,7 @@ fn then_verify_passes_25d_stepdown_edit(world: &mut BddWorld) -> Result<(), Step
     verify_passes_25d_stepdown_edit(cap)
 }
 
-// ── Scenario 2: 3D Surface & 4-Axis Rotary Pass Tabs ─────────────────────────────────────────────
+// ── 3D Surface & 4-Axis Rotary Pass Tabs ─────────────────────────────────────────────
 
 fn given_workspace_project_3d_and_rotary(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_workspace_project_3d_and_rotary")?;
@@ -1331,7 +1331,7 @@ fn then_verify_passes_3d_stepover_edit(world: &mut BddWorld) -> Result<(), StepE
     verify_passes_3d_stepover_edit(cap)
 }
 
-// ── Scenario 3: Shared Operation Inspector Tabs & Machinability Advisor One-Click Fix ────────────
+// ── Shared Operation Inspector Tabs & Machinability Advisor One-Click Fix ────────────
 
 fn given_workspace_project_with_machinability_hazard(
     world: &mut BddWorld,
@@ -1650,7 +1650,7 @@ fn then_verify_advisor_fix_applied(world: &mut BddWorld) -> Result<(), StepError
     verify_advisor_fix_applied(cap)
 }
 
-// ── Scenario 4: Setup Inspector All Tabs ─────────────────────────────────────────────────────────
+// ── Setup Inspector All Tabs ─────────────────────────────────────────────────────────
 
 fn given_workspace_project_for_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_workspace_project_for_setup_all_tabs")?;

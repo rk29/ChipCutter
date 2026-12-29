@@ -1,4 +1,4 @@
-//! Vise-to-Fixture-Plate Dowel Flip Workflow Wizard (`chip-project`, Milestone 108).
+//! Vise-to-Fixture-Plate Dowel Flip Workflow Wizard (`chip-project`).
 //!
 //! Automates rough-stock multi-setup machining on modular fixture plates (SMW metric/imperial/micro
 //! and custom grids):

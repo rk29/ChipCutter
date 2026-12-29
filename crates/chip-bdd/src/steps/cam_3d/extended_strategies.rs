@@ -41,7 +41,7 @@ use crate::{
     },
     registry::{StepError, StepRegistry},
     steps::{
-        common::sketch_layer_all, p54_toolpath_inspector::query_toolpath_inspection_ok,
+        common::sketch_layer_all, measurement_toolpath_inspector::query_toolpath_inspection_ok,
         params::OpPassModifier,
     },
     world::BddWorld,
@@ -77,7 +77,7 @@ pub(super) fn motion_is_cutting(m: &chip_cam::SegmentMotion3D) -> bool {
     )
 }
 
-/// State for Scenario 1 (`3d-pencil`).
+/// State for (`3d-pencil`).
 #[derive(Debug, Clone)]
 pub struct PencilValleyState {
     pub op_idx: usize,
@@ -86,7 +86,7 @@ pub struct PencilValleyState {
     pub num_offset_passes: u32,
 }
 
-/// State for Scenario 2 (`3d-parallel` cross-pass + `3d-scallop` constant-cusp inside-out).
+/// State for (`3d-parallel` cross-pass + `3d-scallop` constant-cusp inside-out).
 #[derive(Debug, Clone)]
 pub struct ParallelScallopExtendedState {
     pub parallel_op_idx: Option<usize>,
@@ -96,7 +96,7 @@ pub struct ParallelScallopExtendedState {
     pub max_slope_deg: f64,
 }
 
-/// State for Scenario 3 (`rotary-wrap`).
+/// State for (`rotary-wrap`).
 #[derive(Debug, Clone)]
 pub struct RotaryWrapExtendedState {
     pub op_idx: usize,
@@ -106,7 +106,7 @@ pub struct RotaryWrapExtendedState {
     pub tool_radius_mm: f64,
 }
 
-/// State for Scenario 4 (keyway + side-groove + external dovetail rail).
+/// State for (keyway + side-groove + external dovetail rail).
 #[derive(Debug, Clone, Default)]
 pub struct ExtendedUndercutsState {
     pub stock_half_x_mm: f64,
@@ -117,7 +117,7 @@ pub struct ExtendedUndercutsState {
     pub external_rail_op_idx: Option<usize>,
 }
 
-/// State for Scenario 5 (left-hand conventional multi-pass spring metric thread mill).
+/// State for (left-hand conventional multi-pass spring metric thread mill).
 #[derive(Debug, Clone)]
 pub struct LeftHandThreadState {
     pub op_idx: usize,
@@ -128,7 +128,7 @@ pub struct LeftHandThreadState {
     pub spring_passes: u32,
 }
 
-/// State for Scenario 6 (facing + spot/simple/auto drill + modeled-face chamfer + spiral wear contour).
+/// State for (facing + spot/simple/auto drill + modeled-face chamfer + spiral wear contour).
 #[derive(Debug, Clone, Default)]
 pub struct MultiStrategySuiteState {
     pub facing_op_idx: Option<usize>,
@@ -142,7 +142,7 @@ pub struct MultiStrategySuiteState {
     pub contour_op_idx: Option<usize>,
 }
 
-/// State for Scenario 8 (multi-pass spring 3D deburr + cusp-driven 3D undercut).
+/// State for (multi-pass spring 3D deburr + cusp-driven 3D undercut).
 #[derive(Debug, Clone, Default)]
 pub struct ExtendedDeburrUndercutState {
     pub deburr_op_idx: Option<usize>,
@@ -295,7 +295,7 @@ pub(crate) fn apply_extended_cam_modifier(
     }
 }
 
-// ── Scenario 1: 3D Pencil Valley Cleanup ─────────────────────────────────────────────────────────
+// ── 3D Pencil Valley Cleanup ─────────────────────────────────────────────────────────
 
 fn apply_pencil_valley_cleanup(world: &mut BddWorld) -> Result<(), StepError> {
     let (_setup_idx, op_idx) = world.cursor.require_op_coords()?;
@@ -442,7 +442,7 @@ fn then_pencil_valley_traces_cleanly(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-// ── Scenario 2: 3D Parallel Cross-Pass & 3D Scallop Constant-Cusp Inside-Out ─────────────────────
+// ── 3D Parallel Cross-Pass & 3D Scallop Constant-Cusp Inside-Out ─────────────────────
 
 fn apply_parallel_cross_pass_slope(world: &mut BddWorld) -> Result<(), StepError> {
     let (_setup_idx, op_idx) = world.cursor.require_op_coords()?;
@@ -673,7 +673,7 @@ fn then_scallop_constant_cusp_inside_out(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-// ── Scenario 3: Wrapped 4-Axis Rotary Sketch Pocket ──────────────────────────────────────────────
+// ── Wrapped 4-Axis Rotary Sketch Pocket ──────────────────────────────────────────────
 
 fn apply_wrapped_cylindrical_sketch(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
@@ -785,7 +785,7 @@ fn then_wrapped_rotary_maps_sketch_accurately(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-// ── Scenario 4: Keyway (EntryBoreCenter + Preset), SideGroove, & External Dovetail Rail ──────────
+// ── Keyway (EntryBoreCenter + Preset), SideGroove, & External Dovetail Rail ──────────
 
 fn ensure_undercut_suite_stock(world: &mut BddWorld) -> Result<(f64, f64, String), StepError> {
     let setup_idx = world.cursor.require_setup_idx()?;
@@ -1197,7 +1197,7 @@ fn then_external_rail_enters_in_open_air(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-// ── Scenario 5: Left-Hand Conventional Multi-Pass Spring Metric Thread Mill ────────────────────────
+// ── Left-Hand Conventional Multi-Pass Spring Metric Thread Mill ────────────────────────
 
 fn apply_left_hand_metric_thread(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;

@@ -1,4 +1,4 @@
-//! 3D Machining Boundary `Then` assertions (`machining_boundaries_25d_and_3d.feature` Scenarios 6–9):
+//! 3D Machining Boundary `Then` assertions (`machining_boundaries_25d_and_3d.feature` ):
 //! `ModelBoundingBox` signed per-side offsets & collapse guard, `Undercut3D` `SelectedRegions`,
 //! and `Deburr3D` auto-detected `SelectedRegions`.
 
@@ -13,7 +13,8 @@ use crate::{
     context::{OpTag, SetupTag},
     registry::{StepError, StepRegistry},
     steps::{
-        p54_toolpath_inspector::query_toolpath_inspection_ok, params::UndercutContainmentMode,
+        measurement_toolpath_inspector::query_toolpath_inspection_ok,
+        params::UndercutContainmentMode,
     },
     world::BddWorld,
 };

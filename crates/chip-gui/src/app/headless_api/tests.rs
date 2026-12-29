@@ -540,7 +540,7 @@ fn headless_fusion_import_validation_machinability_and_zero_home_mutation() {
 }
 
 #[test]
-fn headless_m104b_op_edit_suppress_feeds_typography_and_filtered_generate() {
+fn headless_op_edit_suppress_feeds_typography_and_filtered_generate() {
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless(&ctx);
     let pure2d = build_pure2d_router_panel_demo_project(None, &app.global_tools.tools);
@@ -667,7 +667,7 @@ fn headless_m104b_op_edit_suppress_feeds_typography_and_filtered_generate() {
 }
 
 #[test]
-fn m109_headless_fixture_plate_pins_clamps_probed_wcs_and_wizard() {
+fn headless_fixture_plate_pins_clamps_probed_wcs_and_wizard() {
     let (mut app, _tmp, step_path) = headless_app_with_sample_step("chipcutter_m109_headless");
 
     // 1. Add SMW 1/2" alternating-checkerboard plate headlessly to verify odd/even slot snapping
@@ -756,7 +756,7 @@ fn m109_headless_fixture_plate_pins_clamps_probed_wcs_and_wizard() {
 }
 
 #[test]
-fn m128_headless_add_rotary_module_fixture_syncs_viewport_and_supports_undo() {
+fn headless_add_rotary_module_fixture_syncs_viewport_and_supports_undo() {
     use chip_cam::{RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation};
 
     let (mut app, _tmp, _step_path) = headless_app_with_sample_step("chipcutter_m128_rotary");
@@ -783,7 +783,7 @@ fn m128_headless_add_rotary_module_fixture_syncs_viewport_and_supports_undo() {
 }
 
 #[test]
-fn p45_m7_all_setup_stock_fixture_and_wcs_variants_render_cleanly_without_exotic_glyphs() {
+fn all_setup_stock_fixture_and_wcs_variants_render_cleanly_without_exotic_glyphs() {
     use chip_cam::{
         BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, FixturePlateClamp,
         FixturePlatePin, FixturePlatePreset, GridCoord, InceptionJawMode, PinWcsZDatum,
@@ -998,7 +998,7 @@ fn p45_m7_all_setup_stock_fixture_and_wcs_variants_render_cleanly_without_exotic
 }
 
 #[test]
-fn p45_m7_all_cutter_geometry_variants_render_cleanly_in_tool_library() {
+fn all_cutter_geometry_variants_render_cleanly_in_tool_library() {
     use chip_math::DisplayUnit;
     use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
 

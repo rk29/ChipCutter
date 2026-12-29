@@ -1083,7 +1083,7 @@ pub fn compute_setup_carryover_digest(
 /// Returns `true` when `setup.operations[op_idx]` uses `RestMachiningMode::FromPrecedingOperations`
 /// inside a rotary-enabled Setup and at least one resolved preceding operation runs at a different
 /// rotary index angle (or is rotary-native / cylindrical-wrapped), requiring in-setup volumetric
-/// [`chip_sim::TriDexelStock`] carryover (`M73`).
+/// [`chip_sim::TriDexelStock`] carryover.
 pub fn op_needs_in_setup_rotary_carryover(setup: &Setup, op_idx: usize) -> bool {
     if !setup.rotary.is_enabled() {
         return false;

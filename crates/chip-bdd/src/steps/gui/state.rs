@@ -284,12 +284,12 @@ pub struct GuiState {
     pub pocket_inspector: super::PocketInspectorParityCapture,
     pub inspectors_modals: super::GuiInspectorsModalsCapture,
     pub workspace_gizmos: super::GuiWorkspaceGizmosCapture,
-    pub formula_p45: super::formula_functions_p45::FormulaFunctionsP45State,
-    pub mcp_bridge_p45: super::mcp_bridge_p45::McpBridgeWorkflowCapture,
-    pub viewport_capture_p45: super::viewport_capture_p45::ViewportCaptureStateP45,
-    pub desktop_ux_p45: super::desktop_ux_p45::DesktopUxP45State,
-    pub inspectors_r3_p45: super::inspectors_r3_p45::InspectorsR3P45State,
-    pub shell_panels_r4: super::shell_panels_r4_p45::ShellPanelsR4State,
+    pub formula_p45: super::formula_functions::FormulaFunctionsP45State,
+    pub mcp_bridge: super::mcp_bridge::McpBridgeWorkflowCapture,
+    pub viewport_capture: super::viewport_capture::ViewportCaptureStateP45,
+    pub desktop_ux: super::desktop_ux::DesktopUxP45State,
+    pub inspector_coverage: super::inspector_coverage::InspectorsR3P45State,
+    pub shell_panels_r4: super::shell_panels_coverage::ShellPanelsR4State,
 }
 
 impl GuiState {

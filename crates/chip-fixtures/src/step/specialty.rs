@@ -64,7 +64,7 @@ pub fn sample_overhang_flange_step() -> std::result::Result<String, SampleStepEr
 }
 
 /// Builds a clean, watertight `100 × 80 × 28 mm` aluminum manifold/fixture block STEP solid for
-/// Milestone 67 showcasing all Phase 18 expanded machining features simultaneously:
+/// Showcase solid combining all undercut and 3D deburr machining features simultaneously:
 /// - **Through DIN 650 M8 T-Slot channel** along `X ∈ [0, 100]` centered at `Y = 20.0 mm`:
 ///   `8.5 mm` vertical throat (`Z = 20.0..28.0`) above a `14.5 mm × 6.0 mm` undercut head (`Z = 14.0..20.0`),
 /// - **Through `60°` Dovetail guideway slot** along `X ∈ [0, 100]` centered at `Y = 52.0 mm`:
@@ -306,7 +306,7 @@ pub fn sample_dovetail_rail_keyway_step_bytes() -> std::result::Result<Vec<u8>, 
 }
 
 /// Builds a watertight `70 × 30 × 30 mm` 4-sided sculpted prismatic bar STEP solid centered on the
-/// `X` (`A`) rotary axis (`X ∈ [-35, +35]`, `Y ∈ [-15, +15]`, `Z ∈ [-15, +15]`) for Phase 23
+/// `X` (`A`) rotary axis (`X ∈ [-35, +35]`, `Y ∈ [-15, +15]`, `Z ∈ [-15, +15]`) for indexed 4-sided bar showcase
 /// (`indexed-model-bounds`), featuring unmistakable distinct geometry on every cardinal side:
 /// - **`0°` (`+Z` face):** Raised `10 mm` central longitudinal rib (`Z = +15`) flanked by stepped
 ///   shoulders (`Z = +11`),
@@ -375,7 +375,7 @@ pub fn sample_indexed_4sided_bar_step_bytes() -> std::result::Result<Vec<u8>, Sa
 }
 
 /// Builds a deterministic 2-body ISO 10303-21 STEP assembly (`BodyId(0)` + `BodyId(1)`) for
-/// Milestone 132 (`multi-setup-oriented-stock`):
+/// Showcase (`multi-setup-oriented-stock`):
 /// - **`BodyId(0)` (Target Housing Block):** `70 × 50 × 20 mm` (`X ∈ [0, 70], Y ∈ [0, 50], Z ∈ [0, 20]`)
 ///   with a centered `42 × 30 × 8 mm` rectangular pocket (`X ∈ [14, 56], Y ∈ [10, 40], Z_floor = 12`).
 /// - **`BodyId(1)` (Companion Spacer):** `22 × 22 × 12 mm` (`X ∈ [86, 108], Y ∈ [14, 36], Z ∈ [0, 12]`)
@@ -432,7 +432,7 @@ pub fn sample_multibody_oriented_part_step_bytes() -> std::result::Result<Vec<u8
 }
 
 /// Builds a deterministic `90 × 65 × 22 mm` prismatic STEP inspection & machining block for
-/// Milestone 132 (`reach-measure-bosses`):
+/// Showcase (`reach-measure-bosses`):
 /// - Outer `90 × 65 × 16 mm` deck with a `30°` angled reference chamfer corner (`(78, 0) -> (90, 6.928)`)
 ///   for `Measure (M)` dihedral-angle checks.
 /// - Proud central top boss (`30 × 22 × 6 mm`, `X ∈ [28, 58], Y ∈ [22, 44], Z ∈ [16, 22]`) for

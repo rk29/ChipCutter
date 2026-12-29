@@ -2,8 +2,8 @@
 //! zero-external-dependency `stdio` & Streamable HTTP transports, transport security guards,
 //! shared [`McpBackend`] trait, [`McpSessionExecutor`], and standalone [`HeadlessMcpBackend`].
 //!
-//! Shared between standalone headless CLI (`chipcutter mcp`, M138) and embedded desktop GUI
-//! (`chip-gui`, M139).
+//! Shared between standalone headless CLI (`chipcutter mcp`) and embedded desktop GUI
+//! (`chip-gui`).
 
 pub mod backend;
 pub mod base64;

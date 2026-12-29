@@ -1,5 +1,5 @@
 //! Deterministic negative-assertion unit tests proving every `Then` verifier in
-//! `steps::p60_parity` accepts valid observations and fails on missing, inverted, or defective
+//! `steps::surface_command_parity` accepts valid observations and fails on missing, inverted, or defective
 //! state.
 
 use chip_cad::MeshUnitKind;
@@ -20,12 +20,16 @@ use chip_tools::{ToolId, default_starter_tool_library};
 use serde_json::Value;
 
 use crate::{
-    driver::p60_types::{
+    driver::surface_command_parity_types::{
         AdvisorFixScopeObs, CUSTOM_GLOBAL_TOOL_ID, CanonicalDtoObs, CliCompletenessObs,
         DesktopSafetyGateObs, MachineLibraryObs, McpParityObs,
     },
     steps::{
-        p60_parity::{
+        params::{
+            CanonicalDtoReportKind, CliCompletenessFault, CliKeepoutCompletenessAction,
+            CliSketchCompletenessAction, CliWorkholdingCompletenessAction, MachineSetupCatalogKind,
+        },
+        surface_command_parity::{
             cli_completeness::{
                 verify_cli_completeness_fault_rejected, verify_cli_keepout_persisted,
                 verify_cli_materialized_preset_present, verify_cli_model_unit_override_persisted,
@@ -50,10 +54,6 @@ use crate::{
                 verify_mcp_filtered_advisor_single_op, verify_mcp_fixture_clearance_matches,
                 verify_mcp_missing_fixture_rejected,
             },
-        },
-        params::{
-            CanonicalDtoReportKind, CliCompletenessFault, CliKeepoutCompletenessAction,
-            CliSketchCompletenessAction, CliWorkholdingCompletenessAction, MachineSetupCatalogKind,
         },
     },
 };

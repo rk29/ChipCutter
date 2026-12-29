@@ -13,7 +13,7 @@ use crate::{
     context::OpTag,
     driver::{
         DriverAllSetupsSimRequest, DriverSimSetupRequest,
-        p54_types::{StockCaliperProbe, StockCaliperReport},
+        measurement_queries_types::{StockCaliperProbe, StockCaliperReport},
     },
     registry::{StepError, StepRegistry},
     steps::params::{
@@ -280,14 +280,13 @@ fn execute_stock_simulation(
             }
         }
         world.driver_sim_results = vec![sim];
-        if world.p49.groove_cutter.is_some() {
-            world.p49.groove_cpu_sim = Some(summary.clone_summary());
-            let cpu_w =
-                crate::steps::p49_tapered_cutters::probe_groove_top_width_via_driver(world)?;
-            world.p49.groove_cpu_measured_width_mm = Some(cpu_w);
+        if world.tapered_cutters.groove_cutter.is_some() {
+            world.tapered_cutters.groove_cpu_sim = Some(summary.clone_summary());
+            let cpu_w = crate::steps::tapered_cutters::probe_groove_top_width_via_driver(world)?;
+            world.tapered_cutters.groove_cpu_measured_width_mm = Some(cpu_w);
         }
         if has_p49_rotary_op {
-            world.p49.rotary_cpu_sim = Some(summary);
+            world.tapered_cutters.rotary_cpu_sim = Some(summary);
         }
         return Ok(());
     }
@@ -332,21 +331,21 @@ fn execute_stock_simulation(
         world.driver_sim_results = vec![sim];
     }
 
-    if world.p49.groove_cutter.is_some() {
-        let measured = crate::steps::p49_tapered_cutters::probe_groove_top_width_via_driver(world)?;
+    if world.tapered_cutters.groove_cutter.is_some() {
+        let measured = crate::steps::tapered_cutters::probe_groove_top_width_via_driver(world)?;
         if summary.backend_is_gpu {
-            world.p49.groove_gpu_sim = Some(summary.clone_summary());
-            world.p49.groove_gpu_measured_width_mm = Some(measured);
+            world.tapered_cutters.groove_gpu_sim = Some(summary.clone_summary());
+            world.tapered_cutters.groove_gpu_measured_width_mm = Some(measured);
         } else {
-            world.p49.groove_cpu_sim = Some(summary.clone_summary());
-            world.p49.groove_cpu_measured_width_mm = Some(measured);
+            world.tapered_cutters.groove_cpu_sim = Some(summary.clone_summary());
+            world.tapered_cutters.groove_cpu_measured_width_mm = Some(measured);
         }
     }
     if has_p49_rotary_op {
         if summary.backend_is_gpu {
-            world.p49.rotary_gpu_sim = Some(summary);
+            world.tapered_cutters.rotary_gpu_sim = Some(summary);
         } else {
-            world.p49.rotary_cpu_sim = Some(summary);
+            world.tapered_cutters.rotary_cpu_sim = Some(summary);
         }
     }
 
@@ -628,7 +627,7 @@ pub fn verify_zero_rapid_into_stock_in_results(
 
 fn query_simulated_setups_metrics(
     world: &mut BddWorld,
-) -> Result<Vec<crate::driver::p54_types::SimulationMetricsReport>, StepError> {
+) -> Result<Vec<crate::driver::measurement_queries_types::SimulationMetricsReport>, StepError> {
     let setup_count = world.project_doc().map_or(0, |p| p.setups.len());
     let indices: Vec<usize> =
         if world.driver_sim_results.len() > 1 && setup_count >= world.driver_sim_results.len() {

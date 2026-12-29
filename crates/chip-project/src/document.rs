@@ -1521,7 +1521,7 @@ mod tests {
         let flat6 = starter.tools[0].clone(); // has 6061, plywood, delrin, steel1018 (NO brass!)
         let ball6 = starter.tools[3].clone(); // has ONLY al6061_groove
 
-        let mut doc = ProjectDocument::new("M125 Preset Workflow");
+        let mut doc = ProjectDocument::new("Derived Preset Workflow");
         doc.ensure_tool_embedded(&flat6);
         doc.ensure_tool_embedded(&ball6);
 

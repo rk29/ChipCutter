@@ -1,5 +1,5 @@
 //! Live **Machinability & Safety** advisor card for the Operation Inspector (`[Tool]` card +
-//! `[Passes]` alert banner) and shared setup/browser evaluation helpers (`chip-gui`, Milestone 96).
+//! `[Passes]` alert banner) and shared setup/browser evaluation helpers (`chip-gui`).
 
 use chip_cam::{MachinabilityFix, MachinabilitySeverity, OperationMachinabilityReport};
 pub use chip_project::{evaluate_operation_machinability, evaluate_setup_machinability};

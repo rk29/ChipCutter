@@ -1375,7 +1375,7 @@ pub fn starter_dovetail_60deg_12mm() -> Tool {
 
 /// Returns the starter catalog of relieved-neck undercut cutters (`Lollipop`, `Slot / T-Slot`,
 /// and `Dovetail`) kept separate from [`default_starter_tool_library`] so existing `T1..T10`
-/// indices and Phase 1–5 golden G-code snapshots remain byte-for-byte unchanged.
+/// indices and baseline golden G-code snapshots remain byte-for-byte unchanged.
 pub fn starter_undercut_tools() -> Vec<Tool> {
     vec![
         starter_lollipop_6mm(),

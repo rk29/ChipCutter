@@ -16,10 +16,10 @@ use super::verify::{
     verify_diagnostics_report_issue, verify_report_lollipop_neck_clipping_and_open_air,
 };
 use crate::{
-    driver::p54_types::{StockCaliperProbe, StockCaliperReport},
+    driver::measurement_queries_types::{StockCaliperProbe, StockCaliperReport},
     registry::{StepError, StepRegistry},
     steps::{
-        common::twist_drill, p54_toolpath_inspector::query_toolpath_inspection_ok,
+        common::twist_drill, measurement_toolpath_inspector::query_toolpath_inspection_ok,
         params::ThreadMillFault,
     },
     world::BddWorld,

@@ -36,7 +36,7 @@ pub struct MachineManagerActions {
     pub machines_modified: bool,
 }
 
-/// Persistent UI state for the floating **Machine Manager** modal (`M31`).
+/// Persistent UI state for the floating **Machine Manager** modal.
 #[derive(Debug)]
 pub struct MachineManagerModalState {
     pub open: bool,

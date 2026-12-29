@@ -17,8 +17,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<DowelPinZDatum>();
     reg.register_param::<InvalidCarryoverRef>();
     reg.register_param::<ThroughHoleFillBehavior>();
-    reg.register_param::<WorkholdingFixturePreset>();
-    reg.register_param::<WorkholdingWizardKind>();
     reg.register_param::<FixedStockFault>();
     reg.register_param::<PartStockConfig>();
     reg.register_param::<PoseRotationMode>();
@@ -359,82 +357,6 @@ impl StepParam for ThroughHoleFillBehavior {
         match token {
             "filling-through-holes-machines-inside" => Some(Self::FilledMachinesInside),
             "keeping-through-holes-unfilled-skips" => Some(Self::UnfilledSkips),
-            _ => None,
-        }
-    }
-}
-
-// ── WorkholdingFixturePreset ─────────────────────────────────────────────────────────────────────
-
-/// Workholding fixture preset added to a setup across workholding scenarios.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkholdingFixturePreset {
-    VBlockWithOverheadClamp,
-    LowProfileViseStepJaws,
-    LowProfileVise,
-    MatchedParallels,
-    SetupBlocks123,
-    RotaryModuleWithChuckAndTailstock,
-    DefaultMetricFixturePlate,
-    FixturePlateWithPinsAndClamps,
-}
-
-impl StepParam for WorkholdingFixturePreset {
-    const TYPE_NAME: &'static str = "WorkholdingFixturePreset";
-    const VARIANTS: &'static [&'static str] = &[
-        "v-block-with-overhead-clamp",
-        "low-profile-vise-step-jaws",
-        "low-profile-vise",
-        "matched-machinist-parallels",
-        "setup-blocks-1-2-3",
-        "rotary-module-with-chuck-and-tailstock",
-        "default-metric-fixture-plate",
-        "fixture-plate-with-pins-and-clamps",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "v-block-with-overhead-clamp" => Some(Self::VBlockWithOverheadClamp),
-            "low-profile-vise-step-jaws" => Some(Self::LowProfileViseStepJaws),
-            "low-profile-vise" => Some(Self::LowProfileVise),
-            "matched-machinist-parallels" => Some(Self::MatchedParallels),
-            "setup-blocks-1-2-3" => Some(Self::SetupBlocks123),
-            "rotary-module-with-chuck-and-tailstock" => {
-                Some(Self::RotaryModuleWithChuckAndTailstock)
-            }
-            "default-metric-fixture-plate" => Some(Self::DefaultMetricFixturePlate),
-            "fixture-plate-with-pins-and-clamps" => Some(Self::FixturePlateWithPinsAndClamps),
-            _ => None,
-        }
-    }
-}
-
-// ── WorkholdingWizardKind ────────────────────────────────────────────────────────────────────────
-
-/// Workholding automation wizard executed on a setup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkholdingWizardKind {
-    FlipJig,
-    AutoSoftJaw,
-    ModularFixturePlateFlip,
-    ViseToFixturePlateDowelFlip,
-}
-
-impl StepParam for WorkholdingWizardKind {
-    const TYPE_NAME: &'static str = "WorkholdingWizardKind";
-    const VARIANTS: &'static [&'static str] = &[
-        "flip-jig",
-        "auto-soft-jaw",
-        "modular-fixture-plate-flip",
-        "vise-to-fixture-plate-dowel-flip",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "flip-jig" => Some(Self::FlipJig),
-            "auto-soft-jaw" => Some(Self::AutoSoftJaw),
-            "modular-fixture-plate-flip" => Some(Self::ModularFixturePlateFlip),
-            "vise-to-fixture-plate-dowel-flip" => Some(Self::ViseToFixturePlateDowelFlip),
             _ => None,
         }
     }

@@ -18,7 +18,7 @@ use crate::protocol::CallToolResult;
 pub const DEFAULT_HTTP_HOST: &str = "127.0.0.1";
 /// Default Streamable HTTP port for standalone `chipcutter mcp --transport http`.
 pub const DEFAULT_STANDALONE_HTTP_PORT: u16 = 7842;
-/// Default Streamable HTTP port for embedded `chip-gui` MCP server (M139).
+/// Default Streamable HTTP port for embedded `chip-gui` MCP server.
 pub const DEFAULT_GUI_HTTP_PORT: u16 = 7843;
 
 /// Maximum allowed HTTP request header section size (`16 KiB`).

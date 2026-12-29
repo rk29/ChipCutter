@@ -1,5 +1,5 @@
 //! Full-assembly swept-cutter vs. 3D workholding fixture `FlatBvh` collision kernel and
-//! automatic safe-rapid / non-cutting link routing (`M61`).
+//! automatic safe-rapid / non-cutting link routing.
 //!
 //! All calculations operate in exact `f64` Setup WCS millimeters against [`ResolvedFixtureSolid`]
 //! watertight triangle meshes and their [`chip_bvh::FlatBvh`] spatial indexes—strictly UI-agnostic.

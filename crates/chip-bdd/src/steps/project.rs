@@ -92,11 +92,11 @@ pub struct ProjectState {
     pub active_validation_dir: Option<PathBuf>,
 
     // Legacy schema v1/v2 migration, Fusion JSON, bundle security matrix & sample catalog (`p44-m4`)
-    pub p44_m4: super::project_p44::ProjectP44State,
+    pub p44_m4: super::project_bundles_and_imports::ProjectP44State,
 
     // Background dispatch, selective cache reuse, validation faults, backplot bindings & pure-2D (`p45-m3`)
-    pub p45_m3: super::project_dispatch_cache_p45::ProjectDispatchCacheP45State,
-    pub p45_m3_extra: super::project_coverage_p45::ProjectCoverageP45State,
+    pub p45_m3: super::project_dispatch_cache::ProjectDispatchCacheP45State,
+    pub p45_m3_extra: super::project_coverage::ProjectCoverageP45State,
 }
 
 impl ProjectState {

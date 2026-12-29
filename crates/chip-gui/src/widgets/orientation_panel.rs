@@ -1,4 +1,4 @@
-//! Shared rigid 3D orientation & placement Inspector widget (`08-ui-viewport.md`, M131).
+//! Shared rigid 3D orientation & placement Inspector widget (`08-ui-viewport.md`).
 //!
 //! Used by both Setup Inspector **Model Orientation & Placement (This Setup)** (`wcs_tab.rs`)
 //! and **Stock Orientation & Placement** (`stock_tab.rs`) so both surfaces share an identical two-column `inspector_grid` vocabulary, plain ASCII labels (zero exotic

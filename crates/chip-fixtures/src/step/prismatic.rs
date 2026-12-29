@@ -431,7 +431,7 @@ pub fn sample_threaded_manifold_step() -> std::result::Result<String, SampleStep
     serialize_solid_step(solid, "18-threaded-manifold.step", TIMESTAMP_STANDARD)
 }
 
-/// Builds a watertight `100 × 70 × 18 mm` machined aluminum plate STEP solid for Phase 23
+/// Builds a watertight `100 × 70 × 18 mm` machined aluminum plate STEP solid for avoid/keep-out showcase
 /// (`keepout-clamps`) featuring:
 /// - **Outer flange (`100 × 70 × 10 mm`, `Z = 0..10 mm`)** with four `R = 8 mm` filleted corners
 ///   for smooth `G2`/`G3` outer contouring while two toe clamps overhang the `-X` and `+X` edges,

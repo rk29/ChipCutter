@@ -1,4 +1,4 @@
-//! 3D Machining Boundary `Then` assertions (`machining_boundaries_25d_and_3d.feature` Scenarios 1–5):
+//! 3D Machining Boundary `Then` assertions (`machining_boundaries_25d_and_3d.feature` ):
 //! `ModelSilhouette`, empty `SelectedRegions` fallback warning, `Adaptive3D` containment &
 //! cylindrical stock, and `ModelSilhouette` fill through-holes toggle.
 
@@ -14,7 +14,7 @@ use crate::{
     context::{OpTag, SetupTag},
     registry::{StepError, StepRegistry},
     steps::{
-        p54_toolpath_inspector::query_toolpath_inspection_ok,
+        measurement_toolpath_inspector::query_toolpath_inspection_ok,
         params::{BoxContainmentMode, ThroughHoleFillBehavior},
     },
     world::BddWorld,

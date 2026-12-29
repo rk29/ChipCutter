@@ -1,6 +1,6 @@
 //! Pure-Rust, zero-`unsafe` RFC 4648 standard Base64 encoder and decoder.
 //!
-//! Used by `chip-mcp` (and M139's embedded GUI `gui_capture_viewport`) to encode
+//! Used by `chip-mcp` (and embedded GUI `gui_capture_viewport`) to encode
 //! PNG viewport images into MCP `image` content blocks without external crates.
 
 use thiserror::Error;

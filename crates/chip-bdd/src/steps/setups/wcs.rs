@@ -1,4 +1,4 @@
-//! WCS orientation & origin BDD steps (Domain 3, Scenarios 1 & 2).
+//! WCS orientation & origin BDD steps.
 
 use chip_cad::SelectionBinding;
 #[cfg(test)]
@@ -279,7 +279,7 @@ pub(super) fn then_validation_fails_with_wcs_error(world: &mut BddWorld) -> Resu
     let insp_res = world.query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?;
     if !matches!(
         insp_res,
-        Err(crate::driver::p54_types::QueryError::SetupResolutionFailed { .. })
+        Err(crate::driver::measurement_queries_types::QueryError::SetupResolutionFailed { .. })
     ) {
         return Err(StepError::Assertion(format!(
             "expected query_setup_inspection to return SetupResolutionFailed for pure-2D 3D-CAD-feature WCS, got {insp_res:?}"

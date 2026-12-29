@@ -385,7 +385,7 @@ impl McpDriver {
 
         let empty_files = std::collections::BTreeMap::new();
         let empty_cache = chip_project::ToolpathCache::new(1);
-        let env = crate::driver::p54_types::P54QueryEnv {
+        let env = crate::driver::measurement_queries_types::DriverQueryEnv {
             project: Some(project),
             cad_doc: Some(cad_doc),
             primary_model_bytes: model_bytes,

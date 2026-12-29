@@ -1,5 +1,5 @@
 //! Fixed-height top project tab bar rendered directly below `chip_toolbar` whenever at least one
-//! [`crate::app::tabs::ProjectTab`] is open (`p47-m3`).
+//! [`crate::app::tabs::ProjectTab`] is open.
 //!
 //! Guardrails:
 //! - Exact fixed height [`PROJECT_TAB_BAR_HEIGHT`] (`28.0 px`) across 1..N tabs and both Dark and

@@ -147,14 +147,14 @@ pub struct CadState {
     pub multi_body: super::multi_body_step::MultiBodyStepState,
 
     // Extended 3MF/OBJ formats, periodic CAD rematch & entity measurement (`p44-m4`)
-    pub p44_m4: super::mesh_formats_p44::MeshPeriodicP44State,
+    pub p44_m4: super::mesh_formats::MeshPeriodicP44State,
 
     // Mesh format edge cases & malformed mesh rejection (`p45-m2`)
-    pub p45_m2: super::mesh_edge_cases_p45::MeshEdgeCasesP45State,
+    pub p45_m2: super::mesh_edge_cases::MeshEdgeCasesP45State,
 
     // STEP surfaces, filtered 3D picking, topology expansion & reload warnings (`p45-m3`)
-    pub p45_m3: super::step_topology_p45::StepTopologyP45State,
-    pub p45_m3_extra: super::step_surfaces_extra_p45::StepSurfacesExtraP45State,
+    pub p45_m3: super::step_topology::StepTopologyP45State,
+    pub p45_m3_extra: super::step_surfaces_extra::StepSurfacesExtraP45State,
 }
 
 impl CadState {

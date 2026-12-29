@@ -8,7 +8,9 @@ use chip_math::DVec2;
 use crate::{
     context::OpTag,
     registry::{StepError, StepRegistry},
-    steps::{p54_toolpath_inspector::query_toolpath_inspection_ok, params::FacingBoundaryCase},
+    steps::{
+        measurement_toolpath_inspector::query_toolpath_inspection_ok, params::FacingBoundaryCase,
+    },
     world::BddWorld,
 };
 

@@ -219,7 +219,7 @@ impl<'a> AllSetupsSimRequest<'a> {
     }
 }
 
-/// Carried-over volumetric stock transferred from a preceding Setup (`M62`).
+/// Carried-over volumetric stock transferred from a preceding Setup.
 #[derive(Debug, Clone)]
 pub struct CarryoverStockResult {
     pub stock: TriDexelStock,
@@ -448,7 +448,7 @@ fn compute_setup_carryover_stock_with_cache(
 /// preceding in-setup operations (`upstream_op_indices`) in `req.setup_idx` (starting from
 /// cross-setup carryover stock when `setup.carryover_from_setup_id` is configured, else raw stock).
 ///
-/// Used for in-setup cross-angle `Indexed3Plus1` volumetric rest roughing (`M73`).
+/// Used for in-setup cross-angle `Indexed3Plus1` volumetric rest roughing.
 pub fn compute_in_setup_carryover_stock(
     req: &SetupSimRequest<'_>,
     upstream_op_indices: &[usize],
@@ -624,7 +624,7 @@ fn simulate_single_setup_inner(
 /// Runs stock removal & 6-rule crash/gouge/fixture verification for a single Setup using the
 /// engine, compute backend, fixture project directory, verification tolerances, and progress
 /// reporter configured on [`SetupSimRequest`], automatically carrying over remaining volumetric
-/// stock when `setup.carryover_from_setup_id` is set (`M62`, `M89`).
+/// stock when `setup.carryover_from_setup_id` is set (multi-setup carryover).
 pub fn simulate_project_setup(req: &SetupSimRequest<'_>) -> Result<SetupSimulationResult, String> {
     simulate_project_setup_inner(req, None)
 }
@@ -678,7 +678,7 @@ fn simulate_project_setup_inner(
 
 /// Simulates all Setups in `req.project` sequentially, caching and reusing each Setup's final
 /// `TriDexelStock` for downstream `carryover_from_setup_id` chains so upstream Setups are never
-/// simulated redundantly (`M62`, `M89`).
+/// simulated redundantly (multi-setup carryover).
 pub fn simulate_all_setups(
     req: &AllSetupsSimRequest<'_>,
 ) -> Result<Vec<SetupSimulationResult>, String> {
@@ -778,7 +778,7 @@ pub struct SetupPostRequest<'a> {
 }
 
 /// Converts a [`ResolvedSetup`]'s optional probed dowel-pin datum summary into the lightweight
-/// [`PostFixtureDatumSummary`] payload consumed by `chip-post` (`M107`).
+/// [`PostFixtureDatumSummary`] payload consumed by `chip-post`.
 pub fn build_post_fixture_datum(
     setup: &Setup,
     resolved: &ResolvedSetup,
@@ -1368,7 +1368,7 @@ mod tests {
             .cloned()
             .unwrap_or_else(|| lib.tools[0].clone());
 
-        let mut proj = ProjectDocument::new("M129 Multi-Setup Pose & Carryover");
+        let mut proj = ProjectDocument::new("Multi-Setup Pose & Carryover");
         proj.models.push(ModelEntry {
             id: "part_1".to_string(),
             path: "bracket.step".to_string(),
@@ -1549,7 +1549,7 @@ mod tests {
 
         use crate::cache::compute_setup_carryover_digest;
 
-        let mut proj = ProjectDocument::new("M130 Stock Transform Test");
+        let mut proj = ProjectDocument::new("Stock Transform Test");
         let setup_id = proj.setups[0].id.clone();
         let mut op = Operation::new("op_1", "Face", OperationKind::Facing);
         op.tool_id = proj.tools.first().map(|t| t.id.clone());

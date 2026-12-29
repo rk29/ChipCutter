@@ -1,7 +1,7 @@
 //! Built-in **Undercut & 3D Deburr Block** sample project (`--sample undercut-deburr`,
 //! Milestone 67).
 //!
-//! Showcases the full Phase 18 expanded machining suite on a watertight `100 × 80 × 28 mm`
+//! Showcases the full expanded undercut and 3D deburr machining suite on a watertight `100 × 80 × 28 mm`
 //! aluminum manifold/fixture block in a single crash-free Setup (`G54`, `Tri-Dexel` engine):
 //! 1. **Face Top** (`OperationKind::Facing` + Ø6 mm Flat Endmill)
 //! 2. **Pre-Slot Throats (T-Slot & Dovetail)** (`OperationKind::SlotUndercut` Keyway + Ø6 mm Flat Endmill)
@@ -42,7 +42,7 @@ pub fn build_undercut_deburr_block_project(
         transform: chip_cad::ModelTransform::IDENTITY,
     }];
 
-    // Embed available starter tools plus the Phase 18 undercut cutter trio (Lollipop, SlotMill, Dovetail).
+    // Embed available starter tools plus the undercut cutter trio (Lollipop, SlotMill, Dovetail).
     for t in available_tools {
         proj.ensure_tool_embedded(t);
     }

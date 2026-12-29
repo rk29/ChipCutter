@@ -3,12 +3,12 @@
 
 mod import;
 mod mesh_and_transforms;
-pub mod mesh_edge_cases_p45;
-pub mod mesh_formats_p44;
+pub mod mesh_edge_cases;
+pub mod mesh_formats;
 pub mod multi_body_step;
 mod state;
-pub mod step_surfaces_extra_p45;
-pub mod step_topology_p45;
+pub mod step_surfaces_extra;
+pub mod step_topology;
 mod units_measure;
 
 use crate::registry::StepRegistry;
@@ -28,10 +28,10 @@ pub(crate) use state::TempDiskFile;
 pub fn register(reg: &mut StepRegistry) {
     import::register(reg);
     mesh_and_transforms::register(reg);
-    mesh_edge_cases_p45::register(reg);
-    mesh_formats_p44::register(reg);
+    mesh_edge_cases::register(reg);
+    mesh_formats::register(reg);
     multi_body_step::register(reg);
-    step_surfaces_extra_p45::register(reg);
-    step_topology_p45::register(reg);
+    step_surfaces_extra::register(reg);
+    step_topology::register(reg);
     units_measure::register(reg);
 }

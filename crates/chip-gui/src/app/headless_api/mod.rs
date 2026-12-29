@@ -1,4 +1,4 @@
-//! Dialog-free programmatic headless action hooks on [`ChipCutterApp`] (`M104a` / `M104b` / `M109`).
+//! Dialog-free programmatic headless action hooks on [`ChipCutterApp`].
 //!
 //! Every entry point in this module mirrors real interactive GUI state transitions and worker
 //! pipelines while bypassing OS `rfd` dialogs and respecting `suppress_prefs_save == true` so
@@ -7,10 +7,10 @@
 mod analysis;
 mod fixture_plate;
 mod io;
+mod loader_viewport_obs;
 mod measurement;
 mod pipeline;
 mod profiles_tools;
-mod remediation_r4;
 mod setup_sketch;
 mod sketch_transform;
 #[cfg(test)]

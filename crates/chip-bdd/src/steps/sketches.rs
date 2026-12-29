@@ -102,8 +102,8 @@ pub struct SketchesState {
     pub dxf_import: Option<DxfImportScenarioState>,
     pub svg_import: Option<SvgImportScenarioState>,
     pub typography: Option<TypographyScenarioState>,
-    pub p44_m4: super::sketches_p44::SketchesP44State,
-    pub p45_m2: super::sketches_hershey_snap_p45::SketchesHersheySnapP45State,
+    pub p44_m4: super::sketches_vector_and_fonts::SketchesP44State,
+    pub p45_m2: super::sketches_hershey_snap::SketchesHersheySnapP45State,
 }
 
 impl SketchesState {
@@ -1072,11 +1072,11 @@ pub(crate) fn when_import_dxf_with_inch_override(world: &mut BddWorld) -> Result
 fn inspect_standalone_sketch_via_driver(
     world: &mut BddWorld,
     sketch: &SketchLayer,
-) -> Result<crate::driver::p54_types::SketchInspectionReport, StepError> {
+) -> Result<crate::driver::measurement_queries_types::SketchInspectionReport, StepError> {
     let mut proj = ProjectDocument::new("Sketch Inspection");
     proj.sketches.push(sketch.clone());
     let empty_files = std::collections::BTreeMap::new();
-    let env = crate::driver::p54_types::P54QueryEnv {
+    let env = crate::driver::measurement_queries_types::DriverQueryEnv {
         project: Some(&proj),
         cad_doc: None,
         primary_model_bytes: None,

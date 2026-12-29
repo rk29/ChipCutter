@@ -1,5 +1,5 @@
 //! Multi-project tabbed desktop workspace state, per-tab isolation, and unsaved-changes close
-//! orchestration (`p47-m3`).
+//! orchestration.
 //!
 //! Invariants:
 //! - [`TabManager::tabs`] may be **empty (`0` tabs)**, in which case `active_tab_idx == None` and

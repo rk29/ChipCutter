@@ -409,7 +409,7 @@ impl SimulationPanelState {
             self.export_metrology_json_dialog(project, logs);
         }
 
-        // Collapsible Verification Tolerances (SimVerificationConfig overrides, M89)
+        // Collapsible Verification Tolerances (SimVerificationConfig overrides)
         let default_vc = SimVerificationConfig::default();
         let is_custom_vc = (self.verify_config.gouge_tol_mm - default_vc.gouge_tol_mm).abs() > 1e-6
             || (self.verify_config.rapid_crash_tol_mm - default_vc.rapid_crash_tol_mm).abs() > 1e-6
@@ -872,7 +872,7 @@ impl SimulationPanelState {
                     show_single_setup_volume_hud_row(ui, metrics, display_unit);
                 }
 
-                // Quantitative Stock-vs-Target Error-Volume & RMS Metrics Dashboard (Phase 11 M40, M89)
+                // Quantitative Stock-vs-Target Error-Volume & RMS Metrics Dashboard (volumetric metrology)
                 if let Some(rep) = &active_err_report {
                     let mut err_hm =
                         self.effective_stock_display_mode() == SimStockDisplayMode::ErrorHeatmap;
@@ -898,7 +898,7 @@ impl SimulationPanelState {
                     }
                 }
 
-                // Surface Cutting-Speed & Finish-Estimate Diagnostics Card (p38-m2)
+                // Surface Cutting-Speed & Finish-Estimate Diagnostics Card (surface finish)
                 let cur_display_mode = self.effective_stock_display_mode();
                 if cur_display_mode.is_surface_analysis_heatmap()
                     || active_surface_report.is_some()
@@ -915,7 +915,7 @@ impl SimulationPanelState {
                     );
                 }
 
-                // Multi-Setup Verification Chain Summary (M89)
+                // Multi-Setup Verification Chain Summary (multi-setup carryover)
                 if let Some(summary) = self.multi_setup_summary.clone() {
                     show_multi_setup_summary_card(ui, &summary, display_unit);
                 }
@@ -1171,7 +1171,7 @@ mod tests {
         let lib = default_starter_tool_library();
         let flat_6mm = lib.tools[0].clone();
 
-        let mut project = ProjectDocument::new("M89 Sim Test");
+        let mut project = ProjectDocument::new("Metrology Sim Test");
         project.tools = lib.tools.clone();
 
         let make_setup = |id: &str, name: &str, slot: WorkOffsetSlot| -> Setup {
@@ -1315,7 +1315,7 @@ mod tests {
         // Single-setup JSON report serialization
         let json_str = panel.build_metrology_report_json(&project).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        assert_eq!(parsed["project_name"], "M89 Sim Test");
+        assert_eq!(parsed["project_name"], "Metrology Sim Test");
         assert!((parsed["heatmap_max_scale_mm"].as_f64().unwrap() - 2.5).abs() < 1e-6);
         assert!((parsed["verify_config"]["gouge_tol_mm"].as_f64().unwrap() - 0.04).abs() < 1e-6);
         assert_eq!(parsed["setups"].as_array().unwrap().len(), 1);

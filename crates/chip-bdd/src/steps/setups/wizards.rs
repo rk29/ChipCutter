@@ -1,4 +1,4 @@
-//! Workholding automation wizard (Flip-Jig & Auto Soft-Jaw) BDD steps (Domain 3, Scenarios 10–11).
+//! Workholding automation wizard (Flip-Jig & Auto Soft-Jaw) BDD steps.
 
 use std::collections::HashMap;
 
@@ -14,7 +14,7 @@ use crate::{
     steps::{
         fixture_plate::when_run_plate_flip_wizard,
         orientation_workholding::when_run_modular_plate_flip_wizard_two_clamps,
-        params::WorkholdingWizardKind,
+        params::SetupWorkholdingWizardKind,
     },
     world::BddWorld,
 };
@@ -26,11 +26,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_setup_with_3d_part_model,
     );
     reg.given_param(
-        "the {wizard:WorkholdingWizardKind} wizard has been executed",
+        "the {wizard:SetupWorkholdingWizardKind} wizard has been executed",
         when_run_workholding_wizard,
     );
     reg.when_param(
-        "I run the {wizard:WorkholdingWizardKind} wizard",
+        "I run the {wizard:SetupWorkholdingWizardKind} wizard",
         when_run_workholding_wizard,
     );
     reg.then(
@@ -54,15 +54,17 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 fn when_run_workholding_wizard(
     world: &mut BddWorld,
-    wizard: WorkholdingWizardKind,
+    wizard: SetupWorkholdingWizardKind,
 ) -> Result<(), StepError> {
     match wizard {
-        WorkholdingWizardKind::FlipJig => when_run_flip_jig_wizard(world),
-        WorkholdingWizardKind::AutoSoftJaw => when_run_soft_jaw_wizard(world),
-        WorkholdingWizardKind::ModularFixturePlateFlip => {
+        SetupWorkholdingWizardKind::FlipJig => when_run_flip_jig_wizard(world),
+        SetupWorkholdingWizardKind::AutoSoftJaw => when_run_soft_jaw_wizard(world),
+        SetupWorkholdingWizardKind::ModularFixturePlateFlip => {
             when_run_modular_plate_flip_wizard_two_clamps(world)
         }
-        WorkholdingWizardKind::ViseToFixturePlateDowelFlip => when_run_plate_flip_wizard(world),
+        SetupWorkholdingWizardKind::ViseToFixturePlateDowelFlip => {
+            when_run_plate_flip_wizard(world)
+        }
     }
 }
 

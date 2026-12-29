@@ -7,7 +7,10 @@ use chip_cam::{DrillCycleKind, ThreadFormKind, compute_thread_mill_centerline_fe
 
 use crate::{
     registry::{StepError, StepRegistry},
-    steps::{p54_toolpath_inspector::query_toolpath_inspection_ok, params::DrillBreakthroughCycle},
+    steps::{
+        measurement_toolpath_inspector::query_toolpath_inspection_ok,
+        params::DrillBreakthroughCycle,
+    },
     world::BddWorld,
 };
 

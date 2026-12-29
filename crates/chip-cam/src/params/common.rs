@@ -122,7 +122,7 @@ fn default_max_thinning_multiplier() -> f64 {
     DEFAULT_MAX_THINNING_MULTIPLIER
 }
 
-/// Engagement-aware feedrate optimization settings (`M58`):
+/// Engagement-aware feedrate optimization settings:
 /// internal arc perimeter-to-centerline scaling, sharp-corner lookahead deceleration,
 /// and optional constant-chipload radial chip-thinning boost.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

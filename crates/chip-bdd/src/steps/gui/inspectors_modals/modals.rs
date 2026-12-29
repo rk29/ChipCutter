@@ -1,4 +1,4 @@
-//! Modal dialogs and Sketch Inspector interactive authoring BDD steps (Scenarios 5–9,
+//! Modal dialogs and Sketch Inspector interactive authoring BDD steps (,
 //! refactored cleanly under Phase 45 `H1`/`H2` to drive real rendered `egui` widgets and public
 //! headless UI actions with zero direct internal state mutations).
 
@@ -35,12 +35,12 @@ use crate::{
         pump_ui_frame, verify_modal_stability_report,
     },
     registry::StepError,
-    steps::params::{ImportDialogFormatParam, WorkholdingWizardParam},
+    steps::params::{ImportDialogFormatParam, WorkholdingWizardKind},
     template::StepArgs,
     world::BddWorld,
 };
 
-// ── Scenario 5: Tool Library Modal + Project Tool Inspector ──────────────────────────────────────
+// ── Tool Library Modal + Project Tool Inspector ──────────────────────────────────────
 
 fn undo_tool_library_embed(world: &mut BddWorld) -> Result<(), StepError> {
     let app = world
@@ -648,7 +648,7 @@ pub(super) fn then_verify_project_tool_inspector_rendered(
     Ok(())
 }
 
-// ── Scenario 6: Machine Manager & Post Profile Inspector Modals ──────────────────────────────────
+// ── Machine Manager & Post Profile Inspector Modals ──────────────────────────────────
 
 fn ensure_machine_post_capture(world: &mut BddWorld) -> &mut MachinePostModalsCapture {
     world
@@ -1407,7 +1407,7 @@ pub(super) fn then_verify_builtin_post_present(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
-// ── Scenario 7: Settings & Project Properties Modals ─────────────────────────────────────────────
+// ── Settings & Project Properties Modals ─────────────────────────────────────────────
 
 pub(super) fn when_configure_application_settings_dialog(
     world: &mut BddWorld,
@@ -1715,7 +1715,7 @@ pub(super) fn then_verify_project_properties_modal_only(
     verify_project_properties_modal_only(cap)
 }
 
-// ── Scenario 8: Workholding Wizards & Mesh/Vector Import Modals ──────────────────────────────────
+// ── Workholding Wizards & Mesh/Vector Import Modals ──────────────────────────────────
 
 fn ensure_wizards_capture(world: &mut BddWorld) -> &mut WizardsAndImportsCapture {
     world
@@ -1743,7 +1743,7 @@ pub(super) fn when_run_single_workholding_wizard(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     world.require_gui("when_run_single_workholding_wizard")?;
-    let wizard: WorkholdingWizardParam = args.param("wizard")?;
+    let wizard: WorkholdingWizardKind = args.param("wizard")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let app = world
@@ -1754,7 +1754,7 @@ pub(super) fn when_run_single_workholding_wizard(
     app.close_all_modals();
 
     match wizard {
-        WorkholdingWizardParam::FlipJig => {
+        WorkholdingWizardKind::FlipJig => {
             app.open_flip_jig_wizard_modal(0);
             let stability = assert_modal_stability_and_ascii_glyphs(
                 &ctx,
@@ -1777,7 +1777,7 @@ pub(super) fn when_run_single_workholding_wizard(
             cap.flip_jig_stability = Some(stability);
             cap.flip_jig_applied = applied;
         }
-        WorkholdingWizardParam::FixturePlate => {
+        WorkholdingWizardKind::FixturePlate => {
             app.open_fixture_plate_wizard_modal(0);
             let stability = assert_modal_stability_and_ascii_glyphs(
                 &ctx,
@@ -1802,7 +1802,7 @@ pub(super) fn when_run_single_workholding_wizard(
             cap.fixture_plate_stability = Some(stability);
             cap.fixture_plate_applied = applied;
         }
-        WorkholdingWizardParam::SoftJaw => {
+        WorkholdingWizardKind::SoftJaw => {
             app.open_soft_jaw_wizard_modal(0);
             let stability = assert_modal_stability_and_ascii_glyphs(
                 &ctx,
@@ -1991,20 +1991,20 @@ pub(super) fn when_open_import_dialog_valid(
 /// Pure read-only verifier for a single workholding wizard modal.
 pub fn verify_single_workholding_wizard(
     cap: &WizardsAndImportsCapture,
-    wizard: WorkholdingWizardParam,
+    wizard: WorkholdingWizardKind,
 ) -> Result<(), StepError> {
     let (name, stab, applied) = match wizard {
-        WorkholdingWizardParam::FlipJig => (
+        WorkholdingWizardKind::FlipJig => (
             "flip-jig-wizard",
             &cap.flip_jig_stability,
             cap.flip_jig_applied,
         ),
-        WorkholdingWizardParam::FixturePlate => (
+        WorkholdingWizardKind::FixturePlate => (
             "fixture-plate-wizard",
             &cap.fixture_plate_stability,
             cap.fixture_plate_applied,
         ),
-        WorkholdingWizardParam::SoftJaw => (
+        WorkholdingWizardKind::SoftJaw => (
             "soft-jaw-wizard",
             &cap.soft_jaw_stability,
             cap.soft_jaw_applied,
@@ -2072,9 +2072,9 @@ pub fn verify_import_dialog_valid(
 #[cfg(test)]
 pub fn verify_wizards_and_imports_capture(cap: &WizardsAndImportsCapture) -> Result<(), StepError> {
     for wiz in [
-        WorkholdingWizardParam::FlipJig,
-        WorkholdingWizardParam::FixturePlate,
-        WorkholdingWizardParam::SoftJaw,
+        WorkholdingWizardKind::FlipJig,
+        WorkholdingWizardKind::FixturePlate,
+        WorkholdingWizardKind::SoftJaw,
     ] {
         verify_single_workholding_wizard(cap, wiz)?;
     }
@@ -2092,11 +2092,11 @@ pub(super) fn then_verify_single_workholding_wizard(
     world: &mut BddWorld,
     args: &StepArgs,
 ) -> Result<(), StepError> {
-    let wizard: WorkholdingWizardParam = args.param("wizard")?;
-    let expected: WorkholdingWizardParam = args.param("expected")?;
+    let wizard: WorkholdingWizardKind = args.param("wizard")?;
+    let expected: WorkholdingWizardKind = args.param("expected")?;
     if wizard != expected {
         return Err(StepError::Assertion(format!(
-            "mismatched WorkholdingWizardParam: {wizard:?} != {expected:?}"
+            "mismatched WorkholdingWizardKind: {wizard:?} != {expected:?}"
         )));
     }
     let cap = world
@@ -2148,7 +2148,7 @@ pub(super) fn then_verify_import_dialog_valid(
     verify_import_dialog_valid(cap, fmt)
 }
 
-// ── Scenario 9: Sketch Inspector & Interactive Authoring ─────────────────────────────────────────
+// ── Sketch Inspector & Interactive Authoring ─────────────────────────────────────────
 
 fn install_sketch_project_for_inspector(world: &mut BddWorld) -> Result<usize, StepError> {
     let project_from_browser = world.project_doc().cloned().unwrap_or_else(|| {

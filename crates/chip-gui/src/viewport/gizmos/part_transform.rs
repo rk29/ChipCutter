@@ -1,4 +1,4 @@
-//! Interactive 3D Translate / Rotate gizmo for per-part Setup placement (`p42-m3`, `p46-m3`).
+//! Interactive 3D Translate / Rotate gizmo for per-part Setup placement.
 //!
 //! Renders camera-scaled X (red), Y (green), Z (blue) translation arrows, XY/XZ/YZ planar drag
 //! squares, and X/Y/Z rotation rings anchored at the configured [`PartGizmoPivotMode`]. Supports

@@ -355,7 +355,7 @@ fn then_metrology_and_diagnostics_match_identically(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-// ── Scenario 4: Viewport Stock Heatmap Mode Switching & Scale Legend Stability (`p38-m2`) ────
+// ── Viewport Stock Heatmap Mode Switching & Scale Legend Stability (`p38-m2`) ────
 
 fn given_completed_stock_simulation_result(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_completed_stock_simulation_result")?;

@@ -1,4 +1,4 @@
-//! 2.5D Machining Boundary `Then` assertions (`machining_boundaries_25d_and_3d.feature` Scenarios 10–15):
+//! 2.5D Machining Boundary `Then` assertions (`machining_boundaries_25d_and_3d.feature` ):
 //! L-shape Facing with raised boss, `Pocket2D` closed vs open outer boundary,
 //! inside-out island pocket helical entry, `Adaptive2D` circular island rest machining,
 //! and `Contour2D` open-chain extension & stock-bound clipping.
@@ -8,9 +8,9 @@ use chip_cam::DetectedEntryMode;
 use super::verify::verify_report_cut_x_span_within;
 use crate::{
     context::OpTag,
-    driver::p54_types::{StockCaliperProbe, StockCaliperReport},
+    driver::measurement_queries_types::{StockCaliperProbe, StockCaliperReport},
     registry::{StepError, StepRegistry},
-    steps::p54_toolpath_inspector::query_toolpath_inspection_ok,
+    steps::measurement_toolpath_inspector::query_toolpath_inspection_ok,
     world::BddWorld,
 };
 

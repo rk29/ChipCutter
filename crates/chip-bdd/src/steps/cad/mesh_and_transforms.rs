@@ -156,12 +156,10 @@ fn then_measurement_tool_reports_metric(
         CadMeasurementMetric::DihedralAngle => {
             super::units_measure::then_verify_angled_planar_dihedral(world)
         }
-        CadMeasurementMetric::EdgeLength => super::mesh_formats_p44::then_verify_edge_length(world),
-        CadMeasurementMetric::BoreToFace => {
-            super::mesh_formats_p44::then_verify_bore_to_face(world)
-        }
+        CadMeasurementMetric::EdgeLength => super::mesh_formats::then_verify_edge_length(world),
+        CadMeasurementMetric::BoreToFace => super::mesh_formats::then_verify_bore_to_face(world),
         CadMeasurementMetric::MeshHitDistance => {
-            super::mesh_formats_p44::then_verify_mesh_hit_distance(world)
+            super::mesh_formats::then_verify_mesh_hit_distance(world)
         }
     }
 }
@@ -400,7 +398,7 @@ fn when_measure_target_cad_geometry(world: &mut BddWorld) -> Result<(), StepErro
         return super::units_measure::when_measure_angled_planar_faces(world);
     }
     if world.cad_state.p45_m3.ext_pair_active {
-        return super::step_topology_p45::when_measure_extended_pair_targets(world);
+        return super::step_topology::when_measure_extended_pair_targets(world);
     }
     Err(StepError::MissingState(
         "CAD geometry measurement scenario state".to_string(),

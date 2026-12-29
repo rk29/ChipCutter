@@ -1,7 +1,7 @@
 //! Built-in **Modular Fixture Plate & Dowel-Pin Flip** sample project
-//! (`--sample fixture-plate-dowel-flip`, Milestone 110).
+//! (`--sample fixture-plate-dowel-flip`).
 //!
-//! Showcases the complete Phase 29 three-setup modular fixture-plate workflow on a prismatic
+//! Showcases the complete three-setup modular fixture-plate workflow on a prismatic
 //! `100 × 70 × 12 mm` aluminum mounting plate starting from rough stock:
 //! - **Setup 0 — Vise Dowel-Prep (`G54`):** Holds rough stock in a machinist vise and pre-bores
 //!   two `Ø6.02 mm` registration dowel holes spaced at an exact integer multiple of the SMW

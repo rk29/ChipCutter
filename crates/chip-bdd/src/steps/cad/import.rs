@@ -73,20 +73,20 @@ fn when_import_asset(world: &mut BddWorld, asset: ImportAssetKind) -> Result<(),
             crate::steps::cam_2d::when_import_fusion_library(world)
         }
         ImportAssetKind::ThreeMfNativeUnits => {
-            super::mesh_formats_p44::when_import_3mf_native_units(world)
+            super::mesh_formats::when_import_3mf_native_units(world)
         }
         ImportAssetKind::ThreeMfMultiObject => {
-            super::mesh_formats_p44::when_import_3mf_multi_object(world)
+            super::mesh_formats::when_import_3mf_multi_object(world)
         }
-        ImportAssetKind::ObjNgonMesh => super::mesh_formats_p44::when_import_obj_ngon_mesh(world),
+        ImportAssetKind::ObjNgonMesh => super::mesh_formats::when_import_obj_ngon_mesh(world),
         ImportAssetKind::DxfArcsSplinesBlocks => {
-            crate::steps::sketches_p44::when_import_dxf_arcs_splines_blocks(world)
+            crate::steps::sketches_vector_and_fonts::when_import_dxf_arcs_splines_blocks(world)
         }
         ImportAssetKind::SvgNestedTransforms => {
-            crate::steps::sketches_p44::when_import_svg_nested_transforms(world)
+            crate::steps::sketches_vector_and_fonts::when_import_svg_nested_transforms(world)
         }
         ImportAssetKind::Fusion360JsonLibrary => {
-            crate::steps::project_p44::when_import_fusion_json_library(world)
+            crate::steps::project_bundles_and_imports::when_import_fusion_json_library(world)
         }
     }
 }
@@ -104,13 +104,13 @@ fn when_reload_revised_step_model(
             crate::steps::sketches::when_reload_step_with_changed_top_height(world)
         }
         StepRevisionChange::ShiftedLoopEdge => {
-            super::mesh_formats_p44::when_reload_revised_step_with_shifted_loop_edge(world)
+            super::mesh_formats::when_reload_revised_step_with_shifted_loop_edge(world)
         }
         StepRevisionChange::RemovedEdgeLoop => {
-            super::step_topology_p45::when_reload_revised_step_removed_edge_loop(world)
+            super::step_topology::when_reload_revised_step_removed_edge_loop(world)
         }
         StepRevisionChange::AmbiguousFaceRematch => {
-            super::step_topology_p45::when_reload_revised_step_ambiguous_face_rematch(world)
+            super::step_topology::when_reload_revised_step_ambiguous_face_rematch(world)
         }
     }
 }

@@ -494,7 +494,7 @@ fn then_fusion_cutters_and_presets_converted(
     let empty_files = std::collections::BTreeMap::new();
     let mut profiles = Vec::with_capacity(tools.len());
     for t in &tools {
-        let env = crate::driver::p54_types::P54QueryEnv {
+        let env = crate::driver::measurement_queries_types::DriverQueryEnv {
             project: Some(&proj),
             cad_doc: None,
             primary_model_bytes: None,

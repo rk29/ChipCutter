@@ -1,5 +1,5 @@
 //! Core `ProjectCommand` lifecycle, additive field, Undo/Redo, and `serde_json`/TOML
-//! round-trip tests (`p55-m1`).
+//! round-trip tests.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

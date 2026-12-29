@@ -197,7 +197,7 @@ pub(super) fn apply_cavity_entry_mode(
     Ok(())
 }
 
-// ── Scenario 1: Open-Channel U-Bracket (3 Clearing Strategies) ───────────────────────────────────
+// ── Open-Channel U-Bracket (3 Clearing Strategies) ───────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpenChannelKind {
@@ -302,7 +302,7 @@ fn apply_open_channel_strategy(
     Ok(())
 }
 
-// ── Scenario 2: Zig-Zag Raster Angles & Perimeter Cleanup ────────────────────────────────────────
+// ── Zig-Zag Raster Angles & Perimeter Cleanup ────────────────────────────────────────
 
 fn apply_zig_zag_pocket(world: &mut BddWorld, angled: bool) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
@@ -367,7 +367,7 @@ fn apply_zig_zag_pocket(world: &mut BddWorld, angled: bool) -> Result<(), StepEr
     Ok(())
 }
 
-// ── Scenario 3: Wall-Finish Tangent Leads, Seam Overlap, & Stock-to-Leave ────────────────────────
+// ── Wall-Finish Tangent Leads, Seam Overlap, & Stock-to-Leave ────────────────────────
 
 fn apply_wall_finish_pocket(world: &mut BddWorld, with_finish: bool) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
@@ -450,7 +450,7 @@ fn apply_wall_finish_pocket(world: &mut BddWorld, with_finish: bool) -> Result<(
     Ok(())
 }
 
-// ── Scenario 5: Multi-Depth Stepdowns & Retract Policies ─────────────────────────────────────────
+// ── Multi-Depth Stepdowns & Retract Policies ─────────────────────────────────────────
 
 fn apply_multi_depth_pocket(world: &mut BddWorld, even_min_retract: bool) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
@@ -553,7 +553,7 @@ fn apply_multi_depth_pocket(world: &mut BddWorld, even_min_retract: bool) -> Res
     Ok(())
 }
 
-// ── Scenario 6: Analytical Previous-Tool 2D Rest Pocket ──────────────────────────────────────────
+// ── Analytical Previous-Tool 2D Rest Pocket ──────────────────────────────────────────
 
 fn apply_analytical_previous_tool_rest_pocket(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
@@ -609,7 +609,7 @@ fn apply_analytical_previous_tool_rest_pocket(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-// ── Scenario 7: 2D Adaptive Cut Direction, Radial Chip-Thinning, & Micro-Lift ────────────────────
+// ── 2D Adaptive Cut Direction, Radial Chip-Thinning, & Micro-Lift ────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AdaptiveOptionCase {
@@ -704,7 +704,7 @@ fn apply_adaptive_option_pocket(
     Ok(())
 }
 
-// ── Scenario 8: Invalid Inputs (Empty Selection & Oversized Stepover) ────────────────────────────
+// ── Invalid Inputs (Empty Selection & Oversized Stepover) ────────────────────────────
 
 fn apply_empty_selection_pocket(world: &mut BddWorld) -> Result<(), StepError> {
     let mut op = active_op_mut(world)?;

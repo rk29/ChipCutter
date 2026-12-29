@@ -420,7 +420,7 @@ impl PartPatternSpec {
     }
 }
 
-/// Allowed part Z-rotation policy during 2D sheet nesting (`p47-m4`).
+/// Allowed part Z-rotation policy during 2D sheet nesting.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum GrainDirectionRule {

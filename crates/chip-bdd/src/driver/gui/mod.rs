@@ -8,30 +8,30 @@
 //! while strictly isolating temporary files/config directories from `$HOME/.config/chipcutter`.
 
 mod analysis_guards;
+mod bundle_sketch_mesh_ops;
+mod cad_topology_picking_ops;
 mod cad_vector;
+mod cam_config_commands_ops;
 mod cam_ops;
+mod cross_surface_parity_ops;
+pub(crate) mod inspector_coverage;
+mod lifecycle_commands_ops;
 mod mcp_automation;
-pub(crate) mod mcp_bridge_viewport_p45;
+pub(crate) mod mcp_bridge_viewport;
+mod measurement_queries_ops;
+mod mesh_features_vcarve_ops;
+mod models_persistence_commands_ops;
+mod nesting_patterns_ops;
 mod orientation_workholding;
-mod p44_m4_ops;
-mod p45_m3_ops;
-mod p46_ops;
-mod p47_ops;
-mod p47_tabs_ui;
-mod p49_ops;
-mod p50_ops;
-mod p52_ops;
-mod p53_ops;
-mod p54_ops;
-mod p55_ops;
-mod p56_ops;
-mod p57_ops;
-mod p58_ops;
-mod p60_parity;
-pub(crate) mod remediation_r3;
-pub(crate) mod remediation_r4;
+mod part_placement_ops;
+mod project_tools_sketch_commands_ops;
+pub(crate) mod shell_panels_coverage;
 mod sim_post_bundle;
+mod surface_command_parity_ops;
+mod tabs_and_nesting_ui;
+mod tapered_cutters_ops;
 mod workholding;
+mod workholding_placement_commands_ops;
 
 use std::{
     collections::BTreeMap,
@@ -1147,7 +1147,7 @@ impl BddDriver for GuiDriver {
         app: &mut ChipCutterApp,
         ctx: &egui::Context,
     ) -> Result<(), StepError> {
-        mcp_bridge_viewport_p45::gui_mcp_seed_model_setup_and_op_impl(app, ctx)
+        mcp_bridge_viewport::gui_mcp_seed_model_setup_and_op_impl(app, ctx)
     }
 
     fn gui_mcp_query_live_state_and_project(
@@ -1157,7 +1157,7 @@ impl BddDriver for GuiDriver {
         session_id: &str,
         auth_token: Option<&str>,
     ) -> Result<crate::driver::GuiMcpInspectionCapture, StepError> {
-        mcp_bridge_viewport_p45::gui_mcp_query_live_state_and_project_impl(
+        mcp_bridge_viewport::gui_mcp_query_live_state_and_project_impl(
             app, ctx, session_id, auth_token,
         )
     }
@@ -1169,9 +1169,7 @@ impl BddDriver for GuiDriver {
         session_id: &str,
         auth_token: Option<&str>,
     ) -> Result<crate::driver::GuiMcpAuthorUndoCapture, StepError> {
-        mcp_bridge_viewport_p45::gui_mcp_add_op_fixture_keepout_impl(
-            app, ctx, session_id, auth_token,
-        )
+        mcp_bridge_viewport::gui_mcp_add_op_fixture_keepout_impl(app, ctx, session_id, auth_token)
     }
 
     fn gui_mcp_invoke_undo(
@@ -1182,7 +1180,7 @@ impl BddDriver for GuiDriver {
         auth_token: Option<&str>,
         cap: &mut crate::driver::GuiMcpAuthorUndoCapture,
     ) -> Result<(), StepError> {
-        mcp_bridge_viewport_p45::gui_mcp_invoke_undo_impl(app, ctx, session_id, auth_token, cap)
+        mcp_bridge_viewport::gui_mcp_invoke_undo_impl(app, ctx, session_id, auth_token, cap)
     }
 
     fn gui_mcp_invoke_redo(
@@ -1193,7 +1191,7 @@ impl BddDriver for GuiDriver {
         auth_token: Option<&str>,
         cap: &mut crate::driver::GuiMcpAuthorUndoCapture,
     ) -> Result<(), StepError> {
-        mcp_bridge_viewport_p45::gui_mcp_invoke_redo_impl(app, ctx, session_id, auth_token, cap)
+        mcp_bridge_viewport::gui_mcp_invoke_redo_impl(app, ctx, session_id, auth_token, cap)
     }
 
     fn gui_mcp_run_live_generate_and_simulate(
@@ -1203,7 +1201,7 @@ impl BddDriver for GuiDriver {
         session_id: &str,
         auth_token: Option<&str>,
     ) -> Result<crate::driver::GuiMcpAsyncPipelineCapture, StepError> {
-        mcp_bridge_viewport_p45::gui_mcp_run_live_generate_and_simulate_impl(
+        mcp_bridge_viewport::gui_mcp_run_live_generate_and_simulate_impl(
             app, ctx, session_id, auth_token,
         )
     }
@@ -1215,9 +1213,7 @@ impl BddDriver for GuiDriver {
         session_id: &str,
         auth_token: Option<&str>,
     ) -> Result<crate::driver::GuiMcpReadOnlyGuardCapture, StepError> {
-        mcp_bridge_viewport_p45::gui_mcp_probe_read_only_guard_impl(
-            app, ctx, session_id, auth_token,
-        )
+        mcp_bridge_viewport::gui_mcp_probe_read_only_guard_impl(app, ctx, session_id, auth_token)
     }
 
     fn gui_viewport_prepare_scene(
@@ -1226,7 +1222,7 @@ impl BddDriver for GuiDriver {
         ctx: &egui::Context,
         scene: crate::steps::params::ViewportCaptureScene,
     ) -> Result<(), StepError> {
-        mcp_bridge_viewport_p45::gui_viewport_prepare_scene_impl(app, ctx, scene)
+        mcp_bridge_viewport::gui_viewport_prepare_scene_impl(app, ctx, scene)
     }
 
     fn gui_viewport_capture_scene(
@@ -1235,7 +1231,7 @@ impl BddDriver for GuiDriver {
         ctx: &egui::Context,
         scene: crate::steps::params::ViewportCaptureScene,
     ) -> Result<crate::driver::GuiViewportCaptureAudit, StepError> {
-        mcp_bridge_viewport_p45::gui_viewport_capture_scene_impl(app, ctx, scene)
+        mcp_bridge_viewport::gui_viewport_capture_scene_impl(app, ctx, scene)
     }
 
     fn pick_cad_entity(
@@ -1344,129 +1340,132 @@ impl BddDriver for GuiDriver {
         &mut self,
         app: &mut chip_gui::app::ChipCutterApp,
         ctx: &egui::Context,
-        req: crate::driver::GuiR3Request,
-    ) -> Result<crate::driver::GuiR3Outcome, StepError> {
-        remediation_r3::drive_gui_r3_impl(app, ctx, req)
+        req: crate::driver::GuiInspectorCoverageRequest,
+    ) -> Result<crate::driver::GuiInspectorCoverageOutcome, StepError> {
+        inspector_coverage::drive_gui_r3_impl(app, ctx, req)
     }
 
-    fn gui_r4_execute(
+    fn gui_shell_panels_execute(
         &mut self,
         app: &mut chip_gui::app::ChipCutterApp,
         ctx: &egui::Context,
-        req: crate::driver::GuiR4Request,
-    ) -> Result<crate::driver::GuiR4Outcome, StepError> {
-        remediation_r4::execute(app, ctx, req)
+        req: crate::driver::GuiShellPanelsRequest,
+    ) -> Result<crate::driver::GuiShellPanelsOutcome, StepError> {
+        shell_panels_coverage::execute(app, ctx, req)
     }
 
-    fn p46_execute(
+    fn part_placement_execute(
         &mut self,
         project: &mut ProjectDocument,
         model_files: &BTreeMap<String, Vec<u8>>,
-        req: crate::driver::p46_types::P46CoreRequest,
-    ) -> Result<crate::driver::p46_types::P46CoreOutcome, StepError> {
+        req: crate::driver::part_placement_types::PartPlacementRequest,
+    ) -> Result<crate::driver::part_placement_types::PartPlacementOutcome, StepError> {
         self.p46_execute_impl(project, model_files, req)
     }
 
-    fn p46_gui_execute(
+    fn part_placement_gui_execute(
         &mut self,
         app: &mut chip_gui::app::ChipCutterApp,
         ctx: &egui::Context,
-        req: crate::driver::p46_types::P46GuiRequest,
-    ) -> Result<crate::driver::p46_types::P46GuiOutcome, StepError> {
+        req: crate::driver::part_placement_types::PartPlacementGuiRequest,
+    ) -> Result<crate::driver::part_placement_types::PartPlacementGuiOutcome, StepError> {
         self.p46_gui_execute_impl(app, ctx, req)
     }
 
-    fn p47_execute(
+    fn nesting_patterns_execute(
         &mut self,
         project: &mut ProjectDocument,
         model_files: &BTreeMap<String, Vec<u8>>,
-        req: crate::driver::p47_types::P47CoreRequest,
-    ) -> Result<crate::driver::p47_types::P47CoreOutcome, StepError> {
+        req: crate::driver::nesting_patterns_types::NestingPatternsRequest,
+    ) -> Result<crate::driver::nesting_patterns_types::NestingPatternsOutcome, StepError> {
         self.p47_execute_impl(project, model_files, req)
     }
 
-    fn p47_gui_execute(
+    fn nesting_patterns_gui_execute(
         &mut self,
         app: &mut chip_gui::app::ChipCutterApp,
         ctx: &egui::Context,
-        req: crate::driver::p47_types::P47GuiRequest,
-    ) -> Result<crate::driver::p47_types::P47GuiOutcome, StepError> {
+        req: crate::driver::nesting_patterns_types::NestingPatternsGuiRequest,
+    ) -> Result<crate::driver::nesting_patterns_types::NestingPatternsGuiOutcome, StepError> {
         self.dirty_live_gui_state = true;
         self.p47_gui_execute_impl(app, ctx, req)
     }
 
-    fn p49_execute(
+    fn tapered_cutters_execute(
         &mut self,
         project: &mut ProjectDocument,
         model_files: &BTreeMap<String, Vec<u8>>,
-        req: crate::driver::p49_types::P49CoreRequest,
-    ) -> Result<crate::driver::p49_types::P49CoreOutcome, StepError> {
+        req: crate::driver::tapered_cutters_types::TaperedCuttersRequest,
+    ) -> Result<crate::driver::tapered_cutters_types::TaperedCuttersOutcome, StepError> {
         self.dirty_live_gui_state = true;
         self.p49_execute_impl(project, model_files, req)
     }
 
-    fn p49_gui_execute(
+    fn tapered_cutters_gui_execute(
         &mut self,
         app: &mut chip_gui::app::ChipCutterApp,
         ctx: &egui::Context,
-        req: crate::driver::p49_types::P49GuiRequest,
-    ) -> Result<crate::driver::p49_types::P49GuiOutcome, StepError> {
+        req: crate::driver::tapered_cutters_types::TaperedCuttersGuiRequest,
+    ) -> Result<crate::driver::tapered_cutters_types::TaperedCuttersGuiOutcome, StepError> {
         self.dirty_live_gui_state = true;
         self.p49_gui_execute_impl(app, ctx, req)
     }
 
-    fn p50_execute(
+    fn cross_surface_parity_execute(
         &mut self,
         project: &mut ProjectDocument,
         model_files: &BTreeMap<String, Vec<u8>>,
-        req: crate::driver::p50_types::P50CoreRequest,
-    ) -> Result<crate::driver::p50_types::P50CoreOutcome, StepError> {
+        req: crate::driver::cross_surface_parity_types::CrossSurfaceParityRequest,
+    ) -> Result<crate::driver::cross_surface_parity_types::CrossSurfaceParityOutcome, StepError>
+    {
         self.dirty_live_gui_state = true;
         self.p50_execute_impl(project, model_files, req)
     }
 
-    fn p50_gui_execute(
+    fn cross_surface_parity_gui_execute(
         &mut self,
         app: &mut chip_gui::app::ChipCutterApp,
         ctx: &egui::Context,
-        req: crate::driver::p50_types::P50GuiRequest,
-    ) -> Result<crate::driver::p50_types::P50GuiOutcome, StepError> {
+        req: crate::driver::cross_surface_parity_types::CrossSurfaceParityGuiRequest,
+    ) -> Result<crate::driver::cross_surface_parity_types::CrossSurfaceParityGuiOutcome, StepError>
+    {
         self.dirty_live_gui_state = true;
         self.p50_gui_execute_impl(app, ctx, req)
     }
 
-    fn p52_execute(
+    fn mesh_features_vcarve_execute(
         &mut self,
         project: &mut ProjectDocument,
         model_files: &BTreeMap<String, Vec<u8>>,
-        req: crate::driver::p52_types::P52CoreRequest,
-    ) -> Result<crate::driver::p52_types::P52CoreOutcome, StepError> {
+        req: crate::driver::mesh_features_vcarve_types::MeshFeaturesVcarveRequest,
+    ) -> Result<crate::driver::mesh_features_vcarve_types::MeshFeaturesVcarveOutcome, StepError>
+    {
         self.dirty_live_gui_state = true;
         self.p52_execute_impl(project, model_files, req)
     }
 
-    fn p53_execute(
+    fn lifecycle_command_execute(
         &mut self,
         project: &mut ProjectDocument,
         _model_files: &BTreeMap<String, Vec<u8>>,
         cad_doc: Option<&CadDocument>,
         cad_revision: u64,
         cache: &mut ToolpathCache,
-        req: crate::driver::p53_types::P53LifecycleRequest,
-    ) -> Result<crate::driver::p53_types::P53LifecycleOutcome, StepError> {
+        req: crate::driver::lifecycle_commands_types::LifecycleCommandRequest,
+    ) -> Result<crate::driver::lifecycle_commands_types::LifecycleCommandOutcome, StepError> {
         self.p53_execute_impl(project, cad_doc, cad_revision, cache, req)
     }
 
     fn query_cad_inspection(
         &mut self,
-        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        env: &crate::driver::measurement_queries_types::DriverQueryEnv<'_>,
         model_key: Option<&str>,
         include_topology: bool,
         expansion_seed_face: Option<u32>,
     ) -> Result<
         Result<
-            crate::driver::p54_types::CadModelInspectionReport,
-            crate::driver::p54_types::QueryError,
+            crate::driver::measurement_queries_types::CadModelInspectionReport,
+            crate::driver::measurement_queries_types::QueryError,
         >,
         StepError,
     > {
@@ -1475,14 +1474,14 @@ impl BddDriver for GuiDriver {
 
     fn query_cad_measure(
         &mut self,
-        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        env: &crate::driver::measurement_queries_types::DriverQueryEnv<'_>,
         setup_idx: Option<usize>,
-        target_a: crate::driver::p54_types::CadMeasureTargetSpec,
-        target_b: Option<crate::driver::p54_types::CadMeasureTargetSpec>,
+        target_a: crate::driver::measurement_queries_types::CadMeasureTargetSpec,
+        target_b: Option<crate::driver::measurement_queries_types::CadMeasureTargetSpec>,
     ) -> Result<
         Result<
-            crate::driver::p54_types::CadMeasurementReport,
-            crate::driver::p54_types::QueryError,
+            crate::driver::measurement_queries_types::CadMeasurementReport,
+            crate::driver::measurement_queries_types::QueryError,
         >,
         StepError,
     > {
@@ -1491,12 +1490,12 @@ impl BddDriver for GuiDriver {
 
     fn query_setup_inspection(
         &mut self,
-        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        env: &crate::driver::measurement_queries_types::DriverQueryEnv<'_>,
         setup_idx: usize,
     ) -> Result<
         Result<
-            crate::driver::p54_types::SetupInspectionReport,
-            crate::driver::p54_types::QueryError,
+            crate::driver::measurement_queries_types::SetupInspectionReport,
+            crate::driver::measurement_queries_types::QueryError,
         >,
         StepError,
     > {
@@ -1505,13 +1504,13 @@ impl BddDriver for GuiDriver {
 
     fn query_toolpath_summary(
         &mut self,
-        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        env: &crate::driver::measurement_queries_types::DriverQueryEnv<'_>,
         setup_idx: usize,
         op_idx: Option<usize>,
     ) -> Result<
         Result<
-            crate::driver::p54_types::SetupToolpathSummaryReport,
-            crate::driver::p54_types::QueryError,
+            crate::driver::measurement_queries_types::SetupToolpathSummaryReport,
+            crate::driver::measurement_queries_types::QueryError,
         >,
         StepError,
     > {
@@ -1520,14 +1519,14 @@ impl BddDriver for GuiDriver {
 
     fn query_toolpath_inspection(
         &mut self,
-        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        env: &crate::driver::measurement_queries_types::DriverQueryEnv<'_>,
         setup_idx: usize,
         op_idx: usize,
         include_clearances: bool,
     ) -> Result<
         Result<
-            crate::driver::p54_types::ToolpathInspectionReport,
-            crate::driver::p54_types::QueryError,
+            crate::driver::measurement_queries_types::ToolpathInspectionReport,
+            crate::driver::measurement_queries_types::QueryError,
         >,
         StepError,
     > {
@@ -1536,14 +1535,14 @@ impl BddDriver for GuiDriver {
 
     fn query_simulation_metrics(
         &mut self,
-        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        env: &crate::driver::measurement_queries_types::DriverQueryEnv<'_>,
         setup_idx: Option<usize>,
         include_multi_setup: bool,
         include_surface_finish: bool,
     ) -> Result<
         Result<
-            crate::driver::p54_types::SimulationMetricsReport,
-            crate::driver::p54_types::QueryError,
+            crate::driver::measurement_queries_types::SimulationMetricsReport,
+            crate::driver::measurement_queries_types::QueryError,
         >,
         StepError,
     > {
@@ -1557,11 +1556,14 @@ impl BddDriver for GuiDriver {
 
     fn probe_simulated_stock(
         &mut self,
-        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        env: &crate::driver::measurement_queries_types::DriverQueryEnv<'_>,
         setup_idx: usize,
-        probe: crate::driver::p54_types::StockCaliperProbe,
+        probe: crate::driver::measurement_queries_types::StockCaliperProbe,
     ) -> Result<
-        Result<crate::driver::p54_types::StockCaliperReport, crate::driver::p54_types::QueryError>,
+        Result<
+            crate::driver::measurement_queries_types::StockCaliperReport,
+            crate::driver::measurement_queries_types::QueryError,
+        >,
         StepError,
     > {
         self.probe_simulated_stock_impl(env, setup_idx, probe)
@@ -1569,12 +1571,12 @@ impl BddDriver for GuiDriver {
 
     fn query_setup_clearances(
         &mut self,
-        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        env: &crate::driver::measurement_queries_types::DriverQueryEnv<'_>,
         setup_idx: usize,
     ) -> Result<
         Result<
-            crate::driver::p54_types::SetupClearanceReport,
-            crate::driver::p54_types::QueryError,
+            crate::driver::measurement_queries_types::SetupClearanceReport,
+            crate::driver::measurement_queries_types::QueryError,
         >,
         StepError,
     > {
@@ -1583,14 +1585,14 @@ impl BddDriver for GuiDriver {
 
     fn query_sketch_inspection(
         &mut self,
-        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        env: &crate::driver::measurement_queries_types::DriverQueryEnv<'_>,
         sketch_id: &str,
         measure_pair: Option<(usize, usize)>,
         setup_idx: Option<usize>,
     ) -> Result<
         Result<
-            crate::driver::p54_types::SketchInspectionReport,
-            crate::driver::p54_types::QueryError,
+            crate::driver::measurement_queries_types::SketchInspectionReport,
+            crate::driver::measurement_queries_types::QueryError,
         >,
         StepError,
     > {
@@ -1599,11 +1601,14 @@ impl BddDriver for GuiDriver {
 
     fn query_tool_profile(
         &mut self,
-        env: &crate::driver::p54_types::P54QueryEnv<'_>,
+        env: &crate::driver::measurement_queries_types::DriverQueryEnv<'_>,
         tool_id: &str,
         probe_dz_mm: &[f64],
     ) -> Result<
-        Result<crate::driver::p54_types::ToolProfileReport, crate::driver::p54_types::QueryError>,
+        Result<
+            crate::driver::measurement_queries_types::ToolProfileReport,
+            crate::driver::measurement_queries_types::QueryError,
+        >,
         StepError,
     > {
         self.query_tool_profile_impl(env, tool_id, probe_dz_mm)
@@ -1615,9 +1620,12 @@ impl BddDriver for GuiDriver {
         cad_doc: Option<&CadDocument>,
         cad_revision: u64,
         cache: &ToolpathCache,
-        req: crate::driver::p54_types::SetOperationBottomHeightRequest,
+        req: crate::driver::measurement_queries_types::SetOperationBottomHeightRequest,
     ) -> Result<
-        Result<crate::driver::p54_types::CommandOutcome, crate::driver::p54_types::CommandError>,
+        Result<
+            crate::driver::measurement_queries_types::CommandOutcome,
+            crate::driver::measurement_queries_types::CommandError,
+        >,
         StepError,
     > {
         self.apply_measured_operation_bottom_height_impl(project, cad_doc, cad_revision, cache, req)
@@ -1630,63 +1638,73 @@ impl BddDriver for GuiDriver {
         self.undo_measured_operation_bottom_height_impl(project)
     }
 
-    fn p55_execute(
+    fn cam_config_command_execute(
         &mut self,
         project: &mut ProjectDocument,
         _model_files: &std::collections::BTreeMap<String, Vec<u8>>,
         cad_doc: Option<&CadDocument>,
         cad_revision: u64,
         cache: &mut ToolpathCache,
-        req: crate::driver::p55_types::P55CommandRequest,
-    ) -> Result<crate::driver::p55_types::P55CommandOutcome, StepError> {
+        req: crate::driver::cam_config_commands_types::CamConfigCommandRequest,
+    ) -> Result<crate::driver::cam_config_commands_types::CamConfigCommandOutcome, StepError> {
         self.p55_execute_impl(project, cad_doc, cad_revision, cache, req)
     }
 
-    fn p56_execute(
+    fn workholding_placement_command_execute(
         &mut self,
         project: &mut ProjectDocument,
         model_files: &std::collections::BTreeMap<String, Vec<u8>>,
         cad_doc: Option<&CadDocument>,
         cad_revision: u64,
         cache: &mut ToolpathCache,
-        req: crate::driver::p56_types::P56CommandRequest,
-    ) -> Result<crate::driver::p56_types::P56CommandOutcome, StepError> {
+        req: crate::driver::workholding_placement_commands_types::WorkholdingPlacementCommandRequest,
+    ) -> Result<
+        crate::driver::workholding_placement_commands_types::WorkholdingPlacementCommandOutcome,
+        StepError,
+    > {
         self.p56_execute_impl(project, model_files, cad_doc, cad_revision, cache, req)
     }
 
-    fn p57_execute(
+    fn project_tools_sketch_command_execute(
         &mut self,
         project: &mut ProjectDocument,
         model_files: &std::collections::BTreeMap<String, Vec<u8>>,
         cad_doc: Option<&CadDocument>,
         cad_revision: u64,
         cache: &mut ToolpathCache,
-        req: crate::driver::p57_types::P57CommandRequest,
-    ) -> Result<crate::driver::p57_types::P57CommandOutcome, StepError> {
+        req: crate::driver::project_tools_sketch_commands_types::ProjectToolsSketchCommandRequest,
+    ) -> Result<
+        crate::driver::project_tools_sketch_commands_types::ProjectToolsSketchCommandOutcome,
+        StepError,
+    > {
         self.p57_execute_impl(project, model_files, cad_doc, cad_revision, cache, req)
     }
 
-    fn p58_execute(
+    fn models_persistence_command_execute(
         &mut self,
         project: &mut ProjectDocument,
         model_files: &std::collections::BTreeMap<String, Vec<u8>>,
         cad_doc: Option<&CadDocument>,
         cad_revision: u64,
         cache: &mut ToolpathCache,
-        req: crate::driver::p58_types::P58CommandRequest,
-    ) -> Result<crate::driver::p58_types::P58CommandOutcome, StepError> {
+        req: crate::driver::models_persistence_commands_types::ModelsPersistenceCommandRequest,
+    ) -> Result<
+        crate::driver::models_persistence_commands_types::ModelsPersistenceCommandOutcome,
+        StepError,
+    > {
         self.p58_execute_impl(project, model_files, cad_doc, cad_revision, cache, req)
     }
 
-    fn p60_execute(
+    fn surface_command_parity_execute(
         &mut self,
         project: &mut ProjectDocument,
         model_files: &std::collections::BTreeMap<String, Vec<u8>>,
         cad_doc: Option<&CadDocument>,
         cad_revision: u64,
         cache: &mut ToolpathCache,
-        req: crate::driver::p60_types::P60CommandRequest,
-    ) -> Result<crate::driver::p60_types::P60CommandOutcome, StepError> {
+        req: crate::driver::surface_command_parity_types::SurfaceCommandParityRequest,
+    ) -> Result<crate::driver::surface_command_parity_types::SurfaceCommandParityOutcome, StepError>
+    {
         self.p60_execute_impl(project, model_files, cad_doc, cad_revision, cache, req)
     }
 
@@ -1754,7 +1772,7 @@ impl BddDriver for GuiDriver {
         };
         Ok(res.map_err(|msg| {
             (
-                crate::steps::simulation::p59_routing_and_preconditions::classify_sim_config_error(
+                crate::steps::simulation::engine_routing_and_preconditions::classify_sim_config_error(
                     &msg,
                 ),
                 msg,

@@ -402,7 +402,7 @@ pub(super) fn compute_cross_offset_field(
 
             // Overhang-aware multi-offset circumferential flank probing: activates strictly when
             // the target mesh contains steep (>70°) or overhanging circumferential blade walls so
-            // non-overhanging flutes/cams (and Phase 5 goldens) remain 100% bit-identical.
+            // non-overhanging flutes/cams (and baseline rotary goldens) remain 100% bit-identical.
             let probed_overhangs = mesh_has_steep_circumferential_overhang(
                 base_mesh,
                 rot,

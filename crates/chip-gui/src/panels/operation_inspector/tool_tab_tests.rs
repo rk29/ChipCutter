@@ -17,7 +17,7 @@ fn tool_tab_shows_readonly_project_material_pill_and_automatch_on_tool_switch() 
     let t1 = carvera.tools.iter().find(|t| t.tool_number == 1).unwrap();
     let t2 = carvera.tools.iter().find(|t| t.tool_number == 2).unwrap();
 
-    let mut proj = ProjectDocument::new("M93 Tool Tab Test");
+    let mut proj = ProjectDocument::new("Tool Tab Material Presets Test");
     proj.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
     proj.ensure_tool_embedded(t1);
     let mut op = Operation::new("op1", "Pocket 1", OperationKind::Pocket2D);
@@ -196,7 +196,7 @@ fn m127_operation_inspector_material_presets_badges_inline_actions_and_global_gr
     assert_eq!(al_only_tool.presets.len(), 1);
     let al_preset_id = al_only_tool.presets[0].id.clone();
 
-    let mut proj = ProjectDocument::new("M127 Tool Tab Test");
+    let mut proj = ProjectDocument::new("Tool Tab Match Quality Test");
     proj.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
     proj.ensure_tool_embedded(&al_only_tool);
     let mut op = Operation::new("op1", "Pocket 1", OperationKind::Pocket2D);

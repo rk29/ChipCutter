@@ -156,7 +156,7 @@ mod tests {
                         "--strict",
                         "--json",
                     ],
-                    // M101 subcommands & extensions
+                    // Inspection, simulation, and export subcommands
                     vec![
                         "chipcutter",
                         "generate",
@@ -531,7 +531,7 @@ mod tests {
                     ],
                     vec!["chipcutter", "inspect", "part.step", "--json"],
                     vec!["chipcutter", "reload-step", "job.chip.toml", "--json"],
-                    // M102 composable authoring nouns (`project`, `setup`, `sketch`, `op`, `keepout`, `tools`, `workholding`)
+                    // Composable authoring nouns (`project`, `setup`, `sketch`, `op`, `keepout`, `tools`, `workholding`)
                     vec![
                         "chipcutter",
                         "project",
@@ -1242,7 +1242,7 @@ mod tests {
                         "--add-setup",
                         "--json",
                     ],
-                    // M109 modular fixture plate & probed-pin WCS commands
+                    // Modular fixture plate & probed-pin WCS commands
                     vec![
                         "chipcutter",
                         "workholding",

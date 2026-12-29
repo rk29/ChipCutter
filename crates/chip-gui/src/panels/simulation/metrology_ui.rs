@@ -22,7 +22,7 @@ fn rgba_f32_to_color32(rgba: [f32; 4]) -> egui::Color32 {
 }
 
 /// Renders the quantitative Stock-vs-Target Error-Volume & RMS Metrology dashboard inside the
-/// Simulation Timeline pane (`06-simulation.md` / Phase 11 M40, extended M89).
+/// Simulation Timeline pane (`06-simulation.md`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn show_error_metrics_dashboard(
     ui: &mut egui::Ui,
@@ -213,7 +213,7 @@ fn paint_heatmap_legend(ui: &mut egui::Ui, tol_mm: f64, max_scale_mm: f64) {
 }
 
 /// Renders the quantitative **Surface Speed & Finish Estimate** diagnostics card inside the
-/// Simulation Timeline pane (`p38-m2`) with perceptual gradient colorbars, unit-aware cutting
+/// Simulation Timeline pane with perceptual gradient colorbars, unit-aware cutting
 /// speed (`m/min` / `SFM`) and cusp-height (`um` / `uin`) readouts, and per-operation alerts.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn show_surface_finish_card(

@@ -23,7 +23,7 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::{
         common::{ball_endmill, box_stl_bytes, flat_endmill, make_rect_sketch, sketch_layer_all},
-        p54_toolpath_inspector::{query_toolpath_inspection_ok, query_toolpath_summary_ok},
+        measurement_toolpath_inspector::{query_toolpath_inspection_ok, query_toolpath_summary_ok},
         params::EnableDisable,
     },
     template::StepArgs,

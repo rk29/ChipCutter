@@ -1,4 +1,4 @@
-//! Phase 47 built-in showcase sample project builders demonstrating 2D true-shape sheet nesting,
+//! Built-in showcase sample project builders demonstrating 2D true-shape sheet nesting,
 //! parametric part patterning (`Mirror`, `Rectangular2D`, `Polar2D`), and shared holding-tab
 //! bridges across multi-instance setups:
 //!
@@ -676,7 +676,7 @@ mod tests {
         let bytes = id
             .generate_asset_bytes()
             .unwrap()
-            .expect("STEP bytes for Phase 47 sample");
+            .expect("STEP bytes for nesting/pattern showcase sample");
         let sha = compute_sha256_hex(&bytes);
         let doc = load_model_bytes_cad_doc(spec.default_filename, &bytes, None).unwrap();
         let tools = default_starter_tool_library().tools;

@@ -1,4 +1,4 @@
-//! Engagement-aware feedrate optimization post-pass (`M58`).
+//! Engagement-aware feedrate optimization post-pass (engagement-aware corner and load smoothing).
 //!
 //! Operates directly on typed [`ClEvent`] streams after strategy generation so all 2.5D,
 //! 3-axis surface, V-carve, and 4th-axis strategies benefit uniformly:

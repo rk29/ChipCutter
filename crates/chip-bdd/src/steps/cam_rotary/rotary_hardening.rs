@@ -442,19 +442,20 @@ fn then_offaxis_eccentric_sim_clean(world: &mut BddWorld) -> Result<(), StepErro
                 drv.probe_simulated_stock(
                     env,
                     setup_idx,
-                    crate::driver::p54_types::StockCaliperProbe::Ray {
+                    crate::driver::measurement_queries_types::StockCaliperProbe::Ray {
                         origin_wcs,
                         dir_wcs: [0.0, 0.0, 1.0],
                     },
                 )
             })?
             .map_err(|e| StepError::Assertion(format!("{label} caliper ray failed: {e}")))?;
-        let crate::driver::p54_types::StockCaliperReport::Ray(ray) = rep else {
+        let crate::driver::measurement_queries_types::StockCaliperReport::Ray(ray) = rep else {
             return Err(StepError::Assertion(
                 "expected StockCaliperReport::Ray".into(),
             ));
         };
-        let probe = crate::driver::p54_types::stock_ray_report_to_driver_probe(&ray);
+        let probe =
+            crate::driver::measurement_queries_types::stock_ray_report_to_driver_probe(&ray);
         let excess = underside_excess_from_z_ray(&probe, cz, r);
         if excess > 0.10 {
             return Err(StepError::Assertion(format!(

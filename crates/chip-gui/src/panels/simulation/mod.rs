@@ -94,7 +94,7 @@ struct InFlightSim {
     progress: Arc<SimProgressTracker>,
 }
 
-/// Per-setup entry captured by a background **Simulate All Setups** run (`M89`).
+/// Per-setup entry captured by a background **Simulate All Setups** run.
 #[derive(Debug, Clone)]
 pub struct MultiSetupSimEntry {
     pub setup_idx: usize,
@@ -103,7 +103,7 @@ pub struct MultiSetupSimEntry {
     pub result: Arc<SetupSimulationResult>,
 }
 
-/// Completed multi-setup simulation & verification chain summary (`M89`).
+/// Completed multi-setup simulation & verification chain summary.
 #[derive(Debug, Clone)]
 pub struct MultiSetupSimSummary {
     pub engine: SimEngineKind,
@@ -114,7 +114,7 @@ pub struct MultiSetupSimSummary {
 }
 
 /// Structured per-setup JSON metrology & crash verification payload exported by
-/// **Export Metrology JSON...** (`M89`).
+/// **Export Metrology JSON...**.
 #[derive(Debug, Serialize)]
 pub struct SetupMetrologyReportJson {
     pub setup_id: String,
@@ -141,7 +141,7 @@ pub struct SetupMetrologyReportJson {
     pub error_report: Option<StockErrorReport>,
 }
 
-/// Top-level JSON metrology report emitted by **Export Metrology JSON...** (`M89`).
+/// Top-level JSON metrology report emitted by **Export Metrology JSON...**.
 #[derive(Debug, Serialize)]
 pub struct SimMetrologyReportJson {
     pub project_name: String,
@@ -155,7 +155,7 @@ pub struct SimMetrologyReportJson {
 }
 
 /// Unified 3D stock visualization mode for `[Simulation Timeline]`, `Simulate` menu, `Ctrl+K`
-/// Command Palette, and live GUI MCP visibility controls (`p38-m2`).
+/// Command Palette, and live GUI MCP visibility controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SimStockDisplayMode {
@@ -256,7 +256,7 @@ impl SimStockDisplayMode {
     }
 }
 
-/// Snapshot describing the active floating 3D viewport stock-heatmap colorbar legend (`p38-m2`).
+/// Snapshot describing the active floating 3D viewport stock-heatmap colorbar legend.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewportStockHeatmapLegend {
     pub mode: SimStockDisplayMode,
@@ -1140,7 +1140,7 @@ impl SimulationPanelState {
     }
 
     /// Serializes the active single-setup simulation or completed multi-setup batch summary
-    /// into a structured pretty-printed JSON metrology & crash report (`M89`).
+    /// into a structured pretty-printed JSON metrology & crash report.
     pub fn build_metrology_report_json(
         &mut self,
         project: &ProjectDocument,

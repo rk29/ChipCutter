@@ -287,7 +287,7 @@ def measure_surface_sources(surface: str, sources: dict[str, str]) -> dict[str, 
         for _, code in production_code_lines(sources[path]):
             project_command += code.count("ProjectCommand::")
             project_query += code.count("ProjectQuery::")
-            p53_execute += code.count(".p53_execute(")
+            p53_execute += code.count(".p53_execute(") + code.count(".lifecycle_command_execute(")
             query_calls += len(RE_BDD_QUERY_CALL.findall(code))
             for helper in LOCKED_LIFECYCLE_HELPERS:
                 locked_lifecycle_helpers += count_identifier_occurrences(code, helper)

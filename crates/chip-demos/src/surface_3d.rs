@@ -9,7 +9,7 @@ use chip_project::{ModelEntry, ProjectDocument};
 
 use crate::best_preset_id_for_material;
 
-/// Builds the Phase 5 **Sculpted Dome (STL Mesh)** sample [`ProjectDocument`] (`70 × 70 × 33 mm`
+/// Builds the **Sculpted Dome (STL Mesh)** sample [`ProjectDocument`] (`70 × 70 × 33 mm`
 /// watertight `R = 25 mm` hemisphere seated on an `8 mm` base pedestal), seeded with:
 /// - **Op 1:** `3D Adaptive Roughing` (Ø6 mm Flat Endmill, `6 mm` rough / `2 mm` fine step-up, `0.5 mm` radial / `0.3 mm` axial stock-to-leave),
 /// - **Op 2:** `3D Waterline Semi-Finish` (Ø6 mm Ball Endmill, `1.75 mm` adaptive Z-level contours with flat-plateau detection),
@@ -158,7 +158,7 @@ pub fn build_sculpted_mesh_dome_project(
     proj
 }
 
-/// Builds the Phase 5 **Relief Wave (OBJ Mesh)** sample [`ProjectDocument`] (`80 × 60 × 15 mm`
+/// Builds the **Relief Wave (OBJ Mesh)** sample [`ProjectDocument`] (`80 × 60 × 15 mm`
 /// sculpted sinusoidal relief wave), seeded with:
 /// - **Op 1:** `3D Adaptive Roughing` (Ø6 mm Flat Endmill, `4 mm` rough / `2 mm` fine, `0.4 mm` radial / `0.25 mm` axial stock-to-leave),
 /// - **Op 2:** `3D Parallel Raster Finish` (Ø6 mm Ball Endmill, `0.035 mm` cusp height, `45°` raster angle),

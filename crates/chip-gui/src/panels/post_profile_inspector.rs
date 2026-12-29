@@ -32,7 +32,7 @@ pub struct PostProfileInspectorActions {
     pub profiles_modified: bool,
 }
 
-/// Persistent UI state for the **Post Profile Inspector / Customizer** modal (`M89`).
+/// Persistent UI state for the **Post Profile Inspector / Customizer** modal.
 ///
 /// Built-in profiles (`grbl`, `grblhal_atc`, `linuxcnc`, etc.) are strictly read-only;
 /// cloning saves an upgrade-safe custom `.post.toml` into `dirs::config_dir()/chipcutter/posts/`.

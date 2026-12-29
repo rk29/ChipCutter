@@ -88,7 +88,7 @@ pub(crate) struct LoadedModelState {
 }
 
 /// Cached per-Setup composed CAD document, spatial picker, topology graph, and provenance so idle
-/// 60 FPS frames never recompose B-Rep documents or rebuild BVHs (`p42-m3`).
+/// 60 FPS frames never recompose B-Rep documents or rebuild BVHs.
 #[derive(Clone)]
 pub(crate) struct CachedComposedSetup {
     pub sig: u64,

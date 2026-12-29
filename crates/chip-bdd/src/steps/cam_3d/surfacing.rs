@@ -5,7 +5,7 @@ use chip_cam::ToolpathInspectionReport;
 
 use crate::{
     registry::{StepError, StepRegistry},
-    steps::p54_toolpath_inspector::query_toolpath_inspection_ok,
+    steps::measurement_toolpath_inspector::query_toolpath_inspection_ok,
     world::BddWorld,
 };
 

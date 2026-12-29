@@ -1,4 +1,4 @@
-//! Stock modes, stock validation, and multi-setup carryover BDD steps (Domain 3, Scenarios 3–5).
+//! Stock modes, stock validation, and multi-setup carryover BDD steps.
 
 #[cfg(test)]
 use chip_cam::ResolvedStockGeometry;

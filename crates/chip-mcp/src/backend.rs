@@ -1,5 +1,5 @@
 //! Shared [`McpBackend`] trait decoupling MCP protocol framing and transports from
-//! concrete headless (`HeadlessMcpBackend`, M138) and embedded GUI (`GuiMcpBackend`, M139) executors.
+//! concrete headless (`HeadlessMcpBackend`) and embedded GUI (`GuiMcpBackend`) executors.
 
 use serde_json::Value;
 
@@ -31,7 +31,7 @@ impl Default for BackendCapabilities {
 }
 
 /// Shared execution backend trait implemented by [`crate::HeadlessMcpBackend`] (standalone CLI)
-/// and `GuiMcpBackend` (embedded desktop GUI, M139).
+/// and `GuiMcpBackend` (embedded desktop GUI).
 pub trait McpBackend: Send {
     /// Returns backend capability and safety metadata.
     fn capabilities(&self) -> BackendCapabilities;

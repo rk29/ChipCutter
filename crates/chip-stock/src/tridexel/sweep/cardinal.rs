@@ -1457,7 +1457,7 @@ mod tests {
         });
         let prof = RadialCutterProfile::from_tool(&ball);
 
-        // Exact M74 Scallop3D seg#20813 chord + grazing Y-ray where the legacy midpoint-capsule
+        // Exact Scallop3D seg#20813 chord + grazing Y-ray where the legacy midpoint-capsule
         // approximation over-cut by ~0.032 mm despite > 2 µm physical clearance!
         let m74_chord = LinearChord3D {
             p0: DVec3::new(13.9074, -3.3562, 14.2754),

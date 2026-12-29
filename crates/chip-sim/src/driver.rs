@@ -52,7 +52,7 @@ pub struct SetupSimulationInput<'a> {
     pub backend_choice: SimComputeBackendChoice,
     pub kinematics: MachineKinematicsConfig,
     pub verify_config: SimVerificationConfig,
-    /// Optional carried-over volumetric stock transferred from a preceding Setup (`M62`).
+    /// Optional carried-over volumetric stock transferred from a preceding Setup.
     /// When `Some`, Setup simulation starts from this machined solid instead of a fresh raw blank.
     pub initial_stock: Option<&'a TriDexelStock>,
     /// Optional original raw blank volume (`mm³`) from the root Setup of a carryover chain,
@@ -685,7 +685,7 @@ pub fn run_setup_simulation_with_backend<B: SimStockBackend>(
         p.report(0.92, SimProgressStage::Sweeping);
     }
 
-    // Rule 6: Full-assembly 3D workholding fixture collision verification (`M61`).
+    // Rule 6: Full-assembly 3D workholding fixture collision verification.
     // Runs in parallel over the shared `timeline.motion_spans` chord stream with 0.0 ms overhead
     // when `input.fixtures.is_empty()`, guaranteeing 100% identical diagnostics across CPU & GPU
     // backends and across Heightfield, Tri-Dexel, and Cylindrical engines!

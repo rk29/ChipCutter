@@ -1,4 +1,4 @@
-//! Interactive **Vise-to-Fixture-Plate Dowel Flip Wizard** modal (`chip-gui`, Milestone 109).
+//! Interactive **Vise-to-Fixture-Plate Dowel Flip Wizard** modal (`chip-gui`).
 //!
 //! Strict two-column layout with universal hover tooltips, live exact-geometry preview summary
 //! (`N × pitch` spacing, flip-invariance check, pin & clamp grid coordinates, stock expansion),

@@ -38,7 +38,7 @@ fn add_rotary_fixture_cmd(
 }
 
 #[test]
-fn m131_setup_model_and_stock_orientation_panels_edit_reset_and_undo() {
+fn setup_model_and_stock_orientation_panels_edit_reset_and_undo() {
     use chip_cad::{CadKernel, MonstertruckKernel};
     use chip_cam::{
         Operation, OperationKind, OperationStatus, Setup, SetupModelTransform, StockTransform,
@@ -184,7 +184,7 @@ fn m131_setup_model_and_stock_orientation_panels_edit_reset_and_undo() {
 }
 
 #[test]
-fn m131_setup_inspector_10_frame_layout_stability_and_zero_exotic_unicode() {
+fn setup_inspector_10_frame_layout_stability_and_zero_exotic_unicode() {
     use chip_cad::{CadKernel, MonstertruckKernel};
     use chip_cam::{RotaryDriveMode, RotaryFixturePreset, SetupModelTransform, StockTransform};
     use chip_fixtures::sample_machined_plate_step;
@@ -323,7 +323,7 @@ fn m131_setup_inspector_10_frame_layout_stability_and_zero_exotic_unicode() {
 }
 
 #[test]
-fn phase34_wcs_27pt_matrix_zero_overlap_and_unambiguous_labels() {
+fn wcs_27pt_matrix_zero_overlap_and_unambiguous_labels() {
     use chip_cam::{AxisAnchor, BoxAnchor27};
 
     let ctx = egui::Context::default();
@@ -513,7 +513,7 @@ fn phase34_wcs_27pt_matrix_zero_overlap_and_unambiguous_labels() {
 }
 
 #[test]
-fn phase34_rotary_sync_center_wcs_actionable_readouts_and_10frame_stability() {
+fn rotary_sync_center_wcs_actionable_readouts_and_10frame_stability() {
     use chip_cad::{CadKernel, MonstertruckKernel};
     use chip_cam::{
         AxisAnchor, BoxAnchor27, FixtureKind, RotaryAxisKind, RotaryDriveMode, RotaryFixturePreset,
@@ -909,7 +909,7 @@ fn phase34_rotary_sync_center_wcs_actionable_readouts_and_10frame_stability() {
                         for ch in BANNED {
                             assert!(
                                 !txt.contains(ch),
-                                "Phase 34 tab {target_tab:?} ({theme:?}) rendered banned glyph '{ch}' in '{txt}'"
+                                "Setup Inspector tab {target_tab:?} ({theme:?}) rendered banned glyph '{ch}' in '{txt}'"
                             );
                         }
                     }
@@ -920,7 +920,7 @@ fn phase34_rotary_sync_center_wcs_actionable_readouts_and_10frame_stability() {
                     if let Some(base) = settled_size {
                         assert!(
                             (sz.x - base.x).abs() <= 1.0 && (sz.y - base.y).abs() <= 1.0,
-                            "Phase 34 tab {target_tab:?} ({theme:?}) drifted on frame {frame}: ({:.2}, {:.2}) vs settled ({:.2}, {:.2})",
+                            "Setup Inspector tab {target_tab:?} ({theme:?}) drifted on frame {frame}: ({:.2}, {:.2}) vs settled ({:.2}, {:.2})",
                             sz.x,
                             sz.y,
                             base.x,
@@ -936,7 +936,7 @@ fn phase34_rotary_sync_center_wcs_actionable_readouts_and_10frame_stability() {
 }
 
 #[test]
-fn p42_m1_setup_inspector_legacy_pose_migration_clear_undo_and_10_frame_stability() {
+fn setup_inspector_legacy_pose_migration_clear_undo_and_10_frame_stability() {
     use chip_cad::{MeshImportOptions, ModelTransform, load_mesh_cad_document};
     use chip_cam::{Setup, SetupModelTransform, WorkOffsetSlot};
     use chip_fixtures::sample_sculpted_dome_stl_bytes;

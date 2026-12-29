@@ -264,7 +264,7 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
     ui.add_space(5.0);
 
     inspector_scroll_area(ui, ("model_inspector_scroll", model_idx), |ui| {
-        // 1b. Model Role & Mesh Import Units card (M89)
+        // 1b. Model Role & Mesh Import Units card
         section_card(
             ui,
             ("model_role_units_card", model_idx),
@@ -774,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn p42_m1_model_inspector_is_strictly_global_with_10_frame_stability_and_no_banned_glyphs() {
+    fn model_inspector_is_strictly_global_with_10_frame_stability_and_no_banned_glyphs() {
         use chip_cad::ModelTransform;
         use chip_cam::{Setup, SetupModelTransform, WorkOffsetSlot};
 

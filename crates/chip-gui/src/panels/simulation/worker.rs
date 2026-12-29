@@ -956,7 +956,7 @@ impl SimulationPanelState {
 
     /// Spawns a non-blocking background worker thread to simulate every Setup in `project`
     /// sequentially (reusing Tri-Dexel carryover stock) and capture per-setup + cumulative
-    /// end-of-job metrology (`M89`).
+    /// end-of-job metrology.
     pub fn trigger_simulate_all_setups(&mut self, args: SimTriggerArgs<'_>) {
         let SimTriggerArgs {
             project,

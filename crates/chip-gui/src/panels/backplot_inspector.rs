@@ -1,4 +1,4 @@
-//! Standalone External G-Code Backplot Configuration Inspector (`p42-m5`).
+//! Standalone External G-Code Backplot Configuration Inspector .
 //!
 //! Displays detected dialect/units/WCS/rotary summary, editable per-`T#` Tool Table
 //! (with library picker & fallback warning badge), Stock Configuration (Auto-Fit / Box /

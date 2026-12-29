@@ -14,7 +14,7 @@ use chip_project::{ModelEntry, ProjectDocument};
 
 use crate::{best_preset_id_for_material, best_preset_id_for_tool_id};
 
-/// Builds the Phase 5 **Rotary Indexed Shaft (4th-Axis A)** [`ProjectDocument`]
+/// Builds the **Rotary Indexed Shaft (4th-Axis A)** [`ProjectDocument`]
 /// (`Ø40 mm × 80 mm` shaft aligned along WCS `X / A-Axis`, chucked in `Ø42 × 80 mm` cylindrical
 /// bar stock with `linuxcnc_4axis` post profile, continuous `Z+X+A` spiral surfacing across the
 /// reduced central groove & 3-lobe cam, plus 4-sided `Indexed 3+1` wrench-flat milling at
@@ -160,7 +160,7 @@ pub fn build_rotary_shaft_preview_project(
     proj
 }
 
-/// Builds the Phase 5 **Wrapped Rotary Engraving (`Z+X+A`)** [`ProjectDocument`]:
+/// Builds the **Wrapped Rotary Engraving (`Z+X+A`)** [`ProjectDocument`]:
 /// wraps bold TrueType `"CHIP"` V-Carving and a rounded circumferential flute pocket onto a
 /// `Ø40 × 80 mm` cylindrical blank with strict cross-axis centerline locking (`Y = 0`),
 /// compatible with both `linuxcnc_4axis` (`G93`) and 3-axis `grbl_rotary_wrap` swapped-axis CNCs.
@@ -303,7 +303,7 @@ pub fn build_rotary_wrapped_engraving_project(available_tools: &[Tool]) -> Proje
     proj
 }
 
-/// Builds the Phase 5 **Simultaneous 4-Axis Helical Flute (`X+Y+Z+A`)** [`ProjectDocument`]:
+/// Builds the **Simultaneous 4-Axis Helical Flute (`X+Y+Z+A`)** [`ProjectDocument`]:
 /// `Ø40 × 80 mm` 3-start helical flute shaft chucked on `X / A` (`Simultaneous4Axis`,
 /// `linuxcnc_4axis`) with simultaneous off-centerline auto-tilted roughing and finishing passes.
 pub fn build_rotary_helical_flute_project(

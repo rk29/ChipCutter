@@ -135,10 +135,10 @@ pub(crate) fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), Step
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
 
     let profile = if let Some(custom) = world
-        .p52
+        .mesh_features_vcarve
         .custom_post_profile
         .as_ref()
-        .or(world.p50.inch_post_profile.as_ref())
+        .or(world.cross_surface_parity.inch_post_profile.as_ref())
     {
         custom.clone()
     } else {

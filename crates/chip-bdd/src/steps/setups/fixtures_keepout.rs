@@ -1,4 +1,4 @@
-//! Workholding fixtures and reusable keep-out region BDD steps (Domain 3, Scenarios 7–9).
+//! Workholding fixtures and reusable keep-out region BDD steps.
 
 #[cfg(test)]
 use chip_cam::{GeneratedToolpath, MotionRole, ResolvedSetup, SegmentMotion3D};

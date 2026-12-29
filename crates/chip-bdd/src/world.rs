@@ -23,20 +23,20 @@ use crate::{
     steps::{
         cad::CadState,
         cam_2d::Cam2dState,
-        cam_3d::{Cam3dState, CamRemediationR1State},
+        cam_3d::{Cam3dState, CamEdgeCoverageState},
         cam_boundaries::CamBoundariesState,
         cam_rotary::CamRotaryState,
+        cli_command_coverage::CliCommandCoverageState,
         cli_full_parity::CliFullParityState,
-        cli_human_errors_p45::CliHumanErrorsState,
-        cli_remediation_r2_p45::CliRemediationR2State,
+        cli_human_errors::CliHumanErrorsState,
         fixture_plate::FixturePlateBddState,
         global_tools_derived_presets::GlobalToolsDerivedPresetsState,
         gui::GuiState,
         keepout_reach::KeepoutReachState,
         materials::MaterialsState,
         mcp_automation::McpAutomationState,
-        mcp_http_sessions_p45::McpHttpSessionsState,
-        mcp_remediation_r1_p45::McpRemediationR1State,
+        mcp_edge_coverage::McpEdgeCoverageState,
+        mcp_http_sessions::McpHttpSessionsState,
         orientation_workholding::OrientationWorkholdingState,
         post::PostState,
         project::ProjectState,
@@ -154,22 +154,26 @@ pub struct BddWorld {
     pub keepout_reach: KeepoutReachState,
     pub cli_full_parity: CliFullParityState,
     pub cli_human_errors: CliHumanErrorsState,
-    pub cli_r2: CliRemediationR2State,
+    pub cli_command_coverage: CliCommandCoverageState,
     pub mcp_http_sessions: McpHttpSessionsState,
-    pub mcp_remediation_r1: McpRemediationR1State,
-    pub cam_r1: CamRemediationR1State,
-    pub p46: crate::driver::p46_types::P46BddState,
-    pub p47: crate::driver::p47_types::P47BddState,
-    pub p49: crate::driver::p49_types::P49BddState,
-    pub p50: crate::driver::p50_types::P50BddState,
-    pub p52: crate::driver::p52_types::P52BddState,
-    pub p53: crate::driver::p53_types::P53LifecycleState,
-    pub p54: crate::driver::p54_types::P54MeasurementState,
-    pub p55: crate::driver::p55_types::P55CommandState,
-    pub p56: crate::driver::p56_types::P56CommandState,
-    pub p57: crate::driver::p57_types::P57CommandState,
-    pub p58: crate::driver::p58_types::P58CommandState,
-    pub p60: crate::driver::p60_types::P60ParityState,
+    pub mcp_edge_coverage: McpEdgeCoverageState,
+    pub cam_edge_coverage: CamEdgeCoverageState,
+    pub part_placement: crate::driver::part_placement_types::PartPlacementState,
+    pub nesting_patterns: crate::driver::nesting_patterns_types::NestingPatternsState,
+    pub tapered_cutters: crate::driver::tapered_cutters_types::TaperedCuttersState,
+    pub cross_surface_parity: crate::driver::cross_surface_parity_types::CrossSurfaceParityState,
+    pub mesh_features_vcarve: crate::driver::mesh_features_vcarve_types::MeshFeaturesVcarveState,
+    pub lifecycle_commands: crate::driver::lifecycle_commands_types::LifecycleCommandsState,
+    pub measurement_queries: crate::driver::measurement_queries_types::MeasurementQueriesState,
+    pub cam_config_commands: crate::driver::cam_config_commands_types::CamConfigCommandsState,
+    pub workholding_placement_commands:
+        crate::driver::workholding_placement_commands_types::WorkholdingPlacementCommandsState,
+    pub project_tools_sketch_commands:
+        crate::driver::project_tools_sketch_commands_types::ProjectToolsSketchCommandsState,
+    pub models_persistence_commands:
+        crate::driver::models_persistence_commands_types::ModelsPersistenceCommandsState,
+    pub surface_command_parity:
+        crate::driver::surface_command_parity_types::SurfaceCommandParityState,
 }
 
 impl BddWorld {
@@ -225,22 +229,22 @@ impl BddWorld {
             keepout_reach: KeepoutReachState::default(),
             cli_full_parity: CliFullParityState::default(),
             cli_human_errors: CliHumanErrorsState::default(),
-            cli_r2: CliRemediationR2State::default(),
+            cli_command_coverage: CliCommandCoverageState::default(),
             mcp_http_sessions: McpHttpSessionsState::default(),
-            mcp_remediation_r1: McpRemediationR1State::default(),
-            cam_r1: CamRemediationR1State::default(),
-            p46: Default::default(),
-            p47: Default::default(),
-            p49: Default::default(),
-            p50: Default::default(),
-            p52: Default::default(),
-            p53: Default::default(),
-            p54: Default::default(),
-            p55: Default::default(),
-            p56: Default::default(),
-            p57: Default::default(),
-            p58: Default::default(),
-            p60: Default::default(),
+            mcp_edge_coverage: McpEdgeCoverageState::default(),
+            cam_edge_coverage: CamEdgeCoverageState::default(),
+            part_placement: Default::default(),
+            nesting_patterns: Default::default(),
+            tapered_cutters: Default::default(),
+            cross_surface_parity: Default::default(),
+            mesh_features_vcarve: Default::default(),
+            lifecycle_commands: Default::default(),
+            measurement_queries: Default::default(),
+            cam_config_commands: Default::default(),
+            workholding_placement_commands: Default::default(),
+            project_tools_sketch_commands: Default::default(),
+            models_persistence_commands: Default::default(),
+            surface_command_parity: Default::default(),
         }
     }
 
@@ -406,10 +410,10 @@ impl BddWorld {
     }
 
     /// Dispatches a Phase 46 core workflow command through `self.driver` with clean split borrows.
-    pub fn dispatch_p46(
+    pub fn dispatch_part_placement(
         &mut self,
-        req: crate::driver::p46_types::P46CoreRequest,
-    ) -> Result<crate::driver::p46_types::P46CoreOutcome, StepError> {
+        req: crate::driver::part_placement_types::PartPlacementRequest,
+    ) -> Result<crate::driver::part_placement_types::PartPlacementOutcome, StepError> {
         let (mut project, history) = self
             .session
             .take()
@@ -417,17 +421,17 @@ impl BddWorld {
             .into_parts();
         let res = self
             .driver
-            .p46_execute(&mut project, &self.model_files, req);
+            .part_placement_execute(&mut project, &self.model_files, req);
         self.session = Some(ProjectSession::from_parts(project, history));
         self.driver_invoked = true;
         res
     }
 
     /// Dispatches a Phase 47 core workflow command through `self.driver` with clean split borrows.
-    pub fn dispatch_p47(
+    pub fn dispatch_nesting_patterns(
         &mut self,
-        req: crate::driver::p47_types::P47CoreRequest,
-    ) -> Result<crate::driver::p47_types::P47CoreOutcome, StepError> {
+        req: crate::driver::nesting_patterns_types::NestingPatternsRequest,
+    ) -> Result<crate::driver::nesting_patterns_types::NestingPatternsOutcome, StepError> {
         let (mut project, history) = self
             .session
             .take()
@@ -435,17 +439,17 @@ impl BddWorld {
             .into_parts();
         let res = self
             .driver
-            .p47_execute(&mut project, &self.model_files, req);
+            .nesting_patterns_execute(&mut project, &self.model_files, req);
         self.session = Some(ProjectSession::from_parts(project, history));
         self.driver_invoked = true;
         res
     }
 
     /// Dispatches a Phase 49 core workflow command through `self.driver` with clean split borrows.
-    pub fn dispatch_p49(
+    pub fn dispatch_tapered_cutters(
         &mut self,
-        req: crate::driver::p49_types::P49CoreRequest,
-    ) -> Result<crate::driver::p49_types::P49CoreOutcome, StepError> {
+        req: crate::driver::tapered_cutters_types::TaperedCuttersRequest,
+    ) -> Result<crate::driver::tapered_cutters_types::TaperedCuttersOutcome, StepError> {
         let (mut project, history) = self
             .session
             .take()
@@ -453,17 +457,18 @@ impl BddWorld {
             .into_parts();
         let res = self
             .driver
-            .p49_execute(&mut project, &self.model_files, req);
+            .tapered_cutters_execute(&mut project, &self.model_files, req);
         self.session = Some(ProjectSession::from_parts(project, history));
         self.driver_invoked = true;
         res
     }
 
     /// Dispatches a Phase 50 core workflow command through `self.driver` with clean split borrows.
-    pub fn dispatch_p50(
+    pub fn dispatch_cross_surface_parity(
         &mut self,
-        req: crate::driver::p50_types::P50CoreRequest,
-    ) -> Result<crate::driver::p50_types::P50CoreOutcome, StepError> {
+        req: crate::driver::cross_surface_parity_types::CrossSurfaceParityRequest,
+    ) -> Result<crate::driver::cross_surface_parity_types::CrossSurfaceParityOutcome, StepError>
+    {
         let (mut project, history) = self
             .session
             .take()
@@ -471,24 +476,24 @@ impl BddWorld {
             .into_parts();
         let res = self
             .driver
-            .p50_execute(&mut project, &self.model_files, req);
+            .cross_surface_parity_execute(&mut project, &self.model_files, req);
         self.session = Some(ProjectSession::from_parts(project, history));
         self.driver_invoked = true;
         res
     }
 
     /// Dispatches a Phase 53 lifecycle command through `self.driver` with clean split borrows.
-    pub fn dispatch_p53(
+    pub fn dispatch_lifecycle_command(
         &mut self,
-        req: crate::driver::p53_types::P53LifecycleRequest,
-    ) -> Result<crate::driver::p53_types::P53LifecycleOutcome, StepError> {
+        req: crate::driver::lifecycle_commands_types::LifecycleCommandRequest,
+    ) -> Result<crate::driver::lifecycle_commands_types::LifecycleCommandOutcome, StepError> {
         let (mut project, history) = self
             .session
             .take()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?
             .into_parts();
         let cad_doc = self.cad_doc.as_ref();
-        let res = self.driver.p53_execute(
+        let res = self.driver.lifecycle_command_execute(
             &mut project,
             &self.model_files,
             cad_doc,
@@ -502,17 +507,17 @@ impl BddWorld {
     }
 
     /// Dispatches a Phase 55 Core CAM editing command through `self.driver` with clean split borrows.
-    pub fn dispatch_p55(
+    pub fn dispatch_cam_config_command(
         &mut self,
-        req: crate::driver::p55_types::P55CommandRequest,
-    ) -> Result<crate::driver::p55_types::P55CommandOutcome, StepError> {
+        req: crate::driver::cam_config_commands_types::CamConfigCommandRequest,
+    ) -> Result<crate::driver::cam_config_commands_types::CamConfigCommandOutcome, StepError> {
         let (mut project, history) = self
             .session
             .take()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?
             .into_parts();
         let cad_doc = self.cad_doc.as_ref();
-        let res = self.driver.p55_execute(
+        let res = self.driver.cam_config_command_execute(
             &mut project,
             &self.model_files,
             cad_doc,
@@ -558,17 +563,20 @@ impl BddWorld {
     }
 
     /// Dispatches a Phase 56 Workholding / Placement command through `self.driver` with clean split borrows.
-    pub fn dispatch_p56(
+    pub fn dispatch_workholding_placement_command(
         &mut self,
-        req: crate::driver::p56_types::P56CommandRequest,
-    ) -> Result<crate::driver::p56_types::P56CommandOutcome, StepError> {
+        req: crate::driver::workholding_placement_commands_types::WorkholdingPlacementCommandRequest,
+    ) -> Result<
+        crate::driver::workholding_placement_commands_types::WorkholdingPlacementCommandOutcome,
+        StepError,
+    > {
         let (mut project, history) = self
             .session
             .take()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?
             .into_parts();
         let cad_doc = self.cad_doc.as_ref();
-        let res = self.driver.p56_execute(
+        let res = self.driver.workholding_placement_command_execute(
             &mut project,
             &self.model_files,
             cad_doc,
@@ -583,17 +591,20 @@ impl BddWorld {
 
     /// Dispatches a Project/Tool or 2D Sketch command parity request through `self.driver` with
     /// clean split borrows.
-    pub fn dispatch_p57(
+    pub fn dispatch_project_tools_sketch_command(
         &mut self,
-        req: crate::driver::p57_types::P57CommandRequest,
-    ) -> Result<crate::driver::p57_types::P57CommandOutcome, StepError> {
+        req: crate::driver::project_tools_sketch_commands_types::ProjectToolsSketchCommandRequest,
+    ) -> Result<
+        crate::driver::project_tools_sketch_commands_types::ProjectToolsSketchCommandOutcome,
+        StepError,
+    > {
         let (mut project, history) = self
             .session
             .take()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?
             .into_parts();
         let cad_doc = self.cad_doc.as_ref();
-        let res = self.driver.p57_execute(
+        let res = self.driver.project_tools_sketch_command_execute(
             &mut project,
             &self.model_files,
             cad_doc,
@@ -608,10 +619,13 @@ impl BddWorld {
 
     /// Dispatches a CAD Model Management, Reload, Persistence (`D8`), or Filtered Generation
     /// (`D9`) command parity request through `self.driver` with clean split borrows.
-    pub fn dispatch_p58(
+    pub fn dispatch_models_persistence_command(
         &mut self,
-        req: crate::driver::p58_types::P58CommandRequest,
-    ) -> Result<crate::driver::p58_types::P58CommandOutcome, StepError> {
+        req: crate::driver::models_persistence_commands_types::ModelsPersistenceCommandRequest,
+    ) -> Result<
+        crate::driver::models_persistence_commands_types::ModelsPersistenceCommandOutcome,
+        StepError,
+    > {
         let (mut project, history) = self
             .session
             .take()
@@ -623,7 +637,7 @@ impl BddWorld {
                 )
             });
         let cad_doc = self.cad_doc.as_ref();
-        let res = self.driver.p58_execute(
+        let res = self.driver.models_persistence_command_execute(
             &mut project,
             &self.model_files,
             cad_doc,
@@ -638,10 +652,11 @@ impl BddWorld {
 
     /// Dispatches a typed command-completeness, automation parity, canonical DTO, desktop safety
     /// gate, or machine setup library / load-time drift request through the active [`BddDriver`].
-    pub fn dispatch_p60(
+    pub fn dispatch_surface_command_parity(
         &mut self,
-        req: crate::driver::p60_types::P60CommandRequest,
-    ) -> Result<crate::driver::p60_types::P60CommandOutcome, StepError> {
+        req: crate::driver::surface_command_parity_types::SurfaceCommandParityRequest,
+    ) -> Result<crate::driver::surface_command_parity_types::SurfaceCommandParityOutcome, StepError>
+    {
         let (mut project, history) = self
             .session
             .take()
@@ -653,7 +668,7 @@ impl BddWorld {
                 )
             });
         let cad_doc = self.cad_doc.as_ref();
-        let res = self.driver.p60_execute(
+        let res = self.driver.surface_command_parity_execute(
             &mut project,
             &self.model_files,
             cad_doc,
@@ -716,10 +731,10 @@ impl BddWorld {
         &mut self,
         f: impl FnOnce(
             &mut dyn BddDriver,
-            &crate::driver::p54_types::P54QueryEnv<'_>,
+            &crate::driver::measurement_queries_types::DriverQueryEnv<'_>,
         ) -> Result<T, StepError>,
     ) -> Result<T, StepError> {
-        let env = crate::driver::p54_types::P54QueryEnv {
+        let env = crate::driver::measurement_queries_types::DriverQueryEnv {
             project: self.session.as_ref().map(ProjectSession::doc),
             cad_doc: self.cad_doc.as_ref(),
             primary_model_bytes: self

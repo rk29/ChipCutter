@@ -903,7 +903,7 @@ mod tests {
     }
 
     #[test]
-    fn p42_m3_setup_parts_inspector_10_frame_layout_stability_and_no_banned_glyphs() {
+    fn setup_parts_inspector_10_frame_layout_stability_and_no_banned_glyphs() {
         let mut project = ProjectDocument::new("MultiPartUI");
         project.models = vec![
             ModelEntry {
@@ -1138,7 +1138,7 @@ mod tests {
     }
 
     #[test]
-    fn p46_m3_single_model_setup_shows_gizmo_bar_and_10_frame_stability() {
+    fn single_model_setup_shows_gizmo_bar_and_10_frame_stability() {
         let mut project = ProjectDocument::new("SingleModelGizmoUI");
         project.models = vec![ModelEntry {
             id: "part_single".to_string(),
@@ -1339,7 +1339,7 @@ mod tests {
     }
 
     #[test]
-    fn p46_m3_multi_model_grid_arrange_and_align_with_atomic_undo() {
+    fn multi_model_grid_arrange_and_align_with_atomic_undo() {
         let mut project = ProjectDocument::new("MultiModelGridAlign");
         project.models = vec![
             ModelEntry {

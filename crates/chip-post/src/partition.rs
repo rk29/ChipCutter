@@ -31,7 +31,7 @@ pub struct PostRotarySetup {
     pub unwind_mode: RotaryUnwindMode,
 }
 
-/// Lightweight probed dowel-pin datum and machinist offset summary needed by `chip-post` (`M107`).
+/// Lightweight probed dowel-pin datum and machinist offset summary needed by `chip-post`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PostFixtureDatumSummary {
     pub fixture_name: String,

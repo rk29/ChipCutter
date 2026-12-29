@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-//! Steady-state UI & GPU cache performance regression tests for Phase 47 patterned/nested
+//! Steady-state UI & GPU cache performance regression tests for patterned/nested
 //! multi-instance showcase samples (`sheet-nesting-shared-tabs`, `mirrored-pair-brackets`,
 //! `batch-rectangular-array`, `polar-radial-array`).
 //!

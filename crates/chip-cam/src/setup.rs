@@ -1018,7 +1018,7 @@ impl Setup {
 }
 
 /// Secondary locating dowel pin on the same modular fixture plate, expressed relative to the
-/// primary reference datum pin for tramming and setup verification (`M107`).
+/// primary reference datum pin for tramming and setup verification.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProbedSecondaryPinSummary {
     pub pin_id: String,
@@ -1034,7 +1034,7 @@ pub struct ProbedSecondaryPinSummary {
     pub angle_from_primary_deg: f64,
 }
 
-/// Resolved probed dowel-pin datum and machinist XY setup-sheet offsets for a [`ResolvedSetup`] (`M107`).
+/// Resolved probed dowel-pin datum and machinist XY setup-sheet offsets for a [`ResolvedSetup`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProbedPinDatumSummary {
     pub fixture_id: String,

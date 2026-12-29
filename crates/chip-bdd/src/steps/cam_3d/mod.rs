@@ -4,11 +4,11 @@
 
 mod adaptive_roughing;
 mod deburr_undercut;
+mod edge_coverage;
 mod extended_strategies;
 mod extended_strategies_suite;
-mod finishing_advisor_p45;
+mod finishing_advisor;
 mod lifecycle_advisor;
-mod remediation_r1_p45;
 mod rotary;
 mod state;
 mod surfacing;
@@ -37,6 +37,18 @@ pub use deburr_undercut::{
     verify_incompatible_underside_deburr_error, verify_insufficient_neck_clearance_error,
     verify_invalid_undercut_and_deburr_errors, verify_undercut_open_air_entry_exit,
 };
+pub use edge_coverage::CamEdgeCoverageState;
+#[cfg(test)]
+pub use edge_coverage::{
+    verify_b_axis_y_cylinder_rotary, verify_blind_slot_entry_bore_and_multipass,
+    verify_blind_slot_rejection_error, verify_composed_multipart_toolpath_spans_both,
+    verify_explicit_deburr_bore_and_open_chain, verify_facing_covers_aligned_fixed_box_stock,
+    verify_full_turn_box_spiral_multi_radial_passes, verify_fusion_coolant_modes,
+    verify_fusion_zero_diameter_skipped, verify_parallel_3d_clears_cad_face_avoid_region,
+    verify_partial_sector_spiral_window, verify_rapid_fixture_routing_lifted_over_clamp,
+    verify_rotary2linear_step_window, verify_single_specialty_fusion_cutter,
+    verify_specialty_fusion_import,
+};
 pub(crate) use extended_strategies::apply_extended_cam_modifier;
 #[cfg(test)]
 pub use extended_strategies::{
@@ -57,7 +69,7 @@ pub use extended_strategies_suite::{
     verify_spiral_wear_contour_toolpath, verify_undercut_cusp_and_leadout_toolpath,
 };
 #[cfg(test)]
-pub use finishing_advisor_p45::{
+pub use finishing_advisor::{
     verify_bull_nose_cusp_height_parallel, verify_deep_bore_three_hazards_flagged,
     verify_deep_bore_three_hazards_resolved,
 };
@@ -67,18 +79,6 @@ pub use lifecycle_advisor::{
     verify_feed_opt_preserves_rapids_plunges_and_drills,
     verify_feed_opt_slows_corners_and_concave_arcs, verify_initial_advisor_critical_hazard,
     verify_suppressed_excluded_from_gen_and_post, verify_upstream_edit_flags_downstream_rest_dirty,
-};
-pub use remediation_r1_p45::CamRemediationR1State;
-#[cfg(test)]
-pub use remediation_r1_p45::{
-    verify_b_axis_y_cylinder_rotary, verify_blind_slot_entry_bore_and_multipass,
-    verify_blind_slot_rejection_error, verify_composed_multipart_toolpath_spans_both,
-    verify_explicit_deburr_bore_and_open_chain, verify_facing_covers_aligned_fixed_box_stock,
-    verify_full_turn_box_spiral_multi_radial_passes, verify_fusion_coolant_modes,
-    verify_fusion_zero_diameter_skipped, verify_parallel_3d_clears_cad_face_avoid_region,
-    verify_partial_sector_spiral_window, verify_rapid_fixture_routing_lifted_over_clamp,
-    verify_rotary2linear_step_window, verify_single_specialty_fusion_cutter,
-    verify_specialty_fusion_import,
 };
 pub(crate) use rotary::{
     then_validation_fails_for_inverted_rotary_span, then_validation_warns_wrapped_chuck_intrusion,
@@ -112,6 +112,6 @@ pub fn register(reg: &mut StepRegistry) {
     rotary::register(reg);
     lifecycle_advisor::register(reg);
     extended_strategies::register(reg);
-    finishing_advisor_p45::register(reg);
-    remediation_r1_p45::register(reg);
+    finishing_advisor::register(reg);
+    edge_coverage::register(reg);
 }

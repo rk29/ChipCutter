@@ -381,14 +381,14 @@ fn query_rotary_cusp_zone_metrics(
             drv.probe_simulated_stock(
                 env,
                 setup_idx,
-                crate::driver::p54_types::StockCaliperProbe::RotaryUZones {
+                crate::driver::measurement_queries_types::StockCaliperProbe::RotaryUZones {
                     zones,
                     tolerance_mm,
                 },
             )
         })?
         .map_err(|e| StepError::Assertion(format!("{label} rotary U-zone probe failed: {e}")))?;
-    let crate::driver::p54_types::StockCaliperReport::RotaryUZones(rz) = rep else {
+    let crate::driver::measurement_queries_types::StockCaliperReport::RotaryUZones(rz) = rep else {
         return Err(StepError::Assertion(format!(
             "expected StockCaliperReport::RotaryUZones for {label}"
         )));

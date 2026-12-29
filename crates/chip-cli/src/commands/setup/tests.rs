@@ -37,7 +37,7 @@ fn make_two_setup_temp_project(tag: &str) -> (PathBuf, PathBuf) {
     let step_path = dir.join("bracket.step");
     std::fs::write(&step_path, step_text.as_bytes()).unwrap();
 
-    let mut proj = ProjectDocument::new("M129 CLI Pose Test");
+    let mut proj = ProjectDocument::new("CLI Part Pose Test");
     proj.models.push(ModelEntry {
         id: "part_1".to_string(),
         path: "bracket.step".to_string(),
@@ -192,7 +192,7 @@ fn cli_setup_set_model_pose_and_transform_model_with_setup_work_independently() 
 }
 
 #[test]
-fn m130_setup_set_stock_orientation_placement_axis_angle_and_reset_roundtrip() {
+fn setup_set_stock_orientation_placement_axis_angle_and_reset_roundtrip() {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -204,7 +204,7 @@ fn m130_setup_set_stock_orientation_placement_axis_angle_and_reset_roundtrip() {
     std::fs::create_dir_all(&dir).unwrap();
     let proj_path = dir.join("job.chip.toml");
 
-    let mut proj = ProjectDocument::new("M130 CLI Stock Transform Test");
+    let mut proj = ProjectDocument::new("CLI Stock Transform Test");
     proj.setups[0].stock = StockConfig::FixedBox {
         width_x: ParamLength::from_mm(80.0),
         depth_y: ParamLength::from_mm(40.0),
@@ -586,7 +586,7 @@ fn cli_setup_pattern_parts_and_mirror_set_part_pose_roundtrip() {
 }
 
 #[test]
-fn p47_m4_cli_setup_nest_sheet_grain_overflow_and_validation() {
+fn cli_setup_nest_sheet_grain_overflow_and_validation() {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -666,7 +666,7 @@ fn p47_m4_cli_setup_nest_sheet_grain_overflow_and_validation() {
 }
 
 #[test]
-fn p53_m3_setup_rename_duplicate_wcs_and_remove_carryover_unit() {
+fn setup_rename_duplicate_wcs_and_remove_carryover_unit() {
     let (dir, proj_path) = make_two_setup_temp_project("p53_m3_lifecycle");
 
     // Populate clean-baseline ops & carryover on setup_2 referencing setup_1
@@ -783,7 +783,7 @@ fn p53_m3_setup_rename_duplicate_wcs_and_remove_carryover_unit() {
 }
 
 #[test]
-fn p55_m3_setup_config_validation_carryover_cycles_and_post_clean_preservation() {
+fn setup_config_validation_carryover_cycles_and_post_clean_preservation() {
     let (dir, proj_path) = make_two_setup_temp_project("p55_m3_d1");
 
     // Seed clean-baseline operations on both setups & link setup_2 carryover -> setup_1
@@ -1061,7 +1061,7 @@ fn p55_m3_setup_config_validation_carryover_cycles_and_post_clean_preservation()
 }
 
 #[test]
-fn p56_m3_d5_mirrored_part_pose_atomic_mirror_xy_clear_nest_and_rejections() {
+fn mirrored_part_pose_atomic_mirror_xy_clear_nest_and_rejections() {
     let (dir, proj_path) = make_two_setup_temp_project("p56_m3_d5");
 
     // Link setup_2 carryover -> setup_1 and add operations to verify transitive carryover dirtying

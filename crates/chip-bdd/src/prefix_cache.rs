@@ -37,29 +37,35 @@ use chip_sim::SetupSimulationResult;
 use crate::{
     context::WorldCursor,
     driver::{
-        DriverGenerateSummary, DriverKind, DriverSimResult, p46_types::P46BddState,
-        p47_types::P47BddState, p49_types::P49BddState, p50_types::P50BddState,
-        p52_types::P52BddState, p53_types::P53LifecycleState, p54_types::P54MeasurementState,
-        p55_types::P55CommandState, p56_types::P56CommandState, p57_types::P57CommandState,
+        DriverGenerateSummary, DriverKind, DriverSimResult,
+        cam_config_commands_types::CamConfigCommandsState,
+        cross_surface_parity_types::CrossSurfaceParityState,
+        lifecycle_commands_types::LifecycleCommandsState,
+        measurement_queries_types::MeasurementQueriesState,
+        mesh_features_vcarve_types::MeshFeaturesVcarveState,
+        nesting_patterns_types::NestingPatternsState, part_placement_types::PartPlacementState,
+        project_tools_sketch_commands_types::ProjectToolsSketchCommandsState,
+        tapered_cutters_types::TaperedCuttersState,
+        workholding_placement_commands_types::WorkholdingPlacementCommandsState,
     },
     gen_ctx::GenCtx,
     registry::{StepError, StepSpec},
     steps::{
         cad::CadState,
         cam_2d::Cam2dState,
-        cam_3d::{Cam3dState, CamRemediationR1State},
+        cam_3d::{Cam3dState, CamEdgeCoverageState},
         cam_boundaries::CamBoundariesState,
         cam_rotary::CamRotaryState,
+        cli_command_coverage::CliCommandCoverageState,
         cli_full_parity::CliFullParityState,
-        cli_human_errors_p45::CliHumanErrorsState,
-        cli_remediation_r2_p45::CliRemediationR2State,
+        cli_human_errors::CliHumanErrorsState,
         fixture_plate::FixturePlateBddState,
         global_tools_derived_presets::GlobalToolsDerivedPresetsState,
         keepout_reach::KeepoutReachState,
         materials::MaterialsState,
         mcp_automation::McpAutomationState,
-        mcp_http_sessions_p45::McpHttpSessionsState,
-        mcp_remediation_r1_p45::McpRemediationR1State,
+        mcp_edge_coverage::McpEdgeCoverageState,
+        mcp_http_sessions::McpHttpSessionsState,
         orientation_workholding::OrientationWorkholdingState,
         post::PostState,
         project::ProjectState,
@@ -260,20 +266,20 @@ pub struct PrefixSnapshot {
     pub keepout_reach: Box<KeepoutReachState>,
     pub cli_full_parity: Box<CliFullParityState>,
     pub cli_human_errors: Box<CliHumanErrorsState>,
-    pub cli_r2: Box<CliRemediationR2State>,
+    pub cli_command_coverage: Box<CliCommandCoverageState>,
     pub mcp_http_sessions: Box<McpHttpSessionsState>,
-    pub mcp_remediation_r1: Box<McpRemediationR1State>,
-    pub cam_r1: Box<CamRemediationR1State>,
-    pub p46: Box<P46BddState>,
-    pub p47: Box<P47BddState>,
-    pub p49: Box<P49BddState>,
-    pub p50: Box<P50BddState>,
-    pub p52: Box<P52BddState>,
-    pub p53: Box<P53LifecycleState>,
-    pub p54: Box<P54MeasurementState>,
-    pub p55: Box<P55CommandState>,
-    pub p56: Box<P56CommandState>,
-    pub p57: Box<P57CommandState>,
+    pub mcp_edge_coverage: Box<McpEdgeCoverageState>,
+    pub cam_edge_coverage: Box<CamEdgeCoverageState>,
+    pub part_placement: Box<PartPlacementState>,
+    pub nesting_patterns: Box<NestingPatternsState>,
+    pub tapered_cutters: Box<TaperedCuttersState>,
+    pub cross_surface_parity: Box<CrossSurfaceParityState>,
+    pub mesh_features_vcarve: Box<MeshFeaturesVcarveState>,
+    pub lifecycle_commands: Box<LifecycleCommandsState>,
+    pub measurement_queries: Box<MeasurementQueriesState>,
+    pub cam_config_commands: Box<CamConfigCommandsState>,
+    pub workholding_placement_commands: Box<WorkholdingPlacementCommandsState>,
+    pub project_tools_sketch_commands: Box<ProjectToolsSketchCommandsState>,
     pub driver_state: Option<DriverPrefixState>,
 }
 
@@ -339,20 +345,20 @@ impl PrefixSnapshot {
             keepout_reach: Box::new(world.keepout_reach.clone()),
             cli_full_parity: Box::new(world.cli_full_parity.clone()),
             cli_human_errors,
-            cli_r2: Box::new(world.cli_r2.clone()),
+            cli_command_coverage: Box::new(world.cli_command_coverage.clone()),
             mcp_http_sessions: Box::new(world.mcp_http_sessions.clone()),
-            mcp_remediation_r1: Box::new(world.mcp_remediation_r1.clone()),
-            cam_r1: Box::new(world.cam_r1.clone()),
-            p46: Box::new(world.p46.clone()),
-            p47: Box::new(world.p47.clone()),
-            p49: Box::new(world.p49.clone()),
-            p50: Box::new(world.p50.clone()),
-            p52: Box::new(world.p52.clone()),
-            p53: Box::new(world.p53.clone()),
-            p54: Box::new(world.p54.clone()),
-            p55: Box::new(world.p55.clone()),
-            p56: Box::new(world.p56.clone()),
-            p57: Box::new(world.p57.clone()),
+            mcp_edge_coverage: Box::new(world.mcp_edge_coverage.clone()),
+            cam_edge_coverage: Box::new(world.cam_edge_coverage.clone()),
+            part_placement: Box::new(world.part_placement.clone()),
+            nesting_patterns: Box::new(world.nesting_patterns.clone()),
+            tapered_cutters: Box::new(world.tapered_cutters.clone()),
+            cross_surface_parity: Box::new(world.cross_surface_parity.clone()),
+            mesh_features_vcarve: Box::new(world.mesh_features_vcarve.clone()),
+            lifecycle_commands: Box::new(world.lifecycle_commands.clone()),
+            measurement_queries: Box::new(world.measurement_queries.clone()),
+            cam_config_commands: Box::new(world.cam_config_commands.clone()),
+            workholding_placement_commands: Box::new(world.workholding_placement_commands.clone()),
+            project_tools_sketch_commands: Box::new(world.project_tools_sketch_commands.clone()),
             driver_state: world.driver.snapshot_driver_state(),
         }))
     }
@@ -433,20 +439,20 @@ impl PrefixSnapshot {
         world.cli_human_errors = self.cli_human_errors.clone_pure_snapshot().ok_or_else(|| {
             StepError::Execution("PrefixSnapshot cli_human_errors became non-cloneable".to_string())
         })?;
-        world.cli_r2 = (*self.cli_r2).clone();
+        world.cli_command_coverage = (*self.cli_command_coverage).clone();
         world.mcp_http_sessions = (*self.mcp_http_sessions).clone();
-        world.mcp_remediation_r1 = (*self.mcp_remediation_r1).clone();
-        world.cam_r1 = (*self.cam_r1).clone();
-        world.p46 = (*self.p46).clone();
-        world.p47 = (*self.p47).clone();
-        world.p49 = (*self.p49).clone();
-        world.p50 = (*self.p50).clone();
-        world.p52 = (*self.p52).clone();
-        world.p53 = (*self.p53).clone();
-        world.p54 = (*self.p54).clone();
-        world.p55 = (*self.p55).clone();
-        world.p56 = (*self.p56).clone();
-        world.p57 = (*self.p57).clone();
+        world.mcp_edge_coverage = (*self.mcp_edge_coverage).clone();
+        world.cam_edge_coverage = (*self.cam_edge_coverage).clone();
+        world.part_placement = (*self.part_placement).clone();
+        world.nesting_patterns = (*self.nesting_patterns).clone();
+        world.tapered_cutters = (*self.tapered_cutters).clone();
+        world.cross_surface_parity = (*self.cross_surface_parity).clone();
+        world.mesh_features_vcarve = (*self.mesh_features_vcarve).clone();
+        world.lifecycle_commands = (*self.lifecycle_commands).clone();
+        world.measurement_queries = (*self.measurement_queries).clone();
+        world.cam_config_commands = (*self.cam_config_commands).clone();
+        world.workholding_placement_commands = (*self.workholding_placement_commands).clone();
+        world.project_tools_sketch_commands = (*self.project_tools_sketch_commands).clone();
 
         world.driver.restore_prefix_state(
             self.driver_state.as_ref(),

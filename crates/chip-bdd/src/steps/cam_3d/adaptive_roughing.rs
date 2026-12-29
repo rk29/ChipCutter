@@ -11,7 +11,7 @@ use chip_cam::{DetectedEntryMode, RestMachiningMode};
 use crate::{
     context::OpTag,
     registry::{StepError, StepRegistry},
-    steps::p54_toolpath_inspector::query_toolpath_inspection_ok,
+    steps::measurement_toolpath_inspector::query_toolpath_inspection_ok,
     world::BddWorld,
 };
 
@@ -41,7 +41,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 1: Fine Step-Ups & Flat-Plateau Detection ───────────────────────────────────────────
+// ── Fine Step-Ups & Flat-Plateau Detection ───────────────────────────────────────────
 
 fn then_fine_stepup_and_flat_detection_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let (s_c, o_c) = world.cursor.op_by_tag(OpTag::Adaptive3DCoarseNoFlats)?;
@@ -114,7 +114,7 @@ fn then_fine_stepup_and_flat_detection_verified(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-// ── Scenario 2: Enclosed 3D Cavity Helical Entry & Full-Clearance Retracts ───────────────────────
+// ── Enclosed 3D Cavity Helical Entry & Full-Clearance Retracts ───────────────────────
 
 fn then_enclosed_cavity_helical_and_full_clearance_verified(
     world: &mut BddWorld,
@@ -191,7 +191,7 @@ fn then_enclosed_cavity_helical_and_full_clearance_verified(
     Ok(())
 }
 
-// ── Scenario 3: Same-Setup FromPrecedingOperations 3D Adaptive Rest Roughing ─────────────────────
+// ── Same-Setup FromPrecedingOperations 3D Adaptive Rest Roughing ─────────────────────
 
 fn then_preceding_op_adaptive3d_rest_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let (s_r, o_r) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
@@ -249,7 +249,7 @@ fn then_preceding_op_adaptive3d_rest_verified(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-// ── Scenario 4: Analytical FromPreviousTool 3D Adaptive Rest Roughing ────────────────────────────
+// ── Analytical FromPreviousTool 3D Adaptive Rest Roughing ────────────────────────────
 
 fn then_analytical_previous_tool_adaptive3d_rest_verified(
     world: &mut BddWorld,
@@ -330,7 +330,7 @@ fn then_analytical_previous_tool_adaptive3d_rest_verified(
     Ok(())
 }
 
-// ── Scenario 5: Pure-2D EmptyCadDocument Error Path ──────────────────────────────────────────────
+// ── Pure-2D EmptyCadDocument Error Path ──────────────────────────────────────────────
 
 /// Verifies attempting `Adaptive3D` generation in a pure-2D setup without a 3D model fails
 /// deterministically with an actionable `EmptyCadDocument` error diagnostic.

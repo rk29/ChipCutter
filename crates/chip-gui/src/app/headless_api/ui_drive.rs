@@ -404,7 +404,7 @@ impl ChipCutterApp {
     /// Evaluates snapped axial (`TranslateX`) and planar (`TranslateXZ`, `TranslateYZ`) gizmo
     /// handle drags on the active setup part, records a single atomic Undo snapshot, and applies
     /// the final pose. Returns `(pre, post_axial, post_xz, post_yz)`.
-    pub fn p46_drag_gizmo_handles_headless(
+    pub fn drag_part_gizmo_handles_headless(
         &mut self,
         snap_step_mm: f64,
     ) -> Result<[[f64; 3]; 4], String> {
@@ -517,7 +517,7 @@ impl ChipCutterApp {
     /// Activates the 3D gizmo with a live planar `TranslateXZ` drag state so offscreen capture
     /// renders axial, planar, and rotation handles alongside the live HUD delta readout.
     /// Returns the formatted HUD readout string.
-    pub fn p46_prepare_gizmo_hud_capture_headless(&mut self) -> String {
+    pub fn prepare_part_gizmo_hud_capture_headless(&mut self) -> String {
         use crate::GizmoHandle;
         use crate::viewport::gizmos::PartGizmoDrag;
         use crate::viewport::overlays::format_part_gizmo_drag_hud_text;
@@ -946,7 +946,7 @@ impl ChipCutterApp {
         self.tab_manager.active_tab()?.backplot.active_line
     }
 
-    // ── Read-Only Pattern, Sheet Nesting, & Shared-Tab Inspection Helpers (`p47-m5`/`p47-m6`) ──
+    // ── Read-Only Pattern, Sheet Nesting, & Shared-Tab Inspection Helpers (headless inspection) ──
 
     /// Read-only access to the active tab's per-setup pattern & 2D sheet nesting UI form state.
     #[must_use]

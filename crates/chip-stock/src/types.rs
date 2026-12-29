@@ -534,7 +534,7 @@ impl Default for ActiveSimBackendInfo {
     }
 }
 
-/// Selectable volumetric stock simulation engine (`Phase 11`).
+/// Selectable volumetric stock simulation engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SimEngineKind {

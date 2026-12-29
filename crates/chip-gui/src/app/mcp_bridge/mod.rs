@@ -1,4 +1,4 @@
-//! Embedded opt-in Desktop GUI MCP Server bridge (`M139`, `specs/13-mcp-automation.md` §5–§7).
+//! Embedded opt-in Desktop GUI MCP Server bridge (`specs/13-mcp-automation.md` §5–§7).
 //!
 //! Architecture invariants:
 //! - Stopped by default on launch: zero TCP sockets are opened unless the user explicitly starts

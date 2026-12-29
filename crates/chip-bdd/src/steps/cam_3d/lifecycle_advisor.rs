@@ -12,7 +12,7 @@ use chip_project::QueryError;
 use crate::{
     registry::{StepError, StepRegistry},
     steps::{
-        p54_toolpath_inspector::{query_toolpath_inspection_ok, query_toolpath_summary_ok},
+        measurement_toolpath_inspector::{query_toolpath_inspection_ok, query_toolpath_summary_ok},
         params::{AdvisorHazardOutcome, SuppressionOutput},
     },
     world::BddWorld,

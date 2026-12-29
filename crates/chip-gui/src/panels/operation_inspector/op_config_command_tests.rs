@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-//! Focused Phase 55 (`p55-m2`) GUI command-adoption tests for Operation Configuration, Tool
+//! Focused GUI command-adoption tests for Operation Configuration, Tool
 //! Assignment, Holding Tabs, Machinability Advisor Fixes, and Derived Material Presets (`D2`),
 //! placed in a sibling module to keep `operation_inspector/tests.rs` non-appended.
 

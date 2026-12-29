@@ -19,7 +19,7 @@ fn circle_wire_xy_ccw_8seg(cx: f64, cy: f64, z: f64, r: f64) -> Wire {
     )
 }
 
-/// Phase 47 (`sheet-nesting-shared-tabs`, primary part):
+/// Nesting showcase (`sheet-nesting-shared-tabs`, primary part):
 /// Asymmetric structural L-gusset (`96 × 76 × 12 mm`, Baltic Birch plywood sheet part) with:
 /// - A concave L-profile (`(0,0)-(96,0)-(96,30)-(34,30)-(28,76)-(0,76)`) whose true-shape area
 ///   (`4,306 mm²`) is only `~59%` of its bounding box (`7,296 mm²`), letting tapered ribs and
@@ -69,7 +69,7 @@ pub fn sample_nested_l_gusset_step_bytes() -> std::result::Result<Vec<u8>, Sampl
     Ok(sample_nested_l_gusset_step()?.into_bytes())
 }
 
-/// Phase 47 (`sheet-nesting-shared-tabs`, companion part):
+/// Nesting showcase (`sheet-nesting-shared-tabs`, companion part):
 /// Asymmetric tapered rib/spacer (`56 × 26 × 12 mm`, Baltic Birch plywood sheet part) with:
 /// - Tapered quadrilateral outline `(0,0)-(56,3)-(56,17)-(0,26)` that interlocks head-to-tail under
 ///   `GrainParallel0Or180` (`0° / 180°`) and tucks cleanly into the L-gusset's open notch,
@@ -98,7 +98,7 @@ pub fn sample_nested_tapered_rib_step_bytes() -> std::result::Result<Vec<u8>, Sa
     Ok(sample_nested_tapered_rib_step()?.into_bytes())
 }
 
-/// Phase 47 (`mirrored-pair-brackets`):
+/// Pattern showcase (`mirrored-pair-brackets`):
 /// Handed asymmetric L-mounting bracket (`64 × 48 × 12 mm`) designed for YZ-plane (`X`) mirroring:
 /// - Straight `48 mm` vertical spine along `X = 0` so mirroring across `x = -3.5 mm` produces a
 ///   symmetric left/right pair separated by an exact `7.0 mm` channel for shared bridge tabs,
@@ -151,7 +151,7 @@ pub fn sample_handed_mounting_bracket_step_bytes() -> std::result::Result<Vec<u8
     Ok(sample_handed_mounting_bracket_step()?.into_bytes())
 }
 
-/// Phase 47 (`batch-rectangular-array`):
+/// Pattern showcase (`batch-rectangular-array`):
 /// Compact machined clamp plate (`44 × 32 × 10 mm`, `R4` filleted outer corners) with:
 /// - **2× `Ø6.0 mm` (`R = 3.0 mm`) mounting through-holes** at `(6.5, 16.0)` and `(37.5, 16.0)`,
 /// - **1× center blind pocket** (`[13..31] × [8..24]`, `4.5 mm` deep, floor at `Z = 5.5 mm`).
@@ -192,7 +192,7 @@ pub fn sample_batch_clamp_plate_step_bytes() -> std::result::Result<Vec<u8>, Sam
     Ok(sample_batch_clamp_plate_step()?.into_bytes())
 }
 
-/// Phase 47 (`polar-radial-array`):
+/// Pattern showcase (`polar-radial-array`):
 /// Compact tapered radial clamp lug (`X = 26..56`, `Y = -12..12`, `Z = 0..10 mm`) authored along
 /// `+X` around the polar origin `(0, 0)` with:
 /// - Flared chamfered-nose radial sector silhouette `(26,-8)-(50,-12)-(56,-6)-(56,6)-(50,12)-(26,8)`

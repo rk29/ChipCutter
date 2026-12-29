@@ -308,7 +308,7 @@ const ALLOWLIST: &[(&str, &str, BuiltinAssetGenerator)] = &[
         "13-router-panel.dxf",
         BuiltinAssetGenerator::RouterPanelDxf,
     ),
-    // Phase 35 Showcase Samples & Preloaded Companion Fixtures
+    // Expanded Showcase Samples & Preloaded Companion Fixtures
     (
         "rotary-crankshaft-fixture",
         "29-eccentric-crankshaft.stl",
@@ -344,7 +344,7 @@ const ALLOWLIST: &[(&str, &str, BuiltinAssetGenerator)] = &[
         "16-yup-bracket.stl",
         BuiltinAssetGenerator::YupBracketStl,
     ),
-    // Phase 47 Nesting, Patterning & Shared Holding Tabs Showcases
+    // Nesting, Patterning & Shared Holding Tabs Showcases
     (
         "sheet-nesting-shared-tabs",
         "sheet_l_gusset.step",

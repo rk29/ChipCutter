@@ -31,19 +31,19 @@ use crate::{
 /// `behavior/simulation/gpu_heightfield_cutters_and_carryover.feature`.
 #[derive(Debug, Clone, Default)]
 pub struct GpuScrubP44State {
-    // Scenario 4.1: GPU vs CPU volumetric 3D & 4th-axis rotary parity
+    // GPU vs CPU volumetric 3D & 4th-axis rotary parity
     pub cpu_volumetric_sim: Option<DriverSimResult>,
     pub gpu_volumetric_sim: Option<DriverSimResult>,
     pub cpu_rotary_sim: Option<DriverSimResult>,
     pub gpu_rotary_sim: Option<DriverSimResult>,
 
-    // Scenario 4.2 (H12): Multi-operation timeline checkpoint scrubbing
+    // Multi-operation timeline checkpoint scrubbing
     pub requested_scrub_points: Vec<TimelineScrubPoint>,
     /// `(point, time_sec, remaining_volume_mm3)` recorded immediately on each scrub invocation.
     pub scrub_invocations: Vec<(TimelineScrubPoint, f64, f64)>,
     pub scrub_report: Option<DriverTimelineScrubReport>,
 
-    // Scenario 4.3: Preserved top-down Heightmap result alongside volumetric 3D result
+    // Preserved top-down Heightmap result alongside volumetric 3D result
     pub last_heightmap_setup_sim: Option<DriverSimResult>,
 
     // p45-m4: GPU top-down 2.5D heightfield, shaped cutters, and resolution tiers
@@ -93,7 +93,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 4.1: GPU vs CPU volumetric 3D & 4th-axis rotary parity ──────────────────────────────
+// ── GPU vs CPU volumetric 3D & 4th-axis rotary parity ──────────────────────────────
 
 /// Verifies GPU simulation actually executed on the GPU compute backend and matches CPU remaining
 /// volume, removed volume, and critical diagnostic counts within tight geometric parity tolerance.
@@ -164,7 +164,7 @@ fn then_gpu_rotary_matches_cpu_parity(world: &mut BddWorld) -> Result<(), StepEr
     verify_gpu_cpu_sim_parity(cpu_rot, gpu_rot, "rotary-4-axis")
 }
 
-// ── Scenario 4.2: Multi-operation timeline scrubbing & checkpoint restore (H12) ──────────────────
+// ── Multi-operation timeline scrubbing & checkpoint restore (H12) ──────────────────
 
 fn when_scrub_simulation_timeline(
     world: &mut BddWorld,
@@ -493,7 +493,7 @@ fn then_single_timeline_scrub_point_verified(
     verify_single_timeline_scrub_point(report, point)
 }
 
-// ── Scenario 4.3: Wide-shank critical collision + Heightmap undercut warning ─────────────────────
+// ── Wide-shank critical collision + Heightmap undercut warning ─────────────────────
 
 /// Verifies `sim` contains at least one `CriticalError` `FluteLengthExceeded` (wide-shank collision).
 pub fn verify_critical_shank_collision(sim: &DriverSimResult) -> Result<(), StepError> {

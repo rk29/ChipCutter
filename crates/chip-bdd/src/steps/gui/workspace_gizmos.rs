@@ -352,7 +352,7 @@ fn require_app_and_ctx(world: &mut BddWorld) -> Result<egui::Context, StepError>
         .ok_or_else(|| StepError::MissingState("open desktop workspace ctx".to_string()))
 }
 
-// ── Scenario 10: SimulationTimeline, GCodePreview, & DiagnosticsLog Panes ────────────────────────
+// ── SimulationTimeline, GCodePreview, & DiagnosticsLog Panes ────────────────────────
 
 fn given_workspace_with_toolpaths_sim_gcode_and_diags(
     world: &mut BddWorld,
@@ -649,7 +649,7 @@ fn then_verify_single_bottom_pane(world: &mut BddWorld, args: &StepArgs) -> Resu
     verify_single_bottom_pane_capture(cap, pane)
 }
 
-// ── Scenario 11: BackplotInspector Override, Re-Verify & Exit ────────────────────────────────────
+// ── BackplotInspector Override, Re-Verify & Exit ────────────────────────────────────
 
 fn when_override_and_reverify_backplot(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("when_override_and_reverify_backplot")?;
@@ -820,7 +820,7 @@ fn then_verify_backplot_exit_unmodified(world: &mut BddWorld) -> Result<(), Step
     verify_backplot_exit_unmodified(cap)
 }
 
-// ── Scenario 12: CommandPalette, Cheatsheet, About, Menus, Toolbar, Shortcuts & Esc Cascade ──────
+// ── CommandPalette, Cheatsheet, About, Menus, Toolbar, Shortcuts & Esc Cascade ──────
 
 fn send_shortcut_key(
     ctx: &egui::Context,
@@ -1272,7 +1272,7 @@ fn then_verify_pick_mode_is_inspect_entity(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-// ── Scenario 13: Embedded Main-Window Welcome Screen & Sample Launch ─────────────────────────────
+// ── Embedded Main-Window Welcome Screen & Sample Launch ─────────────────────────────
 
 fn when_open_welcome_and_launch_sample(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("when_open_welcome_and_launch_sample")?;
@@ -1282,13 +1282,14 @@ fn when_open_welcome_and_launch_sample(world: &mut BddWorld) -> Result<(), StepE
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    let out = world.driver.p47_gui_execute(
+    let out = world.driver.nesting_patterns_gui_execute(
         app,
         &ctx,
-        crate::driver::p47_types::P47GuiRequest::WelcomeScreenLaunchSample,
+        crate::driver::nesting_patterns_types::NestingPatternsGuiRequest::WelcomeScreenLaunchSample,
     )?;
     world.mark_driver_exercised();
-    let crate::driver::p47_types::P47GuiOutcome::WelcomeLaunch(obs) = out else {
+    let crate::driver::nesting_patterns_types::NestingPatternsGuiOutcome::WelcomeLaunch(obs) = out
+    else {
         return Err(StepError::Execution(
             "expected WelcomeLaunch outcome".to_string(),
         ));
@@ -1315,7 +1316,7 @@ fn when_open_welcome_and_launch_sample(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 13 (`welcome-modal`).
+/// Pure read-only verifier for (`welcome-modal`).
 pub fn verify_welcome_modal_capture(cap: &WelcomeModalCapture) -> Result<(), StepError> {
     verify_modal_stability_report("welcome-modal", &cap.stability)?;
     if !cap.sample_loaded_cleanly || !cap.recent_project_tracked || !cap.camera_fitted_to_workspace
@@ -1337,7 +1338,7 @@ fn then_verify_welcome_modal(world: &mut BddWorld) -> Result<(), StepError> {
     verify_welcome_modal_capture(cap)
 }
 
-// ── Scenario 14: PartTransformGizmo (G/R Drag + Snap + Shift Bypass + Undo) & KeepoutInspector ───
+// ── PartTransformGizmo (G/R Drag + Snap + Shift Bypass + Undo) & KeepoutInspector ───
 
 fn given_workspace_with_placed_part_and_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_workspace_with_placed_part_and_keepout")?;

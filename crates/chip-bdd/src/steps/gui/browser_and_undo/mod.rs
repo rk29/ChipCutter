@@ -171,16 +171,16 @@ fn when_enter_formula_input(world: &mut BddWorld, kind: FormulaInputKind) -> Res
         FormulaInputKind::ValidMixedUnitAndVariables => when_enter_valid_expressions(world),
         FormulaInputKind::InvalidExpression => when_enter_invalid_expression(world),
         FormulaInputKind::TrigAndAngleFormulas => {
-            super::formula_functions_p45::when_enter_trig_and_angle_formulas(world)
+            super::formula_functions::when_enter_trig_and_angle_formulas(world)
         }
         FormulaInputKind::MinMaxSqrtAbsFormulas => {
-            super::formula_functions_p45::when_enter_min_max_sqrt_abs_formulas(world)
+            super::formula_functions::when_enter_min_max_sqrt_abs_formulas(world)
         }
         FormulaInputKind::ImperialDefaultUnitFormulas => {
-            super::formula_functions_p45::when_enter_imperial_default_formulas(world)
+            super::formula_functions::when_enter_imperial_default_formulas(world)
         }
         FormulaInputKind::InvalidMathDiagnosticFormulas => {
-            super::formula_functions_p45::when_enter_invalid_math_diagnostic_formulas(world)
+            super::formula_functions::when_enter_invalid_math_diagnostic_formulas(world)
         }
     }
 }

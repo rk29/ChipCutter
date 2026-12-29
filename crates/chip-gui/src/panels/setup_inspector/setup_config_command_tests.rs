@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-//! Focused Phase 55 (`p55-m2`) GUI command-adoption tests for Setup Configuration (`D1`) and
+//! Focused GUI command-adoption tests for Setup Configuration (`D1`) and
 //! Keep-Out / Shared Avoid Regions (`D3`), placed in a sibling module to keep
 //! `setup_inspector/tests.rs` untouched under the 2,500 LOC guardrail.
 

@@ -8,7 +8,7 @@ use zip::{CompressionMethod, DateTime, System, ZipWriter, write::SimpleFileOptio
 /// (`R = 25.0 mm` hemisphere centered at `(0, 0, 8.0)`) seamlessly stitched onto a `70 × 70 × 8 mm`
 /// square base pedestal (`X, Y ∈ [-35, 35]`, `Z ∈ [0, 33]`).
 ///
-/// Serves both as the Phase 5 `Sculpted Dome (STL Mesh)` sample part and as an analytical
+/// Serves both as the `Sculpted Dome (STL Mesh)` sample part and as an analytical
 /// ground-truth oracle for Drop-Cutter and Push-Cutter surface contact tests.
 pub fn sample_sculpted_dome_stl_bytes() -> Vec<u8> {
     let n_theta: usize = 96; // multiple of 4 so 4 square corners are hit exactly

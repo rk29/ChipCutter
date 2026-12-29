@@ -57,6 +57,9 @@ fn driver_root() -> PathBuf {
 }
 
 fn is_test_source_file(path: &Path) -> bool {
+    if path.components().any(|c| c.as_os_str() == "negative_tests") {
+        return true;
+    }
     let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
         return false;
     };

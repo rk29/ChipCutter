@@ -1,5 +1,5 @@
 //! Headless modular fixture-plate, dowel pin, bolt-down clamp, probed-pin WCS, probe macro, and
-//! Vise-to-Fixture-Plate Dowel Flip Wizard hooks on [`ChipCutterApp`] (`M109`).
+//! Vise-to-Fixture-Plate Dowel Flip Wizard hooks on [`ChipCutterApp`].
 
 use chip_cam::{
     FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, PinWcsZDatum,

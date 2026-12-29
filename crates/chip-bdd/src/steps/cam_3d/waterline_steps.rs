@@ -11,7 +11,7 @@ use chip_cam::DetectedEntryMode;
 use crate::{
     context::OpTag,
     registry::{StepError, StepRegistry},
-    steps::p54_toolpath_inspector::query_toolpath_inspection_ok,
+    steps::measurement_toolpath_inspector::query_toolpath_inspection_ok,
     world::BddWorld,
 };
 
@@ -65,7 +65,7 @@ fn consecutive_z_gaps(z_top_wcs: f64, levels_desc: &[f64]) -> Vec<f64> {
     gaps
 }
 
-// ── Scenario 1: Adaptive Cusp-Limited Stepdowns & Flat-Plateau Detection ─────────────────────────
+// ── Adaptive Cusp-Limited Stepdowns & Flat-Plateau Detection ─────────────────────────
 
 fn then_waterline_adaptive_cusp_and_flats_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let (s_u, o_u) = world.cursor.op_by_tag(OpTag::WaterlineUniformNoFlats)?;
@@ -143,7 +143,7 @@ fn then_waterline_adaptive_cusp_and_flats_verified(world: &mut BddWorld) -> Resu
     Ok(())
 }
 
-// ── Scenario 2: Uniform Even vs. Uneven Stepdowns ────────────────────────────────────────────────
+// ── Uniform Even vs. Uneven Stepdowns ────────────────────────────────────────────────
 
 fn then_waterline_even_stepdown_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let (s_e, o_e) = world.cursor.op_by_tag(OpTag::WaterlineUniformEven)?;
@@ -227,7 +227,7 @@ fn then_waterline_uneven_stepdown_verified(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-// ── Scenario 3: Slope-Angle Filtering & Empty-Band Error ─────────────────────────────────────────
+// ── Slope-Angle Filtering & Empty-Band Error ─────────────────────────────────────────
 
 /// Verifies an excluded slope band fails deterministically with an actionable empty-toolpath error.
 pub fn verify_waterline_excluded_slope_error(errors: &[(String, String)]) -> Result<(), StepError> {
@@ -298,7 +298,7 @@ fn then_waterline_steep_walls_only_verified(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-// ── Scenario 4: ByLevel vs. ByDepthRegion Ordering & Climb vs. Conventional Winding ──────────────
+// ── ByLevel vs. ByDepthRegion Ordering & Climb vs. Conventional Winding ──────────────
 
 fn then_waterline_by_level_climb_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let (s_lvl, o_lvl) = world.cursor.op_by_tag(OpTag::WaterlineByLevelClimb)?;
@@ -367,7 +367,7 @@ fn then_waterline_by_depth_region_conventional_verified(
     Ok(())
 }
 
-// ── Scenario 5: Boundary, Radial & Axial Stock-to-Leave, & Contour-Following Ramping ─────────────
+// ── Boundary, Radial & Axial Stock-to-Leave, & Contour-Following Ramping ─────────────
 
 fn then_waterline_boundary_stock_and_ramp_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let (s_idx, o_idx) = world

@@ -1,7 +1,7 @@
 //! D3 Keep-Out / Shared Avoid Region command handlers (`AddSharedKeepOut`, `UpdateSharedKeepOut`,
 //! `RemoveSharedKeepOut`, `ReorderSharedKeepOut`, `SetOperationKeepOutLink`,
 //! `SetSetupKeepOutForAllOps`, `PromoteLocalKeepOutToShared`, `DetachSharedKeepOutToLocal`) and
-//! absorbed keep-out helpers (kept `pub` through Wave 2 and locked to `pub(crate)` in `p55-m5`).
+//! absorbed keep-out helpers (encapsulated as `pub(crate)`).
 
 use chip_cam::{DEFAULT_AVOID_CLEARANCE_MM, GeometrySelectionItem, SharedAvoidRegion};
 use chip_math::ParamLength;
@@ -16,7 +16,7 @@ use crate::{
     mutations::mark_ops_dirty_with_rest_returning_ids,
 };
 
-// ── Absorbed Keep-Out Helpers (locked to `pub(crate)` in `p55-m5`) ─────────────────────────────
+// ── Absorbed Keep-Out Helpers (encapsulated `pub(crate)`) ─────────────────────────────
 
 fn resolve_target_index(len: usize, from_idx: usize, to_slot: usize) -> Option<usize> {
     if from_idx >= len || to_slot > len || to_slot == from_idx || to_slot == from_idx + 1 {

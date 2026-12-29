@@ -72,7 +72,7 @@ pub struct SetupMultiPartCtx<'a> {
     pub nesting_ui: Option<&'a mut SetupNestingUiState>,
 }
 
-/// Live rapid-avoidance and collision summary shown inside the `[Fixtures]` Setup tab (`M61`).
+/// Live rapid-avoidance and collision summary shown inside the `[Fixtures]` Setup tab.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FixtureSafetySummary {
     pub rapid_lifts_inserted: usize,

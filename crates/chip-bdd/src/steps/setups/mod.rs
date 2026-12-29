@@ -7,8 +7,8 @@ mod fixtures_keepout;
 mod heights;
 mod helpers;
 pub mod multi_model;
-pub(crate) mod p46_multimodel;
-pub(crate) mod p47_nesting_patterns;
+pub(crate) mod multimodel_placement;
+pub(crate) mod nesting_patterns;
 mod rotary;
 mod state;
 mod stock;
@@ -44,6 +44,6 @@ pub fn register(reg: &mut StepRegistry) {
     wizards::register(reg);
     rotary::register(reg);
     multi_model::register(reg);
-    p46_multimodel::register(reg);
-    p47_nesting_patterns::register(reg);
+    multimodel_placement::register(reg);
+    nesting_patterns::register(reg);
 }

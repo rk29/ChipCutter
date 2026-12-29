@@ -453,7 +453,7 @@ fn mesh_outward_winding_sign(base_mesh: &SurfaceMesh3D) -> f64 {
 ///
 /// Used by [`crate::strategies::rotary4axis_sim`] so multi-offset circumferential flank probing
 /// activates cleanly on overhanging helical blades while leaving non-overhanging flutes/cams
-/// (and Phase 5 golden snapshots) 100% bit-identical.
+/// (and baseline rotary golden snapshots) 100% bit-identical.
 pub fn mesh_has_steep_circumferential_overhang(
     base_mesh: &SurfaceMesh3D,
     rot: &ResolvedRotaryConfig,

@@ -1116,7 +1116,7 @@ pub const SIM_HEATMAP_LEGEND_HEIGHT_PX: f32 = 84.0;
 
 /// Draws a compact, non-intrusive floating **Stock Heatmap Scale Legend Pill** in the bottom-left
 /// of `viewport_rect` whenever `ErrorHeatmap`, `CuttingSpeedHeatmap`, or `FinishEstimateHeatmap`
-/// is active (`p38-m2`). Uses fixed outer geometry, `ThemeTokens`, and plain ASCII labels so
+/// is active. Uses fixed outer geometry, `ThemeTokens`, and plain ASCII labels so
 /// switching modes across Dark/Light themes has zero layout drift.
 pub fn draw_sim_heatmap_legend_overlay(
     ui: &mut egui::Ui,

@@ -32,7 +32,7 @@ struct GuiArgs {
     #[arg(long, value_parser = SampleId::from_cli_slug)]
     sample: Option<SampleId>,
 
-    /// Launch directly into the Phase 5 Sculpted Dome (STL Mesh) sample preview.
+    /// Launch directly into the Sculpted Dome (STL Mesh) sample preview.
     #[arg(long)]
     demo_mesh_dome: bool,
 

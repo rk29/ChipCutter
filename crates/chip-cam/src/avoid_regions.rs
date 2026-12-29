@@ -4,7 +4,7 @@
 //! (`ProjectDocument::avoid_regions`) keep-out regions—spanning 3D B-Rep faces/loops/holes,
 //! 2D sketch regions/entities/layers, and Z-band-overlapping 3D workholding fixtures—into:
 //! - 2D XY [`ResolvedAvoidRegion2D`] footprints (`nominal_region` + tool-center `effective_region`)
-//!   for all 2.5D, 3-axis surface, undercut, and 3D deburr strategies (plus M86 viewport preview), and
+//!   for all 2.5D, 3-axis surface, undercut, and 3D deburr strategies (plus viewport boundary preview), and
 //! - 1D rotary axial [`ResolvedAvoidAxialBands`] intervals `[u_lo, u_hi]` along the 4th-axis rotary
 //!   axis for `Rotary2Linear` and `Rotary4AxisSim`.
 
@@ -69,7 +69,7 @@ pub struct AvoidRegionInput<'a> {
 }
 
 /// Resolved 1D excluded axial intervals `[u_lo, u_hi]` (`mm` along the rotary axis) for
-/// `Rotary2Linear` and `Rotary4AxisSim` (plus M86's `BoundaryPreviewOverlay::RotarySector`).
+/// `Rotary2Linear` and `Rotary4AxisSim` (plus `BoundaryPreviewOverlay::RotarySector`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ResolvedAvoidAxialBands {
     /// Raw un-inflated keep-out intervals `[u_lo, u_hi]` (`mm`), sorted and merged.

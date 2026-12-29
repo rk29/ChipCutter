@@ -15,7 +15,9 @@ use crate::{
     context::OpTag,
     driver::{
         DriverRayProbeResult,
-        p54_types::{StockCaliperProbe, StockCaliperReport, stock_ray_report_to_driver_probe},
+        measurement_queries_types::{
+            StockCaliperProbe, StockCaliperReport, stock_ray_report_to_driver_probe,
+        },
     },
     registry::{StepError, StepRegistry},
     world::BddWorld,

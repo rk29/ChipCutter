@@ -614,14 +614,14 @@ fn then_volumetric_sim_preserves_overhanging_roof(world: &mut BddWorld) -> Resul
                 drv.probe_simulated_stock(
                     env,
                     setup_idx,
-                    crate::driver::p54_types::StockCaliperProbe::Ray {
+                    crate::driver::measurement_queries_types::StockCaliperProbe::Ray {
                         origin_wcs,
                         dir_wcs: [0.0, 0.0, 1.0],
                     },
                 )
             })?
             .map_err(|e| StepError::Assertion(format!("undercut wing caliper ray failed: {e}")))?;
-        let crate::driver::p54_types::StockCaliperReport::Ray(probe) = rep else {
+        let crate::driver::measurement_queries_types::StockCaliperReport::Ray(probe) = rep else {
             return Err(StepError::Assertion(
                 "expected StockCaliperReport::Ray".into(),
             ));

@@ -1,5 +1,5 @@
 //! Deterministic `clap::Command` introspection and CLI reference documentation
-//! generator for `chipcutter` (Milestone 136).
+//! generator for `chipcutter`.
 //!
 //! Traverses `Cli::command()` directly so every top-level command, nested
 //! noun/verb subcommand, positional argument, option flag, default value, and

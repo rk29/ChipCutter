@@ -80,9 +80,8 @@ fn when_add_workholding_fixture_preset(
     fixture: WorkholdingFixturePreset,
 ) -> Result<(), StepError> {
     match fixture {
-        WorkholdingFixturePreset::VBlockWithOverheadClamp => {
-            when_add_vblock_with_overhead_clamp(world)
-        }
+        WorkholdingFixturePreset::VBlockWithOverheadClamp
+        | WorkholdingFixturePreset::VBlockPair => when_add_vblock_with_overhead_clamp(world),
         WorkholdingFixturePreset::LowProfileViseStepJaws => {
             when_add_low_profile_vise_step_jaws(world)
         }

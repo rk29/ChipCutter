@@ -42,7 +42,7 @@ pub struct MultiModelSetupState {
 }
 
 pub fn register(reg: &mut StepRegistry) {
-    // Scenario 1: shared stock sizing + gouge-free simulation
+    // shared stock sizing + gouge-free simulation
     reg.given(
         "a multi-model project with multiple part models placed independently in one 3-axis setup",
         given_multimodel_one_setup,
@@ -56,7 +56,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_shared_stock_encloses_included_parts,
     );
 
-    // Scenario 2: per-setup inclusion/exclusion across two setups
+    // per-setup inclusion/exclusion across two setups
     reg.given(
         "a multi-model project with two part models across two 3-axis setups",
         given_two_parts_across_two_setups,
@@ -78,7 +78,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_setup2_encloses_and_machines_second_part,
     );
 
-    // Scenario 3: save/reload + .chipz bundle persistence
+    // save/reload + .chipz bundle persistence
     reg.given(
         "a multi-model project with multiple part models, independent per-part setup placements, and mixed inclusion states",
         given_multimodel_project_for_persistence,
@@ -92,7 +92,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_unpacked_chipz_preserves_multimodel_state,
     );
 
-    // Scenario 4: cross-part sibling gouge detection & attribution
+    // cross-part sibling gouge detection & attribution
     reg.given(
         "a multi-model project with two adjacent part models included in one 3-axis setup",
         given_two_adjacent_parts_in_one_setup,
@@ -106,7 +106,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_gouge_diagnostic_identifies_sibling_part,
     );
 
-    // Scenario 5: carryover relative placement mismatch warning
+    // carryover relative placement mismatch warning
     reg.given(
         "a multi-model project with two part models and stock carryover from Setup 1 to Setup 2",
         given_two_parts_with_stock_carryover,
@@ -175,7 +175,7 @@ fn cutting_bounds_wcs_to_world_xy(
     (min_xy.x.is_finite() && max_xy.x.is_finite()).then_some((min_xy, max_xy))
 }
 
-// ── Scenario 1: Shared Stock & Gouge-Free Toolpaths ──────────────────────────────────────────────
+// ── Shared Stock & Gouge-Free Toolpaths ──────────────────────────────────────────────
 
 fn given_multimodel_one_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let lx_a = world.rng.f64_step("mm1_lx_a", 28.0, 40.0, 2.0);
@@ -338,7 +338,7 @@ pub fn verify_shared_stock_encloses_parts(
 }
 
 fn inspection_frame_and_stock_world(
-    insp: &crate::driver::p54_types::SetupInspectionReport,
+    insp: &crate::driver::measurement_queries_types::SetupInspectionReport,
 ) -> (chip_math::RigidFrame3, Aabb3) {
     let frame = chip_math::RigidFrame3 {
         origin_mm: DVec3::from_array(insp.wcs_origin_world_mm),
@@ -377,7 +377,7 @@ fn then_shared_stock_encloses_included_parts(world: &mut BddWorld) -> Result<(),
     )
 }
 
-// ── Scenario 2: Per-Setup Inclusion/Exclusion ────────────────────────────────────────────────────
+// ── Per-Setup Inclusion/Exclusion ────────────────────────────────────────────────────
 
 fn given_two_parts_across_two_setups(world: &mut BddWorld) -> Result<(), StepError> {
     let lx_a = world.rng.f64_step("mm2_lx_a", 28.0, 38.0, 2.0);
@@ -662,7 +662,7 @@ fn then_setup2_encloses_and_machines_second_part(world: &mut BddWorld) -> Result
     )
 }
 
-// ── Scenario 3: Save/Reload & .chipz Bundle Persistence ──────────────────────────────────────────
+// ── Save/Reload & .chipz Bundle Persistence ──────────────────────────────────────────
 
 fn given_multimodel_project_for_persistence(world: &mut BddWorld) -> Result<(), StepError> {
     let lx_a = world.rng.f64_step("mm3_lx_a", 24.0, 38.0, 2.0);
@@ -878,7 +878,7 @@ fn then_unpacked_chipz_preserves_multimodel_state(world: &mut BddWorld) -> Resul
     verify_unpacked_chipz_multimodel_state(original, roundtrip)
 }
 
-// ── Scenario 4: Cross-Part Sibling Gouge Detection & Attribution ─────────────────────────────────
+// ── Cross-Part Sibling Gouge Detection & Attribution ─────────────────────────────────
 
 fn given_two_adjacent_parts_in_one_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("mm4_lx", 26.0, 36.0, 2.0);
@@ -1029,7 +1029,7 @@ fn then_gouge_diagnostic_identifies_sibling_part(world: &mut BddWorld) -> Result
     verify_target_part_gouge_identifies_part(&sim.diagnostics, expected)
 }
 
-// ── Scenario 5: Carryover Relative Placement Mismatch Warning ────────────────────────────────────
+// ── Carryover Relative Placement Mismatch Warning ────────────────────────────────────
 
 fn given_two_parts_with_stock_carryover(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("mm5_lx", 24.0, 36.0, 2.0);

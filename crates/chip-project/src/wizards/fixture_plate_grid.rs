@@ -1,5 +1,5 @@
 //! Flip-invariant grid search, stock coverage, auto bolt-down clamp placement, and localized
-//! facing window geometry for the Milestone 108 Fixture-Plate Dowel Flip Wizard.
+//! facing window geometry for the Fixture-Plate Dowel Flip Wizard.
 
 use chip_cam::{
     FixtureGridHoleKind, FixtureGridPattern, FixturePlateClamp, FixturePlateClampFootprint2D,

@@ -1,21 +1,21 @@
-//! Gap-closing built-in sample projects (Milestone 68):
+//! Feature showcase built-in sample projects:
 //! 1. [`build_feed_opt_pocket_project`] (`--sample feed-opt-pocket`):
-//!    Phase 16 engagement-aware `FeedOptimizationConfig` (sharp-corner lookahead deceleration,
+//!    Engagement-aware `FeedOptimizationConfig` (sharp-corner lookahead deceleration,
 //!    internal-arc centerline scaling, radial chip-thinning boost).
 //! 2. [`build_flip_jig_softjaws_project`] (`--sample flip-jig-softjaws`):
-//!    Phase 17 `Spoilboard` + **Flip-Jig Dowel-Pin Wizard** (`TwoOnAxis` + poka-yoke + `CylinderKeepOut`)
+//!    `Spoilboard` + **Flip-Jig Dowel-Pin Wizard** (`TwoOnAxis` + poka-yoke + `CylinderKeepOut`)
 //!    + `Setup 2` `180°` flip carryover + `Setup 3` generated **Auto Soft-Jaw Machining Setup**.
 //! 3. [`build_curved_deburr_3d_project`] (`--sample curved-deburr-3d`):
-//!    Phase 18 non-planar sloped-boss `Deburr3D` across `ChamferMill` (automatic `FlatBvh`
+//!    Non-planar sloped-boss `Deburr3D` across `ChamferMill` (automatic `FlatBvh`
 //!    inside-corner wall trimming), `BallEndmill`, and `LollipopEndmill` underside back-chamfering.
 //! 4. [`build_dovetail_rail_keyway_project`] (`--sample dovetail-rail-keyway`):
-//!    Phase 18 `DovetailMode::ExternalRail` + blind `SlotUndercutMode::Keyway` with
+//!    `DovetailMode::ExternalRail` + blind `SlotUndercutMode::Keyway` with
 //!    `UndercutEntryMode::EntryBoreCenter` in `Tri-Dexel` mode.
 //! 5. [`build_svg_badge_sign_project`] (`--sample svg-badge`):
-//!    Phase 2 Pure-2D `.svg` import (`96 DPI`, cubic Bézier biarc `G2`/`G3` fitting, counter-islands)
+//!    Pure-2D `.svg` import (`96 DPI`, cubic Bézier biarc `G2`/`G3` fitting, counter-islands)
 //!    with Pocket + V-Carve accent + outer Contour + Tabs.
 //! 6. [`build_mesh_3mf_bracket_project`] (`--sample mesh-3mf-bracket`):
-//!    Phase 5 unit-aware `.3mf` mesh import with 3D Adaptive Roughing + 3D Constant-Scallop Finish.
+//!    Unit-aware `.3mf` mesh import with 3D Adaptive Roughing + 3D Constant-Scallop Finish.
 
 use chip_cad::{CadDocument, CurveKind, OrientedEdgeUse, SurfaceKind};
 use chip_cam::{
@@ -1252,7 +1252,7 @@ pub fn build_mesh_3mf_bracket_project(
     proj
 }
 
-/// Builds the Phase 23 **Clamp & Boss Keep-Out Plate (Avoid / Keep-Out Regions)** sample
+/// Builds the **Clamp & Boss Keep-Out Plate (Avoid / Keep-Out Regions)** sample
 /// (`--sample keepout-clamps`) on `sample_keepout_clamp_plate_step_bytes()` (`100 × 70 × 18 mm`
 /// filleted flange plate with raised `30 × 26 × 8 mm` central boss):
 /// - Sits on an MDF `Spoilboard` with two `ToeClamp` fixtures overhanging the `-X` and `+X` stock
@@ -1515,7 +1515,7 @@ pub fn build_keepout_clamps_project(
     proj
 }
 
-/// Builds the Phase 23 **Indexed 4-Sided Bar (Model Bounds & Auto-Rotate 3+1)** sample
+/// Builds the **Indexed 4-Sided Bar (Model Bounds & Auto-Rotate 3+1)** sample
 /// (`--sample indexed-model-bounds`) on `sample_indexed_4sided_bar_step_bytes()` (`70 × 30 × 30 mm`
 /// 4-sided sculpted bar with distinct features on `0°`, `90°`, `180°`, and `270°` faces):
 /// - Held in `FixedBox` stock (`82 × 34 × 34 mm`) using **`FixedBoxZAlign::CenterZ`** squarely

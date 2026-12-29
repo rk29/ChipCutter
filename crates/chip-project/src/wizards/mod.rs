@@ -1,4 +1,4 @@
-//! Shop-floor workholding automation wizards (`chip-project`, Milestone 63):
+//! Shop-floor workholding automation wizards (`chip-project`):
 //!
 //! 1. **Two-Sided Flip-Jig Dowel-Pin Wizard** ([`build_two_sided_flip_jig`]):
 //!    Computes exact `f64` collision-free dowel-pin registration holes strictly outside the target

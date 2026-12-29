@@ -1,4 +1,4 @@
-//! Dedicated Setup Inspector UI for [`FixtureKind::FixturePlate`] (`chip-gui`, Milestone 109):
+//! Dedicated Setup Inspector UI for [`FixtureKind::FixturePlate`] (`chip-gui`):
 //! quick-add preset menu, grid/slab parameter editor, grid-snapped Dowel Pins table, and
 //! Bolt-Down Clamps table with live slot validation badges.
 

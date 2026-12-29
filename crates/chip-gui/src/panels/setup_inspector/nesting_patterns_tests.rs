@@ -307,7 +307,7 @@ impl SetupHarness {
 }
 
 #[test]
-fn p47_m5_setup_nesting_and_patterns_10_frame_layout_stability_dark_and_light() {
+fn setup_nesting_and_patterns_10_frame_layout_stability_dark_and_light() {
     for theme in AppTheme::ALL {
         for width in [460.0_f32, 340.0_f32] {
             for section in [
@@ -362,7 +362,7 @@ fn p47_m5_setup_nesting_and_patterns_10_frame_layout_stability_dark_and_light() 
 }
 
 #[test]
-fn p47_m5_rectangular_polar_mirror_patterns_and_atomic_undo_redo() {
+fn rectangular_polar_mirror_patterns_and_atomic_undo_redo() {
     let mut h = SetupHarness::new_single_part(AppTheme::Dark);
 
     // 1. Apply Rectangular 2D (default 2x2 = 4 total instances)
@@ -444,7 +444,7 @@ fn p47_m5_rectangular_polar_mirror_patterns_and_atomic_undo_redo() {
 }
 
 #[test]
-fn p47_m5_per_placement_mirror_x_and_mirror_y_toggles_with_atomic_undo() {
+fn per_placement_mirror_x_and_mirror_y_toggles_with_atomic_undo() {
     let mut h = SetupHarness::new_two_part(AppTheme::Dark, 460.0);
 
     // Toggle Mirror X via explicit checkbox in selected part detail section
@@ -490,7 +490,7 @@ fn p47_m5_per_placement_mirror_x_and_mirror_y_toggles_with_atomic_undo() {
 }
 
 #[test]
-fn p47_m5_sheet_nesting_utilization_overflow_badge_stock_sync_and_undo() {
+fn sheet_nesting_utilization_overflow_badge_stock_sync_and_undo() {
     let mut h = SetupHarness::new_two_part(AppTheme::Light, 460.0);
     let setup_id = h.doc_session.doc().setups[0].id.clone();
 
@@ -560,7 +560,7 @@ fn p47_m5_sheet_nesting_utilization_overflow_badge_stock_sync_and_undo() {
 }
 
 #[test]
-fn p47_m5_contour2d_shared_tabs_and_outer_silhouettes_ui_compute_and_viewport_style() {
+fn contour2d_shared_tabs_and_outer_silhouettes_ui_compute_and_viewport_style() {
     // 1. Drive real egui widgets on Operation Inspector for Contour2D (Geometry + Passes tabs)
     let mut project = ProjectDocument::new("SharedTabsUi");
     project.models = vec![
@@ -985,7 +985,7 @@ fn p47_m5_contour2d_shared_tabs_and_outer_silhouettes_ui_compute_and_viewport_st
 }
 
 #[test]
-fn p47_m5_per_tab_isolation_of_nesting_ui_state_and_reports() {
+fn per_tab_isolation_of_nesting_ui_state_and_reports() {
     let egui_ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless(&egui_ctx);
     let tab1_id = app.open_new_blank_tab("Sheet Job A");

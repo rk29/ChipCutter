@@ -1,5 +1,5 @@
 //! Fixture-plate hardware, sketch, Setup 0 (vise prep), and Setup 2 (180° flip) builders
-//! for the Milestone 108 Fixture-Plate Dowel Flip Wizard.
+//! for the Fixture-Plate Dowel Flip Wizard.
 
 use chip_cad::CadDocument;
 use chip_cam::{

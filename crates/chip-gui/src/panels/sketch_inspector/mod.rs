@@ -847,7 +847,7 @@ mod tests {
 
     #[test]
     fn sketch_inspector_reassigns_setup_and_exposes_text_arc_fit_and_face_index() {
-        let mut project = ProjectDocument::new("Sketch M89 Test");
+        let mut project = ProjectDocument::new("Sketch Inspector Test");
         project.setups.push(Setup::new(
             "setup_2",
             "Setup 2 — Flip Op",

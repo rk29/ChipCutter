@@ -769,7 +769,7 @@ pub(super) fn then_post_rejects_extended_wcs_unsupported(
     verify_extended_wcs_rejected(world.post_state.extended.extended_wcs_reject_err.as_deref())
 }
 
-// ── Scenario 11: Custom Machine & Post Profile Export/Re-Import + Machine Limit Validation ───────
+// ── Custom Machine & Post Profile Export/Re-Import + Machine Limit Validation ───────
 
 fn when_export_and_reimport_custom_profile(
     world: &mut BddWorld,

@@ -575,44 +575,44 @@ pub(super) struct CliErrJson {
 
 #[derive(Debug, Deserialize)]
 pub(super) struct CliCadInspectWrapper {
-    pub cad_report: crate::driver::p54_types::CadModelInspectionReport,
+    pub cad_report: crate::driver::measurement_queries_types::CadModelInspectionReport,
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct CliMeasureReportWrapper {
-    pub report: crate::driver::p54_types::CadMeasurementReport,
+    pub report: crate::driver::measurement_queries_types::CadMeasurementReport,
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct CliSetupInspectWrapper {
-    pub inspection: Option<crate::driver::p54_types::SetupInspectionReport>,
+    pub inspection: Option<crate::driver::measurement_queries_types::SetupInspectionReport>,
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct CliSketchInspectWrapper {
-    pub inspection: crate::driver::p54_types::SketchInspectionReport,
+    pub inspection: crate::driver::measurement_queries_types::SketchInspectionReport,
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct CliToolInspectWrapper {
-    pub profile: crate::driver::p54_types::ToolProfileReport,
+    pub profile: crate::driver::measurement_queries_types::ToolProfileReport,
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct CliStockProbeWrapper {
-    pub probe: crate::driver::p54_types::StockCaliperReport,
+    pub probe: crate::driver::measurement_queries_types::StockCaliperReport,
 }
 
 pub(super) fn cli_setup_report_to_metrics(
     r: &SetupSimReportJson,
-) -> crate::driver::p54_types::SimulationMetricsReport {
+) -> crate::driver::measurement_queries_types::SimulationMetricsReport {
     let mut issue_counts = SimDiagnosticCounts::from_diagnostics(&r.diagnostics);
     issue_counts.critical_errors = issue_counts.critical_errors.max(r.critical_error_count);
     issue_counts.warnings = issue_counts.warnings.max(r.warning_count);
     issue_counts.total = issue_counts
         .total
         .max(r.critical_error_count + r.warning_count);
-    crate::driver::p54_types::SimulationMetricsReport {
+    crate::driver::measurement_queries_types::SimulationMetricsReport {
         setup_id: r.setup_id.clone(),
         setup_name: r.setup_name.clone(),
         engine: r.engine,

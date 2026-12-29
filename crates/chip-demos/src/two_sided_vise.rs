@@ -1,7 +1,7 @@
 //! Built-in **Two-Sided Vise & Soft-Jaw Workholding** sample project (`--sample two-sided-vise`,
 //! Milestone 63).
 //!
-//! Showcases the complete Phase 17 shop-floor workholding & multi-setup volumetric carryover
+//! Showcases the complete shop-floor workholding & multi-setup volumetric carryover
 //! workflow on a watertight stepped aluminum bracket/manifold (`64 × 50 × 16 mm`):
 //! - **`Setup 1 — Top Op (G54)`:** Held in a parametric `ViseJaws` fixture (with under-stock
 //!   parallels) plus two `ToeClamp`s on the sacrificial side ears, demonstrating automatic

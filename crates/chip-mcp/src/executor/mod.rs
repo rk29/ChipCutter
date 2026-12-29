@@ -1,6 +1,6 @@
 //! Shared CAM session state & tool/resource executor (`McpSessionExecutor`).
 //!
-//! Both [`crate::HeadlessMcpBackend`] (standalone `chipcutter mcp`) and M139's `GuiMcpBackend`
+//! Both [`crate::HeadlessMcpBackend`] (standalone `chipcutter mcp`) and embedded desktop `GuiMcpBackend`
 //! (embedded desktop GUI) execute all core CAM tools and resources through this module so
 //! schemas, validation, JSON outputs, and diagnostics stay 100% identical.
 

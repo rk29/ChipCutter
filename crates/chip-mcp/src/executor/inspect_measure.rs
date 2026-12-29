@@ -188,7 +188,7 @@ pub(crate) fn summarize_cad_bodies(doc: &CadDocument) -> Vec<Value> {
 }
 
 /// Projects a [`CadModelInspectionReport`] into JSON preserving all legacy `cad_inspect` response
-/// keys alongside every canonical Phase 54 parity & topology field.
+/// keys alongside every canonical measurement parity & topology field.
 pub(crate) fn cad_inspection_to_json(
     source: &str,
     doc: &CadDocument,

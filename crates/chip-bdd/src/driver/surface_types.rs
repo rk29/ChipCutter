@@ -11,7 +11,7 @@ use crate::steps::params::{
 
 // ── CLI Full-Parity Captures (`cli_full_subcommand_parity.feature`) ──────────────────────────────
 
-/// Captured outcome of `cli_full_subcommand_parity` Scenario 1 (`project` & `setup` CRUD).
+/// Captured outcome of `cli_full_subcommand_parity` (`project` & `setup` CRUD).
 #[derive(Debug, Clone, Default)]
 pub struct ProjectSetupCrudCapture {
     pub machine_swapped_to: String,
@@ -29,7 +29,7 @@ pub struct ProjectSetupCrudCapture {
     pub expected_setup_count: usize,
 }
 
-/// Captured outcome of `cli_full_subcommand_parity` Scenario 2 (`op` & `keepout` CRUD).
+/// Captured outcome of `cli_full_subcommand_parity` (`op` & `keepout` CRUD).
 #[derive(Debug, Clone, Default)]
 pub struct OpKeepoutCrudCapture {
     pub op_listed_and_inspected: bool,
@@ -48,7 +48,7 @@ pub struct OpKeepoutCrudCapture {
     pub temp_keepout_removed: bool,
 }
 
-/// Captured outcome of `cli_full_subcommand_parity` Scenario 3 (`tools` full CRUD).
+/// Captured outcome of `cli_full_subcommand_parity` (`tools` full CRUD).
 #[derive(Debug, Clone, Default)]
 pub struct ToolsFullCrudCapture {
     pub materials_listed_count: usize,
@@ -69,7 +69,7 @@ pub struct ToolsFullCrudCapture {
     pub forced_remove_detached_op: bool,
 }
 
-/// Captured outcome of `cli_full_subcommand_parity` Scenario 4 (`workholding`, `posts`, `sample`).
+/// Captured outcome of `cli_full_subcommand_parity` (`workholding`, `posts`, `sample`).
 #[derive(Debug, Clone, Default)]
 pub struct WorkholdingSamplesCapture {
     pub custom_fixture_id: String,
@@ -83,7 +83,7 @@ pub struct WorkholdingSamplesCapture {
     pub sample_step_bounds_valid: bool,
 }
 
-/// Captured outcome of `cli_full_subcommand_parity` Scenario 5 (`verify-gcode` flags).
+/// Captured outcome of `cli_full_subcommand_parity` (`verify-gcode` flags).
 #[derive(Debug, Clone, Default)]
 pub struct VerifyGcodeFlagsCapture {
     pub valid_exit_zero: bool,
@@ -102,7 +102,7 @@ pub struct VerifyGcodeFlagsCapture {
     pub strict_crash_critical_count: usize,
 }
 
-/// Captured outcome of `cli_full_subcommand_parity` Scenario 6 (`validate`, `simulate`, `measure`).
+/// Captured outcome of `cli_full_subcommand_parity` (`validate`, `simulate`, `measure`).
 #[derive(Debug, Clone, Default)]
 pub struct ValidateSimMeasureCapture {
     pub validate_generate_passed: bool,
@@ -516,7 +516,7 @@ pub struct McpTrackedClientSummary {
     pub tool_call_count: u64,
 }
 
-/// Captured outcome of Scenario 1 (multi-client connect + explicit HTTP `DELETE` disconnect).
+/// Captured outcome of (multi-client connect + explicit HTTP `DELETE` disconnect).
 #[derive(Debug, Clone, Default)]
 pub struct McpHttpMultiSessionCapture {
     pub connected_session_ids: Vec<String>,
@@ -530,7 +530,7 @@ pub struct McpHttpMultiSessionCapture {
     pub session_change_callbacks: usize,
 }
 
-/// Captured outcome of Scenario 2 (idle TTL session expiry & follow-up identity revival).
+/// Captured outcome of (idle TTL session expiry & follow-up identity revival).
 #[derive(Debug, Clone, Default)]
 pub struct McpHttpIdleExpiryCapture {
     pub session_id: String,
@@ -546,7 +546,7 @@ pub struct McpHttpIdleExpiryCapture {
     pub revived_client_version: Option<String>,
 }
 
-/// Captured outcome of Scenario 3 (chunked HTTP framing, `/health` + JSON-RPC `ping`, and
+/// Captured outcome of (chunked HTTP framing, `/health` + JSON-RPC `ping`, and
 /// `notifications/initialized`).
 #[derive(Debug, Clone, Default)]
 pub struct McpHttpChunkedPingCapture {
@@ -595,7 +595,7 @@ pub struct McpExecutorErrorsCapture {
 
 // ── Live Desktop GUI–MCP Bridge & Offscreen Viewport Capture (`p45-m6`) ──────────────────────────
 
-/// Captured outcome of Lever A Scenario 1 (live desktop GUI–MCP inspection, resources, camera/
+/// Captured outcome of Lever A (live desktop GUI–MCP inspection, resources, camera/
 /// visibility/focus tools, and 10-frame workspace layout stability).
 #[derive(Debug, Clone, Default)]
 pub struct GuiMcpInspectionCapture {
@@ -623,7 +623,7 @@ pub struct GuiMcpInspectionCapture {
     pub layout_exotic_glyph_violations: Vec<String>,
 }
 
-/// Captured outcome of Lever A Scenario 2 (live HTTP authoring of operation, fixture, and keep-out
+/// Captured outcome of Lever A (live HTTP authoring of operation, fixture, and keep-out
 /// region plus atomic `gui_undo_redo`).
 #[derive(Debug, Clone, Default)]
 pub struct GuiMcpAuthorUndoCapture {
@@ -645,7 +645,7 @@ pub struct GuiMcpAuthorUndoCapture {
     pub redo_calls_applied: usize,
 }
 
-/// Captured outcome of Lever A Scenario 3 (non-blocking live HTTP `generate` and `simulate`
+/// Captured outcome of Lever A (non-blocking live HTTP `generate` and `simulate`
 /// dispatched via `PendingMcpJob` and polled across headless UI frames).
 #[derive(Debug, Clone, Default)]
 pub struct GuiMcpAsyncPipelineCapture {
@@ -663,7 +663,7 @@ pub struct GuiMcpAsyncPipelineCapture {
     pub app_has_active_sim_result: bool,
 }
 
-/// Captured outcome of Lever A Scenario 4 (desktop `local-read-only` write-policy guard and status
+/// Captured outcome of Lever A (desktop `local-read-only` write-policy guard and status
 /// bar telemetry stability).
 #[derive(Debug, Clone, Default)]
 pub struct GuiMcpReadOnlyGuardCapture {

@@ -1,4 +1,4 @@
-//! 2.5D Overhang Collision Guard & Opt-In 3D Model Overhang Avoidance (`M72`).
+//! 2.5D Overhang Collision Guard & Opt-In 3D Model Overhang Avoidance.
 //!
 //! Provides:
 //! 1. Fast BVH detection ([`check_2d_toolpath_against_overhangs`]) warning whenever a 2.5D

@@ -263,7 +263,7 @@ impl OperationGenRequest<'_> {
 }
 
 /// Generates a verified [`GeneratedToolpath`] with optional 3D workholding fixtures and automatic
-/// safe-rapid avoidance routing (`M61`), validating lifted rapid Z heights against active machine
+/// safe-rapid avoidance routing, validating lifted rapid Z heights against active machine
 /// Z travel limits when provided.
 ///
 /// Exact no-op wrapper over [`generate_operation_toolpath_with_rest`] when `fixtures.is_empty()`

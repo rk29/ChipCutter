@@ -114,7 +114,7 @@ pub fn inspect_raw_request_meta(raw: &str) -> Option<McpRequestMeta> {
     Some(inspect_request_meta(&req))
 }
 
-/// Live session counters exposed for observability (e.g., GUI MCP Settings telemetry in M139).
+/// Live session counters exposed for observability (e.g., GUI MCP Settings telemetry).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct McpServerStats {
     pub requests_total: u64,

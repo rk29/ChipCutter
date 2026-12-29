@@ -19,7 +19,7 @@ use crate::{
         },
         tools::{flat_endmill, twist_drill},
     },
-    driver::p54_types::{SetupClearanceReport, SetupInspectionReport},
+    driver::measurement_queries_types::{SetupClearanceReport, SetupInspectionReport},
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -56,7 +56,7 @@ pub struct MultiBodyStepState {
     pub imported_doc: Option<CadDocument>,
     pub effective_placements: Vec<SetupPartPlacement>,
 
-    // Scenario 3: moving one body inside a multi-body STEP setup
+    // moving one body inside a multi-body STEP setup
     pub moved_body_index: u32,
     pub sibling_body_index: u32,
     pub prior_sibling_aabb: Option<Aabb3>,
@@ -64,7 +64,7 @@ pub struct MultiBodyStepState {
     pub moved_body_shift_xy: DVec2,
     pub bound_op_id: String,
 
-    // Scenario 4: reloading one model in a two-model project
+    // reloading one model in a two-model project
     pub part_a_dims: [f64; 3],
     pub part_a_bore_v1_xy: DVec2,
     pub part_a_bore_v2_xy: DVec2,
@@ -77,7 +77,7 @@ pub struct MultiBodyStepState {
 }
 
 pub fn register(reg: &mut StepRegistry) {
-    // Scenario 1: multi-body STEP import
+    // multi-body STEP import
     reg.given(
         "a multi-body STEP file on disk containing distinct solid bodies at generated relative offsets",
         given_multi_body_step_file,
@@ -91,7 +91,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_imported_bodies_preserve_relative_positions,
     );
 
-    // Scenario 2: NAUO STEP assembly import
+    // NAUO STEP assembly import
     reg.given(
         "a STEP assembly file on disk containing positioned and repeated sub-part instances",
         given_step_assembly_file,
@@ -105,7 +105,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_imported_assembly_preserves_orientation_and_position,
     );
 
-    // Scenario 3: move one body of multi-body STEP inside a setup
+    // move one body of multi-body STEP inside a setup
     reg.given(
         "a project with an imported multi-body STEP model and a 3-axis setup",
         given_project_with_multibody_step_and_setup,
@@ -127,7 +127,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_op_aligns_with_moved_body,
     );
 
-    // Scenario 4: reload one part model without disturbing untouched sibling
+    // reload one part model without disturbing untouched sibling
     reg.given(
         "a multi-model project containing two part models with setup placements and bound machining operations",
         given_two_model_project_with_placements_and_ops,
@@ -146,7 +146,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 1 & 2: Multi-body STEP & NAUO Assembly Import ───────────────────────────────────────
+// ── Multi-body STEP & NAUO Assembly Import ───────────────────────────────────────
 
 fn given_multi_body_step_file(world: &mut BddWorld) -> Result<(), StepError> {
     let body_count = world.rng.usize_range("mb_body_count", 2, 3);
@@ -366,7 +366,7 @@ pub fn verify_multibody_relative_placements_report(
     Ok(())
 }
 
-/// Public verifier for Scenario 1 & 2 selectable body/instance entries (negative-testable).
+/// Public verifier for selectable body/instance entries (negative-testable).
 #[cfg(test)]
 pub fn verify_multibody_selectable_entries(
     doc: &CadDocument,
@@ -415,7 +415,7 @@ pub fn verify_multibody_selectable_entries(
     Ok(())
 }
 
-/// Public verifier for Scenario 1 & 2 relative position & orientation bounds (negative-testable).
+/// Public verifier for relative position & orientation bounds (negative-testable).
 #[cfg(test)]
 pub fn verify_multibody_relative_placements(
     doc: &CadDocument,
@@ -510,7 +510,7 @@ fn then_imported_assembly_preserves_orientation_and_position(
     verify_multibody_relative_placements_report(&clr, &insp, &expected, MULTIBODY_POS_TOL_MM)
 }
 
-// ── Scenario 3: Moving one body inside a multi-body STEP setup ───────────────────────────────────
+// ── Moving one body inside a multi-body STEP setup ───────────────────────────────────
 
 fn given_project_with_multibody_step_and_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("s3_lx_mm", 22.0, 32.0, 2.0);
@@ -813,7 +813,7 @@ fn then_op_aligns_with_moved_body(world: &mut BddWorld) -> Result<(), StepError>
     verify_toolpath_aligned_with_moved_body(tp_center_world, expected_new_center, prior_center, 2.0)
 }
 
-// ── Scenario 4: Reload one part model in a multi-model project ───────────────────────────────────
+// ── Reload one part model in a multi-model project ───────────────────────────────────
 
 fn given_two_model_project_with_placements_and_ops(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("s4_lx_mm", 56.0, 72.0, 2.0);

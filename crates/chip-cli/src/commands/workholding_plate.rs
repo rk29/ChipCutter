@@ -1,5 +1,5 @@
 //! Modular fixture plate, grid-snapped dowel pin & bolt-down clamp, and Vise-to-Fixture-Plate
-//! Dowel Flip Wizard CLI handlers (`chip-cli`, Milestone 109).
+//! Dowel Flip Wizard CLI handlers (`chip-cli`).
 //!
 //! All argument structs are boxed inside [`crate::cli::WorkholdingCommands`] and every command
 //! entry point is marked `#[inline(never)]` to preserve the Windows `768 KiB` CLI parser stack

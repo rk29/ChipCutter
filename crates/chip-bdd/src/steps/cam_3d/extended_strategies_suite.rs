@@ -33,7 +33,7 @@ use crate::{
     },
     registry::StepError,
     steps::{
-        p54_toolpath_inspector::query_toolpath_inspection_ok,
+        measurement_toolpath_inspector::query_toolpath_inspection_ok,
         params::{AdvisorSingleHazardKind, MarginDrillCycleKind},
     },
     world::BddWorld,
@@ -48,7 +48,7 @@ pub use self::tests::{
     verify_spiral_wear_contour_toolpath, verify_undercut_cusp_and_leadout_toolpath,
 };
 
-// ── Scenario 6: Facing, Drilling Cycles, Modeled-Face Chamfer, Curve Trace & Spiral Contour ──────
+// ── Facing, Drilling Cycles, Modeled-Face Chamfer, Curve Trace & Spiral Contour ──────
 
 pub(super) fn given_beveled_edge_plate_model(world: &mut BddWorld) -> Result<(), StepError> {
     world.reset_contextual_project();
@@ -658,7 +658,7 @@ pub(super) fn then_spiral_wear_contour_emits_comp_and_ramp(
     Ok(())
 }
 
-// ── Scenario 7: Machinability Advisor Single-Hazard Detection & Fix Resolution ───────────────────
+// ── Machinability Advisor Single-Hazard Detection & Fix Resolution ───────────────────
 
 fn expected_check_kind(hazard: AdvisorSingleHazardKind) -> MachinabilityCheckKind {
     match hazard {
@@ -1036,7 +1036,7 @@ pub fn verify_advisor_fixes_resolved_four_hazards(
     Ok(())
 }
 
-// ── Scenario 8: Multi-Pass Spring 3D Deburr & Cusp-Driven 3D Undercut with Lead-Out ──────────────
+// ── Multi-Pass Spring 3D Deburr & Cusp-Driven 3D Undercut with Lead-Out ──────────────
 
 /// Loads the stepped-shelf overhang STEP solid and prepends the pre-roughing op if not yet present
 /// so both 3D Edge Deburring and 3D Undercut scenarios run cleanly standalone.

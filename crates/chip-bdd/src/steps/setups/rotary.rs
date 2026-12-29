@@ -1,4 +1,4 @@
-//! 4th-axis rotary setup configuration BDD steps (Domain 3, Scenarios 12 & 13).
+//! 4th-axis rotary setup configuration BDD steps.
 
 #[cfg(test)]
 use chip_cam::ResolvedRotaryConfig;

@@ -1194,7 +1194,7 @@ mod tests {
             .presets
             .retain(|p| p.material_id.as_deref() == Some(ALUMINUM_6061_T6_ID));
 
-        let mut project = ProjectDocument::new("M127 Mismatch Summary Test");
+        let mut project = ProjectDocument::new("Tool Preset Mismatch Summary Test");
         project.workpiece_material = Some(ProjectMaterialSelection::builtin(MACHINABLE_WAX_ID));
         project.ensure_tool_embedded(&al_only);
 

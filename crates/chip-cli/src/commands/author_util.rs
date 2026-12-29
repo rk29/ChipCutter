@@ -1,4 +1,4 @@
-//! Shared parsing, lookup, JSON patching, and selection helpers used across M102 CLI authoring nouns.
+//! Shared parsing, lookup, JSON patching, and selection helpers used across CLI authoring nouns.
 
 use std::path::{Path, PathBuf};
 

@@ -658,7 +658,7 @@ fn validate_project_inner(
                     }
                 }
 
-                // Validate per-operation & linked shared Avoid / Keep-Out regions (`M85`)
+                // Validate per-operation & linked shared Avoid / Keep-Out regions (avoid / keep-out)
                 {
                     let mut eval_avoid = op.avoid.clone();
                     if let Some(tid) = &op.tool_id
@@ -1409,7 +1409,7 @@ mod tests {
         let dove_60 = starter_dovetail_60deg_12mm();
         let lolli_6 = starter_lollipop_6mm();
 
-        let mut proj = ProjectDocument::new("M66 Undercut TOML");
+        let mut proj = ProjectDocument::new("Undercut TOML");
         proj.tools = vec![slot_12.clone(), dove_60.clone(), lolli_6.clone()];
         proj.setups = vec![Setup::new("s1", "Setup 1", WorkOffsetSlot::G54)];
 
@@ -1507,7 +1507,7 @@ auto_detect_edges = true
             .unwrap();
         let lolli_6 = starter_lollipop_6mm();
 
-        let mut proj = ProjectDocument::new("M80 Boundary Validation");
+        let mut proj = ProjectDocument::new("Boundary Validation");
         proj.tools = vec![lolli_6.clone()];
         proj.setups = vec![Setup::new("s1", "Setup 1", WorkOffsetSlot::G54)];
 
@@ -1599,7 +1599,7 @@ auto_detect_edges = true
             .unwrap()
             .clone();
 
-        let mut proj = ProjectDocument::new("M81 Rotary Validation");
+        let mut proj = ProjectDocument::new("Rotary Validation");
         proj.tools = vec![ball_6.clone(), flat_6.clone()];
         let mut setup = Setup::new("s_rot", "Rotary Setup", WorkOffsetSlot::G54);
         setup.wcs.origin = WcsOriginMode::StockBoxPoint {
@@ -1682,7 +1682,7 @@ auto_detect_edges = true
             rep.diagnostics
         );
 
-        // 3. Backward-compatible deserialization of legacy TOML lacking new M81 fields
+        // 3. Backward-compatible deserialization of legacy TOML lacking rotary angular-range fields
         let legacy_2lin_toml = r#"
 strategy_kind = "rotary_2linear"
 pattern = "continuous_spiral"
@@ -1820,7 +1820,7 @@ value_mm = 0.01
         let cnt_rt: StrategyParams = toml::from_str(&cnt_toml).unwrap();
         assert_eq!(cnt_rt, cnt);
 
-        // 4. Legacy TOML omitting all M82 fields deserializes cleanly
+        // 4. Legacy TOML omitting 2.5D cutting-area fields deserializes cleanly
         let legacy_face: StrategyParams = toml::from_str(
             r#"
 strategy_kind = "facing"
@@ -1960,7 +1960,7 @@ cut_mode = "both_ways_zig_zag"
         }
 
         // OperationInputHash invalidates when switching to ModelBoundingBox or editing any of the 4 offsets
-        let mut proj = ProjectDocument::new("M84 Cache Hash");
+        let mut proj = ProjectDocument::new("Model Bounds Cache Hash");
         let op = Operation::new("op1", "3D Adaptive", OperationKind::Adaptive3D);
         proj.setups[0].operations = vec![op];
         let h_base = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
