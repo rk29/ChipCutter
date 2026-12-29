@@ -14,9 +14,7 @@ use crate::{
 };
 
 /// Concise CNC safety & workflow guidance returned in `initialize.instructions`.
-const SERVER_INSTRUCTIONS_READ_ONLY: &str = "ChipCutter MCP server (read-only mode). Always inspect geometry and setups before recommending toolpaths, verify Clearance >= Retract >= Feed >= Top >= Bottom, check cutting physics via advisor_check and validate, and run simulate (preferring tri-dexel for undercuts, 4th-axis, tilted stock, and carryover) to verify 0 crashes/gouges. Mutating and file-writing tools require starting `chipcutter mcp` with `--allow-write`.";
-
-const SERVER_INSTRUCTIONS_READ_WRITE: &str = "ChipCutter MCP server (read-write mode). Always verify Z-height hierarchy (Clearance >= Retract >= Feed >= Top >= Bottom), check cutting physics via advisor_check and validate (strict_physics=true), and verify 0 crashes, 0 gouges, and 0 fixture collisions via simulate (preferring tri-dexel for undercuts, 4th-axis, tilted stock, and carryover) before calling build_gcode.";
+const SERVER_INSTRUCTIONS_STANDALONE: &str = "ChipCutter MCP server. Always verify Z-height hierarchy (Clearance >= Retract >= Feed >= Top >= Bottom), check cutting physics via advisor_check and validate (strict_physics=true), and verify 0 crashes, 0 gouges, and 0 fixture collisions via simulate (preferring tri-dexel for undercuts, 4th-axis, tilted stock, and carryover) before calling build_gcode.";
 
 const SERVER_INSTRUCTIONS_EMBEDDED_GUI: &str = "ChipCutter embedded desktop GUI MCP server (live collaborative session). Every project edit records an atomic Undo snapshot (reversible via Ctrl+Z or gui_undo_redo) and syncs the live 3D viewport immediately. Use gui_get_session_state, gui_set_camera, gui_set_visibility, gui_focus_item, and gui_capture_viewport to collaborate with the operator; always verify Z-height hierarchy, advisor_check, validate, and simulate (0 crashes/gouges) before posting G-code.";
 
@@ -268,10 +266,8 @@ impl<B: McpBackend> McpServer<B> {
         let caps = self.backend.capabilities();
         let instructions = if caps.embedded_gui {
             SERVER_INSTRUCTIONS_EMBEDDED_GUI
-        } else if caps.allow_write {
-            SERVER_INSTRUCTIONS_READ_WRITE
         } else {
-            SERVER_INSTRUCTIONS_READ_ONLY
+            SERVER_INSTRUCTIONS_STANDALONE
         };
         let server_name = if caps.embedded_gui {
             "chipcutter-gui-mcp"
@@ -446,9 +442,8 @@ mod tests {
         let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
             initial_project: None,
             config_dir: None,
-            allow_write: false,
         })
-        .expect("init read-only headless MCP backend");
+        .expect("init headless MCP backend");
         McpServer::new(backend)
     }
 

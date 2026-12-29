@@ -137,7 +137,7 @@ fn core_mcp_catalog_preserves_exact_56_tool_count() {
 
 #[test]
 fn mcp_project_new_applies_rotary_defaults_preserves_z_align_and_rejects_invalid_inputs() {
-    let mut state = McpSessionState::new(true, None);
+    let mut state = McpSessionState::new(None);
 
     // 1. Blank project name rejected
     let (err_val, is_err) = call_tool(&mut state, "project_new", json!({ "name": "   " }));
@@ -258,7 +258,7 @@ fn mcp_project_save_cross_dir_normalizes_models_sketches_fonts_sorts_tools_and_k
     let proj_a = dir_a.join("job_a.chip.toml");
     let proj_b = dir_b.join("job_b.chip.toml");
 
-    let mut state = McpSessionState::new(true, None);
+    let mut state = McpSessionState::new(None);
     let (v, is_err) = call_tool(
         &mut state,
         "project_new",
@@ -382,7 +382,7 @@ fn mcp_project_models_crud_update_transform_reload_and_mesh_import_parity() {
     std::fs::write(&step_v2_compat, plate_bytes.as_bytes()).unwrap();
     std::fs::write(&stl_path, simple_box_stl_ascii().as_bytes()).unwrap();
 
-    let mut state = McpSessionState::new(true, None);
+    let mut state = McpSessionState::new(None);
     let (v, is_err) = call_tool(
         &mut state,
         "project_models",
@@ -710,7 +710,7 @@ fn mcp_project_models_crud_update_transform_reload_and_mesh_import_parity() {
 
 #[test]
 fn mcp_generate_filtered_by_op_uses_generation_scope_without_mutating_unrelated_ops() {
-    let mut state = McpSessionState::new(true, None);
+    let mut state = McpSessionState::new(None);
     let (v, is_err) = call_tool(
         &mut state,
         "project_new",

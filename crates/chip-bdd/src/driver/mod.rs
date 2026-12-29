@@ -772,14 +772,6 @@ pub trait BddDriver {
     fn attempt_open_invalid_gcode_file(&mut self, path: &Path)
     -> Result<Option<String>, StepError>;
 
-    /// Probes default standalone read-only MCP write-gating through this driver, returning whether
-    /// read-only catalog inspection succeeded, mutating writes were blocked, and `--allow-write`
-    /// guidance was surfaced.
-    fn probe_standalone_mcp_readonly_mode(
-        &mut self,
-        config_dir: &Path,
-    ) -> Result<DriverMcpReadonlyProbeOutcome, StepError>;
-
     /// Snaps a 2D sketch cursor coordinate against `sketch` (`InProcess` and `Gui`; returns
     /// `NotApplicableToDriver` on `Cli` and `Mcp`).
     fn snap_sketch_point_2d(
@@ -1097,20 +1089,20 @@ pub trait BddDriver {
         ))
     }
 
-    /// Probes read-only write-gate refusal and workspace path-confinement rejections.
-    fn mcp_probe_readonly_security_and_escapes(
+    /// Probes workspace path-confinement and path-traversal rejections.
+    fn mcp_probe_workspace_escapes(
         &mut self,
         _project: &ProjectDocument,
         _model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<McpReadOnlySecurityCapture, StepError> {
+    ) -> Result<McpWorkspaceEscapeCapture, StepError> {
         Err(not_applicable(
             self.kind(),
-            "MCP-only read-only security and workspace confinement surface",
+            "MCP-only workspace path-confinement surface",
         ))
     }
 
-    /// Sends read-only inspection queries over `serve_stdio_with_io` newline-delimited JSON-RPC.
-    fn mcp_run_readonly_stdio_queries(
+    /// Sends inspection queries over `serve_stdio_with_io` newline-delimited JSON-RPC.
+    fn mcp_run_stdio_queries(
         &mut self,
         _project: &ProjectDocument,
         _model_bytes: Option<(&str, &[u8])>,
@@ -1238,21 +1230,6 @@ pub trait BddDriver {
     }
 
     // ── Live Desktop GUI–MCP Bridge & Offscreen Viewport Capture ────────────────────────────────
-
-    /// Probes read-only inspection and modifying edit refusal against a desktop MCP server in
-    /// `local-read-only` mode, also auditing bottom status bar layout stability.
-    fn gui_mcp_probe_read_only_guard(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-        _session_id: &str,
-        _auth_token: Option<&str>,
-    ) -> Result<GuiMcpReadOnlyGuardCapture, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "GUI-only live desktop MCP read-only guard",
-        ))
-    }
 
     /// Prepares the open desktop workspace scene for one [`ViewportCaptureScene`] variant.
     fn gui_viewport_prepare_scene(

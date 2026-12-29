@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use crate::registry::StepError;
 
-/// Request parameters for verifying read-only default protection and write-enabled automated
-/// CAM project authoring, validation, simulation, and G-code posting.
+/// Request parameters for verifying automated CAM project authoring, validation, simulation,
+/// and G-code posting.
 #[derive(Debug, Clone)]
 pub struct McpWorkflowRequest {
     pub stock_x_mm: f64,
@@ -19,12 +19,9 @@ pub struct McpWorkflowRequest {
     pub pocket_depth_mm: f64,
 }
 
-/// Captured metrics for read-only default protection and automated CAM build verification.
+/// Captured metrics for automated CAM build verification.
 #[derive(Debug, Clone)]
 pub struct McpWorkflowOutcome {
-    pub readonly_allowed_reads: bool,
-    pub readonly_blocked_writes: bool,
-    pub readonly_guided_allow_write: bool,
     pub validation_passed: bool,
     pub simulation_passed: bool,
     pub critical_error_count: usize,

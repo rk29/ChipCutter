@@ -46,7 +46,7 @@ impl McpDriver {
             self.write_project_and_optional_model("bdd_mcp_validate", project, model_bytes)?
         };
 
-        let mut session = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut session = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut machine_arg_owned = None;
         if let Some(m) = machine_override {
             if m.is_builtin {
@@ -97,7 +97,7 @@ impl McpDriver {
         path: &Path,
     ) -> Result<DriverProjectOpenOutcome, StepError> {
         let cfg_dir = self.alloc_config_dir("bdd_mcp_open_proj")?;
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         let (is_err, payload) = session.call_tool(
             "project_open",
             json!({ "path": path.display().to_string() }),
@@ -437,7 +437,7 @@ impl McpDriver {
     ) -> Result<DriverBundleRoundtripOutcome, StepError> {
         let cfg_dir = self.alloc_config_dir("bdd_mcp_bundle")?;
         let proj_path = src_dir.join("job.chip.toml");
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
 
         let _ = session.call_tool_ok(
             "bundle_manage",
@@ -495,7 +495,7 @@ impl McpDriver {
         extract_dir: &Path,
     ) -> Result<Result<(), DriverUnsafeBundleError>, StepError> {
         let cfg_dir = self.alloc_config_dir("bdd_mcp_bundle_unsafe")?;
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         let (is_err, payload) = session.call_tool(
             "bundle_manage",
             json!({
@@ -723,7 +723,6 @@ impl McpDriver {
         let mut backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
             initial_project: None,
             config_dir: Some(cfg_dir),
-            allow_write: false,
         })
         .map_err(|e| StepError::Execution(format!("init MCP backplot backend: {e}")))?;
         backend.state_mut().context.project_dir = Some(tmp.0.clone());
@@ -803,7 +802,6 @@ impl McpDriver {
         let mut backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
             initial_project: None,
             config_dir: Some(cfg_dir),
-            allow_write: false,
         })
         .map_err(|e| StepError::Execution(format!("init MCP backend: {e}")))?;
         backend.state_mut().context.project_dir = Some(parent);

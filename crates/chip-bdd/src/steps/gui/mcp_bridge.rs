@@ -7,10 +7,7 @@
 //! appear in this step module.
 
 use crate::{
-    driver::{
-        GuiMcpAsyncPipelineCapture, GuiMcpAuthorUndoCapture, GuiMcpInspectionCapture,
-        GuiMcpReadOnlyGuardCapture,
-    },
+    driver::{GuiMcpAsyncPipelineCapture, GuiMcpAuthorUndoCapture, GuiMcpInspectionCapture},
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -24,7 +21,6 @@ pub struct McpBridgeWorkflowCapture {
     pub inspection: Option<GuiMcpInspectionCapture>,
     pub author_undo: Option<GuiMcpAuthorUndoCapture>,
     pub async_pipeline: Option<GuiMcpAsyncPipelineCapture>,
-    pub read_only_guard: Option<GuiMcpReadOnlyGuardCapture>,
 }
 
 pub(super) fn register(reg: &mut StepRegistry) {
@@ -61,14 +57,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the connected automation agent runs live toolpath generation and stock simulation",
         when_agent_runs_live_generate_and_simulate,
     );
-    reg.when(
-        "the connected automation agent runs a read-only inspection probe on the live workspace",
-        when_agent_attempts_read_only_and_modifying_edit,
-    );
-    reg.when(
-        "the connected automation agent attempts a modifying edit on the read-only live workspace",
-        when_agent_attempts_read_only_and_modifying_edit,
-    );
 
     reg.then(
         "the live automation query returns the open project setup, operation, and active viewport focus",
@@ -97,18 +85,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
         "stock simulation reports positive removed volume and cycle time",
         then_background_simulate_reports_positive_metrics,
-    );
-    reg.then(
-        "the read-only live workspace inspection succeeds",
-        then_read_only_inspection_succeeds,
-    );
-    reg.then(
-        "the read-only policy rejects modifying live workspace requests",
-        then_read_only_rejects_modifying_requests,
-    );
-    reg.then(
-        "the open project and edit history remain unchanged",
-        then_read_only_preserves_project_and_undo_stack,
     );
 }
 
@@ -275,26 +251,6 @@ fn when_agent_runs_live_generate_and_simulate(world: &mut BddWorld) -> Result<()
     )?;
     world.mark_driver_exercised();
     world.gui_state.mcp_bridge.async_pipeline = Some(cap);
-    Ok(())
-}
-
-fn when_agent_attempts_read_only_and_modifying_edit(world: &mut BddWorld) -> Result<(), StepError> {
-    let (sid, auth_token) = active_bridge_session(world)?;
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace ctx".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
-    let cap = world
-        .driver
-        .gui_mcp_probe_read_only_guard(app, &ctx, &sid, auth_token.as_deref())?;
-    world.mark_driver_exercised();
-    world.gui_state.mcp_bridge.read_only_guard = Some(cap);
     Ok(())
 }
 
@@ -543,80 +499,6 @@ pub fn verify_live_mcp_async_pipeline(cap: &GuiMcpAsyncPipelineCapture) -> Resul
     verify_live_mcp_simulate_metrics(cap)
 }
 
-/// Verifies read-only mode allows inspection queries with stable status bar layout.
-pub fn verify_live_mcp_read_only_inspection(
-    cap: &GuiMcpReadOnlyGuardCapture,
-) -> Result<(), StepError> {
-    if !cap.read_only_enabled {
-        return Err(StepError::Assertion(
-            "expected desktop MCP server to have read-only policy enabled".to_string(),
-        ));
-    }
-    if !cap.session_state_ok || !cap.project_info_ok || !cap.gui_state_resource_ok {
-        return Err(StepError::Assertion(format!(
-            "read-only inspection failed under local-read-only mode: state={} info={} resource={}",
-            cap.session_state_ok, cap.project_info_ok, cap.gui_state_resource_ok
-        )));
-    }
-    verify_workspace_layout_stability_and_ascii(
-        cap.status_bar_frame_count,
-        cap.status_bar_max_height_drift_px,
-        &cap.status_bar_exotic_glyph_violations,
-    )
-}
-
-/// Verifies read-only policy rejects modifying live workspace requests.
-pub fn verify_live_mcp_read_only_rejects_writes(
-    cap: &GuiMcpReadOnlyGuardCapture,
-) -> Result<(), StepError> {
-    if !cap.read_only_enabled {
-        return Err(StepError::Assertion(
-            "expected desktop MCP server to have read-only policy enabled".to_string(),
-        ));
-    }
-    if !cap.write_op_add_rejected
-        || !cap.write_op_add_mentions_read_only
-        || !cap.write_undo_redo_rejected
-        || !cap.write_undo_redo_mentions_read_only
-        || !cap.write_generate_rejected
-    {
-        return Err(StepError::Assertion(format!(
-            "read-only write guard did not reject modifying requests cleanly: op_add=({}/{}) undo=({}/{}) generate={}",
-            cap.write_op_add_rejected,
-            cap.write_op_add_mentions_read_only,
-            cap.write_undo_redo_rejected,
-            cap.write_undo_redo_mentions_read_only,
-            cap.write_generate_rejected
-        )));
-    }
-    Ok(())
-}
-
-/// Verifies rejected write calls left the desktop project and undo stack unchanged.
-pub fn verify_live_mcp_read_only_project_unchanged(
-    cap: &GuiMcpReadOnlyGuardCapture,
-) -> Result<(), StepError> {
-    if !cap.project_unchanged || !cap.undo_len_unchanged {
-        return Err(StepError::Assertion(format!(
-            "rejected write calls mutated desktop project or undo stack: project_unchanged={} undo_unchanged={}",
-            cap.project_unchanged, cap.undo_len_unchanged
-        )));
-    }
-    verify_workspace_layout_stability_and_ascii(
-        cap.status_bar_frame_count,
-        cap.status_bar_max_height_drift_px,
-        &cap.status_bar_exotic_glyph_violations,
-    )
-}
-
-/// Verifies Lever A read-only write-policy refusal and project immutability.
-#[cfg(test)]
-pub fn verify_live_mcp_read_only_guard(cap: &GuiMcpReadOnlyGuardCapture) -> Result<(), StepError> {
-    verify_live_mcp_read_only_inspection(cap)?;
-    verify_live_mcp_read_only_rejects_writes(cap)?;
-    verify_live_mcp_read_only_project_unchanged(cap)
-}
-
 // ── Then Steps ───────────────────────────────────────────────────────────────────────────────────
 
 fn then_live_query_returns_setup_op_and_focus(world: &mut BddWorld) -> Result<(), StepError> {
@@ -697,34 +579,4 @@ fn then_background_simulate_reports_positive_metrics(
         .as_ref()
         .ok_or_else(|| StepError::MissingState("mcp_bridge.async_pipeline".to_string()))?;
     verify_live_mcp_simulate_metrics(cap)
-}
-
-fn then_read_only_inspection_succeeds(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .mcp_bridge
-        .read_only_guard
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mcp_bridge.read_only_guard".to_string()))?;
-    verify_live_mcp_read_only_inspection(cap)
-}
-
-fn then_read_only_rejects_modifying_requests(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .mcp_bridge
-        .read_only_guard
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mcp_bridge.read_only_guard".to_string()))?;
-    verify_live_mcp_read_only_rejects_writes(cap)
-}
-
-fn then_read_only_preserves_project_and_undo_stack(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .mcp_bridge
-        .read_only_guard
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mcp_bridge.read_only_guard".to_string()))?;
-    verify_live_mcp_read_only_project_unchanged(cap)
 }

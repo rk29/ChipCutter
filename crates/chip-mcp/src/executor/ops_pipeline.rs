@@ -1339,7 +1339,7 @@ mod tests {
 
     #[test]
     fn mcp_op_edit_stepover_heights_anchor_and_non_positive_rpm_feed_parity() {
-        let mut state = McpSessionState::new(true, None);
+        let mut state = McpSessionState::new(None);
 
         // 1. All 7 previously-broken MCP stepover strategies persist requested stepover
         for (idx, strat) in [
@@ -1482,7 +1482,7 @@ mod tests {
 
     #[test]
     fn mcp_setup_manage_remove_clears_carryover_and_dirties_downstream_ops() {
-        let mut state = McpSessionState::new(true, None);
+        let mut state = McpSessionState::new(None);
         let setup0_id = state.project().setups[0].id.clone();
 
         let added = tool_setup_manage(
@@ -1537,7 +1537,7 @@ mod tests {
 
     #[test]
     fn mcp_setup_manage_rename_rejects_blank_names_and_preserves_state() {
-        let mut state = McpSessionState::new(true, None);
+        let mut state = McpSessionState::new(None);
         tool_op_add(
             &mut state.session,
             &state.context,
@@ -1579,7 +1579,7 @@ mod tests {
 
     #[test]
     fn mcp_setup_manage_duplicate_allocates_distinct_unused_wcs_slot() {
-        let mut state = McpSessionState::new(true, None);
+        let mut state = McpSessionState::new(None);
         assert_eq!(state.project().setups[0].wcs_slot, WorkOffsetSlot::G54);
 
         let dup1 = tool_setup_manage(
@@ -1620,7 +1620,7 @@ mod tests {
 
     #[test]
     fn mcp_op_manage_actions_dirty_downstream_from_preceding_rest_ops() {
-        let mut state = McpSessionState::new(true, None);
+        let mut state = McpSessionState::new(None);
         for (id, rest_mode) in [
             ("op_rough", "disabled"),
             ("op_mid", "disabled"),

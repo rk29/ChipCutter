@@ -267,7 +267,6 @@ pub struct GuiR4SettingsCapture {
     pub sim_engine_and_skinning_switched: bool,
     pub default_machine_switched: bool,
     pub mcp_scopes_and_token_rendered: bool,
-    pub mcp_read_only_toggled: bool,
     pub mcp_save_settings_triggered: bool,
 }
 

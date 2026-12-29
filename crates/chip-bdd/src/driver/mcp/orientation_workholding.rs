@@ -93,7 +93,7 @@ impl McpDriver {
         id_or_alias: &str,
     ) -> Result<MachineDefinition, StepError> {
         let cfg_dir = self.alloc_config_dir("bdd_mcp_machine_resolve")?;
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         session.call_tool_typed(
             "machines_manage",
             json!({ "action": "inspect", "id": id_or_alias }),

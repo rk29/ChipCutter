@@ -36,7 +36,7 @@ impl Drop for ScopedTempDir {
 }
 
 #[test]
-fn chipcutter_mcp_stdio_emits_pure_jsonrpc_and_defaults_to_readonly() {
+fn chipcutter_mcp_stdio_emits_pure_jsonrpc_for_reads_and_writes() {
     let bin = env!("CARGO_BIN_EXE_chipcutter");
     let mut child = Command::new(bin)
         .args(["mcp", "--transport", "stdio"])
@@ -53,7 +53,7 @@ fn chipcutter_mcp_stdio_emits_pure_jsonrpc_and_defaults_to_readonly() {
                 concat!(
                     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}\n",
                     "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
-                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"project_new\",\"arguments\":{\"name\":\"Blocked\"}}}\n",
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"project_new\",\"arguments\":{\"name\":\"Smoke Project\"}}}\n",
                     "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"materials_list\",\"arguments\":{}}}\n"
                 )
                 .as_bytes(),
@@ -81,13 +81,9 @@ fn chipcutter_mcp_stdio_emits_pure_jsonrpc_and_defaults_to_readonly() {
     assert_eq!(r1["result"]["protocolVersion"], "2025-03-26");
 
     let r2: Value = serde_json::from_str(lines[1]).expect("valid JSON line 2");
-    assert_eq!(r2["result"]["isError"], Value::Bool(true));
     assert!(
-        r2["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or("")
-            .contains("--allow-write"),
-        "expected --allow-write guidance in read-only error: {r2}"
+        r2["result"].get("isError").is_none(),
+        "project_new should succeed over stdio: {r2}"
     );
 
     let r3: Value = serde_json::from_str(lines[2]).expect("valid JSON line 3");
@@ -123,8 +119,8 @@ fn chipcutter_mcp_http_rejects_non_loopback_bind_without_token() {
 }
 
 #[test]
-fn chipcutter_mcp_stdio_allow_write_end_to_end_cam_workflow() {
-    let tmp = ScopedTempDir::new("stdio_rw_e2e");
+fn chipcutter_mcp_stdio_end_to_end_cam_workflow() {
+    let tmp = ScopedTempDir::new("stdio_e2e");
     let cfg_dir = tmp.0.join("cfg");
     std::fs::create_dir_all(&cfg_dir).unwrap();
     let proj_path = tmp.0.join("subproc_plate.chip.toml");
@@ -136,7 +132,6 @@ fn chipcutter_mcp_stdio_allow_write_end_to_end_cam_workflow() {
             "mcp",
             "--transport",
             "stdio",
-            "--allow-write",
             "--config-dir",
             &cfg_dir.display().to_string(),
         ])
@@ -144,7 +139,7 @@ fn chipcutter_mcp_stdio_allow_write_end_to_end_cam_workflow() {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn chipcutter mcp --allow-write");
+        .expect("spawn chipcutter mcp");
 
     let msgs = [
         json!({
@@ -244,7 +239,7 @@ fn chipcutter_mcp_stdio_allow_write_end_to_end_cam_workflow() {
     let output = child.wait_with_output().expect("wait child");
     assert!(
         output.status.success(),
-        "chipcutter mcp --allow-write failed ({:?}): {}",
+        "chipcutter mcp failed ({:?}): {}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );

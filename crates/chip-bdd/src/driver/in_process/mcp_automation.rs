@@ -24,7 +24,6 @@ impl InProcessDriver {
         let backend = chip_mcp::HeadlessMcpBackend::new(chip_mcp::HeadlessMcpConfig {
             initial_project: None,
             config_dir: Some(config_dir.to_path_buf()),
-            allow_write: true,
         })
         .map_err(|e| StepError::Execution(format!("init rw HeadlessMcpBackend: {e}")))?;
         let mut server = chip_mcp::McpServer::new(backend);
@@ -93,18 +92,5 @@ impl InProcessDriver {
             bearer_token,
             authorized_op_name,
         )
-    }
-
-    pub(super) fn probe_standalone_mcp_readonly_mode_impl(
-        &mut self,
-        config_dir: &Path,
-    ) -> Result<crate::driver::DriverMcpReadonlyProbeOutcome, StepError> {
-        let (allowed_reads, blocked_writes, guided_allow_write) =
-            mcp_shared::check_standalone_readonly_gate(Some(config_dir.to_path_buf()))?;
-        Ok(crate::driver::DriverMcpReadonlyProbeOutcome {
-            allowed_reads,
-            blocked_writes,
-            guided_allow_write,
-        })
     }
 }

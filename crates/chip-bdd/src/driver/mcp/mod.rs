@@ -103,12 +103,10 @@ impl McpSession {
     pub(super) fn start(
         initial_project: Option<PathBuf>,
         config_dir: Option<PathBuf>,
-        allow_write: bool,
     ) -> Result<Self, StepError> {
         let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
             initial_project,
             config_dir,
-            allow_write,
         })
         .map_err(|e| StepError::Execution(format!("init HeadlessMcpBackend: {e}")))?;
         let mut session = Self {
@@ -329,7 +327,7 @@ impl McpDriver {
     ) -> Result<(PathBuf, PathBuf, McpSession), StepError> {
         let (dir, proj_path, cfg_dir) =
             self.write_project_and_models(prefix, project, model_bytes, extra_model_files)?;
-        let session = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
+        let session = McpSession::start(Some(proj_path.clone()), Some(cfg_dir))?;
         Ok((dir, proj_path, session))
     }
 
@@ -1205,13 +1203,6 @@ impl BddDriver for McpDriver {
         self.attempt_open_invalid_gcode_file_impl(path)
     }
 
-    fn probe_standalone_mcp_readonly_mode(
-        &mut self,
-        config_dir: &Path,
-    ) -> Result<crate::driver::DriverMcpReadonlyProbeOutcome, StepError> {
-        self.probe_standalone_mcp_readonly_mode_impl(config_dir)
-    }
-
     fn measure_extended_pair_targets(
         &mut self,
         cad_doc: &CadDocument,
@@ -1283,20 +1274,20 @@ impl BddDriver for McpDriver {
         self.mcp_get_guided_prompts_impl(project, model_bytes)
     }
 
-    fn mcp_probe_readonly_security_and_escapes(
+    fn mcp_probe_workspace_escapes(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<crate::driver::McpReadOnlySecurityCapture, StepError> {
-        self.mcp_probe_readonly_security_and_escapes_impl(project, model_bytes)
+    ) -> Result<crate::driver::McpWorkspaceEscapeCapture, StepError> {
+        self.mcp_probe_workspace_escapes_impl(project, model_bytes)
     }
 
-    fn mcp_run_readonly_stdio_queries(
+    fn mcp_run_stdio_queries(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<crate::driver::McpStdioTransportCapture, StepError> {
-        self.mcp_run_readonly_stdio_queries_impl(project, model_bytes)
+        self.mcp_run_stdio_queries_impl(project, model_bytes)
     }
 
     fn mcp_http_start_server(

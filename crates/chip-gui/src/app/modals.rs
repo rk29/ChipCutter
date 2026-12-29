@@ -715,7 +715,6 @@ impl ChipCutterApp {
             Default::default()
         };
 
-        self.sync_mcp_read_only_flag();
         if let Some(new_theme) = settings_actions.theme_changed {
             self.set_theme(ctx, new_theme);
         }

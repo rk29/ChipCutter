@@ -227,10 +227,7 @@ fn project_set_properties_rejects_blank_name_preserves_rotary_post_and_reevaluat
 
     let mut session = ProjectSession::new(doc);
     let mut assets = LoadedCadAssets::default();
-    let mut ctx = McpSessionContext {
-        allow_write: true,
-        ..Default::default()
-    };
+    let mut ctx = McpSessionContext::default();
 
     // 1. Blank project name must fail cleanly with zero Undo
     let (err_val, is_err) = exec_tool(
@@ -339,10 +336,7 @@ fn project_swap_machine_dry_run_is_readonly_and_apply_remaps_primary_and_clearin
 {
     let mut session = ProjectSession::new(make_two_setup_vcarve_and_rest_project());
     let mut assets = LoadedCadAssets::default();
-    let mut ctx = McpSessionContext {
-        allow_write: true,
-        ..Default::default()
-    };
+    let mut ctx = McpSessionContext::default();
 
     // 1. dry_run=true must be strictly read-only with zero Undo
     let (dry, is_err) = exec_tool(
@@ -445,10 +439,7 @@ fn project_swap_machine_dry_run_is_readonly_and_apply_remaps_primary_and_clearin
 fn tools_manage_protects_vcarve_clearing_tools_enforces_unique_sorted_ids_and_dirties_dependents() {
     let mut session = ProjectSession::new(make_two_setup_vcarve_and_rest_project());
     let mut assets = LoadedCadAssets::default();
-    let mut ctx = McpSessionContext {
-        allow_write: true,
-        ..Default::default()
-    };
+    let mut ctx = McpSessionContext::default();
 
     // 1. Add tools out of tool_number order -> sorted deterministically; duplicate ID rejected
     let (res, is_err) = exec_tool(

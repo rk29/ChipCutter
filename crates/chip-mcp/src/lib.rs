@@ -18,7 +18,7 @@ pub mod transport;
 pub use backend::{BackendCapabilities, McpBackend};
 pub use catalog::{
     core_prompt_definitions, core_resource_templates, core_static_resources, core_tool_definitions,
-    render_core_prompt, tool_requires_write,
+    render_core_prompt, tool_mutates_project,
 };
 pub use executor::{
     LoadedCadAssets, McpSessionContext, McpSessionExecutor, McpSessionState,
@@ -40,7 +40,7 @@ pub use security::{
     DEFAULT_STANDALONE_HTTP_PORT, HttpSecurityError, HttpServerConfig, MAX_BODY_BYTES,
     MAX_CONCURRENT_HTTP_REQUESTS, MAX_HEADER_BYTES, SOCKET_READ_TIMEOUT_SECS,
     SecurityValidationError, ValidatedHttpServerConfig, constant_time_eq, generate_bearer_token,
-    require_write_access, validate_http_request_security,
+    validate_http_request_security,
 };
 pub use server::{
     McpDispatchOutcome, McpRequestMeta, McpServer, McpServerStats, inspect_raw_request_meta,

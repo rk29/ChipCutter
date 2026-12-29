@@ -3,11 +3,11 @@
 //! Rendering).
 //!
 //! Proves that:
-//! - `ViewportCaptureScene` and `AutomationServerMode` (`local-read-only`) accept all registered
+//! - `ViewportCaptureScene` and `AutomationServerMode` accept all registered
 //!   kebab-case tokens and reject malformed/camelCase/unknown tokens.
 //! - Every Lever A verifier (`verify_live_mcp_inspection_query`,
 //!   `verify_workspace_layout_stability_and_ascii`, `verify_live_mcp_authoring_and_undo_redo`,
-//!   `verify_live_mcp_async_pipeline`, `verify_live_mcp_read_only_guard`) fails cleanly on
+//!   `verify_live_mcp_async_pipeline`) fails cleanly on
 //!   defective/mutated/drifting/tofu-glyph state.
 //! - Every Lever B verifier (`analyze_offscreen_render_stats`,
 //!   `verify_render_stats_non_blank_and_distinct`, `verify_part_stock_fixtures_capture`,
@@ -20,15 +20,14 @@
 use crate::{
     driver::{
         GuiMcpAsyncPipelineCapture, GuiMcpAuthorUndoCapture, GuiMcpInspectionCapture,
-        GuiMcpReadOnlyGuardCapture, GuiViewportCaptureAudit, GuiViewportRenderStats,
+        GuiViewportCaptureAudit, GuiViewportRenderStats,
         gui::mcp_bridge_viewport::analyze_offscreen_render_stats,
     },
     steps::{
         gui::{
             mcp_bridge::{
                 verify_live_mcp_async_pipeline, verify_live_mcp_authoring_and_undo_redo,
-                verify_live_mcp_inspection_query, verify_live_mcp_read_only_guard,
-                verify_workspace_layout_stability_and_ascii,
+                verify_live_mcp_inspection_query, verify_workspace_layout_stability_and_ascii,
             },
             viewport_capture::{
                 verify_boundaries_keepouts_reach_measure_capture,
@@ -81,15 +80,17 @@ fn p45_m6_step_param_tokens_valid_kebab_and_reject_malformed() {
         );
     }
 
-    assert_eq!(
-        AutomationServerMode::parse("local-read-only"),
-        Some(AutomationServerMode::LocalReadOnly)
-    );
     for &tok in AutomationServerMode::VARIANTS {
         assert!(is_valid_kebab_case(tok));
         assert!(AutomationServerMode::parse(tok).is_some());
     }
-    for bad in ["", "LocalReadOnly", "local_read_only", "read-only"] {
+    for bad in [
+        "",
+        "LocalReadOnly",
+        "local-read-only",
+        "local_read_only",
+        "read-only",
+    ] {
         assert!(
             AutomationServerMode::parse(bad).is_none(),
             "AutomationServerMode::parse must reject '{bad}'"
@@ -211,36 +212,6 @@ fn p45_m6_negative_lever_a_author_undo_async_and_readonly_verifiers() {
     let mut no_cut_sim = good_async.clone();
     no_cut_sim.sim_remaining_volume_mm3 = no_cut_sim.sim_initial_volume_mm3;
     assert!(verify_live_mcp_async_pipeline(&no_cut_sim).is_err());
-
-    let good_ro = GuiMcpReadOnlyGuardCapture {
-        read_only_enabled: true,
-        session_state_ok: true,
-        project_info_ok: true,
-        gui_state_resource_ok: true,
-        write_op_add_rejected: true,
-        write_op_add_mentions_read_only: true,
-        write_undo_redo_rejected: true,
-        write_undo_redo_mentions_read_only: true,
-        write_generate_rejected: true,
-        project_unchanged: true,
-        undo_len_unchanged: true,
-        status_bar_frame_count: 10,
-        status_bar_max_height_drift_px: 0.0,
-        status_bar_exotic_glyph_violations: Vec::new(),
-    };
-    assert!(verify_live_mcp_read_only_guard(&good_ro).is_ok());
-
-    let mut mutated_ro = good_ro.clone();
-    mutated_ro.project_unchanged = false;
-    assert!(verify_live_mcp_read_only_guard(&mutated_ro).is_err());
-
-    let mut allowed_write_ro = good_ro.clone();
-    allowed_write_ro.write_op_add_rejected = false;
-    assert!(verify_live_mcp_read_only_guard(&allowed_write_ro).is_err());
-
-    let mut drifted_ro = good_ro.clone();
-    drifted_ro.status_bar_max_height_drift_px = 2.4;
-    assert!(verify_live_mcp_read_only_guard(&drifted_ro).is_err());
 }
 
 #[test]

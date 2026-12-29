@@ -1137,7 +1137,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "setup_id": { "type": "string", "description": "Alias for 'setup'." },
                 "op": { "type": "string", "description": "Optional Operation ID or name filter (generates target + required upstream Rest dependencies only)." },
                 "op_id": { "type": "string", "description": "Alias for 'op'." },
-                "emit_cl_path": { "type": "string", "description": "Optional path to write a JSON CL-data bundle (requires --allow-write)." }
+                "emit_cl_path": { "type": "string", "description": "Optional path to write a JSON CL-data bundle." }
             }),
             &[],
             ro_annotations(),
@@ -1183,15 +1183,15 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                     "description": "Optional axial U-intervals [{u_min_mm, u_max_mm}] for cylindrical rotary surface metrology."
                 },
                 "cl_bundle_path": { "type": "string", "description": "Optional workspace-scoped path to a pre-built JSON CL-data bundle to simulate instead of regenerating toolpaths." },
-                "export_stock_stl": { "type": "string", "description": "Optional path to export final stock mesh as binary STL (requires --allow-write)." },
-                "report_path": { "type": "string", "description": "Optional path to write JSON simulation report (requires --allow-write)." }
+                "export_stock_stl": { "type": "string", "description": "Optional path to export final stock mesh as binary STL." },
+                "report_path": { "type": "string", "description": "Optional path to write JSON simulation report." }
             }),
             &[],
             ro_annotations(),
         ),
         tool(
             "verify_gcode",
-            "Parse standalone external G-code (from workspace-scoped gcode_path or inline gcode_text) and execute 6-rule volumetric Tri-Dexel/Heightmap crash & gouge verification with exact 1-based line provenance. Read-only unless report_path or export_stock_stl is supplied.",
+            "Parse standalone external G-code (from workspace-scoped gcode_path or inline gcode_text) and execute 6-rule volumetric Tri-Dexel/Heightmap crash & gouge verification with exact 1-based line provenance.",
             json!({
                 "gcode_path": { "type": "string", "description": "Workspace-scoped path to external G-code file (.nc/.ngc/.tap/.gcode/.cnc); mutually exclusive with gcode_text." },
                 "gcode_text": { "type": "string", "description": "Inline G-code program text; mutually exclusive with gcode_path." },
@@ -1215,8 +1215,8 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "arc_ijk": { "type": "string", "enum": ["incremental", "absolute"], "description": "Default IJK arc center mode when neither G91.1 nor G90.1 is specified (default 'incremental')." },
                 "units_fallback": { "type": "string", "enum": ["mm", "in"], "description": "Fallback units when G20/G21 is omitted (default 'mm')." },
                 "strict": { "type": "boolean", "description": "When true, mark passed=false if any parse, fallback-tool, machine, or simulation warning is present." },
-                "report_path": { "type": "string", "description": "Optional workspace-scoped path to write deterministic JSON report (requires --allow-write)." },
-                "export_stock_stl": { "type": "string", "description": "Optional workspace-scoped path to export final simulated stock mesh as binary STL (requires --allow-write)." }
+                "report_path": { "type": "string", "description": "Optional workspace-scoped path to write deterministic JSON report." },
+                "export_stock_stl": { "type": "string", "description": "Optional workspace-scoped path to export final simulated stock mesh as binary STL." }
             }),
             &[],
             ro_annotations(),
@@ -1250,7 +1250,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             "samples_manage",
             "List all built-in ChipCutter sample/tutorial slugs or load a programmatic sample project (with its CAD/mesh asset) into the active session.",
             json!({
-                "action": { "type": "string", "enum": ["list", "load"], "description": "Sample action ('list' is read-only; 'load' requires --allow-write)." },
+                "action": { "type": "string", "enum": ["list", "load"], "description": "Sample action ('list' enumerates built-in samples; 'load' opens a sample into the active session)." },
                 "slug": { "type": "string", "description": "Built-in sample slug (e.g. 'machined-plate', 'pure2d-router-panel', 'cam-torture') for 'load'." },
                 "empty_project": { "type": "boolean", "description": "Load sample CAD/stock without pre-populated operations." }
             }),

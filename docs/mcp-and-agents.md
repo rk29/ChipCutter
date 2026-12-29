@@ -1,6 +1,6 @@
 # AI Agents, CLI Skill, & MCP Automation Guide
 
-ChipCutter exposes its entire UI-agnostic CAM engine and live desktop workspace to AI coding/manufacturing assistants and automated pipelines—**100% offline**, with **read-only-by-default standalone MCP execution**, **stopped-by-default embedded GUI networking on launch**, **loopback-by-default HTTP security with mandatory bearer-token authentication for any network bind**, and **atomic `Ctrl+Z` Undo** on live desktop edits.
+ChipCutter exposes its entire UI-agnostic CAM engine and live desktop workspace to AI coding/manufacturing assistants and automated pipelines—**100% offline**, with **stopped-by-default embedded GUI networking on launch**, **loopback-by-default HTTP security with mandatory bearer-token authentication for any network bind**, **workspace path-traversal confinement**, and **atomic `Ctrl+Z` Undo** on live desktop edits.
 
 > **Related References:** [CLI Reference (`docs/cli-reference.md`)](cli-reference.md) ([Searchable Web Edition](https://rk29.github.io/ChipCutter/cli-reference.html)) · [ChipCutter CLI Agent Skill (`skills/chipcutter-cli/SKILL.md`)](../skills/chipcutter-cli/SKILL.md) · [Tutorial 33: Scriptable Headless CLI Authoring](tutorials/33-scriptable-cli-project-authoring.md) · [MCP Architecture Spec (`specs/13-mcp-automation.md`)](../specs/13-mcp-automation.md)
 
@@ -11,8 +11,8 @@ ChipCutter exposes its entire UI-agnostic CAM engine and live desktop workspace 
 | Interface | Best For | Write Access | Default Endpoint / Transport | Desktop Viewport & Undo |
 |---|---|---|---|---|
 | **`chipcutter` CLI + Agent Skill (`skills/chipcutter-cli/`)** | Shell-capable coding agents (Antigravity, Claude Code, Codex, CI runners), batch scripts, reproducible `--json` pipelines | Full CLI mutations on target project paths (isolate config with `CHIPCUTTER_CONFIG_DIR`) | Local process (`chipcutter <cmd> --json`) | Headless (interoperable `.chip.toml` / `.chipz`) |
-| **Standalone `chipcutter mcp`** | MCP clients operating headlessly without opening a GUI window (batch verification, CAD/toolpath inspection, automated CAM authoring) | **Read-only by default** (`allow_write = false`); pass **`--allow-write`** to enable edits and file exports | **`stdio`** (default) or Streamable HTTP **`http://127.0.0.1:7842/mcp`** (configurable `--port`) | Headless (47 core CAM tools, 7 static resources, 2 templates, 4 prompts) |
-| **Embedded Desktop GUI MCP Server (`chip-gui`)** | Live human + AI pair-machining in the open desktop window (inspecting selections, capturing 3D viewport PNGs, switching cameras, Undo-backed edits) | Live document edits backed by **atomic `Ctrl+Z` Undo** (**always starts stopped on launch** until explicitly started) | Streamable HTTP **`http://127.0.0.1:7843/mcp`** (configurable port; optional `0.0.0.0` requiring bearer token) | **Yes** (`53` tools = `47` core + `6` GUI tools, `8` static resources incl. `chipcutter://gui/state`, `2` templates, `4` prompts) |
+| **Standalone `chipcutter mcp`** | MCP clients operating headlessly without opening a GUI window (batch verification, CAD/toolpath inspection, automated CAM authoring) | Full CAM authoring & file exports confined to the active project workspace (read-only inspection tools advertise MCP `readOnlyHint: true`) | **`stdio`** (default) or Streamable HTTP **`http://127.0.0.1:7842/mcp`** (configurable `--port`) | Headless (`56` core CAM tools, `7` static resources, `2` templates, `4` prompts) |
+| **Embedded Desktop GUI MCP Server (`chip-gui`)** | Live human + AI pair-machining in the open desktop window (inspecting selections, capturing 3D viewport PNGs, switching cameras, Undo-backed edits) | Live document edits backed by **atomic `Ctrl+Z` Undo** (**always starts stopped on launch** until explicitly started) | Streamable HTTP **`http://127.0.0.1:7843/mcp`** (configurable port; optional `0.0.0.0` requiring bearer token) | **Yes** (`65` tools = `56` core + `9` GUI tools, `8` static resources incl. `chipcutter://gui/state`, `2` templates, `4` prompts) |
 
 ---
 
@@ -51,34 +51,26 @@ chipcutter inspect path/to/part.step --json
 
 `chipcutter mcp` implements **MCP `2025-03-26`** (with **`2024-11-05`** fallback negotiation) over both **`stdio`** and **Streamable HTTP**.
 
-### Safety Default: Read-Only Unless `--allow-write` Is Passed
-
-By default, `chipcutter mcp` starts in **read-only mode (`allow_write = false`)**:
-- **Allowed out of the box:** `project_open`, `project_info`, `cad_inspect`, `measure`, `reach_analyze`, `sketch_list`, `setup_list`, `setup_inspect`, `workholding_list`, `tools_list`, `tools_calc`, `tools_match_preset`, `materials_list`, `machines_manage` (`list`/`inspect`), `posts_manage` (`list`/`inspect`), `samples_manage` (`list`), `op_list`, `op_inspect`, `advisor_check`, `validate`, in-memory `generate` / `simulate` (without writing files), and all `resources/*` & `prompts/*`.
-- **Blocked unless `--allow-write` is passed:** Any mutating or file-writing tool (`project_new`, `project_save`, `op_add`, `op_edit`, `sketch_manage` edits, `workholding_add`, `advisor_fix`, `build_gcode`, `bundle_manage`, `simulate` with `report_path` / `export_stock_stl`, etc.) returns a structured MCP tool error (`isError: true`) instructing you to restart with `--allow-write`.
-
 ### CLI Flags
 
 ```bash
-# 1. Recommended for local MCP hosts (stdio, read-only):
+# 1. Recommended for local MCP hosts (stdio):
 chipcutter mcp --transport stdio --project /path/to/job.chip.toml
 
-# 2. Local stdio with write/authoring & G-code export enabled + isolated config dir:
-chipcutter mcp --transport stdio --allow-write --config-dir /tmp/chipcutter_agent_cfg
+# 2. Local stdio with isolated user config directory (keeps personal shop libraries untouched):
+chipcutter mcp --transport stdio --config-dir /tmp/chipcutter_agent_cfg
 
 # 3. Local Streamable HTTP (default 127.0.0.1:7842/mcp, custom port supported):
-chipcutter mcp --transport http --port 7842 --allow-write
+chipcutter mcp --transport http --port 7842
 
 # 4. Network-accessible Streamable HTTP (non-loopback --host STRICTLY requires --token or CHIPCUTTER_MCP_TOKEN):
 export CHIPCUTTER_MCP_TOKEN="$(openssl rand -hex 32)"
-chipcutter mcp --transport http --host 0.0.0.0 --port 7842 --allow-write
+chipcutter mcp --transport http --host 0.0.0.0 --port 7842
 ```
 
 *(If port `7842` is already in use, `chipcutter mcp` exits immediately with a clear `AddrInUse` diagnostic—pass `--port <other_port>` to pick another port.)*
 
 ### Ready-to-Paste MCP Client Configs (Standalone `stdio`)
-
-> Remove `"--allow-write"` from `args` if you want a strictly read-only inspection & verification assistant.
 
 #### Antigravity (`~/.gemini/config/mcp_config.json`) & Claude Desktop (`claude_desktop_config.json`)
 
@@ -92,8 +84,7 @@ chipcutter mcp --transport http --host 0.0.0.0 --port 7842 --allow-write
       "args": [
         "mcp",
         "--transport",
-        "stdio",
-        "--allow-write"
+        "stdio"
       ],
       "env": {
         "CHIPCUTTER_CONFIG_DIR": "/tmp/chipcutter-mcp-config"
@@ -110,7 +101,7 @@ chipcutter mcp --transport http --host 0.0.0.0 --port 7842 --allow-write
   "mcpServers": {
     "chipcutter": {
       "command": "chipcutter",
-      "args": ["mcp", "--transport", "stdio", "--allow-write"]
+      "args": ["mcp", "--transport", "stdio"]
     }
   }
 }
@@ -124,7 +115,7 @@ chipcutter mcp --transport http --host 0.0.0.0 --port 7842 --allow-write
     "chipcutter": {
       "type": "stdio",
       "command": "chipcutter",
-      "args": ["mcp", "--transport", "stdio", "--allow-write"]
+      "args": ["mcp", "--transport", "stdio"]
     }
   }
 }
@@ -248,12 +239,12 @@ Every mutating MCP tool executed against the desktop app records a labeled snaps
 
 ChipCutter enforces defense-in-depth across both standalone and embedded HTTP servers:
 
-1. **Read-Only Default (Standalone CLI):** `chipcutter mcp` blocks all mutating and file-writing tools unless `--allow-write` is explicitly passed.
-2. **Stopped by Default on Launch (Desktop GUI):** `chip-gui` always launches with the embedded MCP server stopped and never opens a listening port unless explicitly started via **Settings -> MCP Server**, the bottom status bar **MCP** pill, or `--mcp-port` / `--mcp-host` CLI launch flags.
-3. **Loopback Default & Mandatory Network Bearer Token:** Both standalone HTTP (`127.0.0.1:7842`) and embedded GUI HTTP (`127.0.0.1:7843`) bind strictly to loopback by default. Binding to **any non-loopback address** (`0.0.0.0`, `::`, or a LAN IP) without a non-empty bearer token is **unconditionally refused** before opening a socket.
-4. **Constant-Time Auth & `0o600` Token Storage:** Configured bearer tokens are checked on every `/mcp` request using constant-time byte comparison (`401 Unauthorized` + `WWW-Authenticate: Bearer` on mismatch/absence). On Unix systems, saving a non-empty MCP token writes `prefs.toml` with owner-only `0o600` permissions.
-5. **Mode-Aware `Host` DNS-Rebinding & `Origin` Cross-Origin Defenses:**
+1. **Stopped by Default on Launch (Desktop GUI):** `chip-gui` always launches with the embedded MCP server stopped and never opens a listening port unless explicitly started via **Settings -> MCP Server**, the bottom status bar **MCP** pill, or `--mcp-port` / `--mcp-host` CLI launch flags.
+2. **Loopback Default & Mandatory Network Bearer Token:** Both standalone HTTP (`127.0.0.1:7842`) and embedded GUI HTTP (`127.0.0.1:7843`) bind strictly to loopback by default. Binding to **any non-loopback address** (`0.0.0.0`, `::`, or a LAN IP) without a non-empty bearer token is **unconditionally refused** before opening a socket.
+3. **Constant-Time Auth & `0o600` Token Storage:** Configured bearer tokens are checked on every `/mcp` request using constant-time byte comparison (`401 Unauthorized` + `WWW-Authenticate: Bearer` on mismatch/absence). On Unix systems, saving a non-empty MCP token writes `prefs.toml` with owner-only `0o600` permissions.
+4. **Mode-Aware `Host` DNS-Rebinding & `Origin` Cross-Origin Defenses:**
    - In **Loopback mode**, non-loopback `Host` headers (e.g., `evil.example:7843`) and non-loopback `Origin` headers (including bypass tricks like `http://localhost.evil.com`) are rejected with **`403 Forbidden`**.
    - In **Network mode**, every `/mcp` request requires `Authorization: Bearer <token>` AND browser cross-origin `Origin` headers are still rejected with **`403 Forbidden`**. Wildcard `Access-Control-Allow-Origin: *` is never emitted.
+5. **Workspace Path Confinement & MCP Tool Annotations:** File-reading/writing tools enforce workspace confinement (`..` traversal and out-of-workspace escapes are rejected) alongside `validate_safe_output_filename` and zip-slip checks, and read-only tools advertise standard MCP `ToolAnnotations::readOnlyHint = true` so MCP hosts can distinguish inspection from mutating calls.
 6. **DoS Bounds & Config Isolation:** HTTP headers are capped at `16 KiB`, request bodies at `16 MiB` (`413 Payload Too Large`), socket reads time out at `30 s`, and the GUI bridge bounds pending requests (`503 Service Unavailable` when saturated). Always pass `--config-dir` or `CHIPCUTTER_CONFIG_DIR` for automated pipelines to keep personal shop tool/machine/post libraries isolated.
 7. **Shop-Floor Verification Gate:** Treat AI-generated CAM setups like any new program—always confirm `validate --strict-physics` passes, verify `0 Crashes` / `0 Gouges` / `0 Fixture Collisions` in 3D simulation, inspect generated G-code, verify physical `G54` zero and fixture clearances, and dry-run / air-cut before cutting metal.

@@ -1,7 +1,7 @@
 //! Shared MCP HTTP transport & live desktop GUI–MCP bridge orchestration helpers lifted out of
 //! `CliDriver`, `McpDriver`, `GuiDriver`, and `InProcessDriver`
 //! (`probe_mcp_security_rejections`, `apply_authorized_mcp_edit_and_undo`,
-//! `probe_standalone_mcp_readonly_mode`, loopback HTTP tool sequence execution, and the live
+//! loopback HTTP tool sequence execution, and the live
 //! GUI–MCP bridge inspection/authoring/undo/async-pipeline workflows).
 
 use std::{
@@ -26,9 +26,8 @@ use serde_json::{Value, json};
 use crate::{
     builders::gui_harness::{collect_texts, find_exotic_glyph_violations, pump_ui_frame},
     driver::{
-        DriverMcpAuthorizedUndoOutcome, DriverMcpReadonlyProbeOutcome,
-        DriverMcpSecurityRejectionOutcome, GuiMcpAsyncPipelineCapture, GuiMcpAuthorUndoCapture,
-        GuiMcpInspectionCapture, GuiMcpReadOnlyGuardCapture,
+        DriverMcpAuthorizedUndoOutcome, DriverMcpSecurityRejectionOutcome,
+        GuiMcpAsyncPipelineCapture, GuiMcpAuthorUndoCapture, GuiMcpInspectionCapture,
         mcp_shared::{http_call_tool, probe_http_security_rejections},
     },
     registry::StepError,
@@ -45,7 +44,6 @@ pub(crate) fn run_http_mcp_tool_sequence(
     let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: Some(config_dir.to_path_buf()),
-        allow_write: true,
     })
     .map_err(|e| StepError::Execution(format!("init rw HeadlessMcpBackend: {e}")))?;
     let mut handle = start_http_server(McpServer::new(backend), HttpServerConfig::loopback(0))
@@ -90,7 +88,6 @@ pub(crate) fn probe_http_mcp_security_rejections(
     let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: Some(cfg_dir),
-        allow_write: true,
     })
     .map_err(|e| StepError::Execution(format!("init rw HeadlessMcpBackend: {e}")))?;
     let net_cfg = HttpServerConfig {
@@ -177,7 +174,6 @@ pub(crate) fn apply_http_mcp_authorized_edit_and_rollback(
     let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: Some(cfg_dir),
-        allow_write: true,
     })
     .map_err(|e| StepError::Execution(format!("init rw HeadlessMcpBackend: {e}")))?;
     let net_cfg = HttpServerConfig {
@@ -268,45 +264,6 @@ pub(crate) fn apply_http_mcp_authorized_edit_and_rollback(
     Ok(DriverMcpAuthorizedUndoOutcome {
         authorized_edit_applied,
         undo_restored_prior_state,
-    })
-}
-
-/// Probes read-only write-gating on a loopback HTTP `McpServer<HeadlessMcpBackend>` (`allow_write = false`).
-pub(crate) fn probe_http_mcp_readonly_mode(
-    config_dir: &Path,
-) -> Result<DriverMcpReadonlyProbeOutcome, StepError> {
-    let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
-        initial_project: None,
-        config_dir: Some(config_dir.to_path_buf()),
-        allow_write: false,
-    })
-    .map_err(|e| StepError::Execution(format!("init ro HeadlessMcpBackend: {e}")))?;
-    let mut handle = start_http_server(McpServer::new(backend), HttpServerConfig::loopback(0))
-        .map_err(|e| StepError::Execution(format!("start ro MCP HTTP server: {e}")))?;
-    let addr = handle.bound_addr();
-    let host = format!("127.0.0.1:{}", addr.port());
-
-    let read_res = http_call_tool(addr, &host, None, 1, "materials_list", json!({}));
-    let write_res = http_call_tool(
-        addr,
-        &host,
-        None,
-        2,
-        "project_new",
-        json!({ "name": "Blocked" }),
-    );
-    handle.shutdown();
-
-    let (read_is_err, _) = read_res?;
-    let (write_is_err, write_payload) = write_res?;
-    let write_txt = write_payload.as_str().unwrap_or("");
-    let write_serialized = write_payload.to_string();
-    let guided_allow_write =
-        write_txt.contains("--allow-write") || write_serialized.contains("--allow-write");
-    Ok(DriverMcpReadonlyProbeOutcome {
-        allowed_reads: !read_is_err,
-        blocked_writes: write_is_err,
-        guided_allow_write,
     })
 }
 
@@ -1118,100 +1075,5 @@ pub(crate) fn gui_mcp_run_live_generate_and_simulate(
             .and_then(Value::as_f64)
             .unwrap_or(0.0),
         app_has_active_sim_result: app.sim_panel_mut().active_result.is_some(),
-    })
-}
-
-/// Probes read-only inspection and modifying edit refusal against a desktop MCP server in
-/// `local-read-only` mode (retired alongside read-only desktop mode in `p61-m3`).
-pub(crate) fn gui_mcp_probe_read_only_guard(
-    app: &mut ChipCutterApp,
-    ctx: &egui::Context,
-    session_id: &str,
-    auth_token: Option<&str>,
-) -> Result<GuiMcpReadOnlyGuardCapture, StepError> {
-    let before_project = app.project().clone();
-    let before_undo_len = app.undo_len();
-    let setup_id = app
-        .project()
-        .setups
-        .first()
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("setup_0".to_string()))?;
-
-    let state_res = call_gui_mcp_tool(
-        app,
-        ctx,
-        session_id,
-        auth_token,
-        70,
-        "gui_get_session_state",
-        json!({}),
-    )?;
-    let info_res = call_gui_mcp_tool(
-        app,
-        ctx,
-        session_id,
-        auth_token,
-        71,
-        "project_info",
-        json!({}),
-    )?;
-    let (res_status, gui_res_json) =
-        read_gui_mcp_resource(app, ctx, session_id, auth_token, 72, URI_GUI_STATE)?;
-
-    let op_write = call_gui_mcp_tool(
-        app,
-        ctx,
-        session_id,
-        auth_token,
-        73,
-        "op_add",
-        json!({ "setup": setup_id, "strategy": "facing", "name": "Must Be Refused" }),
-    )?;
-    let undo_write = call_gui_mcp_tool(
-        app,
-        ctx,
-        session_id,
-        auth_token,
-        74,
-        "gui_undo_redo",
-        json!({ "action": "undo" }),
-    )?;
-    let gen_write = call_gui_mcp_tool(
-        app,
-        ctx,
-        session_id,
-        auth_token,
-        75,
-        "generate",
-        json!({ "setup": setup_id }),
-    )?;
-
-    let project_unchanged = *app.project() == before_project;
-    let undo_len_unchanged = app.undo_len() == before_undo_len;
-    let (
-        status_bar_frame_count,
-        status_bar_max_height_drift_px,
-        status_bar_exotic_glyph_violations,
-    ) = audit_10_frame_workspace_stability(app, ctx, false);
-
-    Ok(GuiMcpReadOnlyGuardCapture {
-        read_only_enabled: app.is_mcp_read_only(),
-        session_state_ok: state_res.http_status == 200 && !state_res.is_error,
-        project_info_ok: info_res.http_status == 200 && !info_res.is_error,
-        gui_state_resource_ok: res_status == 200 && gui_res_json.is_some(),
-        write_op_add_rejected: op_write.http_status == 200 && op_write.is_error,
-        write_op_add_mentions_read_only: op_write.text.to_ascii_lowercase().contains("read-only"),
-        write_undo_redo_rejected: undo_write.http_status == 200 && undo_write.is_error,
-        write_undo_redo_mentions_read_only: undo_write
-            .text
-            .to_ascii_lowercase()
-            .contains("read-only"),
-        write_generate_rejected: gen_write.http_status == 200 && gen_write.is_error,
-        project_unchanged,
-        undo_len_unchanged,
-        status_bar_frame_count,
-        status_bar_max_height_drift_px,
-        status_bar_exotic_glyph_violations,
     })
 }

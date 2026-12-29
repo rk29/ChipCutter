@@ -14,8 +14,8 @@ use chip_mcp::catalog::resources::{
 #[cfg(test)]
 pub use crate::driver::McpDomainToolsCapture;
 pub use crate::driver::{
-    McpPromptsCapture, McpReadOnlySecurityCapture, McpResourcesCapture, McpStdioTransportCapture,
-    McpSurfaceAction, McpSurfaceActionCapture,
+    McpPromptsCapture, McpResourcesCapture, McpStdioTransportCapture, McpSurfaceAction,
+    McpSurfaceActionCapture, McpWorkspaceEscapeCapture,
 };
 use crate::{
     registry::{StepError, StepRegistry},
@@ -103,11 +103,10 @@ pub struct McpGuiBackplotCapture {
 /// Mutable state for `behavior/automation/mcp_full_surface_and_resources.feature`.
 #[derive(Debug, Clone, Default)]
 pub struct McpFullSurfaceState {
-    pub readonly_mode_requested: bool,
     pub surface_action: Option<McpSurfaceActionCapture>,
     pub resources: McpResourcesCapture,
     pub prompts: McpPromptsCapture,
-    pub readonly_security: McpReadOnlySecurityCapture,
+    pub workspace_escape: McpWorkspaceEscapeCapture,
     pub stdio_transport: McpStdioTransportCapture,
     pub gui_focus: Option<McpGuiFocusCapture>,
     pub gui_backplot: Option<McpGuiBackplotCapture>,
@@ -115,10 +114,6 @@ pub struct McpFullSurfaceState {
 
 /// Registers step templates and verifiers for `mcp_full_surface_and_resources.feature`.
 pub fn register(reg: &mut StepRegistry) {
-    reg.given(
-        "the local automation server is running in read-only mode",
-        given_local_automation_server_readonly_mode,
-    );
     reg.given(
         "a vise fixture exists on the primary setup",
         given_vise_fixture_exists_on_primary_setup,
@@ -231,16 +226,12 @@ pub fn register(reg: &mut StepRegistry) {
         when_request_guided_machining_templates_prompt,
     );
     reg.when(
-        "I attempt mutating tool calls against the read-only automation server",
-        when_attempt_mutating_calls_readonly,
-    );
-    reg.when(
         "I request path-traversal and out-of-workspace files through the automation server",
-        when_request_path_traversal_readonly,
+        when_request_path_traversal,
     );
     reg.when(
-        "I send read-only inspection queries over the standard-IO automation transport",
-        when_send_readonly_stdio_queries,
+        "I send inspection queries over the standard-IO automation transport",
+        when_send_stdio_queries,
     );
     reg.when(
         "I focus the browser item, select the target model, and frame the setup part through desktop automation",
@@ -371,16 +362,12 @@ pub fn register(reg: &mut StepRegistry) {
         then_every_guided_prompt_resolves_with_params,
     );
     reg.then(
-        "mutating tool calls are refused with write-enable guidance",
-        then_readonly_mutations_refused_atomic,
-    );
-    reg.then(
         "out-of-workspace file paths are refused",
         then_path_traversal_refused_atomic,
     );
     reg.then(
-        "the read-only automation project manifest is unchanged",
-        then_readonly_manifest_unchanged,
+        "the automation project manifest is unchanged",
+        then_automation_manifest_unchanged,
     );
     reg.then(
         "standard-IO automation transport returns matching project names and catalog counts",
@@ -397,11 +384,6 @@ pub fn register(reg: &mut StepRegistry) {
 }
 
 // ── Given ────────────────────────────────────────────────────────────────────────────────────────
-
-fn given_local_automation_server_readonly_mode(world: &mut BddWorld) -> Result<(), StepError> {
-    world.mcp_automation.full_surface.readonly_mode_requested = true;
-    Ok(())
-}
 
 fn given_vise_fixture_exists_on_primary_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world.edit_project_doc()?;
@@ -437,8 +419,8 @@ fn run_surface_action(world: &mut BddWorld, action: McpSurfaceAction) -> Result<
     if let Some(report) = cap.validation_report.clone() {
         world.cam_2d.validation_report = Some(report);
     }
-    if let Some(sec) = cap.readonly_security.clone() {
-        world.mcp_automation.full_surface.readonly_security = sec;
+    if let Some(sec) = cap.workspace_escape.clone() {
+        world.mcp_automation.full_surface.workspace_escape = sec;
     }
     world.mcp_automation.full_surface.surface_action = Some(cap);
     Ok(())
@@ -482,25 +464,11 @@ fn when_request_guided_machining_templates_prompt(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-fn when_attempt_mutating_calls_readonly(world: &mut BddWorld) -> Result<(), StepError> {
-    if !world.mcp_automation.full_surface.readonly_mode_requested {
-        return Err(StepError::MissingState(
-            "read-only local automation server mode".to_string(),
-        ));
-    }
-    run_surface_action(world, McpSurfaceAction::ProbeReadOnlyMutations)
-}
-
-fn when_request_path_traversal_readonly(world: &mut BddWorld) -> Result<(), StepError> {
-    if !world.mcp_automation.full_surface.readonly_mode_requested {
-        return Err(StepError::MissingState(
-            "read-only local automation server mode".to_string(),
-        ));
-    }
+fn when_request_path_traversal(world: &mut BddWorld) -> Result<(), StepError> {
     run_surface_action(world, McpSurfaceAction::ProbePathTraversalEscapes)
 }
 
-fn when_send_readonly_stdio_queries(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_send_stdio_queries(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project_doc()
         .cloned()
@@ -509,9 +477,7 @@ fn when_send_readonly_stdio_queries(world: &mut BddWorld) -> Result<(), StepErro
         .primary_model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let cap = world
-        .driver
-        .mcp_run_readonly_stdio_queries(&project, model_bytes)?;
+    let cap = world.driver.mcp_run_stdio_queries(&project, model_bytes)?;
     world.mark_driver_exercised();
     world.mcp_automation.full_surface.stdio_transport = cap;
     Ok(())
@@ -639,26 +605,9 @@ pub fn verify_mcp_advisor_report(cap: &McpSurfaceActionCapture) -> Result<(), St
     Ok(())
 }
 
-/// Verifies read-only mutation refusal with write-enable guidance (atomic check).
-pub fn verify_readonly_mutations_refused_only(
-    cap: &McpReadOnlySecurityCapture,
-) -> Result<(), StepError> {
-    if !cap.mutating_calls_refused {
-        return Err(StepError::Assertion(
-            "read-only automation server must refuse mutating tool calls".to_string(),
-        ));
-    }
-    if !cap.refused_with_write_guidance {
-        return Err(StepError::Assertion(
-            "read-only rejection must include write-enable guidance".to_string(),
-        ));
-    }
-    Ok(())
-}
-
 /// Verifies path-traversal and out-of-workspace file requests are refused (atomic check).
 pub fn verify_path_traversal_refused_only(
-    cap: &McpReadOnlySecurityCapture,
+    cap: &McpWorkspaceEscapeCapture,
 ) -> Result<(), StepError> {
     if !cap.traversal_path_refused || !cap.sibling_escape_path_refused {
         return Err(StepError::Assertion(format!(
@@ -669,32 +618,24 @@ pub fn verify_path_traversal_refused_only(
     Ok(())
 }
 
-/// Verifies the read-only automation project manifest remained unchanged.
-pub fn verify_readonly_manifest_unchanged(
-    cap: &McpReadOnlySecurityCapture,
+/// Verifies the automation project manifest remained unchanged.
+pub fn verify_automation_manifest_unchanged(
+    cap: &McpWorkspaceEscapeCapture,
 ) -> Result<(), StepError> {
     if !cap.project_unmodified {
         return Err(StepError::Assertion(
-            "project manifest was modified despite read-only enforcement".to_string(),
+            "project manifest was unexpectedly modified after rejected path-traversal request"
+                .to_string(),
         ));
     }
     Ok(())
 }
 
-/// Verifies read-only mutation refusal with write-enable guidance and unmodified project.
-#[cfg(test)]
-pub fn verify_readonly_mutations_refused(
-    cap: &McpReadOnlySecurityCapture,
-) -> Result<(), StepError> {
-    verify_readonly_mutations_refused_only(cap)?;
-    verify_readonly_manifest_unchanged(cap)
-}
-
 /// Verifies path-traversal and out-of-workspace file requests are refused without mutating state.
 #[cfg(test)]
-pub fn verify_path_traversal_refused(cap: &McpReadOnlySecurityCapture) -> Result<(), StepError> {
+pub fn verify_path_traversal_refused(cap: &McpWorkspaceEscapeCapture) -> Result<(), StepError> {
     verify_path_traversal_refused_only(cap)?;
-    verify_readonly_manifest_unchanged(cap)
+    verify_automation_manifest_unchanged(cap)
 }
 
 /// Verifies a domain tool group capture (retained for existing negative tests).
@@ -816,13 +757,6 @@ pub fn verify_mcp_prompts_capture(cap: &McpPromptsCapture) -> Result<(), StepErr
         ));
     }
     Ok(())
-}
-
-/// Verifies combined read-only security & workspace-escape capture.
-#[cfg(test)]
-pub fn verify_readonly_security_capture(cap: &McpReadOnlySecurityCapture) -> Result<(), StepError> {
-    verify_readonly_mutations_refused(cap)?;
-    verify_path_traversal_refused(cap)
 }
 
 /// Verifies `stdio` transport capture.
@@ -999,20 +933,8 @@ fn then_every_guided_prompt_resolves_with_params(world: &mut BddWorld) -> Result
     verify_mcp_prompts_capture(&cap)
 }
 
-fn then_readonly_mutations_refused_atomic(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world.mcp_automation.full_surface.readonly_security.clone();
-    world.record_observation(
-        "readonly_mutations_refused",
-        format!(
-            "refused={} guidance={}",
-            cap.mutating_calls_refused, cap.refused_with_write_guidance
-        ),
-    );
-    verify_readonly_mutations_refused_only(&cap)
-}
-
 fn then_path_traversal_refused_atomic(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world.mcp_automation.full_surface.readonly_security.clone();
+    let cap = world.mcp_automation.full_surface.workspace_escape.clone();
     world.record_observation(
         "path_traversal_refused",
         format!(
@@ -1023,13 +945,13 @@ fn then_path_traversal_refused_atomic(world: &mut BddWorld) -> Result<(), StepEr
     verify_path_traversal_refused_only(&cap)
 }
 
-fn then_readonly_manifest_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world.mcp_automation.full_surface.readonly_security.clone();
+fn then_automation_manifest_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world.mcp_automation.full_surface.workspace_escape.clone();
     world.record_observation(
-        "readonly_manifest_unchanged",
+        "automation_manifest_unchanged",
         cap.project_unmodified.to_string(),
     );
-    verify_readonly_manifest_unchanged(&cap)
+    verify_automation_manifest_unchanged(&cap)
 }
 
 fn then_stdio_transport_returns_consistent_results(world: &mut BddWorld) -> Result<(), StepError> {

@@ -278,7 +278,7 @@ impl McpDriver {
     ) -> Result<McpRotarySetupPoseCapture, StepError> {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_rotary", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let setup_id = Self::first_setup_id(&mut sess)?;
 
         let rot_res = sess.call_tool_ok(
@@ -329,7 +329,7 @@ impl McpDriver {
     ) -> Result<McpRotarySetupPoseCapture, StepError> {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_wcs", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let setup_id = Self::first_setup_id(&mut sess)?;
 
         let _ = sess.call_tool_ok(
@@ -369,7 +369,7 @@ impl McpDriver {
     ) -> Result<McpRotarySetupPoseCapture, StepError> {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_poses", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let setup_id = Self::first_setup_id(&mut sess)?;
         let model_id = Self::first_part_model_id(&mut sess)?;
 
@@ -411,7 +411,7 @@ impl McpDriver {
     ) -> Result<McpRotarySetupPoseCapture, StepError> {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_bad_rot", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let setup_id = Self::first_setup_id(&mut sess)?;
         let (bad_rot_err, _) = sess.call_tool(
             "setup_set_rotary",
@@ -433,7 +433,7 @@ impl McpDriver {
     ) -> Result<McpFixtureCatalogEntry, StepError> {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_fixtures", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let setup_id = Self::first_setup_id(&mut sess)?;
 
         let resp = match fixture_kind {
@@ -485,7 +485,7 @@ impl McpDriver {
     ) -> Result<McpEdgeWorkflowOutcome, StepError> {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_bad_fix", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let setup_id = Self::first_setup_id(&mut sess)?;
         let (rejected, payload) = sess.call_tool(
             "workholding_add",
@@ -507,7 +507,7 @@ impl McpDriver {
     ) -> Result<McpWizardOutcomeEntry, StepError> {
         let (dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_wizards", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let setup_id = Self::first_setup_id(&mut sess)?;
         let stl_dir = dir.join("soft_jaws_out");
 
@@ -558,7 +558,7 @@ impl McpDriver {
     ) -> Result<McpEdgeWorkflowOutcome, StepError> {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_bad_wiz", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let setup_id = Self::first_setup_id(&mut sess)?;
         let (rejected, payload) = sess.call_tool(
             "workholding_wizard",
@@ -579,7 +579,7 @@ impl McpDriver {
     ) -> Result<McpSketchAuthoringCapture, StepError> {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_sk_add", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let setup_id = Self::first_setup_id(&mut sess)?;
 
         let sk = sess.call_tool_ok(
@@ -648,7 +648,7 @@ impl McpDriver {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_sk_mv", project, model_bytes)?;
         let (sk_id, circle_id) = Self::seeded_sketch_and_circle_ids(project)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
 
         let mv = sess.call_tool_ok(
             "sketch_manage",
@@ -669,7 +669,7 @@ impl McpDriver {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_sk_con", project, model_bytes)?;
         let (sk_id, circle_id) = Self::seeded_sketch_and_circle_ids(project)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
 
         let constr = sess.call_tool_ok(
             "sketch_manage",
@@ -695,7 +695,7 @@ impl McpDriver {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_sk_ext", project, model_bytes)?;
         let (sk_id, _) = Self::seeded_sketch_and_circle_ids(project)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let setup_id = Self::first_setup_id(&mut sess)?;
 
         let extracted = sess.call_tool_ok(
@@ -717,7 +717,7 @@ impl McpDriver {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_sk_reme", project, model_bytes)?;
         let (sk_id, circle_id) = Self::seeded_sketch_and_circle_ids(project)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
 
         let rem_ent = sess.call_tool_ok(
             "sketch_manage",
@@ -746,7 +746,7 @@ impl McpDriver {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_sk_rems", project, model_bytes)?;
         let (sk_id, _) = Self::seeded_sketch_and_circle_ids(project)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
 
         let rem_sk = sess.call_tool_ok(
             "sketch_manage",
@@ -772,7 +772,7 @@ impl McpDriver {
     ) -> Result<McpProfilesLifecycleCapture, StepError> {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_cutters", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
 
         let (added_cutter_kinds, _last_tool_id) = add_specialty_project_cutters(&mut sess)?;
         let global_tool_added_and_inspected = add_and_inspect_global_cutter(&mut sess)?;
@@ -791,7 +791,7 @@ impl McpDriver {
     ) -> Result<McpProfilesLifecycleCapture, StepError> {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_cut_edit", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
 
         let tool_id = project
             .tools
@@ -833,7 +833,7 @@ impl McpDriver {
         let cfg_dir = dir.join("_cfg");
         std::fs::create_dir_all(&cfg_dir)
             .map_err(|e| StepError::Execution(format!("create MCP cfg_dir: {e}")))?;
-        let mut sess = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(None, Some(cfg_dir))?;
         let _ = sess.call_tool_ok(
             "machines_manage",
             json!({ "action": "clone", "id": "carvera-air", "new_id": "r1-shop-mill", "name": "R1 Shop Mill" }),
@@ -857,7 +857,7 @@ impl McpDriver {
         &mut self,
     ) -> Result<McpProfilesLifecycleCapture, StepError> {
         let cfg_dir = self.alloc_config_dir("bdd_mcp_r1_mclone")?;
-        let mut sess = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(None, Some(cfg_dir))?;
         let _ = sess.call_tool_ok(
             "machines_manage",
             json!({ "action": "clone", "id": "carvera-air", "new_id": "r1-shop-mill", "name": "R1 Shop Mill" }),
@@ -876,7 +876,7 @@ impl McpDriver {
         let dir = self.seed_dir.clone().ok_or_else(|| {
             StepError::MissingState("seeded custom machine config dir".to_string())
         })?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")), true)?;
+        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
         let m_edit = sess.call_tool_ok(
             "machines_manage",
             json!({
@@ -904,7 +904,7 @@ impl McpDriver {
         let dir = self.seed_dir.clone().ok_or_else(|| {
             StepError::MissingState("seeded custom machine config dir".to_string())
         })?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")), true)?;
+        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
         let m_export_path = dir.join("r1_shop_mill.toml");
         let _ = sess.call_tool_ok(
             "machines_manage",
@@ -922,7 +922,7 @@ impl McpDriver {
         let dir = self.seed_dir.clone().ok_or_else(|| {
             StepError::MissingState("seeded custom machine config dir".to_string())
         })?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")), true)?;
+        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
         let _ = sess.call_tool_ok(
             "machines_manage",
             json!({ "action": "delete", "id": "r1-shop-mill" }),
@@ -944,7 +944,7 @@ impl McpDriver {
             .seed_dir
             .clone()
             .ok_or_else(|| StepError::MissingState("seeded exported machine dir".to_string()))?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")), true)?;
+        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
         let m_export_path = dir.join("r1_shop_mill.toml");
         let m_imp = sess.call_tool_ok(
             "machines_manage",
@@ -968,7 +968,7 @@ impl McpDriver {
         let cfg_dir = dir.join("_cfg");
         std::fs::create_dir_all(&cfg_dir)
             .map_err(|e| StepError::Execution(format!("create MCP cfg_dir: {e}")))?;
-        let mut sess = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(None, Some(cfg_dir))?;
         let _ = sess.call_tool_ok(
             "posts_manage",
             json!({ "action": "clone", "id": "grbl", "new_id": "r1-custom-post", "name": "R1 Custom Post" }),
@@ -990,7 +990,7 @@ impl McpDriver {
 
     fn r1_clone_custom_post_profile(&mut self) -> Result<McpProfilesLifecycleCapture, StepError> {
         let cfg_dir = self.alloc_config_dir("bdd_mcp_r1_pclone")?;
-        let mut sess = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(None, Some(cfg_dir))?;
         let _ = sess.call_tool_ok(
             "posts_manage",
             json!({ "action": "clone", "id": "grbl", "new_id": "r1-custom-post", "name": "R1 Custom Post" }),
@@ -1011,7 +1011,7 @@ impl McpDriver {
             .seed_dir
             .clone()
             .ok_or_else(|| StepError::MissingState("seeded custom post config dir".to_string()))?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")), true)?;
+        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
         let p_edit = sess.call_tool_ok(
             "posts_manage",
             json!({
@@ -1035,7 +1035,7 @@ impl McpDriver {
             .seed_dir
             .clone()
             .ok_or_else(|| StepError::MissingState("seeded custom post config dir".to_string()))?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")), true)?;
+        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
         let p_export_path = dir.join("r1_custom_post.toml");
         let _ = sess.call_tool_ok(
             "posts_manage",
@@ -1052,7 +1052,7 @@ impl McpDriver {
             .seed_dir
             .clone()
             .ok_or_else(|| StepError::MissingState("seeded custom post config dir".to_string()))?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")), true)?;
+        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
         let _ = sess.call_tool_ok(
             "posts_manage",
             json!({ "action": "delete", "id": "r1-custom-post" }),
@@ -1073,7 +1073,7 @@ impl McpDriver {
             .seed_dir
             .clone()
             .ok_or_else(|| StepError::MissingState("seeded exported post dir".to_string()))?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")), true)?;
+        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
         let p_export_path = dir.join("r1_custom_post.toml");
         let p_imp = sess.call_tool_ok(
             "posts_manage",
@@ -1093,7 +1093,7 @@ impl McpDriver {
 
     fn r1_reject_builtin_machine_edit(&mut self) -> Result<McpProfilesLifecycleCapture, StepError> {
         let cfg_dir = self.alloc_config_dir("bdd_mcp_r1_ro_m")?;
-        let mut sess = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(None, Some(cfg_dir))?;
         let (builtin_m_err, _) = sess.call_tool(
             "machines_manage",
             json!({ "action": "edit", "id": "carvera-air", "name": "Illegal Edit" }),
@@ -1106,7 +1106,7 @@ impl McpDriver {
 
     fn r1_reject_builtin_post_edit(&mut self) -> Result<McpProfilesLifecycleCapture, StepError> {
         let cfg_dir = self.alloc_config_dir("bdd_mcp_r1_ro_p")?;
-        let mut sess = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(None, Some(cfg_dir))?;
         let (builtin_p_err, _) = sess.call_tool(
             "posts_manage",
             json!({ "action": "edit", "id": "grbl", "name": "Illegal Post Edit" }),
@@ -1127,7 +1127,7 @@ impl McpDriver {
     ) -> Result<McpBackplotStockCapture, StepError> {
         let (dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_backplot", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
 
         let (gcode, tools_val, stock_val, stl_name, rep_name) = backplot_case_inputs(stock_kind);
         let stl_path = dir.join(stl_name);
@@ -1173,7 +1173,7 @@ impl McpDriver {
     ) -> Result<McpEdgeWorkflowOutcome, StepError> {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_bad_bp", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let (rejected, payload) = sess.call_tool(
             "verify_gcode",
             json!({
@@ -1196,7 +1196,7 @@ impl McpDriver {
     ) -> Result<McpExtendedSimProbesCapture, StepError> {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_sim_rays", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let setup_id = Self::first_setup_id(&mut sess)?;
         let rays = json!([
             { "origin": [0.0, 0.0, 20.0], "dir": [0.0, 0.0, -1.0] },
@@ -1255,7 +1255,7 @@ impl McpDriver {
     ) -> Result<McpExtendedSimProbesCapture, StepError> {
         let (_dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_sim_tabs", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let setup_id = Self::first_setup_id(&mut sess)?;
 
         let hf_sim = sess.call_tool_ok(
@@ -1287,7 +1287,7 @@ impl McpDriver {
     ) -> Result<McpExtendedSimProbesCapture, StepError> {
         let (dir, cfg_dir, proj_path) =
             self.prepare_r1_workspace("bdd_mcp_r1_sim_stl", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let setup_id = Self::first_setup_id(&mut sess)?;
 
         let stl_path = dir.join("sim_final_stock.stl");

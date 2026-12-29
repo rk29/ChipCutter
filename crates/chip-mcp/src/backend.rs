@@ -14,7 +14,6 @@ pub struct BackendCapabilities {
     pub tools: bool,
     pub resources: bool,
     pub prompts: bool,
-    pub allow_write: bool,
     pub embedded_gui: bool,
 }
 
@@ -24,7 +23,6 @@ impl Default for BackendCapabilities {
             tools: true,
             resources: true,
             prompts: true,
-            allow_write: false,
             embedded_gui: false,
         }
     }

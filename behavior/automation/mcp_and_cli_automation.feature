@@ -4,12 +4,6 @@ Feature: Local CAM automation and desktop assistant collaboration
   I want to automate CAM setup, verification, and G-code generation through a local automation server and collaborate live with the desktop workspace
   So that scripted workflows and assistants stay safe, reversible, and consistent with the desktop application
 
-  Scenario: Default read-only local automation server serves inspection requests and refuses project edits
-    Given a randomized valid flat-plate machining job specification for automated CAM authoring
-    When I probe the local automation server in default read-only mode
-    Then read-only mode serves catalog inspection queries
-    And read-only mode refuses mutating project edits with --allow-write guidance
-
   Scenario: Write-enabled local automation server authors, verifies, and posts a machining job
     Given a randomized valid flat-plate machining job specification for automated CAM authoring
     When I author and save the machining job through the write-enabled local automation server

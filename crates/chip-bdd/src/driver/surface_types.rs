@@ -436,7 +436,6 @@ pub enum McpSurfaceAction {
     BundleSeedPacked,
     BundlePack,
     BundleUnpack,
-    ProbeReadOnlyMutations,
     ProbePathTraversalEscapes,
 }
 
@@ -453,7 +452,7 @@ pub struct McpSurfaceActionCapture {
     pub post_count: usize,
     pub advisor_ok: bool,
     pub validation_report: Option<chip_project::ProjectValidationReport>,
-    pub readonly_security: Option<McpReadOnlySecurityCapture>,
+    pub workspace_escape: Option<McpWorkspaceEscapeCapture>,
 }
 
 /// Captured outcome of MCP resource catalog & reads (`7` static + `2` template URIs).
@@ -481,11 +480,9 @@ pub struct McpPromptsCapture {
     pub parameter_echo_checks_passed: bool,
 }
 
-/// Captured outcome of read-only MCP write-gate & workspace-escape security probes.
+/// Captured outcome of MCP workspace-escape path-confinement security probes.
 #[derive(Debug, Clone, Default)]
-pub struct McpReadOnlySecurityCapture {
-    pub mutating_calls_refused: bool,
-    pub refused_with_write_guidance: bool,
+pub struct McpWorkspaceEscapeCapture {
     pub traversal_path_refused: bool,
     pub sibling_escape_path_refused: bool,
     pub project_unmodified: bool,
@@ -661,26 +658,6 @@ pub struct GuiMcpAsyncPipelineCapture {
     pub sim_initial_volume_mm3: f64,
     pub sim_remaining_volume_mm3: f64,
     pub app_has_active_sim_result: bool,
-}
-
-/// Captured outcome of Lever A (desktop `local-read-only` write-policy guard and status
-/// bar telemetry stability).
-#[derive(Debug, Clone, Default)]
-pub struct GuiMcpReadOnlyGuardCapture {
-    pub read_only_enabled: bool,
-    pub session_state_ok: bool,
-    pub project_info_ok: bool,
-    pub gui_state_resource_ok: bool,
-    pub write_op_add_rejected: bool,
-    pub write_op_add_mentions_read_only: bool,
-    pub write_undo_redo_rejected: bool,
-    pub write_undo_redo_mentions_read_only: bool,
-    pub write_generate_rejected: bool,
-    pub project_unchanged: bool,
-    pub undo_len_unchanged: bool,
-    pub status_bar_frame_count: usize,
-    pub status_bar_max_height_drift_px: f32,
-    pub status_bar_exotic_glyph_violations: Vec<String>,
 }
 
 /// Decoded RGBA/PNG render diagnostics for a single headless offscreen `wgpu` viewport capture.

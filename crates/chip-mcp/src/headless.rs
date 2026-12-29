@@ -25,8 +25,6 @@ pub struct HeadlessMcpConfig {
     pub initial_project: Option<PathBuf>,
     /// Optional user configuration root directory (`--config-dir` / `CHIPCUTTER_CONFIG_DIR`).
     pub config_dir: Option<PathBuf>,
-    /// Explicit write opt-in (`false` by default in standalone `chipcutter mcp`).
-    pub allow_write: bool,
 }
 
 /// Standalone headless MCP backend wrapping [`McpSessionState`] and delegating all domain tools,
@@ -38,7 +36,7 @@ pub struct HeadlessMcpBackend {
 impl HeadlessMcpBackend {
     /// Constructs a new standalone headless backend, preloading `config.initial_project` if provided.
     pub fn new(config: HeadlessMcpConfig) -> Result<Self, String> {
-        let mut state = McpSessionState::new(config.allow_write, config.config_dir);
+        let mut state = McpSessionState::new(config.config_dir);
         if let Some(proj_path) = &config.initial_project {
             state.open_project_path(proj_path)?;
         }
@@ -63,7 +61,6 @@ impl McpBackend for HeadlessMcpBackend {
             tools: true,
             resources: true,
             prompts: true,
-            allow_write: self.state.context.allow_write,
             embedded_gui: false,
         }
     }

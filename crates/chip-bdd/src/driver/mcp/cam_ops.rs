@@ -40,7 +40,7 @@ impl McpDriver {
         let in_path =
             TempWorkspacePool::write_file(&dir, &format!("fusion_lib.{file_ext}"), raw_bytes)?;
 
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         let (is_err, payload) = session.call_tool(
             "tools_manage",
             json!({

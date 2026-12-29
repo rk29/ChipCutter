@@ -1,5 +1,5 @@
 //! Real loopback Streamable HTTP session lifecycle, chunked transfer framing, security
-//! rejection, and structured read-only executor negative error implementations on [`McpDriver`]
+//! rejection, and structured executor negative error implementations on [`McpDriver`]
 //! for `behavior/automation/mcp_http_sessions_and_errors.feature` (`p45-m5`).
 
 use std::{
@@ -201,7 +201,6 @@ impl McpDriver {
         let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
             initial_project: Some(proj_path),
             config_dir: Some(cfg_dir),
-            allow_write: true,
         })
         .map_err(|e| StepError::Execution(format!("init HTTP HeadlessMcpBackend: {e}")))?;
 
@@ -756,19 +755,18 @@ impl McpDriver {
 
         match case {
             McpExecutorErrorCase::UnopenedProject => {
-                // Start a read-only loopback HTTP server with NO project opened.
+                // Start a loopback HTTP server with NO project opened.
                 let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
                     initial_project: None,
                     config_dir: Some(cfg_dir),
-                    allow_write: false,
                 })
-                .map_err(|e| StepError::Execution(format!("init empty read-only backend: {e}")))?;
+                .map_err(|e| StepError::Execution(format!("init empty backend: {e}")))?;
                 let mut handle = start_http_server_with_hooks(
                     McpServer::new(backend),
                     HttpServerConfig::loopback(0),
                     None,
                 )
-                .map_err(|e| StepError::Execution(format!("start empty read-only HTTP: {e}")))?;
+                .map_err(|e| StepError::Execution(format!("start empty HTTP: {e}")))?;
                 let addr = handle.bound_addr();
                 let host = format!("127.0.0.1:{}", addr.port());
 
@@ -823,30 +821,28 @@ impl McpDriver {
             }
             McpExecutorErrorCase::MissingIdentifier
             | McpExecutorErrorCase::UnknownResource
-            | McpExecutorErrorCase::UnknownPrompt
-            | McpExecutorErrorCase::ReadOnlyWriteAttempt => {
-                // Start a read-only loopback HTTP server with a seeded valid project on disk.
-                let mut proj = ProjectDocument::new("MCP Read-Only Negative Project");
-                let dir = self.alloc_workspace("bdd_mcp_ro_proj")?;
-                let proj_path = dir.join("ro_neg.chip.toml");
+            | McpExecutorErrorCase::UnknownPrompt => {
+                // Start a loopback HTTP server with a seeded valid project on disk.
+                let mut proj = ProjectDocument::new("MCP Negative Error Project");
+                let dir = self.alloc_workspace("bdd_mcp_neg_proj")?;
+                let proj_path = dir.join("neg.chip.toml");
                 if let Some(s) = proj.setups.first_mut() {
                     s.id = "setup_1".to_string();
                 }
                 proj.save_to_path(&proj_path)
-                    .map_err(|e| StepError::Execution(format!("save ro_neg project: {e}")))?;
+                    .map_err(|e| StepError::Execution(format!("save neg project: {e}")))?;
 
                 let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
                     initial_project: Some(proj_path),
                     config_dir: Some(cfg_dir),
-                    allow_write: false,
                 })
-                .map_err(|e| StepError::Execution(format!("init ro_neg backend: {e}")))?;
+                .map_err(|e| StepError::Execution(format!("init neg backend: {e}")))?;
                 let mut handle = start_http_server_with_hooks(
                     McpServer::new(backend),
                     HttpServerConfig::loopback(0),
                     None,
                 )
-                .map_err(|e| StepError::Execution(format!("start ro_neg HTTP: {e}")))?;
+                .map_err(|e| StepError::Execution(format!("start neg HTTP: {e}")))?;
                 let addr = handle.bound_addr();
                 let host = format!("127.0.0.1:{}", addr.port());
 
@@ -889,12 +885,6 @@ impl McpDriver {
                     ],
                     McpExecutorErrorCase::UnknownPrompt => vec![
                         json!({"jsonrpc":"2.0","id":30,"method":"prompts/get","params":{"name":"nonexistent-machining-prompt","arguments":{}}}),
-                    ],
-                    McpExecutorErrorCase::ReadOnlyWriteAttempt => vec![
-                        json!({"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"project_set_properties","arguments":{"name":"Mutated"}}}),
-                        json!({"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"setup_manage","arguments":{"action":"add","name":"Illegal Setup"}}}),
-                        json!({"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"op_add","arguments":{"strategy":"facing","name":"Illegal Op"}}}),
-                        json!({"jsonrpc":"2.0","id":43,"method":"tools/call","params":{"name":"tools_manage","arguments":{"action":"add","scope":"project","name":"Illegal Tool","kind":"flat","diameter_mm":6.0}}}),
                     ],
                     McpExecutorErrorCase::UnopenedProject => Vec::new(),
                 };

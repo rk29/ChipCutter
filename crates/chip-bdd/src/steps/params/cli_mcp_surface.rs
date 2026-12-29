@@ -293,23 +293,21 @@ impl StepParam for McpHttpRejectCase {
 
 // ── McpExecutorErrorCase ─────────────────────────────────────────────────────────────────────────
 
-/// Negative MCP executor, resource, prompt, or read-only write-gate error condition.
+/// Negative MCP executor, resource, or prompt error condition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum McpExecutorErrorCase {
     UnopenedProject,
     MissingIdentifier,
     UnknownResource,
     UnknownPrompt,
-    ReadOnlyWriteAttempt,
 }
 
 impl McpExecutorErrorCase {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 4] = [
         Self::UnopenedProject,
         Self::MissingIdentifier,
         Self::UnknownResource,
         Self::UnknownPrompt,
-        Self::ReadOnlyWriteAttempt,
     ];
 
     #[must_use]
@@ -319,7 +317,6 @@ impl McpExecutorErrorCase {
             Self::MissingIdentifier => "missing-identifier",
             Self::UnknownResource => "unknown-resource",
             Self::UnknownPrompt => "unknown-prompt",
-            Self::ReadOnlyWriteAttempt => "read-only-write-attempt",
         }
     }
 }
@@ -331,7 +328,6 @@ impl StepParam for McpExecutorErrorCase {
         "missing-identifier",
         "unknown-resource",
         "unknown-prompt",
-        "read-only-write-attempt",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -340,7 +336,6 @@ impl StepParam for McpExecutorErrorCase {
             "missing-identifier" => Some(Self::MissingIdentifier),
             "unknown-resource" => Some(Self::UnknownResource),
             "unknown-prompt" => Some(Self::UnknownPrompt),
-            "read-only-write-attempt" => Some(Self::ReadOnlyWriteAttempt),
             _ => None,
         }
     }

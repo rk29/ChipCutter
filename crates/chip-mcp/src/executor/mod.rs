@@ -49,11 +49,7 @@ use chip_tools::{
 };
 use serde_json::{Value, json};
 
-use crate::{
-    catalog::tool_requires_write,
-    protocol::{CallToolResult, McpError, ResourceContent},
-    security::require_write_access,
-};
+use crate::protocol::{CallToolResult, McpError, ResourceContent};
 
 /// In-memory loaded CAD/mesh assets paired with a monotonic revision counter for [`ToolpathCache`].
 #[derive(Debug)]
@@ -151,13 +147,12 @@ impl LoadedCadAssets {
     }
 }
 
-/// Execution context controlling write-gating, project path, and user config isolation.
+/// Execution context tracking active project path and user config isolation.
 #[derive(Debug, Clone, Default)]
 pub struct McpSessionContext {
     pub project_path: Option<PathBuf>,
     pub project_dir: Option<PathBuf>,
     pub config_dir: Option<PathBuf>,
-    pub allow_write: bool,
 }
 
 impl McpSessionContext {
@@ -204,9 +199,9 @@ pub struct McpSessionState {
 }
 
 impl McpSessionState {
-    /// Creates an empty default session with `allow_write` and optional `config_dir`.
+    /// Creates an empty default session with optional `config_dir`.
     #[must_use]
-    pub fn new(allow_write: bool, config_dir: Option<PathBuf>) -> Self {
+    pub fn new(config_dir: Option<PathBuf>) -> Self {
         let session = ProjectSession::create_new(NewProjectSpec::new("Untitled MCP Project"))
             .unwrap_or_else(|_| ProjectSession::new(ProjectDocument::new("Untitled MCP Project")));
         Self {
@@ -218,7 +213,6 @@ impl McpSessionState {
                 project_path: None,
                 project_dir: None,
                 config_dir,
-                allow_write,
             },
             _chipz_temp_guard: None,
         }
@@ -412,7 +406,7 @@ impl McpSessionExecutor {
     }
 
     /// Executes a core CAM tool against a [`ProjectSession`] and per-setup simulation cache
-    /// (`sim_results`) with write-gate enforcement.
+    /// (`sim_results`).
     ///
     /// All 56 core CAM tools execute strictly through [`ProjectSession`] (`execute`,
     /// `execute_with_context`, `query`, D8 lifecycle/persistence APIs, and D9 runtime generation
@@ -428,12 +422,6 @@ impl McpSessionExecutor {
         name: &str,
         args: Value,
     ) -> Result<CallToolResult, McpError> {
-        if tool_requires_write(name, &args)
-            && let Err(denied) = require_write_access(ctx.allow_write, name)
-        {
-            return Ok(denied);
-        }
-
         let inv_plan = plan_sim_invalidation(session.doc(), name, &args);
         let simulate_query_only =
             name == "simulate" && arg_bool(&args, "query_only").unwrap_or(false);

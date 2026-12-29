@@ -422,14 +422,12 @@ pub fn verify_r4_settings_section_group(
         SettingsSectionGroupParam::McpServer => {
             if cap.sections_visited < 1
                 || !cap.mcp_scopes_and_token_rendered
-                || !cap.mcp_read_only_toggled
                 || !cap.mcp_save_settings_triggered
             {
                 return Err(StepError::Assertion(format!(
-                    "Application Settings mcp-server failed: sections={} mcp_tok={} mcp_ro={} mcp_save={}",
+                    "Application Settings mcp-server failed: sections={} mcp_tok={} mcp_save={}",
                     cap.sections_visited,
                     cap.mcp_scopes_and_token_rendered,
-                    cap.mcp_read_only_toggled,
                     cap.mcp_save_settings_triggered
                 )));
             }

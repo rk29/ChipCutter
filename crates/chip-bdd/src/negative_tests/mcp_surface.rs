@@ -8,12 +8,12 @@ use crate::{
     registry::StepError,
     steps::mcp_full_surface::{
         McpDomainToolsCapture, McpGuiBackplotCapture, McpGuiFocusCapture, McpPromptsCapture,
-        McpReadOnlySecurityCapture, McpResourcesCapture, McpStdioTransportCapture,
+        McpResourcesCapture, McpStdioTransportCapture, McpWorkspaceEscapeCapture,
         REQUIRED_GUIDED_PROMPT_NAMES, REQUIRED_PROJECT_CAD_REACH_TOOLS,
         REQUIRED_RESOURCE_TEMPLATE_URIS, REQUIRED_STATIC_RESOURCE_URIS,
         REQUIRED_TOOLS_OPS_ADVISOR_BACKPLOT_TOOLS, verify_domain_tools_capture,
         verify_gui_backplot_capture, verify_gui_focus_and_model_capture,
-        verify_mcp_prompts_capture, verify_mcp_resources_capture, verify_readonly_security_capture,
+        verify_mcp_prompts_capture, verify_mcp_resources_capture, verify_path_traversal_refused,
         verify_stdio_transport_capture,
     },
 };
@@ -65,10 +65,8 @@ fn baseline_prompts() -> McpPromptsCapture {
     }
 }
 
-fn baseline_readonly_security() -> McpReadOnlySecurityCapture {
-    McpReadOnlySecurityCapture {
-        mutating_calls_refused: true,
-        refused_with_write_guidance: true,
+fn baseline_workspace_escape() -> McpWorkspaceEscapeCapture {
+    McpWorkspaceEscapeCapture {
         traversal_path_refused: true,
         sibling_escape_path_refused: true,
         project_unmodified: true,
@@ -212,27 +210,27 @@ fn p44_m1_negative_prompts_verifier_rejects_missing_empty_or_unparameterized_pro
 }
 
 #[test]
-fn p44_m1_negative_readonly_security_rejects_unblocked_write_escape_or_mutation() {
-    assert!(verify_readonly_security_capture(&baseline_readonly_security()).is_ok());
+fn p44_m1_negative_workspace_escape_rejects_accepted_escape_or_mutation() {
+    assert!(verify_path_traversal_refused(&baseline_workspace_escape()).is_ok());
 
-    let mut unblocked_write = baseline_readonly_security();
-    unblocked_write.mutating_calls_refused = false;
+    let mut accepted_trav = baseline_workspace_escape();
+    accepted_trav.traversal_path_refused = false;
     assert!(matches!(
-        verify_readonly_security_capture(&unblocked_write),
+        verify_path_traversal_refused(&accepted_trav),
         Err(StepError::Assertion(_))
     ));
 
-    let mut accepted_escape = baseline_readonly_security();
+    let mut accepted_escape = baseline_workspace_escape();
     accepted_escape.sibling_escape_path_refused = false;
     assert!(matches!(
-        verify_readonly_security_capture(&accepted_escape),
+        verify_path_traversal_refused(&accepted_escape),
         Err(StepError::Assertion(_))
     ));
 
-    let mut modified_project = baseline_readonly_security();
+    let mut modified_project = baseline_workspace_escape();
     modified_project.project_unmodified = false;
     assert!(matches!(
-        verify_readonly_security_capture(&modified_project),
+        verify_path_traversal_refused(&modified_project),
         Err(StepError::Assertion(_))
     ));
 }

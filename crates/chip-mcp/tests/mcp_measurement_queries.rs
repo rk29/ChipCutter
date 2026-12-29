@@ -1,5 +1,5 @@
 //! Phase 54 (`p54-m4`) integration tests for MCP measurement tools, per-setup simulation cache
-//! & invalidation, Part-A parity, Tools B1–B6, read-only default mode, and negative query faults.
+//! & invalidation, Part-A parity, Tools B1–B6, mutation classification, and negative query faults.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -9,7 +9,7 @@ use chip_cad::{CadMeasurementReport, CadModelInspectionReport, encode_binary_stl
 use chip_cam::{ToolpathInspectionReport, ToolpathSummaryReport};
 use chip_math::DVec3;
 use chip_mcp::{
-    HeadlessMcpBackend, HeadlessMcpConfig, McpDispatchOutcome, McpServer, tool_requires_write,
+    HeadlessMcpBackend, HeadlessMcpConfig, McpDispatchOutcome, McpServer, tool_mutates_project,
 };
 use chip_project::{SetupClearanceReport, SetupInspectionReport};
 use chip_sim::{SimulationMetricsReport, StockCaliperReport};
@@ -112,18 +112,17 @@ fn make_box_stl_bytes(dx: f64, dy: f64, dz: f64) -> Vec<u8> {
 }
 
 #[test]
-fn p54_new_tools_catalog_schemas_and_read_only_default_mode() {
-    let tmp = unique_temp_dir("readonly");
+fn p54_new_tools_catalog_schemas_and_non_mutating_queries() {
+    let tmp = unique_temp_dir("queries");
     let cfg_dir = tmp.join("cfg");
     std::fs::create_dir_all(&cfg_dir).unwrap();
     let proj_path = tmp.join("plate_p54.chip.toml");
 
-    // 1. Author a rich project (sample + 2D sketch with 2 circles + vise) in RW session and save.
+    // 1. Author a rich project (sample + 2D sketch with 2 circles + vise) and save.
     {
         let rw_backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
             initial_project: None,
             config_dir: Some(cfg_dir.clone()),
-            allow_write: true,
         })
         .unwrap();
         let mut rw = init_server(rw_backend);
@@ -169,16 +168,15 @@ fn p54_new_tools_catalog_schemas_and_read_only_default_mode() {
         assert!(!err, "project_save failed: {saved}");
     }
 
-    // 2. Open in default READ-ONLY mode (`allow_write = false`).
+    // 2. Open the saved project in a fresh headless session.
     let ro_backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: Some(proj_path),
         config_dir: Some(cfg_dir),
-        allow_write: false,
     })
     .unwrap();
     let mut ro = init_server(ro_backend);
 
-    // Verify all 3 new tools appear in tools/list with readOnlyHint=true and tool_requires_write=false.
+    // Verify all 3 new tools appear in tools/list with readOnlyHint=true and tool_mutates_project=false.
     let tools_res = rpc_ok(
         &mut ro,
         json!({"jsonrpc": "2.0", "id": 10, "method": "tools/list"}),
@@ -196,16 +194,16 @@ fn p54_new_tools_catalog_schemas_and_read_only_default_mode() {
             "'{new_tool}' must advertise readOnlyHint=true"
         );
         assert!(
-            !tool_requires_write(new_tool, &json!({})),
-            "'{new_tool}' must not require write access"
+            !tool_mutates_project(new_tool, &json!({})),
+            "'{new_tool}' must not be classified as mutating"
         );
     }
-    assert!(!tool_requires_write(
+    assert!(!tool_mutates_project(
         "simulate",
         &json!({ "query_only": true })
     ));
 
-    // 3. `cad_inspect` with topology + expand_face succeeds under read-only mode & deserializes.
+    // 3. `cad_inspect` with topology + expand_face succeeds & deserializes.
     let (err, cad_basic) = call_tool(&mut ro, "cad_inspect", json!({ "include_topology": true }));
     assert!(!err, "cad_inspect failed: {cad_basic}");
     let cad_rep: CadModelInspectionReport =
@@ -491,7 +489,6 @@ EOF
     let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: None,
-        allow_write: false,
     })
     .unwrap();
     let mut srv = init_server(backend);
@@ -531,7 +528,6 @@ fn p54_sim_results_cache_invalidation_on_setup_op_carryover_and_project_reset() 
     let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: None,
-        allow_write: true,
     })
     .unwrap();
     let mut srv = init_server(backend);
@@ -650,7 +646,6 @@ fn p54_negative_query_faults_return_crisp_error_codes() {
     let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: None,
-        allow_write: true,
     })
     .unwrap();
     let mut srv = init_server(backend);
@@ -850,7 +845,6 @@ fn p54_rotary_u_zones_post_sim_caliper_probe() {
     let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: None,
-        allow_write: true,
     })
     .unwrap();
     let mut srv = init_server(backend);

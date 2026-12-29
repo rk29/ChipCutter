@@ -1,7 +1,7 @@
 @gui @workspace
 Feature: Live Desktop Automation Bridge Workflows
   As a CNC Machinist
-  I want an external automation agent connected to my running desktop workspace to inspect project state, author reversible setup edits, trigger background toolpath generation and stock simulation, and respect read-only protection
+  I want an external automation agent connected to my running desktop workspace to inspect project state, author reversible setup edits, and trigger background toolpath generation and stock simulation
   So that I can collaborate safely with automation agents directly inside my live desktop session
 
   Scenario: An external automation agent inspects the live desktop project and workspace state through the running automation server
@@ -53,24 +53,3 @@ Feature: Live Desktop Automation Bridge Workflows
     When the connected automation agent runs live toolpath generation and stock simulation
     Then the background toolpath generation produces cutting segments
     And stock simulation reports positive removed volume and cycle time
-
-  Scenario: Enabling read-only mode on the local automation server allows live workspace inspection
-    Given an open desktop workspace
-    And the workspace contains an imported 3D model and a setup
-    And the local automation server is configured for local-read-only mode
-    And the local automation server is running
-    And the local automation server has 1 active connection
-    When the connected automation agent runs a read-only inspection probe on the live workspace
-    Then the read-only live workspace inspection succeeds
-    And the bottom status bar displays 1 active connection
-
-  Scenario: Enabling read-only mode on the local automation server blocks modifying requests without changing the open project
-    Given an open desktop workspace
-    And the workspace contains an imported 3D model and a setup
-    And the local automation server is configured for local-read-only mode
-    And the local automation server is running
-    And the local automation server has 1 active connection
-    When the connected automation agent attempts a modifying edit on the read-only live workspace
-    Then the read-only policy rejects modifying live workspace requests
-    And the open project and edit history remain unchanged
-    And the bottom status bar displays 1 active connection

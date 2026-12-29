@@ -1,7 +1,6 @@
 //! `chipcutter mcp` — Standalone headless Model Context Protocol (MCP `2025-03-26` / `2024-11-05`)
 //! server over `stdio` or Streamable HTTP (`127.0.0.1:7842/mcp` by default).
 //!
-//! Defaults to **read-only (`allow_write = false`)** unless `--allow-write` is explicitly passed.
 //! Binding Streamable HTTP to any non-loopback `--host` (e.g. `0.0.0.0`) strictly requires a
 //! non-empty `--token` (or `CHIPCUTTER_MCP_TOKEN`), enforced by [`HttpServerConfig::validate`].
 
@@ -45,9 +44,6 @@ pub struct McpArgs {
     /// Optional bearer token for loopback HTTP; mandatory for any non-loopback `--host` (also honors `CHIPCUTTER_MCP_TOKEN`).
     #[arg(long)]
     pub token: Option<String>,
-    /// Explicitly enable mutating and file-writing MCP tools (standalone `chipcutter mcp` defaults to read-only when omitted).
-    #[arg(long)]
-    pub allow_write: bool,
 }
 
 fn resolve_effective_token(cli_token: Option<String>) -> Option<String> {
@@ -65,7 +61,6 @@ pub fn run_mcp(args: McpArgs) -> Result<CliExitCode, Box<dyn std::error::Error>>
     let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: args.project,
         config_dir: args.config_dir,
-        allow_write: args.allow_write,
     })
     .map_err(|e| format!("failed to initialize MCP backend: {e}"))?;
 
@@ -85,13 +80,8 @@ pub fn run_mcp(args: McpArgs) -> Result<CliExitCode, Box<dyn std::error::Error>>
                 ..HttpServerConfig::default()
             };
             let handle = start_http_server(server, cfg)?;
-            let mode = if args.allow_write {
-                "read-write (--allow-write)"
-            } else {
-                "read-only (default; pass --allow-write to enable edits)"
-            };
             crate::cli_eprintln!(
-                "ChipCutter MCP HTTP server listening on {} ({mode})",
+                "ChipCutter MCP HTTP server listening on {}",
                 handle.endpoint_url()
             );
             while handle.is_running() {

@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 
 use crate::{
     driver::{
-        McpPromptsCapture, McpReadOnlySecurityCapture, McpResourcesCapture,
-        McpStdioTransportCapture, McpSurfaceAction, McpSurfaceActionCapture, TempWorkspacePool,
+        McpPromptsCapture, McpResourcesCapture, McpStdioTransportCapture, McpSurfaceAction,
+        McpSurfaceActionCapture, McpWorkspaceEscapeCapture, TempWorkspacePool,
         mcp::{McpDriver, McpSession},
     },
     registry::StepError,
@@ -137,9 +137,6 @@ impl McpDriver {
             }
             McpSurfaceAction::BundlePack => self.surface_bundle_pack(project, model_bytes),
             McpSurfaceAction::BundleUnpack => self.surface_bundle_unpack(project, model_bytes),
-            McpSurfaceAction::ProbeReadOnlyMutations => {
-                self.surface_probe_readonly_mutations(project, model_bytes)
-            }
             McpSurfaceAction::ProbePathTraversalEscapes => {
                 self.surface_probe_path_traversal(project, model_bytes)
             }
@@ -153,7 +150,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_pnew", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let scratch_path = dir.join("scratch_new.chip.toml");
@@ -182,7 +179,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_psave", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path.clone()), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let saved = sess.call_tool_ok(
@@ -203,7 +200,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_pswap", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let swap = sess.call_tool_ok(
@@ -225,7 +222,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_cad", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let models = sess.call_tool_ok("project_models", json!({ "action": "list" }))?;
@@ -253,7 +250,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_meas", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let meas = sess.call_tool_ok("measure", json!({ "mode": "entities" }))?;
@@ -273,7 +270,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_reach", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let tools_proj = sess.call_tool_ok("tools_list", json!({ "scope": "project" }))?;
@@ -321,7 +318,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_samples", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let samples = sess.call_tool_ok("samples_manage", json!({ "action": "list" }))?;
@@ -339,7 +336,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_sinsp", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let s_list = sess.call_tool_ok("setup_list", json!({}))?;
@@ -367,7 +364,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_sdup", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let setup_id = project
@@ -403,7 +400,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_sren", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let sec_id = project
@@ -438,7 +435,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_srem", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let sec_id = project
@@ -472,7 +469,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_sketch", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let setup_id = project
@@ -517,7 +514,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_wh_add", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let setup_id = project
@@ -559,7 +556,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_wh_rem", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let setup = project
@@ -605,7 +602,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_ko_add", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let ko_add = sess.call_tool_ok(
@@ -637,7 +634,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_ko_rem", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let ko_id = project
@@ -662,7 +659,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_cat", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let mats = sess.call_tool_ok("materials_list", json!({}))?;
@@ -692,7 +689,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_tadd", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let added_tool = sess.call_tool_ok(
@@ -737,7 +734,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_trem", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let spare_id = project
@@ -773,7 +770,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_op_add", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let setup_id = project
@@ -811,7 +808,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_op_edit", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let setup = project
@@ -853,7 +850,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_op_rem", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let setup = project
@@ -891,7 +888,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_adv", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let setup_id = project
@@ -930,7 +927,7 @@ impl McpDriver {
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_vg", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let gcode = "\
@@ -967,7 +964,7 @@ M30
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_bseed", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path.clone()), Some(cfg_dir))?;
         let chipz_path = dir.join("workflow_bundle.chipz");
         let _ = sess.call_tool_ok(
             "project_save",
@@ -995,7 +992,7 @@ M30
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_bpack", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path.clone()), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let chipz_path = dir.join("workflow_bundle.chipz");
@@ -1031,7 +1028,7 @@ M30
         if !proj_path.is_file() {
             let _ = self.prepare_surface_workspace("bdd_mcp_s_bunpack", project, model_bytes)?;
         }
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let chipz_path = dir.join("workflow_bundle.chipz");
@@ -1052,55 +1049,13 @@ M30
         Ok(cap)
     }
 
-    fn surface_probe_readonly_mutations(
-        &mut self,
-        project: &ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<McpSurfaceActionCapture, StepError> {
-        let (_dir, cfg_dir, proj_path, _step_path) =
-            self.prepare_surface_workspace("bdd_mcp_p3_ro_mut", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
-        let original_manifest = sess.read_resource_text(URI_PROJECT_MANIFEST)?;
-
-        let (edit_err, edit_payload) = sess.call_tool(
-            "project_set_properties",
-            json!({ "name": "Unauthorized Rename" }),
-        )?;
-        let (setup_err, setup_payload) = sess.call_tool(
-            "setup_manage",
-            json!({ "action": "add", "name": "Unauthorized Setup" }),
-        )?;
-        let edit_txt = edit_payload.to_string().to_ascii_lowercase();
-        let setup_txt = setup_payload.to_string().to_ascii_lowercase();
-        let manifest_after = sess.read_resource_text(URI_PROJECT_MANIFEST)?;
-
-        let sec = McpReadOnlySecurityCapture {
-            mutating_calls_refused: edit_err && setup_err,
-            refused_with_write_guidance: (edit_txt.contains("allow-write")
-                || edit_txt.contains("read-only")
-                || edit_txt.contains("write"))
-                && (setup_txt.contains("allow-write")
-                    || setup_txt.contains("read-only")
-                    || setup_txt.contains("write")),
-            project_unmodified: manifest_after == original_manifest,
-            ..McpReadOnlySecurityCapture::default()
-        };
-        Ok(McpSurfaceActionCapture {
-            passed: sec.mutating_calls_refused
-                && sec.refused_with_write_guidance
-                && sec.project_unmodified,
-            readonly_security: Some(sec),
-            ..McpSurfaceActionCapture::default()
-        })
-    }
-
     fn surface_probe_path_traversal(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
-            self.prepare_surface_workspace("bdd_mcp_p3_ro_esc", project, model_bytes)?;
+            self.prepare_surface_workspace("bdd_mcp_p3_esc", project, model_bytes)?;
         let outside_dir = self.alloc_workspace("bdd_mcp_outside_ws")?;
         let outside_nc = TempWorkspacePool::write_file(
             &outside_dir,
@@ -1108,7 +1063,7 @@ M30
             b"G90 G21\nG0 X0 Y0 Z10\nM30\n",
         )?;
 
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let original_manifest = sess.read_resource_text(URI_PROJECT_MANIFEST)?;
 
         let (trav_err, _) = sess.call_tool(
@@ -1121,17 +1076,16 @@ M30
         )?;
         let manifest_after = sess.read_resource_text(URI_PROJECT_MANIFEST)?;
 
-        let sec = McpReadOnlySecurityCapture {
+        let sec = McpWorkspaceEscapeCapture {
             traversal_path_refused: trav_err,
             sibling_escape_path_refused: escape_err,
             project_unmodified: manifest_after == original_manifest,
-            ..McpReadOnlySecurityCapture::default()
         };
         Ok(McpSurfaceActionCapture {
             passed: sec.traversal_path_refused
                 && sec.sibling_escape_path_refused
                 && sec.project_unmodified,
-            readonly_security: Some(sec),
+            workspace_escape: Some(sec),
             ..McpSurfaceActionCapture::default()
         })
     }
@@ -1145,7 +1099,7 @@ M30
     ) -> Result<(), StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_p2_resources", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
 
         match kind {
             McpResourceKind::ProjectAndCatalog => {
@@ -1243,7 +1197,7 @@ M30
     ) -> Result<McpPromptsCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_p2_prompts", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let mut cap = McpPromptsCapture::default();
 
         let listed = sess.rpc_ok("prompts/list", json!({}))?;
@@ -1297,25 +1251,16 @@ M30
         Ok(cap)
     }
 
-    pub(super) fn mcp_probe_readonly_security_and_escapes_impl(
+    pub(super) fn mcp_probe_workspace_escapes_impl(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<McpReadOnlySecurityCapture, StepError> {
-        let mut_res = self.surface_probe_readonly_mutations(project, model_bytes)?;
+    ) -> Result<McpWorkspaceEscapeCapture, StepError> {
         let esc_res = self.surface_probe_path_traversal(project, model_bytes)?;
-        let m = mut_res.readonly_security.unwrap_or_default();
-        let e = esc_res.readonly_security.unwrap_or_default();
-        Ok(McpReadOnlySecurityCapture {
-            mutating_calls_refused: m.mutating_calls_refused,
-            refused_with_write_guidance: m.refused_with_write_guidance,
-            traversal_path_refused: e.traversal_path_refused,
-            sibling_escape_path_refused: e.sibling_escape_path_refused,
-            project_unmodified: m.project_unmodified && e.project_unmodified,
-        })
+        Ok(esc_res.workspace_escape.unwrap_or_default())
     }
 
-    pub(super) fn mcp_run_readonly_stdio_queries_impl(
+    pub(super) fn mcp_run_stdio_queries_impl(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
@@ -1325,7 +1270,6 @@ M30
         let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
             initial_project: Some(proj_path),
             config_dir: Some(cfg_dir),
-            allow_write: false,
         })
         .map_err(|e| StepError::Execution(format!("init stdio HeadlessMcpBackend: {e}")))?;
         let mut server = McpServer::new(backend);

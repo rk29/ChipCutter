@@ -956,7 +956,6 @@ mod tests {
                 tools: true,
                 resources: false,
                 prompts: false,
-                allow_write: false,
                 embedded_gui: false,
             }
         }

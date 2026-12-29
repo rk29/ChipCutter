@@ -147,10 +147,7 @@ fn make_sketch_carryover_session() -> (ProjectSession, LoadedCadAssets, McpSessi
 
     let session = ProjectSession::new(doc);
     let assets = LoadedCadAssets::default();
-    let ctx = McpSessionContext {
-        allow_write: true,
-        ..Default::default()
-    };
+    let ctx = McpSessionContext::default();
     (session, assets, ctx)
 }
 
@@ -161,10 +158,7 @@ fn cad_import_2d_append_allocates_collision_free_ids_scales_atomically_and_suppo
 
     let mut session = ProjectSession::new(ProjectDocument::new("Import 2D Parity"));
     let mut assets = LoadedCadAssets::default();
-    let mut ctx = McpSessionContext {
-        allow_write: true,
-        ..Default::default()
-    };
+    let mut ctx = McpSessionContext::default();
 
     // Create sketch_1 & sketch_2, then remove sketch_1 so len == 1 while "sketch_2" exists
     let (s1, is_err) = exec_tool(
@@ -246,7 +240,6 @@ fn sketch_manage_preserves_custom_ttf_font_regions_across_all_mutations() {
     let mut session = ProjectSession::new(ProjectDocument::new("Custom Font Parity"));
     let mut assets = LoadedCadAssets::default();
     let mut ctx = McpSessionContext {
-        allow_write: true,
         project_dir: Some(tmp.path().to_path_buf()),
         ..Default::default()
     };

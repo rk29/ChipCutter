@@ -271,12 +271,11 @@ fn p45_r4_negative_settings_machine_gcode_sim_and_viewport_verifiers() {
         sim_engine_and_skinning_switched: true,
         default_machine_switched: true,
         mcp_scopes_and_token_rendered: true,
-        mcp_read_only_toggled: true,
         mcp_save_settings_triggered: true,
     };
     assert!(verify_r4_settings_all_sections(&good_settings).is_ok());
     let mut bad_settings = good_settings.clone();
-    bad_settings.mcp_read_only_toggled = false;
+    bad_settings.mcp_scopes_and_token_rendered = false;
     assert!(verify_r4_settings_all_sections(&bad_settings).is_err());
 
     let good_mm = GuiR4MachineManagerCapture {

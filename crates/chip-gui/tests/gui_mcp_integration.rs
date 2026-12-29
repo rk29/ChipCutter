@@ -1034,3 +1034,83 @@ fn embedded_gui_mcp_generate_and_simulate_canonical_dtos_and_strict_enum_parsing
     let _ = std::fs::remove_dir_all(&tmp_dir);
     app.stop_embedded_mcp_server();
 }
+
+#[test]
+fn embedded_gui_mcp_non_mutating_mixed_tools_do_not_dirty_tab_or_push_undo() {
+    let ctx = egui::Context::default();
+    let mut app = ChipCutterApp::new_headless(&ctx);
+    let tools = chip_tools::default_starter_tool_library().tools;
+    let demo_proj = chip_demos::build_pure2d_router_panel_demo_project(None, &tools);
+    app.install_headless_scene(
+        demo_proj,
+        Arc::new(chip_cad::CadDocument::empty()),
+        0,
+        chip_project::ToolpathCache::new(128),
+        0,
+    );
+
+    let addr = app
+        .start_embedded_mcp_server(&ctx, HttpServerConfig::loopback(0))
+        .expect("start loopback GUI MCP server");
+    let host = format!("127.0.0.1:{}", addr.port());
+
+    let query_state = |app: &mut ChipCutterApp, id: i64| -> Value {
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": { "name": "gui_get_session_state", "arguments": {} }
+        });
+        let (st, resp) = run_with_ui_pump(app, &ctx, {
+            let h = host.clone();
+            move || post_mcp_json(addr, &h, None, &req)
+        });
+        assert_eq!(st, 200);
+        assert_ne!(resp["result"]["isError"], true);
+        serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+
+    let before = query_state(&mut app, 1);
+    assert_eq!(before["is_dirty"], false);
+    assert_eq!(before["history"]["undo_len"], 0);
+
+    for (idx, (tool, args)) in [
+        ("project_models", json!({ "action": "list" })),
+        (
+            "project_swap_machine",
+            json!({ "machine": "carvera", "dry_run": true }),
+        ),
+        ("tools_manage", json!({ "action": "list" })),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": 10 + idx,
+            "method": "tools/call",
+            "params": { "name": tool, "arguments": args }
+        });
+        let (st, resp) = run_with_ui_pump(&mut app, &ctx, {
+            let h = host.clone();
+            move || post_mcp_json(addr, &h, None, &req)
+        });
+        assert_eq!(st, 200);
+        assert_ne!(
+            resp["result"]["isError"], true,
+            "non-mutating call '{tool}' failed: {resp}"
+        );
+    }
+
+    let after = query_state(&mut app, 20);
+    assert_eq!(
+        after["is_dirty"], false,
+        "non-mutating mixed tools must not dirty the active tab: {after}"
+    );
+    assert_eq!(
+        after["history"]["undo_len"], 0,
+        "non-mutating mixed tools must not push Undo snapshots: {after}"
+    );
+
+    app.stop_embedded_mcp_server();
+}

@@ -22,15 +22,12 @@ use crate::{
 /// Mutable state for local CAM automation and desktop assistant collaboration scenarios.
 #[derive(Debug, Default)]
 pub struct McpAutomationState {
-    // Read-only gate + write-enabled CAM workflow
+    // Automated CAM workflow
     pub workflow_req: Option<McpWorkflowRequest>,
     pub workflow_temp_guard: Option<TempExtractGuard>,
     pub workflow_cfg_dir: Option<PathBuf>,
     pub workflow_proj_path: Option<PathBuf>,
     pub workflow_out_dir: Option<PathBuf>,
-    pub readonly_allowed_reads: Option<bool>,
-    pub readonly_blocked_writes: Option<bool>,
-    pub readonly_guided_allow_write: Option<bool>,
     pub validation_passed: Option<bool>,
     pub simulation_passed: Option<bool>,
     pub critical_error_count: Option<usize>,
@@ -74,9 +71,6 @@ impl McpAutomationState {
             workflow_cfg_dir: self.workflow_cfg_dir.clone(),
             workflow_proj_path: self.workflow_proj_path.clone(),
             workflow_out_dir: self.workflow_out_dir.clone(),
-            readonly_allowed_reads: self.readonly_allowed_reads,
-            readonly_blocked_writes: self.readonly_blocked_writes,
-            readonly_guided_allow_write: self.readonly_guided_allow_write,
             validation_passed: self.validation_passed,
             simulation_passed: self.simulation_passed,
             critical_error_count: self.critical_error_count,
@@ -105,14 +99,10 @@ impl McpAutomationState {
 
 /// Registers canonical composable step bindings for MCP automation scenarios.
 pub fn register(reg: &mut StepRegistry) {
-    // ── Automated CAM workflow (read-only guard + --allow-write end-to-end) ──────────────────────
+    // ── Automated CAM workflow ────────────────────────────────────────────────────────────────────
     reg.given(
         "a randomized valid flat-plate machining job specification for automated CAM authoring",
         given_randomized_plate_for_automation,
-    );
-    reg.when(
-        "I probe the local automation server in default read-only mode",
-        when_probe_automation_readonly_mode,
     );
     reg.when(
         "I author and save the machining job through the write-enabled local automation server",
@@ -121,14 +111,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.when(
         "I validate, simulate, and build G-code for the automated machining job through the local automation server",
         when_validate_simulate_and_build_via_automation,
-    );
-    reg.then(
-        "read-only mode serves catalog inspection queries",
-        then_readonly_mode_serves_catalog_queries,
-    );
-    reg.then(
-        "read-only mode refuses mutating project edits with --allow-write guidance",
-        then_readonly_mode_refuses_edits_with_guidance,
     );
     reg.then(
         "write-enabled automation passes project validation and stock simulation with zero rapid crashes or gouges",
@@ -239,20 +221,6 @@ fn given_randomized_plate_for_automation(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn when_probe_automation_readonly_mode(world: &mut BddWorld) -> Result<(), StepError> {
-    let cfg_dir = world
-        .mcp_automation
-        .workflow_cfg_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("workflow_cfg_dir".to_string()))?;
-    let outcome = world.driver.probe_standalone_mcp_readonly_mode(&cfg_dir)?;
-    world.mark_driver_exercised();
-    world.mcp_automation.readonly_allowed_reads = Some(outcome.allowed_reads);
-    world.mcp_automation.readonly_blocked_writes = Some(outcome.blocked_writes);
-    world.mcp_automation.readonly_guided_allow_write = Some(outcome.guided_allow_write);
-    Ok(())
-}
-
 fn when_author_and_save_job_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
     let req = world
         .mcp_automation
@@ -319,12 +287,6 @@ fn when_validate_simulate_and_build_via_automation(world: &mut BddWorld) -> Resu
     world.mcp_automation.gcode_file_count = Some(gcode_file_count);
     world.mcp_automation.summary_file_exists = Some(summary_file_exists);
     world.mcp_automation.workflow_outcome = Some(McpWorkflowOutcome {
-        readonly_allowed_reads: world.mcp_automation.readonly_allowed_reads.unwrap_or(true),
-        readonly_blocked_writes: world.mcp_automation.readonly_blocked_writes.unwrap_or(true),
-        readonly_guided_allow_write: world
-            .mcp_automation
-            .readonly_guided_allow_write
-            .unwrap_or(true),
         validation_passed,
         simulation_passed,
         critical_error_count,
@@ -336,20 +298,9 @@ fn when_validate_simulate_and_build_via_automation(world: &mut BddWorld) -> Resu
 
 #[cfg(test)]
 pub(crate) fn verify_mcp_workflow_outcome(out: &McpWorkflowOutcome) -> Result<(), StepError> {
-    if !out.readonly_allowed_reads {
-        return Err(StepError::Assertion(
-            "read-only mode must allow read-only inspection/catalog tools".to_string(),
-        ));
-    }
-    if !out.readonly_blocked_writes || !out.readonly_guided_allow_write {
-        return Err(StepError::Assertion(format!(
-            "read-only mode must refuse mutating edits and guide --allow-write (blocked={}, guided={})",
-            out.readonly_blocked_writes, out.readonly_guided_allow_write
-        )));
-    }
     if !out.validation_passed {
         return Err(StepError::Assertion(
-            "write-enabled automated CAM workflow validation must pass".to_string(),
+            "automated CAM workflow validation must pass".to_string(),
         ));
     }
     if !out.simulation_passed || out.critical_error_count != 0 {
@@ -372,54 +323,6 @@ pub fn verify_mcp_gcode_and_summary(
         )));
     }
     Ok(())
-}
-
-/// Verifies that read-only MCP mode served catalog queries.
-pub fn verify_mcp_readonly_allowed_reads(allowed_reads: bool) -> Result<(), StepError> {
-    if !allowed_reads {
-        return Err(StepError::Assertion(
-            "read-only mode must allow read-only inspection/catalog tools".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// Verifies that read-only MCP mode refused mutations with `--allow-write` guidance.
-pub fn verify_mcp_readonly_refused_writes(
-    blocked_writes: bool,
-    guided_allow_write: bool,
-) -> Result<(), StepError> {
-    if !blocked_writes || !guided_allow_write {
-        return Err(StepError::Assertion(format!(
-            "read-only mode must refuse mutating edits and guide --allow-write (blocked={blocked_writes}, guided={guided_allow_write})"
-        )));
-    }
-    Ok(())
-}
-
-fn then_readonly_mode_serves_catalog_queries(world: &mut BddWorld) -> Result<(), StepError> {
-    let allowed = world
-        .mcp_automation
-        .readonly_allowed_reads
-        .ok_or_else(|| StepError::MissingState("readonly_allowed_reads".to_string()))?;
-    world.record_observation("readonly_allowed_reads", allowed.to_string());
-    verify_mcp_readonly_allowed_reads(allowed)
-}
-
-fn then_readonly_mode_refuses_edits_with_guidance(world: &mut BddWorld) -> Result<(), StepError> {
-    let blocked = world
-        .mcp_automation
-        .readonly_blocked_writes
-        .ok_or_else(|| StepError::MissingState("readonly_blocked_writes".to_string()))?;
-    let guided = world
-        .mcp_automation
-        .readonly_guided_allow_write
-        .ok_or_else(|| StepError::MissingState("readonly_guided_allow_write".to_string()))?;
-    world.record_observation(
-        "readonly_write_gate",
-        format!("blocked={blocked} guided_allow_write={guided}"),
-    );
-    verify_mcp_readonly_refused_writes(blocked, guided)
 }
 
 fn then_automation_validation_and_sim_pass(world: &mut BddWorld) -> Result<(), StepError> {
@@ -931,23 +834,17 @@ mod tests {
 
     #[test]
     fn negative_assertions_reject_broken_mcp_automation_outcomes() {
-        // 1. Workflow verifier rejects unblocked read-only writes and critical sim errors
-        let wf_bad_ro = McpWorkflowOutcome {
-            readonly_allowed_reads: true,
-            readonly_blocked_writes: false,
-            readonly_guided_allow_write: false,
-            validation_passed: true,
+        // 1. Workflow verifier rejects failed validation and critical sim errors
+        let wf_bad_val = McpWorkflowOutcome {
+            validation_passed: false,
             simulation_passed: true,
             critical_error_count: 0,
             gcode_file_count: 1,
             summary_file_exists: true,
         };
-        assert!(verify_mcp_workflow_outcome(&wf_bad_ro).is_err());
+        assert!(verify_mcp_workflow_outcome(&wf_bad_val).is_err());
 
         let wf_bad_sim = McpWorkflowOutcome {
-            readonly_allowed_reads: true,
-            readonly_blocked_writes: true,
-            readonly_guided_allow_write: true,
             validation_passed: true,
             simulation_passed: false,
             critical_error_count: 1,

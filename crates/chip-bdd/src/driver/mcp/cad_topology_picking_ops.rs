@@ -40,7 +40,7 @@ impl McpDriver {
             .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
         let model_path = TempWorkspacePool::write_file(&dir, name, bytes)?;
 
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         let entities_payload = session.call_tool_ok(
             "measure",
             json!({
@@ -127,7 +127,7 @@ impl McpDriver {
             .id
             .clone();
 
-        let mut session = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
+        let mut session = McpSession::start(Some(proj_path.clone()), Some(cfg_dir))?;
         let _ = session.call_tool_ok(
             "op_manage",
             json!({

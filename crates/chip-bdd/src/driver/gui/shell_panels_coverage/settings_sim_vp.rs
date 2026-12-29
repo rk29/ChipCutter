@@ -223,16 +223,6 @@ fn drive_settings_mcp_server(
     ) {
         cap.sections_visited += 1;
     }
-    let pre_ro = app.prefs().mcp_read_only;
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        ft,
-        "Read-Only Mode",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        violations,
-    );
-    cap.mcp_read_only_toggled = app.prefs().mcp_read_only != pre_ro;
     for btn in ["Generate Token", "Copy MCP Client JSON", "Save Settings"] {
         let _ = click_rendered_label(
             ctx,

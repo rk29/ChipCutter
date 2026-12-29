@@ -11,8 +11,8 @@ use crate::{
         CliCustomFixtureLifecycleCapture, CliErrorExitRecord, CliHumanOutputRecord,
         CliParitySetupCrudCapture, DriverMcpAuthorizedUndoOutcome,
         DriverMcpSecurityRejectionOutcome, McpExecutorErrorRecord, McpHttpChunkedPingCapture,
-        McpHttpIdleExpiryCapture, McpHttpRejectRecord, McpReadOnlySecurityCapture,
-        McpSurfaceActionCapture, OpKeepoutCrudCapture, ProjectSetupCrudCapture,
+        McpHttpIdleExpiryCapture, McpHttpRejectRecord, McpSurfaceActionCapture,
+        McpWorkspaceEscapeCapture, OpKeepoutCrudCapture, ProjectSetupCrudCapture,
         ToolsFullCrudCapture, ValidateSimMeasureCapture, VerifyGcodeFlagsCapture,
         WorkholdingSamplesCapture,
         cam_mcp_edge_coverage_types::{
@@ -216,13 +216,6 @@ fn negative_cli_human_single_verifiers() {
 
 #[test]
 fn negative_mcp_automation_split_verifiers() {
-    assert!(verify_mcp_readonly_allowed_reads(true).is_ok());
-    assert!(verify_mcp_readonly_allowed_reads(false).is_err());
-
-    assert!(verify_mcp_readonly_refused_writes(true, true).is_ok());
-    assert!(verify_mcp_readonly_refused_writes(true, false).is_err());
-    assert!(verify_mcp_readonly_refused_writes(false, true).is_err());
-
     assert!(verify_mcp_gcode_and_summary(1, true).is_ok());
     assert!(verify_mcp_gcode_and_summary(0, true).is_err());
     assert!(verify_mcp_gcode_and_summary(1, false).is_err());
@@ -451,18 +444,15 @@ fn negative_mcp_full_surface_decomposed_verifiers() {
     fail_cap.passed = false;
     assert!(verify_mcp_surface_action_capture(&fail_cap, &["project_info"]).is_err());
 
-    let sec = McpReadOnlySecurityCapture {
-        mutating_calls_refused: true,
-        refused_with_write_guidance: true,
+    let sec = McpWorkspaceEscapeCapture {
         traversal_path_refused: true,
         sibling_escape_path_refused: true,
         project_unmodified: true,
     };
-    assert!(verify_readonly_mutations_refused(&sec).is_ok());
     assert!(verify_path_traversal_refused(&sec).is_ok());
     let mut bad_sec = sec.clone();
-    bad_sec.refused_with_write_guidance = false;
-    assert!(verify_readonly_mutations_refused(&bad_sec).is_err());
+    bad_sec.project_unmodified = false;
+    assert!(verify_path_traversal_refused(&bad_sec).is_err());
     let mut bad_path = sec;
     bad_path.traversal_path_refused = false;
     assert!(verify_path_traversal_refused(&bad_path).is_err());

@@ -10,7 +10,7 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 | Binary | `chipcutter` (`v0.60.0`) |
 | Top-Level Commands | 26 |
 | Total Commands & Subcommands | 155 (143 executable leaves) |
-| Documented Arguments & Flags | 1405 |
+| Documented Arguments & Flags | 1404 |
 
 ## Quick Reference
 
@@ -214,7 +214,7 @@ Associative STEP revision re-matching, portable .chipz archive packaging, determ
 - [`chipcutter bundle`](#cmd-bundle) — Portable `.chipz` archive utilities (`pack` / `unpack`, `09-persistence-cli.md` §2)
   - [`chipcutter bundle pack`](#cmd-bundle-pack) — Pack a `.chip.toml` project, its STEP models, and custom `.post.toml` files into a portable `.chipz` archive
   - [`chipcutter bundle unpack`](#cmd-bundle-unpack) — Unpack a `.chipz` bundle archive into a directory on disk
-- [`chipcutter mcp`](#cmd-mcp) — Start ChipCutter's standalone headless Model Context Protocol (MCP) server over `stdio` or Streamable HTTP (read-only by default unless `--allow-write` is passed)
+- [`chipcutter mcp`](#cmd-mcp) — Start ChipCutter's standalone headless Model Context Protocol (MCP) server over `stdio` or Streamable HTTP
 
 ## Exit Codes
 
@@ -4567,7 +4567,7 @@ chipcutter bundle unpack [OPTIONS] <ARCHIVE>
 <a id="cmd-mcp"></a>
 #### `chipcutter mcp`
 
-Start ChipCutter's standalone headless Model Context Protocol (MCP) server over `stdio` or Streamable HTTP (read-only by default unless `--allow-write` is passed)
+Start ChipCutter's standalone headless Model Context Protocol (MCP) server over `stdio` or Streamable HTTP
 
 ```bash
 chipcutter mcp [OPTIONS]
@@ -4583,7 +4583,6 @@ chipcutter mcp [OPTIONS]
 | `--project <PROJECT>` | value | — | Optional `.chip.toml` project file or `.chipz` bundle preloaded into the MCP session on startup |
 | `--config-dir <CONFIG_DIR>` | value | — | Optional isolated user configuration root directory for custom tools, machines, and posts (also honors `CHIPCUTTER_CONFIG_DIR`) |
 | `--token <TOKEN>` | value | — | Optional bearer token for loopback HTTP; mandatory for any non-loopback `--host` (also honors `CHIPCUTTER_MCP_TOKEN`) |
-| `--allow-write` | flag | — | Explicitly enable mutating and file-writing MCP tools (standalone `chipcutter mcp` defaults to read-only when omitted) |
 
 ---
 

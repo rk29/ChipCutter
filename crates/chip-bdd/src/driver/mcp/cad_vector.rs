@@ -43,7 +43,7 @@ impl McpDriver {
             .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
         let step_path = TempWorkspacePool::write_file(&dir, file_name, step_bytes)?;
 
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         let val = session.call_tool_ok(
             "cad_inspect",
             json!({ "path": step_path.display().to_string() }),
@@ -68,7 +68,7 @@ impl McpDriver {
         path: &Path,
     ) -> Result<Result<CadDocument, CadError>, StepError> {
         let cfg_dir = self.alloc_config_dir("bdd_mcp_step_attempt")?;
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         let (is_err, payload) =
             session.call_tool("cad_inspect", json!({ "path": path.display().to_string() }))?;
         if !is_err {
@@ -181,7 +181,7 @@ impl McpDriver {
         let mesh_path = TempWorkspacePool::write_file(&dir, file_name, bytes)?;
         let proj_path = dir.join("mesh_job.chip.toml");
 
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         let mut import_args = json!({
             "path": mesh_path.display().to_string(),
             "replace_project": true,
@@ -280,7 +280,7 @@ impl McpDriver {
         proj.save_to_path(&proj_path)
             .map_err(|e| StepError::Execution(format!("save transform job: {e}")))?;
 
-        let mut session = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
+        let mut session = McpSession::start(Some(proj_path.clone()), Some(cfg_dir))?;
         let (is_err, payload) = session.call_tool(
             "project_models",
             json!({
@@ -356,7 +356,7 @@ impl McpDriver {
             .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
         let dxf_path = TempWorkspacePool::write_file(&dir, "input.dxf", dxf_bytes)?;
 
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         let units_arg = vector_units_mcp_arg(units);
         let (is_err, payload) = session.call_tool(
             "cad_import_2d",
@@ -412,7 +412,7 @@ impl McpDriver {
             .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
         let svg_path = TempWorkspacePool::write_file(&dir, "input.svg", svg_bytes)?;
 
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         let (is_err, payload) = session.call_tool(
             "cad_import_2d",
             json!({

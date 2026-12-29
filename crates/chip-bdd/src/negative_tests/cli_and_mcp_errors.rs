@@ -335,7 +335,7 @@ fn p45_m5_new_step_param_enums_validate_kebab_case_and_reject_invalid_tokens() {
     assert_enum::<CliHumanPipelineCmd>(5);
     assert_enum::<CliErrorCase>(6);
     assert_enum::<McpHttpRejectCase>(5);
-    assert_enum::<McpExecutorErrorCase>(5);
+    assert_enum::<McpExecutorErrorCase>(4);
 }
 
 #[test]
@@ -521,15 +521,15 @@ fn p45_m5_negative_mcp_http_rejections_and_executor_errors_verifiers() {
         );
     }
 
-    let mut mutated_ro = baseline_executor_errors();
-    if let Some(rec) = mutated_ro
+    let mut mutated_res = baseline_executor_errors();
+    if let Some(rec) = mutated_res
         .records
-        .get_mut(&McpExecutorErrorCase::ReadOnlyWriteAttempt)
+        .get_mut(&McpExecutorErrorCase::UnknownResource)
     {
         rec.state_unchanged = false;
     }
     assert!(matches!(
-        verify_mcp_executor_errors_capture(&mutated_ro),
+        verify_mcp_executor_errors_capture(&mutated_res),
         Err(StepError::Assertion(_))
     ));
 }

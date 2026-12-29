@@ -1,8 +1,8 @@
 #![deny(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-//! Comprehensive protocol, transport, security, write-gate, and end-to-end CAM workflow
-//! test suite for `chip-mcp` (Milestone 138).
+//! Comprehensive protocol, transport, security, mutation classification, and end-to-end CAM
+//! workflow test suite for `chip-mcp` (Milestone 138).
 
 use std::{
     collections::BTreeSet,
@@ -18,7 +18,7 @@ use chip_mcp::{
     JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST, JSONRPC_METHOD_NOT_FOUND, JSONRPC_PARSE_ERROR,
     MCP_PROTOCOL_FALLBACK_VERSION, MCP_PROTOCOL_VERSION, McpDispatchOutcome, McpServer,
     SecurityValidationError, base64, constant_time_eq, generate_bearer_token, serve_stdio_with_io,
-    start_http_server,
+    start_http_server, tool_mutates_project,
 };
 use serde_json::{Value, json};
 
@@ -41,11 +41,10 @@ impl Drop for ScopedTempDir {
     }
 }
 
-fn new_server(allow_write: bool, cfg_dir: Option<PathBuf>) -> McpServer<HeadlessMcpBackend> {
+fn new_server(cfg_dir: Option<PathBuf>) -> McpServer<HeadlessMcpBackend> {
     let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: cfg_dir,
-        allow_write,
     })
     .expect("initialize headless backend");
     McpServer::new(backend)
@@ -151,7 +150,7 @@ fn bearer_token_generation_and_constant_time_eq() {
 
 #[test]
 fn jsonrpc_handshake_versions_errors_and_catalog_integrity() {
-    let mut server = new_server(false, None);
+    let mut server = new_server(None);
 
     // Parse error (-32700)
     let McpDispatchOutcome::Response(parse_err) = server.handle_raw_message("{not valid json")
@@ -268,29 +267,54 @@ fn jsonrpc_handshake_versions_errors_and_catalog_integrity() {
 }
 
 #[test]
-fn read_only_default_blocks_mutations_and_allows_reads() {
-    let tmp = ScopedTempDir::new("readonly_gate");
-    let mut server = new_server(false, Some(tmp.0.clone()));
+fn tool_mutates_project_distinguishes_inspection_from_mutations() {
+    let tmp = ScopedTempDir::new("mutation_classify");
+    let mut server = new_server(Some(tmp.0.clone()));
 
-    // Read-only tools succeed out of the box
+    // Inspection tools succeed and classify as non-mutating
     let (err, info) = call_tool_json(&mut server, "project_info", json!({}));
-    assert!(!err, "project_info must work in read-only mode: {info}");
+    assert!(!err, "project_info failed: {info}");
+    assert!(!tool_mutates_project("project_info", &json!({})));
+
     let (err, mats) = call_tool_json(&mut server, "materials_list", json!({}));
     assert!(!err);
     assert_eq!(mats["count"], 13);
+    assert!(!tool_mutates_project("materials_list", &json!({})));
+
     let (err, calc) = call_tool_json(
         &mut server,
         "tools_calc",
         json!({ "diameter_mm": 6.0, "flutes": 3, "sfm": 200.0, "chipload_mm": 0.04, "ae_mm": 0.6 }),
     );
     assert!(!err, "tools_calc failed: {calc}");
+    assert!(!tool_mutates_project("tools_calc", &json!({})));
+
     let (err, samples) = call_tool_json(&mut server, "samples_manage", json!({ "action": "list" }));
     assert!(!err);
     assert!(samples["count"].as_u64().unwrap() >= 30);
 
-    // Mutating and file-writing tools MUST return structured isError: true citing --allow-write
+    // Non-mutating actions on mixed tools classify as false
     for (tool, args) in [
-        ("project_new", json!({ "name": "Blocked" })),
+        ("project_models", json!({ "action": "list" })),
+        ("project_swap_machine", json!({ "dry_run": true })),
+        ("tools_manage", json!({ "action": "list" })),
+        ("tools_manage", json!({ "action": "inspect", "tool": "T1" })),
+        ("machines_manage", json!({ "action": "list" })),
+        ("posts_manage", json!({ "action": "list" })),
+        ("samples_manage", json!({ "action": "list" })),
+        ("generate", json!({})),
+        ("simulate", json!({})),
+        ("verify_gcode", json!({ "gcode_text": "G21\nM30\n" })),
+    ] {
+        assert!(
+            !tool_mutates_project(tool, &args),
+            "non-mutating call '{tool}' ({args}) must classify as false"
+        );
+    }
+
+    // Mutating and file-writing tools classify as true
+    for (tool, args) in [
+        ("project_new", json!({ "name": "Job" })),
         (
             "project_save",
             json!({ "output_path": tmp.0.join("x.chip.toml").display().to_string() }),
@@ -317,16 +341,21 @@ fn read_only_default_blocks_mutations_and_allows_reads() {
             json!({ "action": "load", "slug": "machined-plate" }),
         ),
         (
+            "project_swap_machine",
+            json!({ "machine": "carvera", "dry_run": false }),
+        ),
+        (
             "generate",
             json!({ "emit_cl_path": tmp.0.join("cl.json").display().to_string() }),
         ),
+        (
+            "verify_gcode",
+            json!({ "gcode_text": "G21\nM30\n", "export_stock_stl": "out.stl" }),
+        ),
     ] {
-        let (is_err, payload) = call_tool_json(&mut server, tool, args);
-        assert!(is_err, "tool '{tool}' must be blocked in read-only mode");
-        let msg = payload.as_str().unwrap_or("");
         assert!(
-            msg.contains("--allow-write"),
-            "tool '{tool}' error must guide user to --allow-write, got: {msg}"
+            tool_mutates_project(tool, &args),
+            "mutating call '{tool}' ({args}) must classify as true"
         );
     }
 }
@@ -380,7 +409,7 @@ fn http_config_security_validation_enforces_non_loopback_bearer_token() {
 
 #[test]
 fn http_transport_loopback_security_headers_chunked_limits_and_addr_in_use() {
-    let server = new_server(false, None);
+    let server = new_server(None);
     let mut cfg = HttpServerConfig::loopback(0);
     cfg.max_body_bytes = 2048;
     cfg.max_header_bytes = 1024;
@@ -389,13 +418,11 @@ fn http_transport_loopback_security_headers_chunked_limits_and_addr_in_use() {
     let addr = handle.bound_addr();
 
     // 1. AddrInUse diagnostic when binding same port again
-    let conflict_err = match start_http_server(
-        new_server(false, None),
-        HttpServerConfig::loopback(addr.port()),
-    ) {
-        Ok(_) => panic!("expected PortInUse error"),
-        Err(err) => err,
-    };
+    let conflict_err =
+        match start_http_server(new_server(None), HttpServerConfig::loopback(addr.port())) {
+            Ok(_) => panic!("expected PortInUse error"),
+            Err(err) => err,
+        };
     assert!(
         matches!(conflict_err, HttpTransportError::PortInUse { .. }),
         "expected PortInUse, got: {conflict_err}"
@@ -508,7 +535,7 @@ fn http_transport_network_mode_requires_bearer_token_and_rejects_cross_origin() 
         auth_token: Some(token.clone()),
         ..HttpServerConfig::default()
     };
-    let mut handle = start_http_server(new_server(false, None), cfg).expect("start network http");
+    let mut handle = start_http_server(new_server(None), cfg).expect("start network http");
     let connect_addr = SocketAddr::from(([127, 0, 0, 1], handle.bound_addr().port()));
 
     let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
@@ -561,7 +588,7 @@ fn http_transport_network_mode_requires_bearer_token_and_rejects_cross_origin() 
 }
 
 #[test]
-fn stdio_transport_and_end_to_end_headless_cam_workflow_with_allow_write() {
+fn stdio_transport_and_end_to_end_headless_cam_workflow() {
     let tmp = ScopedTempDir::new("e2e_workflow");
     let cfg_dir = tmp.0.join("cfg");
     std::fs::create_dir_all(&cfg_dir).unwrap();
@@ -569,7 +596,7 @@ fn stdio_transport_and_end_to_end_headless_cam_workflow_with_allow_write() {
     let out_dir = tmp.0.join("gcode_out");
 
     // 1. Verify stdio transport line-delimited framing (initialize + notification + ping)
-    let mut stdio_server = new_server(false, Some(cfg_dir.clone()));
+    let mut stdio_server = new_server(Some(cfg_dir.clone()));
     let input = concat!(
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}\n",
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
@@ -592,8 +619,8 @@ fn stdio_transport_and_end_to_end_headless_cam_workflow_with_allow_write() {
     assert_eq!(r2["id"], 2);
     assert_eq!(r2["result"], json!({}));
 
-    // 2. End-to-end CAM workflow with allow_write = true
-    let mut server = new_server(true, Some(cfg_dir));
+    // 2. End-to-end CAM workflow
+    let mut server = new_server(Some(cfg_dir));
 
     let (err, res) = call_tool_json(
         &mut server,
@@ -787,7 +814,7 @@ fn mcp_simulate_schema_harmonized_and_build_gcode_warning_gate() {
     let cfg_dir = tmp.0.join("cfg");
     let blocked_dir = tmp.0.join("gcode_blocked");
     let allowed_dir = tmp.0.join("gcode_allowed");
-    let mut server = new_server(true, Some(cfg_dir));
+    let mut server = new_server(Some(cfg_dir));
 
     let (err, _) = call_tool_json(
         &mut server,
@@ -910,7 +937,7 @@ fn mcp_simulate_schema_harmonized_and_build_gcode_warning_gate() {
 #[test]
 fn expanded_workholding_fixtures_mcp_parity() {
     let dir = ScopedTempDir::new("workholding_parity");
-    let mut server = new_server(true, Some(dir.0.clone()));
+    let mut server = new_server(Some(dir.0.clone()));
 
     let (err, _) = call_tool_json(
         &mut server,
@@ -1067,7 +1094,7 @@ fn expanded_workholding_fixtures_mcp_parity() {
 #[test]
 fn workholding_add_mcp_cli_parity_params_and_nonpositive_rejection() {
     let dir = ScopedTempDir::new("workholding_mcp_parity_validation");
-    let mut server = new_server(true, Some(dir.0.clone()));
+    let mut server = new_server(Some(dir.0.clone()));
 
     let (err, _) = call_tool_json(
         &mut server,
@@ -1227,20 +1254,20 @@ M30
     std::fs::write(&gcode_crash_path, crash_gcode).unwrap();
 
     // Create a minimal project so ctx.project_dir is anchored at `dir.0`
-    let mut ro_server = new_server(false, Some(dir.0.clone()));
+    let mut server = new_server(Some(dir.0.clone()));
     // Anchor workspace via an empty project file on disk
     let empty_proj = chip_project::ProjectDocument::new("Backplot Workspace");
     std::fs::write(&proj_path, empty_proj.to_toml_string().unwrap()).unwrap();
     let (err, _) = call_tool_json(
-        &mut ro_server,
+        &mut server,
         "project_open",
         json!({ "path": proj_path.display().to_string() }),
     );
     assert!(!err);
 
-    // 1. Read-only verify_gcode with inline gcode_text & explicit tool override succeeds
+    // 1. verify_gcode with inline gcode_text & explicit tool override succeeds
     let (err, ok_res) = call_tool_json(
-        &mut ro_server,
+        &mut server,
         "verify_gcode",
         json!({
             "gcode_text": clean_gcode,
@@ -1254,9 +1281,9 @@ M30
     assert_eq!(ok_res["critical_error_count"], json!(0));
     assert!(ok_res["removed_volume_mm3"].as_f64().unwrap() > 10.0);
 
-    // 2. Read-only verify_gcode detects rapid crash with exact 1-based source_line & source_gcode
+    // 2. verify_gcode detects rapid crash with exact 1-based source_line & source_gcode
     let (err, crash_res) = call_tool_json(
-        &mut ro_server,
+        &mut server,
         "verify_gcode",
         json!({
             "gcode_path": "crash.nc",
@@ -1281,13 +1308,13 @@ M30
     );
 
     // 3. Reject mutually exclusive / missing inputs
-    let (err, _) = call_tool_json(&mut ro_server, "verify_gcode", json!({}));
+    let (err, _) = call_tool_json(&mut server, "verify_gcode", json!({}));
     assert!(
         err,
         "expected rejection when neither gcode_path nor gcode_text given"
     );
     let (err, _) = call_tool_json(
-        &mut ro_server,
+        &mut server,
         "verify_gcode",
         json!({ "gcode_path": "clean.nc", "gcode_text": clean_gcode }),
     );
@@ -1298,37 +1325,15 @@ M30
 
     // 4. Workspace path confinement rejects `..` traversal and paths outside workspace root
     let (err, _) = call_tool_json(
-        &mut ro_server,
+        &mut server,
         "verify_gcode",
         json!({ "gcode_path": "../outside.nc" }),
     );
     assert!(err, "expected traversal rejection");
 
-    // 5. Conditional write-gate blocks export_stock_stl / report_path in read-only mode
-    let (err, denied_stl) = call_tool_json(
-        &mut ro_server,
-        "verify_gcode",
-        json!({
-            "gcode_text": clean_gcode,
-            "export_stock_stl": "final_stock.stl"
-        }),
-    );
-    assert!(
-        err,
-        "expected read-only denial for export_stock_stl: {denied_stl}"
-    );
-    assert!(!stl_out_path.exists());
-
-    // 6. Write-enabled session exports STL and JSON report inside workspace root
-    let mut rw_server = new_server(true, Some(dir.0.clone()));
-    let (err, _) = call_tool_json(
-        &mut rw_server,
-        "project_open",
-        json!({ "path": proj_path.display().to_string() }),
-    );
-    assert!(!err);
+    // 5. Export STL and JSON report inside workspace root
     let (err, exp_res) = call_tool_json(
-        &mut rw_server,
+        &mut server,
         "verify_gcode",
         json!({
             "gcode_path": "clean.nc",
@@ -1339,7 +1344,7 @@ M30
             "report_path": "report.json"
         }),
     );
-    assert!(!err, "verify_gcode write-enabled export failed: {exp_res}");
+    assert!(!err, "verify_gcode export failed: {exp_res}");
     assert_eq!(exp_res["passed"], json!(true));
     assert!(stl_out_path.exists());
     assert!(report_out_path.exists());
@@ -1356,20 +1361,8 @@ fn mcp_multimodel_project_models_cad_inspect_and_setup_set_part_pose() {
     std::fs::write(&step_a_path, step_a.as_bytes()).unwrap();
     std::fs::write(&step_b_path, step_b.as_bytes()).unwrap();
 
-    // 1. Read-only server rejects setup_set_part_pose cleanly via write gate
-    let mut ro = new_server(false, Some(dir.0.clone()));
-    let (err, denied) = call_tool_json(
-        &mut ro,
-        "setup_set_part_pose",
-        json!({ "part": "model_1", "translate_mm": [10.0, 0.0, 0.0] }),
-    );
-    assert!(
-        err,
-        "expected write gate denial for setup_set_part_pose: {denied}"
-    );
-
-    // 2. Write-enabled session adds two part models, inspects each by model_id, and positions them
-    let mut rw = new_server(true, Some(dir.0.clone()));
+    // Add two part models, inspect each by model_id, and position them
+    let mut rw = new_server(Some(dir.0.clone()));
     let (err, add_a) = call_tool_json(
         &mut rw,
         "project_models",
@@ -1435,7 +1428,7 @@ fn mcp_setup_pattern_parts_rect_polar_mirror_update_clear_and_validation() {
     let step_bytes = chip_fixtures::sample_machined_plate_step().expect("sample plate step");
     std::fs::write(&step_path, step_bytes.as_bytes()).expect("write step");
 
-    let mut rw = new_server(true, Some(dir.0.clone()));
+    let mut rw = new_server(Some(dir.0.clone()));
     let (err, add_res) = call_tool_json(
         &mut rw,
         "project_models",
@@ -1554,7 +1547,7 @@ fn mcp_setup_nest_sheet_and_shared_tabs_e2e_verifies_intact_bridges() {
     let step_bytes = chip_fixtures::sample_machined_plate_step().expect("sample plate step");
     std::fs::write(&step_path, step_bytes.as_bytes()).expect("write plate.step");
 
-    let mut rw = new_server(true, Some(dir.0.clone()));
+    let mut rw = new_server(Some(dir.0.clone()));
     let (err, add_res) = call_tool_json(
         &mut rw,
         "project_models",
@@ -1779,7 +1772,7 @@ fn mcp_stl_mesh_25d_import_inspect_measure_and_op_select() {
     );
     std::fs::write(&stl_path, encode_binary_stl("prismatic_mcp", &tris)).unwrap();
 
-    let mut rw = new_server(true, Some(tmp_dir.clone()));
+    let mut rw = new_server(Some(tmp_dir.clone()));
     let (err, imp) = call_tool_json(
         &mut rw,
         "cad_import_mesh",

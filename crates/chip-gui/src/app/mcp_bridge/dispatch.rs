@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use chip_cad::{CadPicker, TopologyGraph};
 use chip_mcp::{
     CallToolResult, LoadedCadAssets, McpError, McpSessionContext, McpSessionExecutor,
-    ResourceContent, tool_requires_write,
+    ResourceContent, tool_mutates_project,
 };
 use crossbeam_channel::Sender;
 use serde_json::Value;
@@ -82,17 +82,6 @@ impl ChipCutterApp {
                 .get("query_only")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-        if self.session.prefs.mcp_read_only
-            && (matches!(
-                name,
-                "gui_undo_redo" | "gui_open_gcode_backplot" | "generate"
-            ) || (name == "simulate" && !is_simulate_query_only))
-        {
-            let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(format!(
-                "Read-only mode: tool '{name}' modifies workspace or project state and is disabled while the desktop MCP server is in read-only mode. Disable Read-Only Mode in Application Settings -> MCP Server to enable modifying requests."
-            )))));
-            return;
-        }
 
         // 1. Live Desktop GUI Extension Tools
         match name {
@@ -190,7 +179,7 @@ impl ChipCutterApp {
             }
         }
 
-        let might_mutate = is_project_replacement || tool_requires_write(name, &args);
+        let might_mutate = is_project_replacement || tool_mutates_project(name, &args);
         let is_session_command_tool = might_mutate
             && !is_project_replacement
             && matches!(
@@ -493,7 +482,6 @@ impl ChipCutterApp {
                 .and_then(|t| t.session.project_file_path.clone()),
             project_dir,
             config_dir: None,
-            allow_write: !self.session.prefs.mcp_read_only,
         }
     }
 

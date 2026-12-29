@@ -608,7 +608,7 @@ impl McpDriver {
             &std::collections::BTreeSet::new(),
         )
         .map_err(|e| StepError::Execution(format!("save user global tools: {e}")))?;
-        let mut session = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
+        let mut session = McpSession::start(Some(proj_path.clone()), Some(cfg_dir))?;
         let resp = session.call_tool_ok(
             "tools_manage",
             json!({

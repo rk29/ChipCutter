@@ -225,7 +225,7 @@ impl McpDriver {
         std::fs::write(posts_dir.join("custom_proj_grbl.post.toml"), toml)
             .map_err(|e| StepError::Execution(format!("write custom post: {e}")))?;
 
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let out_dir = dir.join("gcode_out");
         let build_val = sess.call_tool_ok(
             "build_gcode",
@@ -518,7 +518,7 @@ fn mcp_library_create_custom(
     config_dir: &Path,
     catalog: MachineSetupCatalogKind,
 ) -> Result<SurfaceCommandParityOutcome, StepError> {
-    let mut sess = McpSession::start(None, Some(config_dir.to_path_buf()), true)?;
+    let mut sess = McpSession::start(None, Some(config_dir.to_path_buf()))?;
     let (entry_id, entry_present) = match catalog {
         MachineSetupCatalogKind::GlobalTool => mcp_create_global_tool(&mut sess)?,
         MachineSetupCatalogKind::UserMachine => mcp_create_user_machine(&mut sess)?,
@@ -538,7 +538,7 @@ fn mcp_library_mutate_builtin(
     config_dir: &Path,
     catalog: MachineSetupCatalogKind,
 ) -> Result<SurfaceCommandParityOutcome, StepError> {
-    let mut sess = McpSession::start(None, Some(config_dir.to_path_buf()), true)?;
+    let mut sess = McpSession::start(None, Some(config_dir.to_path_buf()))?;
     let (is_err, payload) = match catalog {
         MachineSetupCatalogKind::GlobalTool => {
             let builtin_id = chip_tools::default_starter_tool_library().tools[0]
@@ -636,7 +636,7 @@ fn mcp_library_delete_custom(
     config_dir: &Path,
     catalog: MachineSetupCatalogKind,
 ) -> Result<SurfaceCommandParityOutcome, StepError> {
-    let mut sess = McpSession::start(None, Some(config_dir.to_path_buf()), true)?;
+    let mut sess = McpSession::start(None, Some(config_dir.to_path_buf()))?;
     let (entry_id, entry_present) = match catalog {
         MachineSetupCatalogKind::GlobalTool => mcp_delete_global_tool(&mut sess)?,
         MachineSetupCatalogKind::UserMachine => mcp_delete_user_machine(&mut sess)?,
@@ -657,7 +657,7 @@ fn mcp_update_global_tool_and_reopen(
     project_path: &Path,
     new_dia_mm: f64,
 ) -> Result<SurfaceCommandParityOutcome, StepError> {
-    let mut sess = McpSession::start(None, Some(config_dir.to_path_buf()), true)?;
+    let mut sess = McpSession::start(None, Some(config_dir.to_path_buf()))?;
     let _ = sess.call_tool_ok(
         "tools_manage",
         json!({
@@ -687,7 +687,7 @@ fn mcp_inspect_drifted_non_destructive(
     config_dir: &Path,
     project_path: &Path,
 ) -> Result<SurfaceCommandParityOutcome, StepError> {
-    let mut sess = McpSession::start(None, Some(config_dir.to_path_buf()), true)?;
+    let mut sess = McpSession::start(None, Some(config_dir.to_path_buf()))?;
     let open_val = sess.call_tool_ok(
         "project_open",
         json!({ "path": project_path.display().to_string() }),

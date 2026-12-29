@@ -1145,7 +1145,7 @@ mod tests {
     }
 
     fn setup_two_carryover_setups() -> (McpSessionState, String, String) {
-        let mut state = McpSessionState::new(true, None);
+        let mut state = McpSessionState::new(None);
         let s0 = state.project().setups[0].id.clone();
         let added = tool_setup_manage(
             &mut state.session,
@@ -1498,7 +1498,7 @@ mod tests {
 
     #[test]
     fn mcp_keepout_manage_d3_validation_scoped_rest_invalidation_promote_detach_and_undo() {
-        let mut state = McpSessionState::new(true, None);
+        let mut state = McpSessionState::new(None);
         let s0 = state.project().setups[0].id.clone();
         let s1 = tool_setup_manage(
             &mut state.session,

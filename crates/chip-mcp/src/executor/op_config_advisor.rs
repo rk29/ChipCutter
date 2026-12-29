@@ -1063,7 +1063,7 @@ mod tests {
 
     #[test]
     fn mcp_op_add_enforces_unique_id_tool_compat_and_rolls_back_on_invalid_param() {
-        let mut state = McpSessionState::new(true, None);
+        let mut state = McpSessionState::new(None);
         let drill_id = ensure_test_drill(&mut state);
 
         // 1. Add op with explicit ID
@@ -1122,7 +1122,7 @@ mod tests {
     #[test]
     fn mcp_op_edit_validates_tool_compat_preserves_unrelated_dirty_manual_tabs_and_derived_preset()
     {
-        let mut state = McpSessionState::new(true, None);
+        let mut state = McpSessionState::new(None);
         let drill_id = ensure_test_drill(&mut state);
 
         tool_op_add(
@@ -1279,7 +1279,7 @@ mod tests {
 
     #[test]
     fn mcp_op_select_propagates_rest_invalidation_and_supports_undo() {
-        let mut state = McpSessionState::new(true, None);
+        let mut state = McpSessionState::new(None);
         let r1 = McpSessionExecutor::execute_tool_in_session(
             &mut state.session,
             &mut state.assets,
@@ -1350,7 +1350,7 @@ mod tests {
 
     #[test]
     fn mcp_advisor_fix_skips_suppressed_ops_fixes_active_ops_dirties_rest_and_undoes() {
-        let mut state = McpSessionState::new(true, None);
+        let mut state = McpSessionState::new(None);
         // Active op with extreme RPM/stepdown triggering Critical advisor findings
         tool_op_add(
             &mut state.session,

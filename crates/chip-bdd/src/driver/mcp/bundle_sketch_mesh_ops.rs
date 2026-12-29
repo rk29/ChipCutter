@@ -67,7 +67,7 @@ impl McpDriver {
         allow_external_assets: bool,
     ) -> Result<Result<(), DriverUnsafeBundleError>, StepError> {
         let cfg_dir = self.alloc_config_dir("bdd_mcp_pack_bundle")?;
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         let (is_err, payload) = session.call_tool(
             "bundle_manage",
             json!({
@@ -352,7 +352,7 @@ impl McpDriver {
     ) -> Result<DriverLoadedSample, StepError> {
         let spec = sample_id.spec();
         let cfg_dir = self.alloc_config_dir(&format!("bdd_mcp_sample_{}", spec.canonical_slug))?;
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         let _ = session.call_tool_ok(
             "samples_manage",
             json!({
@@ -423,7 +423,7 @@ impl McpDriver {
             .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
         let model_path = TempWorkspacePool::write_file(&dir, name, bytes)?;
 
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         let entities_payload = session.call_tool_ok(
             "measure",
             json!({

@@ -6,14 +6,11 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::{
-    driver::{
-        DriverMcpAuthorizedUndoOutcome, DriverMcpReadonlyProbeOutcome,
-        DriverMcpSecurityRejectionOutcome,
-    },
+    driver::{DriverMcpAuthorizedUndoOutcome, DriverMcpSecurityRejectionOutcome},
     registry::StepError,
     workflows::mcp_bridge::{
-        apply_http_mcp_authorized_edit_and_rollback, probe_http_mcp_readonly_mode,
-        probe_http_mcp_security_rejections, run_http_mcp_tool_sequence,
+        apply_http_mcp_authorized_edit_and_rollback, probe_http_mcp_security_rejections,
+        run_http_mcp_tool_sequence,
     },
 };
 
@@ -72,12 +69,5 @@ impl CliDriver {
             bearer_token,
             authorized_op_name,
         )
-    }
-
-    pub(super) fn probe_standalone_mcp_readonly_mode_impl(
-        &mut self,
-        config_dir: &Path,
-    ) -> Result<DriverMcpReadonlyProbeOutcome, StepError> {
-        probe_http_mcp_readonly_mode(config_dir)
     }
 }

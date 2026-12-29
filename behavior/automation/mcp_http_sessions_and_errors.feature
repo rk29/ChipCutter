@@ -53,14 +53,13 @@ Feature: Local Automation Session Lifecycle, Message Handling, Security Validati
       | non-local-host-header     |
 
   Scenario Outline: Local automation server returns a structured error for invalid executor requests
-    Given the local automation server is running in read-only mode
+    Given a local automation server running with an active machining project
     When an automation client requests an action with <case>
     Then the local automation server returns a structured error for <case> without altering state
 
     Examples:
-      | case                    |
-      | unopened-project        |
-      | missing-identifier      |
-      | unknown-resource        |
-      | unknown-prompt          |
-      | read-only-write-attempt |
+      | case               |
+      | unopened-project   |
+      | missing-identifier |
+      | unknown-resource   |
+      | unknown-prompt     |

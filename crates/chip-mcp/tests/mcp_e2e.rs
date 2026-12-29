@@ -3,11 +3,11 @@
 
 //! End-to-End MCP Integration Test Suite (`Milestone 140`).
 //!
-//! Exercises cross-transport (`stdio` + Streamable HTTP) workflows, read-only default vs.
-//! `--allow-write` opt-in gating, mandatory non-loopback bearer-token security, mode-aware
-//! `Host`/`Origin` defenses, protocol error codes, configurable port & `AddrInUse` diagnostics,
-//! full Pure-2D / 3D CAM authoring → validation → Tri-Dexel simulation → G-code posting → `.chipz`
-//! bundle round-trips, resource templates, and machinist prompts.
+//! Exercises cross-transport (`stdio` + Streamable HTTP) workflows, mandatory non-loopback
+//! bearer-token security, mode-aware `Host`/`Origin` defenses, protocol error codes, configurable
+//! port & `AddrInUse` diagnostics, full Pure-2D / 3D CAM authoring → validation → Tri-Dexel
+//! simulation → G-code posting → `.chipz` bundle round-trips, resource templates, and machinist
+//! prompts.
 
 use std::{
     io::{BufReader, Cursor, Read, Write},
@@ -47,14 +47,12 @@ impl Drop for ScopedTempDir {
 }
 
 fn new_headless_server(
-    allow_write: bool,
     config_dir: Option<PathBuf>,
     initial_project: Option<PathBuf>,
 ) -> McpServer<HeadlessMcpBackend> {
     let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project,
         config_dir,
-        allow_write,
     })
     .expect("create HeadlessMcpBackend");
     McpServer::new(backend)
@@ -321,7 +319,7 @@ fn stdio_e2e_full_lifecycle_authoring_tridexel_sim_gcode_resources_and_prompts()
         wire_in.push('\n');
     }
 
-    let mut server = new_headless_server(true, Some(cfg_dir), None);
+    let mut server = new_headless_server(Some(cfg_dir), None);
     let mut wire_out = Vec::new();
     serve_stdio_with_io(
         &mut server,
@@ -423,8 +421,8 @@ fn stdio_e2e_full_lifecycle_authoring_tridexel_sim_gcode_resources_and_prompts()
 }
 
 #[test]
-fn http_e2e_read_only_default_vs_allow_write_and_bundle_roundtrip() {
-    let tmp = ScopedTempDir::new("http_ro_rw");
+fn http_e2e_authoring_inspection_and_bundle_roundtrip() {
+    let tmp = ScopedTempDir::new("http_e2e");
     let cfg_dir = tmp.0.join("cfg");
     std::fs::create_dir_all(&cfg_dir).unwrap();
     let proj_path = tmp.0.join("http_job.chip.toml");
@@ -432,9 +430,9 @@ fn http_e2e_read_only_default_vs_allow_write_and_bundle_roundtrip() {
     let bundle_path = tmp.0.join("http_job.chipz");
     let unpack_dir = tmp.0.join("unpacked");
 
-    // ── Phase A: Read-Write (--allow-write) over Streamable HTTP authors, simulates, builds, & packs ──
+    // ── Phase A: Streamable HTTP authors, simulates, builds, & packs ──
     let mut rw_handle = start_http_server(
-        new_headless_server(true, Some(cfg_dir.clone()), None),
+        new_headless_server(Some(cfg_dir.clone()), None),
         HttpServerConfig::loopback(0),
     )
     .expect("start rw http server");
@@ -618,16 +616,16 @@ fn http_e2e_read_only_default_vs_allow_write_and_bundle_roundtrip() {
 
     rw_handle.shutdown();
 
-    // ── Phase B: Default Read-Only mode (allow_write = false) over Streamable HTTP ──
+    // ── Phase B: Reopen saved project over Streamable HTTP and verify inspection queries ──
     let mut ro_handle = start_http_server(
-        new_headless_server(false, Some(cfg_dir), Some(proj_path.clone())),
+        new_headless_server(Some(cfg_dir), Some(proj_path.clone())),
         HttpServerConfig::loopback(0),
     )
-    .expect("start ro http server");
+    .expect("start inspect http server");
     let ro_addr = ro_handle.bound_addr();
     let ro_host = format!("127.0.0.1:{}", ro_addr.port());
 
-    // Read-only tools succeed on the preloaded project (including validate, advisor_check, in-memory simulate!)
+    // Inspection tools succeed on the preloaded project (including validate, advisor_check, in-memory simulate!)
     for (idx, (tool, args)) in [
         ("project_info", json!({})),
         ("setup_list", json!({})),
@@ -650,40 +648,7 @@ fn http_e2e_read_only_default_vs_allow_write_and_bundle_roundtrip() {
             http_call_tool(ro_addr, &ro_host, None, (idx + 1) as i64, tool, args);
         assert!(
             !is_err,
-            "read-only tool '{tool}' must succeed with allow_write=false, got: {payload}"
-        );
-    }
-
-    // Mutating and file-writing tools MUST return structured isError: true guiding --allow-write
-    for (idx, (tool, args)) in [
-        ("project_new", json!({ "name": "Blocked" })),
-        (
-            "project_save",
-            json!({ "output_path": tmp.0.join("blocked.chip.toml").display().to_string() }),
-        ),
-        ("op_add", json!({ "strategy": "pocket_2d" })),
-        (
-            "build_gcode",
-            json!({ "output_dir": tmp.0.join("blocked_gcode").display().to_string() }),
-        ),
-        (
-            "bundle_manage",
-            json!({ "action": "pack", "output_path": tmp.0.join("blocked.chipz").display().to_string() }),
-        ),
-        (
-            "simulate",
-            json!({ "report_path": tmp.0.join("blocked_report.json").display().to_string() }),
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let (is_err, payload) =
-            http_call_tool(ro_addr, &ro_host, None, (100 + idx) as i64, tool, args);
-        assert!(is_err, "mutating tool '{tool}' must fail in read-only mode");
-        assert!(
-            payload.as_str().unwrap_or("").contains("--allow-write"),
-            "mutating tool '{tool}' error must instruct --allow-write, got: {payload}"
+            "inspection tool '{tool}' must succeed on preloaded project, got: {payload}"
         );
     }
 
@@ -721,7 +686,7 @@ fn http_e2e_security_non_loopback_bearer_origin_host_limits_error_codes_and_port
     assert_eq!(validated.scope, BindScope::Network);
 
     let mut net_handle =
-        start_http_server(new_headless_server(false, None, None), net_cfg).expect("start 0.0.0.0");
+        start_http_server(new_headless_server(None, None), net_cfg).expect("start 0.0.0.0");
     let net_connect = SocketAddr::from(([127, 0, 0, 1], net_handle.bound_addr().port()));
     let net_host = format!("192.168.10.20:{}", net_connect.port());
     let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
@@ -763,7 +728,7 @@ fn http_e2e_security_non_loopback_bearer_origin_host_limits_error_codes_and_port
     let occupied = TcpListener::bind("127.0.0.1:0").expect("bind occupied port");
     let occupied_port = occupied.local_addr().unwrap().port();
     let port_err = match start_http_server(
-        new_headless_server(false, None, None),
+        new_headless_server(None, None),
         HttpServerConfig::loopback(occupied_port),
     ) {
         Ok(_) => panic!("binding occupied port must fail with PortInUse"),
@@ -775,7 +740,7 @@ fn http_e2e_security_non_loopback_bearer_origin_host_limits_error_codes_and_port
     let mut lo_cfg = HttpServerConfig::loopback(0);
     lo_cfg.max_body_bytes = 2048;
     let mut lo_handle =
-        start_http_server(new_headless_server(false, None, None), lo_cfg).expect("start loopback");
+        start_http_server(new_headless_server(None, None), lo_cfg).expect("start loopback");
     let lo_addr = lo_handle.bound_addr();
     let lo_host = format!("127.0.0.1:{}", lo_addr.port());
 
@@ -923,7 +888,6 @@ fn portable_model_paths_project_new_add_reload_save_and_validate() {
     let mut backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: Some(tmp.0.join("cfg")),
-        allow_write: true,
     })
     .unwrap();
 
@@ -1025,7 +989,6 @@ fn portable_model_paths_deferred_save_and_cross_directory_save_as() {
     let mut backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: Some(tmp.0.join("cfg")),
-        allow_write: true,
     })
     .unwrap();
 
@@ -1109,7 +1072,6 @@ fn portable_model_paths_cad_import_mesh_and_cad_import_2d() {
     let mut backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: Some(tmp.0.join("cfg")),
-        allow_write: true,
     })
     .unwrap();
 
@@ -1237,7 +1199,6 @@ fn mcp_simulate_surface_finish_emits_report_and_preserves_metrology() {
     let mut backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: Some(tmp.0.join("cfg")),
-        allow_write: true,
     })
     .unwrap();
 
@@ -1300,7 +1261,6 @@ fn mcp_tools_manage_and_verify_gcode_support_tapered_ball_and_chamfer_parity() {
     let mut backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: Some(tmp.0.join("cfg")),
-        allow_write: true,
     })
     .unwrap();
 

@@ -682,7 +682,7 @@ layout: null
 
   <section class="cli-hero">
     <div class="cli-shell">
-      <span class="hero-badge">chipcutter v0.60.0 · Auto-Generated from clap · 155 Commands · 1405 Arguments &amp; Flags</span>
+      <span class="hero-badge">chipcutter v0.60.0 · Auto-Generated from clap · 155 Commands · 1404 Arguments &amp; Flags</span>
       <h1>ChipCutter Headless CLI Reference</h1>
       <p class="cli-lead">ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, &amp; profile libraries)</p>
       <div class="cli-hero-links">
@@ -14939,12 +14939,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-0" id="cmd-mcp" data-cmd-slug="cmd-mcp" data-category="automation" data-search="chipcutter mcp cmd-mcp automation start chipcutter&#39;s standalone headless model context protocol (mcp) server over `stdio` or streamable http (read-only by default unless `--allow-write` is passed) --transport stdio http stdio mcp transport mode (`stdio` or `http`) --host 127.0.0.1 bind ip address for `--transport http` (non-loopback addresses require `--token` or `chipcutter_mcp_token`) --port 7842 tcp port for `--transport http` (`0` picks an os-assigned ephemeral port) --project optional `.chip.toml` project file or `.chipz` bundle preloaded into the mcp session on startup --config-dir optional isolated user configuration root directory for custom tools, machines, and posts (also honors `chipcutter_config_dir`) --token optional bearer token for loopback http; mandatory for any non-loopback `--host` (also honors `chipcutter_mcp_token`) --allow-write explicitly enable mutating and file-writing mcp tools (standalone `chipcutter mcp` defaults to read-only when omitted)">
+        <article class="cmd-card cmd-depth-0" id="cmd-mcp" data-cmd-slug="cmd-mcp" data-category="automation" data-search="chipcutter mcp cmd-mcp automation start chipcutter&#39;s standalone headless model context protocol (mcp) server over `stdio` or streamable http --transport stdio http stdio mcp transport mode (`stdio` or `http`) --host 127.0.0.1 bind ip address for `--transport http` (non-loopback addresses require `--token` or `chipcutter_mcp_token`) --port 7842 tcp port for `--transport http` (`0` picks an os-assigned ephemeral port) --project optional `.chip.toml` project file or `.chipz` bundle preloaded into the mcp session on startup --config-dir optional isolated user configuration root directory for custom tools, machines, and posts (also honors `chipcutter_config_dir`) --token optional bearer token for loopback http; mandatory for any non-loopback `--host` (also honors `chipcutter_mcp_token`)">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter mcp</code>
-                <span class="badge badge-muted">7 args</span>
+                <span class="badge badge-muted">6 args</span>
                 <span class="badge badge-cat">Automation</span>
               </div>
               <div class="cmd-summary-actions">
@@ -14952,7 +14952,7 @@ chipcutter --version</code></pre>
               </div>
             </summary>
             <div class="cmd-body">
-              <p class="cmd-about">Start ChipCutter&#39;s standalone headless Model Context Protocol (MCP) server over <code>stdio</code> or Streamable HTTP (read-only by default unless <code>--allow-write</code> is passed)</p>
+              <p class="cmd-about">Start ChipCutter&#39;s standalone headless Model Context Protocol (MCP) server over <code>stdio</code> or Streamable HTTP</p>
               <div class="cli-code-wrap">
                 <pre><code>chipcutter mcp [OPTIONS]</code></pre>
                 <button type="button" class="cli-copy-btn" data-copy="chipcutter mcp">Copy</button>
@@ -14997,12 +14997,6 @@ chipcutter --version</code></pre>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Optional bearer token for loopback HTTP; mandatory for any non-loopback <code>--host</code> (also honors <code>CHIPCUTTER_MCP_TOKEN</code>)</td>
-                    </tr>
-                    <tr>
-                      <td class="col-flag"><code>--allow-write</code></td>
-                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
-                      <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Explicitly enable mutating and file-writing MCP tools (standalone <code>chipcutter mcp</code> defaults to read-only when omitted)</td>
                     </tr>
                   </tbody>
                 </table>

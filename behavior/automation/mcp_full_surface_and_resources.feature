@@ -1,7 +1,7 @@
 @automation
 Feature: Full Local Automation Tool Surface, Resources, Prompts, Security, and Live Desktop Control
   As a CNC Machinist
-  I want local automation tools, resource catalogs, guided machining prompts, read-only security boundaries, and live desktop viewport controls to operate predictably end to end
+  I want local automation tools, resource catalogs, guided machining prompts, workspace security boundaries, and live desktop viewport controls to operate predictably end to end
   So that automated workflows and assistants can inspect, configure, verify, and preview machining jobs safely
 
   Scenario: Automation project_new creates a pure-2D project file on disk
@@ -186,27 +186,17 @@ Feature: Full Local Automation Tool Surface, Resources, Prompts, Security, and L
     When I request the guided-machining-templates automation prompt
     Then every guided machining prompt template returns non-empty messages containing caller parameters
 
-  Scenario: Read-only automation server refuses mutating tool calls with write-enable guidance
+  Scenario: Local automation server rejects path-traversal and out-of-workspace file requests
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    And the local automation server is running in read-only mode
-    When I attempt mutating tool calls against the read-only automation server
-    Then mutating tool calls are refused with write-enable guidance
-    And the read-only automation project manifest is unchanged
-
-  Scenario: Read-only automation server rejects path-traversal and out-of-workspace file requests
-    Given a prismatic-block 3D model
-    And a 3-axis setup with rectangular-box stock
-    And the local automation server is running in read-only mode
     When I request path-traversal and out-of-workspace files through the automation server
     Then out-of-workspace file paths are refused
-    And the read-only automation project manifest is unchanged
+    And the automation project manifest is unchanged
 
-  Scenario: Standard-IO automation transport serves read-only initialization and project inspection
+  Scenario: Standard-IO automation transport serves initialization and project inspection
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    And the local automation server is running in read-only mode
-    When I send read-only inspection queries over the standard-IO automation transport
+    When I send inspection queries over the standard-IO automation transport
     Then standard-IO automation transport returns matching project names and catalog counts
 
   @gui

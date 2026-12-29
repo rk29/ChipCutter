@@ -1386,7 +1386,6 @@ mod tests {
                         "/tmp/c",
                         "--token",
                         "secret-token",
-                        "--allow-write",
                     ],
                     vec!["chipcutter", "mcp", "--transport", "stdio"],
                 ] {

@@ -1,5 +1,5 @@
 //! Transport security guards, bind-address validation, constant-time bearer auth,
-//! 256-bit token generation, DoS limits, and read-only write-gate enforcement (`specs/13-mcp-automation.md` §5).
+//! 256-bit token generation, and DoS limits (`specs/13-mcp-automation.md` §5).
 
 use std::{
     collections::hash_map::RandomState,
@@ -11,8 +11,6 @@ use std::{
 
 use sha2::{Digest, Sha256};
 use thiserror::Error;
-
-use crate::protocol::CallToolResult;
 
 /// Default localhost bind host for both standalone CLI and embedded GUI HTTP MCP servers.
 pub const DEFAULT_HTTP_HOST: &str = "127.0.0.1";
@@ -412,18 +410,4 @@ pub fn validate_http_request_security(
     }
 
     Ok(())
-}
-
-/// Write-gate check for standalone read-only-by-default mode (`allow_write = false`).
-///
-/// Returns a clear structured MCP tool error (`isError: true`) instructing the client/operator
-/// to restart `chipcutter mcp` with `--allow-write` when a mutating or file-writing tool is called
-/// in read-only mode.
-pub fn require_write_access(allow_write: bool, tool_name: &str) -> Result<(), CallToolResult> {
-    if allow_write {
-        return Ok(());
-    }
-    Err(CallToolResult::error(format!(
-        "Read-only mode: tool '{tool_name}' modifies project state or writes files and is disabled by default. Restart `chipcutter mcp` with `--allow-write` to enable mutating and file-writing tools."
-    )))
 }

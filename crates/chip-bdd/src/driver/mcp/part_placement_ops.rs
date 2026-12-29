@@ -38,7 +38,7 @@ fn start_mcp_on_project(
     let cfg_dir = dir.join("cfg");
     std::fs::create_dir_all(&cfg_dir)
         .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
-    let mut sess = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
+    let mut sess = McpSession::start(Some(proj_path.clone()), Some(cfg_dir))?;
     let _ = sess.call_tool_ok(
         "project_open",
         json!({ "path": proj_path.display().to_string() }),

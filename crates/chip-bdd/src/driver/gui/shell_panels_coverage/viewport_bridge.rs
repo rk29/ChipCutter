@@ -437,13 +437,11 @@ pub(super) fn run_m8_bridge_focus_and_jobs(
         });
     }
 
-    // Start live loopback GUI-MCP bridge with write access.
+    // Start live loopback GUI-MCP bridge.
     app.stop_embedded_mcp_server();
-    let prev_ro = app.prefs().mcp_read_only;
     let prev_host = app.prefs().mcp_bind_host.clone();
     let prev_port = app.prefs().mcp_port;
     let prev_tok = app.prefs().mcp_auth_token.clone();
-    app.prefs_mut().mcp_read_only = false;
     app.prefs_mut().mcp_bind_host = "127.0.0.1".to_string();
     app.prefs_mut().mcp_port = 0;
     app.prefs_mut().mcp_auth_token = None;
@@ -544,7 +542,6 @@ pub(super) fn run_m8_bridge_focus_and_jobs(
         tool_succeeded(&sim_all_resp) && tool_succeeded(&post_resp) && out_dir.exists();
 
     app.stop_embedded_mcp_server();
-    app.prefs_mut().mcp_read_only = prev_ro;
     app.prefs_mut().mcp_bind_host = prev_host;
     app.prefs_mut().mcp_port = prev_port;
     app.prefs_mut().mcp_auth_token = prev_tok;

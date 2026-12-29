@@ -1214,13 +1214,6 @@ impl BddDriver for CliDriver {
         self.attempt_open_invalid_gcode_file_impl(path)
     }
 
-    fn probe_standalone_mcp_readonly_mode(
-        &mut self,
-        config_dir: &Path,
-    ) -> Result<crate::driver::DriverMcpReadonlyProbeOutcome, StepError> {
-        self.probe_standalone_mcp_readonly_mode_impl(config_dir)
-    }
-
     fn measure_extended_pair_targets(
         &mut self,
         cad_doc: &CadDocument,

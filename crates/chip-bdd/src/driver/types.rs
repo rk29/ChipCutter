@@ -1008,11 +1008,3 @@ pub enum DriverProjectOpenOutcome {
     UnsupportedVersion { found: Option<u32>, message: String },
     OtherError(String),
 }
-
-/// Outcome of [`BddDriver::probe_standalone_mcp_readonly_mode`].
-#[derive(Debug, Clone, Copy)]
-pub struct DriverMcpReadonlyProbeOutcome {
-    pub allowed_reads: bool,
-    pub blocked_writes: bool,
-    pub guided_allow_write: bool,
-}

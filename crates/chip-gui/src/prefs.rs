@@ -85,10 +85,6 @@ pub struct UserPreferences {
     /// Optional bearer token for loopback binds; mandatory for non-loopback network binds.
     #[serde(default)]
     pub mcp_auth_token: Option<String>,
-    /// When true, the embedded desktop MCP server refuses modifying tool calls while keeping
-    /// read-only inspection, resources, and viewport capture enabled.
-    #[serde(default)]
-    pub mcp_read_only: bool,
 }
 
 impl Default for UserPreferences {
@@ -117,7 +113,6 @@ impl Default for UserPreferences {
             mcp_bind_host: default_mcp_bind_host(),
             mcp_port: default_mcp_port(),
             mcp_auth_token: None,
-            mcp_read_only: false,
         }
     }
 }
@@ -368,19 +363,22 @@ mod tests {
         assert_eq!(decoded.mcp_bind_host, "127.0.0.1");
         assert_eq!(decoded.mcp_port, 7843);
         assert_eq!(decoded.mcp_auth_token, None);
-        assert!(!decoded.mcp_read_only);
 
-        // Legacy prefs.toml that still carries `mcp_enabled = true` must load cleanly without
-        // error while preserving host/port/token and dropping the obsolete auto-start flag.
-        let legacy_with_enabled = r#"
+        // Legacy prefs.toml that still carries obsolete MCP flags must load cleanly without
+        // error while preserving host/port/token and dropping retired keys on re-save.
+        let legacy_ro_key = concat!("mcp_", "read", "_only");
+        let legacy_with_enabled = format!(
+            r#"
             schema_version = 1
             theme = "dark"
             mcp_enabled = true
+            {legacy_ro_key} = true
             mcp_bind_host = "127.0.0.1"
             mcp_port = 7915
             mcp_auth_token = "legacy-token-abcdef"
-        "#;
-        let decoded_legacy = UserPreferences::from_toml_str(legacy_with_enabled).unwrap();
+        "#
+        );
+        let decoded_legacy = UserPreferences::from_toml_str(&legacy_with_enabled).unwrap();
         assert_eq!(decoded_legacy.mcp_bind_host, "127.0.0.1");
         assert_eq!(decoded_legacy.mcp_port, 7915);
         assert_eq!(
@@ -392,13 +390,16 @@ mod tests {
             !reserialized.contains("mcp_enabled"),
             "serialized prefs.toml must no longer emit obsolete mcp_enabled key:\n{reserialized}"
         );
+        assert!(
+            !reserialized.contains(legacy_ro_key),
+            "serialized prefs.toml must no longer emit obsolete {legacy_ro_key} key:\n{reserialized}"
+        );
 
         // Full MCP preferences round-trip cleanly.
         let custom = UserPreferences {
             mcp_bind_host: "0.0.0.0".to_string(),
             mcp_port: 7901,
             mcp_auth_token: Some("test-bearer-token-0123456789abcdef".to_string()),
-            mcp_read_only: true,
             ..UserPreferences::default()
         };
         let toml_text = custom.to_toml_string().unwrap();

@@ -339,7 +339,7 @@ impl McpDriver {
     ) -> Result<ModelsPersistenceCommandOutcome, StepError> {
         let dest = self.alloc_workspace(prefix)?.join(file_name);
         args["output_path"] = json!(dest.to_string_lossy().to_string());
-        let mut session = McpSession::start(None, None, true)?;
+        let mut session = McpSession::start(None, None)?;
         let _ = session.call_tool_ok("project_new", args)?;
         let loaded = ProjectDocument::load_from_path(&dest)
             .map_err(|e| StepError::Execution(format!("load MCP new project: {e}")))?;
@@ -404,11 +404,11 @@ impl McpDriver {
     ) -> Result<ModelsPersistenceCommandOutcome, StepError> {
         let (is_err, resp) = match fault {
             PersistenceGenFault::BlankNewProjectName => {
-                let mut session = McpSession::start(None, None, true)?;
+                let mut session = McpSession::start(None, None)?;
                 session.call_tool("project_new", json!({ "name": "   " }))?
             }
             PersistenceGenFault::UnknownNewProjectMachine => {
-                let mut session = McpSession::start(None, None, true)?;
+                let mut session = McpSession::start(None, None)?;
                 session.call_tool(
                     "project_new",
                     json!({ "name": "Valid Job", "machine": "nonexistent-machine-xyz-999" }),
@@ -451,7 +451,7 @@ fn mcp_save_project_as(
         .save_to_path(&src_proj)
         .map_err(|e| StepError::Execution(format!("save source project for MCP Save As: {e}")))?;
     let dest = output_dir.join(output_file_name);
-    let mut session = McpSession::start(None, None, true)?;
+    let mut session = McpSession::start(None, None)?;
     let _ = session.call_tool_ok(
         "project_open",
         json!({ "path": src_proj.to_string_lossy().to_string() }),

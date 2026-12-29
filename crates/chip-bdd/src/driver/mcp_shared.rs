@@ -19,7 +19,7 @@ use chip_gui::{
     app::{ChipCutterApp, URI_GUI_STATE, WorkspaceMode},
     panels::InspectorFocus,
 };
-use chip_mcp::{HeadlessMcpBackend, HeadlessMcpConfig, HttpServerConfig, McpServer};
+use chip_mcp::HttpServerConfig;
 use chip_project::{TempExtractGuard, create_private_temp_extract_dir};
 use serde_json::{Value, json};
 
@@ -205,64 +205,6 @@ pub(crate) fn run_with_gui_mcp_pump<T: Send + 'static>(
     handle
         .join()
         .map_err(|_| StepError::Execution("GUI MCP client worker thread panicked".to_string()))?
-}
-
-/// Verifies standalone read-only default (`allow_write = false`) rejects `project_new` with
-/// `--allow-write` guidance while allowing read-only tools like `materials_list`.
-pub(crate) fn check_standalone_readonly_gate(
-    config_dir: Option<std::path::PathBuf>,
-) -> Result<(bool, bool, bool), StepError> {
-    let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
-        initial_project: None,
-        config_dir,
-        allow_write: false,
-    })
-    .map_err(|e| StepError::Execution(format!("init read-only HeadlessMcpBackend: {e}")))?;
-    let mut server = McpServer::new(backend);
-
-    let read_req = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": { "name": "materials_list", "arguments": {} }
-    });
-    let read_ok = match server.handle_raw_message(&read_req.to_string()) {
-        chip_mcp::McpDispatchOutcome::Response(resp) => {
-            resp.error.is_none()
-                && resp
-                    .result
-                    .as_ref()
-                    .and_then(|r| r.get("isError"))
-                    .and_then(Value::as_bool)
-                    != Some(true)
-        }
-        chip_mcp::McpDispatchOutcome::NotificationAccepted => false,
-    };
-
-    let write_req = json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/call",
-        "params": { "name": "project_new", "arguments": { "name": "Blocked" } }
-    });
-    let (write_blocked, mentions_flag) = match server.handle_raw_message(&write_req.to_string()) {
-        chip_mcp::McpDispatchOutcome::Response(resp) => {
-            let is_err = resp
-                .result
-                .as_ref()
-                .and_then(|r| r.get("isError"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let txt = resp
-                .result
-                .as_ref()
-                .and_then(|r| r["content"][0]["text"].as_str())
-                .unwrap_or("");
-            (is_err, txt.contains("--allow-write"))
-        }
-        chip_mcp::McpDispatchOutcome::NotificationAccepted => (false, false),
-    };
-    Ok((read_ok, write_blocked, mentions_flag))
 }
 
 /// Probes embedded GUI MCP HTTP transport security rejections (unauthenticated `0.0.0.0` bind

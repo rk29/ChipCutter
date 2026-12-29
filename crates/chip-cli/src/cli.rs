@@ -243,7 +243,7 @@ pub enum Commands {
     },
     /// List all built-in and discovered custom post-processor profiles (backward-compatible alias for `posts list`).
     ListPosts,
-    /// Start ChipCutter's standalone headless Model Context Protocol (MCP) server over `stdio` or Streamable HTTP (read-only by default unless `--allow-write` is passed).
+    /// Start ChipCutter's standalone headless Model Context Protocol (MCP) server over `stdio` or Streamable HTTP.
     Mcp(Box<McpArgs>),
 }
 

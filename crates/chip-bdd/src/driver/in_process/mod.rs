@@ -927,13 +927,6 @@ impl BddDriver for InProcessDriver {
         self.attempt_open_invalid_gcode_file_impl(path)
     }
 
-    fn probe_standalone_mcp_readonly_mode(
-        &mut self,
-        config_dir: &Path,
-    ) -> Result<crate::driver::DriverMcpReadonlyProbeOutcome, StepError> {
-        self.probe_standalone_mcp_readonly_mode_impl(config_dir)
-    }
-
     fn snap_sketch_point_2d(
         &mut self,
         sketch: &chip_sketch::SketchLayer,
@@ -966,18 +959,6 @@ impl BddDriver for InProcessDriver {
             edge_tol_mm,
             prefer_regions,
         ))
-    }
-
-    fn gui_mcp_probe_read_only_guard(
-        &mut self,
-        app: &mut chip_gui::app::ChipCutterApp,
-        ctx: &egui::Context,
-        session_id: &str,
-        auth_token: Option<&str>,
-    ) -> Result<crate::driver::GuiMcpReadOnlyGuardCapture, StepError> {
-        crate::workflows::mcp_bridge::gui_mcp_probe_read_only_guard(
-            app, ctx, session_id, auth_token,
-        )
     }
 
     fn gui_viewport_prepare_scene(

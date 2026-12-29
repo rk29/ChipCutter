@@ -51,7 +51,6 @@ fn new_rw_server(cfg_dir: PathBuf) -> McpServer<HeadlessMcpBackend> {
     let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: Some(cfg_dir),
-        allow_write: true,
     })
     .unwrap();
     let mut srv = McpServer::new(backend);

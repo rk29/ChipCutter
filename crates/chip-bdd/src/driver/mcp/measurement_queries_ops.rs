@@ -89,7 +89,7 @@ impl McpDriver {
             let dir = self.alloc_workspace("bdd_mcp_p54_cad_raw")?;
             let path = TempWorkspacePool::write_file(&dir, fname, bytes)?;
             args["path"] = json!(path.display().to_string());
-            McpSession::start(None, None, false)?
+            McpSession::start(None, None)?
         } else {
             return Ok(Err(QueryError::ModelNotFound { model_key: None }));
         };
@@ -123,7 +123,7 @@ impl McpDriver {
             let dir = self.alloc_workspace("bdd_mcp_p54_meas_raw")?;
             let path = TempWorkspacePool::write_file(&dir, fname, bytes)?;
             args["path"] = json!(path.display().to_string());
-            McpSession::start(None, None, false)?
+            McpSession::start(None, None)?
         } else {
             return Ok(Err(QueryError::ModelNotFound { model_key: None }));
         };
@@ -379,7 +379,7 @@ impl McpDriver {
         let mut session = if env.project.is_some() {
             self.open_session_for_env("bdd_mcp_p54_tool", env)?
         } else {
-            McpSession::start(None, None, false)?
+            McpSession::start(None, None)?
         };
         call_tool_or_query_err(
             &mut session,

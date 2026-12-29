@@ -185,20 +185,17 @@ chipcutter build <project_or_chipz> \
 
 ## 8. Standalone Headless MCP Server (`chipcutter mcp`)
 
-Starts ChipCutter's pure-Rust Model Context Protocol (`2025-03-26` / `2024-11-05`) JSON-RPC 2.0 server over `stdio` or Streamable HTTP (`127.0.0.1:7842/mcp` by default), exposing 48 CAM tools, 7 static resources, 2 resource templates, and 4 guided machinist prompts.
+Starts ChipCutter's pure-Rust Model Context Protocol (`2025-03-26` / `2024-11-05`) JSON-RPC 2.0 server over `stdio` or Streamable HTTP (`127.0.0.1:7842/mcp` by default), exposing 56 core CAM tools, 7 static resources, 2 resource templates, and 4 guided machinist prompts.
 
 ```bash
-# Default read-only stdio MCP server (all diagnostics stay on stderr)
+# Stdio MCP server (all diagnostics stay on stderr)
 chipcutter mcp [--project <job.chip.toml|.chipz>] [--config-dir <dir>]
 
-# Opt-in read-write stdio MCP server
-chipcutter mcp --allow-write --project <job.chip.toml>
-
-# Localhost Streamable HTTP server (default 127.0.0.1:7842/mcp, read-only by default)
-chipcutter mcp --transport http [--host 127.0.0.1] [--port 7842] [--token <secret>] [--allow-write]
+# Localhost Streamable HTTP server (default 127.0.0.1:7842/mcp)
+chipcutter mcp --transport http [--host 127.0.0.1] [--port 7842] [--token <secret>]
 
 # Network-bound Streamable HTTP server (non-loopback --host REQUIRES a non-empty --token or CHIPCUTTER_MCP_TOKEN)
-chipcutter mcp --transport http --host 0.0.0.0 --port 7842 --token <secret> [--allow-write]
+chipcutter mcp --transport http --host 0.0.0.0 --port 7842 --token <secret>
 ```
 
 | Flag | Default | Description |
@@ -209,4 +206,3 @@ chipcutter mcp --transport http --host 0.0.0.0 --port 7842 --token <secret> [--a
 | `--project <path>` | — | Optional `.chip.toml` or `.chipz` bundle preloaded into the session. |
 | `--config-dir <dir>` | `CHIPCUTTER_CONFIG_DIR` | Isolated user configuration root for custom tools, machines, and posts. |
 | `--token <string>` | `CHIPCUTTER_MCP_TOKEN` | Optional bearer token for loopback HTTP; mandatory for any non-loopback `--host`. |
-| `--allow-write` | `false` | Opt-in flag enabling mutating and file-writing MCP tools (standalone `chipcutter mcp` defaults to read-only when omitted). |

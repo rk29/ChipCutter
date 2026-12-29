@@ -55,7 +55,7 @@ impl McpDriver {
             .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
         let model_path = TempWorkspacePool::write_file(&dir, name, bytes)?;
 
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         let mut args = json!({
             "mode": mode,
             "path": model_path.display().to_string(),
@@ -226,7 +226,7 @@ impl McpDriver {
         req: &DriverFeedsCalcRequest,
     ) -> Result<DriverFeedsCalcResult, StepError> {
         let cfg_dir = self.alloc_config_dir("bdd_mcp_tools_calc")?;
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
 
         let run_calc = |sess: &mut McpSession, extra: Value| -> Result<Value, StepError> {
             let mut body = json!({
@@ -367,7 +367,7 @@ impl McpDriver {
         config_dir: &Path,
         action: DriverPostProfileAction<'_>,
     ) -> Result<Result<(), PostError>, StepError> {
-        let mut session = McpSession::start(None, Some(config_dir.to_path_buf()), true)?;
+        let mut session = McpSession::start(None, Some(config_dir.to_path_buf()))?;
         let (args, id) = match action {
             DriverPostProfileAction::Clone {
                 source,
@@ -427,7 +427,7 @@ impl McpDriver {
         &mut self,
         config_dir: &Path,
     ) -> Result<Vec<PostProfile>, StepError> {
-        let mut session = McpSession::start(None, Some(config_dir.to_path_buf()), true)?;
+        let mut session = McpSession::start(None, Some(config_dir.to_path_buf()))?;
         // Exercise both `posts_manage(list)` tool and `chipcutter://posts` resource!
         let _ = session.call_tool_ok("posts_manage", json!({ "action": "list" }))?;
         session.read_resource_json(URI_POSTS)
@@ -438,7 +438,7 @@ impl McpDriver {
         config_dir: &Path,
         action: DriverMachineProfileAction<'_>,
     ) -> Result<Result<(), String>, StepError> {
-        let mut session = McpSession::start(None, Some(config_dir.to_path_buf()), true)?;
+        let mut session = McpSession::start(None, Some(config_dir.to_path_buf()))?;
         let (args, id) = match action {
             DriverMachineProfileAction::Clone {
                 source,
@@ -500,7 +500,7 @@ impl McpDriver {
         &mut self,
         config_dir: &Path,
     ) -> Result<Vec<MachineDefinition>, StepError> {
-        let mut session = McpSession::start(None, Some(config_dir.to_path_buf()), true)?;
+        let mut session = McpSession::start(None, Some(config_dir.to_path_buf()))?;
         let listed = session.call_tool_ok("machines_manage", json!({ "action": "list" }))?;
         let mut machines: Vec<MachineDefinition> = session.read_resource_json(URI_MACHINES)?;
         if let Some(arr) = listed["machines"].as_array() {
@@ -528,7 +528,7 @@ impl McpDriver {
             .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
         let proj_path = dir.join("job.chip.toml");
 
-        let mut session = McpSession::start(None, Some(cfg_dir), true)?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
         let _ = session.call_tool_ok(
             "project_new",
             json!({
@@ -599,7 +599,7 @@ impl McpDriver {
         let (dir, snap_path, cfg_dir) =
             self.write_project_and_optional_model("bdd_mcp_undo_snap", fallback_snapshot, None)?;
         let restored_path = dir.join("restored.chip.toml");
-        let mut session = McpSession::start(Some(snap_path), Some(cfg_dir), true)?;
+        let mut session = McpSession::start(Some(snap_path), Some(cfg_dir))?;
         let _ = session.call_tool_ok(
             "project_save",
             json!({ "output_path": restored_path.display().to_string() }),
@@ -683,7 +683,7 @@ impl McpDriver {
                 )));
             }
         };
-        let mut session = McpSession::start(None, Some(config_dir.to_path_buf()), true)?;
+        let mut session = McpSession::start(None, Some(config_dir.to_path_buf()))?;
         let _ = session.call_tool_ok(
             "tools_manage",
             json!({
@@ -741,7 +741,7 @@ impl McpDriver {
     ) -> Result<Option<String>, StepError> {
         let (_dir, proj_path, _tmp_cfg) =
             self.write_project_and_optional_model("bdd_mcp_global_assign", project, None)?;
-        let mut session = McpSession::start(Some(proj_path), Some(config_dir.to_path_buf()), true)?;
+        let mut session = McpSession::start(Some(proj_path), Some(config_dir.to_path_buf()))?;
 
         if let Some(target_id) = switch_machine_id {
             let _ =
