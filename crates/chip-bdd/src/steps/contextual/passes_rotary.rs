@@ -36,41 +36,60 @@ use crate::{
             RotaryOffAxisReachState, WrapPocketState,
         },
         common::sketch_layer_all,
-        params::OpPassModifier,
+        params::{RotaryIndexedModifier, RotaryWrappedModifier},
     },
     world::BddWorld,
 };
 
-/// Dispatches 4th-axis rotary and volumetric undercut [`OpPassModifier`] variants.
-pub(super) fn apply_rotary_pass_modifier(
+/// Dispatches indexed 3+1 [`RotaryIndexedModifier`] variants.
+pub(super) fn apply_rotary_indexed_modifier(
     world: &mut BddWorld,
-    modifier: OpPassModifier,
+    modifier: RotaryIndexedModifier,
 ) -> Result<(), StepError> {
     match modifier {
-        OpPassModifier::ExplicitAxialSectorTowardChuck => {
+        RotaryIndexedModifier::ExplicitAxialSectorTowardChuck => {
             apply_explicit_axial_sector_toward_chuck(world)
         }
-        OpPassModifier::IndexedInitialAngle => apply_indexed_carryover_angle(world, false),
-        OpPassModifier::IndexedRestCarryoverAngle => apply_indexed_carryover_angle(world, true),
-        OpPassModifier::InvertedAngularSpan => apply_inverted_angular_span(world),
-        OpPassModifier::WrappedChuckIntrusion => apply_wrapped_chuck_intrusion(world),
-        OpPassModifier::WrappedCylindricalPocket => apply_wrapped_cylindrical_pocket(world),
-        OpPassModifier::IndexedFourShaftFlats => apply_indexed_four_shaft_flats(world),
-        OpPassModifier::Over360WrappedContour => apply_over_360_wrapped_contour(world),
-        OpPassModifier::CuspHeightRotaryFinishing => apply_cusp_height_rotary_finishing(world),
-        OpPassModifier::RotaryTurningMetrology => apply_rotary_turning_metrology(world),
-        OpPassModifier::EccentricMultiDepthRoughing => apply_eccentric_multi_depth_roughing(world),
-        OpPassModifier::EccentricAutoTiltFinishing => apply_eccentric_auto_tilt_finishing(world),
-        OpPassModifier::OverhangingRoofTslotUndercut => {
-            apply_overhanging_roof_tslot_undercut(world)
+        RotaryIndexedModifier::IndexedInitialAngle => apply_indexed_carryover_angle(world, false),
+        RotaryIndexedModifier::IndexedRestCarryoverAngle => {
+            apply_indexed_carryover_angle(world, true)
         }
-        OpPassModifier::IndexedOpenFlatPreservingStubs => {
+        RotaryIndexedModifier::InvertedAngularSpan => apply_inverted_angular_span(world),
+        RotaryIndexedModifier::IndexedFourShaftFlats => apply_indexed_four_shaft_flats(world),
+        RotaryIndexedModifier::IndexedOpenFlatPreservingStubs => {
             apply_indexed_open_flat_preserving_stubs(world)
         }
+        RotaryIndexedModifier::RotaryTurningMetrology => apply_rotary_turning_metrology(world),
+    }
+}
+
+/// Dispatches continuous 4th-axis wrapped/eccentric [`RotaryWrappedModifier`] variants.
+pub(super) fn apply_rotary_wrapped_modifier(
+    world: &mut BddWorld,
+    modifier: RotaryWrappedModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        RotaryWrappedModifier::WrappedChuckIntrusion => apply_wrapped_chuck_intrusion(world),
+        RotaryWrappedModifier::WrappedCylindricalPocket => apply_wrapped_cylindrical_pocket(world),
+        RotaryWrappedModifier::Over360WrappedContour => apply_over_360_wrapped_contour(world),
+        RotaryWrappedModifier::CuspHeightRotaryFinishing => {
+            apply_cusp_height_rotary_finishing(world)
+        }
+        RotaryWrappedModifier::EccentricMultiDepthRoughing => {
+            apply_eccentric_multi_depth_roughing(world)
+        }
+        RotaryWrappedModifier::EccentricAutoTiltFinishing => {
+            apply_eccentric_auto_tilt_finishing(world)
+        }
         other => Err(StepError::InvalidParameter(format!(
-            "unsupported rotary pass modifier `{other:?}`"
+            "unsupported rotary wrapped pass modifier `{other:?}`"
         ))),
     }
+}
+
+/// Applies the overhanging-roof T-slot undercut volumetric verification setup.
+pub(super) fn apply_overhanging_roof_tslot_undercut(world: &mut BddWorld) -> Result<(), StepError> {
+    apply_overhanging_roof_tslot_undercut_impl(world)
 }
 
 use crate::builders::tools::{
@@ -794,7 +813,7 @@ fn apply_eccentric_auto_tilt_finishing(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-fn apply_overhanging_roof_tslot_undercut(world: &mut BddWorld) -> Result<(), StepError> {
+fn apply_overhanging_roof_tslot_undercut_impl(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("tslot_stock_x_mm", 64.0, 84.0, 4.0);
     let ly = world.rng.f64_step("tslot_stock_y_mm", 48.0, 64.0, 4.0);
     let lz = world.rng.f64_step("tslot_stock_z_mm", 22.0, 28.0, 2.0);

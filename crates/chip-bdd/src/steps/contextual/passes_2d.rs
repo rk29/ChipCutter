@@ -20,38 +20,85 @@ use crate::{
     },
     context::OpTag,
     registry::StepError,
-    steps::params::OpPassModifier,
+    steps::params::{
+        ContourAndAllowanceModifier, DrillingThreadingModifier, PocketBoundaryModifier,
+        VCarveAndSetupRegionModifier,
+    },
     world::BddWorld,
 };
 
-/// Dispatches 2.5D-specific [`OpPassModifier`] variants on the active contextual operation.
-pub(super) fn apply_2d_pass_modifier(
+/// Dispatches 2D pocket outer-boundary/geometry [`PocketBoundaryModifier`] variants.
+pub(super) fn apply_pocket_boundary_modifier(
     world: &mut BddWorld,
-    modifier: OpPassModifier,
+    modifier: PocketBoundaryModifier,
 ) -> Result<(), StepError> {
     match modifier {
-        OpPassModifier::EnclosedHelicalPocket => apply_enclosed_helical_pocket(world),
-        OpPassModifier::OutsideBossToStock => apply_outside_boss_to_stock(world),
-        OpPassModifier::UndersizedNarrowPocket => apply_undersized_narrow_pocket(world),
-        OpPassModifier::WideInsideOutPocket => apply_wide_inside_out_pocket(world),
-        OpPassModifier::OuterPerimeterProfile => apply_outer_perimeter_profile(world),
-        OpPassModifier::RoughingAndFinishingPasses => apply_roughing_and_finishing_passes(world),
-        OpPassModifier::AutomaticSeamTabs => apply_automatic_seam_tabs(world),
-        OpPassModifier::SharpCornerPocket => apply_sharp_corner_pocket(world),
-        OpPassModifier::FixtureAvoidanceClearance => apply_fixture_avoidance_clearance(world),
-        OpPassModifier::DeepPeckBreakthrough => {
+        PocketBoundaryModifier::EnclosedHelicalPocket => apply_enclosed_helical_pocket(world),
+        PocketBoundaryModifier::OutsideBossToStock => apply_outside_boss_to_stock(world),
+        PocketBoundaryModifier::UndersizedNarrowPocket => apply_undersized_narrow_pocket(world),
+        PocketBoundaryModifier::WideInsideOutPocket => apply_wide_inside_out_pocket(world),
+        PocketBoundaryModifier::SharpCornerPocket => apply_sharp_corner_pocket(world),
+        other => Err(StepError::InvalidParameter(format!(
+            "unsupported 2.5D pocket boundary modifier `{other:?}`"
+        ))),
+    }
+}
+
+/// Dispatches 2D contour profile/tab [`ContourAndAllowanceModifier`] variants.
+pub(super) fn apply_contour_modifier(
+    world: &mut BddWorld,
+    modifier: ContourAndAllowanceModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        ContourAndAllowanceModifier::OuterPerimeterProfile => apply_outer_perimeter_profile(world),
+        ContourAndAllowanceModifier::RoughingAndFinishingPasses => {
+            apply_roughing_and_finishing_passes(world)
+        }
+        ContourAndAllowanceModifier::AutomaticSeamTabs => apply_automatic_seam_tabs(world),
+        ContourAndAllowanceModifier::AcuteCornerContour => apply_acute_corner_vcarve(world),
+        other => Err(StepError::InvalidParameter(format!(
+            "unsupported 2.5D contour modifier `{other:?}`"
+        ))),
+    }
+}
+
+/// Dispatches V-Carve and fixture-avoidance [`VCarveAndSetupRegionModifier`] variants.
+pub(super) fn apply_vcarve_region_modifier(
+    world: &mut BddWorld,
+    modifier: VCarveAndSetupRegionModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        VCarveAndSetupRegionModifier::FixtureAvoidanceClearance => {
+            apply_fixture_avoidance_clearance(world)
+        }
+        VCarveAndSetupRegionModifier::TwoStageFlatClearing => apply_two_stage_flat_vcarve(world),
+        VCarveAndSetupRegionModifier::MaleInlayPlug => apply_male_inlay_plug(world),
+        other => Err(StepError::InvalidParameter(format!(
+            "unsupported 2.5D V-carve modifier `{other:?}`"
+        ))),
+    }
+}
+
+/// Dispatches drilling, helical bore, and thread-mill [`DrillingThreadingModifier`] variants.
+pub(super) fn apply_drilling_threading_2d_modifier(
+    world: &mut BddWorld,
+    modifier: DrillingThreadingModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        DrillingThreadingModifier::DeepPeckBreakthrough => {
             apply_drilling_breakthrough(world, DrillCycleKind::DeepPeck)
         }
-        OpPassModifier::ChipBreakingBreakthrough => {
+        DrillingThreadingModifier::ChipBreakingBreakthrough => {
             apply_drilling_breakthrough(world, DrillCycleKind::ChipBreak)
         }
-        OpPassModifier::InnerArcFeedAndChipClear => apply_inner_arc_feed_and_chip_clear(world),
-        OpPassModifier::CenterlineFeedCompensation => apply_thread_centerline_feed_comp(world),
-        OpPassModifier::TwoStageFlatClearing => apply_two_stage_flat_vcarve(world),
-        OpPassModifier::MaleInlayPlug => apply_male_inlay_plug(world),
-        OpPassModifier::AcuteCornerContour => apply_acute_corner_vcarve(world),
+        DrillingThreadingModifier::InnerArcFeedAndChipClear => {
+            apply_inner_arc_feed_and_chip_clear(world)
+        }
+        DrillingThreadingModifier::CenterlineFeedCompensation => {
+            apply_thread_centerline_feed_comp(world)
+        }
         other => Err(StepError::InvalidParameter(format!(
-            "unsupported 2.5D pass modifier `{other:?}`"
+            "unsupported 2.5D drilling/threading modifier `{other:?}`"
         ))),
     }
 }

@@ -44,13 +44,8 @@ impl GuiDriver {
             rot.include_tailstock = include_tailstock;
         }
         self.app
-            .execute_project_command_headless(chip_project::ProjectCommand::UpdateFixture {
-                setup_idx,
-                fixture_idx: f_idx,
-                fixture: Box::new(updated_fix),
-                undo_label: None,
-            })
-            .map_err(|e| StepError::Execution(format!("UpdateFixture rotary module: {e}")))?;
+            .update_fixture_ui_headless(&self.ctx, setup_idx, f_idx, updated_fix)
+            .map_err(|e| StepError::Execution(format!("GUI UpdateFixture rotary module: {e}")))?;
         *project = self.app.project().clone();
         Ok(f_idx)
     }

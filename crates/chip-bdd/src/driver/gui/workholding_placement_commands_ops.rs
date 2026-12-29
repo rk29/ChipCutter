@@ -1,28 +1,26 @@
 //! Phase 56 (`p56-m5`) `GuiDriver` implementations routing D4 Workholding / Plate Hardware /
 //! Wizards, D5 Part Placements / Model Pose / Arrange / Align / Patterns / Sheet Nesting, and
-//! interactive Undo through live `ChipCutterApp` command execution
-//! (`execute_project_command_headless`, `execute_project_command_with_context_headless`, and
-//! `undo_headless`).
+//! interactive Undo through live `ChipCutterApp` UI-panel & wizard modal headless hooks.
 
 use std::{collections::BTreeMap, sync::Arc};
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    FixtureBody, FixtureKind, FixturePlateClamp, GrainDirectionRule, GridCoord, PartSelector,
-    RotaryFixturePreset, SheetNestQuantity, SheetNestSpec,
+    FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, GrainDirectionRule, GridCoord,
+    PartSelector, RotaryFixturePreset, SetupModelTransform, SheetNestQuantity, SheetNestSpec,
 };
 use chip_math::ParamLength;
 use chip_project::{
-    ArrangePartsOptions, CommandOutcome, ModelPosePatch, PartAlignMode, PartPosePatch,
-    ProjectCommand, ProjectDocument, SetupArrangeMode, ToolpathCache, ZGroundMode,
+    ArrangePartsOptions, FixturePlateWorkflowConfig, FlipJigConfig, ModelPosePatch, PartAlignMode,
+    PartPosePatch, ProjectDocument, SetupArrangeMode, SoftJawConfig, SoftJawOutputMode,
+    ToolpathCache, ZGroundMode,
 };
 
 use super::GuiDriver;
 use crate::{
     driver::{
         in_process::workholding_placement_commands_ops::{
-            build_p56_fixture_fault_cmd, build_p56_mirror_xy_specs, build_p56_placement_fault_cmd,
-            build_p56_plate_fault_cmd, build_p56_wizard_cmd, collect_plate_wizard_op_ids,
+            build_p56_mirror_xy_specs, collect_plate_wizard_op_ids,
         },
         load_part_cads_from_files,
         workholding_placement_commands_types::{
@@ -32,6 +30,9 @@ use crate::{
         },
     },
     registry::StepError,
+    steps::params::{
+        PlacementFault, PlateHardwareFault, WorkholdingFixtureFault, WorkholdingWizardKind,
+    },
 };
 
 impl GuiDriver {
@@ -118,12 +119,7 @@ impl GuiDriver {
                     spec.chuck_length = ParamLength::from_mm(chuck_length_mm);
                 }
                 self.app
-                    .execute_project_command_headless(ProjectCommand::AddFixture {
-                        setup_idx,
-                        fixture: Box::new(body),
-                        register_fixture_model: None,
-                        undo_label: None,
-                    })
+                    .add_fixture_headless(setup_idx, body)
                     .map_err(|e| StepError::Execution(format!("GUI AddFixture rotary: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -139,12 +135,7 @@ impl GuiDriver {
                     model_id,
                 );
                 self.app
-                    .execute_project_command_headless(ProjectCommand::AddFixture {
-                        setup_idx,
-                        fixture: Box::new(body),
-                        register_fixture_model: None,
-                        undo_label: None,
-                    })
+                    .add_fixture_headless(setup_idx, body)
                     .map_err(|e| StepError::Execution(format!("GUI AddFixture model: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -154,10 +145,7 @@ impl GuiDriver {
                 fixture_idx,
             } => {
                 self.app
-                    .execute_project_command_headless(ProjectCommand::RemoveFixture {
-                        setup_idx,
-                        fixture_idx,
-                    })
+                    .remove_fixture_ui_headless(&self.ctx, setup_idx, fixture_idx)
                     .map_err(|e| StepError::Execution(format!("GUI RemoveFixture: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -166,27 +154,15 @@ impl GuiDriver {
                 setup_idx,
                 fixture_idx,
             } => {
-                let out = self
+                let (new_idx, new_fixture_id) = self
                     .app
-                    .execute_project_command_headless(ProjectCommand::DuplicateFixture {
-                        setup_idx,
-                        fixture_idx,
-                    })
+                    .duplicate_fixture_ui_headless(&self.ctx, setup_idx, fixture_idx)
                     .map_err(|e| StepError::Execution(format!("GUI DuplicateFixture: {e}")))?;
                 *project = self.app.project().clone();
-                match out {
-                    CommandOutcome::FixtureDuplicated {
-                        new_idx,
-                        new_fixture_id,
-                        ..
-                    } => Ok(WorkholdingPlacementCommandOutcome::FixtureDuplicated {
-                        new_idx,
-                        new_fixture_id,
-                    }),
-                    other => Err(StepError::Execution(format!(
-                        "unexpected GUI DuplicateFixture outcome: {other:?}"
-                    ))),
-                }
+                Ok(WorkholdingPlacementCommandOutcome::FixtureDuplicated {
+                    new_idx,
+                    new_fixture_id,
+                })
             }
             WorkholdingPlacementCommandRequest::ReorderFixture {
                 setup_idx,
@@ -194,26 +170,59 @@ impl GuiDriver {
                 to_slot,
             } => {
                 self.app
-                    .execute_project_command_headless(ProjectCommand::ReorderFixture {
-                        setup_idx,
-                        from_idx,
-                        to_slot,
-                    })
+                    .reorder_fixture_ui_headless(&self.ctx, setup_idx, from_idx, to_slot)
                     .map_err(|e| StepError::Execution(format!("GUI ReorderFixture: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
             WorkholdingPlacementCommandRequest::SubmitInvalidFixtureFault { setup_idx, fault } => {
                 let before = snapshot_setup_fixtures(self.app.project(), setup_idx);
-                let cmd = build_p56_fixture_fault_cmd(self.app.project(), setup_idx, fault);
-                let res = self.app.execute_project_command_headless(cmd);
+                let res = match fault {
+                    WorkholdingFixtureFault::OutOfRangeFixtureIndex => {
+                        let oob = self
+                            .app
+                            .project()
+                            .setups
+                            .get(setup_idx)
+                            .map_or(99, |s| s.fixtures.len() + 5);
+                        self.app
+                            .remove_fixture_ui_headless(&self.ctx, setup_idx, oob)
+                    }
+                    WorkholdingFixtureFault::DuplicateFixtureId => {
+                        let existing_id = self
+                            .app
+                            .project()
+                            .setups
+                            .get(setup_idx)
+                            .and_then(|s| s.fixtures.first())
+                            .map_or_else(|| "fix_1".to_string(), |f| f.id.clone());
+                        self.app.add_fixture_headless(
+                            setup_idx,
+                            FixtureBody::default_vise(existing_id, "Duplicate ID Vise"),
+                        )
+                    }
+                    WorkholdingFixtureFault::OutOfRangeReorderSlot => {
+                        let oob = self
+                            .app
+                            .project()
+                            .setups
+                            .get(setup_idx)
+                            .map_or(99, |s| s.fixtures.len() + 5);
+                        self.app
+                            .reorder_fixture_ui_headless(&self.ctx, setup_idx, 0, oob)
+                    }
+                    WorkholdingFixtureFault::BlankFixtureName => self.app.add_fixture_headless(
+                        setup_idx,
+                        FixtureBody::default_vise(String::new(), "   ".to_string()),
+                    ),
+                };
                 *project = self.app.project().clone();
                 let after = snapshot_setup_fixtures(project, setup_idx);
                 Ok(WorkholdingPlacementCommandOutcome::FixtureFault(
                     P56FixtureFaultObs {
                         fault,
                         rejected: res.is_err(),
-                        error_message: res.err().map(|e| e.to_string()).unwrap_or_default(),
+                        error_message: res.err().unwrap_or_default(),
                         before,
                         after,
                     },
@@ -235,12 +244,7 @@ impl GuiDriver {
                 clamp.bolt_diameter = ParamLength::from_mm(bolt_diameter_mm);
                 clamp.strap_height = ParamLength::from_mm(strap_height_mm);
                 self.app
-                    .execute_project_command_headless(ProjectCommand::AddPlateClamp {
-                        setup_idx,
-                        fixture_idx,
-                        clamp,
-                        snap_to_nearest_valid: true,
-                    })
+                    .add_plate_clamp_headless(setup_idx, fixture_idx, clamp, true)
                     .map_err(|e| StepError::Execution(format!("GUI AddPlateClamp: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -262,13 +266,14 @@ impl GuiDriver {
                 };
                 pin.grid = GridCoord::new(col, row);
                 self.app
-                    .execute_project_command_headless(ProjectCommand::UpdatePlateDowelPin {
+                    .update_plate_pin_ui_headless(
+                        &self.ctx,
                         setup_idx,
                         fixture_idx,
                         pin_idx,
                         pin,
-                        snap_to_nearest_valid: false,
-                    })
+                        false,
+                    )
                     .map_err(|e| StepError::Execution(format!("GUI UpdatePlateDowelPin: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -279,11 +284,12 @@ impl GuiDriver {
                 hardware_id,
             } => {
                 self.app
-                    .execute_project_command_headless(ProjectCommand::RemovePlateHardware {
+                    .remove_plate_hardware_ui_headless(
+                        &self.ctx,
                         setup_idx,
                         fixture_idx,
                         hardware_id,
-                    })
+                    )
                     .map_err(|e| StepError::Execution(format!("GUI RemovePlateHardware: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -292,20 +298,59 @@ impl GuiDriver {
                 setup_idx,
                 wizard_kind,
             } => {
-                let cmd = build_p56_wizard_cmd(setup_idx, wizard_kind);
-                let out = self
+                let before_ops: std::collections::BTreeSet<String> = self
                     .app
-                    .execute_project_command_with_context_headless(cmd)
-                    .map_err(|e| StepError::Execution(format!("GUI Workholding wizard: {e}")))?;
-                *project = self.app.project().clone();
-                let created_op_ids = match out {
-                    CommandOutcome::FlipJigWizardApplied { created_op_ids, .. }
-                    | CommandOutcome::SoftJawWizardApplied { created_op_ids, .. } => created_op_ids,
-                    CommandOutcome::FixturePlateWizardApplied { report, .. } => {
-                        collect_plate_wizard_op_ids(project, &report)
+                    .project()
+                    .setups
+                    .iter()
+                    .flat_map(|s| s.operations.iter().map(|o| o.id.clone()))
+                    .collect();
+                self.app.set_active_setup_idx(setup_idx);
+                let created_op_ids = match wizard_kind {
+                    WorkholdingWizardKind::FlipJig => {
+                        self.app
+                            .run_flip_jig_wizard_headless(FlipJigConfig::default())
+                            .map_err(|e| {
+                                StepError::Execution(format!("GUI FlipJig wizard: {e}"))
+                            })?;
+                        self.app
+                            .project()
+                            .setups
+                            .iter()
+                            .flat_map(|s| s.operations.iter().map(|o| o.id.clone()))
+                            .filter(|id| !before_ops.contains(id))
+                            .collect()
                     }
-                    _ => Vec::new(),
+                    WorkholdingWizardKind::SoftJaw => {
+                        self.app
+                            .run_soft_jaw_wizard_headless(SoftJawConfig {
+                                output_mode: SoftJawOutputMode::MachiningSetup,
+                                ..SoftJawConfig::default()
+                            })
+                            .map_err(|e| {
+                                StepError::Execution(format!("GUI SoftJaw wizard: {e}"))
+                            })?;
+                        self.app
+                            .project()
+                            .setups
+                            .iter()
+                            .flat_map(|s| s.operations.iter().map(|o| o.id.clone()))
+                            .filter(|id| !before_ops.contains(id))
+                            .collect()
+                    }
+                    WorkholdingWizardKind::FixturePlate => {
+                        let report =
+                            self.app
+                                .run_fixture_plate_wizard_headless(
+                                    FixturePlateWorkflowConfig::default(),
+                                )
+                                .map_err(|e| {
+                                    StepError::Execution(format!("GUI FixturePlate wizard: {e}"))
+                                })?;
+                        collect_plate_wizard_op_ids(self.app.project(), &report)
+                    }
                 };
+                *project = self.app.project().clone();
                 Ok(WorkholdingPlacementCommandOutcome::WizardApplied { created_op_ids })
             }
             WorkholdingPlacementCommandRequest::SubmitInvalidPlateHardwareFault {
@@ -315,16 +360,85 @@ impl GuiDriver {
             } => {
                 let before =
                     PlateHardwareSnapshot::from_project(self.app.project(), setup_idx, fixture_idx);
-                let cmd =
-                    build_p56_plate_fault_cmd(self.app.project(), setup_idx, fixture_idx, fault);
-                let res = self.app.execute_project_command_headless(cmd);
+                let res = match fault {
+                    PlateHardwareFault::OutOfBoundsPlateSlot => self
+                        .app
+                        .add_plate_pin_headless(
+                            setup_idx,
+                            fixture_idx,
+                            FixturePlatePin::new(
+                                "pin_oob",
+                                "Out of Bounds Pin",
+                                GridCoord::new(99, 99),
+                                6.0,
+                                8.0,
+                                false,
+                            ),
+                            false,
+                        )
+                        .map(|_| ()),
+                    PlateHardwareFault::WrongPlateHoleKind => self
+                        .app
+                        .add_plate_pin_headless(
+                            setup_idx,
+                            fixture_idx,
+                            FixturePlatePin::new(
+                                "pin_wrong_kind",
+                                "Wrong Hole Kind Pin",
+                                GridCoord::new(2, 0),
+                                6.0,
+                                8.0,
+                                false,
+                            ),
+                            false,
+                        )
+                        .map(|_| ()),
+                    PlateHardwareFault::DuplicateHardwareId => {
+                        let existing_id = self
+                            .app
+                            .project()
+                            .setups
+                            .get(setup_idx)
+                            .and_then(|s| s.fixtures.get(fixture_idx))
+                            .and_then(|f| match &f.kind {
+                                FixtureKind::FixturePlate { pins, .. } => {
+                                    pins.first().map(|p| p.id.clone())
+                                }
+                                _ => None,
+                            })
+                            .unwrap_or_else(|| "pin_1".to_string());
+                        self.app
+                            .add_plate_pin_headless(
+                                setup_idx,
+                                fixture_idx,
+                                FixturePlatePin::new(
+                                    existing_id,
+                                    "Duplicate ID Pin",
+                                    GridCoord::new(1, 0),
+                                    6.0,
+                                    8.0,
+                                    false,
+                                ),
+                                false,
+                            )
+                            .map(|_| ())
+                    }
+                    PlateHardwareFault::UnknownHardwareId => {
+                        self.app.remove_plate_hardware_ui_headless(
+                            &self.ctx,
+                            setup_idx,
+                            fixture_idx,
+                            "nonexistent_plate_hw_999".to_string(),
+                        )
+                    }
+                };
                 *project = self.app.project().clone();
                 let after = PlateHardwareSnapshot::from_project(project, setup_idx, fixture_idx);
                 Ok(WorkholdingPlacementCommandOutcome::PlateFault(
                     P56PlateFaultObs {
                         fault,
                         rejected: res.is_err(),
-                        error_message: res.err().map(|e| e.to_string()).unwrap_or_default(),
+                        error_message: res.err().unwrap_or_default(),
                         before,
                         after,
                     },
@@ -342,40 +456,35 @@ impl GuiDriver {
                     translate_z_mm: Some(0.0),
                     ..PartPosePatch::default()
                 };
-                let out = self
+                let placement = self
                     .app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::SetSetupPartPlacement {
-                            setup_idx,
-                            model_id: model_id.clone(),
-                            body_index: None,
-                            instance_id: None,
-                            transform: None,
-                            patch: Some(patch),
-                            mirror_x: Some(true),
-                            mirror_y: None,
-                            included: Some(true),
-                            z_ground: None,
-                            undo_label: None,
-                        },
+                    .set_setup_part_placement_ui_headless(
+                        &self.ctx,
+                        setup_idx,
+                        model_id.clone(),
+                        None,
+                        None,
+                        None,
+                        Some(patch),
+                        Some(true),
+                        None,
+                        Some(true),
+                        None,
                     )
                     .map_err(|e| StepError::Execution(format!("GUI SetSetupPartPlacement: {e}")))?;
                 *project = self.app.project().clone();
                 let part_cads = self.app.part_cad_docs_headless();
-                let (min_mm, max_mm) = match out {
-                    CommandOutcome::SetupPartPlacementUpdated { placement, .. } => part_cads
-                        .get(&model_id)
-                        .or(cad_doc)
-                        .map(|doc| {
-                            let bb = placement.posed_aabb_for_doc(doc, &[]);
-                            (
-                                [bb.min.x, bb.min.y, bb.min.z],
-                                [bb.max.x, bb.max.y, bb.max.z],
-                            )
-                        })
-                        .map_or((None, None), |(mn, mx)| (Some(mn), Some(mx))),
-                    _ => (None, None),
-                };
+                let (min_mm, max_mm) = part_cads
+                    .get(&model_id)
+                    .or(cad_doc)
+                    .map(|doc| {
+                        let bb = placement.posed_aabb_for_doc(doc, &[]);
+                        (
+                            [bb.min.x, bb.min.y, bb.min.z],
+                            [bb.max.x, bb.max.y, bb.max.z],
+                        )
+                    })
+                    .map_or((None, None), |(mn, mx)| (Some(mn), Some(mx)));
                 Ok(WorkholdingPlacementCommandOutcome::MirroredPartPlaced {
                     posed_aabb_min_mm: min_mm,
                     posed_aabb_max_mm: max_mm,
@@ -393,14 +502,7 @@ impl GuiDriver {
                     ..ModelPosePatch::default()
                 };
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::SetSetupModelPose {
-                            setup_idx,
-                            transform: None,
-                            patch: Some(patch),
-                            undo_label: None,
-                        },
-                    )
+                    .set_setup_model_pose_patch_ui_headless(&self.ctx, setup_idx, patch)
                     .map_err(|e| StepError::Execution(format!("GUI SetSetupModelPose: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -411,15 +513,13 @@ impl GuiDriver {
                 max_row_width_mm,
             } => {
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::ArrangeSetupParts {
-                            setup_idx,
-                            options: ArrangePartsOptions {
-                                mode: SetupArrangeMode::GridXY { max_row_width_mm },
-                                gap_mm,
-                                ground_z: ZGroundMode::Zero,
-                                part_selectors: Vec::new(),
-                            },
+                    .arrange_setup_parts_headless(
+                        setup_idx,
+                        &ArrangePartsOptions {
+                            mode: SetupArrangeMode::GridXY { max_row_width_mm },
+                            gap_mm,
+                            ground_z: ZGroundMode::Zero,
+                            part_selectors: Vec::new(),
                         },
                     )
                     .map_err(|e| StepError::Execution(format!("GUI ArrangeSetupParts: {e}")))?;
@@ -428,14 +528,7 @@ impl GuiDriver {
             }
             WorkholdingPlacementCommandRequest::AlignPartsMinY { setup_idx } => {
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::AlignSetupParts {
-                            setup_idx,
-                            mode: PartAlignMode::CenterY,
-                            part_keys: Vec::new(),
-                            reference_part: None,
-                        },
-                    )
+                    .align_setup_parts_headless(setup_idx, PartAlignMode::CenterY, &[], None)
                     .map_err(|e| StepError::Execution(format!("GUI AlignSetupParts: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -452,12 +545,11 @@ impl GuiDriver {
                     offset_mm,
                 );
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::ApplyPartPattern {
-                            setup_idx,
-                            specs,
-                            undo_label: Some("Apply 4-Quadrant Mirror XY Pattern".to_string()),
-                        },
+                    .apply_part_patterns_ui_headless(
+                        &self.ctx,
+                        setup_idx,
+                        specs,
+                        Some("Apply 4-Quadrant Mirror XY Pattern".to_string()),
                     )
                     .map_err(|e| StepError::Execution(format!("GUI ApplyPartPattern: {e}")))?;
                 *project = self.app.project().clone();
@@ -465,11 +557,7 @@ impl GuiDriver {
             }
             WorkholdingPlacementCommandRequest::ClearPatternsAndSheetNest { setup_idx } => {
                 self.app
-                    .execute_project_command_headless(ProjectCommand::RemovePartPattern {
-                        setup_idx,
-                        pattern_id: None,
-                        clear_sheet_nest: true,
-                    })
+                    .remove_part_pattern_headless(setup_idx, None)
                     .map_err(|e| StepError::Execution(format!("GUI RemovePartPattern: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -497,10 +585,7 @@ impl GuiDriver {
                     }],
                 };
                 self.app
-                    .execute_project_command_with_context_headless(ProjectCommand::NestSetupSheet {
-                        setup_idx,
-                        spec: Box::new(spec),
-                    })
+                    .nest_setup_sheet_headless(setup_idx, &spec)
                     .map_err(|e| StepError::Execution(format!("GUI NestSetupSheet: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -511,15 +596,72 @@ impl GuiDriver {
                 fault,
             } => {
                 let before = snapshot_setup_placements(self.app.project(), setup_idx);
-                let cmd = build_p56_placement_fault_cmd(setup_idx, &model_id, fault);
-                let res = self.app.execute_project_command_with_context_headless(cmd);
+                let res = match fault {
+                    PlacementFault::NonFinitePartPose => self
+                        .app
+                        .set_setup_part_placement_ui_headless(
+                            &self.ctx,
+                            setup_idx,
+                            model_id,
+                            None,
+                            None,
+                            Some(SetupModelTransform::with_euler_deg(
+                                [0.0, 0.0, 0.0],
+                                [f64::NAN, 0.0, 0.0],
+                            )),
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                        )
+                        .map(|_| ()),
+                    PlacementFault::NegativeArrangeSpacing => self
+                        .app
+                        .arrange_setup_parts_headless(
+                            setup_idx,
+                            &ArrangePartsOptions {
+                                mode: SetupArrangeMode::GridXY {
+                                    max_row_width_mm: 200.0,
+                                },
+                                gap_mm: -5.0,
+                                ground_z: ZGroundMode::Zero,
+                                part_selectors: Vec::new(),
+                            },
+                        )
+                        .map(|_| ()),
+                    PlacementFault::UnknownPatternId => self
+                        .app
+                        .remove_part_pattern_headless(setup_idx, Some("nonexistent_pattern_999"))
+                        .map(|_| ()),
+                    PlacementFault::OversizedSheetNestPart => self
+                        .app
+                        .nest_setup_sheet_headless(
+                            setup_idx,
+                            &SheetNestSpec {
+                                sheet_width_mm: 10.0,
+                                sheet_height_mm: 10.0,
+                                border_margin_mm: 2.0,
+                                part_spacing_mm: 2.0,
+                                tool_diameter_mm: None,
+                                grain_rule: GrainDirectionRule::Locked0,
+                                allow_mirror: false,
+                                sync_stock: false,
+                                quantities: vec![SheetNestQuantity {
+                                    part: PartSelector::whole_model(model_id),
+                                    quantity: 1,
+                                }],
+                            },
+                        )
+                        .map(|_| ()),
+                };
                 *project = self.app.project().clone();
                 let after = snapshot_setup_placements(project, setup_idx);
                 Ok(WorkholdingPlacementCommandOutcome::PlacementFault(
                     P56PlacementFaultObs {
                         fault,
                         rejected: res.is_err(),
-                        error_message: res.err().map(|e| e.to_string()).unwrap_or_default(),
+                        error_message: res.err().unwrap_or_default(),
                         before,
                         after,
                     },

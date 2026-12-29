@@ -29,60 +29,97 @@ use crate::{
             DeburrWallClearanceState, FeedOptComparisonState, MachinabilityAdvisorState,
             OperationLifecycleState, UndercutOpenAirState,
         },
-        params::OpPassModifier,
+        params::{
+            Adaptive3DRoughingModifier, FinishingPassModifier, UndercutDeburrModifier,
+            WaterlinePassModifier,
+        },
     },
     world::BddWorld,
 };
 
-/// Dispatches 3D/undercut/lifecycle/feed-opt/advisor [`OpPassModifier`] variants on the active operation.
-pub(super) fn apply_3d_pass_modifier(
+/// Dispatches 3D Adaptive roughing [`Adaptive3DRoughingModifier`] variants.
+pub(super) fn apply_adaptive_3d_roughing_modifier(
     world: &mut BddWorld,
-    modifier: OpPassModifier,
+    modifier: Adaptive3DRoughingModifier,
 ) -> Result<(), StepError> {
     match modifier {
-        OpPassModifier::PositiveGougeTolerance => apply_positive_gouge_tolerance(world),
-        OpPassModifier::ShelfWallClearance => apply_shelf_wall_clearance(world),
-        OpPassModifier::OpenEndedUndercut => apply_open_ended_undercut(world),
-        OpPassModifier::UndersideBackChamfer => apply_underside_back_chamfer(world),
-        OpPassModifier::LifecyclePregeneratedExtra => apply_lifecycle_pregenerated_extra(world),
-        OpPassModifier::CornerAndConcaveArcPocket => apply_corner_and_concave_arc_pocket(world),
-        OpPassModifier::AggressiveLowPowerCut => apply_aggressive_low_power_cut(world),
-        OpPassModifier::CoarseOnlyNoFlatsAdaptive3D => {
+        Adaptive3DRoughingModifier::CoarseOnlyNoFlatsAdaptive3D => {
             apply_coarse_only_no_flats_adaptive_3d(world)
         }
-        OpPassModifier::FineStepupAndDetectFlatsAdaptive3D => {
+        Adaptive3DRoughingModifier::FineStepupAndDetectFlatsAdaptive3D => {
             apply_fine_stepup_and_detect_flats_adaptive_3d(world)
         }
-        OpPassModifier::EnclosedCavityHelicalFullClearance => {
+        Adaptive3DRoughingModifier::EnclosedCavityHelicalFullClearance => {
             apply_enclosed_cavity_helical_full_clearance(world)
         }
-        OpPassModifier::FullClearingAdaptive3D => apply_full_clearing_adaptive_3d(world),
-        OpPassModifier::AnalyticalPreviousToolRestAdaptive3D => {
+        Adaptive3DRoughingModifier::FullClearingAdaptive3D => {
+            apply_full_clearing_adaptive_3d(world)
+        }
+        Adaptive3DRoughingModifier::AnalyticalPreviousToolRestAdaptive3D => {
             apply_analytical_previous_tool_rest_adaptive_3d(world)
         }
-        OpPassModifier::UniformStepdownNoFlatsWaterline => {
+    }
+}
+
+/// Dispatches 3D Waterline [`WaterlinePassModifier`] variants.
+pub(super) fn apply_waterline_pass_modifier(
+    world: &mut BddWorld,
+    modifier: WaterlinePassModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        WaterlinePassModifier::UniformStepdownNoFlats => {
             apply_uniform_stepdown_no_flats_waterline(world)
         }
-        OpPassModifier::AdaptiveCuspAndDetectFlatsWaterline => {
+        WaterlinePassModifier::AdaptiveCuspAndDetectFlats => {
             apply_adaptive_cusp_and_detect_flats_waterline(world)
         }
-        OpPassModifier::UniformEvenStepdownWaterline => {
-            apply_uniform_even_stepdown_waterline(world)
-        }
-        OpPassModifier::UniformUnevenStepdownWaterline => {
+        WaterlinePassModifier::UniformEvenStepdown => apply_uniform_even_stepdown_waterline(world),
+        WaterlinePassModifier::UniformUnevenStepdown => {
             apply_uniform_uneven_stepdown_waterline(world)
         }
-        OpPassModifier::SteepWallsOnlyWaterline => apply_steep_walls_only_waterline(world),
-        OpPassModifier::ExcludedSlopeBandWaterline => apply_excluded_slope_band_waterline(world),
-        OpPassModifier::ByLevelClimbWaterline => apply_by_level_climb_waterline(world),
-        OpPassModifier::ByDepthRegionConventionalWaterline => {
+        WaterlinePassModifier::SteepWallsOnly => apply_steep_walls_only_waterline(world),
+        WaterlinePassModifier::ExcludedSlopeBand => apply_excluded_slope_band_waterline(world),
+        WaterlinePassModifier::ByLevelClimb => apply_by_level_climb_waterline(world),
+        WaterlinePassModifier::ByDepthRegionConventional => {
             apply_by_depth_region_conventional_waterline(world)
         }
-        OpPassModifier::WaterlineRampedWithStockAllowance => {
+    }
+}
+
+/// Dispatches 3D finishing/gouge/lifecycle/feed-opt [`FinishingPassModifier`] variants.
+pub(super) fn apply_finishing_3d_pass_modifier(
+    world: &mut BddWorld,
+    modifier: FinishingPassModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        FinishingPassModifier::PositiveGougeTolerance => apply_positive_gouge_tolerance(world),
+        FinishingPassModifier::LifecyclePregeneratedExtra => {
+            apply_lifecycle_pregenerated_extra(world)
+        }
+        FinishingPassModifier::CornerAndConcaveArcPocket => {
+            apply_corner_and_concave_arc_pocket(world)
+        }
+        FinishingPassModifier::AggressiveLowPowerCut => apply_aggressive_low_power_cut(world),
+        FinishingPassModifier::WaterlineRampedWithStockAllowance => {
             apply_waterline_ramped_with_stock_allowance(world)
         }
         other => Err(StepError::InvalidParameter(format!(
-            "unsupported 3D pass modifier `{other:?}`"
+            "unsupported 3D finishing pass modifier `{other:?}`"
+        ))),
+    }
+}
+
+/// Dispatches 3D undercut/deburr [`UndercutDeburrModifier`] variants.
+pub(super) fn apply_undercut_deburr_3d_modifier(
+    world: &mut BddWorld,
+    modifier: UndercutDeburrModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        UndercutDeburrModifier::ShelfWallClearance => apply_shelf_wall_clearance(world),
+        UndercutDeburrModifier::OpenEndedUndercut => apply_open_ended_undercut(world),
+        UndercutDeburrModifier::UndersideBackChamfer => apply_underside_back_chamfer(world),
+        other => Err(StepError::InvalidParameter(format!(
+            "unsupported 3D undercut/deburr modifier `{other:?}`"
         ))),
     }
 }

@@ -466,25 +466,18 @@ impl GuiDriver {
                 .app
                 .confirm_pending_machine_switch_keep_tools_headless();
         }
-        let out = self
+        let new_op_idx = self
             .app
-            .execute_project_command_headless(chip_project::ProjectCommand::AddOperation {
-                setup_idx: 0,
-                kind: op_kind,
-                adaptive_2d: false,
-                name: None,
-                tool_library: None,
-                explicit_id: Some(op_id.to_string()),
-                tool_id: None,
-            })
-            .map_err(|e| StepError::Execution(format!("AddOperation failed: {e}")))?;
-        let new_op_idx = match out {
-            chip_project::CommandOutcome::OperationAdded { op_idx, .. } => op_idx,
-            _ => self.app.project().setups[0]
-                .operations
-                .len()
-                .saturating_sub(1),
-        };
+            .add_operation_ui_headless(
+                &self.ctx,
+                0,
+                op_kind,
+                false,
+                None,
+                Some(op_id.to_string()),
+                None,
+            )
+            .map_err(|e| StepError::Execution(format!("GUI AddOperation failed: {e}")))?;
         self.app
             .assign_global_tool_to_op_headless(0, new_op_idx, &ToolId(tool_id.to_string()))
             .map_err(StepError::Execution)?;

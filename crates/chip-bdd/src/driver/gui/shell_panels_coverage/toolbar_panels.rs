@@ -212,12 +212,7 @@ pub(super) fn run_m8_specialty_inspector_card(
     let starter = default_starter_tool_library();
     for t in &starter.tools {
         if app.project().tool(&t.id).is_none() {
-            let _ = app.execute_project_command_headless(
-                chip_project::ProjectCommand::AddProjectTool {
-                    tool: Box::new(t.clone()),
-                    undo_label: None,
-                },
-            );
+            crate::driver::gui::precondition_seeders::seed_project_tool(app, t.clone());
         }
     }
     let find_tool = |pred: fn(&CutterGeometry) -> bool| -> Option<ToolId> {
@@ -248,15 +243,7 @@ pub(super) fn run_m8_specialty_inspector_card(
                 op.passes.feed_optimization.enabled = true;
                 op.passes.feed_optimization.corner_slowdown = true;
                 op.passes.feed_optimization.internal_arc_scaling = true;
-                let _ = app.execute_project_command_headless(
-                    chip_project::ProjectCommand::UpdateOperationConfig {
-                        setup_idx: 0,
-                        op_idx: idx_op,
-                        operation: Box::new(op),
-                        undo_label: None,
-                        embed_tools: Vec::new(),
-                    },
-                );
+                crate::driver::gui::precondition_seeders::seed_operation_config(app, 0, idx_op, op);
             }
             app.set_inspector_focus(InspectorFocus::Operation {
                 setup_idx: 0,
@@ -308,15 +295,7 @@ pub(super) fn run_m8_specialty_inspector_card(
             let slot_idx = app.project().setups[0].operations.len() - 1;
             let mut op = app.project().setups[0].operations[slot_idx].clone();
             op.tool_id = slot_tid;
-            let _ = app.execute_project_command_headless(
-                chip_project::ProjectCommand::UpdateOperationConfig {
-                    setup_idx: 0,
-                    op_idx: slot_idx,
-                    operation: Box::new(op),
-                    undo_label: None,
-                    embed_tools: Vec::new(),
-                },
-            );
+            crate::driver::gui::precondition_seeders::seed_operation_config(app, 0, slot_idx, op);
             app.set_inspector_focus(InspectorFocus::Operation {
                 setup_idx: 0,
                 op_idx: slot_idx,
@@ -337,15 +316,7 @@ pub(super) fn run_m8_specialty_inspector_card(
             let dove_idx = app.project().setups[0].operations.len() - 1;
             let mut op = app.project().setups[0].operations[dove_idx].clone();
             op.tool_id = dove_tid;
-            let _ = app.execute_project_command_headless(
-                chip_project::ProjectCommand::UpdateOperationConfig {
-                    setup_idx: 0,
-                    op_idx: dove_idx,
-                    operation: Box::new(op),
-                    undo_label: None,
-                    embed_tools: Vec::new(),
-                },
-            );
+            crate::driver::gui::precondition_seeders::seed_operation_config(app, 0, dove_idx, op);
             app.set_inspector_focus(InspectorFocus::Operation {
                 setup_idx: 0,
                 op_idx: dove_idx,
@@ -370,15 +341,7 @@ pub(super) fn run_m8_specialty_inspector_card(
                 dp.tip_offset = ParamLength::from_mm(0.8);
                 dp.chamfer_width = ParamLength::from_mm(0.6);
             }
-            let _ = app.execute_project_command_headless(
-                chip_project::ProjectCommand::UpdateOperationConfig {
-                    setup_idx: 0,
-                    op_idx: deb_idx,
-                    operation: Box::new(op),
-                    undo_label: None,
-                    embed_tools: Vec::new(),
-                },
-            );
+            crate::driver::gui::precondition_seeders::seed_operation_config(app, 0, deb_idx, op);
             app.set_inspector_focus(InspectorFocus::Operation {
                 setup_idx: 0,
                 op_idx: deb_idx,
@@ -432,12 +395,7 @@ pub(super) fn run_m8_browser_models_and_tools(
     if let Some(m0) = app.project().models.first() {
         let mut xf = m0.transform;
         xf.translate_mm = [10.0, 0.0, 0.0];
-        let _ =
-            app.execute_project_command_headless(chip_project::ProjectCommand::TransformModel {
-                model_idx: 0,
-                transform: xf,
-                undo_label: None,
-            });
+        crate::driver::gui::precondition_seeders::seed_model_transform(app, 0, xf);
     }
     let fix_entry = chip_project::ModelEntry {
         id: "m8_fixture_model".to_string(),
@@ -447,24 +405,17 @@ pub(super) fn run_m8_browser_models_and_tools(
         unit_override: None,
         transform: chip_cad::ModelTransform::default(),
     };
-    let _ = app.execute_project_command_headless(chip_project::ProjectCommand::AddModel {
-        entry: fix_entry,
-        explicit_id: Some("m8_fixture_model".to_string()),
-        insert_at: None,
-        upsert: true,
-        record_undo: true,
-        undo_label: None,
-    });
+    crate::driver::gui::precondition_seeders::seed_model_entry(
+        app,
+        fix_entry,
+        Some("m8_fixture_model".to_string()),
+    );
 
     if let Some(mut custom_tool) = default_starter_tool_library().tools.into_iter().next() {
         custom_tool.id = ToolId("m8_other_tool".to_string());
         custom_tool.tool_number = 42;
         custom_tool.name = "10mm Custom Rougher".to_string();
-        let _ =
-            app.execute_project_command_headless(chip_project::ProjectCommand::AddProjectTool {
-                tool: Box::new(custom_tool.clone()),
-                undo_label: None,
-            });
+        crate::driver::gui::precondition_seeders::seed_project_tool(app, custom_tool.clone());
         let _ = app.execute_tool_library_command(chip_tools::ToolLibraryCommand::UpsertTool {
             tool: Box::new(custom_tool),
         });
@@ -591,23 +542,9 @@ pub(super) fn run_m8_settings_mcp_and_custom_material(
     }
     app.close_all_modals();
 
-    let _ = app.execute_project_command_headless(
-        chip_project::ProjectCommand::UpdateProjectProperties {
-            name: None,
-            display_units: None,
-            workpiece_material: Some(ProjectMaterialSelection::custom(
-                "Custom Billet 7075",
-                0.95,
-                850.0,
-                0.015,
-            )),
-            machine_id: None,
-            machine_definition: None,
-            sync_setups: false,
-            apply_matching_presets: false,
-            undo_label: None,
-            undo_coalesce_key: None,
-        },
+    crate::driver::gui::precondition_seeders::seed_workpiece_material(
+        app,
+        ProjectMaterialSelection::custom("Custom Billet 7075", 0.95, 850.0, 0.015),
     );
     app.set_inspector_focus(InspectorFocus::Project);
     let (_, prop_texts, v_prop) =
@@ -767,11 +704,7 @@ pub(super) fn run_m8_gcode_split_preview_export(
 
     app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
         .map_err(StepError::Execution)?;
-    let _ =
-        app.execute_project_command_headless(chip_project::ProjectCommand::SetSetupPostProfile {
-            setup_idx: 0,
-            post_profile: "grbl_split".to_string(),
-        });
+    crate::driver::gui::precondition_seeders::seed_setup_post_profile(app, 0, "grbl_split");
     if app.project().setups[0].operations.len() < 2 {
         app.add_operation(OperationKind::Facing);
         app.add_operation(OperationKind::Contour2D);

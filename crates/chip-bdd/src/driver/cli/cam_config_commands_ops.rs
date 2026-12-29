@@ -1,42 +1,33 @@
-//! Phase 55 (`p55-m5`) `CliDriver` implementations exercising real `chipcutter` CLI commands
+//! `CliDriver` implementations exercising real `chipcutter` CLI commands
 //! (`setup set-stock|set-wcs|set-rotary|set-post|set-target-bodies`,
 //! `keepout add|edit|remove|unlink|apply-to-setup`, `op add|edit|select`, `tools add-preset`,
 //! and `advisor fix`) over scoped temp workspaces.
 
 use std::collections::{BTreeMap, HashSet};
 
-use chip_project::{AdvisorFixReportJson, ProjectDocument};
-use chip_tools::Tool;
+use chip_project::ProjectDocument;
 use serde::Deserialize;
 
-use super::{CliDriver, parse_cli_json, run_cli, run_cli_ok};
+use super::{CliDriver, json_dto::OpEditCliJson, parse_cli_json, run_cli_ok};
 use crate::{
+    builders::tools::first_builtin_drill_id,
     driver::{
         DriverKind,
         cam_config_commands_types::{
             CamConfigCommandOutcome, CamConfigCommandRequest, OperationConfigSnapshot,
-            P55KeepOutFaultObs, P55OpFaultObs, P55SetupFaultObs, SetupConfigSnapshot,
-            snapshot_keepout_list,
+            SetupConfigSnapshot, snapshot_keepout_list,
         },
+        json_dto_shared::{restore_unaffected_statuses, snapshot_statuses},
         not_applicable,
     },
     registry::StepError,
     steps::params::{
         KeepOutChange, KeepOutFault, OpConfigFault, SetupConfigChange, SetupConfigFault,
     },
+    workflows::cam_config::{
+        finish_keepout_fault_obs, finish_op_fault_obs, finish_setup_fault_obs,
+    },
 };
-
-use super::json_dto::CliInvalidationResp;
-
-#[derive(Debug, Deserialize)]
-struct CliKeepOutAddResp {
-    keepout: CliKeepOutId,
-}
-
-#[derive(Debug, Deserialize)]
-struct CliKeepOutId {
-    id: String,
-}
 
 #[derive(Debug, Deserialize)]
 struct CliToolsAddPresetResp {
@@ -48,10 +39,9 @@ struct CliPresetId {
     id: String,
 }
 
-use crate::{
-    builders::tools::first_builtin_drill_id,
-    driver::json_dto_shared::{restore_unaffected_statuses, snapshot_statuses},
-};
+fn svec(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_string()).collect()
+}
 
 impl CliDriver {
     pub(super) fn p55_execute_impl(
@@ -77,35 +67,181 @@ impl CliDriver {
                 setup_idx,
                 radial_allowance_mm,
                 axial_allowance_mm,
-            } => self.p55_cli_rel_cyl_stock(
-                project,
-                model_files,
-                setup_idx,
-                radial_allowance_mm,
-                axial_allowance_mm,
-            ),
+            } => {
+                let sid = project.setups[setup_idx].id.clone();
+                let (rad, ax) = (
+                    format!("{radial_allowance_mm:.6}"),
+                    format!("{axial_allowance_mm:.6}"),
+                );
+                let _ = self.run_cli_project_mutation(
+                    "bdd_cli_p55_cyl",
+                    project,
+                    model_files,
+                    "setup set-stock relative-cylinder",
+                    |_, p| {
+                        svec(&[
+                            "setup",
+                            "set-stock",
+                            p,
+                            "--setup",
+                            &sid,
+                            "--mode",
+                            "relative-cylinder",
+                            "--radial-offset",
+                            &rad,
+                            "--top-offset",
+                            &ax,
+                            "--json",
+                        ])
+                    },
+                )?;
+                Ok(CamConfigCommandOutcome::SetupUpdated)
+            }
             CamConfigCommandRequest::UpdateRelativeBoxTopAllowance {
                 setup_idx,
                 top_allowance_mm,
-            } => self.p55_cli_rel_box_top(project, model_files, setup_idx, top_allowance_mm),
+            } => {
+                let sid = project.setups[setup_idx].id.clone();
+                let top = format!("{top_allowance_mm:.6}");
+                let _ = self.run_cli_project_mutation(
+                    "bdd_cli_p55_top",
+                    project,
+                    model_files,
+                    "setup set-stock --top-offset",
+                    |_, p| {
+                        svec(&[
+                            "setup",
+                            "set-stock",
+                            p,
+                            "--setup",
+                            &sid,
+                            "--top-offset",
+                            &top,
+                            "--json",
+                        ])
+                    },
+                )?;
+                Ok(CamConfigCommandOutcome::SetupUpdated)
+            }
             CamConfigCommandRequest::ConfigureSimultaneous4AxisRotary {
                 setup_idx,
                 chuck_diameter_mm,
                 clearance_offset_mm,
-            } => self.p55_cli_sim_4axis(
-                project,
-                model_files,
-                setup_idx,
-                chuck_diameter_mm,
-                clearance_offset_mm,
-            ),
+            } => {
+                let sid = project.setups[setup_idx].id.clone();
+                let (cd, cl) = (
+                    format!("{chuck_diameter_mm:.6}"),
+                    format!("{clearance_offset_mm:.6}"),
+                );
+                let _ = self.run_cli_project_mutation(
+                    "bdd_cli_p55_rot",
+                    project,
+                    model_files,
+                    "setup set-rotary simultaneous",
+                    |_, p| {
+                        svec(&[
+                            "setup",
+                            "set-rotary",
+                            p,
+                            "--setup",
+                            &sid,
+                            "--mode",
+                            "simultaneous",
+                            "--chuck-diameter",
+                            &cd,
+                            "--chuck-length",
+                            "25",
+                            "--clearance-radius",
+                            &cl,
+                            "--json",
+                        ])
+                    },
+                )?;
+                Ok(CamConfigCommandOutcome::SetupUpdated)
+            }
             CamConfigCommandRequest::ChangeUpstreamSetupConfig { setup_idx, change } => {
-                self.p55_cli_upstream_setup(project, model_files, setup_idx, change)
+                let sid = project.setups[setup_idx].id.clone();
+                let _ = self.run_cli_project_mutation(
+                    "bdd_cli_p55_up",
+                    project,
+                    model_files,
+                    "upstream setup config change",
+                    |_, p| match change {
+                        SetupConfigChange::StockAllowance => svec(&[
+                            "setup",
+                            "set-stock",
+                            p,
+                            "--setup",
+                            &sid,
+                            "--top-offset",
+                            "4.5",
+                            "--json",
+                        ]),
+                        SetupConfigChange::WorkOrigin => svec(&[
+                            "setup",
+                            "set-wcs",
+                            p,
+                            "--setup",
+                            &sid,
+                            "--origin",
+                            "stock-box-point",
+                            "--anchor",
+                            "top-front-left",
+                            "--offset",
+                            "2,0,0",
+                            "--json",
+                        ]),
+                        SetupConfigChange::RotaryConfiguration => svec(&[
+                            "setup",
+                            "set-rotary",
+                            p,
+                            "--setup",
+                            &sid,
+                            "--mode",
+                            "indexed",
+                            "--clearance-radius",
+                            "8",
+                            "--json",
+                        ]),
+                        SetupConfigChange::TargetBodies => svec(&[
+                            "setup",
+                            "set-target-bodies",
+                            p,
+                            "--setup",
+                            &sid,
+                            "--bodies",
+                            "0",
+                            "--json",
+                        ]),
+                    },
+                )?;
+                Ok(CamConfigCommandOutcome::SetupUpdated)
             }
             CamConfigCommandRequest::AssignSetupPostProfile {
                 setup_idx,
                 post_profile,
-            } => self.p55_cli_post_profile(project, model_files, setup_idx, &post_profile),
+            } => {
+                let sid = project.setups[setup_idx].id.clone();
+                let _ = self.run_cli_project_mutation(
+                    "bdd_cli_p55_post",
+                    project,
+                    model_files,
+                    "setup set-post",
+                    |_, p| {
+                        svec(&[
+                            "setup",
+                            "set-post",
+                            p,
+                            "--setup",
+                            &sid,
+                            "--post",
+                            &post_profile,
+                            "--json",
+                        ])
+                    },
+                )?;
+                Ok(CamConfigCommandOutcome::SetupUpdated)
+            }
             CamConfigCommandRequest::SubmitInvalidSetupConfigFault { setup_idx, fault } => {
                 self.p55_cli_setup_fault(project, model_files, setup_idx, fault)
             }
@@ -114,33 +250,117 @@ impl CliDriver {
                 sketch_id,
                 radial_clearance_mm,
                 axial_clearance_mm,
-            } => self.p55_cli_create_keepout(
-                project,
-                model_files,
-                &name,
-                &sketch_id,
-                radial_clearance_mm,
-                axial_clearance_mm,
-            ),
+            } => {
+                let (rc, ac) = (
+                    format!("{radial_clearance_mm:.6}"),
+                    format!("{axial_clearance_mm:.6}"),
+                );
+                let val = self.run_cli_project_mutation(
+                    "bdd_cli_p55_kadd",
+                    project,
+                    model_files,
+                    "keepout add",
+                    |_, p| {
+                        svec(&[
+                            "keepout",
+                            "add",
+                            p,
+                            "--name",
+                            &name,
+                            "--sketches",
+                            &sketch_id,
+                            "--radial-clearance",
+                            &rc,
+                            "--axial-clearance",
+                            &ac,
+                            "--json",
+                        ])
+                    },
+                )?;
+                let region_id = val["keepout"]["id"].as_str().unwrap_or("").to_string();
+                Ok(CamConfigCommandOutcome::KeepOutCreated { region_id })
+            }
             CamConfigCommandRequest::ApplySharedKeepOutChange {
                 setup_idx,
                 rough_op_idx,
                 region_id,
                 change,
-            } => self.p55_cli_keepout_change(
-                project,
-                model_files,
-                setup_idx,
-                rough_op_idx,
-                &region_id,
-                change,
-            ),
+            } => {
+                let sid = project.setups[setup_idx].id.clone();
+                let oid = project.setups[setup_idx].operations[rough_op_idx]
+                    .id
+                    .clone();
+                let _ = self.run_cli_project_mutation(
+                    "bdd_cli_p55_kchg",
+                    project,
+                    model_files,
+                    "keepout change",
+                    |_, p| match change {
+                        KeepOutChange::ClearanceUpdate => svec(&[
+                            "keepout",
+                            "edit",
+                            p,
+                            "--id",
+                            &region_id,
+                            "--radial-clearance",
+                            "4.5",
+                            "--json",
+                        ]),
+                        KeepOutChange::SuppressionToggle => svec(&[
+                            "keepout",
+                            "edit",
+                            p,
+                            "--id",
+                            &region_id,
+                            "--suppressed",
+                            "true",
+                            "--json",
+                        ]),
+                        KeepOutChange::UnlinkFromOperation => svec(&[
+                            "keepout", "unlink", p, "--id", &region_id, "--setup", &sid, "--op",
+                            &oid, "--json",
+                        ]),
+                        KeepOutChange::RemoveSharedRegion => {
+                            svec(&["keepout", "remove", p, "--id", &region_id, "--json"])
+                        }
+                    },
+                )?;
+                Ok(CamConfigCommandOutcome::KeepOutUpdated)
+            }
             CamConfigCommandRequest::ApplySharedKeepOutToAllSetupOps {
                 setup_idx,
                 region_id,
-            } => self.p55_cli_keepout_all_ops(project, model_files, setup_idx, &region_id),
+            } => {
+                let sid = project.setups[setup_idx].id.clone();
+                let _ = self.run_cli_project_mutation(
+                    "bdd_cli_p55_kall",
+                    project,
+                    model_files,
+                    "keepout apply-to-setup",
+                    |_, p| {
+                        svec(&[
+                            "keepout",
+                            "apply-to-setup",
+                            p,
+                            "--setup",
+                            &sid,
+                            "--id",
+                            &region_id,
+                            "--json",
+                        ])
+                    },
+                )?;
+                Ok(CamConfigCommandOutcome::KeepOutUpdated)
+            }
             CamConfigCommandRequest::RemoveSharedKeepOut { region_id } => {
-                self.p55_cli_remove_keepout(project, model_files, &region_id)
+                let _ = self.run_cli_project_mutation(
+                    "bdd_cli_p55_krm",
+                    project,
+                    model_files,
+                    "keepout remove",
+                    |_, p| svec(&["keepout", "remove", p, "--id", &region_id, "--json"]),
+                )?;
+                Ok(CamConfigCommandOutcome::KeepOutUpdated)
             }
             CamConfigCommandRequest::SubmitInvalidKeepOutFault {
                 existing_region_id,
@@ -150,39 +370,177 @@ impl CliDriver {
                 setup_idx,
                 op_idx,
                 stepdown_mm,
-            } => self.p55_cli_op_stepdown(project, model_files, setup_idx, op_idx, stepdown_mm),
+            } => {
+                let sid = project.setups[setup_idx].id.clone();
+                let oid = project.setups[setup_idx].operations[op_idx].id.clone();
+                let sd = format!("{stepdown_mm:.6}");
+                let _ = self.run_cli_project_mutation(
+                    "bdd_cli_p55_sd",
+                    project,
+                    model_files,
+                    "op edit --stepdown",
+                    |_, p| {
+                        svec(&[
+                            "op",
+                            "edit",
+                            p,
+                            "--setup",
+                            &sid,
+                            "--op",
+                            &oid,
+                            "--stepdown",
+                            &sd,
+                            "--multiple-depths",
+                            "true",
+                            "--json",
+                        ])
+                    },
+                )?;
+                Ok(CamConfigCommandOutcome::OperationUpdated)
+            }
             CamConfigCommandRequest::UpdateOpStepover {
                 setup_idx,
                 op_idx,
                 stepover_mm,
-            } => self.p55_cli_op_stepover(project, model_files, setup_idx, op_idx, stepover_mm),
+            } => {
+                let sid = project.setups[setup_idx].id.clone();
+                let oid = project.setups[setup_idx].operations[op_idx].id.clone();
+                let so = format!("{stepover_mm:.6}");
+                let _ = self.run_cli_project_mutation(
+                    "bdd_cli_p55_so",
+                    project,
+                    model_files,
+                    "op edit --stepover",
+                    |_, p| {
+                        svec(&[
+                            "op",
+                            "edit",
+                            p,
+                            "--setup",
+                            &sid,
+                            "--op",
+                            &oid,
+                            "--stepover",
+                            &so,
+                            "--json",
+                        ])
+                    },
+                )?;
+                Ok(CamConfigCommandOutcome::OperationUpdated)
+            }
             CamConfigCommandRequest::AssignCompatibleToolFromGlobalLibrary {
                 setup_idx,
                 op_idx,
                 tool,
-            } => self.p55_cli_assign_tool(project, model_files, setup_idx, op_idx, &tool),
+            } => {
+                let sid = project.setups[setup_idx].id.clone();
+                let oid = project.setups[setup_idx].operations[op_idx].id.clone();
+                let _ = self.run_cli_project_mutation(
+                    "bdd_cli_p55_tool",
+                    project,
+                    model_files,
+                    "op edit --tool",
+                    |_, p| {
+                        svec(&[
+                            "op", "edit", p, "--setup", &sid, "--op", &oid, "--tool", &tool.id.0,
+                            "--json",
+                        ])
+                    },
+                )?;
+                let preset_id = project.setups[setup_idx].operations[op_idx]
+                    .preset_id
+                    .clone();
+                Ok(CamConfigCommandOutcome::ToolAssigned {
+                    tool_id: tool.id,
+                    preset_id,
+                })
+            }
             CamConfigCommandRequest::ReplaceOpMachiningSelection {
                 setup_idx,
                 op_idx,
                 sketch_id,
             } => {
-                self.p55_cli_replace_selection(project, model_files, setup_idx, op_idx, &sketch_id)
+                let sid = project.setups[setup_idx].id.clone();
+                let oid = project.setups[setup_idx].operations[op_idx].id.clone();
+                let _ = self.run_cli_project_mutation(
+                    "bdd_cli_p55_sel",
+                    project,
+                    model_files,
+                    "op select --clear --sketches",
+                    |_, p| {
+                        svec(&[
+                            "op",
+                            "select",
+                            p,
+                            "--setup",
+                            &sid,
+                            "--op",
+                            &oid,
+                            "--clear",
+                            "--sketches",
+                            &sketch_id,
+                            "--json",
+                        ])
+                    },
+                )?;
+                let selections = project.setups[setup_idx].operations[op_idx]
+                    .selections
+                    .clone();
+                Ok(CamConfigCommandOutcome::SelectionReplaced { selections })
             }
             CamConfigCommandRequest::PlaceManualHoldingTab {
                 setup_idx,
                 op_idx,
                 s_norm,
                 world_point_mm,
-            } => self.p55_cli_place_manual_tab(
-                project,
-                model_files,
-                setup_idx,
-                op_idx,
-                s_norm,
-                world_point_mm,
-            ),
+            } => {
+                let sid = project.setups[setup_idx].id.clone();
+                let oid = project.setups[setup_idx].operations[op_idx].id.clone();
+                let patch = serde_json::json!({
+                    "tabs": {
+                        "enabled": true,
+                        "placement": { "mode": "manual" },
+                        "manual_anchors": [{
+                            "contour_index": 0,
+                            "s_norm": s_norm,
+                            "world_point_mm": world_point_mm,
+                        }]
+                    }
+                })
+                .to_string();
+                let _ = self.run_cli_project_mutation(
+                    "bdd_cli_p55_tab",
+                    project,
+                    model_files,
+                    "op edit --params-json manual tab",
+                    |_, p| {
+                        svec(&[
+                            "op",
+                            "edit",
+                            p,
+                            "--setup",
+                            &sid,
+                            "--op",
+                            &oid,
+                            "--params-json",
+                            &patch,
+                            "--json",
+                        ])
+                    },
+                )?;
+                Ok(CamConfigCommandOutcome::ManualTabPlaced)
+            }
             CamConfigCommandRequest::ApplySafeMachinabilityFixes => {
-                self.p55_cli_advisor_fixes(project, model_files)
+                let val = self.run_cli_project_mutation(
+                    "bdd_cli_p55_adv",
+                    project,
+                    model_files,
+                    "advisor fix --all",
+                    |_, p| svec(&["advisor", "fix", p, "--all", "--json"]),
+                )?;
+                Ok(CamConfigCommandOutcome::AdvisorFixesApplied {
+                    applied_count: val["applied_count"].as_u64().unwrap_or(0) as usize,
+                })
             }
             CamConfigCommandRequest::SaveDerivedPresetForOp {
                 setup_idx, op_idx, ..
@@ -193,244 +551,6 @@ impl CliDriver {
                 fault,
             } => self.p55_cli_op_fault(project, model_files, setup_idx, op_idx, fault),
         }
-    }
-
-    fn p55_cli_rel_cyl_stock(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        setup_idx: usize,
-        radial_allowance_mm: f64,
-        axial_allowance_mm: f64,
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let setup_id = project.setups[setup_idx].id.clone();
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_cyl", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let rad_s = format!("{radial_allowance_mm:.6}");
-        let ax_s = format!("{axial_allowance_mm:.6}");
-        let out = run_cli_ok(
-            &[
-                "setup",
-                "set-stock",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--mode",
-                "relative-cylinder",
-                "--radial-offset",
-                &rad_s,
-                "--top-offset",
-                &ax_s,
-                "--json",
-            ],
-            "setup set-stock relative-cylinder",
-        )?;
-        let inv: CliInvalidationResp = parse_cli_json(&out, "setup set-stock --json")?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let ds: HashSet<String> = inv.invalidated_setup_ids.into_iter().collect();
-        let do_: HashSet<String> = inv.invalidated_op_ids.into_iter().collect();
-        restore_unaffected_statuses(&mut reloaded, &prev, &ds, &do_);
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::SetupUpdated)
-    }
-
-    fn p55_cli_rel_box_top(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        setup_idx: usize,
-        top_allowance_mm: f64,
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let setup_id = project.setups[setup_idx].id.clone();
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_top", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let top_s = format!("{top_allowance_mm:.6}");
-        let out = run_cli_ok(
-            &[
-                "setup",
-                "set-stock",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--top-offset",
-                &top_s,
-                "--json",
-            ],
-            "setup set-stock --top-offset",
-        )?;
-        let inv: CliInvalidationResp = parse_cli_json(&out, "setup set-stock --json")?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let ds: HashSet<String> = inv.invalidated_setup_ids.into_iter().collect();
-        let do_: HashSet<String> = inv.invalidated_op_ids.into_iter().collect();
-        restore_unaffected_statuses(&mut reloaded, &prev, &ds, &do_);
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::SetupUpdated)
-    }
-
-    fn p55_cli_sim_4axis(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        setup_idx: usize,
-        chuck_diameter_mm: f64,
-        clearance_offset_mm: f64,
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let setup_id = project.setups[setup_idx].id.clone();
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_rot", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let cd_s = format!("{chuck_diameter_mm:.6}");
-        let cl_s = format!("{clearance_offset_mm:.6}");
-        let out = run_cli_ok(
-            &[
-                "setup",
-                "set-rotary",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--mode",
-                "simultaneous",
-                "--chuck-diameter",
-                &cd_s,
-                "--chuck-length",
-                "25",
-                "--clearance-radius",
-                &cl_s,
-                "--json",
-            ],
-            "setup set-rotary simultaneous",
-        )?;
-        let inv: CliInvalidationResp = parse_cli_json(&out, "setup set-rotary --json")?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let ds: HashSet<String> = inv.invalidated_setup_ids.into_iter().collect();
-        let do_: HashSet<String> = inv.invalidated_op_ids.into_iter().collect();
-        restore_unaffected_statuses(&mut reloaded, &prev, &ds, &do_);
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::SetupUpdated)
-    }
-
-    fn p55_cli_upstream_setup(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        setup_idx: usize,
-        change: SetupConfigChange,
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let setup_id = project.setups[setup_idx].id.clone();
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_up", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let args: Vec<String> = match change {
-            SetupConfigChange::StockAllowance => vec![
-                "setup",
-                "set-stock",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--top-offset",
-                "4.5",
-                "--json",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            SetupConfigChange::WorkOrigin => vec![
-                "setup",
-                "set-wcs",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--origin",
-                "stock-box-point",
-                "--anchor",
-                "top-front-left",
-                "--offset",
-                "2,0,0",
-                "--json",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            SetupConfigChange::RotaryConfiguration => vec![
-                "setup",
-                "set-rotary",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--mode",
-                "indexed",
-                "--clearance-radius",
-                "8",
-                "--json",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            SetupConfigChange::TargetBodies => vec![
-                "setup",
-                "set-target-bodies",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--bodies",
-                "0",
-                "--json",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-        };
-        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = run_cli_ok(&arg_refs, "upstream setup config change")?;
-        let inv: CliInvalidationResp = parse_cli_json(&out, "upstream setup --json")?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let ds: HashSet<String> = inv.invalidated_setup_ids.into_iter().collect();
-        let do_: HashSet<String> = inv.invalidated_op_ids.into_iter().collect();
-        restore_unaffected_statuses(&mut reloaded, &prev, &ds, &do_);
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::SetupUpdated)
-    }
-
-    fn p55_cli_post_profile(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        setup_idx: usize,
-        post_profile: &str,
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let setup_id = project.setups[setup_idx].id.clone();
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_post", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let _ = run_cli_ok(
-            &[
-                "setup",
-                "set-post",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--post",
-                post_profile,
-                "--json",
-            ],
-            "setup set-post",
-        )?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        restore_unaffected_statuses(&mut reloaded, &prev, &HashSet::new(), &HashSet::new());
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::SetupUpdated)
     }
 
     fn p55_cli_setup_fault(
@@ -445,260 +565,65 @@ impl CliDriver {
         let s1_id = project
             .setups
             .get(1)
-            .map(|s| s.id.clone())
-            .unwrap_or_else(|| "setup_2".to_string());
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_sfault", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let args: Vec<String> = match fault {
-            SetupConfigFault::SelfCarryoverLink => vec![
-                "setup",
-                "set-stock",
-                &proj_arg,
-                "--setup",
-                &s0_id,
-                "--carryover-from",
-                &s0_id,
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            SetupConfigFault::CyclicCarryoverLink => vec![
-                "setup",
-                "set-stock",
-                &proj_arg,
-                "--setup",
-                &s0_id,
-                "--carryover-from",
-                &s1_id,
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            SetupConfigFault::MissingFixturePinOrigin => vec![
-                "setup",
-                "set-wcs",
-                &proj_arg,
-                "--setup",
-                &s0_id,
-                "--origin",
-                "fixture-pin",
-                "--fixture",
-                "missing_plate",
-                "--pin",
-                "missing_pin",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            SetupConfigFault::BlankPostProfile => vec![
-                "setup", "set-post", &proj_arg, "--setup", &s0_id, "--post", "   ",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            SetupConfigFault::NonFiniteStockTransform => vec![
-                "setup",
-                "set-stock",
-                &proj_arg,
-                "--setup",
-                &s0_id,
-                "--move-x",
-                "NaN",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-        };
-        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = run_cli(&arg_refs);
-        let rejected = !out.success();
-        let error_message = if rejected {
-            format!("{}{}", out.stderr, out.stdout).trim().to_string()
-        } else {
-            format!("unexpectedly succeeded: {}", out.stdout)
-        };
-        let reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let after = SetupConfigSnapshot::from_setup(&reloaded.setups[setup_idx]);
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::SetupFaultRejected(Box::new(
-            P55SetupFaultObs {
-                fault,
-                rejected,
-                error_message,
-                before,
-                after,
+            .map_or_else(|| "setup_2".to_string(), |s| s.id.clone());
+        let (rejected, error_message) = self.run_cli_project_fault_probe(
+            "bdd_cli_p55_sfault",
+            project,
+            model_files,
+            |_, p| match fault {
+                SetupConfigFault::SelfCarryoverLink => svec(&[
+                    "setup",
+                    "set-stock",
+                    p,
+                    "--setup",
+                    &s0_id,
+                    "--carryover-from",
+                    &s0_id,
+                ]),
+                SetupConfigFault::CyclicCarryoverLink => svec(&[
+                    "setup",
+                    "set-stock",
+                    p,
+                    "--setup",
+                    &s0_id,
+                    "--carryover-from",
+                    &s1_id,
+                ]),
+                SetupConfigFault::MissingFixturePinOrigin => svec(&[
+                    "setup",
+                    "set-wcs",
+                    p,
+                    "--setup",
+                    &s0_id,
+                    "--origin",
+                    "fixture-pin",
+                    "--fixture",
+                    "missing_plate",
+                    "--pin",
+                    "missing_pin",
+                ]),
+                SetupConfigFault::BlankPostProfile => {
+                    svec(&["setup", "set-post", p, "--setup", &s0_id, "--post", "   "])
+                }
+                SetupConfigFault::NonFiniteStockTransform => svec(&[
+                    "setup",
+                    "set-stock",
+                    p,
+                    "--setup",
+                    &s0_id,
+                    "--move-x",
+                    "NaN",
+                ]),
             },
-        )))
-    }
-
-    fn p55_cli_create_keepout(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        name: &str,
-        sketch_id: &str,
-        radial_clearance_mm: f64,
-        axial_clearance_mm: f64,
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_kadd", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let rc_s = format!("{radial_clearance_mm:.6}");
-        let ac_s = format!("{axial_clearance_mm:.6}");
-        let out = run_cli_ok(
-            &[
-                "keepout",
-                "add",
-                &proj_arg,
-                "--name",
-                name,
-                "--sketches",
-                sketch_id,
-                "--radial-clearance",
-                &rc_s,
-                "--axial-clearance",
-                &ac_s,
-                "--json",
-            ],
-            "keepout add",
         )?;
-        let parsed: CliKeepOutAddResp = parse_cli_json(&out, "keepout add --json")?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        restore_unaffected_statuses(&mut reloaded, &prev, &HashSet::new(), &HashSet::new());
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::KeepOutCreated {
-            region_id: parsed.keepout.id,
-        })
-    }
-
-    fn p55_cli_keepout_change(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        setup_idx: usize,
-        rough_op_idx: usize,
-        region_id: &str,
-        change: KeepOutChange,
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let setup_id = project.setups[setup_idx].id.clone();
-        let op_id = project.setups[setup_idx].operations[rough_op_idx]
-            .id
-            .clone();
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_kchg", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let args: Vec<String> = match change {
-            KeepOutChange::ClearanceUpdate => vec![
-                "keepout",
-                "edit",
-                &proj_arg,
-                "--id",
-                region_id,
-                "--radial-clearance",
-                "4.5",
-                "--json",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            KeepOutChange::SuppressionToggle => vec![
-                "keepout",
-                "edit",
-                &proj_arg,
-                "--id",
-                region_id,
-                "--suppressed",
-                "true",
-                "--json",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            KeepOutChange::UnlinkFromOperation => vec![
-                "keepout", "unlink", &proj_arg, "--id", region_id, "--setup", &setup_id, "--op",
-                &op_id, "--json",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            KeepOutChange::RemoveSharedRegion => {
-                vec!["keepout", "remove", &proj_arg, "--id", region_id, "--json"]
-                    .into_iter()
-                    .map(str::to_string)
-                    .collect()
-            }
-        };
-        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = run_cli_ok(&arg_refs, "keepout change")?;
-        let inv: CliInvalidationResp = parse_cli_json(&out, "keepout change --json")?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let do_: HashSet<String> = inv.invalidated_op_ids.into_iter().collect();
-        restore_unaffected_statuses(&mut reloaded, &prev, &HashSet::new(), &do_);
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::KeepOutUpdated)
-    }
-
-    fn p55_cli_keepout_all_ops(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        setup_idx: usize,
-        region_id: &str,
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let setup_id = project.setups[setup_idx].id.clone();
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_kall", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let out = run_cli_ok(
-            &[
-                "keepout",
-                "apply-to-setup",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--id",
-                region_id,
-                "--json",
-            ],
-            "keepout apply-to-setup",
-        )?;
-        let inv: CliInvalidationResp = parse_cli_json(&out, "keepout apply-to-setup --json")?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let do_: HashSet<String> = inv.invalidated_op_ids.into_iter().collect();
-        restore_unaffected_statuses(&mut reloaded, &prev, &HashSet::new(), &do_);
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::KeepOutUpdated)
-    }
-
-    fn p55_cli_remove_keepout(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        region_id: &str,
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_krm", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let out = run_cli_ok(
-            &["keepout", "remove", &proj_arg, "--id", region_id, "--json"],
-            "keepout remove",
-        )?;
-        let inv: CliInvalidationResp = parse_cli_json(&out, "keepout remove --json")?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let do_: HashSet<String> = inv.invalidated_op_ids.into_iter().collect();
-        restore_unaffected_statuses(&mut reloaded, &prev, &HashSet::new(), &do_);
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::KeepOutUpdated)
+        let after = SetupConfigSnapshot::from_setup(&project.setups[setup_idx]);
+        Ok(finish_setup_fault_obs(
+            fault,
+            before,
+            after,
+            rejected,
+            error_message,
+        ))
     }
 
     fn p55_cli_keepout_fault(
@@ -709,300 +634,45 @@ impl CliDriver {
         fault: KeepOutFault,
     ) -> Result<CamConfigCommandOutcome, StepError> {
         let before = snapshot_keepout_list(project);
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_kflt", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let args: Vec<String> = match fault {
-            KeepOutFault::DuplicateKeepOutId => vec![
-                "keepout",
-                "add",
-                &proj_arg,
-                "--id",
-                existing_region_id,
-                "--name",
-                "Dup Keep-Out",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            KeepOutFault::UnknownKeepOutId => vec![
-                "keepout",
-                "edit",
-                &proj_arg,
-                "--id",
-                "nonexistent_keepout_id",
-                "--radial-clearance",
-                "2.0",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            KeepOutFault::NegativeKeepOutClearance => vec![
-                "keepout",
-                "edit",
-                &proj_arg,
-                "--id",
-                existing_region_id,
-                "--radial-clearance=-2.5",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-        };
-        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = run_cli(&arg_refs);
-        let rejected = !out.success();
-        let error_message = if rejected {
-            format!("{}{}", out.stderr, out.stdout).trim().to_string()
-        } else {
-            format!("unexpectedly succeeded: {}", out.stdout)
-        };
-        let reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let after = snapshot_keepout_list(&reloaded);
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::KeepOutFaultRejected(
-            P55KeepOutFaultObs {
-                fault,
-                rejected,
-                error_message,
-                before,
-                after,
-            },
+        let (rejected, error_message) =
+            self.run_cli_project_fault_probe("bdd_cli_p55_kflt", project, model_files, |_, p| {
+                match fault {
+                    KeepOutFault::DuplicateKeepOutId => svec(&[
+                        "keepout",
+                        "add",
+                        p,
+                        "--id",
+                        existing_region_id,
+                        "--name",
+                        "Dup Keep-Out",
+                    ]),
+                    KeepOutFault::UnknownKeepOutId => svec(&[
+                        "keepout",
+                        "edit",
+                        p,
+                        "--id",
+                        "nonexistent_keepout_id",
+                        "--radial-clearance",
+                        "2.0",
+                    ]),
+                    KeepOutFault::NegativeKeepOutClearance => svec(&[
+                        "keepout",
+                        "edit",
+                        p,
+                        "--id",
+                        existing_region_id,
+                        "--radial-clearance=-2.5",
+                    ]),
+                }
+            })?;
+        let after = snapshot_keepout_list(project);
+        Ok(finish_keepout_fault_obs(
+            fault,
+            before,
+            after,
+            rejected,
+            error_message,
         ))
-    }
-
-    fn p55_cli_op_stepdown(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        setup_idx: usize,
-        op_idx: usize,
-        stepdown_mm: f64,
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let setup_id = project.setups[setup_idx].id.clone();
-        let op_id = project.setups[setup_idx].operations[op_idx].id.clone();
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_sd", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let sd_s = format!("{stepdown_mm:.6}");
-        let out = run_cli_ok(
-            &[
-                "op",
-                "edit",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--op",
-                &op_id,
-                "--stepdown",
-                &sd_s,
-                "--multiple-depths",
-                "true",
-                "--json",
-            ],
-            "op edit --stepdown",
-        )?;
-        let inv: CliInvalidationResp = parse_cli_json(&out, "op edit --json")?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let do_: HashSet<String> = inv.invalidated_op_ids.into_iter().collect();
-        restore_unaffected_statuses(&mut reloaded, &prev, &HashSet::new(), &do_);
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::OperationUpdated)
-    }
-
-    fn p55_cli_op_stepover(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        setup_idx: usize,
-        op_idx: usize,
-        stepover_mm: f64,
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let setup_id = project.setups[setup_idx].id.clone();
-        let op_id = project.setups[setup_idx].operations[op_idx].id.clone();
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_so", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let so_s = format!("{stepover_mm:.6}");
-        let out = run_cli_ok(
-            &[
-                "op",
-                "edit",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--op",
-                &op_id,
-                "--stepover",
-                &so_s,
-                "--json",
-            ],
-            "op edit --stepover",
-        )?;
-        let inv: CliInvalidationResp = parse_cli_json(&out, "op edit --json")?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let do_: HashSet<String> = inv.invalidated_op_ids.into_iter().collect();
-        restore_unaffected_statuses(&mut reloaded, &prev, &HashSet::new(), &do_);
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::OperationUpdated)
-    }
-
-    fn p55_cli_assign_tool(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        setup_idx: usize,
-        op_idx: usize,
-        tool: &Tool,
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let setup_id = project.setups[setup_idx].id.clone();
-        let op_id = project.setups[setup_idx].operations[op_idx].id.clone();
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_tool", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let out = run_cli_ok(
-            &[
-                "op", "edit", &proj_arg, "--setup", &setup_id, "--op", &op_id, "--tool",
-                &tool.id.0, "--json",
-            ],
-            "op edit --tool",
-        )?;
-        let inv: CliInvalidationResp = parse_cli_json(&out, "op edit --tool --json")?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let do_: HashSet<String> = inv.invalidated_op_ids.into_iter().collect();
-        restore_unaffected_statuses(&mut reloaded, &prev, &HashSet::new(), &do_);
-        let preset_id = reloaded.setups[setup_idx].operations[op_idx]
-            .preset_id
-            .clone();
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::ToolAssigned {
-            tool_id: tool.id.clone(),
-            preset_id,
-        })
-    }
-
-    fn p55_cli_replace_selection(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        setup_idx: usize,
-        op_idx: usize,
-        sketch_id: &str,
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let setup_id = project.setups[setup_idx].id.clone();
-        let op_id = project.setups[setup_idx].operations[op_idx].id.clone();
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_sel", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let out = run_cli_ok(
-            &[
-                "op",
-                "select",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--op",
-                &op_id,
-                "--clear",
-                "--sketches",
-                sketch_id,
-                "--json",
-            ],
-            "op select --clear --sketches",
-        )?;
-        let inv: CliInvalidationResp = parse_cli_json(&out, "op select --json")?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let do_: HashSet<String> = inv.invalidated_op_ids.into_iter().collect();
-        restore_unaffected_statuses(&mut reloaded, &prev, &HashSet::new(), &do_);
-        let selections = reloaded.setups[setup_idx].operations[op_idx]
-            .selections
-            .clone();
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::SelectionReplaced { selections })
-    }
-
-    fn p55_cli_place_manual_tab(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        setup_idx: usize,
-        op_idx: usize,
-        s_norm: f64,
-        world_point_mm: [f64; 3],
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let setup_id = project.setups[setup_idx].id.clone();
-        let op_id = project.setups[setup_idx].operations[op_idx].id.clone();
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_tab", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let patch = serde_json::json!({
-            "tabs": {
-                "enabled": true,
-                "placement": { "mode": "manual" },
-                "manual_anchors": [{
-                    "contour_index": 0,
-                    "s_norm": s_norm,
-                    "world_point_mm": world_point_mm,
-                }]
-            }
-        })
-        .to_string();
-        let out = run_cli_ok(
-            &[
-                "op",
-                "edit",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--op",
-                &op_id,
-                "--params-json",
-                &patch,
-                "--json",
-            ],
-            "op edit --params-json manual tab",
-        )?;
-        let inv: CliInvalidationResp = parse_cli_json(&out, "op edit --params-json --json")?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let do_: HashSet<String> = inv.invalidated_op_ids.into_iter().collect();
-        restore_unaffected_statuses(&mut reloaded, &prev, &HashSet::new(), &do_);
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::ManualTabPlaced)
-    }
-
-    fn p55_cli_advisor_fixes(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<CamConfigCommandOutcome, StepError> {
-        let prev = snapshot_statuses(project);
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_adv", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
-        let out = run_cli_ok(
-            &["advisor", "fix", &proj_arg, "--all", "--json"],
-            "advisor fix --all",
-        )?;
-        let parsed: AdvisorFixReportJson = parse_cli_json(&out, "advisor fix --json")?;
-        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-        let do_: HashSet<String> = parsed.invalidated_op_ids.into_iter().collect();
-        restore_unaffected_statuses(&mut reloaded, &prev, &HashSet::new(), &do_);
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::AdvisorFixesApplied {
-            applied_count: parsed.applied_count,
-        })
     }
 
     fn p55_cli_save_derived_preset(
@@ -1059,7 +729,7 @@ impl CliDriver {
             ],
             "op edit --preset --clear-overrides",
         )?;
-        let inv: CliInvalidationResp = parse_cli_json(&edit_out, "op edit --preset --json")?;
+        let inv: OpEditCliJson = parse_cli_json(&edit_out, "op edit --preset --json")?;
         let mut reloaded = ProjectDocument::load_from_path(&proj_path)
             .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
         let do_: HashSet<String> = inv.invalidated_op_ids.into_iter().collect();
@@ -1081,82 +751,54 @@ impl CliDriver {
         let before_op_count = project.setups[setup_idx].operations.len();
         let setup_id = project.setups[setup_idx].id.clone();
         let op_id = project.setups[setup_idx].operations[op_idx].id.clone();
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_oflt", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
         let drill_id = first_builtin_drill_id()?;
-        let args: Vec<String> = match fault {
-            OpConfigFault::IncompatibleCutterKind => vec![
-                "op", "edit", &proj_arg, "--setup", &setup_id, "--op", &op_id, "--tool", &drill_id,
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            OpConfigFault::DuplicateOperationId => vec![
-                "op",
-                "add",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--strategy",
-                "pocket-2d",
-                "--id",
-                &op_id,
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            OpConfigFault::OutOfRangeOperationIndex => vec![
-                "op",
-                "edit",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--op",
-                "99",
-                "--stepdown",
-                "1.5",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            OpConfigFault::NonFiniteFeedrateOverride => vec![
-                "op", "edit", &proj_arg, "--setup", &setup_id, "--op", &op_id, "--feed", "NaN",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            OpConfigFault::BlankOperationName => vec![
-                "op", "edit", &proj_arg, "--setup", &setup_id, "--op", &op_id, "--name", "   ",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-        };
-        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = run_cli(&arg_refs);
-        let rejected = !out.success();
-        let error_message = if rejected {
-            format!("{}{}", out.stderr, out.stdout).trim().to_string()
-        } else {
-            format!("unexpectedly succeeded: {}", out.stdout)
-        };
-        let reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
+        let (rejected, error_message) =
+            self.run_cli_project_fault_probe("bdd_cli_p55_oflt", project, model_files, |_, p| {
+                match fault {
+                    OpConfigFault::IncompatibleCutterKind => svec(&[
+                        "op", "edit", p, "--setup", &setup_id, "--op", &op_id, "--tool", &drill_id,
+                    ]),
+                    OpConfigFault::DuplicateOperationId => svec(&[
+                        "op",
+                        "add",
+                        p,
+                        "--setup",
+                        &setup_id,
+                        "--strategy",
+                        "pocket-2d",
+                        "--id",
+                        &op_id,
+                    ]),
+                    OpConfigFault::OutOfRangeOperationIndex => svec(&[
+                        "op",
+                        "edit",
+                        p,
+                        "--setup",
+                        &setup_id,
+                        "--op",
+                        "99",
+                        "--stepdown",
+                        "1.5",
+                    ]),
+                    OpConfigFault::NonFiniteFeedrateOverride => svec(&[
+                        "op", "edit", p, "--setup", &setup_id, "--op", &op_id, "--feed", "NaN",
+                    ]),
+                    OpConfigFault::BlankOperationName => svec(&[
+                        "op", "edit", p, "--setup", &setup_id, "--op", &op_id, "--name", "   ",
+                    ]),
+                }
+            })?;
         let after_op =
-            OperationConfigSnapshot::from_operation(&reloaded.setups[setup_idx].operations[op_idx]);
-        let after_op_count = reloaded.setups[setup_idx].operations.len();
-        *project = reloaded;
-        Ok(CamConfigCommandOutcome::OpFaultRejected(Box::new(
-            P55OpFaultObs {
-                fault,
-                rejected,
-                error_message,
-                before_op,
-                after_op,
-                before_op_count,
-                after_op_count,
-            },
-        )))
+            OperationConfigSnapshot::from_operation(&project.setups[setup_idx].operations[op_idx]);
+        let after_op_count = project.setups[setup_idx].operations.len();
+        Ok(finish_op_fault_obs(
+            fault,
+            before_op,
+            after_op,
+            before_op_count,
+            after_op_count,
+            rejected,
+            error_message,
+        ))
     }
 }

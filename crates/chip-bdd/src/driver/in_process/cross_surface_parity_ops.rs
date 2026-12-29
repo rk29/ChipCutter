@@ -2,144 +2,31 @@
 //! scenarios (explicit multi-part exclusion, canonical cutter defaults, unified stepover updates,
 //! domain parser validation, sample catalog slugs, 1-2-3 block duplication, and plate-clamp overhang).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use chip_cam::{BoxAnchor27, FixtureKind, FixturePlateClamp, GridCoord, HeightSpec};
-use chip_demos::{GALLERY_CATALOG, SAMPLE_CATALOG, SampleCatalog};
 use chip_math::{EvalContext, ParamLength};
 use chip_project::{
     ModelEntry, ModelRole, ProjectCommand, ProjectDocument, ProjectSession, compute_sha256_hex,
 };
-use chip_tools::{CutterGeometry, CutterKind, Tool, derive_preset_for_material};
+use chip_tools::{CutterKind, derive_preset_for_material};
 
 use super::InProcessDriver;
 use crate::{
     driver::{
         cross_surface_parity_types::{
-            CrossSurfaceParityOutcome, CrossSurfaceParityRequest, P50Block123DupObs,
-            P50ParamRejectOutcome, P50SampleCatalogObs, P50SecondPartImportObs,
-            extract_effective_stepover_mm,
+            CrossSurfaceParityOutcome, CrossSurfaceParityRequest, P50ParamRejectOutcome,
+            P50SecondPartImportObs, extract_effective_stepover_mm,
         },
         load_part_cads_from_files,
     },
     registry::StepError,
-    steps::params::{DefaultCutterKind, InvalidCamParamKind},
+    steps::params::InvalidCamParamKind,
 };
 
-/// Shared pure-data sample catalog consistency audit used across `InProcess` and `Gui` drivers.
-#[must_use]
-pub(crate) fn audit_gallery_vs_sample_catalog() -> P50SampleCatalogObs {
-    let mut seen_canonical = BTreeSet::new();
-    let mut drift_errors = Vec::new();
-    let mut aliases_checked = 0usize;
-    let mut all_aliases_resolved = true;
-
-    for gallery_entry in GALLERY_CATALOG {
-        let id = gallery_entry.id;
-        let spec = id.spec();
-        if !seen_canonical.insert(spec.canonical_slug) {
-            drift_errors.push(format!(
-                "duplicate canonical slug '{}' in GALLERY_CATALOG",
-                spec.canonical_slug
-            ));
-        }
-        if SampleCatalog::find_by_slug(spec.canonical_slug) != Some(id) {
-            drift_errors.push(format!(
-                "canonical slug '{}' did not resolve back to {:?}",
-                spec.canonical_slug, id
-            ));
-        }
-        for &alias in spec.aliases {
-            aliases_checked += 1;
-            if SampleCatalog::find_by_slug(alias) != Some(id) {
-                all_aliases_resolved = false;
-                drift_errors.push(format!(
-                    "legacy alias '{alias}' did not resolve to {:?}",
-                    id
-                ));
-            }
-        }
-    }
-
-    // Also audit every non-gallery catalog entry's canonical slug & aliases.
-    for spec in SAMPLE_CATALOG {
-        if SampleCatalog::find_by_slug(spec.canonical_slug) != Some(spec.id) {
-            drift_errors.push(format!(
-                "catalog slug '{}' failed reverse lookup",
-                spec.canonical_slug
-            ));
-        }
-        for &alias in spec.aliases {
-            aliases_checked += 1;
-            if SampleCatalog::find_by_slug(alias) != Some(spec.id) {
-                all_aliases_resolved = false;
-                drift_errors.push(format!(
-                    "catalog alias '{alias}' failed lookup for {:?}",
-                    spec.id
-                ));
-            }
-        }
-    }
-
-    P50SampleCatalogObs {
-        gallery_count: GALLERY_CATALOG.len(),
-        canonical_slug_count: SAMPLE_CATALOG.len(),
-        unique_canonical_slugs: seen_canonical.len(),
-        aliases_checked,
-        all_aliases_resolved,
-        drift_errors,
-    }
-}
-
-/// Shared helper to summarize `SetupBlock123` fixture count and X-offset separation.
-pub(crate) fn summarize_block123_duplication(
-    project: &ProjectDocument,
-    setup_idx: usize,
-) -> Result<P50Block123DupObs, StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup[{setup_idx}]")))?;
-    let mut xs: Vec<f64> = Vec::new();
-    for fix in &setup.fixtures {
-        if let FixtureKind::SetupBlock123(spec) = &fix.kind {
-            xs.push(spec.anchor_xy[0].value_mm);
-        }
-    }
-    let orig_x = xs.first().copied().unwrap_or(0.0);
-    let dup_x = xs.get(1).copied().unwrap_or(orig_x);
-    Ok(P50Block123DupObs {
-        block123_count: xs.len(),
-        original_offset_x_mm: orig_x,
-        duplicate_offset_x_mm: dup_x,
-        delta_x_mm: (dup_x - orig_x).abs(),
-    })
-}
-
-/// Builds a canonical default tool via `CutterGeometry::default_for_kind` for `cutter` and `dia`.
-pub(crate) fn build_default_cutter_tool(
-    project: &ProjectDocument,
-    cutter: DefaultCutterKind,
-    diameter_mm: f64,
-) -> Tool {
-    let kind = cutter.to_cutter_kind();
-    let next_num = project
-        .tools
-        .iter()
-        .map(|t| t.tool_number)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let geometry = CutterGeometry::default_for_kind(kind, diameter_mm);
-    let stickout_length_mm = geometry.default_stickout_length_mm();
-    crate::builders::tools::custom_tool(
-        &format!("p50_default_t{next_num}"),
-        next_num,
-        format!("T{next_num} {:.2}mm {}", diameter_mm, kind.label()),
-        stickout_length_mm,
-        geometry,
-    )
-}
+pub(crate) use crate::workflows::surface_coverage::{
+    audit_gallery_vs_sample_catalog, build_default_cutter_tool, summarize_block123_duplication,
+};
 
 impl InProcessDriver {
     pub(super) fn p50_execute_impl(

@@ -8,8 +8,7 @@ use std::collections::BTreeMap;
 use chip_cad::CadDocument;
 use chip_cam::{
     FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, GrainDirectionRule, GridCoord,
-    MirrorPlane, PartPatternSpec, PartSelector, RotaryFixturePreset, SetupModelTransform,
-    SheetNestQuantity, SheetNestSpec,
+    PartSelector, RotaryFixturePreset, SetupModelTransform, SheetNestQuantity, SheetNestSpec,
 };
 use chip_math::ParamLength;
 use chip_project::{
@@ -34,50 +33,9 @@ use crate::{
     },
 };
 
-pub(crate) fn build_p56_mirror_xy_specs(
-    setup: &chip_cam::Setup,
-    model_id: &str,
-    offset_mm: f64,
-) -> Vec<PartPatternSpec> {
-    let source = PartSelector::whole_model(model_id);
-    let mut n = 1usize;
-    let (pid_x, pid_y, pid_xy) = loop {
-        let x = format!("mirror_x_{n}");
-        let y = format!("mirror_y_{n}");
-        let xy = format!("mirror_xy_{n}");
-        let used = setup.part_patterns.iter().any(|p| {
-            let id = p.pattern_id();
-            id == x || id == y || id == xy
-        });
-        if !used {
-            break (x, y, xy);
-        }
-        n += 1;
-    };
-    vec![
-        PartPatternSpec::Mirror {
-            pattern_id: pid_x.clone(),
-            source: source.clone(),
-            plane: MirrorPlane::Yz,
-            offset_mm,
-            keep_original: true,
-        },
-        PartPatternSpec::Mirror {
-            pattern_id: pid_y,
-            source: source.clone(),
-            plane: MirrorPlane::Xz,
-            offset_mm,
-            keep_original: true,
-        },
-        PartPatternSpec::Mirror {
-            pattern_id: pid_xy,
-            source: source.with_instance(format!("{pid_x}_mirror_x")),
-            plane: MirrorPlane::Xz,
-            offset_mm,
-            keep_original: true,
-        },
-    ]
-}
+pub(crate) use crate::workflows::workholding_placement::{
+    build_mirror_xy_pattern_specs as build_p56_mirror_xy_specs, collect_plate_wizard_op_ids,
+};
 
 pub(crate) fn build_p56_fixture_fault_cmd(
     doc: &ProjectDocument,
@@ -795,28 +753,4 @@ impl InProcessDriver {
         self.finish_p56_session(project, session);
         Ok(WorkholdingPlacementCommandOutcome::Undone { label })
     }
-}
-
-pub(crate) fn collect_plate_wizard_op_ids(
-    project: &ProjectDocument,
-    report: &chip_project::FixturePlateApplyReport,
-) -> Vec<String> {
-    let mut ids = Vec::new();
-    for s_idx in [
-        report.vise_prep_setup_idx,
-        Some(report.setup1_idx),
-        Some(report.setup2_idx),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if let Some(setup) = project.setups.get(s_idx) {
-            for op in &setup.operations {
-                if !ids.contains(&op.id) {
-                    ids.push(op.id.clone());
-                }
-            }
-        }
-    }
-    ids
 }

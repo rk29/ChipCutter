@@ -17,8 +17,8 @@ use crate::{
     },
     registry::{StepError, StepRegistry},
     steps::params::{
-        SimCleanOutcome, SimDiagSeverity, SimDiagnosticKind, SimResolutionTier, SimScope,
-        UserSimBackend, UserSimEngine,
+        SimCleanOutcome, SimCollisionKind, SimDiagSeverity, SimReachFaultKind, SimResolutionTier,
+        SimScope, UserSimBackend, UserSimEngine,
     },
     template::StepArgs,
     world::BddWorld,
@@ -60,8 +60,12 @@ pub fn register(reg: &mut StepRegistry) {
 
     // Shared canonical simulation diagnostic & clean-pass Then assertions
     reg.then_template(
-        "{engine:SimScope} stock simulation reports {severity:SimDiagSeverity} {diag:SimDiagnosticKind} diagnostic(s)",
-        then_stock_sim_reports_diagnostic,
+        "{engine:SimScope} stock simulation reports {severity:SimDiagSeverity} {diag:SimCollisionKind} diagnostic(s)",
+        then_stock_sim_reports_collision,
+    );
+    reg.then_template(
+        "{engine:SimScope} stock simulation reports {severity:SimDiagSeverity} {diag:SimReachFaultKind} diagnostic(s)",
+        then_stock_sim_reports_reach_fault,
     );
     reg.then_template(
         "{engine:SimScope} stock simulation reports zero {outcome:SimCleanOutcome}",
@@ -653,45 +657,62 @@ fn then_stock_sim_zero_fixture_collisions(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-fn then_stock_sim_reports_diagnostic(
+fn then_stock_sim_reports_collision(
     world: &mut BddWorld,
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let _engine: SimScope = args.param("engine")?;
     let severity: SimDiagSeverity = args.param("severity")?;
-    let diag: SimDiagnosticKind = args.param("diag")?;
+    let diag: SimCollisionKind = args.param("diag")?;
 
-    // Every diagnostic kind except `FluteReach` strictly requires critical severity.
-    if diag != SimDiagnosticKind::FluteReach && severity == SimDiagSeverity::Any {
+    if severity == SimDiagSeverity::Any {
         return Err(StepError::InvalidParameter(format!(
             "diagnostic `{diag:?}` requires critical severity qualifier"
         )));
     }
 
     match diag {
-        SimDiagnosticKind::FixtureCollision => then_stock_sim_critical_fixture_collision(world),
-        SimDiagnosticKind::RapidCrash => {
+        SimCollisionKind::FixtureCollision => then_stock_sim_critical_fixture_collision(world),
+        SimCollisionKind::RapidCrash => {
             super::volumetric_and_collision::then_sim_reports_critical_rapid_crash(world)
         }
-        SimDiagnosticKind::TargetPartGouge => {
+        SimCollisionKind::TargetPartGouge => {
             super::volumetric_and_collision::then_sim_reports_critical_target_gouge(world)
         }
-        SimDiagnosticKind::ToolHolderCollision => {
+        SimCollisionKind::ToolHolderCollision => {
             super::volumetric_and_collision::then_sim_reports_critical_holder_collision(world)
         }
-        SimDiagnosticKind::FluteReach => {
-            super::volumetric_and_collision::then_sim_reports_flute_reach_diagnostic(world)
-        }
-        SimDiagnosticKind::ChuckCollision => {
+        SimCollisionKind::ChuckCollision => {
             super::volumetric_and_collision::then_rotary_chuck_sim_reports_critical_collision(world)
         }
-        SimDiagnosticKind::UnsafePlunge => {
+    }
+}
+
+fn then_stock_sim_reports_reach_fault(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let _engine: SimScope = args.param("engine")?;
+    let severity: SimDiagSeverity = args.param("severity")?;
+    let diag: SimReachFaultKind = args.param("diag")?;
+
+    if diag != SimReachFaultKind::FluteReach && severity == SimDiagSeverity::Any {
+        return Err(StepError::InvalidParameter(format!(
+            "diagnostic `{diag:?}` requires critical severity qualifier"
+        )));
+    }
+
+    match diag {
+        SimReachFaultKind::FluteReach => {
+            super::volumetric_and_collision::then_sim_reports_flute_reach_diagnostic(world)
+        }
+        SimReachFaultKind::UnsafePlunge => {
             crate::steps::cam_boundaries::then_thread_mill_no_pilot_flags_unsafe_plunge(world)
         }
-        SimDiagnosticKind::NeckReachCollision => {
+        SimReachFaultKind::NeckReachCollision => {
             crate::steps::cam_boundaries::then_undercut_missing_preslot_flags_neck_collisions(world)
         }
-        SimDiagnosticKind::ShankCollision => {
+        SimReachFaultKind::ShankCollision => {
             super::gpu_and_scrub::then_volumetric_reports_critical_shank_collision(world)
         }
     }

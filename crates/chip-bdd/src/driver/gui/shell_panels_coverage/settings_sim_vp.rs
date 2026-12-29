@@ -442,22 +442,10 @@ fn prepare_split_tool_gcode_workspace(
         for (op_idx, tool) in tools.iter().take(2).enumerate() {
             let mut op = app.project().setups[0].operations[op_idx].clone();
             op.tool_id = Some(tool.id.clone());
-            let _ = app.execute_project_command_headless(
-                chip_project::ProjectCommand::UpdateOperationConfig {
-                    setup_idx: 0,
-                    op_idx,
-                    operation: Box::new(op),
-                    undo_label: None,
-                    embed_tools: Vec::new(),
-                },
-            );
+            crate::driver::gui::precondition_seeders::seed_operation_config(app, 0, op_idx, op);
         }
     }
-    let _ =
-        app.execute_project_command_headless(chip_project::ProjectCommand::SetSetupPostProfile {
-            setup_idx: 0,
-            post_profile: "grbl".to_string(),
-        });
+    crate::driver::gui::precondition_seeders::seed_setup_post_profile(app, 0, "grbl");
     {
         let _permit = super::GuiWorkerPermit::acquire();
         app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
@@ -521,11 +509,7 @@ pub(super) fn run_gcode_preview_tabs_and_profile(
     cap.post_inspector_action_emitted = app.post_profile_inspector_modal_mut().open;
     app.close_all_modals();
 
-    let _ =
-        app.execute_project_command_headless(chip_project::ProjectCommand::SetSetupPostProfile {
-            setup_idx: 0,
-            post_profile: "linuxcnc".to_string(),
-        });
+    crate::driver::gui::precondition_seeders::seed_setup_post_profile(app, 0, "linuxcnc");
     app.gcode_panel_mut().invalidate_preview();
     let (_, _, v_lc) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::GCodePreview);
@@ -675,15 +659,7 @@ fn ensure_simulated_setup(app: &mut ChipCutterApp, ctx: &egui::Context) -> Resul
             for (op_idx, tool) in tools.iter().take(2).enumerate() {
                 let mut op = app.project().setups[0].operations[op_idx].clone();
                 op.tool_id = Some(tool.id.clone());
-                let _ = app.execute_project_command_headless(
-                    chip_project::ProjectCommand::UpdateOperationConfig {
-                        setup_idx: 0,
-                        op_idx,
-                        operation: Box::new(op),
-                        undo_label: None,
-                        embed_tools: Vec::new(),
-                    },
-                );
+                crate::driver::gui::precondition_seeders::seed_operation_config(app, 0, op_idx, op);
             }
         }
         app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
@@ -1195,14 +1171,7 @@ pub(super) fn run_viewport_extended_modes(
         rp.axial_boundary.start_angle_deg = -45.0;
         rp.axial_boundary.end_angle_deg = 135.0;
     }
-    let _ =
-        app.execute_project_command_headless(chip_project::ProjectCommand::UpdateOperationConfig {
-            setup_idx: 0,
-            op_idx: rot_op_idx,
-            operation: Box::new(rot_op),
-            undo_label: None,
-            embed_tools: Vec::new(),
-        });
+    crate::driver::gui::precondition_seeders::seed_operation_config(app, 0, rot_op_idx, rot_op);
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: rot_op_idx,

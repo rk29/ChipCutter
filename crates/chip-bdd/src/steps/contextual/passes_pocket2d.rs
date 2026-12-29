@@ -22,51 +22,65 @@ use crate::{
     registry::StepError,
     steps::{
         cam_boundaries::BoundaryGenWarnKind,
-        params::{CavityEntryMode, OpPassModifier},
+        params::{CavityEntryMode, PocketFinishAndRestModifier, PocketStrategyModifier},
     },
     world::BddWorld,
 };
 
-/// Dispatches `pocket_2d_strategies.feature` [`OpPassModifier`] variants on the active operation.
+/// Dispatches `pocket_2d_strategies.feature` [`PocketStrategyModifier`] variants on the active operation.
 pub(super) fn apply_pocket_strategy_modifier(
     world: &mut BddWorld,
-    modifier: OpPassModifier,
+    modifier: PocketStrategyModifier,
 ) -> Result<(), StepError> {
     match modifier {
-        OpPassModifier::OpenChannelContourParallel => {
+        PocketStrategyModifier::OpenChannelContourParallel => {
             apply_open_channel_strategy(world, OpenChannelKind::ContourParallel)
         }
-        OpPassModifier::OpenChannelZigZag => {
+        PocketStrategyModifier::OpenChannelZigZag => {
             apply_open_channel_strategy(world, OpenChannelKind::ZigZag)
         }
-        OpPassModifier::OpenChannelAdaptive => {
+        PocketStrategyModifier::OpenChannelAdaptive => {
             apply_open_channel_strategy(world, OpenChannelKind::Adaptive)
         }
-        OpPassModifier::ZigZagAxisAlignedPocket => apply_zig_zag_pocket(world, false),
-        OpPassModifier::ZigZagAngledPocket => apply_zig_zag_pocket(world, true),
-        OpPassModifier::PocketWithWallFinishLeadsAndAllowance => {
-            apply_wall_finish_pocket(world, true)
-        }
-        OpPassModifier::PocketWithoutWallFinish => apply_wall_finish_pocket(world, false),
-        OpPassModifier::EvenStepdownMinimumRetractPocket => apply_multi_depth_pocket(world, true),
-        OpPassModifier::UnevenStepdownFullClearancePocket => apply_multi_depth_pocket(world, false),
-        OpPassModifier::AnalyticalPreviousToolRestPocket => {
-            apply_analytical_previous_tool_rest_pocket(world)
-        }
-        OpPassModifier::AdaptiveClimbWithChipThinning => {
+        PocketStrategyModifier::ZigZagAxisAlignedPocket => apply_zig_zag_pocket(world, false),
+        PocketStrategyModifier::ZigZagAngledPocket => apply_zig_zag_pocket(world, true),
+        PocketStrategyModifier::AdaptiveClimbWithChipThinning => {
             apply_adaptive_option_pocket(world, AdaptiveOptionCase::ClimbThinned)
         }
-        OpPassModifier::AdaptiveConventionalWithoutChipThinning => {
+        PocketStrategyModifier::AdaptiveConventionalWithoutChipThinning => {
             apply_adaptive_option_pocket(world, AdaptiveOptionCase::ConventionalNominal)
         }
-        OpPassModifier::AdaptiveBothWaysWithMicroLift => {
+        PocketStrategyModifier::AdaptiveBothWaysWithMicroLift => {
             apply_adaptive_option_pocket(world, AdaptiveOptionCase::BothWaysMicroLift)
         }
-        OpPassModifier::EmptySelectionPocket => apply_empty_selection_pocket(world),
-        OpPassModifier::OversizedStepoverPocket => apply_oversized_stepover_pocket(world),
-        other => Err(StepError::InvalidParameter(format!(
-            "unsupported pocket strategy modifier `{other:?}`"
-        ))),
+    }
+}
+
+/// Dispatches `pocket_2d_strategies.feature` [`PocketFinishAndRestModifier`] variants on the active operation.
+pub(super) fn apply_pocket_finish_and_rest_modifier(
+    world: &mut BddWorld,
+    modifier: PocketFinishAndRestModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        PocketFinishAndRestModifier::PocketWithWallFinishLeadsAndAllowance => {
+            apply_wall_finish_pocket(world, true)
+        }
+        PocketFinishAndRestModifier::PocketWithoutWallFinish => {
+            apply_wall_finish_pocket(world, false)
+        }
+        PocketFinishAndRestModifier::EvenStepdownMinimumRetractPocket => {
+            apply_multi_depth_pocket(world, true)
+        }
+        PocketFinishAndRestModifier::UnevenStepdownFullClearancePocket => {
+            apply_multi_depth_pocket(world, false)
+        }
+        PocketFinishAndRestModifier::AnalyticalPreviousToolRestPocket => {
+            apply_analytical_previous_tool_rest_pocket(world)
+        }
+        PocketFinishAndRestModifier::EmptySelectionPocket => apply_empty_selection_pocket(world),
+        PocketFinishAndRestModifier::OversizedStepoverPocket => {
+            apply_oversized_stepover_pocket(world)
+        }
     }
 }
 

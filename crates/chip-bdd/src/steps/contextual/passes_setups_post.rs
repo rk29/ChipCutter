@@ -31,7 +31,7 @@ use crate::{
     steps::{
         common::{make_rect_sketch, sketch_layer_all},
         keepout_reach::{IndexedFixtureAvoidState, RapidAvoidState, RotaryAxialKeepoutState},
-        params::{OpPassModifier, SetupKind, StockPreset},
+        params::{SetupKind, StockPreset, VCarveAndSetupRegionModifier},
     },
     world::BddWorld,
 };
@@ -487,7 +487,8 @@ fn attach_bridge_toe_clamp_across_rapids(world: &mut BddWorld) -> Result<(), Ste
             .map(|(n, b)| (n.as_str(), b.as_slice()));
         let extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
         let mut base_cache = ToolpathCache::new(16);
-        let base_batch = world.driver.generate_project_all_setups(
+        let base_batch = crate::workflows::cam_config::generate_project_all_setups(
+            world.driver.as_mut(),
             &mut project,
             cad_doc,
             &mut base_cache,
@@ -834,16 +835,22 @@ pub(super) fn apply_keepout_preset(
 
 // ── 4. Setups & Post Operation Pass Modifiers ────────────────────────────────────────────────────
 
-/// Dispatches `setups/` and `post/` [`OpPassModifier`] variants onto the active contextual setup
-/// and operation.
+/// Dispatches `setups/` and `post/` [`VCarveAndSetupRegionModifier`] variants onto the active
+/// contextual setup and operation.
 pub(super) fn apply_setups_post_pass_modifier(
     world: &mut BddWorld,
-    modifier: OpPassModifier,
+    modifier: VCarveAndSetupRegionModifier,
 ) -> Result<(), StepError> {
     match modifier {
-        OpPassModifier::SharedFacePocketRegion => apply_shared_face_pocket_region(world),
-        OpPassModifier::TwoZoneAcrossStockPockets => apply_two_zone_across_stock_pockets(world),
-        OpPassModifier::CentralThroughCutPocket => apply_central_through_cut_pocket(world),
+        VCarveAndSetupRegionModifier::SharedFacePocketRegion => {
+            apply_shared_face_pocket_region(world)
+        }
+        VCarveAndSetupRegionModifier::TwoZoneAcrossStockPockets => {
+            apply_two_zone_across_stock_pockets(world)
+        }
+        VCarveAndSetupRegionModifier::CentralThroughCutPocket => {
+            apply_central_through_cut_pocket(world)
+        }
         other => Err(StepError::InvalidParameter(format!(
             "unexpected setups/post pass modifier: {other:?}"
         ))),

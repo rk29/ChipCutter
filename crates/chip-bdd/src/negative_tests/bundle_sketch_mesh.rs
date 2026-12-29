@@ -22,9 +22,9 @@ use crate::{
             verify_oversized_3mf_rejection, verify_periodic_housing_surfaces_and_bounds,
         },
         params::{
-            CadMeasurementMetric, ChipzPackFault, ChipzUnpackFault, ImportAssetKind,
-            SampleCategoryKind, SimDiagnosticKind, SketchPrimitiveKind, StepRevisionChange,
-            TimelineScrubPoint, UserSimBackend, UserSimEngine,
+            CadMeasurementMetric, ChipzPackFault, ChipzUnpackFault, ImportCadMeshAssetKind,
+            ImportVectorToolAssetKind, SampleCategoryKind, SimReachFaultKind, SketchPrimitiveKind,
+            StepRevisionChange, TimelineScrubPoint, UserSimBackend, UserSimEngine,
         },
         project_bundles_and_imports::verify_bundle_security_rejection,
         simulation::gpu_and_scrub::{
@@ -79,10 +79,12 @@ fn assert_param_strict_kebab<T: StepParam + std::fmt::Debug>(expected_tokens: &[
 
 #[test]
 fn p44_m4_step_params_enforce_strict_kebab_case_and_reject_invalid_tokens() {
-    assert_param_strict_kebab::<ImportAssetKind>(&[
+    assert_param_strict_kebab::<ImportCadMeshAssetKind>(&[
         "3mf-native-units",
         "3mf-multi-object",
         "obj-ngon-mesh",
+    ]);
+    assert_param_strict_kebab::<ImportVectorToolAssetKind>(&[
         "dxf-arcs-splines-blocks",
         "svg-nested-transforms",
         "fusion-360-json-library",
@@ -114,7 +116,7 @@ fn p44_m4_step_params_enforce_strict_kebab_case_and_reject_invalid_tokens() {
     ]);
     assert_param_strict_kebab::<UserSimEngine>(&["top-down-25d", "volumetric-3d", "rotary-4-axis"]);
     assert_param_strict_kebab::<UserSimBackend>(&["auto", "cpu", "gpu"]);
-    assert_param_strict_kebab::<SimDiagnosticKind>(&["shank-collision"]);
+    assert_param_strict_kebab::<SimReachFaultKind>(&["shank-collision"]);
     assert_param_strict_kebab::<TimelineScrubPoint>(&["midpoint", "end", "crash-timestamp"]);
     assert_param_strict_kebab::<ModelArchetype>(&["torus-cone-fillet-housing"]);
 }

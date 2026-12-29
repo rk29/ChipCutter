@@ -223,7 +223,8 @@ fn when_configure_valid_rotary_cuts(world: &mut BddWorld) -> Result<(), StepErro
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let batch = world.driver.generate_project_all_setups(
+    let batch = crate::workflows::cam_config::generate_project_all_setups(
+        world.driver.as_mut(),
         &mut project,
         doc,
         &mut world.toolpath_cache,
@@ -339,7 +340,8 @@ pub(super) fn when_configure_clamp_strike_pass(world: &mut BddWorld) -> Result<(
     op_clamp.passes.multiple_depths = false;
     setup.operations.push(op_clamp);
 
-    let batch = world.driver.generate_project_all_setups(
+    let batch = crate::workflows::cam_config::generate_project_all_setups(
+        world.driver.as_mut(),
         &mut proj,
         doc,
         &mut world.toolpath_cache,
@@ -443,7 +445,8 @@ fn when_configure_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErr
         setup.operations.push(op_spoil);
     }
 
-    let batch = world.driver.generate_project_all_setups(
+    let batch = crate::workflows::cam_config::generate_project_all_setups(
+        world.driver.as_mut(),
         &mut proj,
         doc,
         &mut world.toolpath_cache,

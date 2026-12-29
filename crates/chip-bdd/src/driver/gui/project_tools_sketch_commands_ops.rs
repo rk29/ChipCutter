@@ -1,16 +1,16 @@
 //! `GuiDriver` implementations routing Project Properties, Material Presets, Machine Swap,
 //! Embedded Project Tool Library, 2D Sketches, Typography, Vector Import, Layer Transforms, and
-//! interactive Undo through live `ChipCutterApp` headless command execution
-//! (`execute_project_command_with_context_headless`, `set_sketch_visibility_headless`, and
-//! `undo_headless`).
+//! interactive Undo through live `ChipCutterApp` UI-panel & modal headless hooks.
 
 use std::{collections::BTreeMap, sync::Arc};
 
 use chip_cad::CadDocument;
-use chip_project::{
-    CommandOutcome, ProjectCommand, ProjectDocument, SketchEntityInsert, ToolpathCache,
+use chip_math::ParamLength;
+use chip_project::{ProjectDocument, SwapToolChoice, ToolpathCache};
+use chip_sketch::{
+    DxfImportOptions, SketchEntity, SketchEntityEntry, SketchLayer, SketchTransform2D,
+    SketchTransformAnchor, VectorImportUnits, import_dxf_bytes,
 };
-use chip_sketch::{SketchLayer, SketchTransform2D, SketchTransformAnchor};
 use chip_tools::{CutterGeometry, ProjectMaterialSelection, ToolId};
 
 use super::GuiDriver;
@@ -19,9 +19,7 @@ use crate::{
         TempWorkspacePool,
         in_process::project_tools_sketch_commands_ops::{
             build_custom_font_text_entry, build_p57_cutting_preset, build_p57_flat_endmill,
-            build_p57_project_property_fault_cmd, build_p57_sketch_fault_cmd,
-            build_p57_swap_machine_cmd, build_p57_tool_fault_cmd, build_planar_face_anchor,
-            build_scaled_dxf_add_sketch_cmd, resolve_builtin_machine,
+            build_planar_face_anchor, resolve_builtin_machine,
         },
         load_part_cads_from_files,
         project_tools_sketch_commands_types::{
@@ -31,6 +29,7 @@ use crate::{
         },
     },
     registry::StepError,
+    steps::params::{ProjectPropertyFault, SketchAuthoringFault, ToolLibraryFault},
 };
 
 impl GuiDriver {
@@ -107,18 +106,15 @@ impl GuiDriver {
                     .transpose()?
                     .map(Box::new);
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::UpdateProjectProperties {
-                            name: None,
-                            display_units,
-                            workpiece_material: None,
-                            machine_id,
-                            machine_definition,
-                            sync_setups,
-                            apply_matching_presets: false,
-                            undo_label: Some("Update Project Properties".to_string()),
-                            undo_coalesce_key: None,
-                        },
+                    .update_project_properties_ui_headless(
+                        &self.ctx,
+                        None,
+                        display_units,
+                        None,
+                        machine_id,
+                        machine_definition,
+                        sync_setups,
+                        false,
                     )
                     .map_err(|e| {
                         StepError::Execution(format!("GUI UpdateProjectProperties: {e}"))
@@ -130,13 +126,9 @@ impl GuiDriver {
                 material_id,
             } => {
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::ApplyMatchingMaterialPresets {
-                            workpiece_material: Some(ProjectMaterialSelection::builtin(
-                                &material_id,
-                            )),
-                            undo_label: Some("Apply Matching Material Presets".to_string()),
-                        },
+                    .apply_matching_material_presets_ui_headless(
+                        &self.ctx,
+                        Some(ProjectMaterialSelection::builtin(&material_id)),
                     )
                     .map_err(|e| {
                         StepError::Execution(format!("GUI ApplyMatchingMaterialPresets: {e}"))
@@ -149,30 +141,97 @@ impl GuiDriver {
                 sync_setups,
                 prune_unused,
             } => {
-                let cmd = build_p57_swap_machine_cmd(
-                    self.app.project(),
-                    &target_machine_id,
-                    sync_setups,
-                    prune_unused,
-                )?;
+                let target_machine = resolve_builtin_machine(&target_machine_id)?;
+                let plan = self.app.project().plan_machine_tool_swap(&target_machine);
+                let choices: BTreeMap<ToolId, SwapToolChoice> = plan
+                    .entries
+                    .into_iter()
+                    .map(|e| (e.current_tool.id, SwapToolChoice::from(e.suggested)))
+                    .collect();
                 self.app
-                    .execute_project_command_with_context_headless(cmd)
+                    .swap_project_machine_ui_headless(
+                        &self.ctx,
+                        target_machine.id.clone(),
+                        Some(Box::new(target_machine)),
+                        sync_setups,
+                        choices,
+                        prune_unused,
+                    )
                     .map_err(|e| StepError::Execution(format!("GUI SwapProjectMachine: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(ProjectToolsSketchCommandOutcome::Done)
             }
             ProjectToolsSketchCommandRequest::SubmitInvalidProjectPropertyFault { fault } => {
                 let before = P57ProjectPropsSnapshot::from_project(self.app.project());
-                let (rejected, error_message) =
-                    match build_p57_project_property_fault_cmd(self.app.project(), fault) {
-                        Err(msg) => (true, msg),
-                        Ok(cmd) => {
-                            match self.app.execute_project_command_with_context_headless(cmd) {
-                                Ok(out) => (false, format!("unexpectedly succeeded: {out:?}")),
-                                Err(err) => (true, err.to_string()),
-                            }
-                        }
-                    };
+                let res = match fault {
+                    ProjectPropertyFault::BlankProjectName => {
+                        self.app.update_project_properties_ui_headless(
+                            &self.ctx,
+                            Some("   ".to_string()),
+                            None,
+                            None,
+                            None,
+                            None,
+                            false,
+                            false,
+                        )
+                    }
+                    ProjectPropertyFault::UnknownMachineProfile => {
+                        self.app.update_project_properties_ui_headless(
+                            &self.ctx,
+                            None,
+                            None,
+                            None,
+                            Some("nonexistent_machine_profile_p57".to_string()),
+                            None,
+                            false,
+                            false,
+                        )
+                    }
+                    ProjectPropertyFault::UnknownDisplayUnit => {
+                        Err("unknown display unit 'furlongs'".to_string())
+                    }
+                    ProjectPropertyFault::InvalidSwapTargetMachine => {
+                        self.app.swap_project_machine_ui_headless(
+                            &self.ctx,
+                            "nonexistent_swap_machine_p57".to_string(),
+                            None,
+                            true,
+                            BTreeMap::new(),
+                            false,
+                        )
+                    }
+                    ProjectPropertyFault::UnknownSwapReplacementCutter => {
+                        let src_tid = self
+                            .app
+                            .project()
+                            .tools
+                            .first()
+                            .map(|t| t.id.clone())
+                            .unwrap_or_else(|| ToolId("flat_6mm".to_string()));
+                        let mut choices = BTreeMap::new();
+                        choices.insert(
+                            src_tid,
+                            SwapToolChoice::ReplaceWithId {
+                                replacement_tool_id: ToolId(
+                                    "nonexistent_swap_cutter_p57".to_string(),
+                                ),
+                            },
+                        );
+                        self.app.swap_project_machine_ui_headless(
+                            &self.ctx,
+                            chip_machines::CARVERA_MACHINE_ID.to_string(),
+                            None,
+                            true,
+                            choices,
+                            false,
+                        )
+                    }
+                };
+                let (rejected, error_message) = match res {
+                    Ok(()) => (false, "unexpectedly succeeded".to_string()),
+                    Err(err) => (true, err),
+                };
                 let after = P57ProjectPropsSnapshot::from_project(self.app.project());
                 *project = self.app.project().clone();
                 Ok(ProjectToolsSketchCommandOutcome::ProjectPropertyFault(
@@ -187,19 +246,11 @@ impl GuiDriver {
             }
             ProjectToolsSketchCommandRequest::AddProjectFlatEndmill { diameter_mm } => {
                 let tool = build_p57_flat_endmill(self.app.project(), diameter_mm);
-                let out = self
+                let tool_id = self
                     .app
-                    .execute_project_command_with_context_headless(ProjectCommand::AddProjectTool {
-                        tool: Box::new(tool),
-                        undo_label: Some("Add Project Tool".to_string()),
-                    })
+                    .add_project_tool_ui_headless(&self.ctx, tool)
                     .map_err(|e| StepError::Execution(format!("GUI AddProjectTool: {e}")))?;
                 *project = self.app.project().clone();
-                let CommandOutcome::ProjectToolAdded { tool_id, .. } = out else {
-                    return Err(StepError::Execution(format!(
-                        "unexpected GUI AddProjectTool outcome: {out:?}"
-                    )));
-                };
                 Ok(ProjectToolsSketchCommandOutcome::ToolAdded { tool_id: tool_id.0 })
             }
             ProjectToolsSketchCommandRequest::UpdateProjectToolDiameter {
@@ -221,14 +272,7 @@ impl GuiDriver {
                     *shank_diameter_mm = diameter_mm;
                 }
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::UpdateProjectTool {
-                            tool_id: tid,
-                            tool: Box::new(updated),
-                            undo_label: Some("Update Project Tool".to_string()),
-                            undo_coalesce_key: None,
-                        },
-                    )
+                    .update_project_tool_ui_headless(&self.ctx, tid, updated)
                     .map_err(|e| StepError::Execution(format!("GUI UpdateProjectTool: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(ProjectToolsSketchCommandOutcome::Done)
@@ -238,13 +282,11 @@ impl GuiDriver {
                 overwrite_existing,
             } => {
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::SyncProjectTools {
-                            tools: vec![*global_tool],
-                            overwrite_existing,
-                            prune_unused: false,
-                            undo_label: Some("Sync Project Tools".to_string()),
-                        },
+                    .sync_project_tools_ui_headless(
+                        &self.ctx,
+                        vec![*global_tool],
+                        overwrite_existing,
+                        false,
                     )
                     .map_err(|e| StepError::Execution(format!("GUI SyncProjectTools: {e}")))?;
                 *project = self.app.project().clone();
@@ -252,12 +294,7 @@ impl GuiDriver {
             }
             ProjectToolsSketchCommandRequest::ForceRemoveProjectTool { tool_id } => {
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::RemoveProjectTool {
-                            tool_id: ToolId(tool_id),
-                            force: true,
-                        },
-                    )
+                    .remove_project_tool_ui_headless(&self.ctx, ToolId(tool_id), true)
                     .map_err(|e| {
                         StepError::Execution(format!("GUI RemoveProjectTool(force): {e}"))
                     })?;
@@ -266,11 +303,7 @@ impl GuiDriver {
             }
             ProjectToolsSketchCommandRequest::PruneUnusedProjectTools => {
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::PruneUnusedProjectTools {
-                            undo_label: Some("Prune Unused Tools".to_string()),
-                        },
-                    )
+                    .prune_unused_project_tools_ui_headless(&self.ctx)
                     .map_err(|e| {
                         StepError::Execution(format!("GUI PruneUnusedProjectTools: {e}"))
                     })?;
@@ -292,13 +325,7 @@ impl GuiDriver {
                 let preset =
                     build_p57_cutting_preset(tool, &preset_id, &material_id, rpm, feed_mm_min);
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::UpsertProjectToolPreset {
-                            tool_id: tid,
-                            preset: Box::new(preset),
-                            undo_label: Some("Upsert Cutting Preset".to_string()),
-                        },
-                    )
+                    .upsert_project_tool_preset_ui_headless(&self.ctx, tid, preset)
                     .map_err(|e| {
                         StepError::Execution(format!("GUI UpsertProjectToolPreset: {e}"))
                     })?;
@@ -311,17 +338,48 @@ impl GuiDriver {
                 fault,
             } => {
                 let before_tools = self.app.project().tools.clone();
-                let cmd = build_p57_tool_fault_cmd(
-                    self.app.project(),
-                    &primary_tool_id,
-                    &clearing_tool_id,
-                    fault,
-                );
-                let (rejected, error_message) =
-                    match self.app.execute_project_command_with_context_headless(cmd) {
-                        Ok(out) => (false, format!("unexpectedly succeeded: {out:?}")),
-                        Err(err) => (true, err.to_string()),
-                    };
+                let res = match fault {
+                    ToolLibraryFault::DuplicateCutterId => {
+                        let mut dup = build_p57_flat_endmill(self.app.project(), 6.0);
+                        dup.id = ToolId(primary_tool_id);
+                        self.app
+                            .add_project_tool_ui_headless(&self.ctx, dup)
+                            .map(|_| ())
+                    }
+                    ToolLibraryFault::InvalidCutterGeometry => {
+                        let mut bad = build_p57_flat_endmill(self.app.project(), 6.0);
+                        bad.id = ToolId("p57_invalid_geom_tool".to_string());
+                        if let CutterGeometry::FlatEndmill {
+                            ref mut diameter_mm,
+                            ..
+                        } = bad.geometry
+                        {
+                            *diameter_mm = 0.0;
+                        }
+                        self.app
+                            .add_project_tool_ui_headless(&self.ctx, bad)
+                            .map(|_| ())
+                    }
+                    ToolLibraryFault::ReferencedPrimaryCutterWithoutForce => self
+                        .app
+                        .remove_project_tool_ui_headless(&self.ctx, ToolId(primary_tool_id), false),
+                    ToolLibraryFault::ReferencedVCarveClearingCutterWithoutForce => {
+                        self.app.remove_project_tool_ui_headless(
+                            &self.ctx,
+                            ToolId(clearing_tool_id),
+                            false,
+                        )
+                    }
+                    ToolLibraryFault::UnknownCutterId => self.app.remove_project_tool_ui_headless(
+                        &self.ctx,
+                        ToolId("nonexistent_cutter_p57".to_string()),
+                        false,
+                    ),
+                };
+                let (rejected, error_message) = match res {
+                    Ok(()) => (false, "unexpectedly succeeded".to_string()),
+                    Err(err) => (true, err),
+                };
                 let after_tools = self.app.project().tools.clone();
                 *project = self.app.project().clone();
                 Ok(ProjectToolsSketchCommandOutcome::ToolLibraryFault(
@@ -335,25 +393,15 @@ impl GuiDriver {
                 ))
             }
             ProjectToolsSketchCommandRequest::AddEmptySketch { setup_id, name } => {
-                let out = self
+                let (sketch_idx, sketch_id) = self
                     .app
-                    .execute_project_command_with_context_headless(ProjectCommand::AddSketch {
-                        sketch: Box::new(SketchLayer::new(String::new(), name, setup_id)),
-                        initial_transform: None,
-                        undo_label: Some("Add Sketch".to_string()),
-                    })
+                    .add_sketch_ui_headless(
+                        &self.ctx,
+                        SketchLayer::new(String::new(), name, setup_id),
+                        None,
+                    )
                     .map_err(|e| StepError::Execution(format!("GUI AddSketch: {e}")))?;
                 *project = self.app.project().clone();
-                let CommandOutcome::SketchAdded {
-                    sketch_idx,
-                    sketch_id,
-                    ..
-                } = out
-                else {
-                    return Err(StepError::Execution(format!(
-                        "unexpected GUI AddSketch outcome: {out:?}"
-                    )));
-                };
                 Ok(ProjectToolsSketchCommandOutcome::SketchAdded {
                     sketch_idx,
                     sketch_id,
@@ -364,22 +412,32 @@ impl GuiDriver {
                 dxf_bytes,
                 scale_factor,
             } => {
-                let cmd = build_scaled_dxf_add_sketch_cmd(&setup_id, &dxf_bytes, scale_factor)?;
-                let out = self
+                let rep = import_dxf_bytes(
+                    &dxf_bytes,
+                    &DxfImportOptions {
+                        sketch_id: String::new(),
+                        setup_id,
+                        units: VectorImportUnits::Millimeters,
+                        join_tolerance_mm: 0.05,
+                        sketch_name: "Imported Scaled DXF".to_string(),
+                        ..DxfImportOptions::default()
+                    },
+                )
+                .map_err(|e| StepError::Execution(format!("import DXF for GUI: {e}")))?;
+                let xform = SketchTransform2D {
+                    scale_xy: (scale_factor, scale_factor),
+                    fit_width_mm: None,
+                    fit_height_mm: None,
+                    rotation_deg: 0.0,
+                    translate_mm: (0.0, 0.0),
+                    center_at_origin: false,
+                    anchor: SketchTransformAnchor::GroupCenter,
+                };
+                let (sketch_idx, sketch_id) = self
                     .app
-                    .execute_project_command_with_context_headless(cmd)
+                    .add_sketch_ui_headless(&self.ctx, rep.sketch, Some(xform))
                     .map_err(|e| StepError::Execution(format!("GUI AddSketch(import2d): {e}")))?;
                 *project = self.app.project().clone();
-                let CommandOutcome::SketchAdded {
-                    sketch_idx,
-                    sketch_id,
-                    ..
-                } = out
-                else {
-                    return Err(StepError::Execution(format!(
-                        "unexpected GUI AddSketch(import2d) outcome: {out:?}"
-                    )));
-                };
                 Ok(ProjectToolsSketchCommandOutcome::SketchAdded {
                     sketch_idx,
                     sketch_id,
@@ -399,15 +457,7 @@ impl GuiDriver {
                     cap_height_mm,
                 );
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::AddSketchEntity {
-                            sketch_idx,
-                            entity: SketchEntityInsert::Entry {
-                                entry: Box::new(entry),
-                            },
-                            undo_label: Some("Add Custom Font Text".to_string()),
-                        },
-                    )
+                    .add_sketch_entity_entry_ui_headless(&self.ctx, sketch_idx, entry)
                     .map_err(|e| StepError::Execution(format!("GUI AddSketchEntity(text): {e}")))?;
                 *project = self.app.project().clone();
                 Ok(ProjectToolsSketchCommandOutcome::Done)
@@ -419,15 +469,8 @@ impl GuiDriver {
                 dy_mm,
             } => {
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::MoveSketchEntity {
-                            sketch_idx,
-                            entity_idx,
-                            dx: dx_mm,
-                            dy: dy_mm,
-                            undo_label: Some("Move Sketch Circle".to_string()),
-                            undo_coalesce_key: None,
-                        },
+                    .move_sketch_entity_idx_ui_headless(
+                        &self.ctx, sketch_idx, entity_idx, dx_mm, dy_mm,
                     )
                     .map_err(|e| StepError::Execution(format!("GUI MoveSketchEntity: {e}")))?;
                 *project = self.app.project().clone();
@@ -446,16 +489,13 @@ impl GuiDriver {
                     .to_string();
                 let anchor = build_planar_face_anchor(&setup_id, cad, target_face_id)?;
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::UpdateSketchMetadata {
-                            sketch_idx,
-                            name: None,
-                            visible: None,
-                            cut_depth_default: None,
-                            anchor: Some(anchor),
-                            undo_label: Some("Rebind Sketch Face".to_string()),
-                            undo_coalesce_key: None,
-                        },
+                    .update_sketch_metadata_ui_headless(
+                        &self.ctx,
+                        sketch_idx,
+                        None,
+                        None,
+                        None,
+                        Some(anchor),
                     )
                     .map_err(|e| {
                         StepError::Execution(format!("GUI UpdateSketchMetadata(rebind): {e}"))
@@ -467,8 +507,6 @@ impl GuiDriver {
                 sketch_idx,
                 visible,
             } => {
-                // Exercises the fixed `set_sketch_visibility_headless` path directly so GUI
-                // visibility toggle Undo parity is proved live.
                 self.app
                     .set_sketch_visibility_headless(sketch_idx, visible)
                     .map_err(|e| {
@@ -492,25 +530,14 @@ impl GuiDriver {
                     anchor: SketchTransformAnchor::GroupCenter,
                 };
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::TransformSketchLayer {
-                            sketch_idx,
-                            transform,
-                            undo_label: Some("Transform Sketch Layer".to_string()),
-                        },
-                    )
+                    .transform_sketch_layer_ui_headless(&self.ctx, sketch_idx, transform)
                     .map_err(|e| StepError::Execution(format!("GUI TransformSketchLayer: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(ProjectToolsSketchCommandOutcome::Done)
             }
             ProjectToolsSketchCommandRequest::RebuildAllSketches => {
                 self.app
-                    .execute_project_command_with_context_headless(
-                        ProjectCommand::RebuildSketches {
-                            sketch_idx: None,
-                            undo_label: Some("Rebuild All Sketches".to_string()),
-                        },
-                    )
+                    .rebuild_sketches_ui_headless(&self.ctx, None)
                     .map_err(|e| StepError::Execution(format!("GUI RebuildSketches: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(ProjectToolsSketchCommandOutcome::Done)
@@ -521,17 +548,72 @@ impl GuiDriver {
                 fault,
             } => {
                 let before_sketches = self.app.project().sketches.clone();
-                let cmd = build_p57_sketch_fault_cmd(
-                    self.app.project(),
-                    sketch_idx,
-                    &existing_entity_id,
-                    fault,
-                );
-                let (rejected, error_message) =
-                    match self.app.execute_project_command_with_context_headless(cmd) {
-                        Ok(out) => (false, format!("unexpectedly succeeded: {out:?}")),
-                        Err(err) => (true, err.to_string()),
-                    };
+                let setup_id = self
+                    .app
+                    .project()
+                    .setups
+                    .first()
+                    .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
+                let res = match fault {
+                    SketchAuthoringFault::BlankSketchName => self
+                        .app
+                        .add_sketch_ui_headless(
+                            &self.ctx,
+                            SketchLayer::new(String::new(), "   ", setup_id),
+                            None,
+                        )
+                        .map(|_| ()),
+                    SketchAuthoringFault::DuplicateEntityId => {
+                        self.app.add_sketch_entity_entry_ui_headless(
+                            &self.ctx,
+                            sketch_idx,
+                            SketchEntityEntry {
+                                id: existing_entity_id,
+                                name: "Duplicate Circle".to_string(),
+                                sub_layer: None,
+                                is_construction: false,
+                                entity: SketchEntity::Circle {
+                                    center_x: ParamLength::from_mm(0.0),
+                                    center_y: ParamLength::from_mm(0.0),
+                                    center_xy: None,
+                                    diameter: ParamLength::from_mm(10.0),
+                                },
+                            },
+                        )
+                    }
+                    SketchAuthoringFault::NonFiniteMoveOffset => {
+                        self.app.move_sketch_entity_idx_ui_headless(
+                            &self.ctx,
+                            sketch_idx,
+                            0,
+                            f64::NAN,
+                            0.0,
+                        )
+                    }
+                    SketchAuthoringFault::ZeroLayerScaleFactor => {
+                        self.app.transform_sketch_layer_ui_headless(
+                            &self.ctx,
+                            sketch_idx,
+                            SketchTransform2D {
+                                scale_xy: (0.0, 0.0),
+                                fit_width_mm: None,
+                                fit_height_mm: None,
+                                rotation_deg: 0.0,
+                                translate_mm: (0.0, 0.0),
+                                center_at_origin: false,
+                                anchor: SketchTransformAnchor::GroupCenter,
+                            },
+                        )
+                    }
+                    SketchAuthoringFault::OutOfRangeSketchIndex => {
+                        let oob = self.app.project().sketches.len().saturating_add(5);
+                        self.app.rebuild_sketches_ui_headless(&self.ctx, Some(oob))
+                    }
+                };
+                let (rejected, error_message) = match res {
+                    Ok(()) => (false, "unexpectedly succeeded".to_string()),
+                    Err(err) => (true, err),
+                };
                 let after_sketches = self.app.project().sketches.clone();
                 *project = self.app.project().clone();
                 Ok(ProjectToolsSketchCommandOutcome::SketchFault(

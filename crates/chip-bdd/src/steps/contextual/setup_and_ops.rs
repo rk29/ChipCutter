@@ -14,7 +14,7 @@ use chip_sketch::{
     RectAnchorMode, SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef,
 };
 
-use super::boundaries_and_passes::apply_boundary_modifier;
+use super::boundaries_and_passes::apply_boundary_containment_modifier;
 use crate::{
     builders::{
         geometry::{open_polyline, rect_ccw_centered},
@@ -27,8 +27,8 @@ use crate::{
     context::{ModelArchetype, OpTag, SetupTag},
     registry::{StepError, StepRegistry},
     steps::params::{
-        BoundaryMode, BoundaryModifier, CamOpKind, CavityEntryMode, CutterClass, SetupKind,
-        StockPreset,
+        BoundaryContainmentModifier, BoundaryMode, CamOpKind, CavityEntryMode, CutterClass,
+        SetupKind, StockPreset,
     },
     template::StepArgs,
     world::BddWorld,
@@ -46,7 +46,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_cam_operation_with_cutter,
     );
     reg.given_template(
-        "a {op:CamOpKind} operation with {modifier:BoundaryModifier} {mode:BoundaryMode} boundary",
+        "a {op:CamOpKind} operation with {modifier:BoundaryContainmentModifier} {mode:BoundaryMode} boundary",
         given_cam_operation_with_boundary,
     );
     reg.given_template(
@@ -105,10 +105,10 @@ fn given_cam_operation_with_boundary(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let op: CamOpKind = args.param("op")?;
-    let modifier: BoundaryModifier = args.param("modifier")?;
+    let modifier: BoundaryContainmentModifier = args.param("modifier")?;
     let mode: BoundaryMode = args.param("mode")?;
     append_configured_operation(world, op, None)?;
-    apply_boundary_modifier(world, mode, Some(modifier))
+    apply_boundary_containment_modifier(world, mode, modifier)
 }
 
 fn given_cam_operation_with_cavity_entry(

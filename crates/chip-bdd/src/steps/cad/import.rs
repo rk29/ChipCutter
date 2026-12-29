@@ -16,7 +16,9 @@ use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
 use crate::{
     builders::{geometry::build_parametric_plate_step, tools::twist_drill},
     registry::{StepError, StepRegistry},
-    steps::params::{ImportAssetKind, OperationFlagStatus, StepRevisionChange},
+    steps::params::{
+        ImportCadMeshAssetKind, ImportVectorToolAssetKind, OperationFlagStatus, StepRevisionChange,
+    },
     world::{BddWorld, ReloadRebindState, StepIntegrityState},
 };
 
@@ -31,7 +33,14 @@ pub fn register(reg: &mut StepRegistry) {
         "a STEP model containing cylindrical through-holes and cylindrical counterbores with generated dimensions",
         given_step_model_with_holes_and_counterbores,
     );
-    reg.when_param("I import the {asset:ImportAssetKind}", when_import_asset);
+    reg.when_param(
+        "I import the {asset:ImportCadMeshAssetKind}",
+        when_import_cad_mesh_asset,
+    );
+    reg.when_param(
+        "I import the {asset:ImportVectorToolAssetKind}",
+        when_import_vector_tool_asset,
+    );
     reg.then(
         "every cylindrical bore and counterbore is closed without stray surface artifacts extending outside the generated part bounds",
         then_cylindrical_bores_and_counterbores_clean,
@@ -56,36 +65,51 @@ pub fn register(reg: &mut StepRegistry) {
     );
 }
 
-fn when_import_asset(world: &mut BddWorld, asset: ImportAssetKind) -> Result<(), StepError> {
+fn when_import_cad_mesh_asset(
+    world: &mut BddWorld,
+    asset: ImportCadMeshAssetKind,
+) -> Result<(), StepError> {
     match asset {
-        ImportAssetKind::StepModel => when_import_step_model(world),
-        ImportAssetKind::MultiBodyStep | ImportAssetKind::StepAssembly => {
+        ImportCadMeshAssetKind::StepModel => when_import_step_model(world),
+        ImportCadMeshAssetKind::MultiBodyStep | ImportCadMeshAssetKind::StepAssembly => {
             super::multi_body_step::when_import_multi_body_or_assembly_step(world)
         }
-        ImportAssetKind::DxfInchOverride => {
-            crate::steps::sketches::when_import_dxf_with_inch_override(world)
-        }
-        ImportAssetKind::TriangleMeshInchOverride => {
+        ImportCadMeshAssetKind::TriangleMeshInchOverride => {
             super::mesh_and_transforms::when_import_triangle_mesh_inch_override(world)
         }
-        ImportAssetKind::SvgWithDpiScale => crate::steps::sketches::when_import_svg_with_dpi(world),
-        ImportAssetKind::Fusion360ToolLibrary => {
-            crate::steps::cam_2d::when_import_fusion_library(world)
-        }
-        ImportAssetKind::ThreeMfNativeUnits => {
+        ImportCadMeshAssetKind::ThreeMfNativeUnits => {
             super::mesh_formats::when_import_3mf_native_units(world)
         }
-        ImportAssetKind::ThreeMfMultiObject => {
+        ImportCadMeshAssetKind::ThreeMfMultiObject => {
             super::mesh_formats::when_import_3mf_multi_object(world)
         }
-        ImportAssetKind::ObjNgonMesh => super::mesh_formats::when_import_obj_ngon_mesh(world),
-        ImportAssetKind::DxfArcsSplinesBlocks => {
+        ImportCadMeshAssetKind::ObjNgonMesh => {
+            super::mesh_formats::when_import_obj_ngon_mesh(world)
+        }
+    }
+}
+
+fn when_import_vector_tool_asset(
+    world: &mut BddWorld,
+    asset: ImportVectorToolAssetKind,
+) -> Result<(), StepError> {
+    match asset {
+        ImportVectorToolAssetKind::DxfInchOverride => {
+            crate::steps::sketches::when_import_dxf_with_inch_override(world)
+        }
+        ImportVectorToolAssetKind::SvgWithDpiScale => {
+            crate::steps::sketches::when_import_svg_with_dpi(world)
+        }
+        ImportVectorToolAssetKind::DxfArcsSplinesBlocks => {
             crate::steps::sketches_vector_and_fonts::when_import_dxf_arcs_splines_blocks(world)
         }
-        ImportAssetKind::SvgNestedTransforms => {
+        ImportVectorToolAssetKind::SvgNestedTransforms => {
             crate::steps::sketches_vector_and_fonts::when_import_svg_nested_transforms(world)
         }
-        ImportAssetKind::Fusion360JsonLibrary => {
+        ImportVectorToolAssetKind::Fusion360ToolLibrary => {
+            crate::steps::cam_2d::when_import_fusion_library(world)
+        }
+        ImportVectorToolAssetKind::Fusion360JsonLibrary => {
             crate::steps::project_bundles_and_imports::when_import_fusion_json_library(world)
         }
     }

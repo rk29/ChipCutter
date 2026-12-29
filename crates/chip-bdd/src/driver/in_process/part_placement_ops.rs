@@ -3,183 +3,33 @@
 
 use std::collections::BTreeMap;
 
-use chip_cad::{BodyId, CadDocument, load_model_bytes_cad_doc};
 use chip_project::{
     ArrangePartsOptions, CommandOutcome, LayFlatTarget, PartAlignMode, PartPosePatch,
     ProjectCommand, ProjectDocument, ProjectSession, QueryContext, SetupArrangeMode, ZGroundMode,
     parse_part_selector,
 };
 use chip_sketch::{
-    DxfImportOptions, SketchEntity, SketchLayer, SketchTransform2D, SketchTransformAnchor,
-    SvgImportOptions, VectorImportUnits, import_dxf_path, import_svg_path,
+    DxfImportOptions, SketchTransform2D, SketchTransformAnchor, SvgImportOptions,
+    VectorImportUnits, import_dxf_path, import_svg_path,
 };
 
 use super::InProcessDriver;
 use crate::{
     driver::part_placement_types::{
         P46AlignMode, P46AlignReport, P46ArrangeMode, P46ArrangeReport, P46Import2dTransformReq,
-        P46PartBounds, P46PoseReport, P46PoseReq, P46SketchTransformReport, P46SketchTransformReq,
-        P46ZGroundMode, PartPlacementOutcome, PartPlacementRequest,
+        P46PoseReport, P46PoseReq, P46SketchTransformReq, P46ZGroundMode, PartPlacementOutcome,
+        PartPlacementRequest,
     },
     registry::StepError,
 };
 
-pub(crate) fn load_part_cads(
-    project: &ProjectDocument,
-    model_files: &BTreeMap<String, Vec<u8>>,
-) -> Result<BTreeMap<String, CadDocument>, StepError> {
-    let mut part_cads = BTreeMap::new();
-    for m in project.models.iter().filter(|m| m.role.is_part()) {
-        let bytes = model_files.get(&m.path).ok_or_else(|| {
-            StepError::MissingState(format!("missing model bytes for '{}' ({})", m.id, m.path))
-        })?;
-        let doc = load_model_bytes_cad_doc(&m.path, bytes, m.unit_override)
-            .map_err(|e| StepError::Execution(format!("load part CAD '{}': {e}", m.path)))?;
-        part_cads.insert(m.id.clone(), doc);
-    }
-    Ok(part_cads)
-}
-
-pub(crate) fn resolve_setup_stock_bottom_z(
-    project: &ProjectDocument,
-    setup_idx: usize,
-    part_cads: &BTreeMap<String, CadDocument>,
-) -> f64 {
-    let qctx = chip_project::QueryContext::empty().with_cad_docs(part_cads);
-    chip_project::ProjectSession::new(project.clone())
-        .setup_stock_bottom_z_world(setup_idx, &qctx)
-        .unwrap_or(0.0)
-}
-
-pub(crate) fn collect_setup_part_bounds(
-    project: &ProjectDocument,
-    setup_idx: usize,
-    part_cads: &BTreeMap<String, CadDocument>,
-) -> Vec<P46PartBounds> {
-    let placements = project.effective_setup_part_placements(setup_idx, part_cads);
-    let mut out = Vec::new();
-    for pl in placements.iter().filter(|p| p.included) {
-        let Some(doc) = part_cads.get(&pl.model_id) else {
-            continue;
-        };
-        let body_filter: Vec<BodyId> = pl.body_index.map(BodyId).into_iter().collect();
-        let aabb = pl.transform.posed_aabb_for_doc(doc, &body_filter);
-        let key = match pl.body_index {
-            Some(bi) => format!("{}:{bi}", pl.model_id),
-            None => pl.model_id.clone(),
-        };
-        out.push(P46PartBounds {
-            part_key: key,
-            model_id: pl.model_id.clone(),
-            min_mm: [aabb.min.x, aabb.min.y, aabb.min.z],
-            max_mm: [aabb.max.x, aabb.max.y, aabb.max.z],
-            translate_mm: pl.transform.translate_mm,
-            rotate_deg: pl.transform.rotate_deg,
-        });
-    }
-    out
-}
-
-pub(crate) fn summarize_sketch(sk: &SketchLayer) -> P46SketchTransformReport {
-    let (bbox_min_mm, bbox_max_mm) = sk.bounding_box_2d().map_or(([0.0, 0.0], [0.0, 0.0]), |bb| {
-        ([bb.min.x, bb.min.y], [bb.max.x, bb.max.y])
-    });
-    let mut entity_centers = Vec::with_capacity(sk.entities.len());
-    let mut circle_radii = Vec::new();
-    for entry in &sk.entities {
-        let c = match &entry.entity {
-            SketchEntity::Circle {
-                center_x,
-                center_y,
-                diameter,
-                ..
-            } => {
-                circle_radii.push(diameter.value_mm * 0.5);
-                [center_x.value_mm, center_y.value_mm]
-            }
-            SketchEntity::Rectangle { x, y, .. } | SketchEntity::Slot { x, y, .. } => {
-                [x.value_mm, y.value_mm]
-            }
-            SketchEntity::RegularPolygon {
-                center_x, center_y, ..
-            } => [center_x.value_mm, center_y.value_mm],
-            SketchEntity::Text(t) => {
-                let o = t.origin_mm();
-                [o.x, o.y]
-            }
-            SketchEntity::PointPattern(pp) => {
-                let holes = pp.evaluate_holes();
-                if holes.is_empty() {
-                    [0.0, 0.0]
-                } else {
-                    let sum = holes
-                        .iter()
-                        .fold(chip_math::DVec2::ZERO, |a, h| a + h.center_xy);
-                    [sum.x / holes.len() as f64, sum.y / holes.len() as f64]
-                }
-            }
-            SketchEntity::Polyline {
-                polyline,
-                translate_x,
-                translate_y,
-                ..
-            } => {
-                let mut min_x = f64::INFINITY;
-                let mut min_y = f64::INFINITY;
-                let mut max_x = f64::NEG_INFINITY;
-                let mut max_y = f64::NEG_INFINITY;
-                for seg in &polyline.segments {
-                    for pt in [seg.start(), seg.end()] {
-                        min_x = min_x.min(pt.x);
-                        min_y = min_y.min(pt.y);
-                        max_x = max_x.max(pt.x);
-                        max_y = max_y.max(pt.y);
-                    }
-                }
-                if min_x.is_finite() {
-                    [
-                        (min_x + max_x) * 0.5 + translate_x.value_mm,
-                        (min_y + max_y) * 0.5 + translate_y.value_mm,
-                    ]
-                } else {
-                    [translate_x.value_mm, translate_y.value_mm]
-                }
-            }
-        };
-        entity_centers.push(c);
-    }
-    P46SketchTransformReport {
-        sketch_id: sk.id.clone(),
-        bbox_min_mm,
-        bbox_max_mm,
-        entity_count: sk.entities.len(),
-        region_count: sk.regions.len(),
-        entity_centers,
-        circle_radii,
-    }
-}
-
-pub(crate) fn find_setup_idx(
-    project: &ProjectDocument,
-    setup_id: &str,
-) -> Result<usize, StepError> {
-    project
-        .setups
-        .iter()
-        .position(|s| s.id == setup_id)
-        .ok_or_else(|| StepError::MissingState(format!("setup '{setup_id}'")))
-}
-
-pub(crate) fn find_sketch_idx(
-    project: &ProjectDocument,
-    sketch_id: &str,
-) -> Result<usize, StepError> {
-    project
-        .sketches
-        .iter()
-        .position(|s| s.id == sketch_id)
-        .ok_or_else(|| StepError::MissingState(format!("sketch '{sketch_id}'")))
-}
+pub(crate) use crate::workflows::{
+    project_tools_sketches::{find_sketch_idx, summarize_sketch},
+    workholding_placement::{
+        collect_setup_part_bounds, find_setup_idx, load_raw_part_cads as load_part_cads,
+        resolve_setup_stock_bottom_z,
+    },
+};
 
 pub(crate) fn in_process_p46_execute(
     project: &mut ProjectDocument,

@@ -118,29 +118,12 @@ pub(super) fn run_m8_viewport_gpu_heightfield_cutters_measure(
         tool.tool_number = active_tnum;
         let existing_ids: Vec<_> = app.project().tools.iter().map(|t| t.id.clone()).collect();
         for tid in existing_ids {
-            let _ = app.execute_project_command_headless(
-                chip_project::ProjectCommand::RemoveProjectTool {
-                    tool_id: tid,
-                    force: true,
-                },
-            );
+            crate::driver::gui::precondition_seeders::seed_remove_project_tool(app, tid);
         }
-        let _ =
-            app.execute_project_command_headless(chip_project::ProjectCommand::AddProjectTool {
-                tool: Box::new(tool.clone()),
-                undo_label: None,
-            });
+        crate::driver::gui::precondition_seeders::seed_project_tool(app, tool.clone());
         if let Some(mut op0) = app.project().setups[0].operations.first().cloned() {
             op0.tool_id = Some(tool.id.clone());
-            let _ = app.execute_project_command_headless(
-                chip_project::ProjectCommand::UpdateOperationConfig {
-                    setup_idx: 0,
-                    op_idx: 0,
-                    operation: Box::new(op0),
-                    undo_label: None,
-                    embed_tools: Vec::new(),
-                },
-            );
+            crate::driver::gui::precondition_seeders::seed_operation_config(app, 0, 0, op0);
         }
         app.scrub_sim_progress_headless(0.5);
         app.sync_viewport_scene_state_headless();
@@ -289,14 +272,7 @@ pub(super) fn run_m8_viewport_rotary_sector_and_gpu_cylinder(
         rp.axial_boundary.axial_margin_start = ParamLength::from_mm(6.0);
         rp.axial_boundary.axial_margin_end = ParamLength::from_mm(6.0);
     }
-    let _ =
-        app.execute_project_command_headless(chip_project::ProjectCommand::UpdateOperationConfig {
-            setup_idx: 0,
-            op_idx: rot_idx,
-            operation: Box::new(rot_op),
-            undo_label: None,
-            embed_tools: Vec::new(),
-        });
+    crate::driver::gui::precondition_seeders::seed_operation_config(app, 0, rot_idx, rot_op);
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: rot_idx,
@@ -443,15 +419,11 @@ pub(super) fn run_m8_bridge_focus_and_jobs(
         let _ = app.add_sketch_headless(sk);
     }
     if app.project().setups[0].fixtures.is_empty() {
-        let _ = app.execute_project_command_headless(chip_project::ProjectCommand::AddFixture {
-            setup_idx: 0,
-            fixture: Box::new(FixtureBody::default_spoilboard(
-                "m8_spoil",
-                "Bridge Spoilboard",
-            )),
-            register_fixture_model: None,
-            undo_label: None,
-        });
+        crate::driver::gui::precondition_seeders::seed_fixture(
+            app,
+            0,
+            FixtureBody::default_spoilboard("m8_spoil", "Bridge Spoilboard"),
+        );
     }
     if app.project().avoid_regions.is_empty() {
         let _ = app.add_shared_avoid_region_headless(SharedAvoidRegion {

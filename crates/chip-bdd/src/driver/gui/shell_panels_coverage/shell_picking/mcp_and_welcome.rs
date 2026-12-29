@@ -41,12 +41,11 @@ fn seed_mcp_focusable_entities(app: &mut ChipCutterApp, ctx: &egui::Context) {
         app.run_palette_command(CommandId::NewSketchSetupXy, ctx);
     }
     if app.project().setups[0].fixtures.is_empty() {
-        let _ = app.execute_project_command_headless(chip_project::ProjectCommand::AddFixture {
-            setup_idx: 0,
-            fixture: Box::new(FixtureBody::default_vise("fix_mcp_1", "MCP Vise")),
-            register_fixture_model: None,
-            undo_label: None,
-        });
+        crate::driver::gui::precondition_seeders::seed_fixture(
+            app,
+            0,
+            FixtureBody::default_vise("fix_mcp_1", "MCP Vise"),
+        );
     }
     if app.project().avoid_regions.is_empty() {
         let _ = app.add_shared_avoid_region_headless(SharedAvoidRegion::new(

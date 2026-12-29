@@ -128,6 +128,59 @@ impl CliDriver {
     ) -> Result<(PathBuf, PathBuf), StepError> {
         self.write_project_and_models(prefix, project, model_bytes, None)
     }
+
+    /// Stages `project` + `model_files` in an isolated workspace, runs one `chipcutter ... --json`
+    /// mutating CLI command, parses its JSON output (extracting `invalidated_setup_ids` /
+    /// `invalidated_op_ids`), reloads the saved project while preserving unaffected op statuses,
+    /// and returns the raw parsed JSON value.
+    pub(super) fn run_cli_project_mutation(
+        &mut self,
+        prefix: &str,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        label: &str,
+        build_args: impl FnOnce(&Path, &str) -> Vec<String>,
+    ) -> Result<serde_json::Value, StepError> {
+        let prev = crate::driver::json_dto_shared::snapshot_statuses(project);
+        let (dir, proj_path) =
+            self.write_project_and_models(prefix, project, None, Some(model_files))?;
+        let proj_arg = proj_path.to_string_lossy().to_string();
+        let owned = build_args(&dir, &proj_arg);
+        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let out = run_cli_ok(&refs, label)?;
+        let val: serde_json::Value = parse_cli_json(&out, label)?;
+        let mut reloaded = reload_project(&proj_path, label)?;
+        let ds = crate::driver::json_dto_shared::json_string_set(&val, "invalidated_setup_ids");
+        let do_ = crate::driver::json_dto_shared::json_string_set(&val, "invalidated_op_ids");
+        crate::driver::json_dto_shared::restore_unaffected_statuses(
+            &mut reloaded,
+            &prev,
+            &ds,
+            &do_,
+        );
+        *project = reloaded;
+        Ok(val)
+    }
+
+    /// Stages `project` + `model_files`, executes one CLI command expected to fail, reloads the
+    /// on-disk project to confirm untouched state, and returns `(rejected, error_message)`.
+    pub(super) fn run_cli_project_fault_probe(
+        &mut self,
+        prefix: &str,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        build_args: impl FnOnce(&Path, &str) -> Vec<String>,
+    ) -> Result<(bool, String), StepError> {
+        let (dir, proj_path) =
+            self.write_project_and_models(prefix, project, None, Some(model_files))?;
+        let proj_arg = proj_path.to_string_lossy().to_string();
+        let owned = build_args(&dir, &proj_arg);
+        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let out = run_cli(&refs);
+        let reloaded = reload_project(&proj_path, "fault probe reload")?;
+        *project = reloaded;
+        Ok((!out.success(), cli_error_text(&out)))
+    }
 }
 
 /// Runs `chipcutter <args...>` in-process via `chip_cli::run_from_args`.

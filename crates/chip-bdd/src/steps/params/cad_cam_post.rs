@@ -7,7 +7,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<ValidationOutcome>();
     reg.register_param::<EnableDisable>();
     reg.register_param::<ProfileKind>();
-    reg.register_param::<ImportAssetKind>();
+    reg.register_param::<ImportCadMeshAssetKind>();
+    reg.register_param::<ImportVectorToolAssetKind>();
     reg.register_param::<MachinePowerTier>();
     reg.register_param::<SuppressionOutput>();
     reg.register_param::<PostRejectReason>();
@@ -136,42 +137,30 @@ impl StepParam for ProfileKind {
     }
 }
 
-// ── ImportAssetKind ──────────────────────────────────────────────────────────────────────────────
+// ── ImportCadMeshAssetKind ───────────────────────────────────────────────────────────────────────
 
-/// External CAD, vector, or tool library asset imported in import scenarios.
+/// External 3D CAD (STEP) or triangle mesh (STL/OBJ/3MF) asset imported in import scenarios.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImportAssetKind {
+pub enum ImportCadMeshAssetKind {
     StepModel,
     MultiBodyStep,
     StepAssembly,
-    DxfInchOverride,
     TriangleMeshInchOverride,
-    SvgWithDpiScale,
-    Fusion360ToolLibrary,
     ThreeMfNativeUnits,
     ThreeMfMultiObject,
     ObjNgonMesh,
-    DxfArcsSplinesBlocks,
-    SvgNestedTransforms,
-    Fusion360JsonLibrary,
 }
 
-impl StepParam for ImportAssetKind {
-    const TYPE_NAME: &'static str = "ImportAssetKind";
+impl StepParam for ImportCadMeshAssetKind {
+    const TYPE_NAME: &'static str = "ImportCadMeshAssetKind";
     const VARIANTS: &'static [&'static str] = &[
         "step-model",
         "multi-body-step",
         "step-assembly",
-        "dxf-inch-override",
         "triangle-mesh-inch-override",
-        "svg-with-dpi-scale",
-        "fusion-360-tool-library",
         "3mf-native-units",
         "3mf-multi-object",
         "obj-ngon-mesh",
-        "dxf-arcs-splines-blocks",
-        "svg-nested-transforms",
-        "fusion-360-json-library",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -179,15 +168,46 @@ impl StepParam for ImportAssetKind {
             "step-model" => Some(Self::StepModel),
             "multi-body-step" => Some(Self::MultiBodyStep),
             "step-assembly" => Some(Self::StepAssembly),
-            "dxf-inch-override" => Some(Self::DxfInchOverride),
             "triangle-mesh-inch-override" => Some(Self::TriangleMeshInchOverride),
-            "svg-with-dpi-scale" => Some(Self::SvgWithDpiScale),
-            "fusion-360-tool-library" => Some(Self::Fusion360ToolLibrary),
             "3mf-native-units" => Some(Self::ThreeMfNativeUnits),
             "3mf-multi-object" => Some(Self::ThreeMfMultiObject),
             "obj-ngon-mesh" => Some(Self::ObjNgonMesh),
+            _ => None,
+        }
+    }
+}
+
+// ── ImportVectorToolAssetKind ────────────────────────────────────────────────────────────────────
+
+/// External 2D vector drawing (DXF/SVG) or tool library (Fusion 360) asset imported in scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportVectorToolAssetKind {
+    DxfInchOverride,
+    SvgWithDpiScale,
+    DxfArcsSplinesBlocks,
+    SvgNestedTransforms,
+    Fusion360ToolLibrary,
+    Fusion360JsonLibrary,
+}
+
+impl StepParam for ImportVectorToolAssetKind {
+    const TYPE_NAME: &'static str = "ImportVectorToolAssetKind";
+    const VARIANTS: &'static [&'static str] = &[
+        "dxf-inch-override",
+        "svg-with-dpi-scale",
+        "dxf-arcs-splines-blocks",
+        "svg-nested-transforms",
+        "fusion-360-tool-library",
+        "fusion-360-json-library",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "dxf-inch-override" => Some(Self::DxfInchOverride),
+            "svg-with-dpi-scale" => Some(Self::SvgWithDpiScale),
             "dxf-arcs-splines-blocks" => Some(Self::DxfArcsSplinesBlocks),
             "svg-nested-transforms" => Some(Self::SvgNestedTransforms),
+            "fusion-360-tool-library" => Some(Self::Fusion360ToolLibrary),
             "fusion-360-json-library" => Some(Self::Fusion360JsonLibrary),
             _ => None,
         }

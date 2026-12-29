@@ -20,6 +20,7 @@ pub mod gui_inspector_coverage_types;
 pub mod gui_shell_panels_coverage_types;
 pub mod in_process;
 pub(crate) mod json_dto_shared;
+mod kind;
 pub mod lifecycle_commands_types;
 pub mod mcp;
 pub(crate) mod mcp_shared;
@@ -34,15 +35,11 @@ pub mod surface_types;
 pub mod tapered_cutters_types;
 pub mod types;
 pub mod workholding_placement_commands_types;
+mod workspace;
 pub use cam_mcp_edge_coverage_types::*;
 pub use gui_inspector_coverage_types::*;
 
-use std::{
-    collections::BTreeMap,
-    env, fmt, fs,
-    path::{Path, PathBuf},
-    str::FromStr,
-};
+use std::{collections::BTreeMap, path::Path};
 
 use chip_cad::{
     CadDocument, CadError, EdgeId, FaceId, MeasurementResult, MeshUnitKind, ModelTransform,
@@ -60,8 +57,7 @@ use chip_math::{ArcPolyline2D, DVec2, DVec3, Ray3};
 use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
     FixturePlateWorkflowConfig, FlipJigConfig, ProjectDocument, ProjectMachinabilityReport,
-    ProjectValidationReport, SoftJawConfig, TempExtractGuard, ToolpathCache,
-    create_private_temp_extract_dir,
+    ProjectValidationReport, SoftJawConfig, ToolpathCache,
 };
 use chip_sketch::{
     DxfImportReport, SketchEntityEntry, SketchLayer, SketchPickHit, SketchSnapResult,
@@ -78,252 +74,17 @@ pub use cli::CliDriver;
 pub use gui::GuiDriver;
 pub use gui_shell_panels_coverage_types::*;
 pub use in_process::InProcessDriver;
+pub use kind::{
+    DriverKind, DriverSelection, configured_driver_selection, not_applicable, unsupported,
+};
 pub use mcp::McpDriver;
 pub use surface_types::*;
 pub use types::*;
 
-/// Supported user-interface drivers for executing `behavior/**/*.feature` scenarios.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DriverKind {
-    /// Direct in-process Rust crate API execution (default).
-    InProcess,
-    /// Real `chipcutter` CLI invocation (`chip_cli::run_from_args`) over scoped disk workspaces.
-    Cli,
-    /// Headless `egui` / `wgpu` GUI driver exercising interactive UI controls and viewport workflows.
-    Gui,
-    /// Real `chip-mcp` JSON-RPC 2.0 server (`McpServer<HeadlessMcpBackend>`) over scoped workspaces.
-    Mcp,
-}
-
-impl DriverKind {
-    /// Ordered list of all available drivers (used by `--driver all` parity reports).
-    pub const ALL: [Self; 4] = [Self::InProcess, Self::Cli, Self::Gui, Self::Mcp];
-
-    /// Canonical lowercase CLI/env identifier.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::InProcess => "in-process",
-            Self::Cli => "cli",
-            Self::Gui => "gui",
-            Self::Mcp => "mcp",
-        }
-    }
-
-    /// Instantiates a fresh boxed [`BddDriver`] for this driver kind.
-    #[must_use]
-    pub fn create_driver(self) -> Box<dyn BddDriver> {
-        match self {
-            Self::InProcess => Box::new(InProcessDriver::new()),
-            Self::Cli => Box::new(CliDriver::new()),
-            Self::Gui => Box::new(GuiDriver::new()),
-            Self::Mcp => Box::new(McpDriver::new()),
-        }
-    }
-}
-
-impl fmt::Display for DriverKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for DriverKind {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "in-process" | "in_process" | "inprocess" => Ok(Self::InProcess),
-            "cli" => Ok(Self::Cli),
-            "gui" => Ok(Self::Gui),
-            "mcp" => Ok(Self::Mcp),
-            other => Err(format!(
-                "invalid BDD driver `{other}` (expected `in-process`, `cli`, `gui`, or `mcp`)"
-            )),
-        }
-    }
-}
-
-/// Driver selection parsed from `CHIP_BDD_DRIVER` or `bdd-report --driver <...>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DriverSelection {
-    Single(DriverKind),
-    All,
-}
-
-impl DriverSelection {
-    /// Expands this selection into the ordered list of [`DriverKind`]s to execute.
-    #[must_use]
-    pub fn drivers(self) -> Vec<DriverKind> {
-        match self {
-            Self::Single(d) => vec![d],
-            Self::All => DriverKind::ALL.to_vec(),
-        }
-    }
-}
-
-impl fmt::Display for DriverSelection {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Single(d) => d.fmt(f),
-            Self::All => f.write_str("all"),
-        }
-    }
-}
-
-impl FromStr for DriverSelection {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let norm = s.trim().to_ascii_lowercase();
-        if norm == "all" {
-            Ok(Self::All)
-        } else {
-            DriverKind::from_str(&norm).map(Self::Single)
-        }
-    }
-}
-
-/// Reads `CHIP_BDD_DRIVER` (defaulting to [`DriverSelection::Single(DriverKind::InProcess)`]).
-pub fn configured_driver_selection() -> Result<DriverSelection, String> {
-    match env::var("CHIP_BDD_DRIVER") {
-        Ok(raw) if !raw.trim().is_empty() => DriverSelection::from_str(&raw),
-        _ => Ok(DriverSelection::Single(DriverKind::InProcess)),
-    }
-}
-
-/// Helper for returning a uniform [`StepError::UnsupportedByDriver`].
-#[must_use]
-pub fn unsupported(driver: DriverKind, action: impl Into<String>) -> StepError {
-    StepError::UnsupportedByDriver {
-        driver,
-        action: action.into(),
-    }
-}
-
-/// Helper for returning a uniform [`StepError::NotApplicableToDriver`] for behaviors that
-/// permanently belong to a different interface surface (e.g., pointer/viewport GUI interactions
-/// under [`DriverKind::Cli`], or CLI-only build flags under [`DriverKind::Gui`]).
-#[must_use]
-pub fn not_applicable(driver: DriverKind, action: impl Into<String>) -> StepError {
-    StepError::NotApplicableToDriver {
-        driver,
-        action: action.into(),
-    }
-}
-
-/// Scoped temporary workspace pool shared by filesystem-backed BDD drivers ([`CliDriver`],
-/// [`GuiDriver`]). Every directory allocated through [`Self::alloc_dir`] is tracked by a
-/// [`TempExtractGuard`] and automatically cleaned up when the owning driver is dropped.
-#[derive(Debug, Default)]
-pub(crate) struct TempWorkspacePool {
-    guards: Vec<TempExtractGuard>,
-}
-
-impl TempWorkspacePool {
-    /// Allocates a fresh private temporary directory with `prefix` and registers it for cleanup.
-    pub(crate) fn alloc_dir(&mut self, prefix: &str) -> Result<PathBuf, StepError> {
-        let dir = create_private_temp_extract_dir(prefix).map_err(|e| {
-            StepError::Execution(format!("create private temp dir '{prefix}': {e}"))
-        })?;
-        self.guards.push(TempExtractGuard::new(dir.clone()));
-        Ok(dir)
-    }
-
-    /// Writes `bytes` to `dir.join(rel)`, creating parent directories as needed, and returns the
-    /// resulting file path.
-    pub(crate) fn write_file(dir: &Path, rel: &str, bytes: &[u8]) -> Result<PathBuf, StepError> {
-        let path = dir.join(rel);
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent).map_err(|e| {
-                StepError::Execution(format!("create dir '{}': {e}", parent.display()))
-            })?;
-        }
-        fs::write(&path, bytes)
-            .map_err(|e| StepError::Execution(format!("write file '{}': {e}", path.display())))?;
-        Ok(path)
-    }
-
-    /// Number of tracked temporary workspaces currently owned by this pool.
-    #[must_use]
-    pub(crate) fn len(&self) -> usize {
-        self.guards.len()
-    }
-}
-
-/// Returns `true` when `project` has multiple `ModelRole::Part` models or any Setup with explicit
-/// `part_placements`, requiring multi-part composition (`compose_setup_cad_document`).
-#[must_use]
-pub(crate) fn project_uses_multimodel_composition(project: &ProjectDocument) -> bool {
-    project.models.iter().filter(|m| m.role.is_part()).count() > 1
-        || project.setups.iter().any(|s| !s.part_placements.is_empty())
-}
-
-/// Parses every `ModelRole::Part` model in `project` whose `path` is present in `files` into a
-/// `model_id -> CadDocument` map (applying each `ModelEntry`'s `unit_override` and `transform`).
-pub(crate) fn load_part_cads_from_files(
-    project: &ProjectDocument,
-    files: &BTreeMap<String, Vec<u8>>,
-) -> Result<BTreeMap<String, CadDocument>, StepError> {
-    let mut out = BTreeMap::new();
-    for entry in &project.models {
-        if !entry.role.is_part() {
-            continue;
-        }
-        let bytes = files
-            .get(&entry.path)
-            .or_else(|| {
-                let fname = Path::new(&entry.path).file_name()?.to_str()?;
-                files.get(fname)
-            })
-            .ok_or_else(|| {
-                StepError::MissingState(format!(
-                    "model file '{}' for part '{}' not found in BddWorld.model_files",
-                    entry.path, entry.id
-                ))
-            })?;
-        let mut doc = chip_cad::load_model_bytes_cad_doc(&entry.path, bytes, entry.unit_override)
-            .map_err(|e| {
-            StepError::Execution(format!("load part '{}' ('{}'): {e}", entry.id, entry.path))
-        })?;
-        if !entry.transform.is_identity() {
-            doc = doc.transformed(&entry.transform);
-        }
-        out.insert(entry.id.clone(), doc);
-    }
-    Ok(out)
-}
-
-/// Parses every `ModelRole::Fixture` model in `project` whose `path` is present in `files` into a
-/// `model_id -> CadDocument` map (applying each `ModelEntry`'s `unit_override` and `transform`).
-pub(crate) fn load_fixture_cads_from_files(
-    project: &ProjectDocument,
-    files: &BTreeMap<String, Vec<u8>>,
-) -> Result<BTreeMap<String, CadDocument>, StepError> {
-    let mut out = BTreeMap::new();
-    for entry in project.fixture_models() {
-        let Some(bytes) = files.get(&entry.path).or_else(|| {
-            let fname = Path::new(&entry.path).file_name()?.to_str()?;
-            files.get(fname)
-        }) else {
-            continue;
-        };
-        let mut doc = chip_cad::load_model_bytes_cad_doc(&entry.path, bytes, entry.unit_override)
-            .map_err(|e| {
-            StepError::Execution(format!(
-                "load fixture '{}' ('{}'): {e}",
-                entry.id, entry.path
-            ))
-        })?;
-        if !entry.transform.is_identity() {
-            doc = doc.transformed(&entry.transform);
-        }
-        out.insert(entry.id.clone(), doc);
-    }
-    Ok(out)
-}
+pub(crate) use workspace::{
+    TempWorkspacePool, load_fixture_cads_from_files, load_part_cads_from_files,
+    project_uses_multimodel_composition,
+};
 
 /// Domain-action driver interface separating Gherkin step logic from the UI surface under test.
 pub trait BddDriver {
@@ -1197,30 +958,6 @@ pub trait BddDriver {
         ))
     }
 
-    /// Generates all dirty setups in `project` through this driver's native `generate_project`
-    /// implementation, updating `cache` and operation statuses cleanly.
-    #[allow(clippy::too_many_arguments)]
-    fn generate_project_all_setups(
-        &mut self,
-        project: &mut ProjectDocument,
-        cad_doc: &CadDocument,
-        cache: &mut ToolpathCache,
-        cad_revision: u64,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: Option<&BTreeMap<String, Vec<u8>>>,
-    ) -> Result<DriverGenerateOutcome, StepError> {
-        self.generate_project(DriverGenerateRequest {
-            project,
-            cad_doc,
-            cad_revision,
-            cache,
-            model_bytes,
-            extra_model_files,
-            setup_filter: None,
-            op_filter: None,
-        })
-    }
-
     // ── CLI-Surface-Scoped Operations (default: NotApplicableToDriver; implemented on CliDriver) ──
 
     /// Executes a single focused CLI parity action (`<= 5` CLI invocations per action).
@@ -1500,98 +1237,7 @@ pub trait BddDriver {
         ))
     }
 
-    // ── Live Desktop GUI–MCP Bridge & Offscreen Viewport Capture (`p45-m6`) ──────────────────────
-
-    /// Seeds the open desktop workspace with an imported 3D model, a setup, and a cutting operation
-    /// via `ChipCutterApp`'s headless sample-loading API.
-    fn gui_mcp_seed_model_setup_and_op(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-    ) -> Result<(), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "GUI-only desktop workspace seeding for live MCP bridge",
-        ))
-    }
-
-    /// Queries live desktop workspace state, resources, project details, camera/visibility/focus
-    /// tools, and viewport capture over loopback HTTP MCP while pumping UI frames and auditing
-    /// 10-frame layout stability and ASCII glyph hygiene.
-    fn gui_mcp_query_live_state_and_project(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-        _session_id: &str,
-        _auth_token: Option<&str>,
-    ) -> Result<GuiMcpInspectionCapture, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "GUI-only live desktop MCP bridge state & project query",
-        ))
-    }
-
-    /// Adds a setup operation, fixture, and keep-out region on the live desktop workspace over
-    /// loopback HTTP MCP (`op_add`, `workholding_add`, `keepout_manage`).
-    fn gui_mcp_add_op_fixture_keepout(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-        _session_id: &str,
-        _auth_token: Option<&str>,
-    ) -> Result<GuiMcpAuthorUndoCapture, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "GUI-only live desktop MCP bridge authoring",
-        ))
-    }
-
-    /// Invokes live desktop workspace `gui_undo_redo` (`undo`) over loopback HTTP MCP
-    /// and records restored item counts in `cap`.
-    fn gui_mcp_invoke_undo(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-        _session_id: &str,
-        _auth_token: Option<&str>,
-        _cap: &mut GuiMcpAuthorUndoCapture,
-    ) -> Result<(), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "GUI-only live desktop MCP bridge undo",
-        ))
-    }
-
-    /// Invokes live desktop workspace `gui_undo_redo` (`redo`) over loopback HTTP MCP
-    /// and records re-applied item counts in `cap`.
-    fn gui_mcp_invoke_redo(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-        _session_id: &str,
-        _auth_token: Option<&str>,
-        _cap: &mut GuiMcpAuthorUndoCapture,
-    ) -> Result<(), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "GUI-only live desktop MCP bridge redo",
-        ))
-    }
-
-    /// Dispatches live async `generate` and `simulate` over loopback HTTP MCP while pumping
-    /// headless frames through `poll_pending_mcp_jobs` until both complete.
-    fn gui_mcp_run_live_generate_and_simulate(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-        _session_id: &str,
-        _auth_token: Option<&str>,
-    ) -> Result<GuiMcpAsyncPipelineCapture, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "GUI-only live desktop MCP async generate & simulate",
-        ))
-    }
+    // ── Live Desktop GUI–MCP Bridge & Offscreen Viewport Capture ────────────────────────────────
 
     /// Probes read-only inspection and modifying edit refusal against a desktop MCP server in
     /// `local-read-only` mode, also auditing bottom status bar layout stability.

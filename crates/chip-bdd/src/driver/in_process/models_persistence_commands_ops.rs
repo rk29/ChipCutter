@@ -6,9 +6,8 @@ use std::collections::BTreeMap;
 
 use chip_cad::{CadDocument, ModelTransform, TopologyGraph, load_model_bytes_cad_doc};
 use chip_project::{
-    CommandError, CommandOutcome, GenerationScope, ModelEntry, NewProjectSpec, NewProjectStockSpec,
-    ProjectCommand, ProjectDocument, ProjectSession, QueryContext, ToolpathCache,
-    compute_sha256_hex,
+    CommandError, CommandOutcome, GenerationScope, ModelEntry, NewProjectSpec, ProjectCommand,
+    ProjectDocument, ProjectSession, QueryContext, ToolpathCache, compute_sha256_hex,
 };
 
 use super::InProcessDriver;
@@ -24,40 +23,9 @@ use crate::{
     steps::params::{ModelReloadFault, PersistenceGenFault},
 };
 
-/// Builds a canonical `NewProjectSpec` for a 4-axis rotary-capable machine with cylindrical stock.
-#[must_use]
-pub(crate) fn build_rotary_new_project_spec(
-    stock_len_mm: f64,
-    stock_diam_mm: f64,
-) -> NewProjectSpec {
-    let mut spec = NewProjectSpec::new("Rotary Parity Job");
-    spec.machine_id = Some("carvera".to_string());
-    spec.stock = Some(NewProjectStockSpec::FixedCylinder {
-        diameter_mm: stock_diam_mm,
-        length_mm: stock_len_mm,
-        axis: None,
-    });
-    spec.enable_rotary = true;
-    spec
-}
-
-/// Builds a canonical `NewProjectSpec` for a 3-axis machine with fixed-box stock.
-#[must_use]
-pub(crate) fn build_fixed_box_new_project_spec(
-    box_x_mm: f64,
-    box_y_mm: f64,
-    box_z_mm: f64,
-) -> NewProjectSpec {
-    let mut spec = NewProjectSpec::new("Fixed Box Parity Job");
-    spec.machine_id = Some("milo-1.5".to_string());
-    spec.stock = Some(NewProjectStockSpec::FixedBox {
-        width_x_mm: box_x_mm,
-        depth_y_mm: box_y_mm,
-        height_z_mm: box_z_mm,
-        z_align: None,
-    });
-    spec
-}
+pub(crate) use crate::workflows::models_persistence::{
+    build_fixed_box_new_project_spec, build_rotary_new_project_spec,
+};
 
 impl InProcessDriver {
     fn ensure_p58_session<'a>(&'a mut self, project: &ProjectDocument) -> &'a mut ProjectSession {

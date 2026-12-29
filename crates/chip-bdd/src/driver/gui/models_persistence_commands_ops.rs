@@ -1,15 +1,15 @@
 //! `GuiDriver` implementations routing CAD Model Management, Associative Reload, Persistence
 //! (`D8`), Read-Only Filtered Generation (`D9`), and standalone Undo through live `ChipCutterApp`
-//! headless command execution (`execute_project_command_headless`, `reload_model_cad_headless`,
-//! `create_new_project_headless`, `save_project_headless`, `generate_scoped_headless`, and
-//! `undo_headless`).
+//! UI-panel/browser headless hooks (`add_model_entry_ui_headless`, `remove_model_ui_headless`,
+//! `transform_model_ui_headless`, `update_model_metadata_ui_headless`, `reload_model_cad_headless`,
+//! `create_new_project_headless`, `save_project_headless`, `generate_scoped_headless`,
+//! `rename_setup_ui_headless`, and `undo_headless`).
 
 use std::{collections::BTreeMap, sync::Arc};
 
 use chip_cad::{CadDocument, ModelTransform, load_model_bytes_cad_doc};
 use chip_project::{
-    CommandError, CommandOutcome, ModelEntry, NewProjectSpec, ProjectCommand, ProjectDocument,
-    ToolpathCache, compute_sha256_hex,
+    CommandError, ModelEntry, NewProjectSpec, ProjectDocument, ToolpathCache, compute_sha256_hex,
 };
 
 use super::GuiDriver;
@@ -95,53 +95,28 @@ impl GuiDriver {
                 let sha = compute_sha256_hex(&bytes);
                 let entry =
                     ModelEntry::new(explicit_id.clone().unwrap_or_default(), file_name, sha);
-                let res = self
+                let (model_id, model_count) = self
                     .app
-                    .execute_project_command_headless(ProjectCommand::AddModel {
-                        entry,
-                        explicit_id,
-                        insert_at: None,
-                        upsert: false,
-                        record_undo: true,
-                        undo_label: Some("Add Auxiliary Part Model".to_string()),
-                    });
+                    .add_model_entry_ui_headless(&self.ctx, entry, explicit_id, false)
+                    .map_err(|e| StepError::Execution(format!("GUI AddModel failed: {e}")))?;
                 *project = self.app.project().clone();
-                match res {
-                    Ok(CommandOutcome::ModelAdded {
-                        model_id,
-                        model_count,
-                        ..
-                    }) => Ok(ModelsPersistenceCommandOutcome::ModelAdded {
-                        model_id,
-                        model_count,
-                    }),
-                    Ok(other) => Err(StepError::Execution(format!(
-                        "unexpected GUI AddModel outcome: {other:?}"
-                    ))),
-                    Err(e) => Err(StepError::Execution(format!("GUI AddModel failed: {e}"))),
-                }
+                Ok(ModelsPersistenceCommandOutcome::ModelAdded {
+                    model_id,
+                    model_count,
+                })
             }
 
             ModelsPersistenceCommandRequest::RemoveModel { model_id } => {
                 self.ensure_p58_scene_installed(project, model_files, cad_doc, cad_revision, cache);
-                let res = self
+                let (model_id, remaining_models) = self
                     .app
-                    .execute_project_command_headless(ProjectCommand::RemoveModel { model_id });
+                    .remove_model_ui_headless(&self.ctx, model_id)
+                    .map_err(|e| StepError::Execution(format!("GUI RemoveModel failed: {e}")))?;
                 *project = self.app.project().clone();
-                match res {
-                    Ok(CommandOutcome::ModelRemoved {
-                        model_id,
-                        remaining_models,
-                        ..
-                    }) => Ok(ModelsPersistenceCommandOutcome::ModelRemoved {
-                        model_id,
-                        remaining_models,
-                    }),
-                    Ok(other) => Err(StepError::Execution(format!(
-                        "unexpected GUI RemoveModel outcome: {other:?}"
-                    ))),
-                    Err(e) => Err(StepError::Execution(format!("GUI RemoveModel failed: {e}"))),
-                }
+                Ok(ModelsPersistenceCommandOutcome::ModelRemoved {
+                    model_id,
+                    remaining_models,
+                })
             }
 
             ModelsPersistenceCommandRequest::TranslatePrimaryModel {
@@ -158,11 +133,7 @@ impl GuiDriver {
                     .unwrap_or(ModelTransform::IDENTITY);
                 xf.translate_mm = [shift_x_mm, shift_y_mm, xf.translate_mm[2]];
                 self.app
-                    .execute_project_command_headless(ProjectCommand::TransformModel {
-                        model_idx: 0,
-                        transform: xf,
-                        undo_label: Some("Translate Primary Part Model".to_string()),
-                    })
+                    .transform_model_ui_headless(&self.ctx, 0, xf)
                     .map_err(|e| StepError::Execution(format!("GUI TransformModel failed: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(ModelsPersistenceCommandOutcome::ModelTransformed)
@@ -173,26 +144,14 @@ impl GuiDriver {
                 unit_override,
             } => {
                 self.ensure_p58_scene_installed(project, model_files, cad_doc, cad_revision, cache);
-                let res = self.app.execute_project_command_headless(
-                    ProjectCommand::UpdateModelMetadata {
-                        model_idx: 0,
-                        role,
-                        unit_override,
-                        undo_label: Some("Update Model Metadata".to_string()),
-                    },
-                );
+                let changed = self
+                    .app
+                    .update_model_metadata_ui_headless(&self.ctx, 0, role, unit_override)
+                    .map_err(|e| {
+                        StepError::Execution(format!("GUI UpdateModelMetadata failed: {e}"))
+                    })?;
                 *project = self.app.project().clone();
-                match res {
-                    Ok(CommandOutcome::ModelMetadataUpdated { changed, .. }) => {
-                        Ok(ModelsPersistenceCommandOutcome::ModelMetadataUpdated { changed })
-                    }
-                    Ok(other) => Err(StepError::Execution(format!(
-                        "unexpected GUI UpdateModelMetadata outcome: {other:?}"
-                    ))),
-                    Err(e) => Err(StepError::Execution(format!(
-                        "GUI UpdateModelMetadata failed: {e}"
-                    ))),
-                }
+                Ok(ModelsPersistenceCommandOutcome::ModelMetadataUpdated { changed })
             }
 
             ModelsPersistenceCommandRequest::ReloadPrimaryModelCad {
@@ -252,48 +211,40 @@ impl GuiDriver {
                     .models
                     .first()
                     .map_or_else(|| "model_1".to_string(), |m| m.id.clone());
-                let err_res: Result<(), CommandError> = match fault {
+                let err_res: Result<(), String> = match fault {
                     ModelReloadFault::DuplicateModelId => {
                         let sha = compute_sha256_hex(&aux_bytes);
                         self.app
-                            .execute_project_command_headless(ProjectCommand::AddModel {
-                                entry: ModelEntry::new(&existing_id, aux_file_name, sha),
-                                explicit_id: Some(existing_id),
-                                insert_at: None,
-                                upsert: false,
-                                record_undo: true,
-                                undo_label: None,
-                            })
+                            .add_model_entry_ui_headless(
+                                &self.ctx,
+                                ModelEntry::new(&existing_id, aux_file_name, sha),
+                                Some(existing_id),
+                                false,
+                            )
                             .map(|_| ())
                     }
                     ModelReloadFault::UnknownModelId => self
                         .app
-                        .execute_project_command_headless(ProjectCommand::RemoveModel {
-                            model_id: "nonexistent_model_id_999".to_string(),
-                        })
+                        .remove_model_ui_headless(&self.ctx, "nonexistent_model_id_999".to_string())
                         .map(|_| ()),
-                    ModelReloadFault::NonFiniteModelTransform => self
-                        .app
-                        .execute_project_command_headless(ProjectCommand::TransformModel {
-                            model_idx: 0,
-                            transform: ModelTransform {
+                    ModelReloadFault::NonFiniteModelTransform => {
+                        self.app.transform_model_ui_headless(
+                            &self.ctx,
+                            0,
+                            ModelTransform {
                                 translate_mm: [f64::NAN, 0.0, 0.0],
                                 ..ModelTransform::IDENTITY
                             },
-                            undo_label: None,
-                        })
-                        .map(|_| ()),
-                    ModelReloadFault::OutOfRangeModelIndex => self
-                        .app
-                        .execute_project_command_headless(ProjectCommand::TransformModel {
-                            model_idx: 99,
-                            transform: ModelTransform {
-                                translate_mm: [5.0, 0.0, 0.0],
-                                ..ModelTransform::IDENTITY
-                            },
-                            undo_label: None,
-                        })
-                        .map(|_| ()),
+                        )
+                    }
+                    ModelReloadFault::OutOfRangeModelIndex => self.app.transform_model_ui_headless(
+                        &self.ctx,
+                        99,
+                        ModelTransform {
+                            translate_mm: [5.0, 0.0, 0.0],
+                            ..ModelTransform::IDENTITY
+                        },
+                    ),
                     ModelReloadFault::ReloadNeedsRepickRejected => {
                         let bad_doc = load_model_bytes_cad_doc(
                             &incompatible_step_name,
@@ -311,6 +262,7 @@ impl GuiDriver {
                                 false,
                             )
                             .map(|_| ())
+                            .map_err(|e| e.to_string())
                     }
                 };
                 *project = self.app.project().clone();
@@ -448,10 +400,7 @@ impl GuiDriver {
             } => {
                 self.ensure_p58_scene_installed(project, model_files, cad_doc, cad_revision, cache);
                 self.app
-                    .execute_project_command_headless(ProjectCommand::RenameSetup {
-                        setup_idx,
-                        name: new_name.clone(),
-                    })
+                    .rename_setup_ui_headless(&self.ctx, setup_idx, new_name.clone())
                     .map_err(|e| StepError::Execution(format!("GUI RenameSetup: {e}")))?;
                 *project = self.app.project().clone();
                 Ok(ModelsPersistenceCommandOutcome::SetupRenamed {

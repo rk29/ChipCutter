@@ -24,6 +24,7 @@ mod models_persistence_commands_ops;
 mod nesting_patterns_ops;
 mod orientation_workholding;
 mod part_placement_ops;
+pub(crate) mod precondition_seeders;
 mod project_tools_sketch_commands_ops;
 pub(crate) mod shell_panels_coverage;
 mod sim_post_bundle;
@@ -1142,70 +1143,6 @@ impl BddDriver for GuiDriver {
         ))
     }
 
-    fn gui_mcp_seed_model_setup_and_op(
-        &mut self,
-        app: &mut ChipCutterApp,
-        ctx: &egui::Context,
-    ) -> Result<(), StepError> {
-        mcp_bridge_viewport::gui_mcp_seed_model_setup_and_op_impl(app, ctx)
-    }
-
-    fn gui_mcp_query_live_state_and_project(
-        &mut self,
-        app: &mut ChipCutterApp,
-        ctx: &egui::Context,
-        session_id: &str,
-        auth_token: Option<&str>,
-    ) -> Result<crate::driver::GuiMcpInspectionCapture, StepError> {
-        mcp_bridge_viewport::gui_mcp_query_live_state_and_project_impl(
-            app, ctx, session_id, auth_token,
-        )
-    }
-
-    fn gui_mcp_add_op_fixture_keepout(
-        &mut self,
-        app: &mut ChipCutterApp,
-        ctx: &egui::Context,
-        session_id: &str,
-        auth_token: Option<&str>,
-    ) -> Result<crate::driver::GuiMcpAuthorUndoCapture, StepError> {
-        mcp_bridge_viewport::gui_mcp_add_op_fixture_keepout_impl(app, ctx, session_id, auth_token)
-    }
-
-    fn gui_mcp_invoke_undo(
-        &mut self,
-        app: &mut ChipCutterApp,
-        ctx: &egui::Context,
-        session_id: &str,
-        auth_token: Option<&str>,
-        cap: &mut crate::driver::GuiMcpAuthorUndoCapture,
-    ) -> Result<(), StepError> {
-        mcp_bridge_viewport::gui_mcp_invoke_undo_impl(app, ctx, session_id, auth_token, cap)
-    }
-
-    fn gui_mcp_invoke_redo(
-        &mut self,
-        app: &mut ChipCutterApp,
-        ctx: &egui::Context,
-        session_id: &str,
-        auth_token: Option<&str>,
-        cap: &mut crate::driver::GuiMcpAuthorUndoCapture,
-    ) -> Result<(), StepError> {
-        mcp_bridge_viewport::gui_mcp_invoke_redo_impl(app, ctx, session_id, auth_token, cap)
-    }
-
-    fn gui_mcp_run_live_generate_and_simulate(
-        &mut self,
-        app: &mut ChipCutterApp,
-        ctx: &egui::Context,
-        session_id: &str,
-        auth_token: Option<&str>,
-    ) -> Result<crate::driver::GuiMcpAsyncPipelineCapture, StepError> {
-        mcp_bridge_viewport::gui_mcp_run_live_generate_and_simulate_impl(
-            app, ctx, session_id, auth_token,
-        )
-    }
-
     fn gui_mcp_probe_read_only_guard(
         &mut self,
         app: &mut ChipCutterApp,
@@ -1213,7 +1150,9 @@ impl BddDriver for GuiDriver {
         session_id: &str,
         auth_token: Option<&str>,
     ) -> Result<crate::driver::GuiMcpReadOnlyGuardCapture, StepError> {
-        mcp_bridge_viewport::gui_mcp_probe_read_only_guard_impl(app, ctx, session_id, auth_token)
+        crate::workflows::mcp_bridge::gui_mcp_probe_read_only_guard(
+            app, ctx, session_id, auth_token,
+        )
     }
 
     fn gui_viewport_prepare_scene(

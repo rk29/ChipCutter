@@ -417,7 +417,8 @@ fn given_completed_stock_simulation_result(world: &mut BddWorld) -> Result<(), S
         .map(|(n, b)| (n.as_str(), b.as_slice()));
     let extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
     let mut cache = ToolpathCache::new(16);
-    let batch = world.driver.generate_project_all_setups(
+    let batch = crate::workflows::cam_config::generate_project_all_setups(
+        world.driver.as_mut(),
         &mut project,
         &cad_doc,
         &mut cache,

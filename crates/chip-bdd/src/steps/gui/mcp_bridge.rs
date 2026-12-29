@@ -126,6 +126,7 @@ fn active_bridge_session(world: &BddWorld) -> Result<(String, Option<String>), S
 }
 
 fn given_workspace_contains_model_setup_and_op(world: &mut BddWorld) -> Result<(), StepError> {
+    world.driver.require_gui("live desktop MCP bridge")?;
     let ctx = world
         .gui_state
         .app_ctx
@@ -136,7 +137,7 @@ fn given_workspace_contains_model_setup_and_op(world: &mut BddWorld) -> Result<(
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
-    world.driver.gui_mcp_seed_model_setup_and_op(app, &ctx)?;
+    crate::workflows::mcp_bridge::gui_mcp_seed_model_setup_and_op(app, &ctx)?;
     world.mark_driver_exercised();
     Ok(())
 }
@@ -144,6 +145,7 @@ fn given_workspace_contains_model_setup_and_op(world: &mut BddWorld) -> Result<(
 fn when_agent_queries_live_workspace_state_and_project(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.driver.require_gui("live desktop MCP bridge")?;
     let (sid, auth_token) = active_bridge_session(world)?;
     let ctx = world
         .gui_state
@@ -155,7 +157,7 @@ fn when_agent_queries_live_workspace_state_and_project(
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
-    let cap = world.driver.gui_mcp_query_live_state_and_project(
+    let cap = crate::workflows::mcp_bridge::gui_mcp_query_live_state_and_project(
         app,
         &ctx,
         &sid,
@@ -167,6 +169,7 @@ fn when_agent_queries_live_workspace_state_and_project(
 }
 
 fn when_agent_adds_op_fixture_keepout(world: &mut BddWorld) -> Result<(), StepError> {
+    world.driver.require_gui("live desktop MCP bridge")?;
     let (sid, auth_token) = active_bridge_session(world)?;
     let ctx = world
         .gui_state
@@ -178,16 +181,19 @@ fn when_agent_adds_op_fixture_keepout(world: &mut BddWorld) -> Result<(), StepEr
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
-    let cap =
-        world
-            .driver
-            .gui_mcp_add_op_fixture_keepout(app, &ctx, &sid, auth_token.as_deref())?;
+    let cap = crate::workflows::mcp_bridge::gui_mcp_add_op_fixture_keepout(
+        app,
+        &ctx,
+        &sid,
+        auth_token.as_deref(),
+    )?;
     world.mark_driver_exercised();
     world.gui_state.mcp_bridge.author_undo = Some(cap);
     Ok(())
 }
 
 fn when_agent_invokes_undo(world: &mut BddWorld) -> Result<(), StepError> {
+    world.driver.require_gui("live desktop MCP bridge")?;
     let (sid, auth_token) = active_bridge_session(world)?;
     let ctx = world
         .gui_state
@@ -205,15 +211,20 @@ fn when_agent_invokes_undo(world: &mut BddWorld) -> Result<(), StepError> {
         .author_undo
         .clone()
         .ok_or_else(|| StepError::MissingState("mcp_bridge.author_undo".to_string()))?;
-    world
-        .driver
-        .gui_mcp_invoke_undo(app, &ctx, &sid, auth_token.as_deref(), &mut cap)?;
+    crate::workflows::mcp_bridge::gui_mcp_invoke_undo(
+        app,
+        &ctx,
+        &sid,
+        auth_token.as_deref(),
+        &mut cap,
+    )?;
     world.mark_driver_exercised();
     world.gui_state.mcp_bridge.author_undo = Some(cap);
     Ok(())
 }
 
 fn when_agent_invokes_redo(world: &mut BddWorld) -> Result<(), StepError> {
+    world.driver.require_gui("live desktop MCP bridge")?;
     let (sid, auth_token) = active_bridge_session(world)?;
     let ctx = world
         .gui_state
@@ -231,15 +242,20 @@ fn when_agent_invokes_redo(world: &mut BddWorld) -> Result<(), StepError> {
         .author_undo
         .clone()
         .ok_or_else(|| StepError::MissingState("mcp_bridge.author_undo".to_string()))?;
-    world
-        .driver
-        .gui_mcp_invoke_redo(app, &ctx, &sid, auth_token.as_deref(), &mut cap)?;
+    crate::workflows::mcp_bridge::gui_mcp_invoke_redo(
+        app,
+        &ctx,
+        &sid,
+        auth_token.as_deref(),
+        &mut cap,
+    )?;
     world.mark_driver_exercised();
     world.gui_state.mcp_bridge.author_undo = Some(cap);
     Ok(())
 }
 
 fn when_agent_runs_live_generate_and_simulate(world: &mut BddWorld) -> Result<(), StepError> {
+    world.driver.require_gui("live desktop MCP bridge")?;
     let (sid, auth_token) = active_bridge_session(world)?;
     let ctx = world
         .gui_state
@@ -251,7 +267,7 @@ fn when_agent_runs_live_generate_and_simulate(world: &mut BddWorld) -> Result<()
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
-    let cap = world.driver.gui_mcp_run_live_generate_and_simulate(
+    let cap = crate::workflows::mcp_bridge::gui_mcp_run_live_generate_and_simulate(
         app,
         &ctx,
         &sid,

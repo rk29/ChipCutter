@@ -15,6 +15,7 @@ mod setup_sketch;
 mod sketch_transform;
 #[cfg(test)]
 mod tests;
+mod ui_actions;
 mod ui_drive;
 mod workholding;
 

@@ -4,11 +4,8 @@
 use std::collections::BTreeMap;
 
 use chip_machines::{build_global_tool_catalog, builtin_machine_definitions};
-use chip_math::DisplayUnit;
 use chip_project::ProjectDocument;
-use chip_tools::{
-    CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId, derive_preset_for_material,
-};
+use chip_tools::{Tool, derive_preset_for_material};
 
 use super::InProcessDriver;
 use crate::{
@@ -18,45 +15,7 @@ use crate::{
     registry::StepError,
 };
 
-pub(crate) fn build_tapered_ball_candidate(
-    project: &ProjectDocument,
-    tip_diameter_mm: f64,
-    taper_angle_deg: f64,
-    flute_length_mm: f64,
-    shank_diameter_mm: f64,
-    overall_length_mm: f64,
-) -> Tool {
-    let next_num = project
-        .tools
-        .iter()
-        .map(|t| t.tool_number)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let stickout_length_mm = (flute_length_mm + 4.0).min(overall_length_mm.max(flute_length_mm));
-    Tool {
-        id: ToolId(format!("p49_tapered_ball_t{next_num}")),
-        tool_number: next_num,
-        length_offset_number: next_num,
-        diameter_offset_number: next_num,
-        name: format!("T{next_num} Tapered Ball R{:.2}mm", 0.5 * tip_diameter_mm),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::AirBlast,
-        stickout_length_mm,
-        geometry: CutterGeometry::TaperedBallEndmill {
-            tip_diameter_mm,
-            taper_angle_deg,
-            flute_length_mm,
-            overall_length_mm,
-            shank_diameter_mm,
-            flutes: 2,
-        },
-        presets: Vec::new(),
-    }
-}
+pub(crate) use crate::workflows::surface_coverage::build_tapered_ball_candidate;
 
 impl InProcessDriver {
     pub(super) fn p49_execute_impl(

@@ -1267,6 +1267,18 @@ impl ToolpathCache {
         }
     }
 
+    /// Evicts cached toolpaths and cached error entries for any operation ID in `op_ids`.
+    pub fn invalidate_ops(&mut self, op_ids: &[String]) {
+        if op_ids.is_empty() {
+            return;
+        }
+        self.entries.retain(|((id, _), _)| !op_ids.contains(id));
+        self.errors.retain(|(id, _), _| !op_ids.contains(id));
+        if let Ok(mut g) = self.hash_snapshot.lock() {
+            *g = None;
+        }
+    }
+
     /// Returns (and caches) a [`ProjectHashSnapshot`] containing exact SHA-256 hashes for every
     /// operation and carryover setup in `project`. On unchanged frames (e.g. camera orbit/pan/zoom),
     /// validates a zero-allocation 128-bit fingerprint and returns in microseconds with zero TOML

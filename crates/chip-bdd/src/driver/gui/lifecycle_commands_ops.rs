@@ -5,8 +5,11 @@
 use std::sync::Arc;
 
 use chip_cad::CadDocument;
-use chip_gui::{WorkspacePane, panels::InspectorFocus};
-use chip_project::{ProjectCommand, ProjectDocument, ToolpathCache};
+use chip_gui::{
+    WorkspacePane,
+    panels::{InspectorFocus, command_palette::CommandId},
+};
+use chip_project::{ProjectDocument, ToolpathCache};
 
 use super::GuiDriver;
 use crate::{
@@ -259,15 +262,15 @@ impl GuiDriver {
         &mut self,
         project: &mut ProjectDocument,
     ) -> Result<LifecycleCommandOutcome, StepError> {
-        self.app
-            .execute_project_command_headless(ProjectCommand::AddSetup {
-                name: None,
-                work_offset: None,
-                explicit_id: None,
-                post_profile: None,
-            })
-            .map_err(|e| StepError::Execution(format!("GUI AddSetup failed: {e}")))?;
-        let new_idx = self.app.project().setups.len().saturating_sub(1);
+        let before = self.app.project().setups.len();
+        self.app.run_palette_command(CommandId::NewSetup, &self.ctx);
+        let after = self.app.project().setups.len();
+        if after <= before {
+            return Err(StepError::Execution(
+                "GUI NewSetup palette command did not add a setup".to_string(),
+            ));
+        }
+        let new_idx = after.saturating_sub(1);
         let s = &self.app.project().setups[new_idx];
         let outcome = LifecycleCommandOutcome::SetupAdded {
             setup_idx: new_idx,
@@ -374,11 +377,12 @@ impl GuiDriver {
         match change {
             OpLifecycleChange::ReorderAfterRest => {
                 self.app
-                    .execute_project_command_headless(ProjectCommand::ReorderOperation {
+                    .reorder_operation_ui_headless(
+                        &self.ctx,
                         setup_idx,
-                        from_idx: upstream_op_idx,
-                        to_slot: rest_op_idx + 1,
-                    })
+                        upstream_op_idx,
+                        rest_op_idx + 1,
+                    )
                     .map_err(|e| {
                         StepError::Execution(format!("GUI ReorderOperation failed: {e}"))
                     })?;
@@ -426,23 +430,20 @@ impl GuiDriver {
                 }
             }
             SetupLifecycleFault::OutOfRangeSetupIndex => {
-                match self
-                    .app
-                    .execute_project_command_headless(ProjectCommand::RenameSetup {
-                        setup_idx: self.app.project().setups.len() + 5,
-                        name: "Out Of Range Setup".to_string(),
-                    }) {
-                    Ok(out) => (false, format!("unexpectedly succeeded: {out:?}")),
-                    Err(e) => (true, e.to_string()),
+                let oob_idx = self.app.project().setups.len() + 5;
+                match self.app.rename_setup_ui_headless(
+                    &self.ctx,
+                    oob_idx,
+                    "Out Of Range Setup".to_string(),
+                ) {
+                    Ok(()) => (false, "unexpectedly succeeded".to_string()),
+                    Err(e) => (true, e),
                 }
             }
             SetupLifecycleFault::RemovingLastSetup => {
-                match self
-                    .app
-                    .execute_project_command_headless(ProjectCommand::RemoveSetup { setup_idx: 0 })
-                {
-                    Ok(out) => (false, format!("unexpectedly succeeded: {out:?}")),
-                    Err(e) => (true, e.to_string()),
+                match self.app.remove_setup_ui_headless(&self.ctx, 0) {
+                    Ok(()) => (false, "unexpectedly succeeded".to_string()),
+                    Err(e) => (true, e),
                 }
             }
         };

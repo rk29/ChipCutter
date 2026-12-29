@@ -27,14 +27,6 @@ pub(super) struct OpEditCliJson {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct CliInvalidationResp {
-    #[serde(default)]
-    pub(super) invalidated_setup_ids: Vec<String>,
-    #[serde(default)]
-    pub(super) invalidated_op_ids: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum MeasurePayloadCliJson {
     SingleCylinder {

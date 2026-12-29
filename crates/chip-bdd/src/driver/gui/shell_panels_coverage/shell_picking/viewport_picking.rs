@@ -540,28 +540,13 @@ pub(crate) fn run_viewport_picking_sketch_tabs_measure_gizmo(
         .iter()
         .position(|s| s.id == "sk_vp_pick")
     {
-        let _ = app.execute_project_command_headless(
-            chip_project::ProjectCommand::UpdateSketchMetadata {
-                sketch_idx: sk_idx_hide,
-                name: None,
-                visible: Some(false),
-                cut_depth_default: None,
-                anchor: None,
-                undo_label: None,
-                undo_coalesce_key: None,
-            },
-        );
+        crate::driver::gui::precondition_seeders::seed_sketch_visibility(app, sk_idx_hide, false);
     }
 
-    let _ = app.execute_project_command_headless(
-        chip_project::ProjectCommand::SetOperationHoldingTabs {
-            setup_idx: 0,
-            op_idx: pts.contour_idx,
-            enabled: Some(true),
-            placement: Some(chip_cam::TabPlacementMode::Manual),
-            manual_anchors: None,
-            undo_label: None,
-        },
+    crate::driver::gui::precondition_seeders::seed_manual_holding_tabs_mode(
+        app,
+        0,
+        pts.contour_idx,
     );
     let tab_world_pt = resolve_contour_tab_point(app, pts.contour_idx, pts.edge1_pt);
     app.set_pick_mode(ViewportPickMode::PlaceContourTab {
@@ -703,16 +688,7 @@ pub(crate) fn run_viewport_picking_sketch_tabs_measure_gizmo(
         .iter()
         .position(|s| s.id == "sk_vp_pick")
         .unwrap_or(0);
-    let _ =
-        app.execute_project_command_headless(chip_project::ProjectCommand::UpdateSketchMetadata {
-            sketch_idx: sk_idx_author,
-            name: None,
-            visible: Some(true),
-            cut_depth_default: None,
-            anchor: None,
-            undo_label: None,
-            undo_coalesce_key: None,
-        });
+    crate::driver::gui::precondition_seeders::seed_sketch_visibility(app, sk_idx_author, true);
     let ent_before = app.project().sketches[sk_idx_author].entities.len();
     let p_a = app
         .highlight()

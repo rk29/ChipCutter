@@ -521,6 +521,12 @@ impl ChipCutterApp {
                 qctx = qctx.with_project_dir(dir);
             }
             let outcome = tab.doc_session.execute_with_context(cmd, &qctx)?;
+            if let CommandOutcome::SketchesRebuilt {
+                invalidated_op_ids, ..
+            } = &outcome
+            {
+                tab.toolpath_cache.invalidate_ops(invalidated_op_ids);
+            }
             tab.assets.invalidate_composed_cache();
             tab.assets.sync_active_setup_composed_model(
                 tab.doc_session.doc(),

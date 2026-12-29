@@ -110,8 +110,73 @@ fn frozen_macro_enum_variant_ceilings() {
     let checks: &[(&str, usize, &str)] = &[
         (
             "OpPassModifier",
-            92, // Ratcheted 112 -> 108 (p48-m2) -> 106 -> 93 -> 92 (p48-m3); target <= 95 achieved!
-            "frozen macro-enum ceiling; ratcheted below 95 in p48-m3",
+            0, // Retired in p61-m2 (92 -> 0; split into 13 domain-scoped enums, each <= 8 variants)
+            "retired catch-all pass-modifier macro-enum; never re-introduce",
+        ),
+        (
+            "Adaptive3DRoughingModifier",
+            8,
+            "domain pass-modifier ceiling (p61-m2 split)",
+        ),
+        (
+            "WaterlinePassModifier",
+            8,
+            "domain pass-modifier ceiling (p61-m2 split)",
+        ),
+        (
+            "FinishingPassModifier",
+            8,
+            "domain pass-modifier ceiling (p61-m2 split)",
+        ),
+        (
+            "PocketBoundaryModifier",
+            8,
+            "domain pass-modifier ceiling (p61-m2 split)",
+        ),
+        (
+            "PocketStrategyModifier",
+            8,
+            "domain pass-modifier ceiling (p61-m2 split)",
+        ),
+        (
+            "PocketFinishAndRestModifier",
+            8,
+            "domain pass-modifier ceiling (p61-m2 split)",
+        ),
+        (
+            "ContourAndAllowanceModifier",
+            8,
+            "domain pass-modifier ceiling (p61-m2 split)",
+        ),
+        (
+            "VCarveAndSetupRegionModifier",
+            8,
+            "domain pass-modifier ceiling (p61-m2 split)",
+        ),
+        (
+            "DrillingThreadingModifier",
+            8,
+            "domain pass-modifier ceiling (p61-m2 split)",
+        ),
+        (
+            "UndercutDeburrModifier",
+            8,
+            "domain pass-modifier ceiling (p61-m2 split)",
+        ),
+        (
+            "GrooveAndDovetailModifier",
+            8,
+            "domain pass-modifier ceiling (p61-m2 split)",
+        ),
+        (
+            "RotaryIndexedModifier",
+            8,
+            "domain pass-modifier ceiling (p61-m2 split)",
+        ),
+        (
+            "RotaryWrappedModifier",
+            8,
+            "domain pass-modifier ceiling (p61-m2 split)",
         ),
         ("CliWorkflowKind", 0, "retired workflow-macro enum"),
         ("McpToolGroup", 0, "retired workflow-macro enum"),
@@ -148,12 +213,9 @@ fn no_single_variant_step_param_enums_and_enum_hygiene() {
     // - Zero single-variant StepParam enums allowed globally.
     // - Legacy >8-variant enums with >50% single-use variants are explicitly allowlisted below
     //   so no new catch-all enum can be introduced.
-    const LEGACY_SINGLE_USE_HEAVY_ENUMS: &[&str] = &[
-        "BoundaryModifier",  // frozen legacy ceiling; never extend
-        "ImportAssetKind",   // legacy single-use-heavy enum
-        "OpPassModifier",    // frozen macro-enum ceiling (ratchet target <= 95 by p48-m6)
-        "SimDiagnosticKind", // domain sim diagnostics
-    ];
+    // Zero single-use-heavy >8-variant enums remain globally (OpPassModifier, BoundaryModifier,
+    // ImportAssetKind, and SimDiagnosticKind all split into cohesive <=8-variant enums in p61-m2).
+    const LEGACY_SINGLE_USE_HEAVY_ENUMS: &[&str] = &[];
 
     let registry = chip_bdd::build_default_registry();
     if let Err(violations) =
@@ -455,4 +517,55 @@ fn contains_brittle_rule_number_citation(line: &str) -> bool {
         i += 1;
     }
     false
+}
+
+#[test]
+fn zero_gui_driver_when_project_command_shortcuts() {
+    // Permanent GuiDriver widget-fidelity guard (p61-m2):
+    // Zero `ProjectCommand::`, `execute_command`, `execute_project_command_headless`, or
+    // `execute_project_command_with_context_headless` calls may exist anywhere inside
+    // `crates/chip-bdd/src/driver/gui/` outside the explicitly isolated `precondition_seeders.rs`
+    // module (which holds only legitimate `Given` / scene-fixture precondition seeders).
+    let gui_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/driver/gui");
+    let mut files = Vec::new();
+    collect_rs_files(&gui_root, &mut files);
+
+    const FORBIDDEN_GUI_SHORTCUTS: &[&str] = &[
+        "ProjectCommand::",
+        "execute_command(",
+        "execute_command_with_context(",
+        "execute_project_command_headless(",
+        "execute_project_command_with_context_headless(",
+    ];
+
+    let mut violations = Vec::new();
+    for file in files {
+        let rel = rel_path_from(&gui_root, &file);
+        if rel == "precondition_seeders.rs" {
+            continue;
+        }
+        let src = read_source(&file);
+        let code = production_source(&src);
+        for (idx, line) in code.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            for &token in FORBIDDEN_GUI_SHORTCUTS {
+                if line.contains(token) {
+                    violations.push(format!(
+                        "src/driver/gui/{rel}:{}: forbidden `{token}` -> {trimmed}",
+                        idx + 1
+                    ));
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "GuiDriver widget-fidelity guard failed ({} direct ProjectCommand/execute_command shortcut(s) found outside precondition_seeders.rs):\n  - {}",
+        violations.len(),
+        violations.join("\n  - ")
+    );
 }

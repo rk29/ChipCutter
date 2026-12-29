@@ -33,8 +33,9 @@ use crate::{
             verify_unblocked_cuts_remain,
         },
         params::{
-            CutterClass, KeepoutPreset, OpPassModifier, SimResolutionTier, StockPreset,
-            TimelineScrubPoint, UndercutPresetKind, UserSimBackend, UserSimEngine,
+            CutterClass, KeepoutPreset, PocketBoundaryModifier, SimResolutionTier, StockPreset,
+            TimelineScrubPoint, UndercutDeburrModifier, UndercutPresetKind, UserSimBackend,
+            UserSimEngine, VCarveAndSetupRegionModifier,
         },
         setups::verify_90_degree_indexed_carryover_start,
         simulation::gpu_and_scrub::{
@@ -141,10 +142,13 @@ fn p45_m4_step_params_strict_kebab_and_retired_multi_op_keepout() {
         "standard-metric-keyway",
     ]);
 
-    // H13 regression guard: `multi-op-sketched-keepouts` is permanently retired.
+    // H13 regression guard: `multi-op-sketched-keepouts` is permanently retired across all
+    // domain pass-modifier enums.
     assert!(
-        OpPassModifier::parse("multi-op-sketched-keepouts").is_none(),
-        "OpPassModifier::MultiOpSketchedKeepouts must remain retired"
+        PocketBoundaryModifier::parse("multi-op-sketched-keepouts").is_none()
+            && VCarveAndSetupRegionModifier::parse("multi-op-sketched-keepouts").is_none()
+            && UndercutDeburrModifier::parse("multi-op-sketched-keepouts").is_none(),
+        "multi-op-sketched-keepouts must remain retired"
     );
 }
 

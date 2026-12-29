@@ -498,7 +498,8 @@ fn given_open_carryover_project_with_sketches_toolpaths_and_sim(
 
     // Generate all toolpaths through the active driver and run real multi-setup Tri-Dexel carryover simulation
     let step_bytes = step.into_bytes();
-    let batch = world.driver.generate_project_all_setups(
+    let batch = crate::workflows::cam_config::generate_project_all_setups(
+        world.driver.as_mut(),
         &mut project,
         &doc,
         &mut world.toolpath_cache,

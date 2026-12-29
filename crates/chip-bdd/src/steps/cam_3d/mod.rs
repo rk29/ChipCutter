@@ -49,7 +49,11 @@ pub use edge_coverage::{
     verify_rotary2linear_step_window, verify_single_specialty_fusion_cutter,
     verify_specialty_fusion_import,
 };
-pub(crate) use extended_strategies::apply_extended_cam_modifier;
+pub(crate) use extended_strategies::{
+    apply_extended_finishing_modifier, apply_extended_groove_dovetail_modifier,
+    apply_extended_undercut_deburr_modifier, apply_left_hand_metric_thread_modifier,
+    apply_wrapped_cylindrical_sketch_modifier,
+};
 #[cfg(test)]
 pub use extended_strategies::{
     verify_keyway_entry_bore_center_toolpath, verify_keyway_side_groove_and_rail,

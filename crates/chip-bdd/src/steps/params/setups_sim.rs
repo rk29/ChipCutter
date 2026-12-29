@@ -10,7 +10,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<InvalidSimConfigFault>();
     reg.register_param::<SimScope>();
     reg.register_param::<SimDiagSeverity>();
-    reg.register_param::<SimDiagnosticKind>();
+    reg.register_param::<SimCollisionKind>();
+    reg.register_param::<SimReachFaultKind>();
     reg.register_param::<SimCleanOutcome>();
     reg.register_param::<RotarySimMoveCase>();
     reg.register_param::<HoldingTabShape>();
@@ -160,34 +161,26 @@ impl StepParam for SimDiagSeverity {
     }
 }
 
-// ── SimDiagnosticKind ────────────────────────────────────────────────────────────────────────────
+// ── SimCollisionKind ─────────────────────────────────────────────────────────────────────────────
 
-/// Stock simulation diagnostic kind asserted in crash, gouge, reach, and collision scenarios.
+/// Stock simulation collision and gouge diagnostic kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SimDiagnosticKind {
+pub enum SimCollisionKind {
     FixtureCollision,
     RapidCrash,
     TargetPartGouge,
     ToolHolderCollision,
-    FluteReach,
     ChuckCollision,
-    UnsafePlunge,
-    NeckReachCollision,
-    ShankCollision,
 }
 
-impl StepParam for SimDiagnosticKind {
-    const TYPE_NAME: &'static str = "SimDiagnosticKind";
+impl StepParam for SimCollisionKind {
+    const TYPE_NAME: &'static str = "SimCollisionKind";
     const VARIANTS: &'static [&'static str] = &[
         "fixture-collision",
         "rapid-crash",
         "target-part-gouge",
         "tool-holder-collision",
-        "flute-reach",
         "chuck-collision",
-        "unsafe-plunge",
-        "neck-reach-collision",
-        "shank-collision",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -196,8 +189,35 @@ impl StepParam for SimDiagnosticKind {
             "rapid-crash" => Some(Self::RapidCrash),
             "target-part-gouge" => Some(Self::TargetPartGouge),
             "tool-holder-collision" => Some(Self::ToolHolderCollision),
-            "flute-reach" => Some(Self::FluteReach),
             "chuck-collision" => Some(Self::ChuckCollision),
+            _ => None,
+        }
+    }
+}
+
+// ── SimReachFaultKind ────────────────────────────────────────────────────────────────────────────
+
+/// Stock simulation tool reach, plunge, neck, and shank interference diagnostic kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SimReachFaultKind {
+    FluteReach,
+    UnsafePlunge,
+    NeckReachCollision,
+    ShankCollision,
+}
+
+impl StepParam for SimReachFaultKind {
+    const TYPE_NAME: &'static str = "SimReachFaultKind";
+    const VARIANTS: &'static [&'static str] = &[
+        "flute-reach",
+        "unsafe-plunge",
+        "neck-reach-collision",
+        "shank-collision",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "flute-reach" => Some(Self::FluteReach),
             "unsafe-plunge" => Some(Self::UnsafePlunge),
             "neck-reach-collision" => Some(Self::NeckReachCollision),
             "shank-collision" => Some(Self::ShankCollision),

@@ -41,8 +41,9 @@ use crate::{
     },
     registry::{StepError, StepRegistry},
     steps::{
-        common::sketch_layer_all, measurement_toolpath_inspector::query_toolpath_inspection_ok,
-        params::OpPassModifier,
+        common::sketch_layer_all,
+        measurement_toolpath_inspector::query_toolpath_inspection_ok,
+        params::{FinishingPassModifier, GrooveAndDovetailModifier, UndercutDeburrModifier},
     },
     world::BddWorld,
 };
@@ -271,28 +272,70 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-/// Dispatches extended CAM [`OpPassModifier`] variants for `p44-m3`.
-pub(crate) fn apply_extended_cam_modifier(
+/// Dispatches extended 3D finishing [`FinishingPassModifier`] variants.
+pub(crate) fn apply_extended_finishing_modifier(
     world: &mut BddWorld,
-    modifier: OpPassModifier,
+    modifier: FinishingPassModifier,
 ) -> Result<(), StepError> {
     match modifier {
-        OpPassModifier::PencilValleyCleanupFromReference => apply_pencil_valley_cleanup(world),
-        OpPassModifier::ParallelCrossPassOneWayClimbSlope => apply_parallel_cross_pass_slope(world),
-        OpPassModifier::ScallopConstantCuspInsideOut => apply_scallop_constant_cusp(world),
-        OpPassModifier::WrappedCylindricalSketchPocket => apply_wrapped_cylindrical_sketch(world),
-        OpPassModifier::KeywayEntryBoreCenter => apply_keyway_entry_bore_center(world),
-        OpPassModifier::SideGrooveUndercut => apply_side_groove_undercut(world),
-        OpPassModifier::ExternalDovetailRail => apply_external_dovetail_rail(world),
-        OpPassModifier::LeftHandMultiPassSpringMetricThread => apply_left_hand_metric_thread(world),
-        OpPassModifier::MultiPassSpringDeburrExtensions => apply_multi_pass_spring_deburr(world),
-        OpPassModifier::CuspDrivenUndercutLeadoutClearance => {
+        FinishingPassModifier::PencilValleyCleanupFromReference => {
+            apply_pencil_valley_cleanup(world)
+        }
+        FinishingPassModifier::ParallelCrossPassOneWayClimbSlope => {
+            apply_parallel_cross_pass_slope(world)
+        }
+        FinishingPassModifier::ScallopConstantCuspInsideOut => apply_scallop_constant_cusp(world),
+        other => Err(StepError::InvalidParameter(format!(
+            "unsupported extended finishing pass modifier `{other:?}`"
+        ))),
+    }
+}
+
+/// Dispatches extended groove/dovetail [`GrooveAndDovetailModifier`] variants.
+pub(crate) fn apply_extended_groove_dovetail_modifier(
+    world: &mut BddWorld,
+    modifier: GrooveAndDovetailModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        GrooveAndDovetailModifier::KeywayEntryBoreCenter => apply_keyway_entry_bore_center(world),
+        GrooveAndDovetailModifier::SideGrooveUndercut => apply_side_groove_undercut(world),
+        GrooveAndDovetailModifier::ExternalDovetailRail => apply_external_dovetail_rail(world),
+        other => Err(StepError::InvalidParameter(format!(
+            "unsupported extended groove/dovetail pass modifier `{other:?}`"
+        ))),
+    }
+}
+
+/// Dispatches extended undercut/deburr [`UndercutDeburrModifier`] variants.
+pub(crate) fn apply_extended_undercut_deburr_modifier(
+    world: &mut BddWorld,
+    modifier: UndercutDeburrModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        UndercutDeburrModifier::MultiPassSpringDeburrExtensions => {
+            apply_multi_pass_spring_deburr(world)
+        }
+        UndercutDeburrModifier::CuspDrivenUndercutLeadoutClearance => {
             apply_cusp_driven_undercut_leadout(world)
         }
         other => Err(StepError::InvalidParameter(format!(
-            "unsupported extended CAM pass modifier `{other:?}`"
+            "unsupported extended undercut/deburr pass modifier `{other:?}`"
         ))),
     }
+}
+
+/// Applies the left-hand multi-pass spring metric thread-milling modifier.
+pub(crate) fn apply_left_hand_metric_thread_modifier(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    apply_left_hand_metric_thread(world)
+}
+
+/// Applies the wrapped cylindrical sketch pocket modifier.
+pub(crate) fn apply_wrapped_cylindrical_sketch_modifier(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    apply_wrapped_cylindrical_sketch(world)
 }
 
 // ── 3D Pencil Valley Cleanup ─────────────────────────────────────────────────────────

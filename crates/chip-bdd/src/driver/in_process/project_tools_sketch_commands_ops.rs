@@ -4,22 +4,18 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use chip_cad::{CadDocument, FaceId};
-use chip_cam::cad_binding_to_sketch_face;
-use chip_machines::{MachineDefinition, resolve_machine_definition_in};
+use chip_cad::CadDocument;
 use chip_math::ParamLength;
 use chip_project::{
     CommandError, CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
     SketchEntityInsert, SwapToolChoice, compute_sha256_hex,
 };
 use chip_sketch::{
-    CustomFontMap, DxfImportOptions, FaceSketchOriginMode, SketchAnchor, SketchEntity,
-    SketchEntityEntry, SketchFontSource, SketchLayer, SketchTextSpec, SketchTransform2D,
-    SketchTransformAnchor, VectorImportUnits, import_dxf_bytes,
+    CustomFontMap, SketchEntity, SketchEntityEntry, SketchLayer, SketchTransform2D,
+    SketchTransformAnchor,
 };
 use chip_tools::{
-    CutterGeometry, CuttingPreset, ProjectMaterialSelection, SurfaceSpeedPresetSpec, Tool, ToolId,
-    ToolLibrary, default_starter_tool_library, resolve_workpiece_material,
+    CutterGeometry, ProjectMaterialSelection, ToolId, ToolLibrary, default_starter_tool_library,
 };
 
 use super::InProcessDriver;
@@ -36,63 +32,12 @@ use crate::{
     steps::params::{ProjectPropertyFault, SketchAuthoringFault, ToolLibraryFault},
 };
 
-/// Resolves a built-in machine definition by ID.
-pub(crate) fn resolve_builtin_machine(machine_id: &str) -> Result<MachineDefinition, StepError> {
-    resolve_machine_definition_in(machine_id, None, None)
-        .map_err(|e| StepError::Execution(format!("resolve machine '{machine_id}': {e}")))
-}
-
-/// Builds a valid flat-endmill [`Tool`] for D7 `AddProjectTool` parity tests.
-pub(crate) fn build_p57_flat_endmill(project: &ProjectDocument, diameter_mm: f64) -> Tool {
-    let next_num = project
-        .tools
-        .iter()
-        .map(|t| t.tool_number)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let flute_len = (diameter_mm * 3.0).max(10.0);
-    crate::builders::tools::flat_endmill(&format!("p57_flat_t{next_num:02}"), next_num, diameter_mm)
-        .name(format!("{diameter_mm:.2}mm Flat Endmill"))
-        .flutes(3)
-        .flute_length(flute_len)
-        .overall_length((flute_len * 2.5).max(50.0))
-        .stickout(flute_len + 4.0)
-        .without_presets()
-        .build()
-}
-
-/// Builds a validated [`CuttingPreset`] matching `rpm` and `feed_mm_min` on `tool`.
-pub(crate) fn build_p57_cutting_preset(
-    tool: &Tool,
-    preset_id: &str,
-    material_id: &str,
-    rpm: f64,
-    feed_mm_min: f64,
-) -> CuttingPreset {
-    let dia = tool.geometry.cutting_diameter_mm().max(1.0);
-    let flutes = tool.geometry.flutes().max(1);
-    let vc_m_min = (std::f64::consts::PI * dia * rpm) / 1000.0;
-    let chipload = feed_mm_min / (rpm * f64::from(flutes));
-    let mat_sel = ProjectMaterialSelection::builtin(material_id);
-    let mat_label = resolve_workpiece_material(Some(&mat_sel)).name.to_string();
-    let mut preset = CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-        id: preset_id,
-        name: &format!("{mat_label} Preset"),
-        material: &mat_label,
-        diameter_mm: dia,
-        flutes,
-        surface_speed_m_min: vc_m_min,
-        chipload_mm_tooth: chipload,
-        default_stepdown_mm: (dia * 0.5).clamp(0.5, 4.0),
-        default_stepover_mm: (dia * 0.4).clamp(0.5, 4.0),
-        coolant_override: None,
-    });
-    preset.material_id = Some(material_id.to_string());
-    preset.spindle_rpm = rpm;
-    preset.cutting_feed_mm_min = feed_mm_min;
-    preset
-}
+pub(crate) use crate::workflows::project_tools_sketches::{
+    build_custom_font_text_entry, build_planar_face_anchor,
+    build_project_cutting_preset as build_p57_cutting_preset,
+    build_project_flat_endmill as build_p57_flat_endmill, build_scaled_dxf_add_sketch_cmd,
+    resolve_builtin_machine,
+};
 
 /// Builds the [`ProjectCommand::SwapProjectMachine`] payload for swapping `project` to
 /// `target_machine_id` using the canonical tool swap planner.
@@ -300,89 +245,6 @@ pub(crate) fn build_p57_sketch_fault_cmd(
             sketch_idx: Some(project.sketches.len().saturating_add(5)),
             undo_label: None,
         },
-    }
-}
-
-/// Builds a `SketchAnchor::PlanarFace` anchored to `target_face_id` on `cad_doc`.
-pub(crate) fn build_planar_face_anchor(
-    setup_id: &str,
-    cad_doc: &CadDocument,
-    target_face_id: u32,
-) -> Result<SketchAnchor, StepError> {
-    let binding = cad_doc.bind_face(FaceId(target_face_id)).ok_or_else(|| {
-        StepError::Execution(format!("planar face #{target_face_id} not found in CAD"))
-    })?;
-    Ok(SketchAnchor::PlanarFace {
-        setup_id: setup_id.to_string(),
-        face_binding: cad_binding_to_sketch_face(&binding),
-        origin_mode: FaceSketchOriginMode::FaceCentroid,
-        x_axis_clock_deg: 0.0,
-        z_offset: ParamLength::from_mm(0.0),
-    })
-}
-
-/// Imports DXF bytes into a fresh `SketchLayer` and returns an `AddSketch` command with initial scale.
-pub(crate) fn build_scaled_dxf_add_sketch_cmd(
-    setup_id: &str,
-    dxf_bytes: &[u8],
-    scale_factor: f64,
-) -> Result<ProjectCommand, StepError> {
-    let rep = import_dxf_bytes(
-        dxf_bytes,
-        &DxfImportOptions {
-            sketch_id: String::new(),
-            setup_id: setup_id.to_string(),
-            units: VectorImportUnits::Millimeters,
-            ..DxfImportOptions::default()
-        },
-    )
-    .map_err(|e| StepError::Execution(format!("import DXF bytes: {e}")))?;
-    let mut sketch = rep.sketch;
-    sketch.id.clear();
-    if sketch.name.trim().is_empty() {
-        sketch.name = "Imported 2D Vector".to_string();
-    }
-    let transform = SketchTransform2D {
-        scale_xy: (scale_factor, scale_factor),
-        fit_width_mm: None,
-        fit_height_mm: None,
-        rotation_deg: 0.0,
-        translate_mm: (0.0, 0.0),
-        center_at_origin: false,
-        anchor: SketchTransformAnchor::GroupCenter,
-    };
-    Ok(ProjectCommand::AddSketch {
-        sketch: Box::new(sketch),
-        initial_transform: Some(transform),
-        undo_label: Some("Import 2D Vector".to_string()),
-    })
-}
-
-/// Builds a custom-font outline text [`SketchEntityEntry`] referencing `font_path`.
-pub(crate) fn build_custom_font_text_entry(
-    font_path: String,
-    font_bytes: &[u8],
-    cap_height_mm: f64,
-) -> SketchEntityEntry {
-    let sha256 = compute_sha256_hex(font_bytes);
-    let spec = SketchTextSpec {
-        content: "CAM".to_string(),
-        font: SketchFontSource::CustomFile {
-            path: font_path,
-            sha256,
-            face_index: 0,
-        },
-        cap_height: ParamLength::from_mm(cap_height_mm),
-        x: ParamLength::from_mm(0.0),
-        y: ParamLength::from_mm(0.0),
-        ..SketchTextSpec::default()
-    };
-    SketchEntityEntry {
-        id: String::new(),
-        name: "Custom Font Text".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::Text(spec),
     }
 }
 

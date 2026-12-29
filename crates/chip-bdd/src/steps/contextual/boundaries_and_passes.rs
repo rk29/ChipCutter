@@ -25,7 +25,12 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::{
         cam_boundaries::BoundaryGenWarnKind,
-        params::{BoundaryMode, BoundaryModifier, OpPassModifier},
+        params::{
+            BoundaryContainmentModifier, BoundaryMode, BoundaryRegionModifier,
+            ContourAndAllowanceModifier, DrillingThreadingModifier, FinishingPassModifier,
+            GrooveAndDovetailModifier, PocketBoundaryModifier, RotaryWrappedModifier,
+            UndercutDeburrModifier, VCarveAndSetupRegionModifier,
+        },
     },
     template::StepArgs,
     world::BddWorld,
@@ -33,31 +38,95 @@ use crate::{
 
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.given_template(
-        "a {mode:BoundaryMode} boundary with {modifier:BoundaryModifier}",
-        given_boundary_with_modifier,
+        "a {mode:BoundaryMode} boundary with {modifier:BoundaryContainmentModifier}",
+        given_boundary_with_containment_modifier,
+    );
+    reg.given_template(
+        "a {mode:BoundaryMode} boundary with {modifier:BoundaryRegionModifier}",
+        given_boundary_with_region_modifier,
     );
     reg.given_param(
-        "the operation uses {modifier:OpPassModifier}",
-        given_op_pass_modifier,
+        "the operation uses {modifier:Adaptive3DRoughingModifier}",
+        super::passes_3d::apply_adaptive_3d_roughing_modifier,
+    );
+    reg.given_param(
+        "the operation uses {modifier:WaterlinePassModifier}",
+        super::passes_3d::apply_waterline_pass_modifier,
+    );
+    reg.given_param(
+        "the operation uses {modifier:FinishingPassModifier}",
+        given_finishing_pass_modifier,
+    );
+    reg.given_param(
+        "the operation uses {modifier:PocketBoundaryModifier}",
+        given_pocket_boundary_modifier,
+    );
+    reg.given_param(
+        "the operation uses {modifier:PocketStrategyModifier}",
+        super::passes_pocket2d::apply_pocket_strategy_modifier,
+    );
+    reg.given_param(
+        "the operation uses {modifier:PocketFinishAndRestModifier}",
+        super::passes_pocket2d::apply_pocket_finish_and_rest_modifier,
+    );
+    reg.given_param(
+        "the operation uses {modifier:ContourAndAllowanceModifier}",
+        given_contour_and_allowance_modifier,
+    );
+    reg.given_param(
+        "the operation uses {modifier:VCarveAndSetupRegionModifier}",
+        given_vcarve_and_setup_region_modifier,
+    );
+    reg.given_param(
+        "the operation uses {modifier:DrillingThreadingModifier}",
+        given_drilling_threading_modifier,
+    );
+    reg.given_param(
+        "the operation uses {modifier:UndercutDeburrModifier}",
+        given_undercut_deburr_modifier,
+    );
+    reg.given_param(
+        "the operation uses {modifier:GrooveAndDovetailModifier}",
+        given_groove_and_dovetail_modifier,
+    );
+    reg.given_param(
+        "the operation uses {modifier:RotaryIndexedModifier}",
+        super::passes_rotary::apply_rotary_indexed_modifier,
+    );
+    reg.given_param(
+        "the operation uses {modifier:RotaryWrappedModifier}",
+        given_rotary_wrapped_modifier,
     );
 }
 
-fn given_boundary_with_modifier(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+fn given_boundary_with_containment_modifier(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
     let mode: BoundaryMode = args.param("mode")?;
-    let modifier: BoundaryModifier = args.param("modifier")?;
-    apply_boundary_modifier(world, mode, Some(modifier))
+    let modifier: BoundaryContainmentModifier = args.param("modifier")?;
+    apply_boundary_containment_modifier(world, mode, modifier)
 }
 
-/// Applies a `(BoundaryMode, Option<BoundaryModifier>)` pair to the active operation in
+fn given_boundary_with_region_modifier(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let mode: BoundaryMode = args.param("mode")?;
+    let modifier: BoundaryRegionModifier = args.param("modifier")?;
+    apply_boundary_region_modifier(world, mode, modifier)
+}
+
+/// Applies a `(BoundaryMode, BoundaryContainmentModifier)` pair to the active operation in
 /// `world.cursor`, auto-sizing any selected region sketches from `ModelFeatures`.
-pub(super) fn apply_boundary_modifier(
+pub(super) fn apply_boundary_containment_modifier(
     world: &mut BddWorld,
     mode: BoundaryMode,
-    modifier: Option<BoundaryModifier>,
+    modifier: BoundaryContainmentModifier,
 ) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     match (mode, modifier) {
-        (BoundaryMode::ModelSilhouette, Some(BoundaryModifier::ToolCenter)) => {
+        (BoundaryMode::ModelSilhouette, BoundaryContainmentModifier::ToolCenter) => {
             apply_boundary_to_active_op(
                 world,
                 ContextBoundarySpec {
@@ -70,7 +139,7 @@ pub(super) fn apply_boundary_modifier(
                 Some(OpTag::ToolCenter),
             )
         }
-        (BoundaryMode::ModelSilhouette, Some(BoundaryModifier::ToolInside)) => {
+        (BoundaryMode::ModelSilhouette, BoundaryContainmentModifier::ToolInside) => {
             apply_boundary_to_active_op(
                 world,
                 ContextBoundarySpec {
@@ -83,33 +152,7 @@ pub(super) fn apply_boundary_modifier(
                 None,
             )
         }
-        (BoundaryMode::ModelSilhouette, Some(BoundaryModifier::FilledThroughHoles)) => {
-            apply_boundary_to_active_op(
-                world,
-                ContextBoundarySpec {
-                    mode: MachiningBoundaryMode::ModelSilhouette,
-                    containment: ToolContainmentMode::ToolOutsideBoundary,
-                    offset_mm: 2.0,
-                    silhouette_fill_holes: true,
-                    ..ContextBoundarySpec::default()
-                },
-                Some(OpTag::FilledHoles),
-            )
-        }
-        (BoundaryMode::ModelSilhouette, Some(BoundaryModifier::UnfilledThroughHoles)) => {
-            apply_boundary_to_active_op(
-                world,
-                ContextBoundarySpec {
-                    mode: MachiningBoundaryMode::ModelSilhouette,
-                    containment: ToolContainmentMode::ToolOutsideBoundary,
-                    offset_mm: 2.0,
-                    silhouette_fill_holes: false,
-                    ..ContextBoundarySpec::default()
-                },
-                Some(OpTag::UnfilledHoles),
-            )
-        }
-        (BoundaryMode::StockBox, Some(BoundaryModifier::ToolInside)) => {
+        (BoundaryMode::StockBox, BoundaryContainmentModifier::ToolInside) => {
             apply_boundary_to_active_op(
                 world,
                 ContextBoundarySpec {
@@ -121,7 +164,7 @@ pub(super) fn apply_boundary_modifier(
                 Some(OpTag::ToolInside),
             )
         }
-        (BoundaryMode::StockBox, Some(BoundaryModifier::ToolCenter)) => {
+        (BoundaryMode::StockBox, BoundaryContainmentModifier::ToolCenter) => {
             apply_boundary_to_active_op(
                 world,
                 ContextBoundarySpec {
@@ -133,7 +176,7 @@ pub(super) fn apply_boundary_modifier(
                 Some(OpTag::ToolCenter),
             )
         }
-        (BoundaryMode::StockBox, Some(BoundaryModifier::ToolOutside)) => {
+        (BoundaryMode::StockBox, BoundaryContainmentModifier::ToolOutside) => {
             let cyl_radius = world
                 .project_doc()
                 .and_then(|p| p.setups.get(setup_idx))
@@ -164,7 +207,7 @@ pub(super) fn apply_boundary_modifier(
             }
             Ok(())
         }
-        (BoundaryMode::StockBox, Some(BoundaryModifier::NegativeOffset)) => {
+        (BoundaryMode::StockBox, BoundaryContainmentModifier::NegativeOffset) => {
             let neg_off = world.rng.f64_step("a3d_neg_offset_mm", 2.0, 3.0, 0.5);
             apply_boundary_to_active_op(
                 world,
@@ -177,7 +220,7 @@ pub(super) fn apply_boundary_modifier(
                 Some(OpTag::NegativeOffset),
             )
         }
-        (BoundaryMode::ModelBoundingBox, Some(BoundaryModifier::SignedPerSideOffsets)) => {
+        (BoundaryMode::ModelBoundingBox, BoundaryContainmentModifier::SignedPerSideOffsets) => {
             let x_neg_off = world.rng.f64_step("wavy_x_neg_off_mm", 2.0, 3.5, 0.5);
             let x_pos_off = -world.rng.f64_step("wavy_x_pos_off_mm", 2.0, 3.5, 0.5);
             let y_neg_off = world.rng.f64_step("wavy_y_neg_off_mm", 1.0, 2.0, 0.5);
@@ -200,7 +243,7 @@ pub(super) fn apply_boundary_modifier(
                 .per_side_offsets_mm = Some([x_neg_off, x_pos_off, y_neg_off, y_pos_off]);
             Ok(())
         }
-        (BoundaryMode::ModelBoundingBox, Some(BoundaryModifier::ToolOutside)) => {
+        (BoundaryMode::ModelBoundingBox, BoundaryContainmentModifier::ToolOutside) => {
             apply_boundary_to_active_op(
                 world,
                 ContextBoundarySpec {
@@ -213,7 +256,7 @@ pub(super) fn apply_boundary_modifier(
                 Some(OpTag::PrimaryRough),
             )
         }
-        (BoundaryMode::ModelBoundingBox, Some(BoundaryModifier::CollapsedNegativeOffsets)) => {
+        (BoundaryMode::ModelBoundingBox, BoundaryContainmentModifier::CollapsedNegativeOffsets) => {
             let half_x = world.cursor.require_model_features()?.half_size_xy().x;
             let collapse_neg = -(half_x + world.rng.f64_step("col_excess_mm", 2.0, 6.0, 1.0));
             world.cam_boundaries.boundary_gen_warn =
@@ -230,7 +273,7 @@ pub(super) fn apply_boundary_modifier(
                 Some(OpTag::PrimaryRough),
             )
         }
-        (BoundaryMode::SelectedRegion, Some(BoundaryModifier::NoContours)) => {
+        (BoundaryMode::SelectedRegion, BoundaryContainmentModifier::NoContours) => {
             world.cam_boundaries.boundary_gen_warn =
                 Some(BoundaryGenWarnKind::EmptySelectedRegions);
             apply_boundary_to_active_op(
@@ -246,7 +289,8 @@ pub(super) fn apply_boundary_modifier(
         }
         (
             BoundaryMode::SelectedRegion,
-            Some(modifier @ (BoundaryModifier::ToolInside | BoundaryModifier::ToolOutside)),
+            modifier @ (BoundaryContainmentModifier::ToolInside
+            | BoundaryContainmentModifier::ToolOutside),
         ) => {
             let archetype = world
                 .cursor
@@ -254,20 +298,59 @@ pub(super) fn apply_boundary_modifier(
                 .as_ref()
                 .and_then(|f| f.archetype);
             if archetype == Some(ModelArchetype::PrismaticBlock)
-                && modifier == BoundaryModifier::ToolInside
+                && modifier == BoundaryContainmentModifier::ToolInside
             {
                 apply_centered_inset_selected_region(world)
             } else {
                 apply_overhanging_wall_selected_region(world, modifier)
             }
         }
-        (BoundaryMode::SelectedRegion, Some(BoundaryModifier::HalfPartRegion)) => {
+        (other_mode, other_mod) => Err(StepError::InvalidParameter(format!(
+            "unsupported boundary combination ({other_mode:?}, {other_mod:?})"
+        ))),
+    }
+}
+
+fn apply_boundary_region_modifier(
+    world: &mut BddWorld,
+    mode: BoundaryMode,
+    modifier: BoundaryRegionModifier,
+) -> Result<(), StepError> {
+    let _ = world.cursor.require_op_coords()?;
+    match (mode, modifier) {
+        (BoundaryMode::ModelSilhouette, BoundaryRegionModifier::FilledThroughHoles) => {
+            apply_boundary_to_active_op(
+                world,
+                ContextBoundarySpec {
+                    mode: MachiningBoundaryMode::ModelSilhouette,
+                    containment: ToolContainmentMode::ToolOutsideBoundary,
+                    offset_mm: 2.0,
+                    silhouette_fill_holes: true,
+                    ..ContextBoundarySpec::default()
+                },
+                Some(OpTag::FilledHoles),
+            )
+        }
+        (BoundaryMode::ModelSilhouette, BoundaryRegionModifier::UnfilledThroughHoles) => {
+            apply_boundary_to_active_op(
+                world,
+                ContextBoundarySpec {
+                    mode: MachiningBoundaryMode::ModelSilhouette,
+                    containment: ToolContainmentMode::ToolOutsideBoundary,
+                    offset_mm: 2.0,
+                    silhouette_fill_holes: false,
+                    ..ContextBoundarySpec::default()
+                },
+                Some(OpTag::UnfilledHoles),
+            )
+        }
+        (BoundaryMode::SelectedRegion, BoundaryRegionModifier::HalfPartRegion) => {
             apply_half_part_selected_region(world)
         }
-        (BoundaryMode::SelectedRegion, Some(BoundaryModifier::LShapedDeckAroundBoss)) => {
+        (BoundaryMode::SelectedRegion, BoundaryRegionModifier::LShapedDeckAroundBoss) => {
             apply_l_shaped_deck_selected_region(world)
         }
-        (BoundaryMode::SelectedRegion, Some(BoundaryModifier::InsetBossRegion)) => {
+        (BoundaryMode::SelectedRegion, BoundaryRegionModifier::InsetBossRegion) => {
             apply_inset_boss_selected_region(world)
         }
         (other_mode, other_mod) => Err(StepError::InvalidParameter(format!(
@@ -297,14 +380,14 @@ fn apply_centered_inset_selected_region(world: &mut BddWorld) -> Result<(), Step
 
 fn apply_overhanging_wall_selected_region(
     world: &mut BddWorld,
-    modifier: BoundaryModifier,
+    modifier: BoundaryContainmentModifier,
 ) -> Result<(), StepError> {
     let features = world.cursor.require_model_features()?.clone();
     let wall_len = features.size_mm.x;
     let win_cx = 0.5 * wall_len;
     // Reuse the window width from the sibling undercut op if already generated so both compare the exact same window.
     let sibling_tag = match modifier {
-        BoundaryModifier::ToolInside => OpTag::ToolOutside,
+        BoundaryContainmentModifier::ToolInside => OpTag::ToolOutside,
         _ => OpTag::ToolInside,
     };
     let win_w = world
@@ -314,7 +397,7 @@ fn apply_overhanging_wall_selected_region(
         .and_then(|p| p.region_size_xy_mm.map(|s| s.x))
         .unwrap_or_else(|| world.rng.f64_step("u3d_win_w_mm", 14.0, 18.0, 1.0));
     let (containment, offset_mm, tag) = match modifier {
-        BoundaryModifier::ToolInside => (
+        BoundaryContainmentModifier::ToolInside => (
             ToolContainmentMode::ToolInsideBoundary,
             0.0,
             OpTag::ToolInside,
@@ -532,97 +615,142 @@ fn apply_inset_boss_selected_region(world: &mut BddWorld) -> Result<(), StepErro
 
 // ── 2.5D & 3D Operation Pass Modifiers ───────────────────────────────────────────────────────────
 
-fn given_op_pass_modifier(world: &mut BddWorld, modifier: OpPassModifier) -> Result<(), StepError> {
+fn given_finishing_pass_modifier(
+    world: &mut BddWorld,
+    modifier: FinishingPassModifier,
+) -> Result<(), StepError> {
     match modifier {
-        OpPassModifier::ClosedOuterBoundary => apply_2d_pocket_outer_boundary(world, false),
-        OpPassModifier::OpenOuterBoundary => apply_2d_pocket_outer_boundary(world, true),
-        OpPassModifier::InsideOutIslandSliver => apply_inside_out_island_sliver(world),
-        OpPassModifier::RadialStockToLeave => apply_radial_stock_to_leave(world),
-        OpPassModifier::RestMachiningFromPrevious => apply_rest_machining_from_previous(world),
-        OpPassModifier::OpenChainTangentialExtension => apply_contour_open_chain(world, false),
-        OpPassModifier::ClipToStockBounds => apply_contour_open_chain(world, true),
-        OpPassModifier::PositiveGougeTolerance
-        | OpPassModifier::ShelfWallClearance
-        | OpPassModifier::OpenEndedUndercut
-        | OpPassModifier::UndersideBackChamfer
-        | OpPassModifier::LifecyclePregeneratedExtra
-        | OpPassModifier::CornerAndConcaveArcPocket
-        | OpPassModifier::AggressiveLowPowerCut
-        | OpPassModifier::CoarseOnlyNoFlatsAdaptive3D
-        | OpPassModifier::FineStepupAndDetectFlatsAdaptive3D
-        | OpPassModifier::EnclosedCavityHelicalFullClearance
-        | OpPassModifier::FullClearingAdaptive3D
-        | OpPassModifier::AnalyticalPreviousToolRestAdaptive3D
-        | OpPassModifier::UniformStepdownNoFlatsWaterline
-        | OpPassModifier::AdaptiveCuspAndDetectFlatsWaterline
-        | OpPassModifier::UniformEvenStepdownWaterline
-        | OpPassModifier::UniformUnevenStepdownWaterline
-        | OpPassModifier::SteepWallsOnlyWaterline
-        | OpPassModifier::ExcludedSlopeBandWaterline
-        | OpPassModifier::ByLevelClimbWaterline
-        | OpPassModifier::ByDepthRegionConventionalWaterline
-        | OpPassModifier::WaterlineRampedWithStockAllowance => {
-            super::passes_3d::apply_3d_pass_modifier(world, modifier)
+        FinishingPassModifier::WaterlineRampedWithStockAllowance
+        | FinishingPassModifier::PositiveGougeTolerance
+        | FinishingPassModifier::LifecyclePregeneratedExtra
+        | FinishingPassModifier::CornerAndConcaveArcPocket
+        | FinishingPassModifier::AggressiveLowPowerCut => {
+            super::passes_3d::apply_finishing_3d_pass_modifier(world, modifier)
         }
-        OpPassModifier::AutoDetectSharpUpperEdges
-        | OpPassModifier::PositiveNeckClearance
-        | OpPassModifier::PilotHoleThroughPlate
-        | OpPassModifier::PreDrilledInternalThread
-        | OpPassModifier::ThreadMillFaultTarget
-        | OpPassModifier::MissingPreslotUndercut => {
-            super::passes_reach::apply_reach_pass_modifier(world, modifier)
+        FinishingPassModifier::PencilValleyCleanupFromReference
+        | FinishingPassModifier::ParallelCrossPassOneWayClimbSlope
+        | FinishingPassModifier::ScallopConstantCuspInsideOut => {
+            crate::steps::cam_3d::apply_extended_finishing_modifier(world, modifier)
         }
-        OpPassModifier::ExplicitAxialSectorTowardChuck
-        | OpPassModifier::IndexedInitialAngle
-        | OpPassModifier::IndexedRestCarryoverAngle
-        | OpPassModifier::InvertedAngularSpan
-        | OpPassModifier::WrappedChuckIntrusion
-        | OpPassModifier::WrappedCylindricalPocket
-        | OpPassModifier::IndexedFourShaftFlats
-        | OpPassModifier::Over360WrappedContour
-        | OpPassModifier::CuspHeightRotaryFinishing
-        | OpPassModifier::RotaryTurningMetrology
-        | OpPassModifier::EccentricMultiDepthRoughing
-        | OpPassModifier::EccentricAutoTiltFinishing
-        | OpPassModifier::OverhangingRoofTslotUndercut
-        | OpPassModifier::IndexedOpenFlatPreservingStubs => {
-            super::passes_rotary::apply_rotary_pass_modifier(world, modifier)
+    }
+}
+
+fn given_pocket_boundary_modifier(
+    world: &mut BddWorld,
+    modifier: PocketBoundaryModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        PocketBoundaryModifier::ClosedOuterBoundary => apply_2d_pocket_outer_boundary(world, false),
+        PocketBoundaryModifier::OpenOuterBoundary => apply_2d_pocket_outer_boundary(world, true),
+        PocketBoundaryModifier::InsideOutIslandSliver => apply_inside_out_island_sliver(world),
+        other => super::passes_2d::apply_pocket_boundary_modifier(world, other),
+    }
+}
+
+fn given_contour_and_allowance_modifier(
+    world: &mut BddWorld,
+    modifier: ContourAndAllowanceModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        ContourAndAllowanceModifier::RadialStockToLeave => apply_radial_stock_to_leave(world),
+        ContourAndAllowanceModifier::RestMachiningFromPrevious => {
+            apply_rest_machining_from_previous(world)
         }
-        OpPassModifier::OpenChannelContourParallel
-        | OpPassModifier::OpenChannelZigZag
-        | OpPassModifier::OpenChannelAdaptive
-        | OpPassModifier::ZigZagAxisAlignedPocket
-        | OpPassModifier::ZigZagAngledPocket
-        | OpPassModifier::PocketWithWallFinishLeadsAndAllowance
-        | OpPassModifier::PocketWithoutWallFinish
-        | OpPassModifier::EvenStepdownMinimumRetractPocket
-        | OpPassModifier::UnevenStepdownFullClearancePocket
-        | OpPassModifier::AnalyticalPreviousToolRestPocket
-        | OpPassModifier::AdaptiveClimbWithChipThinning
-        | OpPassModifier::AdaptiveConventionalWithoutChipThinning
-        | OpPassModifier::AdaptiveBothWaysWithMicroLift
-        | OpPassModifier::EmptySelectionPocket
-        | OpPassModifier::OversizedStepoverPocket => {
-            super::passes_pocket2d::apply_pocket_strategy_modifier(world, modifier)
+        ContourAndAllowanceModifier::OpenChainTangentialExtension => {
+            apply_contour_open_chain(world, false)
         }
-        OpPassModifier::SharedFacePocketRegion
-        | OpPassModifier::TwoZoneAcrossStockPockets
-        | OpPassModifier::CentralThroughCutPocket => {
+        ContourAndAllowanceModifier::ClipToStockBounds => apply_contour_open_chain(world, true),
+        other => super::passes_2d::apply_contour_modifier(world, other),
+    }
+}
+
+fn given_vcarve_and_setup_region_modifier(
+    world: &mut BddWorld,
+    modifier: VCarveAndSetupRegionModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        VCarveAndSetupRegionModifier::FixtureAvoidanceClearance
+        | VCarveAndSetupRegionModifier::TwoStageFlatClearing
+        | VCarveAndSetupRegionModifier::MaleInlayPlug => {
+            super::passes_2d::apply_vcarve_region_modifier(world, modifier)
+        }
+        VCarveAndSetupRegionModifier::SharedFacePocketRegion
+        | VCarveAndSetupRegionModifier::TwoZoneAcrossStockPockets
+        | VCarveAndSetupRegionModifier::CentralThroughCutPocket => {
             super::passes_setups_post::apply_setups_post_pass_modifier(world, modifier)
         }
-        OpPassModifier::PencilValleyCleanupFromReference
-        | OpPassModifier::ParallelCrossPassOneWayClimbSlope
-        | OpPassModifier::ScallopConstantCuspInsideOut
-        | OpPassModifier::WrappedCylindricalSketchPocket
-        | OpPassModifier::KeywayEntryBoreCenter
-        | OpPassModifier::SideGrooveUndercut
-        | OpPassModifier::ExternalDovetailRail
-        | OpPassModifier::LeftHandMultiPassSpringMetricThread
-        | OpPassModifier::MultiPassSpringDeburrExtensions
-        | OpPassModifier::CuspDrivenUndercutLeadoutClearance => {
-            crate::steps::cam_3d::apply_extended_cam_modifier(world, modifier)
+    }
+}
+
+fn given_drilling_threading_modifier(
+    world: &mut BddWorld,
+    modifier: DrillingThreadingModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        DrillingThreadingModifier::DeepPeckBreakthrough
+        | DrillingThreadingModifier::ChipBreakingBreakthrough
+        | DrillingThreadingModifier::InnerArcFeedAndChipClear
+        | DrillingThreadingModifier::CenterlineFeedCompensation => {
+            super::passes_2d::apply_drilling_threading_2d_modifier(world, modifier)
         }
-        other => super::passes_2d::apply_2d_pass_modifier(world, other),
+        DrillingThreadingModifier::PilotHoleThroughPlate
+        | DrillingThreadingModifier::PreDrilledInternalThread
+        | DrillingThreadingModifier::ThreadMillFaultTarget => {
+            super::passes_reach::apply_drilling_threading_reach_modifier(world, modifier)
+        }
+        DrillingThreadingModifier::LeftHandMultiPassSpringMetricThread => {
+            crate::steps::cam_3d::apply_left_hand_metric_thread_modifier(world)
+        }
+    }
+}
+
+fn given_undercut_deburr_modifier(
+    world: &mut BddWorld,
+    modifier: UndercutDeburrModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        UndercutDeburrModifier::ShelfWallClearance
+        | UndercutDeburrModifier::OpenEndedUndercut
+        | UndercutDeburrModifier::UndersideBackChamfer => {
+            super::passes_3d::apply_undercut_deburr_3d_modifier(world, modifier)
+        }
+        UndercutDeburrModifier::AutoDetectSharpUpperEdges
+        | UndercutDeburrModifier::PositiveNeckClearance
+        | UndercutDeburrModifier::MissingPreslotUndercut => {
+            super::passes_reach::apply_undercut_deburr_reach_modifier(world, modifier)
+        }
+        UndercutDeburrModifier::MultiPassSpringDeburrExtensions
+        | UndercutDeburrModifier::CuspDrivenUndercutLeadoutClearance => {
+            crate::steps::cam_3d::apply_extended_undercut_deburr_modifier(world, modifier)
+        }
+    }
+}
+
+fn given_groove_and_dovetail_modifier(
+    world: &mut BddWorld,
+    modifier: GrooveAndDovetailModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        GrooveAndDovetailModifier::OverhangingRoofTslotUndercut => {
+            super::passes_rotary::apply_overhanging_roof_tslot_undercut(world)
+        }
+        GrooveAndDovetailModifier::KeywayEntryBoreCenter
+        | GrooveAndDovetailModifier::SideGrooveUndercut
+        | GrooveAndDovetailModifier::ExternalDovetailRail => {
+            crate::steps::cam_3d::apply_extended_groove_dovetail_modifier(world, modifier)
+        }
+    }
+}
+
+fn given_rotary_wrapped_modifier(
+    world: &mut BddWorld,
+    modifier: RotaryWrappedModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        RotaryWrappedModifier::WrappedCylindricalSketchPocket => {
+            crate::steps::cam_3d::apply_wrapped_cylindrical_sketch_modifier(world)
+        }
+        other => super::passes_rotary::apply_rotary_wrapped_modifier(world, other),
     }
 }
 

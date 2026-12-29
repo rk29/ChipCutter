@@ -23,24 +23,40 @@ use crate::{
         world_context::{active_op_mut, active_setup_mut},
     },
     registry::StepError,
-    steps::params::OpPassModifier,
+    steps::params::{DrillingThreadingModifier, UndercutDeburrModifier},
     world::BddWorld,
 };
 
-/// Dispatches deburr/undercut/thread-verify [`OpPassModifier`] variants.
-pub(super) fn apply_reach_pass_modifier(
+/// Dispatches drilling/thread-mill reach [`DrillingThreadingModifier`] variants.
+pub(super) fn apply_drilling_threading_reach_modifier(
     world: &mut BddWorld,
-    modifier: OpPassModifier,
+    modifier: DrillingThreadingModifier,
 ) -> Result<(), StepError> {
     match modifier {
-        OpPassModifier::AutoDetectSharpUpperEdges => apply_auto_detect_sharp_upper_edges(world),
-        OpPassModifier::PositiveNeckClearance => apply_positive_neck_clearance(world),
-        OpPassModifier::PilotHoleThroughPlate => apply_pilot_hole_through_plate(world),
-        OpPassModifier::PreDrilledInternalThread => apply_pre_drilled_internal_thread(world),
-        OpPassModifier::ThreadMillFaultTarget => apply_thread_mill_fault_target(world),
-        OpPassModifier::MissingPreslotUndercut => apply_missing_preslot_undercut(world),
+        DrillingThreadingModifier::PilotHoleThroughPlate => apply_pilot_hole_through_plate(world),
+        DrillingThreadingModifier::PreDrilledInternalThread => {
+            apply_pre_drilled_internal_thread(world)
+        }
+        DrillingThreadingModifier::ThreadMillFaultTarget => apply_thread_mill_fault_target(world),
         other => Err(StepError::InvalidParameter(format!(
-            "unsupported reach/verify pass modifier `{other:?}`"
+            "unsupported reach drilling/threading modifier `{other:?}`"
+        ))),
+    }
+}
+
+/// Dispatches deburr/undercut reach [`UndercutDeburrModifier`] variants.
+pub(super) fn apply_undercut_deburr_reach_modifier(
+    world: &mut BddWorld,
+    modifier: UndercutDeburrModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        UndercutDeburrModifier::AutoDetectSharpUpperEdges => {
+            apply_auto_detect_sharp_upper_edges(world)
+        }
+        UndercutDeburrModifier::PositiveNeckClearance => apply_positive_neck_clearance(world),
+        UndercutDeburrModifier::MissingPreslotUndercut => apply_missing_preslot_undercut(world),
+        other => Err(StepError::InvalidParameter(format!(
+            "unsupported reach undercut/deburr modifier `{other:?}`"
         ))),
     }
 }

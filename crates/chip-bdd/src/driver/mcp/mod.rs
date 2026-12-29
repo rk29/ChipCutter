@@ -332,6 +332,60 @@ impl McpDriver {
         let session = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
         Ok((dir, proj_path, session))
     }
+
+    /// Opens an isolated MCP session for `project` + `model_files`, calls `tool` with `args`,
+    /// saves the project via `project_save`, reloads `.chip.toml`, restores unaffected op
+    /// statuses from the tool's invalidation payload, updates `*project`, and returns the tool's
+    /// JSON response.
+    pub(super) fn call_mcp_project_mutation(
+        &mut self,
+        prefix: &str,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        tool: &str,
+        args: Value,
+    ) -> Result<Value, StepError> {
+        let prev = crate::driver::json_dto_shared::snapshot_statuses(project);
+        let (_dir, proj_path, mut session) =
+            self.open_session_for_project(prefix, project, None, Some(model_files))?;
+        let resp = session.call_tool_ok(tool, args)?;
+        let _ = session.call_tool_ok("project_save", json!({}))?;
+        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload MCP project ({tool}): {e}")))?;
+        crate::driver::json_dto_shared::restore_unaffected_statuses(
+            &mut reloaded,
+            &prev,
+            &crate::driver::json_dto_shared::json_string_set(&resp, "invalidated_setup_ids"),
+            &crate::driver::json_dto_shared::json_string_set(&resp, "invalidated_op_ids"),
+        );
+        *project = reloaded;
+        Ok(resp)
+    }
+
+    /// Opens an isolated MCP session for `project` + `model_files`, calls `tool` expecting a
+    /// structured error response, saves & reloads the on-disk project to verify untouched state,
+    /// and returns `(rejected, error_message)`.
+    pub(super) fn call_mcp_project_fault_probe(
+        &mut self,
+        prefix: &str,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        tool: &str,
+        args: Value,
+    ) -> Result<(bool, String), StepError> {
+        let (_dir, proj_path, mut session) =
+            self.open_session_for_project(prefix, project, None, Some(model_files))?;
+        let (is_err, payload) = session.call_tool(tool, args)?;
+        let _ = session.call_tool_ok("project_save", json!({}))?;
+        let reloaded = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload MCP project fault ({tool}): {e}")))?;
+        *project = reloaded;
+        if is_err {
+            Ok((true, error_payload_text(&payload)))
+        } else {
+            Ok((false, format!("unexpectedly succeeded: {payload}")))
+        }
+    }
 }
 
 pub(super) fn setup_id_at(

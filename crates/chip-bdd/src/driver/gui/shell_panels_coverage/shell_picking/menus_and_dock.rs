@@ -360,15 +360,7 @@ pub(crate) fn run_dock_panes_and_diagnostics(
     if let Some(mut op) = app.project().setups[0].operations.first().cloned() {
         op.feed_overrides.spindle_rpm = Some(1200.0);
         op.feed_overrides.cutting_feed_mm_min = Some(6500.0);
-        let _ = app.execute_project_command_headless(
-            chip_project::ProjectCommand::UpdateOperationConfig {
-                setup_idx: 0,
-                op_idx: 0,
-                operation: Box::new(op),
-                undo_label: None,
-                embed_tools: Vec::new(),
-            },
-        );
+        crate::driver::gui::precondition_seeders::seed_operation_config(app, 0, 0, op);
     }
     {
         let _permit = super::super::GuiWorkerPermit::acquire();
