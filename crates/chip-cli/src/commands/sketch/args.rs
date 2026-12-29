@@ -12,6 +12,14 @@ pub enum SketchCommands {
     Inspect(Box<SketchInspectArgs>),
     /// Create a new 2D Sketch Layer anchored to Setup XY or a 3D planar B-Rep face.
     Create(Box<SketchCreateArgs>),
+    /// Edit a Sketch Layer's display name, visibility, default cut depth, or plane/face anchor.
+    Edit(Box<SketchEditArgs>),
+    /// Duplicate a 2D Sketch Layer directly below the original with a unique ID.
+    Duplicate(Box<SketchDuplicateArgs>),
+    /// Remove a 2D Sketch Layer from the project.
+    Remove(Box<SketchRemoveArgs>),
+    /// Reorder a 2D Sketch Layer to a destination 0-based index in the project's sketch list.
+    Reorder(Box<SketchReorderArgs>),
     /// Add a parametric Rectangle entity to a Sketch Layer.
     #[command(name = "add-rect")]
     AddRect(Box<SketchAddRectArgs>),
@@ -42,6 +50,9 @@ pub enum SketchCommands {
     /// Remove an entity from a Sketch Layer.
     #[command(name = "remove-entity")]
     RemoveEntity(Box<SketchRemoveEntityArgs>),
+    /// Duplicate an entity directly beneath it inside a Sketch Layer.
+    #[command(name = "duplicate-entity")]
+    DuplicateEntity(Box<SketchDuplicateEntityArgs>),
     /// Re-evaluate parametric expressions and rebuild planar regions across one or all sketches.
     Rebuild(Box<SketchRebuildArgs>),
     /// Extract 2.5D CAM features from a sketch against a Setup (validating spindle-axis alignment).
@@ -636,6 +647,117 @@ pub struct SketchImport2dArgs {
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
     pub rotate: f64,
     /// Optional output `.chip.toml` path (defaults to overwriting `<project>`).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SketchRemoveArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Sketch (ID, name, or 0-based index).
+    #[arg(long)]
+    pub sketch: String,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SketchDuplicateArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Source Sketch (ID, name, or 0-based index).
+    #[arg(long)]
+    pub sketch: String,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SketchReorderArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Sketch (ID, name, or 0-based index).
+    #[arg(long)]
+    pub sketch: String,
+    /// Destination 0-based index within the project's sketch list.
+    #[arg(long)]
+    pub to: usize,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SketchEditArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Sketch (ID, name, or 0-based index).
+    #[arg(long)]
+    pub sketch: String,
+    /// Updated display name for the sketch layer.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Show or hide the sketch layer (`true` or `false`).
+    #[arg(long, action = clap::ArgAction::Set)]
+    pub visible: Option<bool>,
+    /// Updated default cut depth (`mm` or expression).
+    #[arg(long)]
+    pub cut_depth: Option<String>,
+    /// Updated sketch anchor mode (`setup-xy` or `planar-face`).
+    #[arg(long)]
+    pub anchor: Option<String>,
+    /// Updated associated Setup (ID, name, or 0-based index).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Updated Setup XY reference Z plane (`stock-top`, `model-top`, `stock-bottom`, `wcs-origin`).
+    #[arg(long)]
+    pub plane_ref: Option<String>,
+    /// Updated 3D planar face ID (when rebinding to `planar-face`).
+    #[arg(long)]
+    pub face: Option<u32>,
+    /// Updated origin placement for planar-face sketches (`face-centroid` or `setup-wcs-projected`).
+    #[arg(long)]
+    pub origin_mode: Option<String>,
+    /// Updated in-plane X-axis clocking angle in degrees (for `planar-face`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub clock_deg: Option<f64>,
+    /// Updated signed Z offset from the anchor plane (`mm` or expression).
+    #[arg(long, allow_hyphen_values = true)]
+    pub z_offset: Option<String>,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SketchDuplicateEntityArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Sketch (ID, name, or 0-based index).
+    #[arg(long)]
+    pub sketch: String,
+    /// Source entity (ID, name, or 0-based index).
+    #[arg(long)]
+    pub entity: String,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
     #[arg(short, long)]
     pub output: Option<PathBuf>,
     /// Emit structured JSON output to stdout.

@@ -9,8 +9,8 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 |---|---|
 | Binary | `chipcutter` (`v0.59.0`) |
 | Top-Level Commands | 26 |
-| Total Commands & Subcommands | 138 (126 executable leaves) |
-| Documented Arguments & Flags | 1273 |
+| Total Commands & Subcommands | 155 (143 executable leaves) |
+| Documented Arguments & Flags | 1405 |
 
 ## Quick Reference
 
@@ -36,17 +36,18 @@ chipcutter --version
 
 ## Command Directory
 
-### Authoring (6 top-level · 84 total)
+### Authoring (6 top-level · 101 total)
 
 Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operation, keep-out, and 3D workholding authoring.
 
-- [`chipcutter project`](#cmd-project) — Project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `remove-model`, `save`)
+- [`chipcutter project`](#cmd-project) — Project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `edit-model`, `remove-model`, `save`)
   - [`chipcutter project new`](#cmd-project-new) — Create a new `.chip.toml` project (3D or Pure-2D sheet) with optional machine & material defaults
   - [`chipcutter project info`](#cmd-project-info) — Inspect normalized project metadata (schema version, models, sketches, keep-outs, tools, setups, machine, material)
   - [`chipcutter project set-properties`](#cmd-project-set-properties) — Edit project-level properties (name, units, machine, workpiece material) and optionally auto-match presets
   - [`chipcutter project swap-machine`](#cmd-project-swap-machine) — Preview or atomically apply a machine switch with compatible tool replacement & optional unused-tool pruning
   - [`chipcutter project add-model`](#cmd-project-add-model) — Attach a 3D STEP/STL/OBJ/3MF model (`part` or `fixture` role) to an existing project
   - [`chipcutter project list-models`](#cmd-project-list-models) — List all 3D models (`part` and `fixture`) in a project with transforms and per-body STEP summaries
+  - [`chipcutter project edit-model`](#cmd-project-edit-model) — Edit a 3D model entry's semantic role (`part`/`fixture`) and/or mesh unit override
   - [`chipcutter project remove-model`](#cmd-project-remove-model) — Remove a 3D model entry by ID from a project
   - [`chipcutter project save`](#cmd-project-save) — Re-serialize a project deterministically and migrate v1/v2 schemas losslessly to schema v3
 - [`chipcutter setup`](#cmd-setup) — Clamping Setup authoring (`list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `set-rotary`, `set-post`, `set-target-bodies`)
@@ -69,10 +70,14 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
   - [`chipcutter setup set-rotary`](#cmd-setup-set-rotary) — Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind)
   - [`chipcutter setup set-post`](#cmd-setup-set-post) — Set a Setup's target post-processor profile ID
   - [`chipcutter setup set-target-bodies`](#cmd-setup-set-target-bodies) — Set explicit target CAD body IDs for a Setup (`all`/`clear` resets to all part bodies)
-- [`chipcutter sketch`](#cmd-sketch) — 2D Sketch Layer authoring & feature extraction (`list`, `inspect`, `create`, `add-rect`, `add-circle`, `add-slot`, `add-polygon`, `add-polyline`, `add-bolt-circle`, `add-text`, `move-entity`, `set-construction`, `remove-entity`, `rebuild`, `extract-features`)
+- [`chipcutter sketch`](#cmd-sketch) — 2D Sketch Layer authoring & feature extraction (`list`, `inspect`, `create`, `edit`, `duplicate`, `remove`, `reorder`, `add-rect`, `add-circle`, `add-slot`, `add-polygon`, `add-polyline`, `add-bolt-circle`, `add-text`, `move-entity`, `set-construction`, `remove-entity`, `duplicate-entity`, `rebuild`, `extract-features`, `transform`, `import-2d`)
   - [`chipcutter sketch list`](#cmd-sketch-list) — List all 2D Sketch Layers in a project
   - [`chipcutter sketch inspect`](#cmd-sketch-inspect) — Inspect evaluated regions, islands, open chains, entities, 3D plane, hole centers, and optional pair distances of a Sketch Layer
   - [`chipcutter sketch create`](#cmd-sketch-create) — Create a new 2D Sketch Layer anchored to Setup XY or a 3D planar B-Rep face
+  - [`chipcutter sketch edit`](#cmd-sketch-edit) — Edit a Sketch Layer's display name, visibility, default cut depth, or plane/face anchor
+  - [`chipcutter sketch duplicate`](#cmd-sketch-duplicate) — Duplicate a 2D Sketch Layer directly below the original with a unique ID
+  - [`chipcutter sketch remove`](#cmd-sketch-remove) — Remove a 2D Sketch Layer from the project
+  - [`chipcutter sketch reorder`](#cmd-sketch-reorder) — Reorder a 2D Sketch Layer to a destination 0-based index in the project's sketch list
   - [`chipcutter sketch add-rect`](#cmd-sketch-add-rect) — Add a parametric Rectangle entity to a Sketch Layer
   - [`chipcutter sketch add-circle`](#cmd-sketch-add-circle) — Add a parametric Circle entity to a Sketch Layer
   - [`chipcutter sketch add-slot`](#cmd-sketch-add-slot) — Add a parametric Stadium Slot entity to a Sketch Layer
@@ -83,11 +88,12 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
   - [`chipcutter sketch move-entity`](#cmd-sketch-move-entity) — Move a sketch entity in XY (`--dx`/`--dy` or `--to-x`/`--to-y`) and/or reorder its list slot (`--to-slot`)
   - [`chipcutter sketch set-construction`](#cmd-sketch-set-construction) — Toggle whether a sketch entity is reference-only construction geometry
   - [`chipcutter sketch remove-entity`](#cmd-sketch-remove-entity) — Remove an entity from a Sketch Layer
+  - [`chipcutter sketch duplicate-entity`](#cmd-sketch-duplicate-entity) — Duplicate an entity directly beneath it inside a Sketch Layer
   - [`chipcutter sketch rebuild`](#cmd-sketch-rebuild) — Re-evaluate parametric expressions and rebuild planar regions across one or all sketches
   - [`chipcutter sketch extract-features`](#cmd-sketch-extract-features) — Extract 2.5D CAM features from a sketch against a Setup (validating spindle-axis alignment)
   - [`chipcutter sketch transform`](#cmd-sketch-transform) — Scale, fit, rotate, translate, or center an entire Sketch Layer as a 2D group
   - [`chipcutter sketch import-2d`](#cmd-sketch-import-2d) — Import a 2D DXF or SVG drawing into a Sketch Layer with optional group scale/fit/center/rotate
-- [`chipcutter op`](#cmd-op) — CAM operation authoring & toolpath inspection (`list`, `inspect`, `inspect-toolpath`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`)
+- [`chipcutter op`](#cmd-op) — CAM operation authoring & toolpath inspection (`list`, `inspect`, `inspect-toolpath`, `add`, `edit`, `select`, `set-tabs`, `materialize-preset`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`)
   - [`chipcutter op list`](#cmd-op-list) — List operations in a project (optionally filtered to one Setup)
   - [`chipcutter op inspect`](#cmd-op-inspect) — Inspect full operation details, selections, heights, passes, and strategy parameters
   - [`chipcutter op inspect-toolpath`](#cmd-op-inspect-toolpath) — Inspect generated toolpath geometry, Z-levels, stepover/cusp, entry modes, kinematics, and optional clearances
@@ -99,7 +105,9 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
   - [`chipcutter op duplicate`](#cmd-op-duplicate) — Duplicate an operation immediately below it (propagating Rest DAG dirty flags)
   - [`chipcutter op remove`](#cmd-op-remove) — Remove an operation from its Setup (propagating Rest DAG dirty flags)
   - [`chipcutter op reorder`](#cmd-op-reorder) — Reorder an operation to a destination 0-based index within its Setup (propagating Rest DAG dirty flags)
-- [`chipcutter keepout`](#cmd-keepout) — Shared Avoid / Keep-Out region authoring (`list`, `add`, `edit`, `remove`, `link`, `unlink`, `apply-to-setup`)
+  - [`chipcutter op set-tabs`](#cmd-op-set-tabs) — Configure holding tabs (`enabled`, automatic/manual placement, and manual tab anchors) on a `contour-2d` operation
+  - [`chipcutter op materialize-preset`](#cmd-op-materialize-preset) — Materialize a physics-derived cutting preset onto an operation's tool and clear manual feed overrides
+- [`chipcutter keepout`](#cmd-keepout) — Shared Avoid / Keep-Out region authoring (`list`, `add`, `edit`, `remove`, `link`, `unlink`, `apply-to-setup`, `promote`, `detach`, `reorder`)
   - [`chipcutter keepout list`](#cmd-keepout-list) — List all reusable Shared Avoid / Keep-Out regions in a project
   - [`chipcutter keepout add`](#cmd-keepout-add) — Add a named Shared Avoid / Keep-Out region (from sketch, CAD face/edge/hole, fixture IDs, or a 3D box)
   - [`chipcutter keepout edit`](#cmd-keepout-edit) — Edit a Shared Avoid / Keep-Out region's name, clearances, geometry, or suppressed state
@@ -107,7 +115,10 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
   - [`chipcutter keepout link`](#cmd-keepout-link) — Link a Shared Avoid / Keep-Out region to an operation
   - [`chipcutter keepout unlink`](#cmd-keepout-unlink) — Unlink a Shared Avoid / Keep-Out region from an operation
   - [`chipcutter keepout apply-to-setup`](#cmd-keepout-apply-to-setup) — Apply a Shared Keep-Out region and/or `avoid_all_fixtures` across every operation in a Setup
-- [`chipcutter workholding`](#cmd-workholding) — 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-vblock`, `add-parallels`, `add-block-123`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-rotary`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`)
+  - [`chipcutter keepout promote`](#cmd-keepout-promote) — Promote an operation's local keep-out geometry/fixtures into a reusable Shared Keep-Out region and link it
+  - [`chipcutter keepout detach`](#cmd-keepout-detach) — Copy a linked Shared Keep-Out region into an operation's local avoid list and unlink the shared region
+  - [`chipcutter keepout reorder`](#cmd-keepout-reorder) — Reorder a Shared Keep-Out region to a destination 0-based index in the project list
+- [`chipcutter workholding`](#cmd-workholding) — 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-vblock`, `add-parallels`, `add-block-123`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `edit-pin`, `add-plate-clamp`, `edit-plate-clamp`, `add-rotary`, `add-model`, `edit`, `duplicate`, `reorder`, `set-auto-avoid`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`)
   - [`chipcutter workholding list`](#cmd-workholding-list) — List all configured Setup fixtures, resolved WCS bounding boxes, margins, and triangle counts
   - [`chipcutter workholding add-vise`](#cmd-workholding-add-vise) — Add a parametric two-jaw machinist vise (generic or Inception Low Profile preset, with optional step shelves, body & parallels) to a Setup
   - [`chipcutter workholding add-vblock`](#cmd-workholding-add-vblock) — Add a parametric precision V-block cradle (with analytic round/square-diamond seating & optional overhead bridge clamp) to a Setup
@@ -117,10 +128,16 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
   - [`chipcutter workholding add-spoilboard`](#cmd-workholding-add-spoilboard) — Add a sacrificial MDF / tooling-plate spoilboard beneath a Setup's stock
   - [`chipcutter workholding add-plate`](#cmd-workholding-add-plate) — Add a parametric modular fixture plate (SMW metric/imperial/micro or custom grid) to a Setup
   - [`chipcutter workholding add-pin`](#cmd-workholding-add-pin) — Add a grid-snapped locating dowel pin to an existing modular fixture plate
+  - [`chipcutter workholding edit-pin`](#cmd-workholding-edit-pin) — Edit an existing locating dowel pin on a modular fixture plate
   - [`chipcutter workholding add-plate-clamp`](#cmd-workholding-add-plate-clamp) — Add a grid-snapped low-profile bolt-down clamp to an existing modular fixture plate
+  - [`chipcutter workholding edit-plate-clamp`](#cmd-workholding-edit-plate-clamp) — Edit an existing bolt-down clamp on a modular fixture plate
   - [`chipcutter workholding add-rotary`](#cmd-workholding-add-rotary) — Add a built-in 4th-axis rotary module fixture (headstock, 3-jaw/4-jaw chuck, optional tailstock & base plate) to a Setup
   - [`chipcutter workholding add-model`](#cmd-workholding-add-model) — Attach an imported 3D fixture model (STEP/STL/OBJ/3MF) to a Setup as an `ImportedModel` fixture
-  - [`chipcutter workholding remove`](#cmd-workholding-remove) — Remove a configured fixture from a Setup
+  - [`chipcutter workholding edit`](#cmd-workholding-edit) — Edit an existing Setup fixture's name, enabled state, clearance, pose, or archetype fields
+  - [`chipcutter workholding duplicate`](#cmd-workholding-duplicate) — Duplicate an existing Setup fixture immediately below it with a collision-free ID and spatial offset
+  - [`chipcutter workholding reorder`](#cmd-workholding-reorder) — Reorder a Setup fixture to a destination 0-based index
+  - [`chipcutter workholding set-auto-avoid`](#cmd-workholding-set-auto-avoid) — Enable or disable automatic rapid-lift fixture avoidance on a Setup
+  - [`chipcutter workholding remove`](#cmd-workholding-remove) — Remove a configured fixture (or a single pin/clamp via `--hardware-id`) from a Setup
   - [`chipcutter workholding flip-jig`](#cmd-workholding-flip-jig) — Generate symmetric two-sided dowel-pin registration holes, Op-1 pin drilling, spoilboard setup, and paired 180° Op-2 flip setup
   - [`chipcutter workholding plate-flip-wizard`](#cmd-workholding-plate-flip-wizard) — Run the Vise-to-Fixture-Plate Dowel Flip Wizard (Setup 0 vise dowel prep, Setup 1 plate + pins/clamps/probed WCS, and 180°-flipped Setup 2)
   - [`chipcutter workholding soft-jaws`](#cmd-workholding-soft-jaws) — Generate contoured CNC-machinable soft-jaw Setup and/or watertight 3D-printable `.stl` soft jaws
@@ -227,7 +244,7 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
 <a id="cmd-project"></a>
 #### `chipcutter project`
 
-Project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `remove-model`, `save`)
+Project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `edit-model`, `remove-model`, `save`)
 
 ```bash
 chipcutter project <COMMAND>
@@ -241,6 +258,7 @@ chipcutter project <COMMAND>
 | [`swap-machine`](#cmd-project-swap-machine) | Preview or atomically apply a machine switch with compatible tool replacement & optional unused-tool pruning |
 | [`add-model`](#cmd-project-add-model) | Attach a 3D STEP/STL/OBJ/3MF model (`part` or `fixture` role) to an existing project |
 | [`list-models`](#cmd-project-list-models) | List all 3D models (`part` and `fixture`) in a project with transforms and per-body STEP summaries |
+| [`edit-model`](#cmd-project-edit-model) | Edit a 3D model entry's semantic role (`part`/`fixture`) and/or mesh unit override |
 | [`remove-model`](#cmd-project-remove-model) | Remove a 3D model entry by ID from a project |
 | [`save`](#cmd-project-save) | Re-serialize a project deterministically and migrate v1/v2 schemas losslessly to schema v3 |
 
@@ -396,6 +414,31 @@ chipcutter project list-models [OPTIONS] <PROJECT>
 
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-project-edit-model"></a>
+##### `chipcutter project edit-model`
+
+Edit a 3D model entry's semantic role (`part`/`fixture`) and/or mesh unit override
+
+```bash
+chipcutter project edit-model [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--id <ID>` | required, value | — | Target model ID or 0-based index |
+| `--role <ROLE>` | value | — | Optional updated semantic model role (`part` or `fixture`) |
+| `--mesh-units <MESH_UNITS>` | value | — | Optional updated mesh unit override (`auto`/`none` clears override; `mm`, `in`, `cm`, `m`, `ft`, `um`) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
 <a id="cmd-project-remove-model"></a>
@@ -1049,7 +1092,7 @@ chipcutter setup set-target-bodies [OPTIONS] <PROJECT>
 <a id="cmd-sketch"></a>
 #### `chipcutter sketch`
 
-2D Sketch Layer authoring & feature extraction (`list`, `inspect`, `create`, `add-rect`, `add-circle`, `add-slot`, `add-polygon`, `add-polyline`, `add-bolt-circle`, `add-text`, `move-entity`, `set-construction`, `remove-entity`, `rebuild`, `extract-features`)
+2D Sketch Layer authoring & feature extraction (`list`, `inspect`, `create`, `edit`, `duplicate`, `remove`, `reorder`, `add-rect`, `add-circle`, `add-slot`, `add-polygon`, `add-polyline`, `add-bolt-circle`, `add-text`, `move-entity`, `set-construction`, `remove-entity`, `duplicate-entity`, `rebuild`, `extract-features`, `transform`, `import-2d`)
 
 ```bash
 chipcutter sketch <COMMAND>
@@ -1060,6 +1103,10 @@ chipcutter sketch <COMMAND>
 | [`list`](#cmd-sketch-list) | List all 2D Sketch Layers in a project |
 | [`inspect`](#cmd-sketch-inspect) | Inspect evaluated regions, islands, open chains, entities, 3D plane, hole centers, and optional pair distances of a Sketch Layer |
 | [`create`](#cmd-sketch-create) | Create a new 2D Sketch Layer anchored to Setup XY or a 3D planar B-Rep face |
+| [`edit`](#cmd-sketch-edit) | Edit a Sketch Layer's display name, visibility, default cut depth, or plane/face anchor |
+| [`duplicate`](#cmd-sketch-duplicate) | Duplicate a 2D Sketch Layer directly below the original with a unique ID |
+| [`remove`](#cmd-sketch-remove) | Remove a 2D Sketch Layer from the project |
+| [`reorder`](#cmd-sketch-reorder) | Reorder a 2D Sketch Layer to a destination 0-based index in the project's sketch list |
 | [`add-rect`](#cmd-sketch-add-rect) | Add a parametric Rectangle entity to a Sketch Layer |
 | [`add-circle`](#cmd-sketch-add-circle) | Add a parametric Circle entity to a Sketch Layer |
 | [`add-slot`](#cmd-sketch-add-slot) | Add a parametric Stadium Slot entity to a Sketch Layer |
@@ -1070,6 +1117,7 @@ chipcutter sketch <COMMAND>
 | [`move-entity`](#cmd-sketch-move-entity) | Move a sketch entity in XY (`--dx`/`--dy` or `--to-x`/`--to-y`) and/or reorder its list slot (`--to-slot`) |
 | [`set-construction`](#cmd-sketch-set-construction) | Toggle whether a sketch entity is reference-only construction geometry |
 | [`remove-entity`](#cmd-sketch-remove-entity) | Remove an entity from a Sketch Layer |
+| [`duplicate-entity`](#cmd-sketch-duplicate-entity) | Duplicate an entity directly beneath it inside a Sketch Layer |
 | [`rebuild`](#cmd-sketch-rebuild) | Re-evaluate parametric expressions and rebuild planar regions across one or all sketches |
 | [`extract-features`](#cmd-sketch-extract-features) | Extract 2.5D CAM features from a sketch against a Setup (validating spindle-axis alignment) |
 | [`transform`](#cmd-sketch-transform) | Scale, fit, rotate, translate, or center an entire Sketch Layer as a 2D group |
@@ -1149,6 +1197,109 @@ chipcutter sketch create [OPTIONS] <PROJECT>
 | `--clock-deg <CLOCK_DEG>` | value | Default: `0` | In-plane X-axis clocking angle in degrees (for `planar-face`) |
 | `--z-offset <Z_OFFSET>` | value | Default: `0` | Signed Z offset from the anchor plane (`mm` or expression) |
 | `--cut-depth <CUT_DEPTH>` | value | Default: `6.0` | Default cut depth associated with this sketch (`mm` or expression) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-sketch-edit"></a>
+##### `chipcutter sketch edit`
+
+Edit a Sketch Layer's display name, visibility, default cut depth, or plane/face anchor
+
+```bash
+chipcutter sketch edit [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--sketch <SKETCH>` | required, value | — | Target Sketch (ID, name, or 0-based index) |
+| `--name <NAME>` | value | — | Updated display name for the sketch layer |
+| `--visible <VISIBLE>` | value | Values: `true`, `false` | Show or hide the sketch layer (`true` or `false`) |
+| `--cut-depth <CUT_DEPTH>` | value | — | Updated default cut depth (`mm` or expression) |
+| `--anchor <ANCHOR>` | value | — | Updated sketch anchor mode (`setup-xy` or `planar-face`) |
+| `--setup <SETUP>` | value | — | Updated associated Setup (ID, name, or 0-based index) |
+| `--plane-ref <PLANE_REF>` | value | — | Updated Setup XY reference Z plane (`stock-top`, `model-top`, `stock-bottom`, `wcs-origin`) |
+| `--face <FACE>` | value | — | Updated 3D planar face ID (when rebinding to `planar-face`) |
+| `--origin-mode <ORIGIN_MODE>` | value | — | Updated origin placement for planar-face sketches (`face-centroid` or `setup-wcs-projected`) |
+| `--clock-deg <CLOCK_DEG>` | value | — | Updated in-plane X-axis clocking angle in degrees (for `planar-face`) |
+| `--z-offset <Z_OFFSET>` | value | — | Updated signed Z offset from the anchor plane (`mm` or expression) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-sketch-duplicate"></a>
+##### `chipcutter sketch duplicate`
+
+Duplicate a 2D Sketch Layer directly below the original with a unique ID
+
+```bash
+chipcutter sketch duplicate [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--sketch <SKETCH>` | required, value | — | Source Sketch (ID, name, or 0-based index) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-sketch-remove"></a>
+##### `chipcutter sketch remove`
+
+Remove a 2D Sketch Layer from the project
+
+```bash
+chipcutter sketch remove [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--sketch <SKETCH>` | required, value | — | Target Sketch (ID, name, or 0-based index) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-sketch-reorder"></a>
+##### `chipcutter sketch reorder`
+
+Reorder a 2D Sketch Layer to a destination 0-based index in the project's sketch list
+
+```bash
+chipcutter sketch reorder [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--sketch <SKETCH>` | required, value | — | Target Sketch (ID, name, or 0-based index) |
+| `--to <TO>` | required, value | — | Destination 0-based index within the project's sketch list |
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
@@ -1466,6 +1617,30 @@ chipcutter sketch remove-entity [OPTIONS] <PROJECT>
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
+<a id="cmd-sketch-duplicate-entity"></a>
+##### `chipcutter sketch duplicate-entity`
+
+Duplicate an entity directly beneath it inside a Sketch Layer
+
+```bash
+chipcutter sketch duplicate-entity [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--sketch <SKETCH>` | required, value | — | Target Sketch (ID, name, or 0-based index) |
+| `--entity <ENTITY>` | required, value | — | Source entity (ID, name, or 0-based index) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
 <a id="cmd-sketch-rebuild"></a>
 ##### `chipcutter sketch rebuild`
 
@@ -1580,7 +1755,7 @@ chipcutter sketch import-2d [OPTIONS] <PROJECT>
 <a id="cmd-op"></a>
 #### `chipcutter op`
 
-CAM operation authoring & toolpath inspection (`list`, `inspect`, `inspect-toolpath`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`)
+CAM operation authoring & toolpath inspection (`list`, `inspect`, `inspect-toolpath`, `add`, `edit`, `select`, `set-tabs`, `materialize-preset`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`)
 
 ```bash
 chipcutter op <COMMAND>
@@ -1599,6 +1774,8 @@ chipcutter op <COMMAND>
 | [`duplicate`](#cmd-op-duplicate) | Duplicate an operation immediately below it (propagating Rest DAG dirty flags) |
 | [`remove`](#cmd-op-remove) | Remove an operation from its Setup (propagating Rest DAG dirty flags) |
 | [`reorder`](#cmd-op-reorder) | Reorder an operation to a destination 0-based index within its Setup (propagating Rest DAG dirty flags) |
+| [`set-tabs`](#cmd-op-set-tabs) | Configure holding tabs (`enabled`, automatic/manual placement, and manual tab anchors) on a `contour-2d` operation |
+| [`materialize-preset`](#cmd-op-materialize-preset) | Materialize a physics-derived cutting preset onto an operation's tool and clear manual feed overrides |
 
 <a id="cmd-op-list"></a>
 ##### `chipcutter op list`
@@ -1956,10 +2133,66 @@ chipcutter op reorder [OPTIONS] <PROJECT>
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
+<a id="cmd-op-set-tabs"></a>
+##### `chipcutter op set-tabs`
+
+Configure holding tabs (`enabled`, automatic/manual placement, and manual tab anchors) on a `contour-2d` operation
+
+```bash
+chipcutter op set-tabs [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--op <OP>` | required, value | — | Target `contour-2d` operation (ID, name, or 0-based index) |
+| `--setup <SETUP>` | value | — | Optional Setup disambiguator (0-based index, ID, or name) |
+| `--enabled <ENABLED>` | value | Values: `true`, `false` | Enable or disable holding tabs (`true` or `false`) |
+| `--placement <PLACEMENT>` | value | — | Tab placement mode (`auto` or `manual`) |
+| `--count <COUNT>` | value | — | Automatic holding tab count per contour (implies `--placement auto`, `by_spacing = false`) |
+| `--spacing <SPACING>` | value | — | Automatic target spacing between holding tabs (`mm` or expression; implies `--placement auto`, `by_spacing = true`) |
+| `--manual-anchors-json <MANUAL_ANCHORS_JSON>` | value | — | Manual holding-tab anchors JSON array (`Vec<ManualTabAnchor>`, inline or `@file.json`) |
+| `--clear-anchors` | flag | — | Clear all manual holding-tab anchors (`[]`) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-op-materialize-preset"></a>
+##### `chipcutter op materialize-preset`
+
+Materialize a physics-derived cutting preset onto an operation's tool and clear manual feed overrides
+
+```bash
+chipcutter op materialize-preset [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--op <OP>` | required, value | — | Target operation (ID, name, or 0-based index) |
+| `--setup <SETUP>` | value | — | Optional Setup disambiguator (0-based index, ID, or name) |
+| `--max-spindle-rpm <MAX_SPINDLE_RPM>` | value | — | Optional explicit spindle RPM ceiling (defaults to the project machine's `spindle_max_rpm` when configured) |
+| `--config-dir <CONFIG_DIR>` | value | — | Override user configuration root directory for global tool/machine lookup |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
 <a id="cmd-keepout"></a>
 #### `chipcutter keepout`
 
-Shared Avoid / Keep-Out region authoring (`list`, `add`, `edit`, `remove`, `link`, `unlink`, `apply-to-setup`)
+Shared Avoid / Keep-Out region authoring (`list`, `add`, `edit`, `remove`, `link`, `unlink`, `apply-to-setup`, `promote`, `detach`, `reorder`)
 
 ```bash
 chipcutter keepout <COMMAND>
@@ -1974,6 +2207,9 @@ chipcutter keepout <COMMAND>
 | [`link`](#cmd-keepout-link) | Link a Shared Avoid / Keep-Out region to an operation |
 | [`unlink`](#cmd-keepout-unlink) | Unlink a Shared Avoid / Keep-Out region from an operation |
 | [`apply-to-setup`](#cmd-keepout-apply-to-setup) | Apply a Shared Keep-Out region and/or `avoid_all_fixtures` across every operation in a Setup |
+| [`promote`](#cmd-keepout-promote) | Promote an operation's local keep-out geometry/fixtures into a reusable Shared Keep-Out region and link it |
+| [`detach`](#cmd-keepout-detach) | Copy a linked Shared Keep-Out region into an operation's local avoid list and unlink the shared region |
+| [`reorder`](#cmd-keepout-reorder) | Reorder a Shared Keep-Out region to a destination 0-based index in the project list |
 
 <a id="cmd-keepout-list"></a>
 ##### `chipcutter keepout list`
@@ -2163,10 +2399,84 @@ chipcutter keepout apply-to-setup [OPTIONS] <PROJECT>
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
+<a id="cmd-keepout-promote"></a>
+##### `chipcutter keepout promote`
+
+Promote an operation's local keep-out geometry/fixtures into a reusable Shared Keep-Out region and link it
+
+```bash
+chipcutter keepout promote [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--op <OP>` | required, value | — | Source operation containing local keep-out geometry/fixtures (ID, name, or 0-based index) |
+| `--setup <SETUP>` | value | — | Optional Setup disambiguator (0-based index, ID, or name) |
+| `--name <NAME>` | value | — | Optional display name for the newly promoted Shared Keep-Out region |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-keepout-detach"></a>
+##### `chipcutter keepout detach`
+
+Copy a linked Shared Keep-Out region into an operation's local avoid list and unlink the shared region
+
+```bash
+chipcutter keepout detach [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--id <ID>` | required, value | — | Target Shared Keep-Out region (ID, name, or 0-based index) |
+| `--op <OP>` | required, value | — | Target operation to detach into local keep-out geometry (ID, name, or 0-based index) |
+| `--setup <SETUP>` | value | — | Optional Setup disambiguator (0-based index, ID, or name) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-keepout-reorder"></a>
+##### `chipcutter keepout reorder`
+
+Reorder a Shared Keep-Out region to a destination 0-based index in the project list
+
+```bash
+chipcutter keepout reorder [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--id <ID>` | required, value | — | Target Shared Keep-Out region (ID, name, or 0-based index) |
+| `--to <TO>` | required, value | — | Destination 0-based index in the project's Shared Keep-Out list |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
 <a id="cmd-workholding"></a>
 #### `chipcutter workholding`
 
-3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-vblock`, `add-parallels`, `add-block-123`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-rotary`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`)
+3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-vblock`, `add-parallels`, `add-block-123`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `edit-pin`, `add-plate-clamp`, `edit-plate-clamp`, `add-rotary`, `add-model`, `edit`, `duplicate`, `reorder`, `set-auto-avoid`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`)
 
 ```bash
 chipcutter workholding <COMMAND>
@@ -2183,10 +2493,16 @@ chipcutter workholding <COMMAND>
 | [`add-spoilboard`](#cmd-workholding-add-spoilboard) | Add a sacrificial MDF / tooling-plate spoilboard beneath a Setup's stock |
 | [`add-plate`](#cmd-workholding-add-plate) | Add a parametric modular fixture plate (SMW metric/imperial/micro or custom grid) to a Setup |
 | [`add-pin`](#cmd-workholding-add-pin) | Add a grid-snapped locating dowel pin to an existing modular fixture plate |
+| [`edit-pin`](#cmd-workholding-edit-pin) | Edit an existing locating dowel pin on a modular fixture plate |
 | [`add-plate-clamp`](#cmd-workholding-add-plate-clamp) | Add a grid-snapped low-profile bolt-down clamp to an existing modular fixture plate |
+| [`edit-plate-clamp`](#cmd-workholding-edit-plate-clamp) | Edit an existing bolt-down clamp on a modular fixture plate |
 | [`add-rotary`](#cmd-workholding-add-rotary) | Add a built-in 4th-axis rotary module fixture (headstock, 3-jaw/4-jaw chuck, optional tailstock & base plate) to a Setup |
 | [`add-model`](#cmd-workholding-add-model) | Attach an imported 3D fixture model (STEP/STL/OBJ/3MF) to a Setup as an `ImportedModel` fixture |
-| [`remove`](#cmd-workholding-remove) | Remove a configured fixture from a Setup |
+| [`edit`](#cmd-workholding-edit) | Edit an existing Setup fixture's name, enabled state, clearance, pose, or archetype fields |
+| [`duplicate`](#cmd-workholding-duplicate) | Duplicate an existing Setup fixture immediately below it with a collision-free ID and spatial offset |
+| [`reorder`](#cmd-workholding-reorder) | Reorder a Setup fixture to a destination 0-based index |
+| [`set-auto-avoid`](#cmd-workholding-set-auto-avoid) | Enable or disable automatic rapid-lift fixture avoidance on a Setup |
+| [`remove`](#cmd-workholding-remove) | Remove a configured fixture (or a single pin/clamp via `--hardware-id`) from a Setup |
 | [`flip-jig`](#cmd-workholding-flip-jig) | Generate symmetric two-sided dowel-pin registration holes, Op-1 pin drilling, spoilboard setup, and paired 180° Op-2 flip setup |
 | [`plate-flip-wizard`](#cmd-workholding-plate-flip-wizard) | Run the Vise-to-Fixture-Plate Dowel Flip Wizard (Setup 0 vise dowel prep, Setup 1 plate + pins/clamps/probed WCS, and 180°-flipped Setup 2) |
 | [`soft-jaws`](#cmd-workholding-soft-jaws) | Generate contoured CNC-machinable soft-jaw Setup and/or watertight 3D-printable `.stl` soft jaws |
@@ -2490,6 +2806,37 @@ chipcutter workholding add-pin [OPTIONS] <PROJECT>
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
+<a id="cmd-workholding-edit-pin"></a>
+##### `chipcutter workholding edit-pin`
+
+Edit an existing locating dowel pin on a modular fixture plate
+
+```bash
+chipcutter workholding edit-pin [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--fixture <FIXTURE>` | required, value | — | Target FixturePlate fixture ID, name, or 0-based index |
+| `--pin <PIN>` | required, value | — | Target dowel pin ID, name, or 0-based index on the plate |
+| `--grid <GRID>` | value | — | Updated integer plate grid coordinate `col,row` (negative values supported, e.g. `-2,1`) |
+| `--diameter <DIAMETER>` | value | — | Updated nominal dowel pin diameter (`mm`) |
+| `--protrusion <PROTRUSION>` | value | — | Updated pin Z protrusion height above plate top (`mm`) |
+| `--name <NAME>` | value | — | Updated display name for the dowel pin |
+| `--reference-datum <REFERENCE_DATUM>` | value | Values: `true`, `false` | Set or clear whether this pin is the fixture plate's primary reference datum (`true` or `false`) |
+| `--snap` | flag | — | Snap `col,row` to the nearest valid in-bounds reamed-dowel hole if needed |
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
 <a id="cmd-workholding-add-plate-clamp"></a>
 ##### `chipcutter workholding add-plate-clamp`
 
@@ -2517,6 +2864,39 @@ chipcutter workholding add-plate-clamp [OPTIONS] <PROJECT>
 | `--strap <STRAP>` | value | — | Optional strap dimensions `LxWxH` (or `L,W,H`) in `mm` |
 | `--nose <NOSE>` | value | — | Optional nose overhang forward from bolt center (`mm`) |
 | `--name <NAME>` | value | — | Optional display name for the bolt-down clamp |
+| `--snap` | flag | — | Snap `col,row` to the nearest valid in-bounds threaded hole if needed |
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-workholding-edit-plate-clamp"></a>
+##### `chipcutter workholding edit-plate-clamp`
+
+Edit an existing bolt-down clamp on a modular fixture plate
+
+```bash
+chipcutter workholding edit-plate-clamp [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--fixture <FIXTURE>` | required, value | — | Target FixturePlate fixture ID, name, or 0-based index |
+| `--clamp <CLAMP>` | required, value | — | Target bolt-down clamp ID, name, or 0-based index on the plate |
+| `--grid <GRID>` | value | — | Updated integer plate grid coordinate `col,row` for the clamp mounting bolt |
+| `--yaw <YAW>` | value | — | Updated orientation yaw angle (`deg` in Setup XY; `0` = nose extends toward `+X`) |
+| `--z-ref <Z_REF>` | value | — | Updated vertical Z datum reference for the clamp strap underside (`stock-top`, `stock-bottom`, `wcs-origin`) |
+| `--z-offset <Z_OFFSET>` | value | — | Updated signed Z offset from `z_ref` (`mm`) |
+| `--strap <STRAP>` | value | — | Updated strap dimensions `LxWxH` (or `L,W,H`) in `mm` |
+| `--nose <NOSE>` | value | — | Updated nose overhang forward from bolt center (`mm`) |
+| `--name <NAME>` | value | — | Updated display name for the bolt-down clamp |
 | `--snap` | flag | — | Snap `col,row` to the nearest valid in-bounds threaded hole if needed |
 | `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
@@ -2586,10 +2966,117 @@ chipcutter workholding add-model [OPTIONS] <PROJECT> <MODEL>
 | `--clearance <CLEARANCE>` | value | Default: `1` | Safety clearance margin halo (`mm`) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
+<a id="cmd-workholding-edit"></a>
+##### `chipcutter workholding edit`
+
+Edit an existing Setup fixture's name, enabled state, clearance, pose, or archetype fields
+
+```bash
+chipcutter workholding edit [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--id <ID>` | required, value | — | Target fixture ID, name, or 0-based index to edit |
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `--name <NAME>` | value | — | Optional new display name for the fixture |
+| `--enabled <ENABLED>` | value | Values: `true`, `false` | Enable or disable the fixture (`true` or `false`) |
+| `--clearance <CLEARANCE>` | value | — | Safety clearance margin halo (`mm`) |
+| `--allowed-overcut <ALLOWED_OVERCUT>` | value | — | Permitted sacrificial overcut depth (`mm`) |
+| `--offset <OFFSET>` | value | — | Optional pose offset (`x,y,z` for `ImportedModel`/`BoxKeepOut`, or `x,y` for `ToeClamp`/`VBlock`/`SetupBlock123`/`FixturePlate`/`CylinderKeepOut`) |
+| `--rotate <ROTATE>` | value | — | Optional Euler XYZ rotation `rx,ry,rz` (`deg`) for `ImportedModel` fixtures |
+| `--yaw <YAW>` | value | — | Optional planar yaw rotation (`deg`) for `ToeClamp`, `BoxKeepOut`, or `SetupBlock123` |
+| `--z-ref <Z_REF>` | value | — | Optional Z datum reference (`stock_top`, `stock_bottom`, `wcs_origin`) |
+| `--z-offset <Z_OFFSET>` | value | — | Optional signed Z offset from Z datum (`mm`) |
+| `--kind-json <KIND_JSON>` | value | — | Optional partial or full `FixtureKind` JSON patch (inline or `@file.json`) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-workholding-duplicate"></a>
+##### `chipcutter workholding duplicate`
+
+Duplicate an existing Setup fixture immediately below it with a collision-free ID and spatial offset
+
+```bash
+chipcutter workholding duplicate [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--id <ID>` | required, value | — | Source fixture ID, name, or 0-based index to duplicate |
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-workholding-reorder"></a>
+##### `chipcutter workholding reorder`
+
+Reorder a Setup fixture to a destination 0-based index
+
+```bash
+chipcutter workholding reorder [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--id <ID>` | required, value | — | Target fixture ID, name, or 0-based index to move |
+| `--to <TO>` | required, value | — | Destination 0-based index within the Setup's fixture list |
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-workholding-set-auto-avoid"></a>
+##### `chipcutter workholding set-auto-avoid`
+
+Enable or disable automatic rapid-lift fixture avoidance on a Setup
+
+```bash
+chipcutter workholding set-auto-avoid [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--enabled <ENABLED>` | required, value | Values: `true`, `false` | Enable or disable automatic rapid-lift fixture avoidance on the Setup (`true` or `false`) |
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
 <a id="cmd-workholding-remove"></a>
 ##### `chipcutter workholding remove`
 
-Remove a configured fixture from a Setup
+Remove a configured fixture (or a single pin/clamp via `--hardware-id`) from a Setup
 
 ```bash
 chipcutter workholding remove [OPTIONS] <PROJECT>
@@ -2607,7 +3094,8 @@ chipcutter workholding remove [OPTIONS] <PROJECT>
 |---|---|---|---|
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
-| `--id <ID>` | required, value | — | Fixture ID, name, or 0-based index to remove |
+| `--id <ID>` | required, value | — | Fixture ID, name, or 0-based index to remove (or parent `FixturePlate` when `--hardware-id` is set) |
+| `--hardware-id <HARDWARE_ID>` | value | — | Optional dowel pin or plate clamp ID to remove from a `FixturePlate` instead of removing the whole fixture |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
 <a id="cmd-workholding-flip-jig"></a>
@@ -3138,6 +3626,7 @@ chipcutter build [OPTIONS] <PROJECT>
 | `-o`, `--output-dir <OUTPUT_DIR>` | value | Default: `out` | Output directory for emitted `.nc`/`.ngc` G-code files and `build_summary.json` |
 | `--setup <SETUP_FILTER>` | value | — | Optional filter to build only a specific Setup (by Setup name or ID) |
 | `--post <POST_OVERRIDE>` | value | — | Optional post-processor profile ID (`grbl`, `grblhal_atc`, `linuxcnc`) or `.post.toml` file path override |
+| `--backend <BACKEND>` | value | Default: `auto` | Simulation compute backend (`auto` GPU with CPU fallback, `gpu`, or `cpu`) |
 | `--allow-warnings` | flag | — | Allow non-critical simulation warnings (critical crashes/gouges still block build!) |
 
 ---

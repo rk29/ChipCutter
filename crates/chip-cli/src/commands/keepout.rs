@@ -1,5 +1,5 @@
 //! `chipcutter keepout` — Shared Avoid / Keep-Out region authoring
-//! (`list`, `add`, `edit`, `remove`, `link`, `unlink`, `apply-to-setup`).
+//! (`list`, `add`, `edit`, `remove`, `link`, `unlink`, `apply-to-setup`, `promote`, `detach`, `reorder`).
 
 use std::path::PathBuf;
 
@@ -12,9 +12,9 @@ use serde::Serialize;
 use crate::{
     commands::{
         author_util::{
-            GeometrySelectionQuery, build_geometry_selections, find_avoid_index, find_op_indices,
-            find_setup_index, parse_param_length_deferred, print_json, save_project_to_dest,
-            split_csv,
+            GeometrySelectionQuery, build_geometry_selections, dest_index_to_slot,
+            find_avoid_index, find_op_indices, find_setup_index, parse_param_length_deferred,
+            print_json, save_project_to_dest, split_csv,
         },
         load_project_or_chipz, load_setup_cad_doc,
     },
@@ -38,6 +38,12 @@ pub enum KeepoutCommands {
     /// Apply a Shared Keep-Out region and/or `avoid_all_fixtures` across every operation in a Setup.
     #[command(name = "apply-to-setup")]
     ApplyToSetup(Box<KeepoutApplyToSetupArgs>),
+    /// Promote an operation's local keep-out geometry/fixtures into a reusable Shared Keep-Out region and link it.
+    Promote(Box<KeepoutPromoteArgs>),
+    /// Copy a linked Shared Keep-Out region into an operation's local avoid list and unlink the shared region.
+    Detach(Box<KeepoutDetachArgs>),
+    /// Reorder a Shared Keep-Out region to a destination 0-based index in the project list.
+    Reorder(Box<KeepoutReorderArgs>),
 }
 
 #[derive(Debug, Args)]
@@ -205,6 +211,66 @@ pub struct KeepoutApplyToSetupArgs {
     pub json: bool,
 }
 
+#[derive(Debug, Args)]
+pub struct KeepoutPromoteArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Source operation containing local keep-out geometry/fixtures (ID, name, or 0-based index).
+    #[arg(long)]
+    pub op: String,
+    /// Optional Setup disambiguator (0-based index, ID, or name).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Optional display name for the newly promoted Shared Keep-Out region.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KeepoutDetachArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Shared Keep-Out region (ID, name, or 0-based index).
+    #[arg(long)]
+    pub id: String,
+    /// Target operation to detach into local keep-out geometry (ID, name, or 0-based index).
+    #[arg(long)]
+    pub op: String,
+    /// Optional Setup disambiguator (0-based index, ID, or name).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KeepoutReorderArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Shared Keep-Out region (ID, name, or 0-based index).
+    #[arg(long)]
+    pub id: String,
+    /// Destination 0-based index in the project's Shared Keep-Out list.
+    #[arg(long)]
+    pub to: usize,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
 fn parse_box_six(raw: &str) -> Result<(DVec3, DVec3), String> {
     let parts: Vec<&str> = raw.split(',').collect();
     if parts.len() != 6 {
@@ -242,6 +308,9 @@ pub fn dispatch_keepout(cmd: KeepoutCommands) -> Result<CliExitCode, Box<dyn std
         KeepoutCommands::Link(args) => run_keepout_link(*args, true),
         KeepoutCommands::Unlink(args) => run_keepout_link(*args, false),
         KeepoutCommands::ApplyToSetup(args) => run_keepout_apply_to_setup(*args),
+        KeepoutCommands::Promote(args) => run_keepout_promote(*args),
+        KeepoutCommands::Detach(args) => run_keepout_detach(*args),
+        KeepoutCommands::Reorder(args) => run_keepout_reorder(*args),
     }
 }
 
@@ -743,6 +812,164 @@ pub fn run_keepout_apply_to_setup(
         crate::cli_println!(
             "Applied keep-out policy to setup '{}' ({op_count} op(s)) -> {}",
             setup_id,
+            dest.display()
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_keepout_promote(
+    args: KeepoutPromoteArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let proj = ProjectDocument::load_from_path(&args.project)?;
+    let (si, oi) = find_op_indices(&proj, &args.op, args.setup.as_deref())?;
+
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::LocalKeepOutPromotedToShared {
+        op_id,
+        region_id,
+        name,
+        invalidated_op_ids,
+        ..
+    } = session.execute(ProjectCommand::PromoteLocalKeepOutToShared {
+        setup_idx: si,
+        op_idx: oi,
+        name: args.name,
+    })?
+    else {
+        return Err("unexpected command outcome for PromoteLocalKeepOutToShared".into());
+    };
+    let proj = session.into_document();
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    let setup_id = proj.setups[si].id.clone();
+
+    if args.json {
+        #[derive(Serialize)]
+        struct Resp {
+            setup_id: String,
+            op_id: String,
+            keepout_id: String,
+            name: String,
+            invalidated_op_ids: Vec<String>,
+            output_path: String,
+        }
+        print_json(&Resp {
+            setup_id,
+            op_id,
+            keepout_id: region_id,
+            name,
+            invalidated_op_ids,
+            output_path: dest.display().to_string(),
+        })?;
+    } else {
+        crate::cli_println!(
+            "Promoted local keep-out on operation '{}' to shared keep-out '{}' ({}) -> {}",
+            op_id,
+            region_id,
+            name,
+            dest.display()
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_keepout_detach(
+    args: KeepoutDetachArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let proj = ProjectDocument::load_from_path(&args.project)?;
+    let ko_idx = find_avoid_index(&proj, &args.id)?;
+    let region_id = proj.avoid_regions[ko_idx].id.clone();
+    let (si, oi) = find_op_indices(&proj, &args.op, args.setup.as_deref())?;
+
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SharedKeepOutDetachedToLocal {
+        op_id,
+        region_id,
+        invalidated_op_ids,
+        ..
+    } = session.execute(ProjectCommand::DetachSharedKeepOutToLocal {
+        setup_idx: si,
+        op_idx: oi,
+        region_id,
+    })?
+    else {
+        return Err("unexpected command outcome for DetachSharedKeepOutToLocal".into());
+    };
+    let proj = session.into_document();
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    let setup_id = proj.setups[si].id.clone();
+
+    if args.json {
+        #[derive(Serialize)]
+        struct Resp {
+            setup_id: String,
+            op_id: String,
+            keepout_id: String,
+            invalidated_op_ids: Vec<String>,
+            output_path: String,
+        }
+        print_json(&Resp {
+            setup_id,
+            op_id,
+            keepout_id: region_id,
+            invalidated_op_ids,
+            output_path: dest.display().to_string(),
+        })?;
+    } else {
+        crate::cli_println!(
+            "Detached shared keep-out '{}' to local keep-out on operation '{}' -> {}",
+            region_id,
+            op_id,
+            dest.display()
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_keepout_reorder(
+    args: KeepoutReorderArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let proj = ProjectDocument::load_from_path(&args.project)?;
+    let from_idx = find_avoid_index(&proj, &args.id)?;
+    let to_slot = dest_index_to_slot(proj.avoid_regions.len(), from_idx, args.to)?;
+
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::SharedKeepOutReordered {
+        to_idx, changed, ..
+    } = session.execute(ProjectCommand::ReorderSharedKeepOut { from_idx, to_slot })?
+    else {
+        return Err("unexpected command outcome for ReorderSharedKeepOut".into());
+    };
+    let proj = session.into_document();
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    let keepout_id = proj.avoid_regions[to_idx].id.clone();
+    let keepout_order: Vec<String> = proj.avoid_regions.iter().map(|r| r.id.clone()).collect();
+
+    if args.json {
+        #[derive(Serialize)]
+        struct Resp {
+            keepout_id: String,
+            from_index: usize,
+            to_index: usize,
+            changed: bool,
+            keepout_order: Vec<String>,
+            output_path: String,
+        }
+        print_json(&Resp {
+            keepout_id,
+            from_index: from_idx,
+            to_index: to_idx,
+            changed,
+            keepout_order,
+            output_path: dest.display().to_string(),
+        })?;
+    } else {
+        crate::cli_println!(
+            "Reordered keep-out '{}' from #{from_idx} to #{to_idx} -> {}",
+            keepout_id,
             dest.display()
         );
     }

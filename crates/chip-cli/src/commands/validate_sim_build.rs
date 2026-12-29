@@ -27,8 +27,8 @@ use chip_project::{
 };
 use chip_sim::{
     SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice, SimEngineKind,
-    SimMeshOptions, SimOperationInput, SimResolution, SimStockColorMode, SimulationMetricsReport,
-    StockCaliperProbe, StockCaliperReport, TriDexelStock, chip_stock::RotaryUZoneSpec,
+    SimMeshOptions, SimOperationInput, SimResolution, SimStockColorMode, StockCaliperProbe,
+    StockCaliperReport, TriDexelStock, chip_stock::RotaryUZoneSpec,
     evaluate_smooth_preview as sim_evaluate_smooth_preview, extract_tridexel_target_from_cad,
     format_cycle_time_hms, run_setup_simulation, stock_shape_spec_from_cam,
 };
@@ -36,9 +36,8 @@ use clap::Args;
 use serde::Serialize;
 
 use crate::commands::{
-    BuildFileSummaryJson, BuildSummaryJson, ProjectSimReportJson, RayProbeResultJson, RaySpanJson,
-    RotaryZoneMetricsJson, SetupSimReportJson, SmoothPreviewReportJson, TabCheckJson,
-    TabVerificationJson,
+    BuildFileSummaryJson, BuildSummaryJson, ProjectSimReportJson, RayProbeResultJson,
+    SetupSimReportJson,
     generate::{ClExportBundle, matches_setup_filter},
     load_project_part_cads, parse_sim_backend, parse_sim_engine, parse_sim_resolution,
 };
@@ -529,7 +528,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
         let proj_doc = opened.session.doc();
         for (s_idx, setup) in proj_doc.setups.iter().enumerate() {
             for (o_idx, op) in setup.operations.iter().enumerate() {
-                if let Some(entry) = bundle.operations.get(&op.id)
+                if let Some(entry) = bundle.find_operation(&setup.id, &op.id)
                     && let Some(hash) = compute_operation_input_hash(proj_doc, s_idx, o_idx, 1)
                 {
                     cache.insert(
@@ -698,29 +697,15 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
     let mut any_critical = false;
     let mut any_tab_failure = false;
     let mut total_verified_tabs = 0usize;
-    let mut final_error_report = None;
+    let mut multi_setup_metrics = None;
 
     for (pos, &s_idx) in simulated_indices.iter().enumerate() {
         let setup = &session.doc().setups[s_idx];
         let sim = &sim_map[&setup.id];
 
-        let smooth_preview = if args.smooth_preview {
-            let sp = sim_evaluate_smooth_preview(sim, tolerance_mm);
-            Some(SmoothPreviewReportJson {
-                raw_vertex_count: sp.raw_vertex_count,
-                raw_triangle_count: sp.raw_triangle_count,
-                raw_non_flat_quad_count: sp.raw_non_flat_quad_count,
-                smoothed_vertex_count: sp.smoothed_vertex_count,
-                smoothed_triangle_count: sp.smoothed_triangle_count,
-                smoothed_non_flat_quad_count: sp.smoothed_non_flat_quad_count,
-                volume_before_mm3: sp.volume_before_mm3,
-                volume_after_mm3: sp.volume_after_mm3,
-                volume_delta_mm3: sp.volume_delta_mm3,
-                metrology_invariant: sp.metrology_invariant,
-            })
-        } else {
-            None
-        };
+        let smooth_preview = args
+            .smooth_preview
+            .then(|| sim_evaluate_smooth_preview(sim, tolerance_mm));
 
         let mut ray_probes: Vec<RayProbeResultJson> = Vec::with_capacity(parsed_rays.len());
         for &(origin_wcs, dir_wcs) in &parsed_rays {
@@ -737,25 +722,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
             else {
                 return Err("unexpected query outcome for ProbeSimulatedStock::Ray".into());
             };
-            ray_probes.push(RayProbeResultJson {
-                origin_wcs: r.origin_wcs,
-                dir_wcs: r.dir_wcs,
-                hit: r.hit,
-                span_count: r.span_count,
-                spans: r
-                    .spans
-                    .into_iter()
-                    .map(|s| RaySpanJson {
-                        t_enter: s.t_enter,
-                        t_exit: s.t_exit,
-                        length_mm: s.length_mm,
-                        entry_wcs: s.entry_wcs,
-                        exit_wcs: s.exit_wcs,
-                    })
-                    .collect(),
-                cavities: r.cavities,
-                max_cavity_height_mm: r.max_cavity_height_mm,
-            });
+            ray_probes.push(r);
         }
 
         let rotary_zone_metrics = if !parsed_rotary_zones.is_empty()
@@ -776,14 +743,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                     "unexpected query outcome for ProbeSimulatedStock::RotaryUZones".into(),
                 );
             };
-            Some(RotaryZoneMetricsJson {
-                sample_count: rz.sample_count,
-                rms_mm: rz.rms_mm,
-                signed_bias_mm: rz.signed_bias_mm,
-                max_gouge_mm: rz.max_gouge_mm,
-                in_tol_pct: rz.in_tol_pct,
-                zones: rz.zones,
-            })
+            Some(rz)
         } else {
             None
         };
@@ -803,38 +763,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
             if !tv.passed {
                 any_tab_failure = true;
             }
-            Some(TabVerificationJson {
-                total_tabs: tv.total_tabs,
-                intact_tabs: tv.intact_tabs,
-                failed_tabs: tv.failed_tabs,
-                passed: tv.passed,
-                min_bridge_height_mm: tv.min_bridge_height_mm,
-                max_bridge_height_mm: tv.max_bridge_height_mm,
-                mean_bridge_height_mm: tv.mean_bridge_height_mm,
-                max_kerf_bottom_clearance_mm: tv.max_kerf_bottom_clearance_mm,
-                checks: tv
-                    .checks
-                    .into_iter()
-                    .map(|c| TabCheckJson {
-                        op_id: c.op_id,
-                        op_name: c.op_name,
-                        tab_index: c.tab_index,
-                        contour_index: c.contour_index,
-                        center_wcs: c.center_wcs,
-                        kerf_point_xy: c.kerf_point_xy,
-                        width_mm: c.width_mm,
-                        height_mm: c.height_mm,
-                        is_triangular: c.is_triangular,
-                        expected_min_bridge_z_wcs: c.expected_min_bridge_z_wcs,
-                        actual_bridge_z_wcs: c.actual_bridge_z_wcs,
-                        adjacent_kerf_z_wcs: c.adjacent_kerf_z_wcs,
-                        bridge_height_above_kerf_mm: c.bridge_height_above_kerf_mm,
-                        kerf_bottom_clearance_mm: c.kerf_bottom_clearance_mm,
-                        intact: c.intact,
-                        detail: c.detail,
-                    })
-                    .collect(),
-            })
+            Some(tv)
         } else {
             None
         };
@@ -1049,20 +978,15 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
         if !metrics.passed {
             any_critical = true;
         }
-        if let Some(ref ms) = metrics.multi_setup
-            && let Some(ref rep) = ms.final_error_report
-        {
-            final_error_report = Some(rep.clone());
-        } else if let Some(ref rep) = metrics.error_report {
-            final_error_report = Some(rep.clone());
+        if args.all_setups && metrics.multi_setup.is_some() {
+            multi_setup_metrics = metrics.multi_setup.clone();
         }
-        let mut rep = build_sim_report_json_from_metrics(metrics, sim_res_enum, sim.timing);
-        rep.smooth_preview = smooth_preview;
-        rep.ray_probes = ray_probes;
-        rep.tab_verification = tab_verification;
-        rep.exported_stock_stl = exported_stock_stl;
-        rep.exported_stock_stl_triangles = exported_stock_stl_triangles;
-        rep.rotary_zone_metrics = rotary_zone_metrics;
+        let rep = SetupSimReportJson::from_metrics(metrics, sim_res_enum, sim.timing)
+            .with_smooth_preview(smooth_preview)
+            .with_ray_probes(ray_probes)
+            .with_tab_verification(tab_verification)
+            .with_exported_stock_stl(exported_stock_stl, exported_stock_stl_triangles)
+            .with_rotary_zone_metrics(rotary_zone_metrics);
         setup_reports.push(rep);
     }
 
@@ -1070,19 +994,23 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
         any_tab_failure = true;
     }
 
-    let cumulative_error_report = if args.all_setups {
-        final_error_report
-    } else {
-        None
-    };
+    let mut full_report = ProjectSimReportJson::from_setups(
+        project_name,
+        setup_reports,
+        args.all_setups,
+        multi_setup_metrics,
+    );
+    if any_tab_failure {
+        full_report.passed = false;
+    }
 
     if !args.json
         && args.all_setups
-        && let Some(ref cum) = cumulative_error_report
+        && let Some(ref cum) = full_report.cumulative_error_report
     {
         crate::cli_println!(
             "=== Cumulative Multi-Setup Metrology ({} Setup(s), ±{:.3} mm) ===",
-            setup_reports.len(),
+            full_report.setups.len(),
             cum.tolerance_mm
         );
         crate::cli_println!(
@@ -1118,13 +1046,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
         );
     }
 
-    let passed = !any_critical && !any_tab_failure;
-    let full_report = ProjectSimReportJson {
-        project_name,
-        passed,
-        setups: setup_reports,
-        cumulative_error_report,
-    };
+    let passed = full_report.passed;
     let json_text = if args.json || args.report.is_some() {
         Some(serde_json::to_string_pretty(&full_report)?)
     } else {
@@ -1177,6 +1099,9 @@ pub struct BuildArgs {
     /// Optional post-processor profile ID (`grbl`, `grblhal_atc`, `linuxcnc`) or `.post.toml` file path override.
     #[arg(long = "post")]
     pub post_override: Option<String>,
+    /// Simulation compute backend (`auto` GPU with CPU fallback, `gpu`, or `cpu`).
+    #[arg(long, default_value = "auto")]
+    pub backend: String,
     /// Allow non-critical simulation warnings (critical crashes/gouges still block build!).
     #[arg(long)]
     pub allow_warnings: bool,
@@ -1184,6 +1109,7 @@ pub struct BuildArgs {
 
 #[inline(never)]
 pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let sim_backend = parse_sim_backend(&args.backend)?;
     let mut opened = ProjectSession::open_or_chipz(&args.project)?;
     let proj_dir_owned = opened.dir.clone();
     let proj_dir = proj_dir_owned.as_deref();
@@ -1227,6 +1153,7 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
 
     let mut emitted_summaries = Vec::new();
     let mut sim_summaries = Vec::new();
+    let mut build_warnings = Vec::new();
     let mut matched_any_setup = false;
 
     let mut carryover_sims: Option<Vec<Option<SetupSimulationResult>>> = if proj_doc
@@ -1239,7 +1166,7 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
                 project_dir: proj_dir,
                 resolution: SimResolution::Standard,
                 engine: SimEngineKind::TriDexel,
-                backend_choice: SimComputeBackendChoice::Cpu,
+                backend_choice: sim_backend,
                 ..AllSetupsSimRequest::new(proj_doc, primary_cad, 1, &cache)
             },
             &part_cads,
@@ -1264,11 +1191,12 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
             resolve_post_profile(&setup.post_profile, proj_dir)?
         };
         if post_profile.source == PostProfileSource::ProjectOrBundle {
-            crate::cli_eprintln!(
-                "  [POST WARN] Setup '{}' uses custom post profile '{}' loaded from project/bundle directory; review emitted header/footer G-code before machining.",
-                setup.name,
-                post_profile.id
+            let msg = format!(
+                "Setup '{}' uses custom post profile '{}' loaded from project/bundle directory; review emitted header/footer G-code before machining.",
+                setup.name, post_profile.id
             );
+            crate::cli_eprintln!("  [POST WARN] {msg}");
+            build_warnings.push(msg);
         }
         let kin = if proj_doc.machine_id.is_some() {
             resolve_setup_kinematics(proj_doc, s_idx, proj_dir)
@@ -1294,11 +1222,7 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
                 } else {
                     SimEngineKind::Heightmap
                 },
-                backend_choice: if needs_tridexel {
-                    SimComputeBackendChoice::Auto
-                } else {
-                    SimComputeBackendChoice::Cpu
-                },
+                backend_choice: sim_backend,
                 ..SetupSimRequest::new(proj_doc, s_idx, primary_cad, 1, &cache)
             };
             simulate_project_setup_with_parts(&sim_req, &part_cads)?
@@ -1351,6 +1275,7 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
         for nc in nc_files {
             let safe_name = validate_safe_output_filename(&nc.filename)?;
             let out_path = args.output_dir.join(safe_name);
+            let byte_count = nc.content.len();
             std::fs::write(&out_path, &nc.content)?;
             crate::cli_println!(
                 "  [NC  ] Wrote {} ({} lines, max {} chars/line, tools {:?})",
@@ -1360,10 +1285,13 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
                 nc.tool_numbers
             );
             emitted_summaries.push(BuildFileSummaryJson {
+                setup_id: setup.id.clone(),
                 setup_name: setup.name.clone(),
                 post_profile_id: post_profile.id.clone(),
                 filename: nc.filename,
+                path: out_path.display().to_string(),
                 line_count: nc.line_count,
+                byte_count,
                 max_line_chars: nc.max_line_chars,
                 tool_numbers: nc.tool_numbers,
                 operation_names: nc.operation_names,
@@ -1372,11 +1300,11 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
             });
         }
 
-        sim_summaries.push(build_sim_report_json(
+        sim_summaries.push(SetupSimReportJson::from_setup_result(
             &setup.id,
             &setup.name,
-            SimResolution::Standard,
-            sim,
+            &sim,
+            true,
         ));
     }
 
@@ -1386,64 +1314,17 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
     }
 
     let summary_path = args.output_dir.join("build_summary.json");
-    let summary = BuildSummaryJson {
-        project_name: proj_doc.project_name.clone(),
-        files: emitted_summaries,
-        simulation: sim_summaries,
-    };
+    let summary = BuildSummaryJson::new(
+        proj_doc.project_name.clone(),
+        args.output_dir.display().to_string(),
+        emitted_summaries,
+        sim_summaries,
+        build_warnings,
+    );
     std::fs::write(&summary_path, serde_json::to_string_pretty(&summary)?)?;
     crate::cli_println!(
         "Build SUCCEEDED — summary written to {}",
         summary_path.display()
     );
     Ok(CliExitCode::SUCCESS)
-}
-
-fn build_sim_report_json_from_metrics(
-    metrics: SimulationMetricsReport,
-    resolution: SimResolution,
-    timing: chip_sim::SimTimingBreakdown,
-) -> SetupSimReportJson {
-    let hms = format_cycle_time_hms(metrics.total_time_sec);
-    SetupSimReportJson {
-        setup_id: metrics.setup_id,
-        setup_name: metrics.setup_name,
-        carried_over_from_setup: metrics.carried_over_from_setup,
-        engine: metrics.engine,
-        stock_kind: metrics.stock_kind,
-        resolution,
-        backend: metrics.backend,
-        timing,
-        total_time_sec: metrics.total_time_sec,
-        total_time_hms: hms,
-        cutting_time_sec: metrics.cutting_time_sec,
-        rapid_time_sec: metrics.rapid_time_sec,
-        tool_change_time_sec: metrics.tool_change_time_sec,
-        initial_stock_volume_mm3: metrics.initial_stock_volume_mm3,
-        starting_stock_volume_mm3: metrics.starting_stock_volume_mm3,
-        remaining_stock_volume_mm3: metrics.remaining_stock_volume_mm3,
-        removed_volume_mm3: metrics.removed_volume_mm3,
-        critical_error_count: metrics.critical_error_count,
-        warning_count: metrics.warning_count,
-        diagnostics: metrics.diagnostics,
-        error_report: metrics.error_report,
-        surface_finish_report: metrics.surface_finish_report,
-        smooth_preview: None,
-        ray_probes: Vec::new(),
-        tab_verification: None,
-        exported_stock_stl: None,
-        exported_stock_stl_triangles: None,
-        rotary_zone_metrics: None,
-    }
-}
-
-fn build_sim_report_json(
-    setup_id: &str,
-    setup_name: &str,
-    resolution: SimResolution,
-    sim: SetupSimulationResult,
-) -> SetupSimReportJson {
-    let timing = sim.timing;
-    let metrics = SimulationMetricsReport::from_setup_result(setup_id, setup_name, &sim, true);
-    build_sim_report_json_from_metrics(metrics, resolution, timing)
 }

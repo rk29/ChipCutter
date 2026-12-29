@@ -57,6 +57,12 @@ pub enum OpCommands {
     Remove(Box<OpRemoveArgs>),
     /// Reorder an operation to a destination 0-based index within its Setup (propagating Rest DAG dirty flags).
     Reorder(Box<OpReorderArgs>),
+    /// Configure holding tabs (`enabled`, automatic/manual placement, and manual tab anchors) on a `contour-2d` operation.
+    #[command(name = "set-tabs")]
+    SetTabs(Box<crate::commands::op_extras::OpSetTabsArgs>),
+    /// Materialize a physics-derived cutting preset onto an operation's tool and clear manual feed overrides.
+    #[command(name = "materialize-preset")]
+    MaterializePreset(Box<crate::commands::op_extras::OpMaterializePresetArgs>),
 }
 
 #[derive(Debug, Args)]
@@ -734,6 +740,10 @@ pub fn dispatch_op(cmd: OpCommands) -> Result<CliExitCode, Box<dyn std::error::E
         OpCommands::Duplicate(args) => run_op_duplicate(*args),
         OpCommands::Remove(args) => run_op_remove(*args),
         OpCommands::Reorder(args) => run_op_reorder(*args),
+        OpCommands::SetTabs(args) => crate::commands::op_extras::run_op_set_tabs(*args),
+        OpCommands::MaterializePreset(args) => {
+            crate::commands::op_extras::run_op_materialize_preset(*args)
+        }
     }
 }
 

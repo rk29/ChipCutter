@@ -74,17 +74,19 @@ Or pass `--config-dir <dir>` explicitly on `project`, `op`, `tools`, `machines`,
 
 ### `advisor check --json` & `advisor fix --json`
 - `advisor check --json` emits `ProjectMachinabilityReport` directly (`severity`, `critical_count`, `warning_count`, `info_count`, `setups[].operations[].{op_id, severity, metrics, findings[]}`).
-- `advisor fix --json` emits:
+- `advisor fix --json` emits canonical `AdvisorFixReportJson`:
 ```json
 {
   "project_name": "...",
   "output_path": "...",
   "applied_count": 1,
+  "skipped_count": 0,
   "before_critical_count": 1,
-  "before_warning_count": 0,
   "after_critical_count": 0,
+  "before_warning_count": 0,
   "after_warning_count": 0,
   "applied_fixes": [{ "setup_id": "setup_1", "op_id": "op_1", "finding_title": "...", "fix_label": "..." }],
+  "before_report": { "...": "ProjectMachinabilityReport" },
   "after_report": { "...": "ProjectMachinabilityReport" }
 }
 ```
@@ -144,12 +146,17 @@ Or pass `--config-dir <dir>` explicitly on `project`, `op`, `tools`, `machines`,
 ```json
 {
   "project_name": "...",
+  "output_dir": "out_pure2d",
+  "file_count": 1,
   "files": [
     {
+      "setup_id": "setup_1",
       "setup_name": "Setup 1",
       "post_profile_id": "grbl",
       "filename": "bracket_01_T1_6mm_3fl_carbide_flat_end.nc",
+      "path": "out_pure2d/bracket_01_T1_6mm_3fl_carbide_flat_end.nc",
       "line_count": 204,
+      "byte_count": 4820,
       "max_line_chars": 62,
       "tool_numbers": [1],
       "operation_names": ["Center Pocket", "Outer Profile"],

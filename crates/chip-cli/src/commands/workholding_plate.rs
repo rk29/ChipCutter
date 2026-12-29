@@ -28,6 +28,12 @@ use super::{
     workholding::{execute_add_fixture_and_save, parse_z_ref},
 };
 
+fn default_plate_clearance_mm() -> f64 {
+    FixtureBody::default_fixture_plate("", "", FixturePlatePreset::SmwMetric20mm)
+        .clearance_margin
+        .value_mm
+}
+
 #[derive(Debug, Args)]
 pub struct AddPlateArgs {
     /// Path to `.chip.toml` project file.
@@ -60,7 +66,7 @@ pub struct AddPlateArgs {
     #[arg(long)]
     pub name: Option<String>,
     /// Safety clearance margin halo (`mm`).
-    #[arg(long, default_value_t = 1.0)]
+    #[arg(long, default_value_t = default_plate_clearance_mm())]
     pub clearance: f64,
     /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
     #[arg(long)]
@@ -135,6 +141,90 @@ pub struct AddPlateClampArgs {
     #[arg(long)]
     pub nose: Option<f64>,
     /// Optional display name for the bolt-down clamp.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Snap `col,row` to the nearest valid in-bounds threaded hole if needed.
+    #[arg(long)]
+    pub snap: bool,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct EditPinArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target FixturePlate fixture ID, name, or 0-based index.
+    #[arg(long)]
+    pub fixture: String,
+    /// Target dowel pin ID, name, or 0-based index on the plate.
+    #[arg(long, alias = "id")]
+    pub pin: String,
+    /// Updated integer plate grid coordinate `col,row` (negative values supported, e.g. `-2,1`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub grid: Option<String>,
+    /// Updated nominal dowel pin diameter (`mm`).
+    #[arg(long)]
+    pub diameter: Option<f64>,
+    /// Updated pin Z protrusion height above plate top (`mm`).
+    #[arg(long)]
+    pub protrusion: Option<f64>,
+    /// Updated display name for the dowel pin.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Set or clear whether this pin is the fixture plate's primary reference datum (`true` or `false`).
+    #[arg(long, action = clap::ArgAction::Set)]
+    pub reference_datum: Option<bool>,
+    /// Snap `col,row` to the nearest valid in-bounds reamed-dowel hole if needed.
+    #[arg(long)]
+    pub snap: bool,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct EditPlateClampArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target FixturePlate fixture ID, name, or 0-based index.
+    #[arg(long)]
+    pub fixture: String,
+    /// Target bolt-down clamp ID, name, or 0-based index on the plate.
+    #[arg(long, alias = "id")]
+    pub clamp: String,
+    /// Updated integer plate grid coordinate `col,row` for the clamp mounting bolt.
+    #[arg(long, allow_hyphen_values = true)]
+    pub grid: Option<String>,
+    /// Updated orientation yaw angle (`deg` in Setup XY; `0` = nose extends toward `+X`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub yaw: Option<f64>,
+    /// Updated vertical Z datum reference for the clamp strap underside (`stock-top`, `stock-bottom`, `wcs-origin`).
+    #[arg(long)]
+    pub z_ref: Option<String>,
+    /// Updated signed Z offset from `z_ref` (`mm`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub z_offset: Option<f64>,
+    /// Updated strap dimensions `LxWxH` (or `L,W,H`) in `mm`.
+    #[arg(long)]
+    pub strap: Option<String>,
+    /// Updated nose overhang forward from bolt center (`mm`).
+    #[arg(long)]
+    pub nose: Option<f64>,
+    /// Updated display name for the bolt-down clamp.
     #[arg(long)]
     pub name: Option<String>,
     /// Snap `col,row` to the nearest valid in-bounds threaded hole if needed.
@@ -831,6 +921,271 @@ pub fn run_workholding_add_plate_clamp(
             added_clamp.bolt_grid.col,
             added_clamp.bolt_grid.row,
             added_clamp.yaw_deg,
+            fixture_id,
+            dest.display()
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_workholding_edit_pin(
+    args: EditPinArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let proj = ProjectDocument::load_from_path(&args.project)?;
+    let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
+    let f_idx = find_fixture_plate_index(&proj.setups[s_idx], &args.fixture)?;
+
+    let (pin_idx, mut pin) = match &proj.setups[s_idx].fixtures[f_idx].kind {
+        FixtureKind::FixturePlate { pins, .. } => {
+            let raw = args.pin.trim();
+            let idx = pins
+                .iter()
+                .position(|p| p.id.eq_ignore_ascii_case(raw) || p.name.eq_ignore_ascii_case(raw))
+                .or_else(|| raw.parse::<usize>().ok().filter(|&i| i < pins.len()))
+                .ok_or_else(|| {
+                    format!(
+                        "dowel pin '{raw}' not found on fixture plate '{}'",
+                        proj.setups[s_idx].fixtures[f_idx].id
+                    )
+                })?;
+            (idx, pins[idx].clone())
+        }
+        _ => return Err("selected fixture is not a FixturePlate".into()),
+    };
+
+    if let Some(ref grid_raw) = args.grid {
+        pin.grid = parse_grid_coord(grid_raw)?;
+    }
+    if let Some(dia) = args.diameter {
+        if !dia.is_finite() || dia <= 0.0 {
+            return Err("--diameter must be finite and > 0".into());
+        }
+        pin.diameter = ParamLength::from_mm(dia);
+    }
+    if let Some(prot) = args.protrusion {
+        if !prot.is_finite() || prot <= 0.0 {
+            return Err("--protrusion must be finite and > 0".into());
+        }
+        pin.protrusion = ParamLength::from_mm(prot);
+    }
+    if let Some(ref name) = args.name {
+        pin.name = name.clone();
+    }
+    if let Some(ref_datum) = args.reference_datum {
+        pin.is_reference_datum = ref_datum;
+    }
+
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::PlateDowelPinUpdated {
+        setup_id,
+        fixture_id,
+        changed,
+        invalidated_setup_ids,
+        invalidated_op_ids,
+        ..
+    } = session.execute(ProjectCommand::UpdatePlateDowelPin {
+        setup_idx: s_idx,
+        fixture_idx: f_idx,
+        pin_idx,
+        pin,
+        snap_to_nearest_valid: args.snap,
+    })?
+    else {
+        return Err("unexpected command outcome for UpdatePlateDowelPin".into());
+    };
+    let proj = session.into_document();
+    let slot_issues = validate_plate_slots_for_fixture(&proj.setups[s_idx].fixtures[f_idx]);
+    let updated_pin = match &proj.setups[s_idx].fixtures[f_idx].kind {
+        FixtureKind::FixturePlate { pins, .. } => pins[pin_idx].clone(),
+        _ => return Err("fixture plate disappeared unexpectedly".into()),
+    };
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+
+    if args.json {
+        #[derive(Serialize)]
+        struct EditPinResp {
+            setup_index: usize,
+            setup_id: String,
+            fixture_id: String,
+            pin_id: String,
+            pin_name: String,
+            grid: [i32; 2],
+            diameter_mm: f64,
+            protrusion_mm: f64,
+            is_reference_datum: bool,
+            changed: bool,
+            slot_issues: Vec<FixturePlateSlotIssue>,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
+            output_path: String,
+        }
+        print_json(&EditPinResp {
+            setup_index: s_idx,
+            setup_id,
+            fixture_id,
+            pin_id: updated_pin.id,
+            pin_name: updated_pin.name,
+            grid: [updated_pin.grid.col, updated_pin.grid.row],
+            diameter_mm: updated_pin.diameter.value_mm,
+            protrusion_mm: updated_pin.protrusion.value_mm,
+            is_reference_datum: updated_pin.is_reference_datum,
+            changed,
+            slot_issues,
+            invalidated_setup_ids,
+            invalidated_op_ids,
+            output_path: dest.display().to_string(),
+        })?;
+    } else {
+        crate::cli_println!(
+            "Updated dowel pin '{}' ({}) at grid ({}, {}) on plate '{}' (changed={changed}) -> {}",
+            updated_pin.id,
+            updated_pin.name,
+            updated_pin.grid.col,
+            updated_pin.grid.row,
+            fixture_id,
+            dest.display()
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_workholding_edit_plate_clamp(
+    args: EditPlateClampArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let proj = ProjectDocument::load_from_path(&args.project)?;
+    let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
+    let f_idx = find_fixture_plate_index(&proj.setups[s_idx], &args.fixture)?;
+
+    let (clamp_idx, mut clamp) = match &proj.setups[s_idx].fixtures[f_idx].kind {
+        FixtureKind::FixturePlate { clamps, .. } => {
+            let raw = args.clamp.trim();
+            let idx = clamps
+                .iter()
+                .position(|c| c.id.eq_ignore_ascii_case(raw) || c.name.eq_ignore_ascii_case(raw))
+                .or_else(|| raw.parse::<usize>().ok().filter(|&i| i < clamps.len()))
+                .ok_or_else(|| {
+                    format!(
+                        "plate clamp '{raw}' not found on fixture plate '{}'",
+                        proj.setups[s_idx].fixtures[f_idx].id
+                    )
+                })?;
+            (idx, clamps[idx].clone())
+        }
+        _ => return Err("selected fixture is not a FixturePlate".into()),
+    };
+
+    if let Some(ref grid_raw) = args.grid {
+        clamp.bolt_grid = parse_grid_coord(grid_raw)?;
+    }
+    if let Some(yaw) = args.yaw {
+        if !yaw.is_finite() {
+            return Err("--yaw must be finite".into());
+        }
+        clamp.yaw_deg = yaw;
+    }
+    if let Some(ref z_ref_raw) = args.z_ref {
+        clamp.z_reference = parse_z_ref(z_ref_raw)?;
+    }
+    if let Some(z_off) = args.z_offset {
+        if !z_off.is_finite() {
+            return Err("--z-offset must be finite".into());
+        }
+        clamp.z_offset = ParamLength::from_mm(z_off);
+    }
+    if let Some(ref strap_raw) = args.strap {
+        let (l, w, h) = parse_f64_triple(strap_raw, "--strap")?;
+        clamp.strap_length = ParamLength::from_mm(l);
+        clamp.strap_width = ParamLength::from_mm(w);
+        clamp.strap_height = ParamLength::from_mm(h);
+    }
+    if let Some(nose) = args.nose {
+        if !nose.is_finite() || nose <= 0.0 {
+            return Err("--nose must be finite and > 0".into());
+        }
+        clamp.nose_overhang = ParamLength::from_mm(nose);
+    }
+    if let Some(ref name) = args.name {
+        clamp.name = name.clone();
+    }
+
+    let mut session = ProjectSession::new(proj);
+    let CommandOutcome::PlateClampUpdated {
+        setup_id,
+        fixture_id,
+        changed,
+        invalidated_setup_ids,
+        invalidated_op_ids,
+        ..
+    } = session.execute(ProjectCommand::UpdatePlateClamp {
+        setup_idx: s_idx,
+        fixture_idx: f_idx,
+        clamp_idx,
+        clamp,
+        snap_to_nearest_valid: args.snap,
+    })?
+    else {
+        return Err("unexpected command outcome for UpdatePlateClamp".into());
+    };
+    let proj = session.into_document();
+    let slot_issues = validate_plate_slots_for_fixture(&proj.setups[s_idx].fixtures[f_idx]);
+    let updated_clamp = match &proj.setups[s_idx].fixtures[f_idx].kind {
+        FixtureKind::FixturePlate { clamps, .. } => clamps[clamp_idx].clone(),
+        _ => return Err("fixture plate disappeared unexpectedly".into()),
+    };
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+
+    if args.json {
+        #[derive(Serialize)]
+        struct EditPlateClampResp {
+            setup_index: usize,
+            setup_id: String,
+            fixture_id: String,
+            clamp_id: String,
+            clamp_name: String,
+            bolt_grid: [i32; 2],
+            yaw_deg: f64,
+            z_reference: FixtureZRef,
+            z_offset_mm: f64,
+            strap_mm: [f64; 3],
+            nose_overhang_mm: f64,
+            changed: bool,
+            slot_issues: Vec<FixturePlateSlotIssue>,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
+            output_path: String,
+        }
+        print_json(&EditPlateClampResp {
+            setup_index: s_idx,
+            setup_id,
+            fixture_id,
+            clamp_id: updated_clamp.id,
+            clamp_name: updated_clamp.name,
+            bolt_grid: [updated_clamp.bolt_grid.col, updated_clamp.bolt_grid.row],
+            yaw_deg: updated_clamp.yaw_deg,
+            z_reference: updated_clamp.z_reference,
+            z_offset_mm: updated_clamp.z_offset.value_mm,
+            strap_mm: [
+                updated_clamp.strap_length.value_mm,
+                updated_clamp.strap_width.value_mm,
+                updated_clamp.strap_height.value_mm,
+            ],
+            nose_overhang_mm: updated_clamp.nose_overhang.value_mm,
+            changed,
+            slot_issues,
+            invalidated_setup_ids,
+            invalidated_op_ids,
+            output_path: dest.display().to_string(),
+        })?;
+    } else {
+        crate::cli_println!(
+            "Updated bolt-down clamp '{}' ({}) at grid ({}, {}) yaw={:.1}° on plate '{}' (changed={changed}) -> {}",
+            updated_clamp.id,
+            updated_clamp.name,
+            updated_clamp.bolt_grid.col,
+            updated_clamp.bolt_grid.row,
+            updated_clamp.yaw_deg,
             fixture_id,
             dest.display()
         );

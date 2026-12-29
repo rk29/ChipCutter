@@ -6,7 +6,7 @@ use std::{path::PathBuf, sync::Arc};
 use chip_cam::ToolpathInspectionReport;
 use chip_project::{
     ProjectQuery, ProjectSession, QueryContext, QueryError, QueryOutcome, ToolpathCache,
-    compute_operation_input_hash,
+    compute_operation_input_hash, reports::ClExportBundle,
 };
 use clap::Args;
 use serde::Serialize;
@@ -14,7 +14,6 @@ use serde::Serialize;
 use crate::{
     commands::{
         author_util::{find_op_indices, find_setup_index, print_json},
-        generate::ClExportBundle,
         load_project_part_cads,
         tools::load_cli_global_tool_catalog,
     },
@@ -198,7 +197,7 @@ pub fn run_op_inspect_toolpath(
         let doc = opened.session.doc();
         for (s_idx, setup) in doc.setups.iter().enumerate() {
             for (o_idx, op) in setup.operations.iter().enumerate() {
-                if let Some(entry) = bundle.operations.get(&op.id)
+                if let Some(entry) = bundle.find_operation(&setup.id, &op.id)
                     && let Some(hash) = compute_operation_input_hash(doc, s_idx, o_idx, 1)
                 {
                     cache.insert(op.id.clone(), hash, Arc::new(entry.toolpath.clone()));

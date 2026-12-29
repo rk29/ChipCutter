@@ -8,6 +8,7 @@ mod args;
 mod author;
 mod import;
 mod inspect;
+mod manage;
 
 use std::{
     collections::BTreeMap,
@@ -30,6 +31,7 @@ pub use args::*;
 pub use author::*;
 pub use import::*;
 pub use inspect::*;
+pub use manage::*;
 
 #[derive(Serialize)]
 pub(super) struct EntityMutationJson {
@@ -144,6 +146,10 @@ pub fn dispatch_sketch(cmd: SketchCommands) -> Result<CliExitCode, Box<dyn std::
         SketchCommands::List(args) => run_sketch_list(*args),
         SketchCommands::Inspect(args) => run_sketch_inspect(*args),
         SketchCommands::Create(args) => run_sketch_create(*args),
+        SketchCommands::Edit(args) => run_sketch_edit(*args),
+        SketchCommands::Duplicate(args) => run_sketch_duplicate(*args),
+        SketchCommands::Remove(args) => run_sketch_remove(*args),
+        SketchCommands::Reorder(args) => run_sketch_reorder(*args),
         SketchCommands::AddRect(args) => run_sketch_add_rect(*args),
         SketchCommands::AddCircle(args) => run_sketch_add_circle(*args),
         SketchCommands::AddSlot(args) => run_sketch_add_slot(*args),
@@ -154,6 +160,7 @@ pub fn dispatch_sketch(cmd: SketchCommands) -> Result<CliExitCode, Box<dyn std::
         SketchCommands::MoveEntity(args) => run_sketch_move_entity(*args),
         SketchCommands::SetConstruction(args) => run_sketch_set_construction(*args),
         SketchCommands::RemoveEntity(args) => run_sketch_remove_entity(*args),
+        SketchCommands::DuplicateEntity(args) => run_sketch_duplicate_entity(*args),
         SketchCommands::Rebuild(args) => run_sketch_rebuild(*args),
         SketchCommands::ExtractFeatures(args) => run_sketch_extract_features(*args),
         SketchCommands::Transform(args) => run_sketch_transform(*args),

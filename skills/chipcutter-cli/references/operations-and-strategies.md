@@ -1,6 +1,6 @@
 # Operations, All 18 CAM Strategies, & Parametric 2D Sketches
 
-Covers all 11 `chipcutter op` subcommands (`list`, `inspect`, `inspect-toolpath`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`) and all 17 `chipcutter sketch` subcommands (`list`, `inspect`, `create`, `add-rect`, `add-circle`, `add-slot`, `add-polygon`, `add-polyline`, `add-bolt-circle`, `add-text`, `move-entity`, `set-construction`, `remove-entity`, `rebuild`, `extract-features`, `transform`, `import-2d`).
+Covers all 13 `chipcutter op` subcommands (`list`, `inspect`, `inspect-toolpath`, `add`, `edit`, `select`, `set-tabs`, `materialize-preset`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`) and all 22 `chipcutter sketch` subcommands (`list`, `inspect`, `create`, `edit`, `duplicate`, `remove`, `reorder`, `add-rect`, `add-circle`, `add-slot`, `add-polygon`, `add-polyline`, `add-bolt-circle`, `add-text`, `move-entity`, `set-construction`, `remove-entity`, `duplicate-entity`, `rebuild`, `extract-features`, `transform`, `import-2d`).
 
 ---
 
@@ -33,6 +33,15 @@ chipcutter op unsuppress <project> --op <sel> [--setup <sel>] [-o <out>] [--json
 chipcutter op duplicate <project> --op <sel> [--setup <sel>] [--name <str>] [-o <out>] [--json]
 chipcutter op remove <project> --op <sel> [--setup <sel>] [-o <out>] [--json]
 chipcutter op reorder <project> --op <sel> --to <0_based_idx> [--setup <sel>] [-o <out>] [--json]
+
+# Configure holding tabs (automatic count/spacing or manual anchors) on a contour-2d operation
+chipcutter op set-tabs <project> --op <sel> [--setup <sel>] \
+  [--enabled true|false] [--placement auto|manual] [--count <n>] [--spacing <expr>] \
+  [--manual-anchors-json <json|@file.json> | --clear-anchors] [-o <out>] [--json]
+
+# Materialize a physics-derived cutting preset onto the operation's embedded tool & clear feed overrides
+chipcutter op materialize-preset <project> --op <sel> [--setup <sel>] \
+  [--max-spindle-rpm <rpm>] [--config-dir <dir>] [-o <out>] [--json]
 ```
 
 > Mutating operations (`edit`, `duplicate`, `remove`, `reorder`) automatically propagate `Dirty` invalidation to downstream Rest Machining operations in the Setup DAG.
@@ -118,6 +127,15 @@ chipcutter sketch create <project> --name <str> --setup <sel> \
   [--id <id>] [--anchor setup-xy|planar-face] [--plane-ref stock-top|model-top|stock-bottom|wcs-origin] \
   [--face <face_id>] [--origin-mode face-centroid|setup-wcs-projected] [--clock-deg 0] \
   [--z-offset 0] [--cut-depth 6.0] [-o <out>] [--json]
+
+chipcutter sketch edit <project> --sketch <sel> \
+  [--name <str>] [--visible true|false] [--cut-depth <expr>] \
+  [--anchor setup-xy|planar-face] [--setup <sel>] [--plane-ref <ref>] [--face <face_id>] \
+  [--origin-mode <mode>] [--clock-deg <deg>] [--z-offset <expr>] [-o <out>] [--json]
+
+chipcutter sketch duplicate <project> --sketch <sel> [-o <out>] [--json]
+chipcutter sketch remove <project> --sketch <sel> [-o <out>] [--json]
+chipcutter sketch reorder <project> --sketch <sel> --to <0_based_idx> [-o <out>] [--json]
 ```
 
 ### Sketch Primitives & Typography
@@ -138,6 +156,7 @@ chipcutter sketch move-entity <project> --sketch <sel> --entity <id|name|idx> \
 
 chipcutter sketch set-construction <project> --sketch <sel> --entity <sel> --value true|false [-o <out>] [--json]
 chipcutter sketch remove-entity <project> --sketch <sel> --entity <sel> [-o <out>] [--json]
+chipcutter sketch duplicate-entity <project> --sketch <sel> --entity <sel> [-o <out>] [--json]
 chipcutter sketch transform <project> --sketch <sel> [--scale <f64>] [--fit-width <mm>] [--fit-height <mm>] [--dx <mm>] [--dy <mm>] [--rotate <deg>] [--anchor group-center|origin] [--center-origin] [-o <out>] [--json]
 chipcutter sketch import-2d <project> --input <file.dxf|svg> [--setup <sel>] [--name <str>] [--units auto|auto_in|mm|in|cm] [--scale <f64>] [--fit-width <mm>] [--fit-height <mm>] [--center-origin] [--rotate <deg>] [-o <out>] [--json]
 chipcutter sketch rebuild <project> [--sketch <sel>] [-o <out>] [--json]

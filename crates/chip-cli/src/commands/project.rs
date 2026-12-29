@@ -44,6 +44,9 @@ pub enum ProjectCommands {
     /// List all 3D models (`part` and `fixture`) in a project with transforms and per-body STEP summaries.
     #[command(name = "list-models")]
     ListModels(Box<ProjectListModelsArgs>),
+    /// Edit a 3D model entry's semantic role (`part`/`fixture`) and/or mesh unit override.
+    #[command(name = "edit-model")]
+    EditModel(Box<ProjectEditModelArgs>),
     /// Remove a 3D model entry by ID from a project.
     #[command(name = "remove-model")]
     RemoveModel(Box<ProjectRemoveModelArgs>),
@@ -183,6 +186,27 @@ pub struct ProjectAddModelArgs {
 pub struct ProjectListModelsArgs {
     /// Path to `.chip.toml` project file or `.chipz` bundle.
     pub project: PathBuf,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ProjectEditModelArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target model ID or 0-based index.
+    #[arg(long)]
+    pub id: String,
+    /// Optional updated semantic model role (`part` or `fixture`).
+    #[arg(long)]
+    pub role: Option<String>,
+    /// Optional updated mesh unit override (`auto`/`none` clears override; `mm`, `in`, `cm`, `m`, `ft`, `um`).
+    #[arg(long)]
+    pub mesh_units: Option<String>,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
     /// Emit structured JSON output to stdout.
     #[arg(long)]
     pub json: bool,
@@ -330,6 +354,7 @@ pub fn dispatch_project(cmd: ProjectCommands) -> Result<CliExitCode, Box<dyn std
         ProjectCommands::SwapMachine(args) => run_project_swap_machine(*args),
         ProjectCommands::AddModel(args) => run_project_add_model(*args),
         ProjectCommands::ListModels(args) => run_project_list_models(*args),
+        ProjectCommands::EditModel(args) => run_project_edit_model(*args),
         ProjectCommands::RemoveModel(args) => run_project_remove_model(*args),
         ProjectCommands::Save(args) => run_project_save(*args),
     }
@@ -1091,6 +1116,101 @@ pub fn run_project_list_models(
                 crate::cli_println!("      [LOAD ERROR] {err}");
             }
         }
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_project_edit_model(
+    args: ProjectEditModelArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let mut session = ProjectSession::open_from_path(&args.project)?;
+    let raw = args.id.trim();
+    let model_idx = session
+        .doc()
+        .models
+        .iter()
+        .position(|m| m.id.eq_ignore_ascii_case(raw))
+        .or_else(|| {
+            raw.parse::<usize>()
+                .ok()
+                .filter(|&i| i < session.doc().models.len())
+        })
+        .ok_or_else(|| format!("model '{raw}' not found in project"))?;
+
+    let role = match args.role.as_deref() {
+        Some(r) => match r.trim().to_ascii_lowercase().as_str() {
+            "part" => Some(ModelRole::Part),
+            "fixture" => Some(ModelRole::Fixture),
+            other => {
+                return Err(
+                    format!("invalid --role '{other}'; expected 'part' or 'fixture'").into(),
+                );
+            }
+        },
+        None => None,
+    };
+    let unit_override = match args.mesh_units.as_deref() {
+        Some(raw_units) => {
+            if raw_units.trim().eq_ignore_ascii_case("none") {
+                Some(None)
+            } else {
+                Some(parse_mesh_unit_override(raw_units)?)
+            }
+        }
+        None => None,
+    };
+
+    let CommandOutcome::ModelMetadataUpdated {
+        model_id,
+        changed,
+        invalidated_setup_ids,
+        invalidated_op_ids,
+        ..
+    } = session.execute(ProjectCommand::UpdateModelMetadata {
+        model_idx,
+        role,
+        unit_override,
+        undo_label: Some("CLI Edit Model Metadata".to_string()),
+    })?
+    else {
+        return Err("unexpected command outcome for UpdateModelMetadata".into());
+    };
+    let dest = args.output.unwrap_or_else(|| args.project.clone());
+    session.save_to_path(&dest, args.project.parent())?;
+    let entry = &session.doc().models[model_idx];
+
+    if args.json {
+        #[derive(Serialize)]
+        struct EditModelJson {
+            model_index: usize,
+            id: String,
+            role: ModelRole,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            unit_override: Option<chip_cad::MeshUnitKind>,
+            changed: bool,
+            invalidated_setup_ids: Vec<String>,
+            invalidated_op_ids: Vec<String>,
+            output_path: String,
+        }
+        print_json(&EditModelJson {
+            model_index: model_idx,
+            id: model_id,
+            role: entry.role,
+            unit_override: entry.unit_override,
+            changed,
+            invalidated_setup_ids,
+            invalidated_op_ids,
+            output_path: dest.display().to_string(),
+        })?;
+    } else {
+        crate::cli_println!(
+            "Updated model '{}' (role={:?}, unit_override={:?}, changed={changed}) -> {}",
+            model_id,
+            entry.role,
+            entry.unit_override,
+            dest.display()
+        );
     }
     Ok(CliExitCode::SUCCESS)
 }

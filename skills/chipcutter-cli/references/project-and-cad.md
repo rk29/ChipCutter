@@ -1,6 +1,6 @@
 # Project Lifecycle, CAD/Mesh/2D Import, & Bundles
 
-Covers: `project` (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `remove-model`, `save`), `inspect`, `import-mesh`, `import-2d`, `transform-model`, `reload-step`, `bundle` (`pack`, `unpack`), and `generate-sample-step`.
+Covers: `project` (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `edit-model`, `remove-model`, `save`), `inspect`, `import-mesh`, `import-2d`, `transform-model`, `reload-step`, `bundle` (`pack`, `unpack`), and `generate-sample-step`.
 
 All commands that inspect or mutate `.chip.toml` files support `--json` (where listed) and `-o, --output <path>` to write to a new file instead of overwriting in place. Read-only inspection commands accept both `.chip.toml` and `.chipz` archives.
 
@@ -81,8 +81,8 @@ chipcutter project swap-machine <project> --machine <id|path> [OPTIONS]
 
 Flags: `--config-dir <dir>`, `--no-sync-setups`, `--prune-unused`, `--dry-run`, `-o, --output <path>`, `--json`.
 
-### `project add-model`, `project list-models`, & `project remove-model`
-Attach, list (with transforms and per-body STEP summaries), or remove 3D STEP/STL/OBJ/3MF models (`--role part` or `--role fixture`).
+### `project add-model`, `project list-models`, `project edit-model`, & `project remove-model`
+Attach, list (with transforms and per-body STEP summaries), edit metadata (`role` / `mesh-units`), or remove 3D STEP/STL/OBJ/3MF models (`--role part` or `--role fixture`).
 
 ```bash
 chipcutter project add-model <project> <model_path> \
@@ -90,6 +90,9 @@ chipcutter project add-model <project> <model_path> \
   [-o <output>] [--json]
 
 chipcutter project list-models <project_or_chipz> [--json]
+
+chipcutter project edit-model <project> --id <model_id|index> \
+  [--role part|fixture] [--mesh-units auto|none|mm|in|cm|m|ft|um] [-o <output>] [--json]
 
 chipcutter project remove-model <project> --id <model_id> [-o <output>] [--json]
 ```

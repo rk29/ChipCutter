@@ -53,10 +53,16 @@ use crate::{
             AddBlock123Args, AddParallelsArgs, AddVblockArgs, run_workholding_add_block_123,
             run_workholding_add_parallels, run_workholding_add_vblock,
         },
+        workholding_manage::{
+            DuplicateFixtureArgs, EditFixtureArgs, ReorderFixtureArgs, SetAutoAvoidArgs,
+            run_workholding_duplicate, run_workholding_edit, run_workholding_reorder,
+            run_workholding_set_auto_avoid,
+        },
         workholding_plate::{
-            AddPinArgs, AddPlateArgs, AddPlateClampArgs, PlateFlipWizardArgs,
-            run_workholding_add_pin, run_workholding_add_plate, run_workholding_add_plate_clamp,
-            run_workholding_plate_flip_wizard,
+            AddPinArgs, AddPlateArgs, AddPlateClampArgs, EditPinArgs, EditPlateClampArgs,
+            PlateFlipWizardArgs, run_workholding_add_pin, run_workholding_add_plate,
+            run_workholding_add_plate_clamp, run_workholding_edit_pin,
+            run_workholding_edit_plate_clamp, run_workholding_plate_flip_wizard,
         },
     },
     io::{CaptureGuard, CliExitCode, CliRunOutput},
@@ -150,7 +156,7 @@ pub struct BundleUnpackArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
-    /// Project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `remove-model`, `save`).
+    /// Project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `edit-model`, `remove-model`, `save`).
     Project {
         #[command(subcommand)]
         action: Box<ProjectCommands>,
@@ -160,17 +166,17 @@ pub enum Commands {
         #[command(subcommand)]
         action: Box<SetupCommands>,
     },
-    /// 2D Sketch Layer authoring & feature extraction (`list`, `inspect`, `create`, `add-rect`, `add-circle`, `add-slot`, `add-polygon`, `add-polyline`, `add-bolt-circle`, `add-text`, `move-entity`, `set-construction`, `remove-entity`, `rebuild`, `extract-features`).
+    /// 2D Sketch Layer authoring & feature extraction (`list`, `inspect`, `create`, `edit`, `duplicate`, `remove`, `reorder`, `add-rect`, `add-circle`, `add-slot`, `add-polygon`, `add-polyline`, `add-bolt-circle`, `add-text`, `move-entity`, `set-construction`, `remove-entity`, `duplicate-entity`, `rebuild`, `extract-features`, `transform`, `import-2d`).
     Sketch {
         #[command(subcommand)]
         action: Box<SketchCommands>,
     },
-    /// CAM operation authoring & toolpath inspection (`list`, `inspect`, `inspect-toolpath`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`).
+    /// CAM operation authoring & toolpath inspection (`list`, `inspect`, `inspect-toolpath`, `add`, `edit`, `select`, `set-tabs`, `materialize-preset`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`).
     Op {
         #[command(subcommand)]
         action: Box<OpCommands>,
     },
-    /// Shared Avoid / Keep-Out region authoring (`list`, `add`, `edit`, `remove`, `link`, `unlink`, `apply-to-setup`).
+    /// Shared Avoid / Keep-Out region authoring (`list`, `add`, `edit`, `remove`, `link`, `unlink`, `apply-to-setup`, `promote`, `detach`, `reorder`).
     Keepout {
         #[command(subcommand)]
         action: Box<KeepoutCommands>,
@@ -230,7 +236,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: Box<PostCommands>,
     },
-    /// 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-vblock`, `add-parallels`, `add-block-123`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-rotary`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`).
+    /// 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-vblock`, `add-parallels`, `add-block-123`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `edit-pin`, `add-plate-clamp`, `edit-plate-clamp`, `add-rotary`, `add-model`, `edit`, `duplicate`, `reorder`, `set-auto-avoid`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`).
     Workholding {
         #[command(subcommand)]
         action: Box<WorkholdingCommands>,
@@ -269,16 +275,31 @@ pub enum WorkholdingCommands {
     /// Add a grid-snapped locating dowel pin to an existing modular fixture plate.
     #[command(name = "add-pin")]
     AddPin(Box<AddPinArgs>),
+    /// Edit an existing locating dowel pin on a modular fixture plate.
+    #[command(name = "edit-pin")]
+    EditPin(Box<EditPinArgs>),
     /// Add a grid-snapped low-profile bolt-down clamp to an existing modular fixture plate.
     #[command(name = "add-plate-clamp")]
     AddPlateClamp(Box<AddPlateClampArgs>),
+    /// Edit an existing bolt-down clamp on a modular fixture plate.
+    #[command(name = "edit-plate-clamp")]
+    EditPlateClamp(Box<EditPlateClampArgs>),
     /// Add a built-in 4th-axis rotary module fixture (headstock, 3-jaw/4-jaw chuck, optional tailstock & base plate) to a Setup.
     #[command(name = "add-rotary")]
     AddRotary(Box<AddRotaryArgs>),
     /// Attach an imported 3D fixture model (STEP/STL/OBJ/3MF) to a Setup as an `ImportedModel` fixture.
     #[command(name = "add-model")]
     AddModel(Box<AddFixtureModelArgs>),
-    /// Remove a configured fixture from a Setup.
+    /// Edit an existing Setup fixture's name, enabled state, clearance, pose, or archetype fields.
+    Edit(Box<EditFixtureArgs>),
+    /// Duplicate an existing Setup fixture immediately below it with a collision-free ID and spatial offset.
+    Duplicate(Box<DuplicateFixtureArgs>),
+    /// Reorder a Setup fixture to a destination 0-based index.
+    Reorder(Box<ReorderFixtureArgs>),
+    /// Enable or disable automatic rapid-lift fixture avoidance on a Setup.
+    #[command(name = "set-auto-avoid")]
+    SetAutoAvoid(Box<SetAutoAvoidArgs>),
+    /// Remove a configured fixture (or a single pin/clamp via `--hardware-id`) from a Setup.
     Remove(Box<RemoveFixtureArgs>),
     /// Generate symmetric two-sided dowel-pin registration holes, Op-1 pin drilling, spoilboard setup, and paired 180° Op-2 flip setup.
     #[command(name = "flip-jig")]
@@ -315,9 +336,15 @@ fn dispatch_workholding(
         WorkholdingCommands::AddSpoilboard(args) => run_workholding_add_spoilboard(*args),
         WorkholdingCommands::AddPlate(args) => run_workholding_add_plate(*args),
         WorkholdingCommands::AddPin(args) => run_workholding_add_pin(*args),
+        WorkholdingCommands::EditPin(args) => run_workholding_edit_pin(*args),
         WorkholdingCommands::AddPlateClamp(args) => run_workholding_add_plate_clamp(*args),
+        WorkholdingCommands::EditPlateClamp(args) => run_workholding_edit_plate_clamp(*args),
         WorkholdingCommands::AddRotary(args) => run_workholding_add_rotary(*args),
         WorkholdingCommands::AddModel(args) => run_workholding_add_model(*args),
+        WorkholdingCommands::Edit(args) => run_workholding_edit(*args),
+        WorkholdingCommands::Duplicate(args) => run_workholding_duplicate(*args),
+        WorkholdingCommands::Reorder(args) => run_workholding_reorder(*args),
+        WorkholdingCommands::SetAutoAvoid(args) => run_workholding_set_auto_avoid(*args),
         WorkholdingCommands::Remove(args) => run_workholding_remove(*args),
         WorkholdingCommands::FlipJig(args) => run_workholding_flip_jig(*args),
         WorkholdingCommands::PlateFlipWizard(args) => run_workholding_plate_flip_wizard(*args),

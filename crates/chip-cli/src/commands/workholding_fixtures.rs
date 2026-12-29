@@ -19,6 +19,39 @@ use super::{
     workholding::{execute_add_fixture_and_save, parse_vise_axis, parse_z_ref},
 };
 
+fn default_vblock_dims() -> (f64, f64, f64, f64, f64, u32, f64, f64) {
+    let body = FixtureBody::default_vblock("", "");
+    match body.kind {
+        FixtureKind::VBlock(spec) => (
+            spec.v_angle_deg,
+            spec.block_width.value_mm,
+            spec.block_length.value_mm,
+            spec.block_height.value_mm,
+            spec.groove_depth.value_mm,
+            spec.pair_count,
+            spec.pair_spacing.value_mm,
+            body.clearance_margin.value_mm,
+        ),
+        _ => (90.0, 50.0, 60.0, 40.0, 18.0, 1, 0.0, 1.0),
+    }
+}
+
+fn default_parallels_clearance_mm() -> f64 {
+    FixtureBody::default_parallels("", "")
+        .clearance_margin
+        .value_mm
+}
+
+fn default_block_123_dims() -> (f64, f64) {
+    let body = FixtureBody::default_block_123("", "");
+    match body.kind {
+        FixtureKind::SetupBlock123(spec) => {
+            (spec.pair_spacing.value_mm, body.clearance_margin.value_mm)
+        }
+        _ => (80.0, 1.0),
+    }
+}
+
 #[derive(Debug, Args)]
 pub struct AddVblockArgs {
     /// Path to `.chip.toml` project file.
@@ -36,25 +69,25 @@ pub struct AddVblockArgs {
     #[arg(long, default_value = "x")]
     pub axis: String,
     /// Included V-groove angle (`deg`, validated in `[30, 150]`).
-    #[arg(long, default_value_t = 90.0)]
+    #[arg(long, default_value_t = default_vblock_dims().0)]
     pub v_angle: f64,
     /// Overall V-block width transverse to the groove (`mm`).
-    #[arg(long, default_value_t = 50.0)]
+    #[arg(long, default_value_t = default_vblock_dims().1)]
     pub width: f64,
     /// Individual V-block length along the groove (`mm`).
-    #[arg(long, default_value_t = 60.0)]
+    #[arg(long, default_value_t = default_vblock_dims().2)]
     pub length: f64,
     /// Overall V-block height from base to top flat shoulders (`mm`).
-    #[arg(long, default_value_t = 40.0)]
+    #[arg(long, default_value_t = default_vblock_dims().3)]
     pub height: f64,
     /// Vertical V-groove depth downward from top shoulders (`mm`).
-    #[arg(long, default_value_t = 18.0)]
+    #[arg(long, default_value_t = default_vblock_dims().4)]
     pub groove_depth: f64,
     /// Number of matched V-blocks along `--axis` (`1` single block or `2` matched pair).
-    #[arg(long, default_value_t = 1)]
+    #[arg(long, default_value_t = default_vblock_dims().5)]
     pub pair_count: u32,
     /// Center-to-center spacing along `--axis` when `--pair-count 2` (`0` = auto-span stock ends).
-    #[arg(long, default_value_t = 0.0)]
+    #[arg(long, default_value_t = default_vblock_dims().6)]
     pub pair_spacing: f64,
     /// Seated stock cross-section profile (`round`, `square-diamond`).
     #[arg(long, default_value = "round")]
@@ -81,7 +114,7 @@ pub struct AddVblockArgs {
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
     pub z_offset: f64,
     /// Safety clearance margin halo (`mm`).
-    #[arg(long, default_value_t = 1.0)]
+    #[arg(long, default_value_t = default_vblock_dims().7)]
     pub clearance: f64,
     /// Emit structured JSON output to stdout.
     #[arg(long)]
@@ -129,7 +162,7 @@ pub struct AddParallelsArgs {
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
     pub z_offset: f64,
     /// Safety clearance margin halo (`mm`).
-    #[arg(long, default_value_t = 1.0)]
+    #[arg(long, default_value_t = default_parallels_clearance_mm())]
     pub clearance: f64,
     /// Emit structured JSON output to stdout.
     #[arg(long)]
@@ -165,7 +198,7 @@ pub struct AddBlock123Args {
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
     pub y: f64,
     /// Center-to-center spacing between twin riser blocks when `--layout riser-pair` (`mm`).
-    #[arg(long, default_value_t = 80.0)]
+    #[arg(long, default_value_t = default_block_123_dims().0)]
     pub pair_spacing: f64,
     /// Yaw rotation in Setup XY plane (`deg`).
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
@@ -177,7 +210,7 @@ pub struct AddBlock123Args {
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
     pub z_offset: f64,
     /// Safety clearance margin halo (`mm`).
-    #[arg(long, default_value_t = 1.0)]
+    #[arg(long, default_value_t = default_block_123_dims().1)]
     pub clearance: f64,
     /// Emit structured JSON output to stdout.
     #[arg(long)]
@@ -480,7 +513,7 @@ pub fn run_workholding_add_block_123(
         format!("{base_name} {}", existing_blocks + 1)
     };
     let mut fixture =
-        FixtureBody::default_setup_block_123(String::new(), args.name.unwrap_or(default_name));
+        FixtureBody::default_block_123(String::new(), args.name.unwrap_or(default_name));
     fixture.kind = FixtureKind::SetupBlock123(Box::new(spec));
     fixture.clearance_margin = ParamLength::from_mm(args.clearance);
 

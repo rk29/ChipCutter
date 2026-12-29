@@ -1,17 +1,31 @@
 # Workholding Fixtures, Wizards, & Shared Keep-Out Regions
 
-Covers all 16 `chipcutter workholding` subcommands (`list`, `add-vise`, `add-vblock`, `add-parallels`, `add-block-123`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-rotary`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`) and all 7 `chipcutter keepout` subcommands (`list`, `add`, `edit`, `remove`, `link`, `unlink`, `apply-to-setup`).
+Covers all 22 `chipcutter workholding` subcommands (`list`, `add-vise`, `add-vblock`, `add-parallels`, `add-block-123`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `edit-pin`, `add-plate-clamp`, `edit-plate-clamp`, `add-rotary`, `add-model`, `edit`, `duplicate`, `reorder`, `set-auto-avoid`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`) and all 10 `chipcutter keepout` subcommands (`list`, `add`, `edit`, `remove`, `link`, `unlink`, `apply-to-setup`, `promote`, `detach`, `reorder`).
 
 Every fixture added to a Setup is resolved into a 3D WCS solid mesh and checked against cutting, linking, rapid, and holder sweeps during `simulate` and `build` (Rule 6: Fixture Collision).
 
 ---
 
-## 1. Inspecting & Removing Fixtures
+## 1. Inspecting, Editing, Reordering, & Removing Fixtures
 
 ```bash
 chipcutter workholding list <project_or_chipz> [--setup <sel>] [--json]
-chipcutter workholding remove <project> --id <fixture_id|name|index> [--setup <sel>] [-o <out>] [--json]
+
+chipcutter workholding edit <project> --id <fixture_id|name|index> \
+  [--name <str>] [--enabled true|false] [--clearance <mm>] [--allowed-overcut <mm>] \
+  [--offset <x,y[,z]>] [--rotate <rx,ry,rz>] [--yaw <deg>] [--z-ref <ref>] [--z-offset <mm>] \
+  [--kind-json <json|@file.json>] [--setup <sel>] [-o <out>] [--json]
+
+chipcutter workholding duplicate <project> --id <fixture_id|name|index> [--setup <sel>] [-o <out>] [--json]
+chipcutter workholding reorder <project> --id <fixture_id|name|index> --to <0_based_idx> [--setup <sel>] [-o <out>] [--json]
+chipcutter workholding set-auto-avoid <project> --enabled true|false [--setup <sel>] [-o <out>] [--json]
+
+# Remove an entire fixture OR a single dowel pin / plate clamp from a FixturePlate
+chipcutter workholding remove <project> --id <fixture_id|name|index> \
+  [--hardware-id <pin_or_clamp_id>] [--setup <sel>] [-o <out>] [--json]
 ```
+
+> `--hardware-id` accepts aliases `--pin-id` and `--clamp-id`. When removing a dowel pin that was referenced as a Setup's `FixtureDatumPin` WCS origin, the WCS origin is reset automatically.
 
 ---
 
@@ -139,8 +153,8 @@ chipcutter workholding add-plate <project> [--preset <preset>] [OPTIONS]
 | `--z-ref <ref>` | `stock-bottom` | `stock-bottom`, `stock-top`, `wcs-origin` (+ `--z-offset <mm>`). |
 | `--clearance <mm>` | `1.0` | Safety clearance margin halo. |
 
-### `workholding add-pin` & `workholding add-plate-clamp`
-Attach grid-snapped locating dowel pins and low-profile bolt-down clamps to an existing `FixturePlate`:
+### `workholding add-pin`, `edit-pin`, `add-plate-clamp`, & `edit-plate-clamp`
+Attach or update grid-snapped locating dowel pins and low-profile bolt-down clamps on an existing `FixturePlate`:
 
 ```bash
 chipcutter workholding add-pin <project> \
@@ -148,11 +162,23 @@ chipcutter workholding add-pin <project> \
   [--diameter <mm>] [--protrusion <mm>] [--reference-datum] [--snap] \
   [--name <str>] [--setup <sel>] [-o <out>] [--json]
 
+chipcutter workholding edit-pin <project> \
+  --fixture <plate_id|name|idx> --pin <pin_id|name|idx> \
+  [--grid <col,row>] [--diameter <mm>] [--protrusion <mm>] \
+  [--name <str>] [--reference-datum true|false] [--snap] \
+  [--setup <sel>] [-o <out>] [--json]
+
 chipcutter workholding add-plate-clamp <project> \
   --fixture <plate_id|name|idx> --grid <col,row> \
   [--yaw <deg>] [--z-ref stock-top|stock-bottom|wcs-origin] [--z-offset <mm>] \
   [--strap <LxWxH>] [--nose <mm>] [--snap] \
   [--name <str>] [--setup <sel>] [-o <out>] [--json]
+
+chipcutter workholding edit-plate-clamp <project> \
+  --fixture <plate_id|name|idx> --clamp <clamp_id|name|idx> \
+  [--grid <col,row>] [--yaw <deg>] [--z-ref stock-top|stock-bottom|wcs-origin] [--z-offset <mm>] \
+  [--strap <LxWxH>] [--nose <mm>] [--name <str>] [--snap] \
+  [--setup <sel>] [-o <out>] [--json]
 ```
 
 > Use `--reference-datum` on Pin 1, then pair with `setup set-wcs --origin fixture-pin --fixture <plate> --pin <pin> --z-datum stock-top` (see [setups-wcs-stock.md](setups-wcs-stock.md#4-setup-set-wcs)) to zero the job directly off a probed precision dowel!
@@ -256,4 +282,9 @@ chipcutter keepout unlink <project> --id <id|name|idx> --op <op_sel> [--setup <s
 # Apply a shared keep-out and/or enable `avoid_all_fixtures` across every op in a Setup
 chipcutter keepout apply-to-setup <project> [--setup <sel>] \
   [--id <keepout_id>] [--unlink] [--avoid-all-fixtures true|false] [-o <out>] [--json]
+
+# Promote an operation's local keep-out into a reusable shared region, detach back to local, or reorder
+chipcutter keepout promote <project> --op <op_sel> [--setup <sel>] [--name <str>] [-o <out>] [--json]
+chipcutter keepout detach <project> --id <id|name|idx> --op <op_sel> [--setup <sel>] [-o <out>] [--json]
+chipcutter keepout reorder <project> --id <id|name|idx> --to <0_based_idx> [-o <out>] [--json]
 ```

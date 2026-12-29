@@ -689,8 +689,16 @@ fn p58_generate_filtered_op_rest_dependency_and_unsuppressed_unrelated() {
 
     let cl_json: Value = serde_json::from_str(&std::fs::read_to_string(&cl_path).unwrap()).unwrap();
     let cl_ops = cl_json["operations"].as_object().unwrap();
-    assert!(cl_ops.contains_key(&rest_id));
-    assert!(!cl_ops.contains_key("op_unrelated_face"));
+    let setup_id = ops[0]["setup_id"].as_str().unwrap();
+    let rest_key = chip_project::reports::ClExportBundle::op_key(setup_id, &rest_id);
+    let unrelated_key =
+        chip_project::reports::ClExportBundle::op_key(setup_id, "op_unrelated_face");
+    assert!(
+        cl_ops.contains_key(&rest_key),
+        "expected canonical CL key '{rest_key}', got {:?}",
+        cl_ops.keys().collect::<Vec<_>>()
+    );
+    assert!(!cl_ops.contains_key(&unrelated_key));
 
     // 2. Verify via ProjectSession::generate_blocking_with_parts_filtered that upstream roughing
     //    dependency was computed, target rest op was computed, and unrelated op stayed unsuppressed

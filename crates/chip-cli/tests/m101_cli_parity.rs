@@ -95,12 +95,20 @@ fn generate_command_emits_json_cl_bundle_filters_and_errors() {
     assert!(ops[0]["segment_count"].as_u64().unwrap() > 0);
     assert!(ops[0]["min_feed_mm_min"].as_f64().unwrap() > 0.0);
 
-    // Verify CL-data JSON bundle deserializes cleanly into GeneratedToolpath
+    // Verify CL-data JSON bundle deserializes cleanly into GeneratedToolpath under canonical key
     let cl_text = std::fs::read_to_string(&cl_path).expect("read CL bundle");
     let cl_bundle: ClExportBundle = serde_json::from_str(&cl_text).expect("parse ClExportBundle");
     assert_eq!(cl_bundle.schema_version, 1);
-    assert!(cl_bundle.operations.contains_key(&first_op_id));
-    let exported_tp = &cl_bundle.operations[&first_op_id].toolpath;
+    let canonical_key = ClExportBundle::op_key(&first_setup_id, &first_op_id);
+    assert!(
+        cl_bundle.operations.contains_key(&canonical_key),
+        "expected canonical CL key '{canonical_key}', got {:?}",
+        cl_bundle.operations.keys().collect::<Vec<_>>()
+    );
+    let exported_tp = &cl_bundle
+        .find_operation(&first_setup_id, &first_op_id)
+        .expect("find_operation must resolve canonical key")
+        .toolpath;
     assert!(!exported_tp.segments_wcs.is_empty());
 
     // 2. Targeted --setup and --op filter

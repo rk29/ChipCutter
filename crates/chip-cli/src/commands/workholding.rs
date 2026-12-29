@@ -28,6 +28,72 @@ use super::{
     workholding_plate::{FixturePlateDetailsJson, build_fixture_plate_details_json},
 };
 
+fn default_vise_parallel_thickness_mm() -> f64 {
+    match FixtureBody::default_vise("", "").kind {
+        FixtureKind::ViseJaws {
+            parallel_thickness, ..
+        } => parallel_thickness.value_mm,
+        _ => 3.175,
+    }
+}
+
+fn default_vise_clearance_mm() -> f64 {
+    FixtureBody::default_vise("", "").clearance_margin.value_mm
+}
+
+fn default_clamp_dims() -> (f64, f64, f64, f64, f64, f64, f64) {
+    let body = FixtureBody::default_clamp("", "", DVec2::ZERO, 0.0);
+    match body.kind {
+        FixtureKind::ToeClamp {
+            strap_length,
+            strap_width,
+            strap_height,
+            nose_overhang,
+            stud_diameter,
+            stud_height_above_strap,
+            ..
+        } => (
+            strap_length.value_mm,
+            strap_width.value_mm,
+            strap_height.value_mm,
+            nose_overhang.value_mm,
+            stud_diameter.value_mm,
+            stud_height_above_strap.value_mm,
+            body.clearance_margin.value_mm,
+        ),
+        _ => (45.0, 16.0, 10.0, 6.0, 8.0, 12.0, 1.0),
+    }
+}
+
+fn default_spoilboard_dims() -> (f64, f64, f64, f64) {
+    let body = FixtureBody::default_spoilboard("", "");
+    match body.kind {
+        FixtureKind::Spoilboard {
+            thickness,
+            margin_xy,
+            ..
+        } => (
+            thickness.value_mm,
+            margin_xy.value_mm,
+            body.allowed_overcut.value_mm,
+            body.clearance_margin.value_mm,
+        ),
+        _ => (18.0, 25.0, 0.5, 0.5),
+    }
+}
+
+fn default_imported_model_clearance_mm() -> f64 {
+    FixtureBody::default_imported_model("", "", "")
+        .clearance_margin
+        .value_mm
+}
+
+fn default_rotary_clearance_mm() -> f64 {
+    FixtureBody::default_rotary_chuck("", "", RotaryFixturePreset::CarveraAir4thAxis)
+        .clearance_margin
+        .value_mm
+}
+
 #[derive(Debug, Args)]
 pub struct AddViseArgs {
     /// Path to `.chip.toml` project file.
@@ -78,13 +144,13 @@ pub struct AddViseArgs {
     #[arg(long)]
     pub parallels: bool,
     /// Thickness of each parallel bar (`mm`).
-    #[arg(long, default_value_t = 3.175)]
+    #[arg(long, default_value_t = default_vise_parallel_thickness_mm())]
     pub parallel_thickness: f64,
     /// Stationary fixed jaw side (`positive` = rear/+Y default, `negative` = front/-Y).
     #[arg(long, default_value = "positive")]
     pub fixed_side: String,
     /// Safety clearance margin halo (`mm`).
-    #[arg(long, default_value_t = 1.0)]
+    #[arg(long, default_value_t = default_vise_clearance_mm())]
     pub clearance: f64,
     /// Emit structured JSON output to stdout.
     #[arg(long)]
@@ -120,25 +186,25 @@ pub struct AddClampArgs {
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
     pub z_offset: f64,
     /// Strap length (`mm`).
-    #[arg(long, default_value_t = 45.0)]
+    #[arg(long, default_value_t = default_clamp_dims().0)]
     pub strap_length: f64,
     /// Strap width (`mm`).
-    #[arg(long, default_value_t = 16.0)]
+    #[arg(long, default_value_t = default_clamp_dims().1)]
     pub strap_width: f64,
     /// Strap thickness/height (`mm`).
-    #[arg(long, default_value_t = 10.0)]
+    #[arg(long, default_value_t = default_clamp_dims().2)]
     pub strap_height: f64,
     /// Nose overlap onto stock edge (`mm`).
-    #[arg(long, default_value_t = 6.0)]
+    #[arg(long, default_value_t = default_clamp_dims().3)]
     pub nose_overhang: f64,
     /// T-slot stud/bolt diameter (`mm`).
-    #[arg(long, default_value_t = 8.0)]
+    #[arg(long, default_value_t = default_clamp_dims().4)]
     pub stud_diameter: f64,
     /// Stud/nut height protruding above top of strap (`mm`).
-    #[arg(long, default_value_t = 12.0)]
+    #[arg(long, default_value_t = default_clamp_dims().5)]
     pub stud_height: f64,
     /// Safety clearance margin halo (`mm`).
-    #[arg(long, default_value_t = 1.0)]
+    #[arg(long, default_value_t = default_clamp_dims().6)]
     pub clearance: f64,
     /// Emit structured JSON output to stdout.
     #[arg(long)]
@@ -165,16 +231,16 @@ pub struct AddSpoilboardArgs {
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
     pub z_offset: f64,
     /// Spoilboard thickness (`mm`).
-    #[arg(long, default_value_t = 18.0)]
+    #[arg(long, default_value_t = default_spoilboard_dims().0)]
     pub thickness: f64,
     /// XY overhang beyond stock footprint (`mm`).
-    #[arg(long, default_value_t = 25.0)]
+    #[arg(long, default_value_t = default_spoilboard_dims().1)]
     pub margin_xy: f64,
     /// Permitted sacrificial through-cut depth into spoilboard (`mm`).
-    #[arg(long, default_value_t = 0.5)]
+    #[arg(long, default_value_t = default_spoilboard_dims().2)]
     pub allowed_overcut: f64,
     /// Safety clearance margin halo (`mm`).
-    #[arg(long, default_value_t = 0.5)]
+    #[arg(long, default_value_t = default_spoilboard_dims().3)]
     pub clearance: f64,
     /// Emit structured JSON output to stdout.
     #[arg(long)]
@@ -209,7 +275,7 @@ pub struct AddFixtureModelArgs {
     #[arg(long, allow_hyphen_values = true)]
     pub rotate: Option<String>,
     /// Safety clearance margin halo (`mm`).
-    #[arg(long, default_value_t = 1.0)]
+    #[arg(long, default_value_t = default_imported_model_clearance_mm())]
     pub clearance: f64,
     /// Emit structured JSON output to stdout.
     #[arg(long)]
@@ -257,7 +323,7 @@ pub struct AddRotaryArgs {
     #[arg(long, conflicts_with = "base_plate")]
     pub no_base_plate: bool,
     /// Safety clearance margin halo (`mm`).
-    #[arg(long, default_value_t = 1.0)]
+    #[arg(long, default_value_t = default_rotary_clearance_mm())]
     pub clearance: f64,
     /// Emit structured JSON output to stdout.
     #[arg(long)]
@@ -274,9 +340,12 @@ pub struct RemoveFixtureArgs {
     /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
     #[arg(long)]
     pub setup: Option<String>,
-    /// Fixture ID, name, or 0-based index to remove.
-    #[arg(long)]
+    /// Fixture ID, name, or 0-based index to remove (or parent `FixturePlate` when `--hardware-id` is set).
+    #[arg(long, alias = "fixture")]
     pub id: String,
+    /// Optional dowel pin or plate clamp ID to remove from a `FixturePlate` instead of removing the whole fixture.
+    #[arg(long = "hardware-id", alias = "pin-id", alias = "clamp-id")]
+    pub hardware_id: Option<String>,
     /// Emit structured JSON output to stdout.
     #[arg(long)]
     pub json: bool,
@@ -816,7 +885,7 @@ pub fn run_workholding_add_clamp(
         )
     });
     let mut fixture =
-        FixtureBody::default_toe_clamp(String::new(), name, DVec2::new(args.x, args.y), args.yaw);
+        FixtureBody::default_clamp(String::new(), name, DVec2::new(args.x, args.y), args.yaw);
     fixture.clearance_margin = ParamLength::from_mm(args.clearance);
     if let FixtureKind::ToeClamp {
         z_reference: zr,
@@ -870,20 +939,21 @@ pub fn run_workholding_add_spoilboard(
     let z_top_ref = parse_z_ref(&args.z_ref)?;
 
     let name = args.name.unwrap_or_else(|| "MDF Spoilboard".to_string());
-    let fixture = FixtureBody {
-        id: String::new(),
-        name,
-        enabled: true,
-        clearance_margin: ParamLength::from_mm(args.clearance),
-        allowed_overcut: ParamLength::from_mm(args.allowed_overcut),
-        kind: FixtureKind::Spoilboard {
-            z_top_ref,
-            z_offset: ParamLength::from_mm(args.z_offset),
-            thickness: ParamLength::from_mm(args.thickness),
-            margin_xy: ParamLength::from_mm(args.margin_xy),
-        },
-        color_rgba: None,
-    };
+    let mut fixture = FixtureBody::default_spoilboard(String::new(), name);
+    fixture.clearance_margin = ParamLength::from_mm(args.clearance);
+    fixture.allowed_overcut = ParamLength::from_mm(args.allowed_overcut);
+    if let FixtureKind::Spoilboard {
+        z_top_ref: zr,
+        z_offset,
+        thickness,
+        margin_xy,
+    } = &mut fixture.kind
+    {
+        *zr = z_top_ref;
+        *z_offset = ParamLength::from_mm(args.z_offset);
+        *thickness = ParamLength::from_mm(args.thickness);
+        *margin_xy = ParamLength::from_mm(args.margin_xy);
+    }
 
     let added = execute_add_fixture_and_save(
         proj,
@@ -968,19 +1038,17 @@ pub fn run_workholding_add_model(
             .unwrap_or("Fixture Model")
             .to_string()
     });
-    let fixture = FixtureBody {
-        id,
-        name,
-        enabled: true,
-        clearance_margin: ParamLength::from_mm(args.clearance),
-        allowed_overcut: ParamLength::from_mm(0.0),
-        kind: FixtureKind::ImportedModel {
-            model_id,
-            offset_wcs,
-            rotate_deg,
-        },
-        color_rgba: None,
-    };
+    let mut fixture = FixtureBody::default_imported_model(id, name, model_id);
+    fixture.clearance_margin = ParamLength::from_mm(args.clearance);
+    if let FixtureKind::ImportedModel {
+        offset_wcs: off,
+        rotate_deg: rot,
+        ..
+    } = &mut fixture.kind
+    {
+        *off = offset_wcs;
+        *rot = rotate_deg;
+    }
 
     let added = execute_add_fixture_and_save(
         proj,
@@ -1041,7 +1109,7 @@ pub fn run_workholding_add_rotary(
         }
     });
 
-    let mut fixture = FixtureBody::default_rotary_module(String::new(), name, preset);
+    let mut fixture = FixtureBody::default_rotary_chuck(String::new(), name, preset);
     fixture.clearance_margin = ParamLength::from_mm(args.clearance);
 
     let setup_rot = &proj.setups[s_idx].rotary;
@@ -1115,6 +1183,57 @@ pub fn run_workholding_remove(
         .ok_or_else(|| format!("fixture '{raw}' not found in setup #{s_idx}"))?;
 
     let mut session = ProjectSession::new(proj);
+    if let Some(hw_id) = args.hardware_id {
+        let CommandOutcome::PlateHardwareRemoved {
+            setup_id,
+            fixture_id,
+            hardware_id,
+            cleared_wcs_pin_datum,
+            invalidated_setup_ids,
+            invalidated_op_ids,
+            ..
+        } = session.execute(ProjectCommand::RemovePlateHardware {
+            setup_idx: s_idx,
+            fixture_idx: f_idx,
+            hardware_id: hw_id,
+        })?
+        else {
+            return Err("unexpected command outcome for RemovePlateHardware".into());
+        };
+        let proj = session.into_document();
+        let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+        if args.json {
+            #[derive(Serialize)]
+            struct Resp {
+                setup_id: String,
+                fixture_id: String,
+                removed_hardware_id: String,
+                cleared_wcs_pin_datum: bool,
+                invalidated_setup_ids: Vec<String>,
+                invalidated_op_ids: Vec<String>,
+                output_path: String,
+            }
+            print_json(&Resp {
+                setup_id,
+                fixture_id,
+                removed_hardware_id: hardware_id,
+                cleared_wcs_pin_datum,
+                invalidated_setup_ids,
+                invalidated_op_ids,
+                output_path: dest.display().to_string(),
+            })?;
+        } else {
+            crate::cli_println!(
+                "Removed plate hardware '{}' from fixture '{}' in setup '{}' -> {}",
+                hardware_id,
+                fixture_id,
+                setup_id,
+                dest.display()
+            );
+        }
+        return Ok(CliExitCode::SUCCESS);
+    }
+
     let CommandOutcome::FixtureRemoved {
         setup_id,
         removed_fixture_id,

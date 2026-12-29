@@ -7,17 +7,13 @@ use chip_machines::{
     builtin_generic_machine, resolve_machine_definition, resolve_machine_definition_cli_override,
 };
 use chip_project::{
-    CommandError, CommandOutcome, ProjectCommand, ProjectMachinabilityReport, ProjectSession,
-    analyze_project_machinability,
+    CommandError, CommandOutcome, ProjectCommand, ProjectSession, analyze_project_machinability,
+    reports::{AdvisorFixReportJson, AppliedFixRecordJson},
 };
 use clap::{Args, Subcommand};
-use serde::Serialize;
 
 use crate::{
-    commands::{
-        generate::{matches_op_filter, matches_setup_filter},
-        load_project_or_chipz, load_setup_cad_doc,
-    },
+    commands::{load_project_or_chipz, load_setup_cad_doc},
     io::CliExitCode,
 };
 
@@ -74,110 +70,6 @@ pub struct AdvisorFixArgs {
     pub json: bool,
 }
 
-#[derive(Debug, Serialize)]
-struct AppliedFixRecordJson {
-    setup_id: String,
-    setup_name: String,
-    op_id: String,
-    op_name: String,
-    finding_title: String,
-    finding_severity: MachinabilitySeverity,
-    fix_label: String,
-}
-
-#[derive(Debug, Serialize)]
-struct AdvisorFixReportJson {
-    project_name: String,
-    output_path: String,
-    applied_count: usize,
-    before_critical_count: usize,
-    before_warning_count: usize,
-    after_critical_count: usize,
-    after_warning_count: usize,
-    applied_fixes: Vec<AppliedFixRecordJson>,
-    invalidated_op_ids: Vec<String>,
-    after_report: ProjectMachinabilityReport,
-}
-
-fn filter_machinability_report(
-    mut report: ProjectMachinabilityReport,
-    setup_filter: Option<&str>,
-    op_filter: Option<&str>,
-) -> Result<ProjectMachinabilityReport, Box<dyn std::error::Error>> {
-    if setup_filter.is_none() && op_filter.is_none() {
-        return Ok(report);
-    }
-
-    let mut filtered_setups = Vec::new();
-    let mut matched_setup = false;
-    let mut matched_op = false;
-
-    for (s_idx, mut setup) in report.setups.into_iter().enumerate() {
-        if let Some(sf) = setup_filter
-            && !matches_setup_filter(s_idx, &setup.setup_id, &setup.setup_name, sf)
-        {
-            continue;
-        }
-        matched_setup = true;
-        if let Some(of) = op_filter {
-            setup
-                .operations
-                .retain(|op| matches_op_filter(&op.op_id, &op.op_name, of));
-            if setup.operations.is_empty() {
-                continue;
-            }
-            matched_op = true;
-        }
-        let mut s_sev = MachinabilitySeverity::Ok;
-        let mut s_crit = 0usize;
-        let mut s_warn = 0usize;
-        let mut s_info = 0usize;
-        for op in &setup.operations {
-            if op.suppressed {
-                continue;
-            }
-            s_sev = s_sev.max(op.severity);
-            for f in &op.findings {
-                match f.severity {
-                    MachinabilitySeverity::Critical => s_crit += 1,
-                    MachinabilitySeverity::Warning => s_warn += 1,
-                    MachinabilitySeverity::Info => s_info += 1,
-                    MachinabilitySeverity::Ok => {}
-                }
-            }
-        }
-        setup.severity = s_sev;
-        setup.critical_count = s_crit;
-        setup.warning_count = s_warn;
-        setup.info_count = s_info;
-        filtered_setups.push(setup);
-    }
-
-    if setup_filter.is_some() && !matched_setup {
-        return Err(format!("No Setup matched filter {setup_filter:?}").into());
-    }
-    if op_filter.is_some() && !matched_op {
-        return Err(format!("No Operation matched filter {op_filter:?}").into());
-    }
-
-    let mut sev = MachinabilitySeverity::Ok;
-    let mut crit = 0usize;
-    let mut warn = 0usize;
-    let mut info = 0usize;
-    for s in &filtered_setups {
-        sev = sev.max(s.severity);
-        crit += s.critical_count;
-        warn += s.warning_count;
-        info += s.info_count;
-    }
-    report.setups = filtered_setups;
-    report.severity = sev;
-    report.critical_count = crit;
-    report.warning_count = warn;
-    report.info_count = info;
-    Ok(report)
-}
-
 #[inline(never)]
 pub fn run_advisor_check(
     args: AdvisorCheckArgs,
@@ -194,11 +86,8 @@ pub fn run_advisor_check(
     };
 
     let full_report = analyze_project_machinability(&proj_doc, &machine, loaded_cad.as_ref());
-    let report = filter_machinability_report(
-        full_report,
-        args.setup_filter.as_deref(),
-        args.op_filter.as_deref(),
-    )?;
+    let report =
+        full_report.filter_checked(args.setup_filter.as_deref(), args.op_filter.as_deref())?;
 
     let strict_failed = args.strict
         && (report.severity == MachinabilitySeverity::Critical || report.critical_count > 0);
@@ -304,15 +193,12 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
     };
 
     let before_full = analyze_project_machinability(session.doc(), &machine, loaded_cad.as_ref());
-    let before = filter_machinability_report(
-        before_full,
-        args.setup_filter.as_deref(),
-        args.op_filter.as_deref(),
-    )?;
+    let before =
+        before_full.filter_checked(args.setup_filter.as_deref(), args.op_filter.as_deref())?;
 
     let mut applied_fixes = Vec::new();
     let mut invalidated_op_ids = Vec::new();
-    let apply_non_critical = args.all || args.op_filter.is_some();
+    let apply_non_critical = args.all;
 
     // Converge across up to 4 fix-and-reanalyze passes, applying at most one fix per operation per
     // pass so interacting recommendations (e.g., RPM clamping vs. stepdown reduction) never overwrite
@@ -382,11 +268,8 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
             break;
         }
         let next_full = analyze_project_machinability(session.doc(), &machine, loaded_cad.as_ref());
-        current_report = filter_machinability_report(
-            next_full,
-            args.setup_filter.as_deref(),
-            args.op_filter.as_deref(),
-        )?;
+        current_report =
+            next_full.filter_checked(args.setup_filter.as_deref(), args.op_filter.as_deref())?;
     }
 
     let proj_doc = session.into_document();
@@ -398,18 +281,37 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
     proj_doc.save_to_path(&dest_path)?;
 
     let after = current_report;
+    let skipped_count = after
+        .setups
+        .iter()
+        .flat_map(|s| s.operations.iter())
+        .map(|op| {
+            op.findings
+                .iter()
+                .filter(|f| {
+                    f.suggested_fix.is_some()
+                        && (op.suppressed
+                            || (!apply_non_critical
+                                && f.severity != MachinabilitySeverity::Critical))
+                })
+                .count()
+        })
+        .sum();
+    let output_path_str = dest_path.display().to_string();
 
     let report = AdvisorFixReportJson {
         project_name: proj_doc.project_name.clone(),
-        output_path: dest_path.display().to_string(),
+        output_path: Some(output_path_str.clone()),
         applied_count: applied_fixes.len(),
+        skipped_count,
         before_critical_count: before.critical_count,
         before_warning_count: before.warning_count,
         after_critical_count: after.critical_count,
         after_warning_count: after.warning_count,
         applied_fixes,
         invalidated_op_ids,
-        after_report: after,
+        before_report: Some(before),
+        after_report: Some(after),
     };
 
     if args.json {
@@ -435,7 +337,7 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
             report.after_critical_count,
             report.before_warning_count,
             report.after_warning_count,
-            report.output_path
+            output_path_str
         );
     }
 

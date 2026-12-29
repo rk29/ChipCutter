@@ -68,7 +68,7 @@ chipcutter advisor fix <project_or_chipz> \
   [--machine <id|path>] [--setup <sel>] [--op <id|name>] \
   [--all] [-o <output.chip.toml>] [--json]
 ```
-- Without `--all` (and without `--op`), applies fixes for `Critical` findings only. Pass `--all` to also apply `Warning`/`Info` fixes.
+- Without `--all`, applies fixes for `Critical` findings only (`--op` and `--setup` act strictly as scope filters). Pass `--all` to also apply `Warning`/`Info` fixes.
 - When input is a `.chipz` archive, `-o <out.chip.toml>` is required.
 
 ---
@@ -174,10 +174,10 @@ Validates the project, generates all toolpaths in parallel, runs mandatory pre-p
 
 ```bash
 chipcutter build <project_or_chipz> \
-  [-o <output_dir>] [--setup <id|name>] [--post <profile_id|path.post.toml>] [--allow-warnings]
+  [-o <output_dir>] [--setup <id|name>] [--post <profile_id|path.post.toml>] [--backend auto|gpu|cpu] [--allow-warnings]
 ```
 
-- Default `-o, --output-dir` is `out`.
+- Default `-o, --output-dir` is `out`; default `--backend` is `auto` (GPU with deterministic CPU fallback, matching `simulate` and `verify-gcode`).
 - Critical crashes, target gouges, or fixture collisions **always** block G-code posting (even with `--allow-warnings`).
 - `--allow-warnings` permits non-critical simulation warnings (e.g. minor advisory warnings) while keeping critical safety gates enforced.
 
