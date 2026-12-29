@@ -456,6 +456,17 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+113 Rust SLOC (-668 in chip-bdd; +15 #[test] + +10 BDD -> 3,316 distinct tests: 1,716 #[test] + 1,600 Active BDD), "
         "104/104 Python tests, 0 new Rust deps, template-aware reuse 731/2,747 (26.61%, 3.11x across 8,553 inv, 653 templates), all-time low avg_fn_cx 4.16 (-0.02), max prod file 2,269 (+/-0), p95 1,731 (+/-0), 0 files >2.5k"
     ),
+    "v0.60.0": (
+        "Phase 60 (p60-m1\u2013p60-m5): Post-Encapsulation Codebase Audit, Cross-Surface Parity, Command Completeness, & Machine/Library Commands \u2014 "
+        "ratcheted ui_hygiene_guards (geometry_editor 11 -> 8), deleted 23 zero-caller chip-project legacy helpers (DELETED_IDENTIFIERS) & 2 dead BddDriver methods, fixed 4 GUI MCP bridge hygiene defects, severed chip-post -> chip-machines (kinematics_for_post_profile in chip-project) & chip-bdd -> monstertruck-* (7 parametric STEP builders moved to chip-fixtures), and updated AGENTS.md/audit docs to 21 crates (p60-m1), "
+        "introduced canonical Serialize + Deserialize report DTOs in crates/chip-project/src/reports/ (GenerateReportJson, ClExportBundle, BuildSummaryJson, AdvisorFixReportJson, VerifyGcodeReportJson, ProjectSimReportJson) and shared domain tally/filter helpers across chip-project, chip-sim, and chip-cam (p60-m2), "
+        "closed audited cross-surface parity & command-completeness gaps across MCP (workholding_add action=update preserving 56 core / 65 GUI tools, build_gcode TriDexel carryover & custom-post provenance warnings, advisor_check setup/op filters), CLI (+18 missing commands preserving Cli <= 64 B / Commands <= 32 B, explicit advisor fix --op --all, canonical FixtureBody & Auto backend defaults, regenerated CLI reference/skill docs), Desktop GUI (Embedded GUI MCP simulate parity, backplot sim_error & Validate Project Invariants fixes, pre-export simulation safety gate on Export All Setups, bulk-replace/fan-out cleanup), and chip-bdd DTO sync (p60-m3), "
+        "elevated Global Tool Library (ToolLibraryCommand/ToolLibrarySession), Machine Definitions (MachineLibraryCommand/MachineLibrarySession), and Post Profiles (PostProfileCommand/PostProfileSession) into typed command sessions across GUI, CLI, and MCP with load-time drift detection (detect_machine_library_drift), explicit Desktop GUI ModalShell Re-Sync vs. Keep Project Values prompt, non-destructive CLI/MCP drift reporting, and +53 new 4-driver parity BDD scenarios across 4 new .feature files with 0 edits to all 162 pre-existing .feature files (p60-m4), "
+        "eliminated release-history naming leakage across shipped crates, 29 integration test files, and chip-bdd/src/ (0 phase/remediation filenames remaining, 36 negative-test modules under src/negative_tests/, canonical WorkholdingWizardKind/FixtureKind/Preset dedup, 271 stale Scenario N comments replaced) and locked 0/0/0/0 direct sites / 1,441 cmd-query routed (100.0% 4-surface routing; 7/7 command_encapsulation_guard, 18/18 honesty_guards at 0 allowlists) with 1,653 Active BDD scenarios across 166 features (4,779/4,779 per seed = 14,337/14,337 over 3 seeds; 1,317 IP, 1,094 CLI, 1,356 GUI, 1,012 MCP; 0 NYS, 0 @ignore, 0 @disabled) (p60-m5); "
+        "verified live 4-backend LLVM 23.1.8 (rustc 1.101.0) coverage stamped at tagged v0.60.0 via NON_CODE_RELEASE_BUMP single-seed 4-driver gate (Core 18: 80.01% L [179,887/224,822, +2,428 cov] / 60.44% B [28,819/47,682, +376 cov]; All 20: 80.09% L [189,280/236,345, +2,663 cov] / 60.31% B [29,536/48,970, +380 cov]; 14/20 >= 80.0%, 5/5 proofs, 0 double-counting, 33 history); "
+        "+14,982 Rust SLOC (+39 #[test] + +53 BDD -> 3,408 distinct tests: 1,755 #[test] + 1,653 Active BDD), "
+        "106/106 Python tests, 0 new Rust deps, template-aware reuse 758/2,817 (26.91%, 3.13x across 8,811 inv, 684 templates), all-time low avg_fn_cx 4.13 (-0.03), max prod file 2,269 (+/-0), p95 1,755 (+24), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -611,6 +622,14 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "f37f9cb": [266],  # p59-m3
     "0f771c4": [267],  # p59-m4
     "38ddb6a": [268],  # p59-m5
+    "130bcd5": [269],  # p60-m1
+    "eee0549": [270],  # p60-m2
+    "787cf63": [],     # p60-m3-a (credited upon p60-m3 completion in 00fc1c1)
+    "b877c16": [],     # p60-m3-b
+    "5989b26": [],     # p60-m3-c
+    "00fc1c1": [271],  # p60-m3
+    "687631a": [272],  # p60-m4
+    "ea4e52e": [273],  # p60-m5
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -798,6 +817,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798494535,
         "label": "Phase 59 \u00b7 v0.59.0 100% 4-Surface Routing (0/0/0/0) & Sim Honesty",
         "detail": "p59-m1\u2013p59-m5: Extended read-only query reports & session helpers (chuck_u_{min,max}, fixture_plate_wcs_shift_xy_mm, longest_horizontal_rapid_wcs, ResolvedBoundary2D bounds, ProjectSession reach/sketch-region/override-sim); retired all 54 remaining BDD internal_peeks (54 -> 0), deleted BddDriver::resolve_setup, privatized BddWorld::{sim_results, session} behind Option<ProjectSession>, & drove Command Architecture Burndown 54 (96.2%) -> 0/0/0/0 direct sites / 1,448 cmd-query routed (100.0% across GUI, CLI, MCP, & BDD); unified Given/When toolpath generation & moved implicit empty-output assertions into explicit Then verifiers; routed stock simulation through real GUI Settings / CLI flags / MCP options across 36 migrated .feature files (retaining all 4 GPU-vs-CPU parity files / 15 scenarios) while deleting all 11 StockSimMode overrides, 11 simulate_setup_with_options_headless bypasses, 2 hidden dual CPU+GPU When passes, & 8 fn try_* interceptors (14 -> 6); locked 0/0/0/0 in command_encapsulation_guard.rs (6/6 PASS) & harness_bypass_ratchet.rs (all production steps/ + driver/ at ceiling 0, MAX_TOTAL_TRY_FNS == 6); +10 BDD (+1 .feature -> 1,600 Active across 162 features; 4,670/4,670 per seed = 14,010/14,010 over 3 seeds; 0 NYS, 0 @ignore, 18/18 honesty_guards at 0 allowlists, 7/7 p59_negative_tests); live 4-backend LLVM 23.1.8 at v0.59.0: Core 18 80.09% L (+0.02 pp, +258 cov) / 60.54% B (+0.06 pp, +51 cov), All 20 80.15% L / 60.40% B (14/20 >= 80%, 5/5 proofs, 0 double-counting, 31 history); +113 SLOC (-668 in chip-bdd), 3,316 tests (+25) + 104 Py, reuse 731/2,747 (26.61%, 3.11x, 653 templates), all-time low Cx 4.16 (-0.02), max prod 2,269, p95 1,731, 0 >2.5k, 0 new deps",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798534720,
+        "label": "Phase 60 \u00b7 v0.60.0 Audit, Cross-Surface Parity, +18 CLI, & Library Commands",
+        "detail": "p60-m1\u2013p60-m5: Ratcheted ui_hygiene_guards (geometry_editor 11 -> 8), deleted 23 zero-caller chip-project helpers & 2 dead BddDriver methods, fixed 4 GUI MCP bridge defects, severed chip-post -> chip-machines & chip-bdd -> monstertruck-* (7 parametric STEP builders moved to chip-fixtures), updated AGENTS.md/audit docs to 21 crates; introduced canonical Serialize+Deserialize report DTOs in chip-project/src/reports/ & shared tally/filter helpers across CLI, MCP, GUI MCP, & chip-bdd; closed audited parity gaps (+18 CLI commands with Cli <= 64 B / Commands <= 32 B, MCP workholding_add action=update preserving 56 core / 65 GUI tools, MCP build_gcode TriDexel carryover & custom-post warnings, CLI explicit advisor fix --all, canonical FixtureBody & Auto defaults, GUI Export All Setups pre-export simulation safety gate, GUI backplot sim_error & Validate menu fixes); elevated Global Tool/Machine/Post libraries into typed command sessions (ToolLibrarySession, MachineLibrarySession, PostProfileSession) with load-time drift detection & explicit Desktop GUI ModalShell Re-Sync vs. Keep prompt; eliminated release-history naming across shipped crates, 29 int test files, & chip-bdd/src/ (0 edits to 162 pre-existing .feature files); +53 BDD (+4 .feature -> 1,653 Active across 166 features; 4,779/4,779 per seed = 14,337/14,337 over 3 seeds; 0 NYS, 0 @ignore, 18/18 honesty_guards at 0 allowlists, 7/7 command_encapsulation_guard at 0/0/0/0 direct / 1,441 cmd-query routed = 100.0%); live 4-backend LLVM 23.1.8 stamped at v0.60.0: Core 18 80.01% L (+2,428 cov) / 60.44% B (+376 cov), All 20 80.09% L (+2,663 cov) / 60.31% B (+380 cov) (14/20 >= 80%, 5/5 proofs, 0 double-counting, 33 history); +14,982 SLOC, 3,408 tests (+92) + 106 Py, reuse 758/2,817 (26.91%, 3.13x, 684 templates), all-time low Cx 4.13 (-0.03), max prod 2,269, p95 1,755, 0 >2.5k, 0 new deps",
         "kind": "milestone",
     },
 ]
@@ -2280,6 +2305,8 @@ def parse_milestones_from_subject(sha: str, subj: str, old_ms_map: dict[str, lis
         found.add(258 + int(m.group(1)))
     for m in re.finditer(r"\bp59-m([1-5])\b", subj, re.I):
         found.add(263 + int(m.group(1)))
+    for m in re.finditer(r"\bp60-m([1-5])\b", subj, re.I):
+        found.add(268 + int(m.group(1)))
     return sorted(found)
 
 
@@ -2328,6 +2355,8 @@ def fmt_ms_id(m: int) -> str:
         return f"p58-m{m - 258}"
     if 264 <= m <= 268:
         return f"p59-m{m - 263}"
+    if 269 <= m <= 273:
+        return f"p60-m{m - 268}"
     return f"M{m}"
 
 
