@@ -1,19 +1,7 @@
-#![deny(unsafe_code)]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! Workspace polish integration tests: sample gallery, bottom status bar, camera framing,
+//! connected MCP agent indicator, and viewport stock heatmap legend stability.
 
-//! Workspace polish integration tests:
-//! - Sample Projects Gallery: 30-frame Dark/Light outer-rect stability (`<= 1.0 px`) across
-//!   category switches, search queries, 0-match empty state, filter reset, and lazy per-card
-//!   thumbnail texture decoding for every built-in `SAMPLE_CATALOG` entry.
-//! - Persistent Bottom Status Bar: 30-frame Dark/Light height stability (`<= 1.0 px`),
-//!   real egui pointer-click MCP server start/stop lifecycle, and mandatory non-loopback
-//!   bearer-token redirect to `Application Settings -> MCP Server`.
-
-use std::{
-    io::{Read as _, Write as _},
-    net::{SocketAddr, TcpStream},
-    time::Duration,
-};
+use std::{net::SocketAddr, time::Duration};
 
 use chip_gui::{
     app::{
@@ -31,44 +19,10 @@ use chip_gui::{
     theme::{AppTheme, apply_theme},
 };
 
-fn collect_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
-    fn visit(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
-        match shape {
-            egui::Shape::Text(ts) => {
-                out.push((ts.galley.text().to_string(), ts.visual_bounding_rect()));
-            }
-            egui::Shape::Vec(v) => {
-                for s in v {
-                    visit(s, out);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    for cs in shapes {
-        visit(&cs.shape, &mut out);
-    }
-    out
-}
-
-fn click_at(pos: egui::Pos2) -> Vec<egui::Event> {
-    vec![
-        egui::Event::PointerMoved(pos),
-        egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        },
-        egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        },
-    ]
-}
+use crate::common::{
+    assert_heights_stable, assert_rects_stable, click_at, mcp_init_agent, pump_frame,
+    pump_status_bar, send_mcp_http,
+};
 
 #[test]
 fn sample_gallery_modal_is_stable_across_30_frames_in_dark_and_light_themes() {
@@ -121,33 +75,25 @@ fn sample_gallery_modal_is_stable_across_30_frames_in_dark_and_light_themes() {
         for (frame, &(cat, query)) in steps.iter().enumerate() {
             state.category = cat;
             state.search_query = query.to_string();
-            let mut out = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1280.0, 900.0),
-                    )),
-                    time: Some(frame as f64 * 0.016),
-                    ..Default::default()
-                },
+            let _ = pump_frame(
+                &ctx,
+                egui::vec2(1280.0, 900.0),
+                frame as f64 * 0.016,
+                Vec::new(),
                 |ui| {
                     let _ = show_sample_gallery_modal(ui.ctx(), &mut state);
                 },
             );
-            out.textures_delta.clear();
             let rect = ctx
                 .memory(|m| m.area_rect(win_id))
                 .unwrap_or_else(|| panic!("gallery modal rect missing on frame {}", frame + 1));
             rects.push(rect);
         }
 
-        // Lazy decoding must have decoded visible sample cards across the filtered views.
         assert!(
             state.thumbs.decoded_count() > 0,
             "theme={theme:?}: expected visible gallery thumbnails to decode lazily"
         );
-
-        // Verify every single built-in catalog sample decodes to a non-empty 320x198 texture.
         for spec in SAMPLE_CATALOG {
             let tex = state
                 .thumbs
@@ -166,22 +112,7 @@ fn sample_gallery_modal_is_stable_across_30_frames_in_dark_and_light_themes() {
             );
         }
         assert_eq!(state.thumbs.decoded_count(), SAMPLE_CATALOG.len());
-
-        // After initial 2-frame settlement, outer modal width & height must vary by <= 1.0 px.
-        let base = rects[2];
-        for (idx, r) in rects.iter().enumerate().skip(3) {
-            let dw = (r.width() - base.width()).abs();
-            let dh = (r.height() - base.height()).abs();
-            assert!(
-                dw <= 1.0 && dh <= 1.0,
-                "theme={theme:?} frame={idx} ({:?}): gallery modal drifted by dw={dw:.2}, dh={dh:.2} ({:.1}x{:.1} vs {:.1}x{:.1})",
-                steps[idx],
-                r.width(),
-                r.height(),
-                base.width(),
-                base.height()
-            );
-        }
+        assert_rects_stable(&rects, 2, &format!("theme={theme:?} gallery modal"));
     }
 }
 
@@ -202,25 +133,8 @@ fn bottom_status_bar_is_stable_across_30_frames_in_dark_and_light_themes() {
             } else if frame == 20 {
                 assert!(!app.toggle_mcp_server_from_status_bar(&ctx));
             }
-
-            let mut central_bottom = 0.0_f32;
-            let mut out = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1280.0, 800.0),
-                    )),
-                    time: Some(frame as f64 * 0.016),
-                    ..Default::default()
-                },
-                |ui| {
-                    app.draw_bottom_status_bar(ui);
-                    let resp = egui::CentralPanel::default().show(ui, |_ui| {});
-                    central_bottom = resp.response.rect.bottom();
-                },
-            );
-            out.textures_delta.clear();
-            heights.push(800.0 - central_bottom);
+            let (h, _) = pump_status_bar(&ctx, &mut app, frame as f64 * 0.016, Vec::new());
+            heights.push(h);
         }
 
         let base = heights[2];
@@ -228,13 +142,7 @@ fn bottom_status_bar_is_stable_across_30_frames_in_dark_and_light_themes() {
             (base - STATUS_BAR_HEIGHT).abs() <= 2.0,
             "theme={theme:?}: expected status bar height near {STATUS_BAR_HEIGHT}, got {base}"
         );
-        for (idx, &h) in heights.iter().enumerate().skip(3) {
-            let dh = (h - base).abs();
-            assert!(
-                dh <= 1.0,
-                "theme={theme:?} frame={idx}: status bar height drifted by dh={dh:.2} ({h:.2} vs {base:.2})"
-            );
-        }
+        assert_heights_stable(&heights, 2, &format!("theme={theme:?} status bar"));
         app.stop_embedded_mcp_server();
     }
 }
@@ -255,29 +163,12 @@ fn clicking_bottom_status_bar_mcp_pill_toggles_local_server_cleanly() {
     app.configure_mcp_prefs_headless("127.0.0.1", 0, None);
     let mut time = 1.0_f64;
 
-    let run_bar = |app: &mut ChipCutterApp, events: Vec<egui::Event>, t: &mut f64| {
-        *t += 0.05;
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1280.0, 800.0),
-                )),
-                time: Some(*t),
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                app.draw_bottom_status_bar(ui);
-                egui::CentralPanel::default().show(ui, |_ui| {});
-            },
-        );
-        out.textures_delta.clear();
-        collect_texts(&out.shapes)
+    let mut step = |app: &mut ChipCutterApp, events: Vec<egui::Event>| {
+        time += 0.05;
+        pump_status_bar(&ctx, app, time, events).1
     };
 
-    // Initial state: MCP: Off
-    let texts_initial = run_bar(&mut app, Vec::new(), &mut time);
+    let texts_initial = step(&mut app, Vec::new());
     assert!(!app.is_mcp_server_running());
     let off_pos = texts_initial
         .iter()
@@ -286,8 +177,7 @@ fn clicking_bottom_status_bar_mcp_pill_toggles_local_server_cleanly() {
         .1
         .center();
 
-    // First click: starts embedded MCP server on loopback
-    let _ = run_bar(&mut app, click_at(off_pos), &mut time);
+    let _ = step(&mut app, click_at(off_pos));
     assert!(
         app.is_mcp_server_running(),
         "clicking MCP: Off in local mode must start embedded MCP server"
@@ -304,7 +194,7 @@ fn clicking_bottom_status_bar_mcp_pill_toggles_local_server_cleanly() {
     let expected_on_label = format!("MCP: 127.0.0.1:{bound_port}");
     assert_eq!(snap_on.mcp_pill_label, expected_on_label);
 
-    let texts_running = run_bar(&mut app, Vec::new(), &mut time);
+    let texts_running = step(&mut app, Vec::new());
     let on_pos = texts_running
         .iter()
         .find(|(t, _)| t == &expected_on_label)
@@ -312,8 +202,7 @@ fn clicking_bottom_status_bar_mcp_pill_toggles_local_server_cleanly() {
         .1
         .center();
 
-    // Second click: stops embedded MCP server cleanly
-    let _ = run_bar(&mut app, click_at(on_pos), &mut time);
+    let _ = step(&mut app, click_at(on_pos));
     assert!(
         !app.is_mcp_server_running(),
         "second click on status bar MCP pill must stop embedded MCP server"
@@ -322,7 +211,7 @@ fn clicking_bottom_status_bar_mcp_pill_toggles_local_server_cleanly() {
     assert_eq!(snap_off.mcp_state, StatusBarMcpPillState::Off);
     assert_eq!(snap_off.mcp_pill_label, "MCP: Off");
 
-    let texts_after_stop = run_bar(&mut app, Vec::new(), &mut time);
+    let texts_after_stop = step(&mut app, Vec::new());
     assert!(
         texts_after_stop.iter().any(|(t, _)| t == "MCP: Off"),
         "status bar must return to 'MCP: Off' after stopping"
@@ -334,30 +223,8 @@ fn clicking_bottom_status_bar_mcp_pill_in_network_mode_without_token_opens_setti
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless(&ctx);
     app.configure_mcp_prefs_headless("0.0.0.0", 0, None);
-    let mut time = 1.0_f64;
 
-    let run_bar = |app: &mut ChipCutterApp, events: Vec<egui::Event>, t: &mut f64| {
-        *t += 0.05;
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1280.0, 800.0),
-                )),
-                time: Some(*t),
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                app.draw_bottom_status_bar(ui);
-                egui::CentralPanel::default().show(ui, |_ui| {});
-            },
-        );
-        out.textures_delta.clear();
-        collect_texts(&out.shapes)
-    };
-
-    let texts = run_bar(&mut app, Vec::new(), &mut time);
+    let texts = pump_status_bar(&ctx, &mut app, 1.05, Vec::new()).1;
     let pill_pos = texts
         .iter()
         .find(|(t, _)| t == "MCP: Off")
@@ -365,8 +232,7 @@ fn clicking_bottom_status_bar_mcp_pill_in_network_mode_without_token_opens_setti
         .1
         .center();
 
-    // Click while configured for 0.0.0.0 with no bearer token: MUST NOT start, MUST open MCP Settings!
-    let _ = run_bar(&mut app, click_at(pill_pos), &mut time);
+    let _ = pump_status_bar(&ctx, &mut app, 1.10, click_at(pill_pos));
     assert!(
         !app.is_mcp_server_running(),
         "must NEVER start unauthenticated network MCP listener"
@@ -394,7 +260,6 @@ fn opening_sample_or_project_resets_isometric_camera_and_frames_model_stock_and_
     let mut app = ChipCutterApp::new_headless(&ctx);
     let viewport_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
 
-    // Perturb camera far away from default isometric view (orbit, pan, zoom) in FreeTrackball mode.
     app.camera_mut().set_orbit_mode(OrbitMode::FreeTrackball);
     app.camera_mut().orbit_pixels(egui::vec2(240.0, -180.0));
     app.camera_mut()
@@ -404,7 +269,6 @@ fn opening_sample_or_project_resets_isometric_camera_and_frames_model_stock_and_
     let perturbed_target = app.camera().target_mm;
     let (_, perturbed_fwd, _, _) = app.camera().basis();
 
-    // 1. Load built-in sample with synthetic part + raw stock + enabled imported fixture.
     app.load_catalog_sample_headless(&ctx, SampleId::ReachMeasureBosses)
         .expect("ReachMeasureBosses sample should load cleanly");
     assert_eq!(
@@ -430,7 +294,6 @@ fn opening_sample_or_project_resets_isometric_camera_and_frames_model_stock_and_
         "workspace bounds ({ws_bounds:?}) must expand beyond part alone ({part_aabb:?}) to include stock and enabled fixtures"
     );
 
-    // Camera must snap to StandardView::Isometric (matching reference iso basis) and not keep prior view.
     let mut ref_cam = CadCamera {
         turntable_frame: app.camera().turntable_frame,
         ..CadCamera::default()
@@ -468,8 +331,6 @@ fn opening_sample_or_project_resets_isometric_camera_and_frames_model_stock_and_
         }
     }
 
-    // 2. Save standalone `.chip.toml` to a clean temp dir (no sibling STEP/STL files) and reopen
-    //    in a fresh app whose camera has been perturbed again.
     let tmp_dir = create_private_temp_extract_dir("chipcutter_sample_gui_persist").unwrap();
     let _guard = TempExtractGuard::new(tmp_dir.clone());
     let saved_path = tmp_dir.join("reach_sample.chip.toml");
@@ -511,7 +372,6 @@ fn opening_sample_or_project_resets_isometric_camera_and_frames_model_stock_and_
         "reopening saved project must reset and fit isometric camera to workspace bounds"
     );
 
-    // 3. Associative ReloadRebind (when a model is already loaded) MUST preserve user orbit/pan/zoom!
     let (v1_step, v2_step) = chip_fixtures::sample_revised_part_pair_step().unwrap();
     let v1_path = tmp_dir.join("rev_v1.step");
     let v2_path = tmp_dir.join("rev_v2.step");
@@ -543,56 +403,6 @@ fn opening_sample_or_project_resets_isometric_camera_and_frames_model_stock_and_
     );
 }
 
-fn send_mcp_http(
-    addr: SocketAddr,
-    method: &str,
-    host_header: &str,
-    extra_headers: &[(&str, &str)],
-    body: &str,
-) -> (u16, String, String) {
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
-        .expect("connect to embedded GUI MCP HTTP server");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
-    let mut req = format!(
-        "{method} /mcp HTTP/1.1\r\nHost: {host_header}\r\nContent-Length: {}\r\nConnection: close\r\n",
-        body.len()
-    );
-    for (k, v) in extra_headers {
-        req.push_str(k);
-        req.push_str(": ");
-        req.push_str(v);
-        req.push_str("\r\n");
-    }
-    req.push_str("\r\n");
-    req.push_str(body);
-    stream.write_all(req.as_bytes()).unwrap();
-    stream.flush().unwrap();
-
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).unwrap();
-    let (head, resp_body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
-    let status = head
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|s| s.parse::<u16>().ok())
-        .unwrap_or(0);
-    (status, head.to_string(), resp_body.to_string())
-}
-
-fn extract_mcp_session_id(head: &str) -> Option<String> {
-    head.lines().find_map(|line| {
-        let (k, v) = line.split_once(':')?;
-        if k.trim().eq_ignore_ascii_case("mcp-session-id") {
-            Some(v.trim().to_string())
-        } else {
-            None
-        }
-    })
-}
-
 #[test]
 fn status_bar_connected_agent_indicator_lifecycle_and_30_frame_dark_light_stability() {
     for theme in [AppTheme::Dark, AppTheme::Light] {
@@ -616,28 +426,15 @@ fn status_bar_connected_agent_indicator_lifecycle_and_30_frame_dark_light_stabil
                 10 => {
                     let addr = app.mcp_bound_addr().expect("running bound addr");
                     let host = format!("127.0.0.1:{}", addr.port());
-                    let body = serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "initialize",
-                        "params": {
-                            "protocolVersion": chip_mcp::MCP_PROTOCOL_VERSION,
-                            "clientInfo": {
-                                "name": "  Antigravity\r\n\t\u{202E}✓☑Agent  ",
-                                "version": "3.1\t▾"
-                            }
-                        }
-                    })
-                    .to_string();
-                    let (st, head, _) = send_mcp_http(
+                    sid_a = mcp_init_agent(
                         addr,
-                        "POST",
                         &host,
-                        &[("Content-Type", "application/json")],
-                        &body,
-                    );
-                    assert_eq!(st, 200);
-                    sid_a = extract_mcp_session_id(&head).expect("session A id");
+                        None,
+                        1,
+                        "  Antigravity\r\n\t\u{202E}✓☑Agent  ",
+                        "3.1\t▾",
+                    )
+                    .expect("session A id");
 
                     let snap = app.status_bar_snapshot();
                     assert_eq!(snap.connected_agent_count, 1);
@@ -654,25 +451,8 @@ fn status_bar_connected_agent_indicator_lifecycle_and_30_frame_dark_light_stabil
                 15 => {
                     let addr = app.mcp_bound_addr().expect("running bound addr");
                     let host = format!("127.0.0.1:{}", addr.port());
-                    let body = serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "id": 2,
-                        "method": "initialize",
-                        "params": {
-                            "protocolVersion": chip_mcp::MCP_PROTOCOL_VERSION,
-                            "clientInfo": { "name": "SecondBot", "version": "1.0" }
-                        }
-                    })
-                    .to_string();
-                    let (st, head, _) = send_mcp_http(
-                        addr,
-                        "POST",
-                        &host,
-                        &[("Content-Type", "application/json")],
-                        &body,
-                    );
-                    assert_eq!(st, 200);
-                    sid_b = extract_mcp_session_id(&head).expect("session B id");
+                    sid_b = mcp_init_agent(addr, &host, None, 2, "SecondBot", "1.0")
+                        .expect("session B id");
 
                     let snap = app.status_bar_snapshot();
                     assert_eq!(snap.connected_agent_count, 2);
@@ -684,23 +464,16 @@ fn status_bar_connected_agent_indicator_lifecycle_and_30_frame_dark_light_stabil
                 20 => {
                     let addr = app.mcp_bound_addr().expect("running bound addr");
                     let host = format!("127.0.0.1:{}", addr.port());
-                    let (st_a, _, _) = send_mcp_http(
-                        addr,
-                        "DELETE",
-                        &host,
-                        &[("Mcp-Session-Id", sid_a.as_str())],
-                        "",
-                    );
-                    assert_eq!(st_a, 204);
-                    let (st_b, _, _) = send_mcp_http(
-                        addr,
-                        "DELETE",
-                        &host,
-                        &[("Mcp-Session-Id", sid_b.as_str())],
-                        "",
-                    );
-                    assert_eq!(st_b, 204);
-
+                    for sid in [&sid_a, &sid_b] {
+                        let (st, _, _) = send_mcp_http(
+                            addr,
+                            "DELETE",
+                            &host,
+                            &[("Mcp-Session-Id", sid.as_str())],
+                            "",
+                        );
+                        assert_eq!(st, 204);
+                    }
                     let snap = app.status_bar_snapshot();
                     assert!(app.is_mcp_server_running());
                     assert_eq!(snap.connected_agent_count, 0);
@@ -717,24 +490,8 @@ fn status_bar_connected_agent_indicator_lifecycle_and_30_frame_dark_light_stabil
                 _ => {}
             }
 
-            let mut central_bottom = 0.0_f32;
-            let mut out = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1280.0, 800.0),
-                    )),
-                    time: Some(frame as f64 * 0.016),
-                    ..Default::default()
-                },
-                |ui| {
-                    app.draw_bottom_status_bar(ui);
-                    let resp = egui::CentralPanel::default().show(ui, |_ui| {});
-                    central_bottom = resp.response.rect.bottom();
-                },
-            );
-            out.textures_delta.clear();
-            heights.push(800.0 - central_bottom);
+            let (h, _) = pump_status_bar(&ctx, &mut app, frame as f64 * 0.016, Vec::new());
+            heights.push(h);
         }
 
         let base = heights[2];
@@ -742,13 +499,11 @@ fn status_bar_connected_agent_indicator_lifecycle_and_30_frame_dark_light_stabil
             (base - STATUS_BAR_HEIGHT).abs() <= 2.0,
             "theme={theme:?}: expected status bar height near {STATUS_BAR_HEIGHT}, got {base}"
         );
-        for (idx, &h) in heights.iter().enumerate().skip(3) {
-            let dh = (h - base).abs();
-            assert!(
-                dh <= 1.0,
-                "theme={theme:?} frame={idx}: status bar drifted across connected-agent states by dh={dh:.2} ({h:.2} vs {base:.2})"
-            );
-        }
+        assert_heights_stable(
+            &heights,
+            2,
+            &format!("theme={theme:?} status bar connected-agent"),
+        );
         app.stop_embedded_mcp_server();
     }
 }
@@ -770,28 +525,14 @@ fn status_bar_connected_agent_idle_ttl_and_network_bearer_non_leakage() {
     let connect_addr = SocketAddr::from(([127, 0, 0, 1], bound.port()));
     let host_hdr = format!("192.168.1.42:{}", bound.port());
     let auth_hdr = format!("Bearer {secret_token}");
-
-    let init_body = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": chip_mcp::MCP_PROTOCOL_VERSION,
-            "clientInfo": { "name": "ShopFloorAgent", "version": "1.2" }
-        }
-    })
-    .to_string();
-    let (st, _, _) = send_mcp_http(
+    let _ = mcp_init_agent(
         connect_addr,
-        "POST",
         &host_hdr,
-        &[
-            ("Content-Type", "application/json"),
-            ("Authorization", auth_hdr.as_str()),
-        ],
-        &init_body,
+        Some(&auth_hdr),
+        1,
+        "ShopFloorAgent",
+        "1.2",
     );
-    assert_eq!(st, 200);
 
     let snap_connected = app.status_bar_snapshot();
     assert_eq!(snap_connected.connected_agent_count, 1);
@@ -814,23 +555,7 @@ fn status_bar_connected_agent_idle_ttl_and_network_bearer_non_leakage() {
     assert!(!snap_connected.mcp_tooltip.contains(&secret_token));
     assert!(!snap_connected.mcp_tooltip.contains(token_prefix));
 
-    // Render a frame and verify neither rendered text nor session snapshot leaks the token.
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1280.0, 800.0),
-            )),
-            time: Some(0.5),
-            ..Default::default()
-        },
-        |ui| {
-            app.draw_bottom_status_bar(ui);
-            egui::CentralPanel::default().show(ui, |_ui| {});
-        },
-    );
-    out.textures_delta.clear();
-    let texts = collect_texts(&out.shapes);
+    let (_, texts) = pump_status_bar(&ctx, &mut app, 0.5, Vec::new());
     assert!(
         texts
             .iter()
@@ -840,7 +565,6 @@ fn status_bar_connected_agent_idle_ttl_and_network_bearer_non_leakage() {
         assert!(!t.contains(&secret_token) && !t.contains(token_prefix));
     }
 
-    // Wait past idle TTL and verify status bar reverts cleanly to listening [Auth] while running.
     std::thread::sleep(Duration::from_millis(200));
     let snap_reverted = app.status_bar_snapshot();
     assert!(app.is_mcp_server_running());
@@ -942,37 +666,12 @@ fn viewport_stock_heatmap_legend_is_stable_across_30_frames_and_modes_in_dark_an
         .unwrap(),
     );
 
-    let schedule: [SimStockDisplayMode; 30] = [
-        SimStockDisplayMode::ErrorHeatmap,
-        SimStockDisplayMode::ErrorHeatmap,
-        SimStockDisplayMode::ErrorHeatmap,
-        SimStockDisplayMode::CuttingSpeedHeatmap,
-        SimStockDisplayMode::CuttingSpeedHeatmap,
-        SimStockDisplayMode::CuttingSpeedHeatmap,
-        SimStockDisplayMode::FinishEstimateHeatmap,
-        SimStockDisplayMode::FinishEstimateHeatmap,
-        SimStockDisplayMode::FinishEstimateHeatmap,
-        SimStockDisplayMode::ErrorHeatmap,
-        SimStockDisplayMode::CuttingSpeedHeatmap,
-        SimStockDisplayMode::FinishEstimateHeatmap,
-        SimStockDisplayMode::ErrorHeatmap,
-        SimStockDisplayMode::CuttingSpeedHeatmap,
-        SimStockDisplayMode::FinishEstimateHeatmap,
-        SimStockDisplayMode::CuttingSpeedHeatmap,
-        SimStockDisplayMode::CuttingSpeedHeatmap,
-        SimStockDisplayMode::FinishEstimateHeatmap,
-        SimStockDisplayMode::FinishEstimateHeatmap,
-        SimStockDisplayMode::ErrorHeatmap,
-        SimStockDisplayMode::ErrorHeatmap,
-        SimStockDisplayMode::CuttingSpeedHeatmap,
-        SimStockDisplayMode::FinishEstimateHeatmap,
-        SimStockDisplayMode::ErrorHeatmap,
-        SimStockDisplayMode::CuttingSpeedHeatmap,
-        SimStockDisplayMode::FinishEstimateHeatmap,
-        SimStockDisplayMode::ErrorHeatmap,
-        SimStockDisplayMode::CuttingSpeedHeatmap,
-        SimStockDisplayMode::FinishEstimateHeatmap,
-        SimStockDisplayMode::FinishEstimateHeatmap,
+    use SimStockDisplayMode::{
+        CuttingSpeedHeatmap as Speed, ErrorHeatmap as ErrH, FinishEstimateHeatmap as Fin,
+    };
+    let schedule = [
+        ErrH, ErrH, ErrH, Speed, Speed, Speed, Fin, Fin, Fin, ErrH, Speed, Fin, ErrH, Speed, Fin,
+        Speed, Speed, Fin, Fin, ErrH, ErrH, Speed, Fin, ErrH, Speed, Fin, ErrH, Speed, Fin, Fin,
     ];
 
     for theme in [AppTheme::Dark, AppTheme::Light] {
@@ -989,15 +688,11 @@ fn viewport_stock_heatmap_legend_is_stable_across_30_frames_and_modes_in_dark_an
         for (frame, &mode) in schedule.iter().enumerate() {
             app.set_sim_stock_display_mode_headless(mode);
             let mut painted_rect = None;
-            let mut out = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1280.0, 860.0),
-                    )),
-                    time: Some(frame as f64 * 0.016),
-                    ..Default::default()
-                },
+            let texts = pump_frame(
+                &ctx,
+                egui::vec2(1280.0, 860.0),
+                frame as f64 * 0.016,
+                Vec::new(),
                 |ui| {
                     egui::Panel::bottom("sim_timeline_test_pane")
                         .exact_size(280.0)
@@ -1009,9 +704,7 @@ fn viewport_stock_heatmap_legend_is_stable_across_30_frames_and_modes_in_dark_an
                     });
                 },
             );
-            out.textures_delta.clear();
             let r = painted_rect.expect("floating heatmap legend pill must paint in heatmap mode");
-            let texts = collect_texts(&out.shapes);
             let expected_title = match mode {
                 SimStockDisplayMode::ErrorHeatmap => "Error Deviation Heatmap",
                 SimStockDisplayMode::CuttingSpeedHeatmap => "Cutting-Speed Heatmap",

@@ -3,7 +3,9 @@
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use chip_cam::{FixturePlateClamp, FixturePlatePin, GeneratedToolpath, OperationStatus, Setup};
+#[cfg(test)]
+use chip_cam::{FixturePlateClamp, FixturePlatePin};
+use chip_cam::{GeneratedToolpath, OperationStatus, Setup};
 use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
     BatchExportSummary, CommandOutcome, GenerationProgressSnapshot, ProjectCommand, QueryContext,
@@ -254,10 +256,7 @@ impl ChipCutterApp {
 
         // Resolve matching (setup_idx, op_idx) pairs without altering Rest DAG upstream semantics.
         let (matched_targets, matching_setups, op_targets) = {
-            let tab = self
-                .tab_manager
-                .active_tab()
-                .ok_or_else(|| "no active project tab".to_string())?;
+            let tab = self.active_tab_checked()?;
             let mut matched_targets: Vec<(usize, usize)> = Vec::new();
             for (s_idx, setup) in tab.project().setups.iter().enumerate() {
                 let s_match = setup_filter.is_none_or(|sf| setup_matches_filter(setup, s_idx, sf));
@@ -335,10 +334,7 @@ impl ChipCutterApp {
             return Err(err);
         }
 
-        let tab = self
-            .tab_manager
-            .active_tab()
-            .ok_or_else(|| "no active project tab".to_string())?;
+        let tab = self.active_tab_checked()?;
         let snap = tab.toolpath_cache.snapshot_hashes(tab.project(), cad_rev);
         let mut generated = Vec::new();
         let mut errors = Vec::new();
@@ -359,6 +355,51 @@ impl ChipCutterApp {
         Ok(HeadlessGenerateOutcome { generated, errors })
     }
 
+    fn prepare_sim_cad_context(
+        &mut self,
+        setup_idx: Option<usize>,
+    ) -> Result<(Arc<chip_cad::CadDocument>, u64, Option<std::path::PathBuf>), String> {
+        let proj_dir = self.active_project_dir().map(Path::to_path_buf);
+        let tab = self.active_tab_mut_checked()?;
+        let s_idx = setup_idx.unwrap_or(tab.selection.active_setup_idx);
+        tab.assets
+            .sync_active_setup_composed_model(tab.doc_session.doc(), s_idx);
+        let part_cads = tab.assets.part_cad_docs(tab.doc_session.doc());
+        tab.sim_panel
+            .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
+        let (cad_doc, cad_rev) = tab
+            .effective_cad_arc()
+            .ok_or_else(|| "Cannot simulate: load a STEP model or 2D Sketch first.".to_string())?;
+        Ok((cad_doc, cad_rev, proj_dir))
+    }
+
+    fn poll_sim_until_settled(
+        &mut self,
+        ctx: &egui::Context,
+        timeout: Duration,
+        what: &str,
+    ) -> Result<(), String> {
+        if let Err(err) = self.poll_until_settled(
+            ctx,
+            timeout,
+            |app| {
+                app.tab_manager
+                    .active_tab()
+                    .is_some_and(|t| t.sim_panel.is_busy())
+            },
+            what,
+        ) {
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                let _ = tab.sim_panel.cancel_in_flight();
+            }
+            return Err(err);
+        }
+        if let Some(err) = self.active_tab_checked()?.sim_panel.last_error.clone() {
+            return Err(err);
+        }
+        Ok(())
+    }
+
     /// Runs single-setup simulation through [`SimulationPanelState::trigger_simulation`], polls
     /// background workers until settled, and returns the completed [`SetupSimulationResult`].
     pub fn simulate_setup_and_wait_headless(
@@ -371,27 +412,10 @@ impl ChipCutterApp {
         timeout: Duration,
     ) -> Result<SetupSimulationResult, String> {
         self.validate_setup_idx(setup_idx)?;
-        let proj_dir = self.active_project_dir().map(Path::to_path_buf);
-        let (cad_doc, cad_rev) = {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
-            tab.assets
-                .sync_active_setup_composed_model(tab.doc_session.doc(), setup_idx);
-            let part_cads = tab.assets.part_cad_docs(tab.doc_session.doc());
-            tab.sim_panel
-                .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
-            tab.effective_cad_arc().ok_or_else(|| {
-                "Cannot simulate: load a STEP model or 2D Sketch first.".to_string()
-            })?
-        };
+        let (cad_doc, cad_rev, proj_dir) = self.prepare_sim_cad_context(Some(setup_idx))?;
 
         {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
+            let tab = self.active_tab_mut_checked()?;
             tab.sim_panel.engine = engine;
             tab.sim_panel.resolution = resolution;
             tab.sim_panel.verify_config = verify_config;
@@ -411,30 +435,9 @@ impl ChipCutterApp {
             });
         }
 
-        let what = format!("simulation for setup {setup_idx}");
-        if let Err(err) = self.poll_until_settled(
-            ctx,
-            timeout,
-            |app| {
-                app.tab_manager
-                    .active_tab()
-                    .is_some_and(|t| t.sim_panel.is_busy())
-            },
-            &what,
-        ) {
-            if let Some(tab) = self.tab_manager.active_tab_mut() {
-                let _ = tab.sim_panel.cancel_in_flight();
-            }
-            return Err(err);
-        }
-        let tab = self
-            .tab_manager
-            .active_tab()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        if let Some(err) = tab.sim_panel.last_error.clone() {
-            return Err(err);
-        }
-        tab.sim_panel
+        self.poll_sim_until_settled(ctx, timeout, &format!("simulation for setup {setup_idx}"))?;
+        self.active_tab_checked()?
+            .sim_panel
             .active_result
             .as_deref()
             .cloned()
@@ -462,10 +465,7 @@ impl ChipCutterApp {
             .ok_or_else(|| "Cannot simulate: load a STEP model or 2D Sketch first.".to_string())?;
 
         let (engine, backend_choice, resolution) = {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
+            let tab = self.active_tab_mut_checked()?;
             tab.sim_panel.verify_config = verify_config;
             (
                 tab.sim_panel.engine,
@@ -476,10 +476,7 @@ impl ChipCutterApp {
 
         if cl_override.is_none() {
             let needs_gen_setup_id = {
-                let tab = self
-                    .tab_manager
-                    .active_tab()
-                    .ok_or_else(|| "no active project tab".to_string())?;
+                let tab = self.active_tab_checked()?;
                 let snap = tab.toolpath_cache.snapshot_hashes(tab.project(), cad_rev);
                 let needs = tab.project().setups[setup_idx]
                     .operations
@@ -508,10 +505,7 @@ impl ChipCutterApp {
         let mut sim = if cl_override.is_some() || initial_stock_from_part {
             let proj_dir = self.active_project_dir().map(Path::to_path_buf);
             let res = {
-                let tab = self
-                    .tab_manager
-                    .active_tab_mut()
-                    .ok_or_else(|| "no active project tab".to_string())?;
+                let tab = self.active_tab_mut_checked()?;
                 tab.selection.active_setup_idx = setup_idx;
                 let part_cads = tab.assets.part_cad_docs(tab.doc_session.doc());
                 let mut qctx = QueryContext::empty()
@@ -573,29 +567,10 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         timeout: Duration,
     ) -> Result<Vec<SetupSimulationResult>, String> {
-        let proj_dir = self.active_project_dir().map(Path::to_path_buf);
-        let (cad_doc, cad_rev) = {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
-            tab.assets.sync_active_setup_composed_model(
-                tab.doc_session.doc(),
-                tab.selection.active_setup_idx,
-            );
-            let part_cads = tab.assets.part_cad_docs(tab.doc_session.doc());
-            tab.sim_panel
-                .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
-            tab.effective_cad_arc().ok_or_else(|| {
-                "Cannot simulate: load a STEP model or 2D Sketch first.".to_string()
-            })?
-        };
+        let (cad_doc, cad_rev, proj_dir) = self.prepare_sim_cad_context(None)?;
 
         {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
+            let tab = self.active_tab_mut_checked()?;
             if tab.project().setups.iter().enumerate().any(|(idx, s)| {
                 s.carryover_from_setup_id.is_some()
                     || setup_requires_volumetric_sim(tab.project(), idx)
@@ -618,29 +593,9 @@ impl ChipCutterApp {
             });
         }
 
-        if let Err(err) = self.poll_until_settled(
-            ctx,
-            timeout,
-            |app| {
-                app.tab_manager
-                    .active_tab()
-                    .is_some_and(|t| t.sim_panel.is_busy())
-            },
-            "multi-setup simulation",
-        ) {
-            if let Some(tab) = self.tab_manager.active_tab_mut() {
-                let _ = tab.sim_panel.cancel_in_flight();
-            }
-            return Err(err);
-        }
-        let tab = self
-            .tab_manager
-            .active_tab()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        if let Some(err) = tab.sim_panel.last_error.clone() {
-            return Err(err);
-        }
-        let summary = tab
+        self.poll_sim_until_settled(ctx, timeout, "multi-setup simulation")?;
+        let summary = self
+            .active_tab_checked()?
             .sim_panel
             .multi_setup_summary
             .as_ref()
@@ -659,11 +614,7 @@ impl ChipCutterApp {
         &self,
         smooth_skinning: bool,
     ) -> Result<(usize, usize), String> {
-        let tab = self
-            .tab_manager
-            .active_tab()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        let mesh = tab.sim_panel.extract_preview_mesh(smooth_skinning)?;
+        let mesh = self.extract_preview_stock_mesh_headless(smooth_skinning)?;
         Ok((mesh.vertices.len(), mesh.indices.len() / 3))
     }
 
@@ -673,11 +624,9 @@ impl ChipCutterApp {
         &self,
         smooth_skinning: bool,
     ) -> Result<SimStockMesh, String> {
-        let tab = self
-            .tab_manager
-            .active_tab()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        tab.sim_panel.extract_preview_mesh(smooth_skinning)
+        self.active_tab_checked()?
+            .sim_panel
+            .extract_preview_mesh(smooth_skinning)
     }
 
     /// Post-processes `setup_idx` through [`crate::panels::gcode_preview::GCodePreviewPanelState`]
@@ -727,10 +676,7 @@ impl ChipCutterApp {
         let (cad_doc, cad_rev) = self
             .effective_cad_arc()
             .ok_or_else(|| "no loaded CAD document for background generation".to_string())?;
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
+        let tab = self.active_tab_mut_checked()?;
         tab.overlay_prefs.auto_sim_after_gen = false;
         tab.workers.dispatcher.reset();
         let queued_count = tab.doc_session.dispatch_operations(
@@ -794,10 +740,7 @@ impl ChipCutterApp {
         let (cad_doc, cad_rev) = self
             .effective_cad_arc()
             .ok_or_else(|| "no loaded CAD document for background cancellation".to_string())?;
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
+        let tab = self.active_tab_mut_checked()?;
         tab.overlay_prefs.auto_sim_after_gen = false;
         tab.workers.dispatcher.reset();
         let queued_count = tab.doc_session.dispatch_operations(
@@ -845,10 +788,7 @@ impl ChipCutterApp {
     ) -> Result<(), String> {
         self.validate_setup_idx(setup_idx)?;
         {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
+            let tab = self.active_tab_mut_checked()?;
             let sk_slot = if sketch_to > sketch_from {
                 sketch_to + 1
             } else {
@@ -891,10 +831,7 @@ impl ChipCutterApp {
         &self,
         output_dir: &Path,
     ) -> Result<BatchExportSummary, String> {
-        let tab = self
-            .tab_manager
-            .active_tab()
-            .ok_or_else(|| "no active project tab".to_string())?;
+        let tab = self.active_tab_checked()?;
         let Some((cad_arc, cad_rev)) = tab.effective_cad_arc() else {
             return Err("No CAD document loaded for batch G-code export.".to_string());
         };
@@ -911,10 +848,7 @@ impl ChipCutterApp {
 
     /// Evaluates the desktop batch G-code pre-export safety gate without opening OS dialogs.
     pub fn gate_batch_export_headless(&mut self) -> Result<ExportSafetyGateVerdict, String> {
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
+        let tab = self.active_tab_mut_checked()?;
         let Some((_cad_arc, cad_rev)) = tab.effective_cad_arc() else {
             return Err("No CAD document loaded for batch G-code export.".to_string());
         };
@@ -932,10 +866,7 @@ impl ChipCutterApp {
         &mut self,
         output_dir: &Path,
     ) -> Result<BatchExportSummary, String> {
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
+        let tab = self.active_tab_mut_checked()?;
         let Some((cad_arc, cad_rev)) = tab.effective_cad_arc() else {
             return Err("No CAD document loaded for batch G-code export.".to_string());
         };
@@ -954,6 +885,7 @@ impl ChipCutterApp {
 
     /// Exercises undoable shared keep-out promotion/creation/detachment and modular fixture-plate
     /// pin/clamp update & removal mutations through the active tab's `history`.
+    #[cfg(test)]
     pub fn mutate_keepout_and_plate_hardware_headless(
         &mut self,
         setup_idx: usize,
@@ -965,22 +897,20 @@ impl ChipCutterApp {
     ) -> Result<(String, String, bool, bool, bool, bool), String> {
         self.validate_setup_idx(setup_idx)?;
         let res = {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
-            let promoted_id = match tab
+            let tab = self.active_tab_mut_checked()?;
+            let out = tab
                 .execute_command(ProjectCommand::PromoteLocalKeepOutToShared {
                     setup_idx,
                     op_idx,
                     name: Some("Promoted Shared Keepout".to_string()),
                 })
-                .map_err(|e| e.to_string())?
-            {
+                .map_err(|e| e.to_string())?;
+            let promoted_id = super::extract_outcome!(
+                out,
                 CommandOutcome::LocalKeepOutPromotedToShared { region_id, .. } => region_id,
-                _ => return Err("unexpected PromoteLocalKeepOutToShared outcome".to_string()),
-            };
-            let created_id = match tab
+                "PromoteLocalKeepOutToShared"
+            )?;
+            let out = tab
                 .execute_command(ProjectCommand::AddSharedKeepOut {
                     id: None,
                     name: Some("Aux Shared Keepout".to_string()),
@@ -992,11 +922,12 @@ impl ChipCutterApp {
                     insert_at: None,
                     link_to_op: Some((setup_idx, op_idx)),
                 })
-                .map_err(|e| e.to_string())?
-            {
+                .map_err(|e| e.to_string())?;
+            let created_id = super::extract_outcome!(
+                out,
                 CommandOutcome::SharedKeepOutAdded { region_id, .. } => region_id,
-                _ => return Err("unexpected AddSharedKeepOut outcome".to_string()),
-            };
+                "AddSharedKeepOut"
+            )?;
             let detached_ok = tab
                 .execute_command(ProjectCommand::DetachSharedKeepOutToLocal {
                     setup_idx,

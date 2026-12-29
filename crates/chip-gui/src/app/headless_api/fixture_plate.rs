@@ -19,32 +19,11 @@ impl ChipCutterApp {
         setup_idx: usize,
         preset: FixturePlatePreset,
     ) -> Result<usize, String> {
-        let setup = self.setup_checked(setup_idx)?;
-        let n = setup
-            .fixtures
-            .iter()
-            .filter(|f| matches!(f.kind, FixtureKind::FixturePlate { .. }))
-            .count()
-            + 1;
-        let name = if n == 1 {
-            preset.short_name().to_string()
-        } else {
-            format!("{} {n}", preset.short_name())
-        };
+        let name = self.next_numbered_fixture_name(setup_idx, preset.short_name(), |k| {
+            matches!(k, FixtureKind::FixturePlate { .. })
+        })?;
         let body = FixtureBody::default_fixture_plate(String::new(), name, preset);
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        let f_idx = match tab
-            .add_fixture(setup_idx, body, None, "Add Fixture Plate")
-            .map_err(|e| e.to_string())?
-        {
-            CommandOutcome::FixtureAdded { fixture_idx, .. } => fixture_idx,
-            _ => return Err("unexpected CommandOutcome from AddFixture".to_string()),
-        };
-        tab.selection.selected_fixture_idx = Some(f_idx);
-        tab.highlight.show_fixtures = true;
+        let f_idx = self.execute_add_fixture_headless(setup_idx, body, "Add Fixture Plate")?;
         self.invalidate_headless_preview_caches();
         Ok(f_idx)
     }
@@ -59,24 +38,17 @@ impl ChipCutterApp {
         pin: FixturePlatePin,
         snap_to_nearest_valid: bool,
     ) -> Result<usize, String> {
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        let pin_idx = match tab
-            .execute_command(ProjectCommand::AddPlateDowelPin {
-                setup_idx,
-                fixture_idx,
-                pin,
-                snap_to_nearest_valid,
-            })
-            .map_err(|e| e.to_string())?
-        {
+        let out = self.run_tab_cmd(ProjectCommand::AddPlateDowelPin {
+            setup_idx,
+            fixture_idx,
+            pin,
+            snap_to_nearest_valid,
+        })?;
+        super::extract_outcome!(
+            out,
             CommandOutcome::PlateDowelPinAdded { pin_idx, .. } => pin_idx,
-            _ => return Err("unexpected CommandOutcome from AddPlateDowelPin".to_string()),
-        };
-        self.invalidate_headless_preview_caches();
-        Ok(pin_idx)
+            "AddPlateDowelPin"
+        )
     }
 
     /// Adds a grid-snapped [`FixturePlateClamp`] to the active tab's
@@ -89,24 +61,17 @@ impl ChipCutterApp {
         clamp: FixturePlateClamp,
         snap_to_nearest_valid: bool,
     ) -> Result<usize, String> {
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        let clamp_idx = match tab
-            .execute_command(ProjectCommand::AddPlateClamp {
-                setup_idx,
-                fixture_idx,
-                clamp,
-                snap_to_nearest_valid,
-            })
-            .map_err(|e| e.to_string())?
-        {
+        let out = self.run_tab_cmd(ProjectCommand::AddPlateClamp {
+            setup_idx,
+            fixture_idx,
+            clamp,
+            snap_to_nearest_valid,
+        })?;
+        super::extract_outcome!(
+            out,
             CommandOutcome::PlateClampAdded { clamp_idx, .. } => clamp_idx,
-            _ => return Err("unexpected CommandOutcome from AddPlateClamp".to_string()),
-        };
-        self.invalidate_headless_preview_caches();
-        Ok(clamp_idx)
+            "AddPlateClamp"
+        )
     }
 
     /// Anchors `self.project.setups[setup_idx]` WCS origin to [`WcsOriginMode::FixtureDatumPin`]
@@ -119,18 +84,14 @@ impl ChipCutterApp {
         z_datum: PinWcsZDatum,
         emit_probe_datum_macro: bool,
     ) -> Result<(), String> {
-        let setup = self.setup_checked(setup_idx)?;
-        let mut next_wcs = setup.wcs.clone();
+        let mut next_wcs = self.setup_checked(setup_idx)?.wcs.clone();
         next_wcs.origin = WcsOriginMode::FixtureDatumPin {
             fixture_id: fixture_id.to_string(),
             pin_id: pin_id.to_string(),
             z_datum,
         };
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        tab.set_setup_wcs_with_probe(setup_idx, Some(next_wcs), Some(emit_probe_datum_macro))
+        self.active_tab_mut_checked()?
+            .set_setup_wcs_with_probe(setup_idx, Some(next_wcs), Some(emit_probe_datum_macro))
             .map_err(|e| e.to_string())?;
         self.invalidate_headless_preview_caches();
         Ok(())
@@ -145,10 +106,7 @@ impl ChipCutterApp {
         emit_probe_datum_macro: bool,
     ) -> Result<(), String> {
         self.validate_setup_idx(setup_idx)?;
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
+        let tab = self.active_tab_mut_checked()?;
         tab.set_setup_wcs_with_probe(setup_idx, None, Some(emit_probe_datum_macro))
             .map_err(|e| e.to_string())?;
         tab.gcode_panel.invalidate_preview();

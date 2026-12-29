@@ -23,16 +23,63 @@ use std::time::{Duration, Instant};
 
 use chip_cad::CadDocument;
 use chip_cam::{Operation, Setup};
-use chip_project::ProjectSession;
+use chip_project::{CommandOutcome, ProjectCommand, ProjectSession};
 
 pub use pipeline::{
     HeadlessBackgroundCancelObservation, HeadlessBackgroundGenObservation, HeadlessGenerateOutcome,
 };
 pub use profiles_tools::HeadlessFeedsEval;
 
-use crate::app::{ChipCutterApp, modals::ModalStates};
+use crate::app::{ChipCutterApp, modals::ModalStates, tabs::ProjectTab};
+
+pub(super) fn unexpected_outcome_err(cmd: &str, other: &CommandOutcome) -> String {
+    format!("unexpected {cmd} outcome: {other:?}")
+}
+
+macro_rules! extract_outcome {
+    ($outcome:expr, $pat:pat $(if $guard:expr)? => $val:expr, $cmd:expr) => {
+        match $outcome {
+            $pat $(if $guard)? => Ok($val),
+            other => Err(crate::app::headless_api::unexpected_outcome_err(
+                $cmd, &other,
+            )),
+        }
+    };
+}
+pub(super) use extract_outcome;
 
 impl ChipCutterApp {
+    /// Returns a shared reference to the active project tab or `"no active project tab"`.
+    pub(super) fn active_tab_checked(&self) -> Result<&ProjectTab, String> {
+        self.tab_manager
+            .active_tab()
+            .ok_or_else(|| "no active project tab".to_string())
+    }
+
+    /// Returns a mutable reference to the active project tab or `"no active project tab"`.
+    pub(super) fn active_tab_mut_checked(&mut self) -> Result<&mut ProjectTab, String> {
+        self.tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())
+    }
+
+    /// Returns the active project tab index or `"no active project tab"`.
+    pub(super) fn active_tab_idx_checked(&self) -> Result<usize, String> {
+        self.tab_manager
+            .active_tab_idx
+            .ok_or_else(|| "no active project tab".to_string())
+    }
+
+    /// Executes `cmd` on the active tab and invalidates scene & G-code preview caches.
+    pub(super) fn run_tab_cmd(&mut self, cmd: ProjectCommand) -> Result<CommandOutcome, String> {
+        let out = self
+            .active_tab_mut_checked()?
+            .execute_command(cmd)
+            .map_err(|e| e.to_string())?;
+        self.invalidate_headless_preview_caches();
+        Ok(out)
+    }
+
     /// Clears cached frame geometry and 2D/3D selection boundary previews after scene edits.
     pub(super) fn invalidate_headless_scene_caches(&mut self) {
         if let Some(tab) = self.tab_manager.active_tab_mut() {
@@ -51,11 +98,7 @@ impl ChipCutterApp {
 
     /// Validates that `setup_idx` refers to an existing setup in the active tab's project.
     pub(super) fn validate_setup_idx(&self, setup_idx: usize) -> Result<(), String> {
-        let tab = self
-            .tab_manager
-            .active_tab()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        if setup_idx >= tab.project().setups.len() {
+        if setup_idx >= self.active_tab_checked()?.project().setups.len() {
             return Err(format!("invalid setup index {setup_idx}"));
         }
         Ok(())
@@ -63,9 +106,7 @@ impl ChipCutterApp {
 
     /// Returns a shared reference to the active tab's `project.setups[setup_idx]` or an indexed error.
     pub(super) fn setup_checked(&self, setup_idx: usize) -> Result<&Setup, String> {
-        self.tab_manager
-            .active_tab()
-            .ok_or_else(|| "no active project tab".to_string())?
+        self.active_tab_checked()?
             .project()
             .setups
             .get(setup_idx)
@@ -101,10 +142,7 @@ impl ChipCutterApp {
         let (cad_doc, _) = self
             .effective_cad_arc()
             .ok_or_else(|| "Load a STEP/mesh model or 2D Sketch first.".to_string())?;
-        let tab_idx = self
-            .tab_manager
-            .active_tab_idx
-            .ok_or_else(|| "no active project tab".to_string())?;
+        let tab_idx = self.active_tab_idx_checked()?;
         let tab = &mut self.tab_manager.tabs[tab_idx];
         let setup_idx = tab
             .selection

@@ -34,6 +34,16 @@ use crate::{
 
 const HEADLESS_MODEL_LOAD_TIMEOUT: Duration = Duration::from_secs(60);
 
+fn read_model_source(path: &Path, fallback: &str) -> Result<(String, Vec<u8>), CadError> {
+    let raw_bytes = std::fs::read(path)?;
+    let source_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(fallback)
+        .to_string();
+    Ok((source_name, raw_bytes))
+}
+
 impl ChipCutterApp {
     fn commit_imported_cad_doc(
         &mut self,
@@ -158,12 +168,7 @@ impl ChipCutterApp {
     /// OS file picker, updating the primary model entry, picker, topology graph, and viewport state.
     pub fn import_step_headless(&mut self, path: &Path) -> Result<CadDocument, CadError> {
         let t0 = Instant::now();
-        let raw_bytes = std::fs::read(path)?;
-        let source_name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("part.step")
-            .to_string();
+        let (source_name, raw_bytes) = read_model_source(path, "part.step")?;
         let doc = MonstertruckKernel.load_step_bytes(
             &source_name,
             &raw_bytes,
@@ -220,12 +225,7 @@ impl ChipCutterApp {
         unit_override: Option<MeshUnitKind>,
     ) -> Result<CadDocument, CadError> {
         let t0 = Instant::now();
-        let raw_bytes = std::fs::read(path)?;
-        let source_name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("mesh.stl")
-            .to_string();
+        let (source_name, raw_bytes) = read_model_source(path, "mesh.stl")?;
         let doc = load_mesh_cad_document(
             &source_name,
             &raw_bytes,
@@ -345,10 +345,7 @@ impl ChipCutterApp {
             return Err("fixture model id cannot be empty".to_string());
         }
         let resolved_path = resolve_model_path(self.active_project_dir(), &model.path);
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
+        let tab = self.active_tab_mut_checked()?;
         let model_id = model.id.clone();
         let unit_override = model.unit_override;
         let xf = model.transform;
@@ -396,9 +393,7 @@ impl ChipCutterApp {
         opts: DxfImportOptions,
     ) -> Result<DxfImportReport, String> {
         let _ = self.ensure_active_tab();
-        let Some(tab_idx) = self.tab_manager.active_tab_idx else {
-            return Err("no active project tab".to_string());
-        };
+        let tab_idx = self.active_tab_idx_checked()?;
         let tab = &mut self.tab_manager.tabs[tab_idx];
         let rep = self.modals.vector_import.import_dxf_headless(
             bytes,
@@ -418,9 +413,7 @@ impl ChipCutterApp {
         opts: SvgImportOptions,
     ) -> Result<SvgImportReport, String> {
         let _ = self.ensure_active_tab();
-        let Some(tab_idx) = self.tab_manager.active_tab_idx else {
-            return Err("no active project tab".to_string());
-        };
+        let tab_idx = self.active_tab_idx_checked()?;
         let tab = &mut self.tab_manager.tabs[tab_idx];
         let rep = self.modals.vector_import.import_svg_headless(
             bytes,
@@ -623,12 +616,7 @@ impl ChipCutterApp {
         explicit_id: Option<&str>,
     ) -> Result<(String, CadDocument), CadError> {
         let t0 = Instant::now();
-        let raw_bytes = std::fs::read(path)?;
-        let source_name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("part.step")
-            .to_string();
+        let (source_name, raw_bytes) = read_model_source(path, "part.step")?;
         let doc = chip_cad::load_model_bytes_cad_doc(&source_name, &raw_bytes, None)?;
         let sha256_hex = compute_sha256_hex(&raw_bytes);
         let picker = CadPicker::build(&doc);
@@ -680,12 +668,7 @@ impl ChipCutterApp {
         path: &Path,
     ) -> Result<CadReloadReport, CadError> {
         let t0 = Instant::now();
-        let raw_bytes = std::fs::read(path)?;
-        let source_name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("part.step")
-            .to_string();
+        let (source_name, raw_bytes) = read_model_source(path, "part.step")?;
         let unit_override = self
             .tab_manager
             .active_tab()
@@ -728,6 +711,36 @@ impl ChipCutterApp {
             })
     }
 
+    fn run_composed_part_cmd(
+        &mut self,
+        cmd: ProjectCommand,
+        with_cad_docs: bool,
+        sync_viewport: bool,
+    ) -> Result<CommandOutcome, String> {
+        let part_cads = with_cad_docs.then(|| self.part_cad_docs_headless());
+        let outcome = {
+            let tab = self.active_tab_mut_checked()?;
+            let out = if let Some(ref cads) = part_cads {
+                let qctx = QueryContext::empty().with_cad_docs(cads);
+                tab.doc_session.execute_with_context(cmd, &qctx)
+            } else {
+                tab.execute_command(cmd)
+            }
+            .map_err(|e| e.to_string())?;
+            tab.assets.invalidate_composed_cache();
+            tab.assets.sync_active_setup_composed_model(
+                tab.doc_session.doc(),
+                tab.selection.active_setup_idx,
+            );
+            out
+        };
+        self.invalidate_headless_preview_caches();
+        if sync_viewport {
+            self.sync_viewport_scene_state();
+        }
+        Ok(outcome)
+    }
+
     /// Updates a single part model or STEP solid body's inclusion and/or rigid SE(3) placement on
     /// the active tab's `project.setups[setup_idx]` with atomic Undo, seeding sibling placements cleanly,
     /// invalidating composed Setup caches, and marking affected operations dirty.
@@ -739,47 +752,28 @@ impl ChipCutterApp {
         included: Option<bool>,
         transform: Option<chip_cam::SetupModelTransform>,
     ) -> Result<chip_cam::SetupPartPlacement, String> {
-        let part_cads = self.part_cad_docs_headless();
-        let updated = {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
-            let qctx = QueryContext::empty().with_cad_docs(&part_cads);
-            let updated = match tab
-                .doc_session
-                .execute_with_context(
-                    ProjectCommand::SetSetupPartPlacement {
-                        setup_idx,
-                        model_id: model_id.to_string(),
-                        body_index,
-                        instance_id: None,
-                        transform,
-                        patch: None,
-                        mirror_x: None,
-                        mirror_y: None,
-                        included,
-                        z_ground: None,
-                        undo_label: Some("Update Setup Part Placement".to_string()),
-                    },
-                    &qctx,
-                )
-                .map_err(|e| e.to_string())?
-            {
-                CommandOutcome::SetupPartPlacementUpdated { placement, .. } => placement,
-                _ => {
-                    return Err("unexpected CommandOutcome from SetSetupPartPlacement".to_string());
-                }
-            };
-            tab.assets.invalidate_composed_cache();
-            tab.assets.sync_active_setup_composed_model(
-                tab.doc_session.doc(),
-                tab.selection.active_setup_idx,
-            );
-            updated
-        };
-        self.invalidate_headless_preview_caches();
-        Ok(updated)
+        let out = self.run_composed_part_cmd(
+            ProjectCommand::SetSetupPartPlacement {
+                setup_idx,
+                model_id: model_id.to_string(),
+                body_index,
+                instance_id: None,
+                transform,
+                patch: None,
+                mirror_x: None,
+                mirror_y: None,
+                included,
+                z_ground: None,
+                undo_label: Some("Update Setup Part Placement".to_string()),
+            },
+            true,
+            false,
+        )?;
+        super::extract_outcome!(
+            out,
+            CommandOutcome::SetupPartPlacementUpdated { placement, .. } => placement,
+            "SetSetupPartPlacement"
+        )
     }
 
     /// Returns a loaded individual part model's [`CadDocument`] by `model_id`.
@@ -813,37 +807,19 @@ impl ChipCutterApp {
         setup_idx: usize,
         options: &chip_project::ArrangePartsOptions,
     ) -> Result<chip_project::ArrangePartsReport, String> {
-        let part_cads = self.part_cad_docs_headless();
-        let report = {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
-            let qctx = QueryContext::empty().with_cad_docs(&part_cads);
-            let report = match tab
-                .doc_session
-                .execute_with_context(
-                    ProjectCommand::ArrangeSetupParts {
-                        setup_idx,
-                        options: options.clone(),
-                    },
-                    &qctx,
-                )
-                .map_err(|e| e.to_string())?
-            {
-                CommandOutcome::SetupPartsArranged { report, .. } => report,
-                _ => return Err("unexpected CommandOutcome from ArrangeSetupParts".to_string()),
-            };
-            tab.assets.invalidate_composed_cache();
-            tab.assets.sync_active_setup_composed_model(
-                tab.doc_session.doc(),
-                tab.selection.active_setup_idx,
-            );
-            report
-        };
-        self.invalidate_headless_preview_caches();
-        self.sync_viewport_scene_state();
-        Ok(report)
+        let out = self.run_composed_part_cmd(
+            ProjectCommand::ArrangeSetupParts {
+                setup_idx,
+                options: options.clone(),
+            },
+            true,
+            true,
+        )?;
+        super::extract_outcome!(
+            out,
+            CommandOutcome::SetupPartsArranged { report, .. } => report,
+            "ArrangeSetupParts"
+        )
     }
 
     /// Aligns included (or selected) parts in the active tab's `project.setups[setup_idx]` to a
@@ -856,47 +832,26 @@ impl ChipCutterApp {
         part_selectors: &[String],
         reference_part: Option<&str>,
     ) -> Result<chip_project::AlignPartsReport, String> {
-        let part_cads = self.part_cad_docs_headless();
-        let report = {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
-            let qctx = QueryContext::empty().with_cad_docs(&part_cads);
-            let report = match tab
-                .doc_session
-                .execute_with_context(
-                    ProjectCommand::AlignSetupParts {
-                        setup_idx,
-                        mode,
-                        part_keys: part_selectors.to_vec(),
-                        reference_part: reference_part.map(str::to_string),
-                    },
-                    &qctx,
-                )
-                .map_err(|e| e.to_string())?
-            {
-                CommandOutcome::SetupPartsAligned { report, .. } => report,
-                _ => return Err("unexpected CommandOutcome from AlignSetupParts".to_string()),
-            };
-            tab.assets.invalidate_composed_cache();
-            tab.assets.sync_active_setup_composed_model(
-                tab.doc_session.doc(),
-                tab.selection.active_setup_idx,
-            );
-            report
-        };
-        self.invalidate_headless_preview_caches();
-        self.sync_viewport_scene_state();
-        Ok(report)
+        let out = self.run_composed_part_cmd(
+            ProjectCommand::AlignSetupParts {
+                setup_idx,
+                mode,
+                part_keys: part_selectors.to_vec(),
+                reference_part: reference_part.map(str::to_string),
+            },
+            true,
+            true,
+        )?;
+        super::extract_outcome!(
+            out,
+            CommandOutcome::SetupPartsAligned { report, .. } => report,
+            "AlignSetupParts"
+        )
     }
 
     /// Composes and returns the Setup-space [`CadDocument`] for `setup_idx` from loaded `part_cads`.
     pub fn composed_setup_cad_headless(&mut self, setup_idx: usize) -> Result<CadDocument, String> {
-        let tab = self
-            .tab_manager
-            .active_tab()
-            .ok_or_else(|| "no active project tab".to_string())?;
+        let tab = self.active_tab_checked()?;
         let part_cads = tab.assets.part_cad_docs(tab.project());
         chip_project::compose_setup_cad_document(tab.project(), setup_idx, &part_cads)
             .map(|c| c.doc)
@@ -909,20 +864,12 @@ impl ChipCutterApp {
         setup_idx: usize,
         transform: chip_cam::SetupModelTransform,
     ) -> Result<(), String> {
-        {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
-            tab.execute_command(ProjectCommand::SetSetupModelPose {
-                setup_idx,
-                transform: Some(transform),
-                patch: None,
-                undo_label: Some("Set Setup Model Pose".to_string()),
-            })
-            .map_err(|e| e.to_string())?;
-        }
-        self.invalidate_headless_preview_caches();
+        self.run_tab_cmd(ProjectCommand::SetSetupModelPose {
+            setup_idx,
+            transform: Some(transform),
+            patch: None,
+            undo_label: Some("Set Setup Model Pose".to_string()),
+        })?;
         self.sync_viewport_scene_state();
         Ok(())
     }
@@ -934,40 +881,22 @@ impl ChipCutterApp {
         setup_idx: usize,
         spec: chip_cam::PartPatternSpec,
     ) -> Result<chip_project::PartPatternReport, String> {
-        let part_cads = self.part_cad_docs_headless();
-        let report = {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
-            let qctx = QueryContext::empty().with_cad_docs(&part_cads);
-            let report = match tab
-                .doc_session
-                .execute_with_context(
-                    ProjectCommand::ApplyPartPattern {
-                        setup_idx,
-                        specs: vec![spec],
-                        undo_label: Some("Apply Part Pattern".to_string()),
-                    },
-                    &qctx,
-                )
-                .map_err(|e| e.to_string())?
-            {
-                CommandOutcome::PartPatternApplied { mut reports, .. } if !reports.is_empty() => {
-                    reports.remove(0)
-                }
-                _ => return Err("unexpected CommandOutcome from ApplyPartPattern".to_string()),
-            };
-            tab.assets.invalidate_composed_cache();
-            tab.assets.sync_active_setup_composed_model(
-                tab.doc_session.doc(),
-                tab.selection.active_setup_idx,
-            );
-            report
-        };
-        self.invalidate_headless_preview_caches();
-        self.sync_viewport_scene_state();
-        Ok(report)
+        let out = self.run_composed_part_cmd(
+            ProjectCommand::ApplyPartPattern {
+                setup_idx,
+                specs: vec![spec],
+                undo_label: Some("Apply Part Pattern".to_string()),
+            },
+            true,
+            true,
+        )?;
+        super::extract_outcome!(
+            out,
+            CommandOutcome::PartPatternApplied { mut reports, .. } if !reports.is_empty() => {
+                reports.remove(0)
+            },
+            "ApplyPartPattern"
+        )
     }
 
     /// Clears derived part pattern instances on the active tab's `project.setups[setup_idx]` with
@@ -977,32 +906,20 @@ impl ChipCutterApp {
         setup_idx: usize,
         pattern_id: Option<&str>,
     ) -> Result<chip_project::RemovePatternReport, String> {
-        let report = {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
-            let report = match tab
-                .execute_command(ProjectCommand::RemovePartPattern {
-                    setup_idx,
-                    pattern_id: pattern_id.map(str::to_string),
-                    clear_sheet_nest: pattern_id.is_none(),
-                })
-                .map_err(|e| e.to_string())?
-            {
-                CommandOutcome::PartPatternRemoved { report, .. } => report,
-                _ => return Err("unexpected CommandOutcome from RemovePartPattern".to_string()),
-            };
-            tab.assets.invalidate_composed_cache();
-            tab.assets.sync_active_setup_composed_model(
-                tab.doc_session.doc(),
-                tab.selection.active_setup_idx,
-            );
-            report
-        };
-        self.invalidate_headless_preview_caches();
-        self.sync_viewport_scene_state();
-        Ok(report)
+        let out = self.run_composed_part_cmd(
+            ProjectCommand::RemovePartPattern {
+                setup_idx,
+                pattern_id: pattern_id.map(str::to_string),
+                clear_sheet_nest: pattern_id.is_none(),
+            },
+            false,
+            true,
+        )?;
+        super::extract_outcome!(
+            out,
+            CommandOutcome::PartPatternRemoved { report, .. } => report,
+            "RemovePartPattern"
+        )
     }
 
     /// Runs 2D true-shape sheet nesting on the active tab's `project.setups[setup_idx]` with
@@ -1012,37 +929,19 @@ impl ChipCutterApp {
         setup_idx: usize,
         spec: &chip_cam::SheetNestSpec,
     ) -> Result<chip_cam::SheetNestReport, String> {
-        let part_cads = self.part_cad_docs_headless();
-        let report = {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
-            let qctx = QueryContext::empty().with_cad_docs(&part_cads);
-            let report = match tab
-                .doc_session
-                .execute_with_context(
-                    ProjectCommand::NestSetupSheet {
-                        setup_idx,
-                        spec: Box::new(spec.clone()),
-                    },
-                    &qctx,
-                )
-                .map_err(|e| e.to_string())?
-            {
-                CommandOutcome::SetupSheetNested { report, .. } => report,
-                _ => return Err("unexpected CommandOutcome from NestSetupSheet".to_string()),
-            };
-            tab.assets.invalidate_composed_cache();
-            tab.assets.sync_active_setup_composed_model(
-                tab.doc_session.doc(),
-                tab.selection.active_setup_idx,
-            );
-            report
-        };
-        self.invalidate_headless_preview_caches();
-        self.sync_viewport_scene_state();
-        Ok(report)
+        let out = self.run_composed_part_cmd(
+            ProjectCommand::NestSetupSheet {
+                setup_idx,
+                spec: Box::new(spec.clone()),
+            },
+            true,
+            true,
+        )?;
+        super::extract_outcome!(
+            out,
+            CommandOutcome::SetupSheetNested { report, .. } => report,
+            "NestSetupSheet"
+        )
     }
 
     /// Creates a new project via [`chip_project::ProjectSession::create_new`] and installs it on

@@ -21,6 +21,22 @@ use crate::{
     viewport::MeasureSourceMode,
 };
 
+fn unexpected_query_outcome() -> QueryError {
+    QueryError::SetupResolutionFailed {
+        setup_id: String::new(),
+        reason: "unexpected query outcome".to_string(),
+    }
+}
+
+macro_rules! extract_query_outcome {
+    ($res:expr, $pat:pat => $val:expr) => {
+        match $res {
+            $pat => Ok($val),
+            _ => Err(unexpected_query_outcome()),
+        }
+    };
+}
+
 impl ChipCutterApp {
     fn query_active_tab(&self, query: ProjectQuery) -> Result<QueryOutcome, QueryError> {
         let Some(tab) = self.tab_manager.active_tab() else {
@@ -40,16 +56,14 @@ impl ChipCutterApp {
         include_topology: bool,
         expansion_seed_face: Option<u32>,
     ) -> Result<CadModelInspectionReport, QueryError> {
-        match self.query_active_tab(ProjectQuery::InspectCadModel {
-            model_key: model_key.map(str::to_string),
-            include_topology,
-            expansion_seed_face,
-        })? {
-            QueryOutcome::CadModelInspection(rep) => Ok(rep),
-            _ => Err(QueryError::ModelNotFound {
+        extract_query_outcome!(
+            self.query_active_tab(ProjectQuery::InspectCadModel {
                 model_key: model_key.map(str::to_string),
-            }),
-        }
+                include_topology,
+                expansion_seed_face,
+            })?,
+            QueryOutcome::CadModelInspection(rep) => rep
+        )
     }
 
     /// Part A1 / Tool B6: Observes exact WCS single-or-pair CAD/sketch/mesh measurement via
@@ -60,16 +74,14 @@ impl ChipCutterApp {
         target_a: CadMeasureTargetSpec,
         target_b: Option<CadMeasureTargetSpec>,
     ) -> Result<CadMeasurementReport, QueryError> {
-        match self.query_active_tab(ProjectQuery::MeasureCad {
-            setup_idx,
-            target_a,
-            target_b,
-        })? {
-            QueryOutcome::CadMeasurement(rep) => Ok(rep),
-            _ => Err(QueryError::IncompatibleMeasurePair {
-                reason: "unexpected query outcome".to_string(),
-            }),
-        }
+        extract_query_outcome!(
+            self.query_active_tab(ProjectQuery::MeasureCad {
+                setup_idx,
+                target_a,
+                target_b,
+            })?,
+            QueryOutcome::CadMeasurement(rep) => rep
+        )
     }
 
     /// Part A2: Observes canonical single-setup / multi-setup simulation metrology via
@@ -80,16 +92,14 @@ impl ChipCutterApp {
         include_multi_setup: bool,
         include_surface_finish: bool,
     ) -> Result<SimulationMetricsReport, QueryError> {
-        match self.query_active_tab(ProjectQuery::QuerySimulationMetrics {
-            setup_idx,
-            include_multi_setup,
-            include_surface_finish,
-        })? {
-            QueryOutcome::SimulationMetrics(rep) => Ok(rep),
-            _ => Err(QueryError::SimulationNotAvailable {
-                setup_id: String::new(),
-            }),
-        }
+        extract_query_outcome!(
+            self.query_active_tab(ProjectQuery::QuerySimulationMetrics {
+                setup_idx,
+                include_multi_setup,
+                include_surface_finish,
+            })?,
+            QueryOutcome::SimulationMetrics(rep) => rep
+        )
     }
 
     /// Part A3: Observes the unified Resolved Setup Summary card readout via
@@ -98,13 +108,10 @@ impl ChipCutterApp {
         &self,
         setup_idx: usize,
     ) -> Result<SetupInspectionReport, QueryError> {
-        match self.query_active_tab(ProjectQuery::InspectSetup { setup_idx })? {
-            QueryOutcome::SetupInspection(rep) => Ok(rep),
-            _ => Err(QueryError::SetupResolutionFailed {
-                setup_id: String::new(),
-                reason: "unexpected query outcome".to_string(),
-            }),
-        }
+        extract_query_outcome!(
+            self.query_active_tab(ProjectQuery::InspectSetup { setup_idx })?,
+            QueryOutcome::SetupInspection(rep) => rep
+        )
     }
 
     /// Part A4: Observes the Diagnostics panel's per-operation toolpath summary via
@@ -114,13 +121,10 @@ impl ChipCutterApp {
         setup_idx: usize,
         op_idx: Option<usize>,
     ) -> Result<SetupToolpathSummaryReport, QueryError> {
-        match self.query_active_tab(ProjectQuery::InspectToolpathSummary { setup_idx, op_idx })? {
-            QueryOutcome::ToolpathSummary(rep) => Ok(rep),
-            _ => Err(QueryError::ToolpathNotGenerated {
-                setup_id: String::new(),
-                op_id: String::new(),
-            }),
-        }
+        extract_query_outcome!(
+            self.query_active_tab(ProjectQuery::InspectToolpathSummary { setup_idx, op_idx })?,
+            QueryOutcome::ToolpathSummary(rep) => rep
+        )
     }
 
     /// Tool B1: Activates Measure mode in `SimulatedStock` source mode, executes
@@ -143,24 +147,19 @@ impl ChipCutterApp {
             tab.selection.measure_state.stock_caliper.source_mode =
                 MeasureSourceMode::SimulatedStock;
         }
-        let outcome = self.tab_manager.tabs[tab_idx].query_project(
-            ProjectQuery::ProbeSimulatedStock { setup_idx, probe },
-            Some(&self.global_tools),
-        );
+        let outcome = self.tab_manager.tabs[tab_idx]
+            .query_project(
+                ProjectQuery::ProbeSimulatedStock { setup_idx, probe },
+                Some(&self.global_tools),
+            )
+            .and_then(|o| extract_query_outcome!(o, QueryOutcome::StockCaliper(rep) => rep));
         let tab = &mut self.tab_manager.tabs[tab_idx];
         match outcome {
-            Ok(QueryOutcome::StockCaliper(rep)) => {
+            Ok(rep) => {
                 tab.selection.measure_state.stock_caliper.last_report = Some(rep.clone());
                 tab.selection.measure_state.stock_caliper.last_error = None;
                 tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
                 Ok(rep)
-            }
-            Ok(_) => {
-                let err = QueryError::InvalidProbeGeometry {
-                    reason: "unexpected query outcome".to_string(),
-                };
-                tab.selection.measure_state.stock_caliper.last_error = Some(err.to_string());
-                Err(err)
             }
             Err(err) => {
                 tab.selection.measure_state.stock_caliper.last_error =
@@ -171,27 +170,6 @@ impl ChipCutterApp {
         }
     }
 
-    /// Tool B1: Returns the latest Simulated Stock Caliper report held on the active tab's Measure
-    /// overlay state (read-only).
-    #[must_use]
-    pub fn observe_last_stock_caliper_report_headless(&self) -> Option<&StockCaliperReport> {
-        self.tab_manager
-            .active_tab()
-            .and_then(|t| t.selection.measure_state.stock_caliper.last_report.as_ref())
-    }
-
-    /// Tool B1: Returns the latest Simulated Stock Caliper error banner text, if any.
-    #[must_use]
-    pub fn observe_last_stock_caliper_error_headless(&self) -> Option<&str> {
-        self.tab_manager.active_tab().and_then(|t| {
-            t.selection
-                .measure_state
-                .stock_caliper
-                .last_error
-                .as_deref()
-        })
-    }
-
     /// Tool B2: Observes the Operation Toolpath Inspector card readout via
     /// `ProjectQuery::InspectToolpath`.
     pub fn observe_toolpath_inspection_headless(
@@ -200,17 +178,14 @@ impl ChipCutterApp {
         op_idx: usize,
         include_clearances: bool,
     ) -> Result<ToolpathInspectionReport, QueryError> {
-        match self.query_active_tab(ProjectQuery::InspectToolpath {
-            setup_idx,
-            op_idx,
-            include_clearances,
-        })? {
-            QueryOutcome::ToolpathInspection(rep) => Ok(rep),
-            _ => Err(QueryError::ToolpathNotGenerated {
-                setup_id: String::new(),
-                op_id: String::new(),
-            }),
-        }
+        extract_query_outcome!(
+            self.query_active_tab(ProjectQuery::InspectToolpath {
+                setup_idx,
+                op_idx,
+                include_clearances,
+            })?,
+            QueryOutcome::ToolpathInspection(rep) => rep
+        )
     }
 
     /// Tool B3: Observes the Setup Layout & Workholding Clearances card readout via
@@ -219,13 +194,10 @@ impl ChipCutterApp {
         &self,
         setup_idx: usize,
     ) -> Result<SetupClearanceReport, QueryError> {
-        match self.query_active_tab(ProjectQuery::MeasureSetupClearances { setup_idx })? {
-            QueryOutcome::SetupClearances(rep) => Ok(rep),
-            _ => Err(QueryError::SetupResolutionFailed {
-                setup_id: String::new(),
-                reason: "unexpected query outcome".to_string(),
-            }),
-        }
+        extract_query_outcome!(
+            self.query_active_tab(ProjectQuery::MeasureSetupClearances { setup_idx })?,
+            QueryOutcome::SetupClearances(rep) => rep
+        )
     }
 
     /// Tool B4: Observes the Sketch Dimension & Topology Inspector card readout via
@@ -236,16 +208,14 @@ impl ChipCutterApp {
         measure_pair: Option<(usize, usize)>,
         setup_idx: Option<usize>,
     ) -> Result<SketchInspectionReport, QueryError> {
-        match self.query_active_tab(ProjectQuery::InspectSketch {
-            sketch_id: sketch_id.to_string(),
-            measure_pair,
-            setup_idx,
-        })? {
-            QueryOutcome::SketchInspection(rep) => Ok(rep),
-            _ => Err(QueryError::SketchNotFound {
+        extract_query_outcome!(
+            self.query_active_tab(ProjectQuery::InspectSketch {
                 sketch_id: sketch_id.to_string(),
-            }),
-        }
+                measure_pair,
+                setup_idx,
+            })?,
+            QueryOutcome::SketchInspection(rep) => rep
+        )
     }
 
     /// Tool B5: Observes the Tool Library Axial `dZ` Profile Caliper readout via
@@ -259,15 +229,13 @@ impl ChipCutterApp {
         if let Some(&first_dz) = probe_dz_mm.first() {
             self.modals.tool_library.caliper_dz_mm = first_dz;
         }
-        match self.query_active_tab(ProjectQuery::InspectToolProfile {
-            tool_id: tool_id.to_string(),
-            probe_dz_mm: probe_dz_mm.to_vec(),
-        })? {
-            QueryOutcome::ToolProfile(rep) => Ok(rep),
-            _ => Err(QueryError::ToolNotFound {
+        extract_query_outcome!(
+            self.query_active_tab(ProjectQuery::InspectToolProfile {
                 tool_id: tool_id.to_string(),
-            }),
-        }
+                probe_dz_mm: probe_dz_mm.to_vec(),
+            })?,
+            QueryOutcome::ToolProfile(rep) => rep
+        )
     }
 
     /// Executes `ProjectCommand::SetOperationBottomHeightWcs` via the Measure card's `Set Op

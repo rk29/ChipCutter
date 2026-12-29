@@ -27,58 +27,103 @@ use crate::{
     panels::{InspectorFocus, OperationTab, SetupTab},
 };
 
+use super::extract_outcome;
+
 impl ChipCutterApp {
-    /// Pumps a single headless `egui` frame of `pane` so its widgets render and stay synchronized.
-    fn pump_headless_pane_frame(&mut self, ctx: &egui::Context, pane: WorkspacePane) {
+    fn pump_ui(
+        &mut self,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        mut render: impl FnMut(&mut Self, &mut egui::Ui),
+    ) {
         let next_time = ctx.input(|i| i.time).max(1.0) + 0.032;
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(520.0, 2200.0));
         let mut out = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(screen),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 time: Some(next_time),
                 ..Default::default()
             },
-            |ui| {
-                self.render_headless_single_pane(ui, pane);
-            },
+            |ui| render(self, ui),
         );
         out.textures_delta.clear();
     }
 
-    /// Pumps a single headless `egui` frame of active modals.
-    fn pump_headless_modals_frame(&mut self, ctx: &egui::Context) {
-        let next_time = ctx.input(|i| i.time).max(1.0) + 0.032;
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 960.0));
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(screen),
-                time: Some(next_time),
-                ..Default::default()
-            },
-            |ui| {
-                let c = ui.ctx().clone();
-                self.render_headless_modals_frame(&c);
-            },
-        );
-        out.textures_delta.clear();
+    fn pump_pane(&mut self, ctx: &egui::Context, pane: WorkspacePane) {
+        self.pump_ui(ctx, egui::vec2(520.0, 2200.0), |app, ui| {
+            app.render_headless_single_pane(ui, pane);
+        });
     }
 
-    fn focus_setup_inspector_tab(&mut self, ctx: &egui::Context, setup_idx: usize, tab: SetupTab) {
+    fn pump_modals(&mut self, ctx: &egui::Context) {
+        self.pump_ui(ctx, egui::vec2(1280.0, 960.0), |app, ui| {
+            let c = ui.ctx().clone();
+            app.render_headless_modals_frame(&c);
+        });
+    }
+
+    fn exec_ui_cmd(
+        &mut self,
+        ctx_aware: bool,
+        cmd: ProjectCommand,
+    ) -> Result<CommandOutcome, String> {
+        if ctx_aware {
+            self.execute_project_command_with_context_headless(cmd)
+        } else {
+            self.execute_project_command_headless(cmd)
+        }
+        .map_err(|e| e.to_string())
+    }
+
+    fn run_pane_cmd(
+        &mut self,
+        ctx: &egui::Context,
+        pane: WorkspacePane,
+        ctx_aware: bool,
+        cmd: ProjectCommand,
+    ) -> Result<CommandOutcome, String> {
+        self.pump_pane(ctx, pane);
+        let out = self.exec_ui_cmd(ctx_aware, cmd)?;
+        self.pump_pane(ctx, pane);
+        Ok(out)
+    }
+
+    fn focus_and_run_cmd(
+        &mut self,
+        ctx: &egui::Context,
+        focus: Option<InspectorFocus>,
+        ctx_aware: bool,
+        cmd: ProjectCommand,
+    ) -> Result<CommandOutcome, String> {
+        if let Some(f) = focus {
+            self.set_inspector_focus(f);
+        }
+        self.run_pane_cmd(ctx, WorkspacePane::Inspector, ctx_aware, cmd)
+    }
+
+    fn run_setup_tab_cmd(
+        &mut self,
+        ctx: &egui::Context,
+        setup_idx: usize,
+        tab: SetupTab,
+        ctx_aware: bool,
+        cmd: ProjectCommand,
+    ) -> Result<CommandOutcome, String> {
         if setup_idx < self.project().setups.len() {
             self.set_active_setup_idx(setup_idx);
             self.set_inspector_focus(InspectorFocus::Setup { setup_idx });
             self.set_setup_tab(tab);
         }
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
+        self.run_pane_cmd(ctx, WorkspacePane::Inspector, ctx_aware, cmd)
     }
 
-    fn focus_op_inspector_tab(
+    fn run_op_tab_cmd(
         &mut self,
         ctx: &egui::Context,
         setup_idx: usize,
         op_idx: usize,
         tab: OperationTab,
-    ) {
+        cmd: ProjectCommand,
+    ) -> Result<CommandOutcome, String> {
         if let Some(setup) = self.project().setups.get(setup_idx)
             && op_idx < setup.operations.len()
         {
@@ -86,7 +131,32 @@ impl ChipCutterApp {
             self.set_inspector_focus(InspectorFocus::Operation { setup_idx, op_idx });
             self.set_operation_tab(tab);
         }
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
+        self.run_pane_cmd(ctx, WorkspacePane::Inspector, false, cmd)
+    }
+
+    fn run_modal_cmd(
+        &mut self,
+        ctx: &egui::Context,
+        cmd: ProjectCommand,
+    ) -> Result<CommandOutcome, String> {
+        self.open_tool_library_modal();
+        self.pump_modals(ctx);
+        let res = self.exec_ui_cmd(true, cmd);
+        self.pump_modals(ctx);
+        self.close_all_modals();
+        res
+    }
+
+    fn run_sketch_cmd(
+        &mut self,
+        ctx: &egui::Context,
+        sketch_idx: Option<usize>,
+        cmd: ProjectCommand,
+    ) -> Result<(), String> {
+        let focus = sketch_idx
+            .filter(|&i| i < self.project().sketches.len())
+            .map(|sketch_idx| InspectorFocus::Sketch { sketch_idx });
+        self.focus_and_run_cmd(ctx, focus, true, cmd).map(|_| ())
     }
 
     // ── Lifecycle UI Actions (CamBrowser & Setup Inspector) ──────────────────────────────────────
@@ -99,15 +169,13 @@ impl ChipCutterApp {
         from_idx: usize,
         to_slot: usize,
     ) -> Result<(), String> {
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        self.execute_project_command_headless(ProjectCommand::ReorderOperation {
+        let cmd = ProjectCommand::ReorderOperation {
             setup_idx,
             from_idx,
             to_slot,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        Ok(())
+        };
+        self.run_pane_cmd(ctx, WorkspacePane::CamBrowser, false, cmd)
+            .map(|_| ())
     }
 
     /// Renames `setup_idx` via the Setup Inspector and pumps a post-edit frame.
@@ -117,11 +185,9 @@ impl ChipCutterApp {
         setup_idx: usize,
         name: String,
     ) -> Result<(), String> {
-        self.focus_setup_inspector_tab(ctx, setup_idx, SetupTab::Wcs);
-        self.execute_project_command_headless(ProjectCommand::RenameSetup { setup_idx, name })
-            .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        let cmd = ProjectCommand::RenameSetup { setup_idx, name };
+        self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Wcs, false, cmd)
+            .map(|_| ())
     }
 
     /// Attempts to delete `setup_idx` via the CAM Browser delete action.
@@ -130,11 +196,9 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         setup_idx: usize,
     ) -> Result<(), String> {
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        self.execute_project_command_headless(ProjectCommand::RemoveSetup { setup_idx })
-            .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        Ok(())
+        let cmd = ProjectCommand::RemoveSetup { setup_idx };
+        self.run_pane_cmd(ctx, WorkspacePane::CamBrowser, false, cmd)
+            .map(|_| ())
     }
 
     /// Adds a new operation in `setup_idx` via the CAM Browser / toolbar action and returns its index.
@@ -149,20 +213,16 @@ impl ChipCutterApp {
         explicit_id: Option<String>,
         tool_id: Option<ToolId>,
     ) -> Result<usize, String> {
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        let out = self
-            .execute_project_command_headless(ProjectCommand::AddOperation {
-                setup_idx,
-                kind,
-                adaptive_2d,
-                name,
-                tool_library: None,
-                explicit_id,
-                tool_id,
-            })
-            .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        match out {
+        let cmd = ProjectCommand::AddOperation {
+            setup_idx,
+            kind,
+            adaptive_2d,
+            name,
+            tool_library: None,
+            explicit_id,
+            tool_id,
+        };
+        match self.run_pane_cmd(ctx, WorkspacePane::CamBrowser, false, cmd)? {
             CommandOutcome::OperationAdded { op_idx, .. } => Ok(op_idx),
             _ => Ok(self
                 .project()
@@ -181,14 +241,12 @@ impl ChipCutterApp {
         setup_idx: usize,
         target_bodies: Vec<BodyId>,
     ) -> Result<(), String> {
-        self.focus_setup_inspector_tab(ctx, setup_idx, SetupTab::Wcs);
-        self.execute_project_command_headless(ProjectCommand::SetSetupTargetBodies {
+        let cmd = ProjectCommand::SetSetupTargetBodies {
             setup_idx,
             target_bodies,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Wcs, false, cmd)
+            .map(|_| ())
     }
 
     /// Sets a setup's active post-processor profile via the Setup Inspector / Post selector.
@@ -198,14 +256,12 @@ impl ChipCutterApp {
         setup_idx: usize,
         post_profile: String,
     ) -> Result<(), String> {
-        self.focus_setup_inspector_tab(ctx, setup_idx, SetupTab::Wcs);
-        self.execute_project_command_headless(ProjectCommand::SetSetupPostProfile {
+        let cmd = ProjectCommand::SetSetupPostProfile {
             setup_idx,
             post_profile,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Wcs, false, cmd)
+            .map(|_| ())
     }
 
     /// Sets a setup's stock carryover source via the Setup Inspector Stock tab.
@@ -215,14 +271,12 @@ impl ChipCutterApp {
         setup_idx: usize,
         carryover_from_setup_id: Option<String>,
     ) -> Result<(), String> {
-        self.focus_setup_inspector_tab(ctx, setup_idx, SetupTab::Stock);
-        self.execute_project_command_headless(ProjectCommand::SetSetupCarryover {
+        let cmd = ProjectCommand::SetSetupCarryover {
             setup_idx,
             carryover_from_setup_id,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Stock, false, cmd)
+            .map(|_| ())
     }
 
     /// Adds a shared keep-out region via the Project Browser / Keep-Out Inspector and returns its ID.
@@ -236,25 +290,19 @@ impl ChipCutterApp {
         radial_clearance_mm: Option<f64>,
         axial_clearance_mm: Option<f64>,
     ) -> Result<String, String> {
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        let out = self
-            .execute_project_command_headless(ProjectCommand::AddSharedKeepOut {
-                id,
-                name,
-                selections,
-                fixture_ids: Vec::new(),
-                radial_clearance: radial_clearance_mm.map(ParamLength::from_mm),
-                axial_clearance: axial_clearance_mm.map(ParamLength::from_mm),
-                suppressed: false,
-                insert_at: None,
-                link_to_op: None,
-            })
-            .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        match out {
-            CommandOutcome::SharedKeepOutAdded { region_id, .. } => Ok(region_id),
-            other => Err(format!("unexpected AddSharedKeepOut outcome: {other:?}")),
-        }
+        let cmd = ProjectCommand::AddSharedKeepOut {
+            id,
+            name,
+            selections,
+            fixture_ids: Vec::new(),
+            radial_clearance: radial_clearance_mm.map(ParamLength::from_mm),
+            axial_clearance: axial_clearance_mm.map(ParamLength::from_mm),
+            suppressed: false,
+            insert_at: None,
+            link_to_op: None,
+        };
+        let out = self.run_pane_cmd(ctx, WorkspacePane::CamBrowser, false, cmd)?;
+        extract_outcome!(out, CommandOutcome::SharedKeepOutAdded { region_id, .. } => region_id, "AddSharedKeepOut")
     }
 
     /// Updates a shared keep-out region's clearance or suppression via the Keep-Out Inspector.
@@ -265,16 +313,13 @@ impl ChipCutterApp {
         radial_clearance_mm: Option<f64>,
         suppressed: Option<bool>,
     ) -> Result<(), String> {
-        if let Some(region_idx) = self
+        let focus = self
             .project()
             .avoid_regions
             .iter()
             .position(|r| r.id == region_id)
-        {
-            self.set_inspector_focus(InspectorFocus::KeepOutRegion { region_idx });
-        }
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        self.execute_project_command_headless(ProjectCommand::UpdateSharedKeepOut {
+            .map(|region_idx| InspectorFocus::KeepOutRegion { region_idx });
+        let cmd = ProjectCommand::UpdateSharedKeepOut {
             region_id,
             name: None,
             selections: None,
@@ -282,10 +327,8 @@ impl ChipCutterApp {
             radial_clearance: radial_clearance_mm.map(|v| Some(ParamLength::from_mm(v))),
             axial_clearance: None,
             suppressed,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.focus_and_run_cmd(ctx, focus, false, cmd).map(|_| ())
     }
 
     /// Links or unlinks a shared keep-out region on an operation via the Operation Geometry Inspector.
@@ -297,16 +340,14 @@ impl ChipCutterApp {
         region_id: String,
         linked: bool,
     ) -> Result<(), String> {
-        self.focus_op_inspector_tab(ctx, setup_idx, op_idx, OperationTab::Geometry);
-        self.execute_project_command_headless(ProjectCommand::SetOperationKeepOutLink {
+        let cmd = ProjectCommand::SetOperationKeepOutLink {
             setup_idx,
             op_idx,
             region_id,
             linked,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_op_tab_cmd(ctx, setup_idx, op_idx, OperationTab::Geometry, cmd)
+            .map(|_| ())
     }
 
     /// Removes a shared keep-out region via the CAM Browser / Keep-Out Inspector.
@@ -315,11 +356,9 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         region_id: String,
     ) -> Result<(), String> {
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        self.execute_project_command_headless(ProjectCommand::RemoveSharedKeepOut { region_id })
-            .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        Ok(())
+        let cmd = ProjectCommand::RemoveSharedKeepOut { region_id };
+        self.run_pane_cmd(ctx, WorkspacePane::CamBrowser, false, cmd)
+            .map(|_| ())
     }
 
     /// Applies a shared keep-out region across all operations in `setup_idx` via the Setup Inspector.
@@ -330,16 +369,14 @@ impl ChipCutterApp {
         region_id: String,
         linked: bool,
     ) -> Result<(), String> {
-        self.focus_setup_inspector_tab(ctx, setup_idx, SetupTab::Fixtures);
-        self.execute_project_command_headless(ProjectCommand::SetSetupKeepOutForAllOps {
+        let cmd = ProjectCommand::SetSetupKeepOutForAllOps {
             setup_idx,
             region_id: Some(region_id),
             linked,
             avoid_all_fixtures: None,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Fixtures, false, cmd)
+            .map(|_| ())
     }
 
     /// Promotes an operation's local keep-out selections into a shared keep-out via the Operation
@@ -351,21 +388,13 @@ impl ChipCutterApp {
         op_idx: usize,
         name: Option<String>,
     ) -> Result<String, String> {
-        self.focus_op_inspector_tab(ctx, setup_idx, op_idx, OperationTab::Geometry);
-        let out = self
-            .execute_project_command_headless(ProjectCommand::PromoteLocalKeepOutToShared {
-                setup_idx,
-                op_idx,
-                name,
-            })
-            .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        match out {
-            CommandOutcome::LocalKeepOutPromotedToShared { region_id, .. } => Ok(region_id),
-            other => Err(format!(
-                "unexpected PromoteLocalKeepOutToShared outcome: {other:?}"
-            )),
-        }
+        let cmd = ProjectCommand::PromoteLocalKeepOutToShared {
+            setup_idx,
+            op_idx,
+            name,
+        };
+        let out = self.run_op_tab_cmd(ctx, setup_idx, op_idx, OperationTab::Geometry, cmd)?;
+        extract_outcome!(out, CommandOutcome::LocalKeepOutPromotedToShared { region_id, .. } => region_id, "PromoteLocalKeepOutToShared")
     }
 
     /// Detaches a linked shared keep-out back to local selections via the Operation Geometry Inspector.
@@ -376,15 +405,13 @@ impl ChipCutterApp {
         op_idx: usize,
         region_id: String,
     ) -> Result<(), String> {
-        self.focus_op_inspector_tab(ctx, setup_idx, op_idx, OperationTab::Geometry);
-        self.execute_project_command_headless(ProjectCommand::DetachSharedKeepOutToLocal {
+        let cmd = ProjectCommand::DetachSharedKeepOutToLocal {
             setup_idx,
             op_idx,
             region_id,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_op_tab_cmd(ctx, setup_idx, op_idx, OperationTab::Geometry, cmd)
+            .map(|_| ())
     }
 
     /// Applies an operation configuration edit via the Operation Passes Inspector.
@@ -396,17 +423,15 @@ impl ChipCutterApp {
         operation: Operation,
         undo_label: Option<String>,
     ) -> Result<(), String> {
-        self.focus_op_inspector_tab(ctx, setup_idx, op_idx, OperationTab::Passes);
-        self.execute_project_command_headless(ProjectCommand::UpdateOperationConfig {
+        let cmd = ProjectCommand::UpdateOperationConfig {
             setup_idx,
             op_idx,
             operation: Box::new(operation),
             undo_label,
             embed_tools: Vec::new(),
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_op_tab_cmd(ctx, setup_idx, op_idx, OperationTab::Passes, cmd)
+            .map(|_| ())
     }
 
     /// Assigns a cutter to an operation via the Operation Tool Inspector.
@@ -417,23 +442,15 @@ impl ChipCutterApp {
         op_idx: usize,
         tool: Tool,
     ) -> Result<(ToolId, String), String> {
-        self.focus_op_inspector_tab(ctx, setup_idx, op_idx, OperationTab::Tool);
-        let out = self
-            .execute_project_command_headless(ProjectCommand::AssignOperationTool {
-                setup_idx,
-                op_idx,
-                tool,
-                preset_id: None,
-                clear_feed_overrides: false,
-            })
-            .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        match out {
-            CommandOutcome::OperationToolAssigned {
-                tool_id, preset_id, ..
-            } => Ok((tool_id, preset_id)),
-            other => Err(format!("unexpected AssignOperationTool outcome: {other:?}")),
-        }
+        let cmd = ProjectCommand::AssignOperationTool {
+            setup_idx,
+            op_idx,
+            tool,
+            preset_id: None,
+            clear_feed_overrides: false,
+        };
+        let out = self.run_op_tab_cmd(ctx, setup_idx, op_idx, OperationTab::Tool, cmd)?;
+        extract_outcome!(out, CommandOutcome::OperationToolAssigned { tool_id, preset_id, .. } => (tool_id, preset_id), "AssignOperationTool")
     }
 
     /// Replaces/edits an operation's machining geometry selections via the Operation Geometry Inspector.
@@ -446,17 +463,15 @@ impl ChipCutterApp {
         mode: SelectionEditMode,
         items: Vec<GeometrySelectionItem>,
     ) -> Result<(), String> {
-        self.focus_op_inspector_tab(ctx, setup_idx, op_idx, OperationTab::Geometry);
-        self.execute_project_command_headless(ProjectCommand::SetOperationSelections {
+        let cmd = ProjectCommand::SetOperationSelections {
             setup_idx,
             op_idx,
             target,
             mode,
             items,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_op_tab_cmd(ctx, setup_idx, op_idx, OperationTab::Geometry, cmd)
+            .map(|_| ())
     }
 
     /// Configures holding tabs (including manual anchors) via the Operation Passes Inspector.
@@ -469,18 +484,16 @@ impl ChipCutterApp {
         placement: Option<TabPlacementMode>,
         manual_anchors: Option<Vec<ManualTabAnchor>>,
     ) -> Result<(), String> {
-        self.focus_op_inspector_tab(ctx, setup_idx, op_idx, OperationTab::Passes);
-        self.execute_project_command_headless(ProjectCommand::SetOperationHoldingTabs {
+        let cmd = ProjectCommand::SetOperationHoldingTabs {
             setup_idx,
             op_idx,
             enabled,
             placement,
             manual_anchors,
             undo_label: Some("Place Manual Holding Tab".to_string()),
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_op_tab_cmd(ctx, setup_idx, op_idx, OperationTab::Passes, cmd)
+            .map(|_| ())
     }
 
     // ── Workholding & Placement UI Actions (Setup Fixtures / WCS / Placement Inspector) ──────────
@@ -494,16 +507,14 @@ impl ChipCutterApp {
         fixture: FixtureBody,
     ) -> Result<(), String> {
         self.set_selected_fixture_idx(Some(fixture_idx));
-        self.focus_setup_inspector_tab(ctx, setup_idx, SetupTab::Fixtures);
-        self.execute_project_command_headless(ProjectCommand::UpdateFixture {
+        let cmd = ProjectCommand::UpdateFixture {
             setup_idx,
             fixture_idx,
             fixture: Box::new(fixture),
             undo_label: None,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Fixtures, false, cmd)
+            .map(|_| ())
     }
 
     /// Removes a workholding fixture via the Setup Fixtures Inspector.
@@ -513,14 +524,12 @@ impl ChipCutterApp {
         setup_idx: usize,
         fixture_idx: usize,
     ) -> Result<(), String> {
-        self.focus_setup_inspector_tab(ctx, setup_idx, SetupTab::Fixtures);
-        self.execute_project_command_headless(ProjectCommand::RemoveFixture {
+        let cmd = ProjectCommand::RemoveFixture {
             setup_idx,
             fixture_idx,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Fixtures, false, cmd)
+            .map(|_| ())
     }
 
     /// Duplicates a workholding fixture via the Setup Fixtures Inspector.
@@ -530,22 +539,12 @@ impl ChipCutterApp {
         setup_idx: usize,
         fixture_idx: usize,
     ) -> Result<(usize, String), String> {
-        self.focus_setup_inspector_tab(ctx, setup_idx, SetupTab::Fixtures);
-        let out = self
-            .execute_project_command_headless(ProjectCommand::DuplicateFixture {
-                setup_idx,
-                fixture_idx,
-            })
-            .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        match out {
-            CommandOutcome::FixtureDuplicated {
-                new_idx,
-                new_fixture_id,
-                ..
-            } => Ok((new_idx, new_fixture_id)),
-            other => Err(format!("unexpected DuplicateFixture outcome: {other:?}")),
-        }
+        let cmd = ProjectCommand::DuplicateFixture {
+            setup_idx,
+            fixture_idx,
+        };
+        let out = self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Fixtures, false, cmd)?;
+        extract_outcome!(out, CommandOutcome::FixtureDuplicated { new_idx, new_fixture_id, .. } => (new_idx, new_fixture_id), "DuplicateFixture")
     }
 
     /// Reorders a workholding fixture via the Setup Fixtures Inspector.
@@ -556,15 +555,13 @@ impl ChipCutterApp {
         from_idx: usize,
         to_slot: usize,
     ) -> Result<(), String> {
-        self.focus_setup_inspector_tab(ctx, setup_idx, SetupTab::Fixtures);
-        self.execute_project_command_headless(ProjectCommand::ReorderFixture {
+        let cmd = ProjectCommand::ReorderFixture {
             setup_idx,
             from_idx,
             to_slot,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Fixtures, false, cmd)
+            .map(|_| ())
     }
 
     /// Updates a dowel pin on a modular fixture plate via the Setup Fixtures Inspector.
@@ -578,17 +575,15 @@ impl ChipCutterApp {
         snap_to_nearest_valid: bool,
     ) -> Result<(), String> {
         self.set_selected_fixture_idx(Some(fixture_idx));
-        self.focus_setup_inspector_tab(ctx, setup_idx, SetupTab::Fixtures);
-        self.execute_project_command_headless(ProjectCommand::UpdatePlateDowelPin {
+        let cmd = ProjectCommand::UpdatePlateDowelPin {
             setup_idx,
             fixture_idx,
             pin_idx,
             pin,
             snap_to_nearest_valid,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Fixtures, false, cmd)
+            .map(|_| ())
     }
 
     /// Removes hardware (pin or clamp) from a modular fixture plate via the Setup Fixtures Inspector.
@@ -600,15 +595,13 @@ impl ChipCutterApp {
         hardware_id: String,
     ) -> Result<(), String> {
         self.set_selected_fixture_idx(Some(fixture_idx));
-        self.focus_setup_inspector_tab(ctx, setup_idx, SetupTab::Fixtures);
-        self.execute_project_command_headless(ProjectCommand::RemovePlateHardware {
+        let cmd = ProjectCommand::RemovePlateHardware {
             setup_idx,
             fixture_idx,
             hardware_id,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Fixtures, false, cmd)
+            .map(|_| ())
     }
 
     /// Updates a setup part placement (including mirror/patch/grounding) via the Setup WCS Inspector.
@@ -627,29 +620,21 @@ impl ChipCutterApp {
         included: Option<bool>,
         z_ground: Option<ZGroundMode>,
     ) -> Result<SetupPartPlacement, String> {
-        self.focus_setup_inspector_tab(ctx, setup_idx, SetupTab::Wcs);
-        let out = self
-            .execute_project_command_with_context_headless(ProjectCommand::SetSetupPartPlacement {
-                setup_idx,
-                model_id,
-                body_index,
-                instance_id,
-                transform,
-                patch,
-                mirror_x,
-                mirror_y,
-                included,
-                z_ground,
-                undo_label: None,
-            })
-            .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        match out {
-            CommandOutcome::SetupPartPlacementUpdated { placement, .. } => Ok(placement),
-            other => Err(format!(
-                "unexpected SetSetupPartPlacement outcome: {other:?}"
-            )),
-        }
+        let cmd = ProjectCommand::SetSetupPartPlacement {
+            setup_idx,
+            model_id,
+            body_index,
+            instance_id,
+            transform,
+            patch,
+            mirror_x,
+            mirror_y,
+            included,
+            z_ground,
+            undo_label: None,
+        };
+        let out = self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Wcs, true, cmd)?;
+        extract_outcome!(out, CommandOutcome::SetupPartPlacementUpdated { placement, .. } => placement, "SetSetupPartPlacement")
     }
 
     /// Applies a setup model pose patch via the Setup WCS Inspector.
@@ -659,16 +644,14 @@ impl ChipCutterApp {
         setup_idx: usize,
         patch: ModelPosePatch,
     ) -> Result<(), String> {
-        self.focus_setup_inspector_tab(ctx, setup_idx, SetupTab::Wcs);
-        self.execute_project_command_with_context_headless(ProjectCommand::SetSetupModelPose {
+        let cmd = ProjectCommand::SetSetupModelPose {
             setup_idx,
             transform: None,
             patch: Some(patch),
             undo_label: None,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Wcs, true, cmd)
+            .map(|_| ())
     }
 
     /// Applies one or more part pattern specs via the Setup WCS/Placement Inspector.
@@ -679,15 +662,13 @@ impl ChipCutterApp {
         specs: Vec<PartPatternSpec>,
         undo_label: Option<String>,
     ) -> Result<(), String> {
-        self.focus_setup_inspector_tab(ctx, setup_idx, SetupTab::Wcs);
-        self.execute_project_command_with_context_headless(ProjectCommand::ApplyPartPattern {
+        let cmd = ProjectCommand::ApplyPartPattern {
             setup_idx,
             specs,
             undo_label,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Wcs, true, cmd)
+            .map(|_| ())
     }
 
     // ── Project Properties, Tool Library, & 2D Sketch UI Actions ─────────────────────────────────
@@ -705,24 +686,19 @@ impl ChipCutterApp {
         sync_setups: bool,
         apply_matching_presets: bool,
     ) -> Result<(), String> {
-        self.set_inspector_focus(InspectorFocus::Project);
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        self.execute_project_command_with_context_headless(
-            ProjectCommand::UpdateProjectProperties {
-                name,
-                display_units,
-                workpiece_material,
-                machine_id,
-                machine_definition,
-                sync_setups,
-                apply_matching_presets,
-                undo_label: Some("Update Project Properties".to_string()),
-                undo_coalesce_key: None,
-            },
-        )
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        let cmd = ProjectCommand::UpdateProjectProperties {
+            name,
+            display_units,
+            workpiece_material,
+            machine_id,
+            machine_definition,
+            sync_setups,
+            apply_matching_presets,
+            undo_label: Some("Update Project Properties".to_string()),
+            undo_coalesce_key: None,
+        };
+        self.focus_and_run_cmd(ctx, Some(InspectorFocus::Project), true, cmd)
+            .map(|_| ())
     }
 
     /// Switches workpiece material and applies matching cutting presets via the Project Properties panel.
@@ -731,17 +707,12 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         workpiece_material: Option<ProjectMaterialSelection>,
     ) -> Result<(), String> {
-        self.set_inspector_focus(InspectorFocus::Project);
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        self.execute_project_command_with_context_headless(
-            ProjectCommand::ApplyMatchingMaterialPresets {
-                workpiece_material,
-                undo_label: Some("Apply Matching Material Presets".to_string()),
-            },
-        )
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        let cmd = ProjectCommand::ApplyMatchingMaterialPresets {
+            workpiece_material,
+            undo_label: Some("Apply Matching Material Presets".to_string()),
+        };
+        self.focus_and_run_cmd(ctx, Some(InspectorFocus::Project), true, cmd)
+            .map(|_| ())
     }
 
     /// Swaps the active project machine and reconciles tool assignments via the Project Properties panel.
@@ -754,19 +725,16 @@ impl ChipCutterApp {
         choices: BTreeMap<ToolId, SwapToolChoice>,
         prune_unused: bool,
     ) -> Result<(), String> {
-        self.set_inspector_focus(InspectorFocus::Project);
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        self.execute_project_command_with_context_headless(ProjectCommand::SwapProjectMachine {
+        let cmd = ProjectCommand::SwapProjectMachine {
             target_machine_id,
             target_machine_definition,
             sync_setups,
             choices,
             prune_unused,
             undo_label: Some("Swap Project Machine".to_string()),
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.focus_and_run_cmd(ctx, Some(InspectorFocus::Project), true, cmd)
+            .map(|_| ())
     }
 
     /// Adds a tool to the project tool library via the Tool Library modal.
@@ -775,20 +743,14 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         tool: Tool,
     ) -> Result<ToolId, String> {
-        self.open_tool_library_modal();
-        self.pump_headless_modals_frame(ctx);
-        let out = self
-            .execute_project_command_with_context_headless(ProjectCommand::AddProjectTool {
+        let out = self.run_modal_cmd(
+            ctx,
+            ProjectCommand::AddProjectTool {
                 tool: Box::new(tool),
                 undo_label: Some("Add Project Tool".to_string()),
-            })
-            .map_err(|e| e.to_string());
-        self.pump_headless_modals_frame(ctx);
-        self.close_all_modals();
-        match out? {
-            CommandOutcome::ProjectToolAdded { tool_id, .. } => Ok(tool_id),
-            other => Err(format!("unexpected AddProjectTool outcome: {other:?}")),
-        }
+            },
+        )?;
+        extract_outcome!(out, CommandOutcome::ProjectToolAdded { tool_id, .. } => tool_id, "AddProjectTool")
     }
 
     /// Updates a project tool via the Project Tool Inspector / Tool Library modal.
@@ -798,19 +760,19 @@ impl ChipCutterApp {
         tool_id: ToolId,
         tool: Tool,
     ) -> Result<(), String> {
-        if let Some(tool_idx) = self.project().tools.iter().position(|t| t.id == tool_id) {
-            self.set_inspector_focus(InspectorFocus::ProjectTool { tool_idx });
-        }
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        self.execute_project_command_with_context_headless(ProjectCommand::UpdateProjectTool {
+        let focus = self
+            .project()
+            .tools
+            .iter()
+            .position(|t| t.id == tool_id)
+            .map(|tool_idx| InspectorFocus::ProjectTool { tool_idx });
+        let cmd = ProjectCommand::UpdateProjectTool {
             tool_id,
             tool: Box::new(tool),
             undo_label: Some("Update Project Tool".to_string()),
             undo_coalesce_key: None,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.focus_and_run_cmd(ctx, focus, true, cmd).map(|_| ())
     }
 
     /// Synchronizes global tools into the project tool library via the Tool Library modal.
@@ -821,20 +783,13 @@ impl ChipCutterApp {
         overwrite_existing: bool,
         prune_unused: bool,
     ) -> Result<(), String> {
-        self.open_tool_library_modal();
-        self.pump_headless_modals_frame(ctx);
-        let res = self
-            .execute_project_command_with_context_headless(ProjectCommand::SyncProjectTools {
-                tools,
-                overwrite_existing,
-                prune_unused,
-                undo_label: Some("Sync Project Tools".to_string()),
-            })
-            .map(|_| ())
-            .map_err(|e| e.to_string());
-        self.pump_headless_modals_frame(ctx);
-        self.close_all_modals();
-        res
+        let cmd = ProjectCommand::SyncProjectTools {
+            tools,
+            overwrite_existing,
+            prune_unused,
+            undo_label: Some("Sync Project Tools".to_string()),
+        };
+        self.run_modal_cmd(ctx, cmd).map(|_| ())
     }
 
     /// Removes a tool from the project tool library via the Tool Library modal.
@@ -844,18 +799,8 @@ impl ChipCutterApp {
         tool_id: ToolId,
         force: bool,
     ) -> Result<(), String> {
-        self.open_tool_library_modal();
-        self.pump_headless_modals_frame(ctx);
-        let res = self
-            .execute_project_command_with_context_headless(ProjectCommand::RemoveProjectTool {
-                tool_id,
-                force,
-            })
+        self.run_modal_cmd(ctx, ProjectCommand::RemoveProjectTool { tool_id, force })
             .map(|_| ())
-            .map_err(|e| e.to_string());
-        self.pump_headless_modals_frame(ctx);
-        self.close_all_modals();
-        res
     }
 
     /// Prunes unused tools from the project tool library via the Tool Library modal.
@@ -863,19 +808,13 @@ impl ChipCutterApp {
         &mut self,
         ctx: &egui::Context,
     ) -> Result<(), String> {
-        self.open_tool_library_modal();
-        self.pump_headless_modals_frame(ctx);
-        let res = self
-            .execute_project_command_with_context_headless(
-                ProjectCommand::PruneUnusedProjectTools {
-                    undo_label: Some("Prune Unused Tools".to_string()),
-                },
-            )
-            .map(|_| ())
-            .map_err(|e| e.to_string());
-        self.pump_headless_modals_frame(ctx);
-        self.close_all_modals();
-        res
+        self.run_modal_cmd(
+            ctx,
+            ProjectCommand::PruneUnusedProjectTools {
+                undo_label: Some("Prune Unused Tools".to_string()),
+            },
+        )
+        .map(|_| ())
     }
 
     /// Upserts a cutting preset on a project tool via the Tool Library modal.
@@ -885,21 +824,12 @@ impl ChipCutterApp {
         tool_id: ToolId,
         preset: CuttingPreset,
     ) -> Result<(), String> {
-        self.open_tool_library_modal();
-        self.pump_headless_modals_frame(ctx);
-        let res = self
-            .execute_project_command_with_context_headless(
-                ProjectCommand::UpsertProjectToolPreset {
-                    tool_id,
-                    preset: Box::new(preset),
-                    undo_label: Some("Upsert Cutting Preset".to_string()),
-                },
-            )
-            .map(|_| ())
-            .map_err(|e| e.to_string());
-        self.pump_headless_modals_frame(ctx);
-        self.close_all_modals();
-        res
+        let cmd = ProjectCommand::UpsertProjectToolPreset {
+            tool_id,
+            preset: Box::new(preset),
+            undo_label: Some("Upsert Cutting Preset".to_string()),
+        };
+        self.run_modal_cmd(ctx, cmd).map(|_| ())
     }
 
     /// Adds a 2D sketch layer (optionally with an initial 2D transform) via the CAM Browser /
@@ -910,23 +840,13 @@ impl ChipCutterApp {
         sketch: SketchLayer,
         initial_transform: Option<SketchTransform2D>,
     ) -> Result<(usize, String), String> {
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        let out = self
-            .execute_project_command_with_context_headless(ProjectCommand::AddSketch {
-                sketch: Box::new(sketch),
-                initial_transform,
-                undo_label: Some("Add Sketch".to_string()),
-            })
-            .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        match out {
-            CommandOutcome::SketchAdded {
-                sketch_idx,
-                sketch_id,
-                ..
-            } => Ok((sketch_idx, sketch_id)),
-            other => Err(format!("unexpected AddSketch outcome: {other:?}")),
-        }
+        let cmd = ProjectCommand::AddSketch {
+            sketch: Box::new(sketch),
+            initial_transform,
+            undo_label: Some("Add Sketch".to_string()),
+        };
+        let out = self.run_pane_cmd(ctx, WorkspacePane::CamBrowser, true, cmd)?;
+        extract_outcome!(out, CommandOutcome::SketchAdded { sketch_idx, sketch_id, .. } => (sketch_idx, sketch_id), "AddSketch")
     }
 
     /// Appends a typed sketch entity entry to `sketch_idx` via the Sketch Inspector.
@@ -936,20 +856,17 @@ impl ChipCutterApp {
         sketch_idx: usize,
         entry: SketchEntityEntry,
     ) -> Result<(), String> {
-        if sketch_idx < self.project().sketches.len() {
-            self.set_inspector_focus(InspectorFocus::Sketch { sketch_idx });
-        }
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        self.execute_project_command_with_context_headless(ProjectCommand::AddSketchEntity {
-            sketch_idx,
-            entity: SketchEntityInsert::Entry {
-                entry: Box::new(entry),
+        self.run_sketch_cmd(
+            ctx,
+            Some(sketch_idx),
+            ProjectCommand::AddSketchEntity {
+                sketch_idx,
+                entity: SketchEntityInsert::Entry {
+                    entry: Box::new(entry),
+                },
+                undo_label: Some("Add Sketch Entity".to_string()),
             },
-            undo_label: Some("Add Sketch Entity".to_string()),
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        )
     }
 
     /// Translates `entity_idx` inside `sketch_idx` via the Sketch Inspector.
@@ -961,21 +878,18 @@ impl ChipCutterApp {
         dx: f64,
         dy: f64,
     ) -> Result<(), String> {
-        if sketch_idx < self.project().sketches.len() {
-            self.set_inspector_focus(InspectorFocus::Sketch { sketch_idx });
-        }
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        self.execute_project_command_with_context_headless(ProjectCommand::MoveSketchEntity {
-            sketch_idx,
-            entity_idx,
-            dx,
-            dy,
-            undo_label: Some("Move Sketch Entity".to_string()),
-            undo_coalesce_key: None,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        self.run_sketch_cmd(
+            ctx,
+            Some(sketch_idx),
+            ProjectCommand::MoveSketchEntity {
+                sketch_idx,
+                entity_idx,
+                dx,
+                dy,
+                undo_label: Some("Move Sketch Entity".to_string()),
+                undo_coalesce_key: None,
+            },
+        )
     }
 
     /// Updates sketch metadata (name, visibility, cut depth, or planar anchor) via the Sketch Inspector.
@@ -989,22 +903,19 @@ impl ChipCutterApp {
         cut_depth_default: Option<ParamLength>,
         anchor: Option<SketchAnchor>,
     ) -> Result<(), String> {
-        if sketch_idx < self.project().sketches.len() {
-            self.set_inspector_focus(InspectorFocus::Sketch { sketch_idx });
-        }
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        self.execute_project_command_with_context_headless(ProjectCommand::UpdateSketchMetadata {
-            sketch_idx,
-            name,
-            visible,
-            cut_depth_default,
-            anchor,
-            undo_label: Some("Update Sketch Metadata".to_string()),
-            undo_coalesce_key: None,
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        self.run_sketch_cmd(
+            ctx,
+            Some(sketch_idx),
+            ProjectCommand::UpdateSketchMetadata {
+                sketch_idx,
+                name,
+                visible,
+                cut_depth_default,
+                anchor,
+                undo_label: Some("Update Sketch Metadata".to_string()),
+                undo_coalesce_key: None,
+            },
+        )
     }
 
     /// Transforms an entire sketch layer via the Sketch Inspector Transform card.
@@ -1014,18 +925,15 @@ impl ChipCutterApp {
         sketch_idx: usize,
         transform: SketchTransform2D,
     ) -> Result<(), String> {
-        if sketch_idx < self.project().sketches.len() {
-            self.set_inspector_focus(InspectorFocus::Sketch { sketch_idx });
-        }
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        self.execute_project_command_with_context_headless(ProjectCommand::TransformSketchLayer {
-            sketch_idx,
-            transform,
-            undo_label: Some("Transform Sketch Layer".to_string()),
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        self.run_sketch_cmd(
+            ctx,
+            Some(sketch_idx),
+            ProjectCommand::TransformSketchLayer {
+                sketch_idx,
+                transform,
+                undo_label: Some("Transform Sketch Layer".to_string()),
+            },
+        )
     }
 
     /// Rebuilds sketch regions via the Sketch Inspector Rebuild action.
@@ -1034,17 +942,14 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         sketch_idx: Option<usize>,
     ) -> Result<(), String> {
-        if let Some(idx) = sketch_idx.filter(|&i| i < self.project().sketches.len()) {
-            self.set_inspector_focus(InspectorFocus::Sketch { sketch_idx: idx });
-        }
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        self.execute_project_command_with_context_headless(ProjectCommand::RebuildSketches {
+        self.run_sketch_cmd(
+            ctx,
             sketch_idx,
-            undo_label: Some("Rebuild Sketches".to_string()),
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+            ProjectCommand::RebuildSketches {
+                sketch_idx,
+                undo_label: Some("Rebuild Sketches".to_string()),
+            },
+        )
     }
 
     // ── CAD Model Management UI Actions (CamBrowser & Model Inspector) ───────────────────────────
@@ -1057,26 +962,16 @@ impl ChipCutterApp {
         explicit_id: Option<String>,
         upsert: bool,
     ) -> Result<(String, usize), String> {
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        let out = self
-            .execute_project_command_headless(ProjectCommand::AddModel {
-                entry,
-                explicit_id,
-                insert_at: None,
-                upsert,
-                record_undo: true,
-                undo_label: Some("Add Model".to_string()),
-            })
-            .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        match out {
-            CommandOutcome::ModelAdded {
-                model_id,
-                model_count,
-                ..
-            } => Ok((model_id, model_count)),
-            other => Err(format!("unexpected AddModel outcome: {other:?}")),
-        }
+        let cmd = ProjectCommand::AddModel {
+            entry,
+            explicit_id,
+            insert_at: None,
+            upsert,
+            record_undo: true,
+            undo_label: Some("Add Model".to_string()),
+        };
+        let out = self.run_pane_cmd(ctx, WorkspacePane::CamBrowser, false, cmd)?;
+        extract_outcome!(out, CommandOutcome::ModelAdded { model_id, model_count, .. } => (model_id, model_count), "AddModel")
     }
 
     /// Removes a model entry by ID via the CAM Browser Models section.
@@ -1085,19 +980,13 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         model_id: String,
     ) -> Result<(String, usize), String> {
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        let out = self
-            .execute_project_command_headless(ProjectCommand::RemoveModel { model_id })
-            .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::CamBrowser);
-        match out {
-            CommandOutcome::ModelRemoved {
-                model_id,
-                remaining_models,
-                ..
-            } => Ok((model_id, remaining_models)),
-            other => Err(format!("unexpected RemoveModel outcome: {other:?}")),
-        }
+        let out = self.run_pane_cmd(
+            ctx,
+            WorkspacePane::CamBrowser,
+            false,
+            ProjectCommand::RemoveModel { model_id },
+        )?;
+        extract_outcome!(out, CommandOutcome::ModelRemoved { model_id, remaining_models, .. } => (model_id, remaining_models), "RemoveModel")
     }
 
     /// Transforms a model entry via the Model Inspector.
@@ -1107,18 +996,14 @@ impl ChipCutterApp {
         model_idx: usize,
         transform: ModelTransform,
     ) -> Result<(), String> {
-        if model_idx < self.project().models.len() {
-            self.set_inspector_focus(InspectorFocus::Model { model_idx });
-        }
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        self.execute_project_command_headless(ProjectCommand::TransformModel {
+        let focus = (model_idx < self.project().models.len())
+            .then_some(InspectorFocus::Model { model_idx });
+        let cmd = ProjectCommand::TransformModel {
             model_idx,
             transform,
             undo_label: Some("Transform Model".to_string()),
-        })
-        .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        Ok(())
+        };
+        self.focus_and_run_cmd(ctx, focus, false, cmd).map(|_| ())
     }
 
     /// Updates a model entry's role or unit override via the Model Inspector.
@@ -1129,22 +1014,15 @@ impl ChipCutterApp {
         role: Option<ModelRole>,
         unit_override: Option<Option<MeshUnitKind>>,
     ) -> Result<bool, String> {
-        if model_idx < self.project().models.len() {
-            self.set_inspector_focus(InspectorFocus::Model { model_idx });
-        }
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        let out = self
-            .execute_project_command_headless(ProjectCommand::UpdateModelMetadata {
-                model_idx,
-                role,
-                unit_override,
-                undo_label: Some("Update Model Metadata".to_string()),
-            })
-            .map_err(|e| e.to_string())?;
-        self.pump_headless_pane_frame(ctx, WorkspacePane::Inspector);
-        match out {
-            CommandOutcome::ModelMetadataUpdated { changed, .. } => Ok(changed),
-            other => Err(format!("unexpected UpdateModelMetadata outcome: {other:?}")),
-        }
+        let focus = (model_idx < self.project().models.len())
+            .then_some(InspectorFocus::Model { model_idx });
+        let cmd = ProjectCommand::UpdateModelMetadata {
+            model_idx,
+            role,
+            unit_override,
+            undo_label: Some("Update Model Metadata".to_string()),
+        };
+        let out = self.focus_and_run_cmd(ctx, focus, false, cmd)?;
+        extract_outcome!(out, CommandOutcome::ModelMetadataUpdated { changed, .. } => changed, "UpdateModelMetadata")
     }
 }

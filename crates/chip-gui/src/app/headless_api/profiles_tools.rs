@@ -79,6 +79,26 @@ fn find_text_center_in_shapes(
 }
 
 impl ChipCutterApp {
+    fn exec_machine_lib_cmd(
+        &self,
+        config_dir: &Path,
+        cmd: MachineLibraryCommand,
+    ) -> Result<MachineLibraryOutcome, MachineStorageError> {
+        let mut session =
+            MachineLibrarySession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
+        session.execute(cmd).map_err(map_machine_lib_err)
+    }
+
+    fn exec_post_lib_cmd(
+        &self,
+        config_dir: &Path,
+        cmd: PostProfileCommand,
+    ) -> Result<PostProfileOutcome, PostError> {
+        let mut session =
+            PostProfileSession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
+        session.execute(cmd).map_err(map_post_lib_err)
+    }
+
     fn upsert_custom_machine(&mut self, machine: &MachineDefinition, select_if_inserted: bool) {
         if let Some(existing) = self
             .machines
@@ -159,15 +179,14 @@ impl ChipCutterApp {
         new_name: &str,
         config_dir: &Path,
     ) -> Result<MachineDefinition, MachineStorageError> {
-        let mut session =
-            MachineLibrarySession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
-        let out = session
-            .execute(MachineLibraryCommand::CloneMachine {
+        let out = self.exec_machine_lib_cmd(
+            config_dir,
+            MachineLibraryCommand::CloneMachine {
                 source_id: source_id.to_string(),
                 new_id: Some(new_id.to_string()),
                 new_name: Some(new_name.to_string()),
-            })
-            .map_err(map_machine_lib_err)?;
+            },
+        )?;
         let MachineLibraryOutcome::MachineCloned { machine, .. } = out else {
             unreachable!("CloneMachine always yields MachineCloned");
         };
@@ -193,13 +212,12 @@ impl ChipCutterApp {
         machine: &MachineDefinition,
         config_dir: &Path,
     ) -> Result<PathBuf, MachineStorageError> {
-        let mut session =
-            MachineLibrarySession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
-        let out = session
-            .execute(MachineLibraryCommand::SaveUserMachine {
+        let out = self.exec_machine_lib_cmd(
+            config_dir,
+            MachineLibraryCommand::SaveUserMachine {
                 machine: Box::new(machine.clone()),
-            })
-            .map_err(map_machine_lib_err)?;
+            },
+        )?;
         let MachineLibraryOutcome::MachineSaved {
             machine: saved,
             persisted_path,
@@ -219,11 +237,10 @@ impl ChipCutterApp {
         id: &str,
         config_dir: &Path,
     ) -> Result<(), MachineStorageError> {
-        let mut session =
-            MachineLibrarySession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
-        let _ = session
-            .execute(MachineLibraryCommand::DeleteUserMachine { id: id.to_string() })
-            .map_err(map_machine_lib_err)?;
+        let _ = self.exec_machine_lib_cmd(
+            config_dir,
+            MachineLibraryCommand::DeleteUserMachine { id: id.to_string() },
+        )?;
         self.machines
             .retain(|m| m.is_builtin || !m.id.eq_ignore_ascii_case(id));
         if self.modals.machine_manager.selected_idx >= self.machines.len() {
@@ -262,14 +279,13 @@ impl ChipCutterApp {
         src: &Path,
         config_dir: &Path,
     ) -> Result<MachineDefinition, MachineStorageError> {
-        let mut session =
-            MachineLibrarySession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
-        let out = session
-            .execute(MachineLibraryCommand::ImportMachine {
+        let out = self.exec_machine_lib_cmd(
+            config_dir,
+            MachineLibraryCommand::ImportMachine {
                 source_path: src.to_path_buf(),
                 id_override: None,
-            })
-            .map_err(map_machine_lib_err)?;
+            },
+        )?;
         let MachineLibraryOutcome::MachineImported { machine, .. } = out else {
             unreachable!("ImportMachine always yields MachineImported");
         };
@@ -338,13 +354,12 @@ impl ChipCutterApp {
         profile: &PostProfile,
         config_dir: &Path,
     ) -> Result<PathBuf, PostError> {
-        let mut session =
-            PostProfileSession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
-        let out = session
-            .execute(PostProfileCommand::SaveUserPostProfile {
+        let out = self.exec_post_lib_cmd(
+            config_dir,
+            PostProfileCommand::SaveUserPostProfile {
                 profile: Box::new(profile.clone()),
-            })
-            .map_err(map_post_lib_err)?;
+            },
+        )?;
         let PostProfileOutcome::ProfileSaved {
             profile: saved,
             persisted_path,
@@ -364,11 +379,10 @@ impl ChipCutterApp {
         id: &str,
         config_dir: &Path,
     ) -> Result<(), PostError> {
-        let mut session =
-            PostProfileSession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
-        let _ = session
-            .execute(PostProfileCommand::DeleteUserPostProfile { id: id.to_string() })
-            .map_err(map_post_lib_err)?;
+        let _ = self.exec_post_lib_cmd(
+            config_dir,
+            PostProfileCommand::DeleteUserPostProfile { id: id.to_string() },
+        )?;
         if let Some(tab) = self.tab_manager.active_tab_mut() {
             let profiles = tab.gcode_panel.available_profiles_mut();
             profiles.retain(|p| p.is_builtin || !p.id.eq_ignore_ascii_case(id));
@@ -410,13 +424,12 @@ impl ChipCutterApp {
         src: &Path,
         config_dir: &Path,
     ) -> Result<PostProfile, PostError> {
-        let mut session =
-            PostProfileSession::load(Some(config_dir.to_path_buf()), self.active_project_dir());
-        let out = session
-            .execute(PostProfileCommand::ImportPostProfile {
+        let out = self.exec_post_lib_cmd(
+            config_dir,
+            PostProfileCommand::ImportPostProfile {
                 source_path: src.to_path_buf(),
-            })
-            .map_err(map_post_lib_err)?;
+            },
+        )?;
         let PostProfileOutcome::ProfileImported { profile, .. } = out else {
             unreachable!("ImportPostProfile always yields ProfileImported");
         };
@@ -570,38 +583,24 @@ impl ChipCutterApp {
         let Some(pos) = button_pos else {
             return false;
         };
-        let press_input = egui::RawInput {
-            screen_rect: Some(screen_rect),
-            events: vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-            ..Default::default()
-        };
-        let _ = ctx.run_ui(press_input, |ui| {
-            self.show_machine_library_drift_modal(ui.ctx());
-        });
-        let release_input = egui::RawInput {
-            screen_rect: Some(screen_rect),
-            events: vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-            ..Default::default()
-        };
-        let _ = ctx.run_ui(release_input, |ui| {
-            self.show_machine_library_drift_modal(ui.ctx());
-        });
+        for pressed in [true, false] {
+            let input = egui::RawInput {
+                screen_rect: Some(screen_rect),
+                events: vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| {
+                self.show_machine_library_drift_modal(ui.ctx());
+            });
+        }
         self.modals.machine_library_drift_prompt.is_none()
     }
 
@@ -639,18 +638,15 @@ impl ChipCutterApp {
                 )
             })?;
 
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        tab.execute_command(ProjectCommand::AssignOperationTool {
-            setup_idx,
-            op_idx,
-            tool,
-            preset_id: None,
-            clear_feed_overrides: false,
-        })
-        .map_err(|e| e.to_string())?;
+        self.active_tab_mut_checked()?
+            .execute_command(ProjectCommand::AssignOperationTool {
+                setup_idx,
+                op_idx,
+                tool,
+                preset_id: None,
+                clear_feed_overrides: false,
+            })
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 

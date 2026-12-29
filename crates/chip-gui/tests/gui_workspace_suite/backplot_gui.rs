@@ -1,5 +1,4 @@
-#![deny(unsafe_code)]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! Standalone G-code Backplot Mode GUI isolation & 10-frame layout stability tests.
 
 use std::time::Duration;
 
@@ -14,26 +13,7 @@ use chip_machines::load_available_machines;
 use chip_sim::{SimComputeBackendChoice, SimIssueKind};
 use chip_tools::default_starter_tool_library;
 
-const BANNED_UNICODE_GLYPHS: &[char] = &['☑', '☐', '▾', '▸', '↳', '✓'];
-
-fn collect_all_rendered_text(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
-    fn visit(shape: &egui::Shape, out: &mut Vec<String>) {
-        match shape {
-            egui::Shape::Text(ts) => out.push(ts.galley.text().to_string()),
-            egui::Shape::Vec(v) => {
-                for s in v {
-                    visit(s, out);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    for cs in shapes {
-        visit(&cs.shape, &mut out);
-    }
-    out
-}
+use crate::common::{assert_no_banned_glyphs, assert_rects_stable, pump_frame};
 
 #[test]
 fn backplot_mode_isolates_project_synchronizes_cutter_and_highlights_lines() {
@@ -80,7 +60,6 @@ M30
         .clone();
     assert_eq!(crash_diag.source_line, Some(7));
 
-    // Jump to diagnostic: syncs active line to 7 and moves 3D cutter to crash move
     app.jump_to_backplot_diagnostic(&crash_diag);
     assert_eq!(app.backplot().active_line, Some(7));
     let crash_tip = app
@@ -88,7 +67,6 @@ M30
         .active_cutter_tip_wcs()
         .expect("cutter tip must be available");
 
-    // Pick another G-code motion line (line 6: G1 X20 Y0 F800): syncs active line and updates cutter position
     app.jump_to_backplot_line(6);
     assert_eq!(app.backplot().active_line, Some(6));
     let line6_tip = app
@@ -100,7 +78,6 @@ M30
         "picking a different motion line must move 3D cutter position: crash={crash_tip:?}, line6={line6_tip:?}"
     );
 
-    // Return to CAM Project: leaves project completely unmutated and clean
     app.exit_gcode_backplot_mode();
     assert_eq!(app.workspace_mode(), WorkspaceMode::CamProject);
     assert_eq!(app.project().project_name, initial_name);
@@ -130,18 +107,17 @@ M30
     let tools = default_starter_tool_library();
     let machines = load_available_machines(None);
     let logs = vec!["Backplot stability check".to_string()];
-    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
 
-    let mut inspector_rects: Vec<egui::Rect> = Vec::new();
-    let mut preview_rects: Vec<egui::Rect> = Vec::new();
-    let mut diag_rects: Vec<egui::Rect> = Vec::new();
+    let mut inspector_rects = Vec::with_capacity(10);
+    let mut preview_rects = Vec::with_capacity(10);
+    let mut diag_rects = Vec::with_capacity(10);
 
     for frame in 0..10 {
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(screen),
-                ..Default::default()
-            },
+        let texts = pump_frame(
+            &ctx,
+            egui::vec2(1280.0, 800.0),
+            frame as f64 * 0.016,
+            Vec::new(),
             |ui| {
                 let insp_resp = egui::Panel::right("bp_test_inspector")
                     .default_size(320.0)
@@ -167,33 +143,10 @@ M30
                 preview_rects.push(prev_resp.response.rect);
             },
         );
-        out.textures_delta.clear();
-
-        // Assert zero banned Unicode glyphs in all rendered text on every frame
-        for text in collect_all_rendered_text(&out.shapes) {
-            for &ch in BANNED_UNICODE_GLYPHS {
-                assert!(
-                    !text.contains(ch),
-                    "frame {frame}: found banned Unicode glyph '{ch}' in Backplot UI text: {text:?}"
-                );
-            }
-        }
+        assert_no_banned_glyphs(&texts, &format!("Backplot UI frame {frame}"));
     }
 
-    // Assert <= 1.0 px layout drift after frame 1 settles (frames 1..10)
-    for (name, rects) in [
-        ("backplot_inspector", &inspector_rects),
-        ("backplot_gcode_preview", &preview_rects),
-        ("backplot_diagnostics", &diag_rects),
-    ] {
-        let base = rects[1];
-        for (idx, r) in rects.iter().enumerate().skip(2) {
-            let dw = (r.width() - base.width()).abs();
-            let dh = (r.height() - base.height()).abs();
-            assert!(
-                dw <= 1.0 && dh <= 1.0,
-                "{name} drifted on frame {idx}: dw={dw:.2}px, dh={dh:.2}px (base={base:?}, cur={r:?})"
-            );
-        }
-    }
+    assert_rects_stable(&inspector_rects, 1, "backplot_inspector");
+    assert_rects_stable(&preview_rects, 1, "backplot_gcode_preview");
+    assert_rects_stable(&diag_rects, 1, "backplot_diagnostics");
 }

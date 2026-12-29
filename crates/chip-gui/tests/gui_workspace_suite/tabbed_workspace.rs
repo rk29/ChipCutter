@@ -1,23 +1,7 @@
-#![deny(unsafe_code)]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! Tabbed workspace, zero-tab Welcome View, unsaved-close guard, background polling, and MCP
+//! multi-tab state tests (`p47-m3`).
 
-//! Comprehensive tests for Phase 47 Milestone `p47-m3` (Wave 1C):
-//! - Zero-tab startup & embedded main-window Welcome View (no floating Welcome dialog modal).
-//! - Multi-tab project isolation (project, selection, undo history, camera, CAD revisions, Drop cleanup).
-//! - Duplicate canonical path focus on re-open.
-//! - Clean/dirty tab close & `PendingCloseAction` state machine (`Save & Close`, `Discard`,
-//!   `Discard All & Close`, `Cancel`), returning cleanly to Welcome View when final tab closes.
-//! - Live embedded MCP `gui_get_session_state` & `chipcutter://gui/state` at 0 tabs & multi-tab.
-//! - Background job polling across inactive tabs without stealing focus.
-//! - 10-frame Dark & Light theme layout stability (`<= 1.0 px`) for embedded Welcome View,
-//!   fixed-height top project tab bar, and unsaved-changes close prompt + zero exotic Unicode glyphs.
-
-use std::{
-    io::{Read as _, Write as _},
-    net::{SocketAddr, TcpStream},
-    path::Path,
-    time::Duration,
-};
+use std::{path::Path, time::Duration};
 
 use chip_fixtures::sample_machined_plate_step;
 use chip_gui::{
@@ -33,96 +17,27 @@ use chip_gui::{
 use chip_project::{ProjectDocument, TempExtractGuard, create_private_temp_extract_dir};
 use serde_json::{Value, json};
 
-const BANNED_UNICODE_GLYPHS: &[char] = &['☑', '☐', '▾', '▸', '↳', '✓'];
+use crate::common::{
+    BANNED_UNICODE_GLYPHS, assert_heights_stable, assert_no_banned_glyphs, assert_rects_stable,
+    post_mcp_jsonrpc, pump_frame,
+};
 
-fn collect_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
-    fn visit(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
-        match shape {
-            egui::Shape::Text(ts) => {
-                out.push((ts.galley.text().to_string(), ts.visual_bounding_rect()));
-            }
-            egui::Shape::Vec(v) => {
-                for s in v {
-                    visit(s, out);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    for cs in shapes {
-        visit(&cs.shape, &mut out);
-    }
-    out
-}
-
-fn assert_no_banned_glyphs_in_texts(texts: &[(String, egui::Rect)], label: &str) {
-    for (txt, _) in texts {
-        for &ch in BANNED_UNICODE_GLYPHS {
-            assert!(
-                !txt.contains(ch),
-                "{label}: found banned Unicode glyph '{ch}' (U+{:04X}) in rendered text {txt:?}",
-                ch as u32
-            );
-        }
-    }
-}
-
-fn post_mcp_jsonrpc(
-    addr: SocketAddr,
-    session_id: Option<&str>,
-    body: &Value,
-) -> (Option<String>, Value) {
-    let payload = serde_json::to_vec(body).unwrap();
-    let mut req = format!(
-        "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\n",
-        payload.len()
-    );
-    if let Some(sid) = session_id {
-        req.push_str(&format!("Mcp-Session-Id: {sid}\r\n"));
-    }
-    req.push_str("Connection: close\r\n\r\n");
-
-    let mut stream = TcpStream::connect(addr).expect("connect embedded MCP");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
-    stream.write_all(req.as_bytes()).unwrap();
-    stream.write_all(&payload).unwrap();
-    stream.flush().unwrap();
-
-    let mut resp = String::new();
-    stream.read_to_string(&mut resp).unwrap();
-    let (headers, body_str) = resp
-        .split_once("\r\n\r\n")
-        .expect("HTTP response header/body separator");
-    let mut out_sid = session_id.map(str::to_string);
-    for line in headers.lines() {
-        if let Some((k, v)) = line.split_once(':')
-            && k.eq_ignore_ascii_case("mcp-session-id")
-        {
-            out_sid = Some(v.trim().to_string());
-        }
-    }
-    let trimmed = body_str.trim();
-    let json_str = if trimmed.starts_with("data:") || trimmed.contains("\ndata:") {
-        trimmed
-            .lines()
-            .filter_map(|l| l.strip_prefix("data:"))
-            .map(str::trim)
-            .find(|s| !s.is_empty())
-            .unwrap_or(trimmed)
-    } else {
-        trimmed
-    };
-    let parsed: Value = serde_json::from_str(json_str)
-        .unwrap_or_else(|e| panic!("failed to parse MCP JSON response ({e}): {resp}"));
-    (out_sid, parsed)
+fn measure_top_bars_height(
+    ctx: &egui::Context,
+    app: &mut ChipCutterApp,
+    time: f64,
+) -> (f32, Vec<(String, egui::Rect)>) {
+    let mut central_top = 0.0_f32;
+    let texts = pump_frame(ctx, egui::vec2(1280.0, 860.0), time, Vec::new(), |ui| {
+        app.render_headless_top_bars(ui);
+        let resp = egui::CentralPanel::default().show(ui, |_| {});
+        central_top = resp.response.rect.top();
+    });
+    (central_top, texts)
 }
 
 #[test]
 fn zero_tab_startup_renders_embedded_welcome_view_and_deserializes_legacy_prefs() {
-    // 1. Legacy preferences.toml containing show_welcome_on_startup = false must deserialize cleanly.
     let legacy_toml = r#"
 theme = "dark"
 show_welcome_on_startup = false
@@ -131,7 +46,6 @@ show_welcome_on_startup = false
         .expect("legacy prefs.toml with show_welcome_on_startup must parse");
     assert!(!parsed.show_welcome_on_startup);
 
-    // 2. Bare startup opens at 0 tabs (embedded Welcome View, no floating Welcome modal).
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless_welcome(&ctx);
     assert!(app.is_welcome_view());
@@ -139,7 +53,6 @@ show_welcome_on_startup = false
     assert_eq!(app.active_tab_id(), None);
     assert!(app.tab_summaries().is_empty());
 
-    // Project-scoped palette commands are safe no-ops at 0 tabs.
     for cmd in [
         CommandId::Undo,
         CommandId::Redo,
@@ -153,24 +66,10 @@ show_welcome_on_startup = false
     assert!(app.is_welcome_view());
     assert_eq!(app.tab_count(), 0);
 
-    // Render full workspace frame at 0 tabs -> Welcome View renders directly in CentralPanel,
-    // no floating modal, no "Dismiss" button, no "Show Welcome" checkbox, and no project tab bar.
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1280.0, 860.0),
-            )),
-            time: Some(0.1),
-            ..Default::default()
-        },
-        |ui| {
-            app.render_headless_workspace_frame(ui);
-        },
-    );
-    out.textures_delta.clear();
-    let texts = collect_texts(&out.shapes);
-    assert_no_banned_glyphs_in_texts(&texts, "zero-tab Welcome View");
+    let texts = pump_frame(&ctx, egui::vec2(1280.0, 860.0), 0.1, Vec::new(), |ui| {
+        app.render_headless_workspace_frame(ui);
+    });
+    assert_no_banned_glyphs(&texts, "zero-tab Welcome View");
     assert!(
         texts.iter().any(|(t, _)| t.contains("New Blank Project")),
         "embedded Welcome View must show New Blank Project action"
@@ -191,42 +90,10 @@ show_welcome_on_startup = false
             .any(|(t, _)| t.contains("Show Welcome") || t.contains("Continue to Workspace")),
         "eliminated Welcome dialog modal checkboxes/dismiss button must not render"
     );
-    // Verify top bars height at 0 tabs equals menu+toolbar only (no project tab bar strip).
-    let mut top_without_tabs = 0.0_f32;
-    let mut out_top0 = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1280.0, 860.0),
-            )),
-            time: Some(0.2),
-            ..Default::default()
-        },
-        |ui| {
-            app.render_headless_top_bars(ui);
-            let resp = egui::CentralPanel::default().show(ui, |_| {});
-            top_without_tabs = resp.response.rect.top();
-        },
-    );
-    out_top0.textures_delta.clear();
+
+    let (top_without_tabs, _) = measure_top_bars_height(&ctx, &mut app, 0.2);
     app.open_new_blank_tab("Check Tab Bar");
-    let mut top_with_tabs = 0.0_f32;
-    let mut out_top1 = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1280.0, 860.0),
-            )),
-            time: Some(0.3),
-            ..Default::default()
-        },
-        |ui| {
-            app.render_headless_top_bars(ui);
-            let resp = egui::CentralPanel::default().show(ui, |_| {});
-            top_with_tabs = resp.response.rect.top();
-        },
-    );
-    out_top1.textures_delta.clear();
+    let (top_with_tabs, _) = measure_top_bars_height(&ctx, &mut app, 0.3);
     let delta_h = top_with_tabs - top_without_tabs;
     assert!(
         (delta_h - PROJECT_TAB_BAR_HEIGHT).abs() <= 2.0,
@@ -240,19 +107,16 @@ fn welcome_actions_open_first_tab_and_duplicate_canonical_path_focuses_existing_
     let mut app = ChipCutterApp::new_headless_welcome(&ctx);
     assert!(app.is_welcome_view());
 
-    // 1. Trigger Welcome View "New Project" -> transitions 0 -> 1 tab.
     app.trigger_welcome_action_headless(WelcomeGalleryAction::NewProject, &ctx);
     assert!(!app.is_welcome_view());
     assert_eq!(app.tab_count(), 1);
     let first_tab = app.active_tab_id().expect("first tab active");
 
-    // 2. Trigger Welcome View Pure-2D -> opens 2nd tab.
     app.trigger_welcome_action_headless(WelcomeGalleryAction::StartPure2dSketchJob, &ctx);
     assert_eq!(app.tab_count(), 2);
     let second_tab = app.active_tab_id().expect("second tab active");
     assert_ne!(second_tab, first_tab);
 
-    // 3. Open a saved .chip.toml file via desktop path -> creates 3rd tab.
     let tmp = create_private_temp_extract_dir("p47_m3_dup_path").unwrap();
     let _guard = TempExtractGuard::new(tmp.clone());
     let proj_path = tmp.join("bracket.chip.toml");
@@ -264,7 +128,6 @@ fn welcome_actions_open_first_tab_and_duplicate_canonical_path_focuses_existing_
     let bracket_tab = app.active_tab_id().expect("bracket tab active");
     assert_eq!(app.project().project_name, "Bracket Alpha");
 
-    // Switch back to Tab 1, then re-open the same file via a non-normalized path (`dir/./bracket.chip.toml`).
     assert!(app.switch_to_tab(first_tab));
     assert_eq!(app.active_tab_id(), Some(first_tab));
 
@@ -292,7 +155,6 @@ fn multi_tab_isolation_cad_revisions_theme_sync_and_bundle_drop_cleanup() {
     let step_path = tmp.join("plate.step");
     std::fs::write(&step_path, sample_machined_plate_step().unwrap()).unwrap();
 
-    // Open Tab A with STEP geometry + edits + custom camera + inspector focus.
     let tab_a = app.open_new_blank_tab("Job Alpha");
     app.import_step_headless(&step_path).unwrap();
     let rev_a = app.effective_cad_doc_and_rev().expect("Tab A CAD loaded").1;
@@ -302,7 +164,6 @@ fn multi_tab_isolation_cad_revisions_theme_sync_and_bundle_drop_cleanup() {
     assert!(app.has_unsaved_changes());
     assert_eq!(app.undo_len(), 1);
 
-    // Open Tab B with its own STEP import -> must allocate strictly greater revision & clean state.
     let tab_b = app.open_new_blank_tab("Job Beta");
     assert_ne!(tab_a, tab_b);
     assert!(!app.has_unsaved_changes(), "fresh Tab B must be clean");
@@ -315,26 +176,22 @@ fn multi_tab_isolation_cad_revisions_theme_sync_and_bundle_drop_cleanup() {
     );
     app.camera_mut().distance_mm = 180.0;
 
-    // Theme switch propagates to ALL open tabs.
     app.set_theme(&ctx, AppTheme::Light);
     assert_eq!(app.highlight().theme, AppTheme::Light);
     assert!(app.switch_to_tab(tab_a));
     assert_eq!(app.highlight().theme, AppTheme::Light);
 
-    // Verify Tab A kept its own name, dirty flag, camera, selection, and Undo stack.
     assert_eq!(app.project().project_name, "Job Alpha Rev 1");
     assert!(app.has_unsaved_changes());
     assert_eq!(app.undo_len(), 1);
     assert!((app.camera().distance_mm - 420.0).abs() < 1e-6);
 
-    // Undo in Tab A must not affect Tab B.
     assert!(app.undo_headless());
     assert_eq!(app.project().project_name, "Job Alpha");
     assert!(app.switch_to_tab(tab_b));
     assert_eq!(app.project().project_name, "Job Beta");
     assert!((app.camera().distance_mm - 180.0).abs() < 1e-6);
 
-    // Verify bundle_extract_dir cleanup on Drop when closing a .chipz tab!
     let chipz_path = tmp.join("portable.chipz");
     app.export_chipz_summary_headless(&chipz_path, true)
         .expect("export portable .chipz");
@@ -343,7 +200,6 @@ fn multi_tab_isolation_cad_revisions_theme_sync_and_bundle_drop_cleanup() {
     let chipz_tab = app.active_tab_id().expect("chipz tab active");
     assert_ne!(chipz_tab, tab_b);
 
-    // Capture extracted temp directory path via active_project_dir_headless (bundle_extract_dir).
     let extracted_dir = app
         .active_project_dir_headless()
         .expect("chipz tab must have bundle extract dir")
@@ -353,7 +209,6 @@ fn multi_tab_isolation_cad_revisions_theme_sync_and_bundle_drop_cleanup() {
         "extracted bundle dir must exist while tab is open"
     );
 
-    // Closing the clean .chipz tab drops ProjectTab -> TabSessionState::Drop deletes extracted dir!
     app.request_close_tab(chipz_tab);
     assert_eq!(app.tab_count(), 2);
     assert!(
@@ -371,7 +226,6 @@ fn unsaved_close_guard_state_machine_and_final_tab_return_to_welcome_view() {
     let tmp = create_private_temp_extract_dir("p47_m3_close_guard").unwrap();
     let _guard = TempExtractGuard::new(tmp.clone());
 
-    // 1. Closing a clean final tab immediately returns to 0 tabs (Welcome View).
     let clean_only = app.open_new_blank_tab("Clean Only");
     assert_eq!(app.tab_count(), 1);
     app.request_close_tab(clean_only);
@@ -380,7 +234,6 @@ fn unsaved_close_guard_state_machine_and_final_tab_return_to_welcome_view() {
     assert_eq!(app.active_tab_id(), None);
     assert!(app.pending_close_action().is_none());
 
-    // 2. Dirty tab close: Cancel keeps it open, Save & Close writes file and closes cleanly.
     let tab_1 = app.open_new_blank_tab("Dirty Save");
     app.record_project_rename_edit("Rename", "Dirty Save Edited".to_string());
     assert!(app.has_unsaved_changes());
@@ -392,12 +245,10 @@ fn unsaved_close_guard_state_machine_and_final_tab_return_to_welcome_view() {
     assert_eq!(pending.kind, PendingCloseKind::CloseTab);
     assert_eq!(pending.current_tab_id, tab_1);
 
-    // Cancel aborts close and preserves tab.
     app.resolve_pending_close_cancel();
     assert!(app.pending_close_action().is_none());
     assert_eq!(app.tab_count(), 1);
 
-    // Save & Close persists to disk and closes the final tab -> Welcome View.
     let save_path = tmp.join("saved_on_close.chip.toml");
     app.request_close_tab(tab_1);
     assert!(app.resolve_pending_close_save_to_path(Some(&save_path), &ctx));
@@ -406,8 +257,6 @@ fn unsaved_close_guard_state_machine_and_final_tab_return_to_welcome_view() {
     assert!(app.is_welcome_view());
     assert!(app.pending_close_action().is_none());
 
-    // 3. Close All Tabs with 2 dirty tabs + 1 clean tab -> clean closed immediately, prompts with
-    //    dirty_count == 2, then Discard All & Close returns cleanly to Welcome View.
     let d1 = app.open_new_blank_tab("Dirty 1");
     app.record_project_rename_edit("Edit D1", "Dirty 1 Mod".to_string());
     let _c1 = app.open_new_blank_tab("Clean 1");
@@ -417,7 +266,6 @@ fn unsaved_close_guard_state_machine_and_final_tab_return_to_welcome_view() {
     assert_eq!(app.dirty_tab_count(), 2);
 
     app.request_close_all_tabs();
-    // Queue stops at first dirty tab (d1) before closing c1 so Cancel preserves untouched tabs.
     assert_eq!(app.tab_count(), 3);
     assert_eq!(app.dirty_tab_count(), 2);
     let pending_all = app
@@ -431,13 +279,11 @@ fn unsaved_close_guard_state_machine_and_final_tab_return_to_welcome_view() {
         "prompt must focus the dirty tab being confirmed"
     );
 
-    // Discard All & Close drops all remaining tabs (dirty + clean) and returns to Welcome View.
     app.resolve_pending_close_discard_all(&ctx);
     assert_eq!(app.tab_count(), 0);
     assert!(app.is_welcome_view());
     assert!(app.pending_close_action().is_none());
 
-    // 4. Close Other Tabs keeps the chosen tab and prompts for dirty sibling.
     let keep = app.open_new_blank_tab("Keep Me");
     let dirty_sib = app.open_new_blank_tab("Dirty Sib");
     app.record_project_rename_edit("Edit Sib", "Dirty Sib Mod".to_string());
@@ -465,7 +311,6 @@ fn background_jobs_poll_inactive_tabs_without_stealing_focus() {
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless_welcome(&ctx);
 
-    // Tab A: Pure-2D sample project ready for generation.
     app.trigger_welcome_action_headless(
         WelcomeGalleryAction::LoadSample(SampleId::Pure2dRouterPanel),
         &ctx,
@@ -473,28 +318,23 @@ fn background_jobs_poll_inactive_tabs_without_stealing_focus() {
     let tab_a = app.active_tab_id().expect("Tab A open");
     assert_eq!(app.tab_count(), 1);
 
-    // Tab B: Open a second blank tab and focus it (Tab A is now inactive!).
     let tab_b = app.open_new_blank_tab("Active Focus Tab");
     app.camera_mut().distance_mm = 777.0;
     assert_eq!(app.active_tab_id(), Some(tab_b));
 
-    // Switch briefly to Tab A to trigger dirty generation, then immediately switch back to Tab B.
     assert!(app.switch_to_tab(tab_a));
     app.run_palette_command(CommandId::GenerateActiveSetup, &ctx);
     assert!(app.switch_to_tab(tab_b));
     assert_eq!(app.active_tab_id(), Some(tab_b));
 
-    // Poll background jobs while Tab B stays active.
     for _ in 0..200 {
         app.poll_background_jobs_headless(&ctx);
         std::thread::sleep(Duration::from_millis(5));
     }
 
-    // Active tab & camera MUST NOT have been stolen by Tab A's completion!
     assert_eq!(app.active_tab_id(), Some(tab_b));
     assert!((app.camera().distance_mm - 777.0).abs() < 1e-6);
 
-    // Switch to Tab A and verify its toolpaths completed cleanly in the background.
     assert!(app.switch_to_tab(tab_a));
     assert!(
         app.toolpath_cache()
@@ -528,7 +368,6 @@ fn embedded_mcp_reports_zero_tab_welcome_state_and_multi_tab_metadata() {
             handle.join().expect("MCP HTTP thread join")
         };
 
-    // Initialize MCP session
     let (sid, init_resp) = run_mcp_call(
         &mut app,
         None,
@@ -548,7 +387,6 @@ fn embedded_mcp_reports_zero_tab_welcome_state_and_multi_tab_metadata() {
         "init failed: {init_resp}"
     );
 
-    // 1. At 0 tabs: gui_get_session_state returns welcome_view = true, tabs = [].
     let (sid, state0) = run_mcp_call(
         &mut app,
         sid,
@@ -559,15 +397,12 @@ fn embedded_mcp_reports_zero_tab_welcome_state_and_multi_tab_metadata() {
             "params": { "name": "gui_get_session_state", "arguments": {} }
         }),
     );
-    let text0 = state0["result"]["content"][0]["text"]
-        .as_str()
-        .expect("session state text");
-    let parsed0: Value = serde_json::from_str(text0).expect("session state json");
+    let parsed0: Value =
+        serde_json::from_str(state0["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(parsed0["welcome_view"], json!(true));
     assert!(parsed0["active_tab_id"].is_null());
     assert_eq!(parsed0["tabs"].as_array().map(Vec::len), Some(0));
 
-    // Read chipcutter://gui/state resource at 0 tabs.
     let (sid, res0) = run_mcp_call(
         &mut app,
         sid,
@@ -578,14 +413,11 @@ fn embedded_mcp_reports_zero_tab_welcome_state_and_multi_tab_metadata() {
             "params": { "uri": "chipcutter://gui/state" }
         }),
     );
-    let res_text0 = res0["result"]["contents"][0]["text"]
-        .as_str()
-        .expect("resource text");
-    let res_json0: Value = serde_json::from_str(res_text0).expect("resource json");
+    let res_json0: Value =
+        serde_json::from_str(res0["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(res_json0["welcome_view"], json!(true));
     assert_eq!(res_json0["tabs"].as_array().map(Vec::len), Some(0));
 
-    // 2. Open two tabs (one dirty, one clean) and inspect gui_get_session_state again.
     let t1 = app.open_new_blank_tab("MCP Job One");
     app.record_project_rename_edit("Rename", "MCP Job One Dirty".to_string());
     let t2 = app.open_new_blank_tab("MCP Job Two");
@@ -600,10 +432,8 @@ fn embedded_mcp_reports_zero_tab_welcome_state_and_multi_tab_metadata() {
             "params": { "name": "gui_get_session_state", "arguments": {} }
         }),
     );
-    let text2 = state2["result"]["content"][0]["text"]
-        .as_str()
-        .expect("session state 2 text");
-    let parsed2: Value = serde_json::from_str(text2).expect("session state 2 json");
+    let parsed2: Value =
+        serde_json::from_str(state2["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(parsed2["welcome_view"], json!(false));
     assert_eq!(parsed2["active_tab_id"], json!(t2.0));
     let tabs = parsed2["tabs"].as_array().expect("tabs array");
@@ -629,40 +459,24 @@ fn ten_frame_layout_stability_in_dark_and_light_for_welcome_tab_bar_and_close_mo
             app.set_theme(&ctx, theme);
             let mut content_bounds = Vec::with_capacity(10);
             for frame in 0..10 {
-                let mut out = ctx.run_ui(
-                    egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            egui::vec2(1280.0, 860.0),
-                        )),
-                        time: Some(frame as f64 * 0.016),
-                        ..Default::default()
-                    },
-                    |ui| {
-                        app.render_headless_workspace_frame(ui);
-                    },
+                let texts = pump_frame(
+                    &ctx,
+                    egui::vec2(1280.0, 860.0),
+                    frame as f64 * 0.016,
+                    Vec::new(),
+                    |ui| app.render_headless_workspace_frame(ui),
                 );
-                out.textures_delta.clear();
-                let texts = collect_texts(&out.shapes);
-                assert_no_banned_glyphs_in_texts(&texts, "Welcome View");
-                let mut bounds = egui::Rect::NOTHING;
-                for (_, r) in &texts {
-                    bounds = bounds.union(*r);
-                }
+                assert_no_banned_glyphs(&texts, "Welcome View");
+                let bounds = texts
+                    .iter()
+                    .fold(egui::Rect::NOTHING, |acc, (_, r)| acc.union(*r));
                 assert!(
                     bounds.is_positive(),
                     "Welcome View must render visible text"
                 );
                 content_bounds.push(bounds);
             }
-            let base = content_bounds[2];
-            for (idx, r) in content_bounds.iter().enumerate().skip(3) {
-                assert!(
-                    (r.width() - base.width()).abs() <= 1.0
-                        && (r.height() - base.height()).abs() <= 1.0,
-                    "theme={theme:?} Welcome View frame {idx} drifted: {r:?} vs {base:?}"
-                );
-            }
+            assert_rects_stable(&content_bounds, 2, &format!("theme={theme:?} Welcome View"));
         }
 
         // B. Top Project Tab Bar (1 -> 3 -> 6 tabs with dirty marker): fixed height <= 1.0 px drift.
@@ -671,23 +485,7 @@ fn ten_frame_layout_stability_in_dark_and_light_for_welcome_tab_bar_and_close_mo
             apply_theme(&ctx, theme);
             let mut app = ChipCutterApp::new_headless_welcome(&ctx);
             app.set_theme(&ctx, theme);
-            let mut top_without_tabs = 0.0_f32;
-            let mut out0 = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1280.0, 860.0),
-                    )),
-                    time: Some(0.0),
-                    ..Default::default()
-                },
-                |ui| {
-                    app.render_headless_top_bars(ui);
-                    let resp = egui::CentralPanel::default().show(ui, |_| {});
-                    top_without_tabs = resp.response.rect.top();
-                },
-            );
-            out0.textures_delta.clear();
+            let (top_without_tabs, _) = measure_top_bars_height(&ctx, &mut app, 0.0);
 
             app.open_new_blank_tab("Alpha Bracket");
             let mut bar_heights = Vec::with_capacity(10);
@@ -701,25 +499,9 @@ fn ten_frame_layout_stability_in_dark_and_light_for_welcome_tab_bar_and_close_mo
                         app.open_new_blank_tab(&format!("Long Project Name Tab #{i}"));
                     }
                 }
-                let mut central_top = 0.0_f32;
-                let mut out = ctx.run_ui(
-                    egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            egui::vec2(1280.0, 860.0),
-                        )),
-                        time: Some((frame + 1) as f64 * 0.016),
-                        ..Default::default()
-                    },
-                    |ui| {
-                        app.render_headless_top_bars(ui);
-                        let resp = egui::CentralPanel::default().show(ui, |_| {});
-                        central_top = resp.response.rect.top();
-                    },
-                );
-                out.textures_delta.clear();
-                let texts = collect_texts(&out.shapes);
-                assert_no_banned_glyphs_in_texts(&texts, "Project Tab Bar");
+                let (central_top, texts) =
+                    measure_top_bars_height(&ctx, &mut app, (frame + 1) as f64 * 0.016);
+                assert_no_banned_glyphs(&texts, "Project Tab Bar");
                 bar_heights.push(central_top - top_without_tabs);
             }
             let base_h = bar_heights[2];
@@ -727,12 +509,7 @@ fn ten_frame_layout_stability_in_dark_and_light_for_welcome_tab_bar_and_close_mo
                 (base_h - PROJECT_TAB_BAR_HEIGHT).abs() <= 2.0,
                 "theme={theme:?}: expected tab bar height near {PROJECT_TAB_BAR_HEIGHT}, got {base_h}"
             );
-            for (idx, &h) in bar_heights.iter().enumerate().skip(3) {
-                assert!(
-                    (h - base_h).abs() <= 1.0,
-                    "theme={theme:?} tab bar frame {idx} drifted: {h:.2} vs {base_h:.2}"
-                );
-            }
+            assert_heights_stable(&bar_heights, 2, &format!("theme={theme:?} tab bar"));
         }
 
         // C. Unsaved-Changes Close Modal (multi-dirty with "Discard All & Close"): 10-frame stability.
@@ -750,22 +527,14 @@ fn ten_frame_layout_stability_in_dark_and_light_for_welcome_tab_bar_and_close_mo
 
             let mut rects = Vec::with_capacity(10);
             for frame in 0..10 {
-                let mut out = ctx.run_ui(
-                    egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            egui::vec2(1280.0, 860.0),
-                        )),
-                        time: Some(frame as f64 * 0.016),
-                        ..Default::default()
-                    },
-                    |ui| {
-                        app.render_headless_modals_frame(ui.ctx());
-                    },
+                let texts = pump_frame(
+                    &ctx,
+                    egui::vec2(1280.0, 860.0),
+                    frame as f64 * 0.016,
+                    Vec::new(),
+                    |ui| app.render_headless_modals_frame(ui.ctx()),
                 );
-                out.textures_delta.clear();
-                let texts = collect_texts(&out.shapes);
-                assert_no_banned_glyphs_in_texts(&texts, "Unsaved Close Modal");
+                assert_no_banned_glyphs(&texts, "Unsaved Close Modal");
                 if frame == 5 {
                     assert!(
                         texts.iter().any(|(t, _)| t.contains("Discard All & Close")),
@@ -777,14 +546,7 @@ fn ten_frame_layout_stability_in_dark_and_light_for_welcome_tab_bar_and_close_mo
                     .expect("chipcutter_unsaved_close_modal rect");
                 rects.push(rect);
             }
-            let base = rects[2];
-            for (idx, r) in rects.iter().enumerate().skip(3) {
-                assert!(
-                    (r.width() - base.width()).abs() <= 1.0
-                        && (r.height() - base.height()).abs() <= 1.0,
-                    "theme={theme:?} unsaved close modal frame {idx} drifted: {r:?} vs {base:?}"
-                );
-            }
+            assert_rects_stable(&rects, 2, &format!("theme={theme:?} unsaved close modal"));
         }
     }
 }

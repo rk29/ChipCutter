@@ -97,10 +97,7 @@ impl ChipCutterApp {
     ) -> Result<MeasurementResult, String> {
         let ta = self.snap_brep_face_target(face_a)?;
         let tb = self.snap_brep_face_target(face_b)?;
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
+        let tab = self.active_tab_mut_checked()?;
         tab.selection.pick_mode = ViewportPickMode::Measure;
         tab.selection.measure_state.reset_all();
         tab.selection.measure_state.on_click_target(ta);
@@ -273,10 +270,7 @@ impl ChipCutterApp {
         let (_, op) = self.setup_op_checked(setup_idx, op_idx)?;
         let op_name = op.name.clone();
         let fix_desc = fix.label();
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
+        let tab = self.active_tab_mut_checked()?;
         let outcome = tab
             .execute_command(ProjectCommand::ApplyMachinabilityFix {
                 setup_idx,

@@ -109,25 +109,10 @@ impl ChipCutterApp {
             .and_then(|t| t.workers.last_load_error.as_deref())
     }
 
-    /// Returns `true` while a background CAD/mesh load worker is still in flight.
-    #[must_use]
-    pub fn is_loading_in_flight(&self) -> bool {
-        self.tab_manager
-            .active_tab()
-            .is_some_and(|t| t.workers.loading_in_flight)
-    }
-
     /// Sets the active geometry pick sub-target (`CuttingArea` vs `AvoidKeepOut`).
     pub fn set_geometry_pick_target_headless(&mut self, target: GeometryPickTarget) {
         if let Some(tab) = self.tab_manager.active_tab_mut() {
             tab.selection.geometry_pick_target = target;
-        }
-    }
-
-    /// Sets or clears the actively edited shared keep-out region ID for viewport picking.
-    pub fn set_editing_shared_avoid_headless(&mut self, avoid_id: Option<String>) {
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
-            tab.selection.editing_shared_avoid_id = avoid_id;
         }
     }
 
@@ -212,14 +197,6 @@ impl ChipCutterApp {
     /// Exits standalone G-Code Backplot Mode back to the open CAM project.
     pub fn exit_gcode_backplot_mode_headless(&mut self) {
         self.exit_gcode_backplot_mode();
-    }
-
-    /// Sets `show_all_setup_toolpaths` overlay preference and syncs viewport state.
-    pub fn set_show_all_setup_toolpaths_headless(&mut self, show_all: bool) {
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
-            tab.overlay_prefs.show_all_setup_toolpaths = show_all;
-        }
-        self.sync_viewport_scene_state();
     }
 
     /// Spawns a background load for a catalog 3D STEP/Mesh sample using the production loader.

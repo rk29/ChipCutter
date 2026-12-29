@@ -1,12 +1,4 @@
-#![deny(unsafe_code)]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
-//! Headless GUI + 3D viewport verification that:
-//! 1. Workholding fixtures resolve and render immediately in the 3D viewport on a brand-new empty
-//!    project with zero loaded CAD models and zero 2D sketches (bottom-up fixture-plate -> vise ->
-//!    parallels -> 1-2-3 block authoring workflow).
-//! 2. 1-2-3 Setup Blocks default to `Block123Layout::Single` (individual single block) and render
-//!    as a single 12-triangle watertight solid.
+//! Headless GUI + 3D viewport verification for model-less fixture resolution and rendering.
 
 use chip_cam::{
     Block123Layout, FixtureBody, FixturePlatePreset, InceptionJawMode, ParallelsPreset,
@@ -22,7 +14,6 @@ fn empty_project_without_model_renders_fixtures_immediately_in_viewport() {
     assert!(app.project().models.is_empty());
     assert!(app.project().sketches.is_empty());
 
-    // Brand-new empty project (0 models, 0 sketches, 0 fixtures): nothing to frame yet.
     app.sync_viewport_scene_state();
     assert_eq!(app.viewport_fixture_geometry_counts(), (0, 0, 0));
     assert!(!app.viewport_has_stock_visual());
@@ -31,7 +22,6 @@ fn empty_project_without_model_renders_fixtures_immediately_in_viewport() {
     let default_cam_target = CadCamera::default().target_mm;
     let default_cam_dist = CadCamera::default().distance_mm;
 
-    // 1. Start from the bottom: add an SMW Metric 20mm Fixture Plate with zero models loaded.
     app.add_fixture_headless(
         0,
         FixtureBody::default_fixture_plate(
@@ -43,7 +33,6 @@ fn empty_project_without_model_renders_fixtures_immediately_in_viewport() {
     .expect("add fixture plate");
     app.sync_viewport_scene_state();
 
-    // First fixture on a model-less project must auto-frame the camera cleanly.
     assert!(
         (app.camera().target_mm - default_cam_target).length() > 1.0
             || (app.camera().distance_mm - default_cam_dist).abs() > 1.0,
@@ -54,7 +43,6 @@ fn empty_project_without_model_renders_fixtures_immediately_in_viewport() {
         "default RelativeBox should not show a phantom stock envelope before a model or fixed stock exists"
     );
 
-    // 2. Stack an Inception Low Profile Vise, Matched Parallels, and an individual 1-2-3 Block.
     app.add_vise_preset_headless(
         0,
         VisePreset::InceptionLowProfile,
@@ -72,7 +60,6 @@ fn empty_project_without_model_renders_fixtures_immediately_in_viewport() {
     app.add_block123_headless(0, block_spec)
         .expect("add single 1-2-3 block");
 
-    // Refresh frame geometry cache and viewport scene state with ZERO models and ZERO sketches.
     let diags = app.resolved_fixture_mesh_diagnostics();
     assert_eq!(
         diags.len(),
@@ -86,7 +73,6 @@ fn empty_project_without_model_renders_fixtures_immediately_in_viewport() {
         );
         assert!(*watertight, "fixture '{id}' mesh must be closed watertight");
     }
-    // Single 1-2-3 block has exactly 12 triangles (1 prism, not a 24-triangle pair).
     assert_eq!(
         diags[3].2, 12,
         "default single 1-2-3 block must emit 12 triangles, got {:?}",
@@ -98,7 +84,6 @@ fn empty_project_without_model_renders_fixtures_immediately_in_viewport() {
     assert_eq!(fix_count, 4);
     assert!(shaded_verts > 0 && shaded_tris > 0);
 
-    // Workspace bounds must exist and encompass the 300 x 250 mm SMW fixture plate + hardware.
     let bounds = app
         .compute_active_workspace_bounds_world()
         .expect("workspace bounds must be Some when fixtures exist without a model");
@@ -108,7 +93,6 @@ fn empty_project_without_model_renders_fixtures_immediately_in_viewport() {
         "workspace bounds should encompass the fixture plate & stacked fixtures, got {sz:?}"
     );
 
-    // Offscreen wgpu viewport render with doc = None must visibly draw fixture pixels!
     app.reset_and_fit_isometric_workspace_camera();
     let rgba_with_fixtures = app
         .render_viewport_offscreen_rgba_headless(256, 192, Some(true))
@@ -128,7 +112,6 @@ fn empty_project_without_model_renders_fixtures_immediately_in_viewport() {
         "expected visible 3D fixture pixels rendered with zero models loaded, only {changed_pixels} pixels differed"
     );
 
-    // Switching to explicit FixedBox stock before loading a model should also display stock.
     app.set_setup_stock_headless(
         0,
         StockConfig::FixedBox {

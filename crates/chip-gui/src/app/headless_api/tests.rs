@@ -43,6 +43,59 @@ impl Drop for CleanupDir {
     }
 }
 
+const BANNED_UI_GLYPHS: [char; 6] = ['☑', '☐', '▾', '▸', '↳', '✓'];
+
+fn headless_app_with_pure2d() -> (egui::Context, ChipCutterApp) {
+    let ctx = egui::Context::default();
+    let mut app = ChipCutterApp::new_headless(&ctx);
+    let pure2d = build_pure2d_router_panel_demo_project(None, &app.global_tools.tools);
+    app.active_tab_mut()
+        .expect("active tab")
+        .doc_session
+        .replace_document(pure2d);
+    (ctx, app)
+}
+
+fn collect_shape_texts(shape: &egui::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| collect_shape_texts(s, out)),
+        _ => {}
+    }
+}
+
+fn assert_clean_ui_texts(texts: &[String]) {
+    for txt in texts {
+        for ch in BANNED_UI_GLYPHS {
+            assert!(!txt.contains(ch), "banned glyph '{ch}' in {txt:?}");
+        }
+        assert!(!txt.contains('\u{FFFD}'), "tofu U+FFFD in {txt:?}");
+    }
+}
+
+fn pump_ui_texts(
+    ctx: &egui::Context,
+    size: egui::Vec2,
+    t: f64,
+    run: impl FnMut(&mut egui::Ui),
+) -> Vec<String> {
+    let mut out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            time: Some(t),
+            ..Default::default()
+        },
+        run,
+    );
+    out.textures_delta.clear();
+    let mut texts = Vec::new();
+    for cs in &out.shapes {
+        collect_shape_texts(&cs.shape, &mut texts);
+    }
+    assert_clean_ui_texts(&texts);
+    texts
+}
+
 fn headless_app_with_sample_step(prefix: &str) -> (ChipCutterApp, CleanupDir, PathBuf) {
     let tmp = CleanupDir::new(prefix);
     let step_path = tmp.0.join("plate.step");
@@ -57,13 +110,7 @@ fn headless_app_with_sample_step(prefix: &str) -> (ChipCutterApp, CleanupDir, Pa
 
 #[test]
 fn headless_generate_simulate_preview_mesh_and_post_pipeline() {
-    let ctx = egui::Context::default();
-    let mut app = ChipCutterApp::new_headless(&ctx);
-    let pure2d = build_pure2d_router_panel_demo_project(None, &app.global_tools.tools);
-    app.active_tab_mut()
-        .expect("active tab")
-        .doc_session
-        .replace_document(pure2d);
+    let (ctx, mut app) = headless_app_with_pure2d();
 
     // Resolve active setup via frame cache
     let resolved = app
@@ -541,13 +588,7 @@ fn headless_fusion_import_validation_machinability_and_zero_home_mutation() {
 
 #[test]
 fn headless_op_edit_suppress_feeds_typography_and_filtered_generate() {
-    let ctx = egui::Context::default();
-    let mut app = ChipCutterApp::new_headless(&ctx);
-    let pure2d = build_pure2d_router_panel_demo_project(None, &app.global_tools.tools);
-    app.active_tab_mut()
-        .expect("active tab")
-        .doc_session
-        .replace_document(pure2d);
+    let (ctx, mut app) = headless_app_with_pure2d();
 
     // Filtered generation of a single operation
     let first_op_id = app.project().setups[0].operations[0].id.clone();
@@ -796,44 +837,13 @@ fn all_setup_stock_fixture_and_wcs_variants_render_cleanly_without_exotic_glyphs
         panels::{InspectorFocus, SetupTab},
     };
 
-    const BANNED: [char; 6] = ['☑', '☐', '▾', '▸', '↳', '✓'];
-    fn collect_texts(shape: &egui::Shape, out: &mut Vec<String>) {
-        match shape {
-            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
-            egui::Shape::Vec(v) => {
-                for s in v {
-                    collect_texts(s, out);
-                }
-            }
-            _ => {}
-        }
-    }
-    fn pump_inspector(ctx: &egui::Context, app: &mut ChipCutterApp, t: f64) -> Vec<String> {
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(480.0, 2200.0),
-                )),
-                time: Some(t),
-                ..Default::default()
-            },
-            |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
-        );
-        out.textures_delta.clear();
-        let mut texts = Vec::new();
-        for cs in &out.shapes {
-            collect_texts(&cs.shape, &mut texts);
-        }
+    let pump_inspector = |ctx: &egui::Context, app: &mut ChipCutterApp, t: f64| {
+        let texts = pump_ui_texts(ctx, egui::vec2(480.0, 2200.0), t, |ui| {
+            app.render_headless_single_pane(ui, WorkspacePane::Inspector);
+        });
         assert!(!texts.is_empty(), "inspector rendered empty frame");
-        for txt in &texts {
-            for ch in BANNED {
-                assert!(!txt.contains(ch), "banned glyph '{ch}' in {txt:?}");
-            }
-            assert!(!txt.contains('\u{FFFD}'), "tofu U+FFFD in {txt:?}");
-        }
         texts
-    }
+    };
 
     let ctx = egui::Context::default();
     let (mut app, _tmp, _step_path) = headless_app_with_sample_step("chipcutter_p45_m7_variants");
@@ -1002,19 +1012,6 @@ fn all_cutter_geometry_variants_render_cleanly_in_tool_library() {
     use chip_math::DisplayUnit;
     use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
 
-    const BANNED: [char; 6] = ['☑', '☐', '▾', '▸', '↳', '✓'];
-    fn collect_texts(shape: &egui::Shape, out: &mut Vec<String>) {
-        match shape {
-            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
-            egui::Shape::Vec(v) => {
-                for s in v {
-                    collect_texts(s, out);
-                }
-            }
-            _ => {}
-        }
-    }
-
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless(&ctx);
     let variants: &[(&str, CutterGeometry)] = &[
@@ -1158,22 +1155,9 @@ fn all_cutter_geometry_variants_render_cleanly_in_tool_library() {
         let mut texts = Vec::new();
         for _ in 0..2 {
             t += 0.05;
-            let mut out = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1280.0, 1400.0),
-                    )),
-                    time: Some(t),
-                    ..Default::default()
-                },
-                |ui| app.render_headless_modals_frame(ui.ctx()),
-            );
-            out.textures_delta.clear();
-            texts.clear();
-            for cs in &out.shapes {
-                collect_texts(&cs.shape, &mut texts);
-            }
+            texts = pump_ui_texts(&ctx, egui::vec2(1280.0, 1400.0), t, |ui| {
+                app.render_headless_modals_frame(ui.ctx());
+            });
         }
         let expected_name = format!("Smoke {label} Cutter");
         assert!(
@@ -1185,11 +1169,5 @@ fn all_cutter_geometry_variants_render_cleanly_in_tool_library() {
                 && texts.iter().any(|s| s.contains("Geometry Valid")),
             "CutterGeometry::{label} did not render Physical Geometry / Geometry Valid"
         );
-        for txt in &texts {
-            for ch in BANNED {
-                assert!(!txt.contains(ch), "banned glyph '{ch}' in {txt:?}");
-            }
-            assert!(!txt.contains('\u{FFFD}'), "tofu U+FFFD in {txt:?}");
-        }
     }
 }

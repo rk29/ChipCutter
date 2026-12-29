@@ -54,14 +54,13 @@ impl ChipCutterApp {
 
     /// Returns the 2D bounding box `(width_mm, height_mm)` of `self.project.sketches[sketch_idx]`,
     /// or `None` if the layer is empty.
+    #[cfg(test)]
     pub fn sketch_bounding_box_mm_headless(
         &self,
         sketch_idx: usize,
     ) -> Result<Option<(f64, f64)>, String> {
         let sk = self
-            .tab_manager
-            .active_tab()
-            .ok_or_else(|| "no active project tab".to_string())?
+            .active_tab_checked()?
             .project()
             .sketches
             .get(sketch_idx)
@@ -78,11 +77,8 @@ impl ChipCutterApp {
         transform: SketchTransform2D,
     ) -> Result<(f64, f64), String> {
         let global_tools = self.global_tools.clone();
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        let outcome = tab
+        let outcome = self
+            .active_tab_mut_checked()?
             .execute_command_with_context(
                 ProjectCommand::TransformSketchLayer {
                     sketch_idx,
@@ -93,12 +89,13 @@ impl ChipCutterApp {
             )
             .map_err(|e| e.to_string())?;
         self.invalidate_headless_preview_caches();
-        match outcome {
+        super::extract_outcome!(
+            outcome,
             CommandOutcome::SketchLayerTransformed { bounds_mm, .. } => {
-                Ok((bounds_mm[2] - bounds_mm[0], bounds_mm[3] - bounds_mm[1]))
-            }
-            _ => Err("unexpected command outcome for TransformSketchLayer".to_string()),
-        }
+                (bounds_mm[2] - bounds_mm[0], bounds_mm[3] - bounds_mm[1])
+            },
+            "TransformSketchLayer"
+        )
     }
 
     /// Opens the 2D vector import modal for `path` in headless tests.

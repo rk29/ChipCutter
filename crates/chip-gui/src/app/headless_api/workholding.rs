@@ -5,7 +5,7 @@
 use chip_cam::SharedAvoidRegion;
 use chip_cam::{
     Block123Layout, FixtureBody, FixtureKind, InceptionJawMode, ParallelsSpec, RotaryFixturePreset,
-    Setup, SetupBlock123Spec, VBlockSpec, VisePreset,
+    SetupBlock123Spec, VBlockSpec, VisePreset,
 };
 use chip_project::{
     CommandOutcome, FlipJigConfig, FlipJigPlan, ProjectCommand, SoftJawConfig, SoftJawPlan,
@@ -13,28 +13,37 @@ use chip_project::{
 
 use crate::app::ChipCutterApp;
 
-fn count_fixtures(setup: &Setup, pred: impl Fn(&FixtureKind) -> bool) -> usize {
-    setup.fixtures.iter().filter(|f| pred(&f.kind)).count() + 1
-}
-
 impl ChipCutterApp {
-    fn execute_add_fixture_headless(
+    pub(super) fn next_numbered_fixture_name(
+        &self,
+        setup_idx: usize,
+        base: &str,
+        pred: impl Fn(&FixtureKind) -> bool,
+    ) -> Result<String, String> {
+        let setup = self.setup_checked(setup_idx)?;
+        let n = setup.fixtures.iter().filter(|f| pred(&f.kind)).count() + 1;
+        Ok(if n == 1 {
+            base.to_string()
+        } else {
+            format!("{base} {n}")
+        })
+    }
+
+    pub(super) fn execute_add_fixture_headless(
         &mut self,
         setup_idx: usize,
         fixture: FixtureBody,
         undo_label: &str,
     ) -> Result<usize, String> {
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        let f_idx = match tab
+        let tab = self.active_tab_mut_checked()?;
+        let out = tab
             .add_fixture(setup_idx, fixture, None, undo_label)
-            .map_err(|e| e.to_string())?
-        {
+            .map_err(|e| e.to_string())?;
+        let f_idx = super::extract_outcome!(
+            out,
             CommandOutcome::FixtureAdded { fixture_idx, .. } => fixture_idx,
-            _ => return Err("unexpected CommandOutcome from AddFixture".to_string()),
-        };
+            "AddFixture"
+        )?;
         tab.selection.selected_fixture_idx = Some(f_idx);
         tab.highlight.show_fixtures = true;
         tab.workers.cached_frame_geo = None;
@@ -61,13 +70,10 @@ impl ChipCutterApp {
         preset: RotaryFixturePreset,
         include_tailstock: bool,
     ) -> Result<usize, String> {
+        let name = self.next_numbered_fixture_name(setup_idx, preset.short_name(), |k| {
+            matches!(k, FixtureKind::RotaryModule(_))
+        })?;
         let setup = self.setup_checked(setup_idx)?;
-        let n = count_fixtures(setup, |k| matches!(k, FixtureKind::RotaryModule(_)));
-        let name = if n == 1 {
-            preset.short_name().to_string()
-        } else {
-            format!("{} {n}", preset.short_name())
-        };
         let mut body = FixtureBody::default_rotary_module(String::new(), name, preset);
         if let FixtureKind::RotaryModule(rot) = &mut body.kind {
             if setup.rotary.is_enabled() {
@@ -88,13 +94,9 @@ impl ChipCutterApp {
         preset: VisePreset,
         jaw_mode: InceptionJawMode,
     ) -> Result<usize, String> {
-        let setup = self.setup_checked(setup_idx)?;
-        let n = count_fixtures(setup, |k| matches!(k, FixtureKind::ViseJaws { .. }));
-        let name = if n == 1 {
-            preset.short_name().to_string()
-        } else {
-            format!("{} {n}", preset.short_name())
-        };
+        let name = self.next_numbered_fixture_name(setup_idx, preset.short_name(), |k| {
+            matches!(k, FixtureKind::ViseJaws { .. })
+        })?;
         let body = FixtureBody::default_vise_preset(String::new(), name, preset, jaw_mode);
         self.execute_add_fixture_headless(setup_idx, body, "Add Vise Fixture")
     }
@@ -106,13 +108,9 @@ impl ChipCutterApp {
         setup_idx: usize,
         spec: VBlockSpec,
     ) -> Result<usize, String> {
-        let setup = self.setup_checked(setup_idx)?;
-        let n = count_fixtures(setup, |k| matches!(k, FixtureKind::VBlock(_)));
-        let name = if n == 1 {
-            "Precision V-Block".to_string()
-        } else {
-            format!("Precision V-Block {n}")
-        };
+        let name = self.next_numbered_fixture_name(setup_idx, "Precision V-Block", |k| {
+            matches!(k, FixtureKind::VBlock(_))
+        })?;
         let mut body = FixtureBody::default_vblock(String::new(), name);
         body.kind = FixtureKind::VBlock(Box::new(spec));
         self.execute_add_fixture_headless(setup_idx, body, "Add V-Block Fixture")
@@ -125,13 +123,9 @@ impl ChipCutterApp {
         setup_idx: usize,
         spec: ParallelsSpec,
     ) -> Result<usize, String> {
-        let setup = self.setup_checked(setup_idx)?;
-        let n = count_fixtures(setup, |k| matches!(k, FixtureKind::ParallelsPair(_)));
-        let name = if n == 1 {
-            spec.preset.short_name().to_string()
-        } else {
-            format!("{} {n}", spec.preset.short_name())
-        };
+        let name = self.next_numbered_fixture_name(setup_idx, spec.preset.short_name(), |k| {
+            matches!(k, FixtureKind::ParallelsPair(_))
+        })?;
         let mut body = FixtureBody::default_parallels_pair(String::new(), name, spec.preset);
         body.kind = FixtureKind::ParallelsPair(Box::new(spec));
         self.execute_add_fixture_headless(setup_idx, body, "Add Parallels Fixture")
@@ -144,18 +138,14 @@ impl ChipCutterApp {
         setup_idx: usize,
         spec: SetupBlock123Spec,
     ) -> Result<usize, String> {
-        let setup = self.setup_checked(setup_idx)?;
-        let n = count_fixtures(setup, |k| matches!(k, FixtureKind::SetupBlock123(_)));
         let base_name = if spec.layout == Block123Layout::RiserPair {
             "1-2-3 Setup Blocks"
         } else {
             "1-2-3 Setup Block"
         };
-        let name = if n == 1 {
-            base_name.to_string()
-        } else {
-            format!("{base_name} {n}")
-        };
+        let name = self.next_numbered_fixture_name(setup_idx, base_name, |k| {
+            matches!(k, FixtureKind::SetupBlock123(_))
+        })?;
         let mut body = FixtureBody::default_setup_block_123(String::new(), name);
         body.kind = FixtureKind::SetupBlock123(Box::new(spec));
         self.execute_add_fixture_headless(setup_idx, body, "Add 1-2-3 Setup Block")
@@ -201,17 +191,14 @@ impl ChipCutterApp {
         op_idx: usize,
         region_id: &str,
     ) -> Result<(), String> {
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
-        tab.execute_command(ProjectCommand::SetOperationKeepOutLink {
-            setup_idx,
-            op_idx,
-            region_id: region_id.to_string(),
-            linked: true,
-        })
-        .map_err(|e| e.to_string())?;
+        self.active_tab_mut_checked()?
+            .execute_command(ProjectCommand::SetOperationKeepOutLink {
+                setup_idx,
+                op_idx,
+                region_id: region_id.to_string(),
+                linked: true,
+            })
+            .map_err(|e| e.to_string())?;
         self.invalidate_headless_scene_caches();
         Ok(())
     }

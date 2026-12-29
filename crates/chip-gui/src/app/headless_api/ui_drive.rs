@@ -27,22 +27,15 @@ use crate::{
         extract_workspace_shares, focus_workspace_pane,
     },
     panels::{
-        FixturePlaceKind, InspectorFocus, OperationTab, SetupTab, SketchAuthorTool,
-        ViewportPickMode,
-        command_palette::CommandPaletteState,
-        gcode_preview::GCodePreviewPanelState,
+        InspectorFocus, OperationTab, SetupTab, SketchAuthorTool, ViewportPickMode,
+        command_palette::CommandPaletteState, gcode_preview::GCodePreviewPanelState,
         machine_manager::MachineManagerModalState,
-        mesh_import_modal::MeshImportModalState,
         post_profile_inspector::PostProfileInspectorModalState,
-        project_properties::ProjectPropertiesModalState,
-        settings::SettingsSection,
-        setup_inspector::SetupNestingFormState,
-        tool_library::ToolLibraryModalState,
-        vector_import_modal::VectorImportModalState,
-        welcome_gallery::{WelcomeGalleryAction, show_welcome_view},
+        project_properties::ProjectPropertiesModalState, settings::SettingsSection,
+        setup_inspector::SetupNestingFormState, tool_library::ToolLibraryModalState,
+        vector_import_modal::VectorImportModalState, welcome_gallery::WelcomeGalleryAction,
         workholding_wizards::FixturePlateWizardModalState,
-        workholding_wizards::FlipJigWizardModalState,
-        workholding_wizards::SoftJawWizardModalState,
+        workholding_wizards::FlipJigWizardModalState, workholding_wizards::SoftJawWizardModalState,
     },
     prefs::{UserPreferences, save_prefs_to_path},
     theme::{AppTheme, ThemeTokens},
@@ -95,22 +88,6 @@ impl ChipCutterApp {
     /// Renders only the top menu bar, toolbar, and (when tabs are open) project tab bar onto `ui`.
     pub fn render_headless_top_bars(&mut self, ui: &mut egui::Ui) {
         self.draw_top_bars(ui);
-    }
-
-    /// Renders the embedded zero-tab Welcome View directly inside a full-screen [`egui::CentralPanel`]
-    /// and dispatches any clicked action via [`Self::handle_welcome_action`].
-    pub fn render_headless_welcome_view(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        let tok = ThemeTokens::for_theme(self.theme);
-        let mut welcome_action = None;
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(tok.app_bg))
-            .show(ui, |ui| {
-                welcome_action = show_welcome_view(ui, &mut self.session.prefs);
-            });
-        if let Some(act) = welcome_action {
-            self.handle_welcome_action(act, &ctx);
-        }
     }
 
     /// Programmatically triggers an embedded Welcome View action (`NewProject`, `OpenSample`, etc.).
@@ -204,22 +181,10 @@ impl ChipCutterApp {
         }
     }
 
-    pub fn operation_tab(&self) -> OperationTab {
-        self.tab_manager
-            .active_tab()
-            .map_or(OperationTab::Tool, |t| t.selection.op_tab)
-    }
-
     pub fn set_setup_tab(&mut self, tab_kind: SetupTab) {
         if let Some(tab) = self.tab_manager.active_tab_mut() {
             tab.selection.setup_tab = tab_kind;
         }
-    }
-
-    pub fn setup_tab(&self) -> SetupTab {
-        self.tab_manager
-            .active_tab()
-            .map_or(SetupTab::Wcs, |t| t.selection.setup_tab)
     }
 
     pub fn set_active_setup_idx(&mut self, setup_idx: usize) {
@@ -346,10 +311,7 @@ impl ChipCutterApp {
         visible: bool,
     ) -> Result<(), String> {
         let global_tools = self.global_tools.clone();
-        let tab = self
-            .tab_manager
-            .active_tab_mut()
-            .ok_or_else(|| "no active project tab".to_string())?;
+        let tab = self.active_tab_mut_checked()?;
         tab.execute_command_with_context(
             chip_project::ProjectCommand::UpdateSketchMetadata {
                 sketch_idx,
@@ -399,119 +361,6 @@ impl ChipCutterApp {
             .part_transform_gizmo
             .as_ref()
             .map(|v| v.pivot_world)
-    }
-
-    /// Evaluates snapped axial (`TranslateX`) and planar (`TranslateXZ`, `TranslateYZ`) gizmo
-    /// handle drags on the active setup part, records a single atomic Undo snapshot, and applies
-    /// the final pose. Returns `(pre, post_axial, post_xz, post_yz)`.
-    pub fn drag_part_gizmo_handles_headless(
-        &mut self,
-        snap_step_mm: f64,
-    ) -> Result<[[f64; 3]; 4], String> {
-        use crate::GizmoHandle;
-        use crate::viewport::gizmos::evaluate_gizmo_drag_with_delta;
-        use chip_cad::PartKey;
-        use chip_cam::SetupModelTransform;
-        use chip_math::{DVec3, Ray3};
-
-        self.set_part_gizmo_mode_headless(true, PartGizmoMode::Translate);
-        let (setup_idx, part_key, start_pose) = {
-            let tab = self
-                .tab_manager
-                .active_tab_mut()
-                .ok_or_else(|| "no active project tab".to_string())?;
-            tab.selection.part_gizmo.snap_enabled = true;
-            tab.selection.part_gizmo.snap_linear_mm = snap_step_mm;
-
-            let setup_idx = tab.selection.active_setup_idx;
-            let part_key = tab
-                .selection
-                .selected_setup_part
-                .clone()
-                .or_else(|| {
-                    tab.project()
-                        .models
-                        .first()
-                        .map(|m| PartKey::whole_model(m.id.clone()))
-                })
-                .ok_or_else(|| "no part model in project".to_string())?;
-            let start_pose = tab
-                .project()
-                .setups
-                .get(setup_idx)
-                .and_then(|s| {
-                    s.part_placements
-                        .iter()
-                        .find(|p| p.matches_key(&part_key.model_id, part_key.body_index))
-                        .map(|p| p.transform)
-                })
-                .unwrap_or(SetupModelTransform::IDENTITY);
-            (setup_idx, part_key, start_pose)
-        };
-        let pre = start_pose.translate_mm;
-        let pivot = self
-            .part_gizmo_pivot_world_headless()
-            .unwrap_or(DVec3::ZERO);
-
-        let mk_ray = |o: DVec3, d: DVec3| Ray3::new(o, d).ok_or_else(|| "invalid ray".to_string());
-        let start_ray = mk_ray(pivot + DVec3::new(0.0, 0.0, 50.0), DVec3::NEG_Z)?;
-        let axial_ray = mk_ray(
-            pivot + DVec3::new(snap_step_mm * 2.3, 0.0, 50.0),
-            DVec3::NEG_Z,
-        )?;
-        let (axial_pose, _) = evaluate_gizmo_drag_with_delta(
-            start_pose,
-            pivot,
-            GizmoHandle::TranslateX,
-            &start_ray,
-            &axial_ray,
-            Some(snap_step_mm),
-            None,
-        );
-
-        let xz_start = mk_ray(pivot + DVec3::new(0.0, 50.0, 0.0), DVec3::NEG_Y)?;
-        let xz_end = mk_ray(
-            pivot + DVec3::new(snap_step_mm * 1.4, 50.0, snap_step_mm * 1.7),
-            DVec3::NEG_Y,
-        )?;
-        let (xz_pose, _) = evaluate_gizmo_drag_with_delta(
-            axial_pose,
-            pivot,
-            GizmoHandle::TranslateXZ,
-            &xz_start,
-            &xz_end,
-            Some(snap_step_mm),
-            None,
-        );
-
-        let yz_start = mk_ray(pivot + DVec3::new(50.0, 0.0, 0.0), DVec3::NEG_X)?;
-        let yz_end = mk_ray(
-            pivot + DVec3::new(50.0, snap_step_mm * 1.8, snap_step_mm * 0.9),
-            DVec3::NEG_X,
-        )?;
-        let (yz_pose, _) = evaluate_gizmo_drag_with_delta(
-            xz_pose,
-            pivot,
-            GizmoHandle::TranslateYZ,
-            &yz_start,
-            &yz_end,
-            Some(snap_step_mm),
-            None,
-        );
-
-        self.set_setup_part_pose_headless(
-            setup_idx,
-            &part_key.model_id,
-            part_key.body_index,
-            None,
-            Some(yz_pose),
-        )?;
-        Ok([
-            pre,
-            axial_pose.translate_mm,
-            xz_pose.translate_mm,
-            yz_pose.translate_mm,
-        ])
     }
 
     /// Activates the 3D gizmo with a live planar `TranslateXZ` drag state so offscreen capture
@@ -721,10 +570,6 @@ impl ChipCutterApp {
         self.modals.mesh_import.open = true;
     }
 
-    pub fn mesh_import_modal_mut(&mut self) -> &mut MeshImportModalState {
-        &mut self.modals.mesh_import
-    }
-
     pub fn open_vector_import_modal(&mut self, path: Option<PathBuf>) {
         if let Some(p) = path {
             self.modals.vector_import.load_from_disk_path(p);
@@ -754,10 +599,6 @@ impl ChipCutterApp {
 
     pub fn open_about_modal(&mut self) {
         self.modals.about.open = true;
-    }
-
-    pub fn is_about_modal_open(&self) -> bool {
-        self.modals.about.open
     }
 
     pub fn close_all_modals(&mut self) {
@@ -840,6 +681,7 @@ impl ChipCutterApp {
         self.tab_manager.active_tab().map_or(0, |t| t.redo_len())
     }
 
+    #[cfg(test)]
     pub fn redo_headless(&mut self) -> bool {
         let before = self.redo_len();
         self.perform_redo();
@@ -881,24 +723,6 @@ impl ChipCutterApp {
             op_idx,
             &ray,
             mm_per_px,
-            primary_click,
-            right_click,
-        );
-    }
-
-    /// Drives the real interactive fixture placement viewport handler (`placement_modes.rs`).
-    pub fn trigger_fixture_place_click_headless(
-        &mut self,
-        setup_idx: usize,
-        kind: FixturePlaceKind,
-        ray: Ray3,
-        primary_click: bool,
-        right_click: bool,
-    ) {
-        self.handle_fixture_place_viewport_interaction(
-            setup_idx,
-            kind,
-            &ray,
             primary_click,
             right_click,
         );
@@ -1006,47 +830,6 @@ impl ChipCutterApp {
             )),
             _ => None,
         }
-    }
-
-    /// Returns `(total_tab_markers, shared_bridge_count)` for the generated toolpath of
-    /// `(setup_idx, op_idx)` in the active tab (checks cached toolpaths and viewport highlight).
-    #[must_use]
-    pub fn operation_tab_markers_summary(&self, setup_idx: usize, op_idx: usize) -> (usize, usize) {
-        let Some(tab) = self.tab_manager.active_tab() else {
-            return (0, 0);
-        };
-        let Some(op) = tab
-            .project()
-            .setups
-            .get(setup_idx)
-            .and_then(|s| s.operations.get(op_idx))
-        else {
-            return (0, 0);
-        };
-        let cad_rev = tab.effective_cad_arc().map_or(0, |(_, rev)| rev);
-        if let Some((_, tp)) =
-            tab.toolpath_cache
-                .get_for_operation(tab.project(), setup_idx, op_idx, cad_rev)
-        {
-            let total = tp.tab_markers_wcs.len();
-            let shared = tp
-                .tab_markers_wcs
-                .iter()
-                .filter(|m| m.is_shared_bridge)
-                .count();
-            return (total, shared);
-        }
-        if let Some(entry) = tab.highlight.toolpaths.iter().find(|e| e.op_id == op.id) {
-            let total = entry.toolpath.tab_markers_wcs.len();
-            let shared = entry
-                .toolpath
-                .tab_markers_wcs
-                .iter()
-                .filter(|m| m.is_shared_bridge)
-                .count();
-            return (total, shared);
-        }
-        (0, 0)
     }
 
     // ── Read-Only Tapered Cutter 2D Schematic, 3D Mesh, & Backplot Override Inspection Helpers ──
