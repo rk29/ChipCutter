@@ -161,6 +161,46 @@ pub struct UserSimConfig {
     pub initial_stock_from_part: bool,
 }
 
+/// Target fixture family for the shared encroaching-fixture simulation step.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum EncroachingFixtureTarget {
+    #[default]
+    Clamp,
+    Parallels,
+}
+
+/// Undercut cavity roof verification geometry for volumetric roof-preservation assertions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum UndercutRoofVerification {
+    #[default]
+    TSlot,
+    Lollipop,
+}
+
+/// Domain-scoped post-simulation observation hook dispatched declaratively after a setup
+/// simulation pass completes, avoiding cross-module state peeks in `setup_sim.rs`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum PostSimObserver {
+    #[default]
+    None,
+    TaperedGrooveMetrology,
+    TaperedRotaryParity,
+}
+
+/// Fixture-clearance verification strategy selected declaratively when adding fixtures.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum FixtureClearanceMode {
+    #[default]
+    AdaptiveMargin,
+    PlateHardware,
+}
+
+/// Declarative undo target for non-browser undo scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UndoTarget {
+    Setup2ModelPose,
+}
+
 /// Declarative simulation plan configured by contextual `Given`/`When` steps and consumed by
 /// simulation runners, eliminating ad-hoc cross-module flag peeking.
 #[derive(Debug, Clone, Default)]
@@ -171,6 +211,9 @@ pub struct ContextSimPlan {
     pub multi_setup: bool,
     pub initial_stock_from_part: bool,
     pub fixture_encroachment_override: bool,
+    pub encroaching_fixture_target: EncroachingFixtureTarget,
+    pub undercut_roof_verification: UndercutRoofVerification,
+    pub post_sim_observer: PostSimObserver,
     pub spoilboard_allowed_overcut_mm: Option<f64>,
     pub spoilboard_shallow_overcut_mm: Option<f64>,
     pub preferred_engine: Option<SimEngineKind>,
@@ -585,6 +628,8 @@ pub struct WorldCursor {
     pub target_machine_id: Option<String>,
     pub target_post_profile_id: Option<String>,
     pub adaptive_fixture: Option<AdaptiveFixtureContext>,
+    pub fixture_clearance_mode: FixtureClearanceMode,
+    pub pending_undo_target: Option<UndoTarget>,
 
     pub model_features: Option<ModelFeatures>,
     pub setup_tags: BTreeMap<SetupTag, usize>,

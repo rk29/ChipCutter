@@ -626,6 +626,7 @@ pub(crate) fn setup_two_setup_shared_model_carryover(
     world.set_primary_model_bytes("part.step", step_text.into_bytes());
     world.active_setup_idx = 0;
     world.orientation_workholding.model_pose_req = Some(req);
+    world.cursor.pending_undo_target = Some(crate::context::UndoTarget::Setup2ModelPose);
     world.cam_2d.expected_undo_check = Some(then_undo_restores_setup2_pose);
     Ok(())
 }
@@ -738,14 +739,7 @@ fn when_orient_part_in_setup2_euler(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-pub(crate) fn try_undo_setup2_pose(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    if world.orientation_workholding.model_pose_req.is_some() {
-        return Some(when_invoke_undo_setup2_model_pose(world));
-    }
-    None
-}
-
-fn when_invoke_undo_setup2_model_pose(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn undo_setup2_model_pose(world: &mut BddWorld) -> Result<(), StepError> {
     let s1_pose_applied = world
         .orientation_workholding
         .setup1_pose_applied

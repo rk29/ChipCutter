@@ -6,7 +6,7 @@ use chip_cam::{Setup, SetupModelTransform, SetupPartPlacement, WorkOffsetSlot};
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 
 use crate::{
-    builders::{geometry::build_parametric_plate_step, tools::flat_endmill},
+    builders::tools::flat_endmill,
     driver::part_placement_types::{
         P46AlignMode, P46AlignReport, P46AlignReq, P46ArrangeMode, P46ArrangeReport, P46ArrangeReq,
         P46PartBounds, P46PoseReport, P46PoseReq, P46ZGroundMode, PartPlacementOutcome,
@@ -91,7 +91,7 @@ pub fn register(reg: &mut StepRegistry) {
 }
 
 fn build_box_step_bytes(name: &str, dims: [f64; 3]) -> Result<Vec<u8>, StepError> {
-    build_parametric_plate_step(name, dims, 0.0, &[], &[], false).map(String::into_bytes)
+    crate::builders::geometry::build_plate_step_bytes(name, dims, &[])
 }
 
 fn when_arrange_linear_row(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {

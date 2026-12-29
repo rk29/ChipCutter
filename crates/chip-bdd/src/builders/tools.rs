@@ -727,6 +727,56 @@ pub fn find_ball_endmill_id(project: &ProjectDocument) -> Result<ToolId, StepErr
         .ok_or_else(|| StepError::Execution("no ball endmill in project tools".to_string()))
 }
 
+/// Builds a 3.175 mm 3-flute flat endmill configured with rotary clearance stickout (`30 mm`).
+#[must_use]
+pub fn rotary_flat_3175(id: &str, tool_number: u32) -> Tool {
+    flat_endmill(id, tool_number, 3.175)
+        .name("3.175mm Flat Endmill")
+        .flutes(3)
+        .flute_length(24.0)
+        .stickout(30.0)
+        .overall_length(50.0)
+        .build()
+}
+
+/// Builds a 3.175 mm 2-flute ball endmill configured with rotary clearance stickout (`30 mm`).
+#[must_use]
+pub fn rotary_ball_3175(id: &str, tool_number: u32) -> Tool {
+    ball_endmill(id, tool_number, 3.175)
+        .name("3.175mm Ball Endmill")
+        .flutes(2)
+        .flute_length(24.0)
+        .stickout(30.0)
+        .overall_length(50.0)
+        .build()
+}
+
+/// Constructs a [`Tool`] from an arbitrary [`CutterGeometry`] with standard metric CW flood defaults.
+#[must_use]
+pub fn custom_tool(
+    id: &str,
+    tool_number: u32,
+    name: impl Into<String>,
+    stickout_length_mm: f64,
+    geometry: CutterGeometry,
+) -> Tool {
+    Tool {
+        id: ToolId(id.to_string()),
+        tool_number,
+        length_offset_number: tool_number,
+        diameter_offset_number: tool_number,
+        name: name.into(),
+        vendor: None,
+        product_id: None,
+        native_unit: DisplayUnit::Millimeter,
+        spindle_direction: SpindleDirection::Cw,
+        default_coolant: CoolantMode::Flood,
+        stickout_length_mm,
+        geometry,
+        presets: Vec::new(),
+    }
+}
+
 /// Looks up a starter-library flat endmill whose cutting diameter falls in
 /// `[min_diameter_mm, max_diameter_mm]`.
 pub fn find_starter_flat_endmill(
@@ -767,6 +817,20 @@ pub fn find_starter_ball_endmill(diameter_mm: f64) -> Result<Tool, StepError> {
                 "starter library missing ball endmill Ø{diameter_mm}"
             ))
         })
+}
+
+/// Returns the first starter-library twist drill tool.
+pub fn first_builtin_drill() -> Result<Tool, StepError> {
+    default_starter_tool_library()
+        .tools
+        .into_iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::TwistDrill { .. }))
+        .ok_or_else(|| StepError::Execution("starter library missing drill tool".to_string()))
+}
+
+/// Returns the tool ID of the first starter-library twist drill tool.
+pub fn first_builtin_drill_id() -> Result<String, StepError> {
+    first_builtin_drill().map(|t| t.id.0)
 }
 
 #[cfg(test)]

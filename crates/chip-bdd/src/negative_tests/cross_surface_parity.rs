@@ -8,14 +8,14 @@
 use std::collections::BTreeMap;
 
 use chip_gcode::UnitsFallback;
-use chip_math::{Aabb3, DVec3, DisplayUnit, MM_PER_INCH};
+use chip_math::{Aabb3, DVec3, MM_PER_INCH};
 use chip_post::PostOutputFile;
 use chip_project::{
     BackplotStockSource, BackplotToolSource, DiagnosticSeverity, ProjectValidationReport,
     ValidationDiagnostic,
 };
 use chip_sim::{SimDiagnostic, SimDiagnosticCounts, SimIssueKind, SimSeverity};
-use chip_tools::{CoolantMode, CutterGeometry, CutterKind, SpindleDirection, Tool, ToolId};
+use chip_tools::{CutterGeometry, CutterKind, Tool};
 
 use crate::{
     builders::gui_harness::ModalStabilityReport,
@@ -58,21 +58,8 @@ use crate::{
 
 fn make_tool(kind: CutterKind, dia_mm: f64) -> Tool {
     let geometry = CutterGeometry::default_for_kind(kind, dia_mm);
-    Tool {
-        id: ToolId("p50_neg_tool".into()),
-        tool_number: 1,
-        length_offset_number: 1,
-        diameter_offset_number: 1,
-        name: "Neg Test Tool".into(),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::Flood,
-        stickout_length_mm: geometry.default_stickout_length_mm(),
-        geometry,
-        presets: Vec::new(),
-    }
+    let stickout = geometry.default_stickout_length_mm();
+    crate::builders::tools::custom_tool("p50_neg_tool", 1, "Neg Test Tool", stickout, geometry)
 }
 
 fn blank_sim(diags: Vec<SimDiagnostic>) -> DriverSimResult {

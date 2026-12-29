@@ -63,6 +63,17 @@ pub fn build_parametric_plate_step(
     .map_err(|e| StepError::Execution(e.to_string()))
 }
 
+/// Procedurally builds a manifold STEP plate (`[0..dims[0]] × [0..dims[1]] × [0..dims[2]]`) with
+/// optional through-holes `(cx, cy, radius)` and returns its UTF-8 bytes.
+pub fn build_plate_step_bytes(
+    file_name: &str,
+    size_xyz: [f64; 3],
+    through_holes: &[(f64, f64, f64)],
+) -> Result<Vec<u8>, StepError> {
+    build_parametric_plate_step(file_name, size_xyz, 0.0, through_holes, &[], false)
+        .map(String::into_bytes)
+}
+
 /// Builds a beveled STEP block whose top planar face (`+Z`) and beveled side face meet at
 /// `acute_deg`.
 pub fn build_beveled_block_step(
@@ -196,6 +207,12 @@ pub fn box_stl_bytes(x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) -> Ve
     let mut tris = Vec::with_capacity(12);
     push_box_tris(&mut tris, x0, y0, z0, x1, y1, z1);
     encode_binary_stl(&tris)
+}
+
+/// Builds watertight binary STL bytes for the axis-aligned box spanning `[min..max]`.
+#[must_use]
+pub fn box_stl_bytes_aabb(min: [f64; 3], max: [f64; 3]) -> Vec<u8> {
+    box_stl_bytes(min[0], min[1], min[2], max[0], max[1], max[2])
 }
 
 /// Lofts a watertight binary STL of an X-axis rotary solid spanning `[x0, x1]` whose radial
@@ -681,6 +698,37 @@ pub fn make_centered_rect_sketch(
     });
     sk.rebuild_regions(None);
     sk
+}
+
+/// Builds a minimal closed square DXF (`$INSUNITS = 4` mm) centered at the origin with side length
+/// `side`.
+#[must_use]
+pub fn simple_closed_box_dxf_bytes(side: f64) -> Vec<u8> {
+    let h = side * 0.5;
+    format!(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+         0\nSECTION\n2\nENTITIES\n\
+         0\nLWPOLYLINE\n8\nOUTER\n90\n4\n70\n1\n\
+         10\n{nh:.4}\n20\n{nh:.4}\n\
+         10\n{ph:.4}\n20\n{nh:.4}\n\
+         10\n{ph:.4}\n20\n{ph:.4}\n\
+         10\n{nh:.4}\n20\n{ph:.4}\n\
+         0\nENDSEC\n0\nEOF\n",
+        nh = -h,
+        ph = h,
+    )
+    .into_bytes()
+}
+
+/// Builds a 120×60 mm multi-shape SVG containing two rectangles and an inner circle.
+#[must_use]
+pub fn multishape_svg_bytes() -> Vec<u8> {
+    br#"<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="60mm" viewBox="0 0 120 60">
+  <rect x="10" y="10" width="60" height="40" fill="none" stroke="black"/>
+  <circle cx="40" cy="30" r="6" fill="none" stroke="black"/>
+  <rect x="80" y="10" width="30" height="30" fill="none" stroke="black"/>
+</svg>"#
+        .to_vec()
 }
 
 // ── 4. Stored ZIP & IEEE CRC-32 ──────────────────────────────────────────────────────────────────

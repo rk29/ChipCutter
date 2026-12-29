@@ -199,27 +199,15 @@ pub const CUSTOM_USER_POST_ID: &str = "shop_custom_grbl";
 
 /// Builds a valid user-owned flat endmill of `diameter_mm` with a default aluminum preset.
 pub fn build_custom_shop_tool(id: &str, diameter_mm: f64) -> chip_tools::Tool {
-    let mut t = chip_tools::Tool {
-        id: chip_tools::ToolId(id.to_string()),
-        tool_number: 41,
-        length_offset_number: 41,
-        diameter_offset_number: 41,
-        name: format!("Shop Custom {diameter_mm:.2}mm Flat"),
-        vendor: Some("Shop".to_string()),
-        product_id: None,
-        native_unit: chip_math::DisplayUnit::Millimeter,
-        spindle_direction: chip_tools::SpindleDirection::Cw,
-        default_coolant: chip_tools::CoolantMode::Flood,
-        stickout_length_mm: 24.0,
-        geometry: chip_tools::CutterGeometry::FlatEndmill {
-            diameter_mm,
-            flute_length_mm: 16.0,
-            overall_length_mm: 50.0,
-            shank_diameter_mm: diameter_mm,
-            flutes: 3,
-        },
-        presets: Vec::new(),
-    };
+    let mut t = crate::builders::tools::flat_endmill(id, 41, diameter_mm)
+        .name(format!("Shop Custom {diameter_mm:.2}mm Flat"))
+        .flutes(3)
+        .flute_length(16.0)
+        .overall_length(50.0)
+        .stickout(24.0)
+        .without_presets()
+        .build();
+    t.vendor = Some("Shop".to_string());
     t.presets
         .push(chip_tools::CuttingPreset::from_surface_speed(
             chip_tools::SurfaceSpeedPresetSpec {

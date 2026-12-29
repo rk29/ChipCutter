@@ -10,14 +10,14 @@
 
 use std::collections::BTreeMap;
 
-use chip_cad::{CadDocument, ModelTransform, encode_binary_stl};
+use chip_cad::{CadDocument, ModelTransform};
 use chip_cam::{
     Block123Layout, FixtureBody, FixtureKind, GeometrySelectionItem, Operation, OperationKind,
     OperationRotaryMode, OperationStatus, ParallelsSpec, RestMachiningMode, RotaryAxisKind,
     RotaryDriveMode, Setup, SetupBlock123Spec, SharedAvoidRegion, StockAxis, StockConfig,
     VBlockSpec, WorkOffsetSlot,
 };
-use chip_math::{DVec3, ParamLength};
+use chip_math::ParamLength;
 use chip_project::{
     AllSetupsSimRequest, ChipzPackOptions, DiagnosticSeverity, ModelEntry, ModelRole,
     ProjectDocument, ProjectValidationReport, SetupSimRequest, TempExtractGuard,
@@ -585,74 +585,6 @@ fn then_validation_reports_single_fixture_or_asset_diagnostic(
 
 // ── Mesh project + fixture model + SVG sketch asset bundle round-trip ─────────────
 
-fn make_box_stl_bytes(lx: f64, ly: f64, lz: f64) -> Vec<u8> {
-    encode_binary_stl(
-        "bdd_mesh_box",
-        &[
-            [
-                DVec3::new(0.0, 0.0, 0.0),
-                DVec3::new(lx, ly, 0.0),
-                DVec3::new(lx, 0.0, 0.0),
-            ],
-            [
-                DVec3::new(0.0, 0.0, 0.0),
-                DVec3::new(0.0, ly, 0.0),
-                DVec3::new(lx, ly, 0.0),
-            ],
-            [
-                DVec3::new(0.0, 0.0, lz),
-                DVec3::new(lx, 0.0, lz),
-                DVec3::new(lx, ly, lz),
-            ],
-            [
-                DVec3::new(0.0, 0.0, lz),
-                DVec3::new(lx, ly, lz),
-                DVec3::new(0.0, ly, lz),
-            ],
-            [
-                DVec3::new(0.0, 0.0, 0.0),
-                DVec3::new(lx, 0.0, 0.0),
-                DVec3::new(lx, 0.0, lz),
-            ],
-            [
-                DVec3::new(0.0, 0.0, 0.0),
-                DVec3::new(lx, 0.0, lz),
-                DVec3::new(0.0, 0.0, lz),
-            ],
-            [
-                DVec3::new(0.0, ly, 0.0),
-                DVec3::new(lx, ly, lz),
-                DVec3::new(lx, ly, 0.0),
-            ],
-            [
-                DVec3::new(0.0, ly, 0.0),
-                DVec3::new(0.0, ly, lz),
-                DVec3::new(lx, ly, lz),
-            ],
-            [
-                DVec3::new(0.0, 0.0, 0.0),
-                DVec3::new(0.0, 0.0, lz),
-                DVec3::new(0.0, ly, lz),
-            ],
-            [
-                DVec3::new(0.0, 0.0, 0.0),
-                DVec3::new(0.0, ly, lz),
-                DVec3::new(0.0, ly, 0.0),
-            ],
-            [
-                DVec3::new(lx, 0.0, 0.0),
-                DVec3::new(lx, ly, lz),
-                DVec3::new(lx, 0.0, lz),
-            ],
-            [
-                DVec3::new(lx, 0.0, 0.0),
-                DVec3::new(lx, ly, 0.0),
-                DVec3::new(lx, ly, lz),
-            ],
-        ],
-    )
-}
-
 fn given_mesh_project_with_fixture_and_svg_asset(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("p45_meshb_lx_mm", 40.0, 64.0, 4.0);
     let ly = world.rng.f64_step("p45_meshb_ly_mm", 32.0, 48.0, 4.0);
@@ -661,17 +593,17 @@ fn given_mesh_project_with_fixture_and_svg_asset(world: &mut BddWorld) -> Result
     let src_dir = create_private_temp_extract_dir("bdd_p45_mesh_bundle_src")
         .map_err(|e| StepError::Execution(format!("create mesh bundle src dir: {e}")))?;
 
-    let part_stl = make_box_stl_bytes(lx, ly, lz);
+    let part_stl = crate::builders::geometry::box_stl_bytes(0.0, 0.0, 0.0, lx, ly, lz);
     let part_path = src_dir.join("part_mesh.stl");
     std::fs::write(&part_path, &part_stl)
         .map_err(|e| StepError::Execution(format!("write part_mesh.stl: {e}")))?;
 
-    let part2_stl = make_box_stl_bytes(24.0, 20.0, 8.0);
+    let part2_stl = crate::builders::geometry::box_stl_bytes(0.0, 0.0, 0.0, 24.0, 20.0, 8.0);
     let part2_path = src_dir.join("part_mesh_2.stl");
     std::fs::write(&part2_path, &part2_stl)
         .map_err(|e| StepError::Execution(format!("write part_mesh_2.stl: {e}")))?;
 
-    let fix_stl = make_box_stl_bytes(20.0, 20.0, 10.0);
+    let fix_stl = crate::builders::geometry::box_stl_bytes(0.0, 0.0, 0.0, 20.0, 20.0, 10.0);
     let fix_path = src_dir.join("clamp_fixture.stl");
     std::fs::write(&fix_path, &fix_stl)
         .map_err(|e| StepError::Execution(format!("write clamp_fixture.stl: {e}")))?;

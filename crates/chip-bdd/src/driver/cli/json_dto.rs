@@ -2,26 +2,34 @@
 //! shared across [`super::CliDriver`] submodules.
 
 use chip_cad::{FaceId, MeasureSnapTarget, MeasurementResult, MeshUnitKind};
-use chip_cam::{FixturePlatePreset, PinWcsZDatum, ReachIssueKind, ReachSeverity};
+use chip_cam::{FixturePlatePreset, PinWcsZDatum};
 use chip_machines::MachineDefinition;
 use chip_math::{DVec2, DVec3};
 use chip_post::PostProfile;
-use chip_project::{ProjectMachinabilityReport, SetupSimReportJson, ValidationDiagnostic};
-use chip_sim::{SimDiagnosticCounts, SimEngineKind, SimResolution};
-use chip_sketch::{HersheyFontKind, VectorImportUnits};
-use chip_tools::{CuttingPreset, FusionImportError};
+use chip_project::SetupSimReportJson;
+use chip_sim::SimDiagnosticCounts;
+use chip_sketch::HersheyFontKind;
+use chip_tools::CuttingPreset;
 use serde::Deserialize;
 
-#[derive(Debug, Deserialize)]
-pub(super) struct ValidateReportCliJson {
-    pub(super) passed: bool,
-    pub(super) diagnostics: Vec<ValidationDiagnostic>,
-    #[serde(default)]
-    pub(super) physics: Option<ProjectMachinabilityReport>,
-}
+pub(super) use crate::driver::json_dto_shared::{
+    PlateFlipWizardSharedJson as PlateFlipWizardCliJson,
+    ReachReportSharedJson as ReachReportCliJson, ValidateReportSharedJson as ValidateReportCliJson,
+    sim_engine_wire_arg as sim_engine_cli_arg, sim_resolution_wire_arg as sim_resolution_cli_arg,
+    synthetic_fusion_json_error as synthetic_json_error,
+    vector_units_wire_arg as vector_units_cli_arg,
+};
 
 #[derive(Debug, Deserialize)]
 pub(super) struct OpEditCliJson {
+    #[serde(default)]
+    pub(super) invalidated_op_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct CliInvalidationResp {
+    #[serde(default)]
+    pub(super) invalidated_setup_ids: Vec<String>,
     #[serde(default)]
     pub(super) invalidated_op_ids: Vec<String>,
 }
@@ -104,49 +112,6 @@ pub(super) struct MeasureReportCliJson {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct ReachFaceIssueCliJson {
-    pub(super) face_id: Option<u32>,
-    pub(super) kind: String,
-    pub(super) severity: String,
-    pub(super) measured_value_mm: f64,
-    pub(super) limit_value_mm: f64,
-    pub(super) detail: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct ReachEdgeIssueCliJson {
-    pub(super) edge_id: Option<u32>,
-    pub(super) kind: String,
-    pub(super) severity: String,
-    pub(super) measured_value_mm: f64,
-    pub(super) limit_value_mm: f64,
-    pub(super) detail: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct ReachReportCliJson {
-    pub(super) tool_name: String,
-    pub(super) tool_diameter_mm: f64,
-    pub(super) tool_flute_length_mm: f64,
-    pub(super) tool_effective_reach_mm: f64,
-    pub(super) tool_stickout_length_mm: f64,
-    #[serde(default)]
-    pub(super) min_internal_radius_mm: Option<f64>,
-    pub(super) has_sharp_internal_corners: bool,
-    pub(super) max_feature_depth_mm: f64,
-    pub(super) amber_count: usize,
-    pub(super) crimson_count: usize,
-    pub(super) tight_corner_count: usize,
-    pub(super) narrow_slot_count: usize,
-    pub(super) flute_exceeded_count: usize,
-    pub(super) stickout_exceeded_count: usize,
-    #[serde(default)]
-    pub(super) face_issues: Vec<ReachFaceIssueCliJson>,
-    #[serde(default)]
-    pub(super) edge_issues: Vec<ReachEdgeIssueCliJson>,
-}
-
-#[derive(Debug, Deserialize)]
 pub(super) struct RadialThinningCliJson {
     pub(super) thinning_active: bool,
     pub(super) thickness_ratio: f64,
@@ -210,23 +175,6 @@ pub(super) struct MachineCliJson {
 #[derive(Debug, Deserialize)]
 pub(super) struct AddPlateCliJson {
     pub(super) fixture_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct PlateFlipWizardCliJson {
-    pub(super) preset: FixturePlatePreset,
-    pub(super) grid_pitch_mm: f64,
-    pub(super) pin_spacing_mm: f64,
-    pub(super) pin_grid_coords: Vec<[i32; 2]>,
-    pub(super) setup2_pin_grid_coords: Vec<[i32; 2]>,
-    pub(super) clamp_grid_coords: Vec<[i32; 2]>,
-    pub(super) max_flip_alignment_error_mm: f64,
-    pub(super) probed_pin_wcs: bool,
-    pub(super) emit_probe_macro: bool,
-    #[serde(default)]
-    pub(super) vise_prep_setup_idx: Option<usize>,
-    pub(super) setup1_idx: usize,
-    pub(super) setup2_idx: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -399,23 +347,6 @@ pub(super) fn measure_payload_to_result(payload: MeasurePayloadCliJson) -> Measu
     }
 }
 
-pub(super) fn parse_reach_issue_kind(s: &str) -> ReachIssueKind {
-    match s {
-        "narrow_slot_blocked" => ReachIssueKind::NarrowSlotBlocked,
-        "exceeds_flute_length" => ReachIssueKind::ExceedsFluteLength,
-        "exceeds_stickout" => ReachIssueKind::ExceedsStickout,
-        _ => ReachIssueKind::TightCorner,
-    }
-}
-
-pub(super) fn parse_reach_severity(s: &str) -> ReachSeverity {
-    if s == "critical" {
-        ReachSeverity::Critical
-    } else {
-        ReachSeverity::Warning
-    }
-}
-
 pub(super) fn hershey_cli_name(font: HersheyFontKind) -> &'static str {
     match font {
         HersheyFontKind::SimplexSans => "hershey-simplex",
@@ -434,33 +365,6 @@ pub(super) fn mesh_unit_cli_arg(unit: Option<MeshUnitKind>) -> &'static str {
         Some(MeshUnitKind::Meter) => "m",
         Some(MeshUnitKind::Foot) => "ft",
         Some(MeshUnitKind::Micron) => "um",
-    }
-}
-
-pub(super) fn sim_engine_cli_arg(engine: SimEngineKind) -> &'static str {
-    match engine {
-        SimEngineKind::Heightmap => "heightmap",
-        SimEngineKind::TriDexel => "tri-dexel",
-    }
-}
-
-pub(super) fn sim_resolution_cli_arg(res: SimResolution) -> &'static str {
-    match res {
-        SimResolution::Standard => "standard",
-        SimResolution::Fine => "fine",
-        SimResolution::Ultra => "ultra",
-    }
-}
-
-pub(super) fn vector_units_cli_arg(units: VectorImportUnits) -> &'static str {
-    match units {
-        VectorImportUnits::Millimeters => "mm",
-        VectorImportUnits::Inches => "in",
-        VectorImportUnits::Centimeters => "cm",
-        VectorImportUnits::AutoDetect {
-            fallback: chip_math::DisplayUnit::Inch,
-        } => "auto_in",
-        VectorImportUnits::AutoDetect { .. } => "auto",
     }
 }
 
@@ -546,13 +450,6 @@ pub(super) fn parse_layers_from_inspect_stdout(stdout: &str) -> Vec<String> {
         }
     }
     Vec::new()
-}
-
-pub(super) fn synthetic_json_error() -> FusionImportError {
-    match serde_json::from_str::<serde_json::Value>("{") {
-        Err(err) => FusionImportError::Json(err),
-        Ok(_) => FusionImportError::MissingJsonInArchive,
-    }
 }
 
 // ── Phase 54 CLI JSON Wrappers & Cached Sim Metadata ─────────────────────────────────────────────

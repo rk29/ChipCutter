@@ -61,7 +61,7 @@ pub(crate) fn run_async_valid_loaders(
     cap.chipz_bundle_unpacked = app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT)
         && app.effective_cad_doc_and_rev().is_some();
 
-    let stl_bytes = build_valid_cube_stl_bytes();
+    let stl_bytes = crate::builders::geometry::box_stl_bytes(0.0, 0.0, 0.0, 20.0, 20.0, 10.0);
     let stl_path = dir.join("cube_mesh.stl");
     std::fs::write(&stl_path, &stl_bytes)
         .map_err(|e| StepError::Execution(format!("write STL: {e}")))?;
@@ -143,45 +143,4 @@ pub(crate) fn run_async_corrupt_asset(
 
     let _ = std::fs::remove_dir_all(&dir);
     Ok(GuiShellPanelsOutcome::AsyncLoaderAndErrors(cap))
-}
-
-fn build_valid_cube_stl_bytes() -> Vec<u8> {
-    let pts = [
-        [0.0, 0.0, 0.0],
-        [20.0, 0.0, 0.0],
-        [20.0, 20.0, 0.0],
-        [0.0, 20.0, 0.0],
-        [0.0, 0.0, 10.0],
-        [20.0, 0.0, 10.0],
-        [20.0, 20.0, 10.0],
-        [0.0, 20.0, 10.0],
-    ];
-    let tris: &[([usize; 3], [f64; 3])] = &[
-        ([0, 2, 1], [0.0, 0.0, -1.0]),
-        ([0, 3, 2], [0.0, 0.0, -1.0]),
-        ([4, 5, 6], [0.0, 0.0, 1.0]),
-        ([4, 6, 7], [0.0, 0.0, 1.0]),
-        ([0, 1, 5], [0.0, -1.0, 0.0]),
-        ([0, 5, 4], [0.0, -1.0, 0.0]),
-        ([2, 3, 7], [0.0, 1.0, 0.0]),
-        ([2, 7, 6], [0.0, 1.0, 0.0]),
-        ([1, 2, 6], [1.0, 0.0, 0.0]),
-        ([1, 6, 5], [1.0, 0.0, 0.0]),
-        ([3, 0, 4], [-1.0, 0.0, 0.0]),
-        ([3, 4, 7], [-1.0, 0.0, 0.0]),
-    ];
-    let mut s = String::from("solid cube\n");
-    for &(idx, n) in tris {
-        s.push_str(&format!(
-            "  facet normal {} {} {}\n    outer loop\n",
-            n[0], n[1], n[2]
-        ));
-        for i in idx {
-            let p = pts[i];
-            s.push_str(&format!("      vertex {} {} {}\n", p[0], p[1], p[2]));
-        }
-        s.push_str("    endloop\n  endfacet\n");
-    }
-    s.push_str("endsolid cube\n");
-    s.into_bytes()
 }

@@ -3,12 +3,11 @@
 //! `op_add`, `op_edit`, `op_select`, `op_manage`, and `advisor_fix` tools on
 //! `McpServer<HeadlessMcpBackend>`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
-use chip_cam::OperationStatus;
 use chip_project::{AdvisorFixReportJson, ProjectDocument};
-use chip_tools::{CutterGeometry, Tool, default_starter_tool_library};
-use serde_json::{Value, json};
+use chip_tools::Tool;
+use serde_json::json;
 
 use super::McpDriver;
 use crate::{
@@ -27,56 +26,10 @@ use crate::{
     },
 };
 
-fn snapshot_statuses(project: &ProjectDocument) -> HashMap<(String, String), OperationStatus> {
-    let mut map = HashMap::new();
-    for setup in &project.setups {
-        for op in &setup.operations {
-            map.insert((setup.id.clone(), op.id.clone()), op.runtime_status.clone());
-        }
-    }
-    map
-}
-
-fn json_string_set(val: &Value, key: &str) -> HashSet<String> {
-    val.get(key)
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn restore_unaffected_statuses(
-    reloaded: &mut ProjectDocument,
-    prev: &HashMap<(String, String), OperationStatus>,
-    dirty_setup_ids: &HashSet<String>,
-    dirty_op_ids: &HashSet<String>,
-) {
-    for setup in &mut reloaded.setups {
-        let whole_setup_dirty = dirty_setup_ids.contains(&setup.id);
-        for op in &mut setup.operations {
-            if whole_setup_dirty || dirty_op_ids.contains(&op.id) {
-                op.runtime_status = OperationStatus::Dirty;
-            } else if let Some(status) = prev.get(&(setup.id.clone(), op.id.clone())) {
-                op.runtime_status = status.clone();
-            } else {
-                op.runtime_status = OperationStatus::Dirty;
-            }
-        }
-    }
-}
-
-fn first_builtin_drill_id() -> Result<String, StepError> {
-    default_starter_tool_library()
-        .tools
-        .into_iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::TwistDrill { .. }))
-        .map(|t| t.id.0)
-        .ok_or_else(|| StepError::Execution("starter library missing drill tool".to_string()))
-}
+use crate::{
+    builders::tools::first_builtin_drill_id,
+    driver::json_dto_shared::{json_string_set, restore_unaffected_statuses, snapshot_statuses},
+};
 
 impl McpDriver {
     pub(super) fn p55_execute_impl(

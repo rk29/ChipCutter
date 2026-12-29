@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use chip_cad::{SurfaceKind, encode_binary_stl, group_coaxial_holes, load_model_bytes_cad_doc};
+use chip_cad::{SurfaceKind, group_coaxial_holes, load_model_bytes_cad_doc};
 use chip_cam::{StockConfig, WorkOffsetSlot};
 use chip_math::{DVec2, DVec3};
 use chip_project::{ProjectDocument, ProjectValidationReport, ValidationDiagnostic};
@@ -1471,7 +1471,8 @@ impl CliDriver {
     fn parity_verify_gcode_valid(&mut self, gcode: &str) -> Result<CliParityOutcome, StepError> {
         let dir = self.alloc_workspace("bdd_cli_p5_vg_valid")?;
         let lib_path = write_verify_tool_library(&dir)?;
-        let target_stl = build_box_stl_bytes([2.0, 2.0, -14.0], [26.0, 14.0, -7.0]);
+        let target_stl =
+            crate::builders::geometry::box_stl_bytes_aabb([2.0, 2.0, -14.0], [26.0, 14.0, -7.0]);
         let target_path = TempWorkspacePool::write_file(&dir, "ref_target.stl", &target_stl)?;
         let valid_path = TempWorkspacePool::write_file(&dir, "valid.nc", gcode.as_bytes())?;
         let stl_out_path = dir.join("verified_stock.stl");
@@ -1917,25 +1918,4 @@ fn materialize_parallel_bore_step(
     }
     let _ = DVec2::new(x2 - x1, y2 - y1).length();
     TempWorkspacePool::write_file(dir, "cli_measure_bores.step", step_text.as_bytes())
-}
-
-fn build_box_stl_bytes(min: [f64; 3], max: [f64; 3]) -> Vec<u8> {
-    let [x0, y0, z0] = min;
-    let [x1, y1, z1] = max;
-    let p = |x, y, z| DVec3::new(x, y, z);
-    let tris = vec![
-        [p(x0, y0, z0), p(x1, y1, z0), p(x1, y0, z0)],
-        [p(x0, y0, z0), p(x0, y1, z0), p(x1, y1, z0)],
-        [p(x0, y0, z1), p(x1, y0, z1), p(x1, y1, z1)],
-        [p(x0, y0, z1), p(x1, y1, z1), p(x0, y1, z1)],
-        [p(x0, y0, z0), p(x1, y0, z0), p(x1, y0, z1)],
-        [p(x0, y0, z0), p(x1, y0, z1), p(x0, y0, z1)],
-        [p(x0, y1, z0), p(x1, y1, z1), p(x1, y1, z0)],
-        [p(x0, y1, z0), p(x0, y1, z1), p(x1, y1, z1)],
-        [p(x0, y0, z0), p(x0, y0, z1), p(x0, y1, z1)],
-        [p(x0, y0, z0), p(x0, y1, z1), p(x0, y1, z0)],
-        [p(x1, y0, z0), p(x1, y1, z1), p(x1, y0, z1)],
-        [p(x1, y0, z0), p(x1, y1, z0), p(x1, y1, z1)],
-    ];
-    encode_binary_stl("cli_parity_target", &tris)
 }

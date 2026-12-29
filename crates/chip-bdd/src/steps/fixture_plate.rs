@@ -5,9 +5,9 @@ use std::collections::HashSet;
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    BoxAnchor27, FixtureGridPattern, FixtureKind, FixturePlateClamp, FixturePlatePin,
-    FixturePlatePreset, GridCoord, Operation, OperationKind, PinWcsZDatum, ProbedPinDatumSummary,
-    Setup, StrategyParams, WcsOriginMode, WorkOffsetSlot, grid_coord_to_xy_mm, hole_kind_at,
+    FixtureGridPattern, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset,
+    GridCoord, Operation, OperationKind, PinWcsZDatum, ProbedPinDatumSummary, Setup,
+    StrategyParams, grid_coord_to_xy_mm, hole_kind_at,
 };
 #[cfg(test)]
 use chip_cam::{GeneratedToolpath, ResolvedFixtureSolid, check_segment_fixture_collision};
@@ -18,11 +18,7 @@ use chip_sim::SimIssueKind;
 use chip_tools::{CutterGeometry, Tool, default_starter_tool_library};
 
 use crate::{
-    builders::{
-        geometry::build_block_step_and_doc_named,
-        project::{ProjectBuilder, relative_box_stock_with_sheet},
-        tools::find_flat_endmill_id,
-    },
+    builders::{project::relative_box_stock_with_sheet, tools::find_flat_endmill_id},
     driver::{
         DriverFixturePlateRequest, DriverFixturePlateSummary, DriverPlateFlipOutcome,
         DriverPostRequest, DriverProbedPinDatum,
@@ -211,30 +207,27 @@ fn build_plate_part_project(
     bot_z: f64,
     with_facing: bool,
 ) -> Result<(), StepError> {
-    let (step_text, cad_doc) =
-        build_block_step_and_doc_named(file, part_xyz[0], part_xyz[1], part_xyz[2])?;
-    let step_bytes = step_text.into_bytes();
-
-    let mut project = ProjectBuilder::new("Fixture Plate BDD Job")
-        .with_model_bytes("model_part", file, &step_bytes)
-        .build();
+    let (mut project, cad_doc, step_bytes) =
+        crate::builders::project::build_plate_project_with_stock(
+            "Fixture Plate BDD Job",
+            file,
+            part_xyz,
+            side_xy,
+            top_z,
+            bot_z,
+        )?;
     project.display_units = DisplayUnit::Millimeter;
     project.tools = starter_milling_tools();
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — Fixture Plate", WorkOffsetSlot::G54);
-    setup.post_profile = "grbl".to_string();
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = relative_box_stock_with_sheet(side_xy, top_z, bot_z, part_xyz[2]);
+    project.setups[0].name = "Setup 1 — Fixture Plate".to_string();
+    project.setups[0].post_profile = "grbl".to_string();
+    project.setups[0].stock = relative_box_stock_with_sheet(side_xy, top_z, bot_z, part_xyz[2]);
     if with_facing {
         let mut face = Operation::new("op_face_top", "Face Stock Top", OperationKind::Facing);
         face.tool_id = Some(find_flat_endmill_id(&project)?);
         face.avoid.avoid_all_fixtures = true;
         face.avoid.radial_clearance = ParamLength::from_mm(2.0);
-        setup.operations.push(face);
+        project.setups[0].operations.push(face);
     }
-    project.setups = vec![setup];
     world.install_project(project);
     world.cad_doc = Some(cad_doc);
     world.primary_model_bytes = Some((file.to_string(), step_bytes));
@@ -325,6 +318,7 @@ fn given_setup_with_plate_and_named_ref_pin(world: &mut BddWorld) -> Result<(), 
     world.fixture_plate.baseline_resolved = Some(baseline);
     world.fixture_plate.ref_pin_grid = Some(pin_grid);
     world.fixture_plate.plate_summary = Some(summary);
+    world.cursor.fixture_clearance_mode = crate::context::FixtureClearanceMode::PlateHardware;
     world.install_project(project);
     Ok(())
 }
@@ -387,6 +381,7 @@ pub(crate) fn when_add_plate_with_grid_snapped_hardware(
     world.mark_driver_exercised();
     world.fixture_plate.selected_preset = Some(preset);
     world.fixture_plate.plate_summary = Some(summary);
+    world.cursor.fixture_clearance_mode = crate::context::FixtureClearanceMode::PlateHardware;
     world.install_project(project);
     Ok(())
 }
@@ -720,16 +715,9 @@ fn then_valid_plate_hardware_passes_slot_validation(world: &mut BddWorld) -> Res
     verify_plate_grid_parity(&s.pin_grids, &s.clamp_grids).map_err(StepError::Assertion)
 }
 
-pub(crate) fn try_verify_toolpaths_clear_of_plate_hardware(
+pub(crate) fn verify_toolpaths_clear_of_plate_hardware(
     world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if world.fixture_plate.plate_summary.is_some() {
-        return Some(then_toolpaths_stay_clear_of_plate_hardware(world));
-    }
-    None
-}
-
-fn then_toolpaths_stay_clear_of_plate_hardware(world: &mut BddWorld) -> Result<(), StepError> {
+) -> Result<(), StepError> {
     let sim_metrics = world
         .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
         .map_err(|e| {

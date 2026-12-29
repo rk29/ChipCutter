@@ -3,7 +3,7 @@
 //! `generate --op`, and `setup rename`) over scoped temp workspaces.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -60,15 +60,7 @@ struct CliGenerateOpItem {
     status: String,
 }
 
-fn snapshot_statuses(project: &ProjectDocument) -> HashMap<(String, String), OperationStatus> {
-    let mut map = HashMap::new();
-    for setup in &project.setups {
-        for op in &setup.operations {
-            map.insert((setup.id.clone(), op.id.clone()), op.runtime_status.clone());
-        }
-    }
-    map
-}
+use crate::driver::json_dto_shared::snapshot_statuses;
 
 fn write_workspace_project(
     pool: &mut TempWorkspacePool,

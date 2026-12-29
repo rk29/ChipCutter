@@ -17,7 +17,7 @@ use chip_math::{Aabb3, DVec3, ParamLength};
 use chip_project::{ModelEntry, ProjectDocument, compose_setup_cad_document, compute_sha256_hex};
 
 use crate::{
-    builders::{geometry::build_parametric_plate_step, tools::flat_endmill},
+    builders::tools::flat_endmill,
     context::ModelFeatures,
     driver::{
         DriverSimResult, DriverTabVerification, load_part_cads_from_files,
@@ -193,13 +193,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
 }
 
-fn build_plate_step_bytes(
-    name: &str,
-    dims: [f64; 3],
-    holes: &[(f64, f64, f64)],
-) -> Result<Vec<u8>, StepError> {
-    build_parametric_plate_step(name, dims, 0.0, holes, &[], false).map(String::into_bytes)
-}
+use crate::builders::geometry::build_plate_step_bytes;
 
 fn refresh_composed_cad_for_setup(world: &mut BddWorld, setup_idx: usize) -> Result<(), StepError> {
     let project = world

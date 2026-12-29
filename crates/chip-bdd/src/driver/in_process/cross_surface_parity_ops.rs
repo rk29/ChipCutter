@@ -6,14 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chip_cam::{BoxAnchor27, FixtureKind, FixturePlateClamp, GridCoord, HeightSpec};
 use chip_demos::{GALLERY_CATALOG, SAMPLE_CATALOG, SampleCatalog};
-use chip_math::{DisplayUnit, EvalContext, ParamLength};
+use chip_math::{EvalContext, ParamLength};
 use chip_project::{
     ModelEntry, ModelRole, ProjectCommand, ProjectDocument, ProjectSession, compute_sha256_hex,
 };
-use chip_tools::{
-    CoolantMode, CutterGeometry, CutterKind, SpindleDirection, Tool, ToolId,
-    derive_preset_for_material,
-};
+use chip_tools::{CutterGeometry, CutterKind, Tool, derive_preset_for_material};
 
 use super::InProcessDriver;
 use crate::{
@@ -135,21 +132,13 @@ pub(crate) fn build_default_cutter_tool(
         + 1;
     let geometry = CutterGeometry::default_for_kind(kind, diameter_mm);
     let stickout_length_mm = geometry.default_stickout_length_mm();
-    Tool {
-        id: ToolId(format!("p50_default_t{next_num}")),
-        tool_number: next_num,
-        length_offset_number: next_num,
-        diameter_offset_number: next_num,
-        name: format!("T{next_num} {:.2}mm {}", diameter_mm, kind.label()),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::Flood,
+    crate::builders::tools::custom_tool(
+        &format!("p50_default_t{next_num}"),
+        next_num,
+        format!("T{next_num} {:.2}mm {}", diameter_mm, kind.label()),
         stickout_length_mm,
         geometry,
-        presets: Vec::new(),
-    }
+    )
 }
 
 impl InProcessDriver {

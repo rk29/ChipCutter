@@ -162,21 +162,20 @@ fn build_base_valid_plate_project(
         .rng
         .f64_step(&format!("val_{label}_lz"), 12.0, 20.0, 2.0);
     let file_name = format!("bdd_val_{label}.step");
-    let step_text = build_parametric_plate_step(&file_name, [lx, ly, lz], 0.0, &[], &[], false)?;
+    let (step_text, doc) =
+        crate::builders::geometry::build_block_step_and_doc_named(&file_name, lx, ly, lz)?;
     let bytes = step_text.into_bytes();
-    let doc = crate::steps::common::load_step_doc(&file_name, &bytes)?;
-    let sha = compute_sha256_hex(&bytes);
 
-    let mut project = ProjectDocument::new(format!("Validation Case {label}"));
-    project.machine_id = Some("generic".to_string());
-    project
-        .models
-        .push(ModelEntry::new("model_1", &file_name, &sha));
     let tool = flat_endmill("em_6", 1, 6.0).build();
-    project.ensure_tool_embedded(&tool);
     let mut op = Operation::new("op_1", "Facing", OperationKind::Facing);
     op.tool_id = Some(tool.id.clone());
-    project.setups[0].operations.push(op);
+    let mut project =
+        crate::builders::project::ProjectBuilder::new(&format!("Validation Case {label}"))
+            .with_model_bytes("model_1", &file_name, &bytes)
+            .with_tool(&tool)
+            .with_operation(op)
+            .build();
+    project.machine_id = Some("generic".to_string());
     Ok((project, doc, (file_name, bytes)))
 }
 

@@ -315,20 +315,15 @@ fn pump_inspector_pane_frames(
     frames: usize,
     label: &str,
 ) -> Result<(Vec<egui::epaint::ClippedShape>, Vec<String>), StepError> {
-    let mut last_shapes = Vec::new();
-    let mut last_texts = Vec::new();
-    for frame_idx in 0..frames.max(1) {
-        *frame_time += 0.05;
-        last_shapes = pump_ui_frame(
-            ctx,
-            egui::vec2(480.0, 2200.0),
-            *frame_time,
-            Vec::new(),
-            |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
-        );
-        last_texts = assert_no_exotic_glyphs(&last_shapes, &format!("{label} frame {frame_idx}"))?;
-    }
-    Ok((last_shapes, last_texts))
+    crate::builders::gui_harness::pump_single_pane_frames(
+        ctx,
+        app,
+        WorkspacePane::Inspector,
+        egui::vec2(480.0, 2200.0),
+        frame_time,
+        frames,
+        label,
+    )
 }
 
 fn click_inspector_pane(

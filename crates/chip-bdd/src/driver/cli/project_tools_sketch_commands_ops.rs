@@ -25,43 +25,9 @@ use crate::{
     steps::params::{ProjectPropertyFault, SketchAuthoringFault, ToolLibraryFault},
 };
 
-#[derive(Debug, Deserialize)]
-struct CliInvalidationResp {
-    #[serde(default)]
-    invalidated_setup_ids: Vec<String>,
-    #[serde(default)]
-    invalidated_op_ids: Vec<String>,
-}
+use super::json_dto::CliInvalidationResp;
 
-fn snapshot_statuses(project: &ProjectDocument) -> HashMap<(String, String), OperationStatus> {
-    let mut map = HashMap::new();
-    for setup in &project.setups {
-        for op in &setup.operations {
-            map.insert((setup.id.clone(), op.id.clone()), op.runtime_status.clone());
-        }
-    }
-    map
-}
-
-fn restore_unaffected_statuses(
-    reloaded: &mut ProjectDocument,
-    prev: &HashMap<(String, String), OperationStatus>,
-    dirty_setup_ids: &HashSet<String>,
-    dirty_op_ids: &HashSet<String>,
-) {
-    for setup in &mut reloaded.setups {
-        let whole_setup_dirty = dirty_setup_ids.contains(&setup.id);
-        for op in &mut setup.operations {
-            if whole_setup_dirty || dirty_op_ids.contains(&op.id) {
-                op.runtime_status = OperationStatus::Dirty;
-            } else if let Some(status) = prev.get(&(setup.id.clone(), op.id.clone())) {
-                op.runtime_status = status.clone();
-            } else {
-                op.runtime_status = OperationStatus::Dirty;
-            }
-        }
-    }
-}
+use crate::driver::json_dto_shared::{restore_unaffected_statuses, snapshot_statuses};
 
 fn apply_cli_invalidation(
     project: &mut ProjectDocument,

@@ -51,29 +51,15 @@ pub(crate) fn build_p57_flat_endmill(project: &ProjectDocument, diameter_mm: f64
         .max()
         .unwrap_or(0)
         + 1;
-    let id = format!("p57_flat_t{next_num:02}");
     let flute_len = (diameter_mm * 3.0).max(10.0);
-    Tool {
-        id: ToolId(id),
-        tool_number: next_num,
-        length_offset_number: next_num,
-        diameter_offset_number: next_num,
-        name: format!("{diameter_mm:.2}mm Flat Endmill"),
-        vendor: None,
-        product_id: None,
-        native_unit: chip_math::DisplayUnit::Millimeter,
-        spindle_direction: chip_tools::SpindleDirection::Cw,
-        default_coolant: chip_tools::CoolantMode::Flood,
-        geometry: CutterGeometry::FlatEndmill {
-            diameter_mm,
-            flute_length_mm: flute_len,
-            overall_length_mm: (flute_len * 2.5).max(50.0),
-            shank_diameter_mm: diameter_mm,
-            flutes: 3,
-        },
-        stickout_length_mm: flute_len + 4.0,
-        presets: Vec::new(),
-    }
+    crate::builders::tools::flat_endmill(&format!("p57_flat_t{next_num:02}"), next_num, diameter_mm)
+        .name(format!("{diameter_mm:.2}mm Flat Endmill"))
+        .flutes(3)
+        .flute_length(flute_len)
+        .overall_length((flute_len * 2.5).max(50.0))
+        .stickout(flute_len + 4.0)
+        .without_presets()
+        .build()
 }
 
 /// Builds a validated [`CuttingPreset`] matching `rpm` and `feed_mm_min` on `tool`.

@@ -10,7 +10,7 @@ use chip_sim::SetupSimulationResult;
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
 
 use crate::{
-    context::OpTag,
+    context::{EncroachingFixtureTarget, OpTag},
     driver::{
         DriverAllSetupsSimRequest, DriverSimSetupRequest,
         measurement_queries_types::{StockCaliperProbe, StockCaliperReport},
@@ -82,15 +82,14 @@ pub fn register(reg: &mut StepRegistry) {
 }
 
 fn when_configure_encroaching_fixture_pass(world: &mut BddWorld) -> Result<(), StepError> {
-    if world
-        .setups_state
-        .expanded_workholding
-        .expected_parallels
-        .is_some()
-    {
-        return crate::steps::setups::configure_encroaching_parallels_pass(world);
+    match world.cursor.sim_plan.encroaching_fixture_target {
+        EncroachingFixtureTarget::Parallels => {
+            crate::steps::setups::configure_encroaching_parallels_pass(world)
+        }
+        EncroachingFixtureTarget::Clamp => {
+            super::volumetric_and_collision::when_configure_clamp_strike_pass(world)
+        }
     }
-    super::volumetric_and_collision::when_configure_clamp_strike_pass(world)
 }
 
 fn given_sim_engine_configured(
@@ -207,7 +206,7 @@ fn execute_stock_simulation(
             .baseline_sim_without_surface_finish
             .is_some();
 
-    let (mut sim, has_p49_rotary_op) = {
+    let mut sim = {
         let project = world
             .project_doc()
             .cloned()
@@ -222,12 +221,6 @@ fn execute_stock_simulation(
             .map(|(n, b)| (n.as_str(), b.as_slice()));
 
         let setup_idx = world.active_setup_idx;
-        let has_p49_rotary_op = project.setups.get(setup_idx).is_some_and(|s| {
-            s.operations
-                .iter()
-                .any(|o| o.id == "p49_rotary_tapered_ball")
-        });
-
         let mut req = DriverSimSetupRequest::with_defaults(
             &project,
             setup_idx,
@@ -254,8 +247,7 @@ fn execute_stock_simulation(
             req.smooth_preview = true;
         }
 
-        let sim = world.driver.simulate_setup(req)?;
-        (sim, has_p49_rotary_op)
+        world.driver.simulate_setup(req)?
     };
     world.mark_driver_exercised();
     if !is_baseline {
@@ -265,89 +257,27 @@ fn execute_stock_simulation(
 
     let summary = sim.clone_summary();
     world.replace_sim_result(sim.full_result.take());
+    world.simulation.p44_m4.record_sim_parity_observation(
+        &summary,
+        is_baseline,
+        effective_resolution,
+    );
 
     if is_baseline {
         world.simulation.baseline_sim = Some(summary.clone_summary());
-        match summary.stock_kind.as_str() {
-            "tri_dexel" => {
-                world.simulation.p44_m4.cpu_volumetric_sim = Some(summary.clone_summary());
-            }
-            "cylindrical" => {
-                world.simulation.p44_m4.cpu_rotary_sim = Some(summary.clone_summary());
-            }
-            _ => {
-                world.simulation.p44_m4.last_heightmap_setup_sim = Some(summary.clone_summary());
-            }
-        }
         world.driver_sim_results = vec![sim];
-        if world.tapered_cutters.groove_cutter.is_some() {
-            world.tapered_cutters.groove_cpu_sim = Some(summary.clone_summary());
-            let cpu_w = crate::steps::tapered_cutters::probe_groove_top_width_via_driver(world)?;
-            world.tapered_cutters.groove_cpu_measured_width_mm = Some(cpu_w);
-        }
-        if has_p49_rotary_op {
-            world.tapered_cutters.rotary_cpu_sim = Some(summary);
-        }
-        return Ok(());
-    }
-
-    if summary.backend_is_gpu {
-        match summary.stock_kind.as_str() {
-            "tri_dexel" => {
-                world.simulation.p44_m4.gpu_volumetric_sim = Some(summary.clone_summary());
-            }
-            "cylindrical" => {
-                world.simulation.p44_m4.gpu_rotary_sim = Some(summary.clone_summary());
-            }
-            _ => {
-                world.simulation.p44_m4.gpu_heightfield_sim = Some(summary.clone_summary());
-            }
-        }
-    } else {
-        match summary.stock_kind.as_str() {
-            "tri_dexel" => {
-                world.simulation.p44_m4.cpu_volumetric_sim = Some(summary.clone_summary());
-            }
-            "cylindrical" => {
-                world.simulation.p44_m4.cpu_rotary_sim = Some(summary.clone_summary());
-            }
-            _ => {
-                world.simulation.p44_m4.last_heightmap_setup_sim = Some(summary.clone_summary());
-            }
-        }
-    }
-
-    if let Some(res) = effective_resolution {
-        world
-            .simulation
-            .p44_m4
-            .resolution_tier_sims
-            .push((res, summary.clone_summary()));
-    }
-
-    if is_surface_finish_rerun {
+    } else if is_surface_finish_rerun {
         world.simulation.surface_finish_rerun_sim = Some(sim);
     } else {
         world.driver_sim_results = vec![sim];
     }
 
-    if world.tapered_cutters.groove_cutter.is_some() {
-        let measured = crate::steps::tapered_cutters::probe_groove_top_width_via_driver(world)?;
-        if summary.backend_is_gpu {
-            world.tapered_cutters.groove_gpu_sim = Some(summary.clone_summary());
-            world.tapered_cutters.groove_gpu_measured_width_mm = Some(measured);
-        } else {
-            world.tapered_cutters.groove_cpu_sim = Some(summary.clone_summary());
-            world.tapered_cutters.groove_cpu_measured_width_mm = Some(measured);
-        }
-    }
-    if has_p49_rotary_op {
-        if summary.backend_is_gpu {
-            world.tapered_cutters.rotary_gpu_sim = Some(summary);
-        } else {
-            world.tapered_cutters.rotary_cpu_sim = Some(summary);
-        }
-    }
+    crate::steps::tapered_cutters::record_sim_observation(
+        world,
+        sim_plan.post_sim_observer,
+        &summary,
+        is_baseline,
+    )?;
 
     Ok(())
 }
@@ -768,13 +698,14 @@ fn then_stock_sim_reports_diagnostic(
 }
 
 fn then_stock_sim_critical_fixture_collision(world: &mut BddWorld) -> Result<(), StepError> {
-    if world
-        .setups_state
-        .expanded_workholding
-        .expected_parallels
-        .is_some()
-    {
-        return crate::steps::setups::verify_encroaching_parallels_collision(world);
+    match world.cursor.sim_plan.encroaching_fixture_target {
+        EncroachingFixtureTarget::Parallels => {
+            crate::steps::setups::verify_encroaching_parallels_collision(world)
+        }
+        EncroachingFixtureTarget::Clamp => {
+            super::volumetric_and_collision::then_clamp_sim_reports_critical_fixture_collision(
+                world,
+            )
+        }
     }
-    super::volumetric_and_collision::then_clamp_sim_reports_critical_fixture_collision(world)
 }

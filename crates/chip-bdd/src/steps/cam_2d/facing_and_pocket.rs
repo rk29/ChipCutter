@@ -141,10 +141,14 @@ fn then_facing_boundary_envelope_respected(
 }
 
 fn then_enclosed_pocket_uses_helical_entry(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) =
-        crate::steps::cam_boundaries::try_verify_inside_out_island_helical_entry(world)
+    if world
+        .cursor
+        .op_params_by_tag(crate::context::OpTag::PrimaryRough)
+        .ok()
+        .and_then(|p| p.island_half_mm)
+        .is_some()
     {
-        return res;
+        return crate::steps::cam_boundaries::verify_inside_out_island_helical_entry(world);
     }
     let half_w = 0.5 * world.cam_2d.pocket_enclosed_w_mm;
     let half_h = 0.5 * world.cam_2d.pocket_enclosed_h_mm;

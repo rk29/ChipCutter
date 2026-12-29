@@ -17,7 +17,6 @@ use chip_fixtures::sample_rotary_shaft_stl_bytes;
 use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
 use chip_project::{ModelEntry, ModelRole, compute_sha256_hex};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
-use chip_tools::Tool;
 
 use crate::{
     builders::{
@@ -74,25 +73,9 @@ pub(super) fn apply_rotary_pass_modifier(
     }
 }
 
-fn make_flat_3175_tool(id: &str, tool_number: u32) -> Tool {
-    flat_endmill(id, tool_number, 3.175)
-        .name("3.175mm Flat Endmill")
-        .flutes(3)
-        .flute_length(24.0)
-        .stickout(30.0)
-        .overall_length(50.0)
-        .build()
-}
-
-fn make_ball_3175_tool(id: &str, tool_number: u32) -> Tool {
-    ball_endmill(id, tool_number, 3.175)
-        .name("3.175mm Ball Endmill")
-        .flutes(2)
-        .flute_length(24.0)
-        .stickout(30.0)
-        .overall_length(50.0)
-        .build()
-}
+use crate::builders::tools::{
+    rotary_ball_3175 as make_ball_3175_tool, rotary_flat_3175 as make_flat_3175_tool,
+};
 
 fn active_doc_and_stl(world: &BddWorld) -> Result<(chip_cad::CadDocument, Vec<u8>), StepError> {
     let doc = world

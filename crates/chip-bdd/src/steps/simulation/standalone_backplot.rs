@@ -3,7 +3,6 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
-use chip_cad::encode_binary_stl;
 use chip_gcode::{ParseDiagnosticKind, ParseSeverity, UnitsFallback};
 use chip_gui::{app::ChipCutterApp, panels::gcode_preview::show_backplot_gcode_preview_ui};
 use chip_math::DVec3;
@@ -236,29 +235,8 @@ pub fn register(reg: &mut StepRegistry) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Helpers: STL generator & 3-driver backplot runner
+// Helpers: 3-driver backplot runner
 // ─────────────────────────────────────────────────────────────────────────────
-
-fn build_box_stl_bytes(min: [f64; 3], max: [f64; 3]) -> Vec<u8> {
-    let [x0, y0, z0] = min;
-    let [x1, y1, z1] = max;
-    let p = |x, y, z| DVec3::new(x, y, z);
-    let tris = vec![
-        [p(x0, y0, z0), p(x1, y1, z0), p(x1, y0, z0)],
-        [p(x0, y0, z0), p(x0, y1, z0), p(x1, y1, z0)],
-        [p(x0, y0, z1), p(x1, y0, z1), p(x1, y1, z1)],
-        [p(x0, y0, z1), p(x1, y1, z1), p(x0, y1, z1)],
-        [p(x0, y0, z0), p(x1, y0, z0), p(x1, y0, z1)],
-        [p(x0, y0, z0), p(x1, y0, z1), p(x0, y0, z1)],
-        [p(x0, y1, z0), p(x1, y1, z1), p(x1, y1, z0)],
-        [p(x0, y1, z0), p(x0, y1, z1), p(x1, y1, z1)],
-        [p(x0, y0, z0), p(x0, y0, z1), p(x0, y1, z1)],
-        [p(x0, y0, z0), p(x0, y1, z1), p(x0, y1, z0)],
-        [p(x1, y0, z0), p(x1, y1, z1), p(x1, y0, z1)],
-        [p(x1, y0, z0), p(x1, y1, z0), p(x1, y1, z1)],
-    ];
-    encode_binary_stl("bdd_ref_target", &tris)
-}
 
 fn execute_backplot_through_driver(
     world: &mut BddWorld,
@@ -371,10 +349,9 @@ fn given_target_gouge_gcode(world: &mut BddWorld) -> Result<(), StepError> {
     let part_w = world.rng.f64_step("bp_target_w", 36.0, 44.0, 2.0);
     let part_h = world.rng.f64_step("bp_target_h", 36.0, 44.0, 2.0);
     // Reference 3D part spans [0..part_w] x [0..part_h] x [-12..-2].
-    world.simulation.backplot.target_stl_bytes = Some(build_box_stl_bytes(
-        [0.0, 0.0, -12.0],
-        [part_w, part_h, -2.0],
-    ));
+    world.simulation.backplot.target_stl_bytes = Some(
+        crate::builders::geometry::box_stl_bytes_aabb([0.0, 0.0, -12.0], [part_w, part_h, -2.0]),
+    );
 
     // Plunge cleanly OUTSIDE the part at X=-10, then line 8 cuts horizontally straight into the part at Z=-6!
     let mid_y = 0.5 * part_h;

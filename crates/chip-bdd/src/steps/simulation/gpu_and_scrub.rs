@@ -52,6 +52,33 @@ pub struct GpuScrubP44State {
     pub resolution_tier_sims: Vec<(SimResolution, DriverSimResult)>,
 }
 
+impl GpuScrubP44State {
+    pub(super) fn record_sim_parity_observation(
+        &mut self,
+        summary: &DriverSimResult,
+        is_baseline: bool,
+        effective_resolution: Option<SimResolution>,
+    ) {
+        if !is_baseline && summary.backend_is_gpu {
+            match summary.stock_kind.as_str() {
+                "tri_dexel" => self.gpu_volumetric_sim = Some(summary.clone_summary()),
+                "cylindrical" => self.gpu_rotary_sim = Some(summary.clone_summary()),
+                _ => self.gpu_heightfield_sim = Some(summary.clone_summary()),
+            }
+        } else {
+            match summary.stock_kind.as_str() {
+                "tri_dexel" => self.cpu_volumetric_sim = Some(summary.clone_summary()),
+                "cylindrical" => self.cpu_rotary_sim = Some(summary.clone_summary()),
+                _ => self.last_heightmap_setup_sim = Some(summary.clone_summary()),
+            }
+        }
+        if !is_baseline && let Some(res) = effective_resolution {
+            self.resolution_tier_sims
+                .push((res, summary.clone_summary()));
+        }
+    }
+}
+
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
         "GPU-accelerated volumetric 3D stock simulation matches standard remaining-stock metrology and collision diagnostics within tolerance",

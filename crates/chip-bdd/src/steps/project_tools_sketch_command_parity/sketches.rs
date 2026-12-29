@@ -8,8 +8,8 @@ use chip_cam::{GeometrySelectionItem, OperationKind, OperationStatus, Setup, Wor
 use chip_math::{DisplayUnit, ParamLength};
 use chip_project::{CommandOutcome, ProjectCommand, ProjectDocument};
 use chip_sketch::{
-    BUILTIN_DEJAVU_SANS_BOLD_TTF, RectAnchorMode, SketchAnchor, SketchEntity, SketchEntityEntry,
-    SketchFontSource, SketchLayer,
+    BUILTIN_DEJAVU_SANS_BOLD_TTF, SketchAnchor, SketchEntity, SketchEntityEntry, SketchFontSource,
+    SketchLayer,
 };
 use chip_tools::default_starter_tool_library;
 
@@ -199,40 +199,17 @@ fn init_pure2d_base(world: &mut BddWorld, title: &str) {
 }
 
 fn make_rect_sketch(id: &str, name: &str, setup_id: &str, w: f64, h: f64) -> SketchLayer {
-    let mut sk = SketchLayer::new(id, name, setup_id);
-    sk.entities.push(SketchEntityEntry {
-        id: format!("ent_{id}_rect"),
-        name: format!("{name} Rect"),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::Rectangle {
-            anchor: RectAnchorMode::Center,
-            x: ParamLength::from_mm(0.0),
-            y: ParamLength::from_mm(0.0),
-            width: ParamLength::from_mm(w),
-            height: ParamLength::from_mm(h),
-            corner_radius: ParamLength::from_mm(0.0),
-            rotation_deg: 0.0,
-        },
-    });
+    let mut sk =
+        crate::builders::geometry::make_centered_rect_sketch(id, name, setup_id, 0.0, 0.0, w, h);
+    if let Some(ent) = sk.entities.first_mut() {
+        ent.id = format!("ent_{id}_rect");
+        ent.name = format!("{name} Rect");
+    }
     sk
 }
 
 fn build_simple_closed_box_dxf(side: f64) -> Vec<u8> {
-    let h = side * 0.5;
-    let dxf = format!(
-        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
-         0\nSECTION\n2\nENTITIES\n\
-         0\nLWPOLYLINE\n8\nOUTER\n90\n4\n70\n1\n\
-         10\n{nh:.4}\n20\n{nh:.4}\n\
-         10\n{ph:.4}\n20\n{nh:.4}\n\
-         10\n{ph:.4}\n20\n{ph:.4}\n\
-         10\n{nh:.4}\n20\n{ph:.4}\n\
-         0\nENDSEC\n0\nEOF\n",
-        nh = -h,
-        ph = h,
-    );
-    dxf.into_bytes()
+    crate::builders::geometry::simple_closed_box_dxf_bytes(side)
 }
 
 fn circle_center(entity: &SketchEntity) -> Option<[f64; 2]> {

@@ -10,10 +10,7 @@ use chip_cam::{
 };
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, ParamLength};
 use chip_project::{ModelEntry, compute_sha256_hex};
-use chip_tools::{
-    CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
-    ToolId,
-};
+use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
 
 use crate::{
     builders::prismatic_mesh_geometry::{
@@ -108,26 +105,14 @@ pub fn register(reg: &mut StepRegistry) {
 }
 
 pub(crate) fn make_p52_flat_endmill(id: &str, tool_number: u32, diameter_mm: f64) -> Tool {
-    Tool {
-        id: ToolId(id.to_string()),
-        tool_number,
-        length_offset_number: tool_number,
-        diameter_offset_number: tool_number,
-        name: format!("{diameter_mm:.1}mm Flat Endmill"),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::AirBlast,
-        stickout_length_mm: 28.0,
-        geometry: CutterGeometry::FlatEndmill {
-            diameter_mm,
-            flute_length_mm: 22.0,
-            overall_length_mm: 60.0,
-            shank_diameter_mm: diameter_mm,
-            flutes: 3,
-        },
-        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+    crate::builders::tools::flat_endmill(id, tool_number, diameter_mm)
+        .name(format!("{diameter_mm:.1}mm Flat Endmill"))
+        .coolant(CoolantMode::AirBlast)
+        .flutes(3)
+        .flute_length(22.0)
+        .stickout(28.0)
+        .overall_length(60.0)
+        .with_preset(CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
             id: "p52_al",
             name: "Al",
             material: "Al",
@@ -138,8 +123,8 @@ pub(crate) fn make_p52_flat_endmill(id: &str, tool_number: u32, diameter_mm: f64
             default_stepdown_mm: 6.0,
             default_stepover_mm: diameter_mm * 0.45,
             coolant_override: Some(CoolantMode::AirBlast),
-        })],
-    }
+        }))
+        .build()
 }
 
 fn attach_step_model_to_world(

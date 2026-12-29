@@ -17,27 +17,41 @@ use chip_gui::{
     panels::{InspectorFocus, OperationTab, SetupTab, settings::SettingsSection},
 };
 use chip_machines::builtin_machine_definitions;
-use chip_math::{DisplayUnit, ParamLength};
+use chip_math::ParamLength;
 use chip_project::ProjectDocument;
 use chip_tools::{
-    CoolantMode, CutterGeometry, ProjectMaterialSelection, SpindleDirection, Tool, ToolId,
-    default_starter_tool_library,
+    CutterGeometry, ProjectMaterialSelection, Tool, ToolId, default_starter_tool_library,
 };
 
-mod modals;
+mod machine_post_modals;
+mod settings_and_wizards_modals;
+mod sketch_authoring_modal;
+mod tool_library_modal;
 
-use modals::*;
+use machine_post_modals::*;
 #[cfg(test)]
-pub use modals::{
-    verify_import_dialog_corrupt, verify_import_dialog_valid, verify_machine_manager_modal,
-    verify_machine_post_modals_capture, verify_post_profile_modal,
-    verify_project_properties_modal_only, verify_settings_and_props_capture,
-    verify_settings_modal_only, verify_single_workholding_wizard, verify_sketch_authoring_capture,
-    verify_sketch_construction_toggled, verify_sketch_entity_renamed,
-    verify_sketch_snapped_authoring, verify_tool_library_clone_delete,
-    verify_tool_library_create_edit_preset, verify_tool_library_embed_undo,
-    verify_tool_library_fusion_and_embed, verify_tool_library_modal_capture,
-    verify_wizards_and_imports_capture,
+pub use machine_post_modals::{
+    verify_machine_manager_modal, verify_machine_post_modals_capture, verify_post_profile_modal,
+};
+use settings_and_wizards_modals::*;
+#[cfg(test)]
+pub use settings_and_wizards_modals::{
+    verify_import_dialog_corrupt, verify_import_dialog_valid, verify_project_properties_modal_only,
+    verify_settings_and_props_capture, verify_settings_modal_only,
+    verify_single_workholding_wizard, verify_wizards_and_imports_capture,
+};
+use sketch_authoring_modal::*;
+#[cfg(test)]
+pub use sketch_authoring_modal::{
+    verify_sketch_authoring_capture, verify_sketch_construction_toggled,
+    verify_sketch_entity_renamed, verify_sketch_snapped_authoring,
+};
+use tool_library_modal::*;
+#[cfg(test)]
+pub use tool_library_modal::{
+    verify_tool_library_clone_delete, verify_tool_library_create_edit_preset,
+    verify_tool_library_embed_undo, verify_tool_library_fusion_and_embed,
+    verify_tool_library_modal_capture,
 };
 
 use crate::{
@@ -579,21 +593,10 @@ pub(super) fn make_tool(
     stickout_length_mm: f64,
     geometry: CutterGeometry,
 ) -> Tool {
-    Tool {
-        id: ToolId(id.to_string()),
-        tool_number: number,
-        length_offset_number: number,
-        diameter_offset_number: number,
-        name: name.to_string(),
-        vendor: Some("ChipCutter BDD".to_string()),
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::Flood,
-        stickout_length_mm,
-        geometry,
-        presets: Vec::new(),
-    }
+    let mut tool =
+        crate::builders::tools::custom_tool(id, number, name, stickout_length_mm, geometry);
+    tool.vendor = Some("ChipCutter BDD".to_string());
+    tool
 }
 
 fn build_rich_specialty_tools(project: &mut ProjectDocument) -> Vec<ToolId> {

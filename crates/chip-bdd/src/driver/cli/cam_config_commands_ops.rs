@@ -3,11 +3,10 @@
 //! `keepout add|edit|remove|unlink|apply-to-setup`, `op add|edit|select`, `tools add-preset`,
 //! and `advisor fix`) over scoped temp workspaces.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
-use chip_cam::OperationStatus;
 use chip_project::{AdvisorFixReportJson, ProjectDocument};
-use chip_tools::{CutterGeometry, Tool, default_starter_tool_library};
+use chip_tools::Tool;
 use serde::Deserialize;
 
 use super::{CliDriver, parse_cli_json, run_cli, run_cli_ok};
@@ -27,13 +26,7 @@ use crate::{
     },
 };
 
-#[derive(Debug, Deserialize)]
-struct CliInvalidationResp {
-    #[serde(default)]
-    invalidated_setup_ids: Vec<String>,
-    #[serde(default)]
-    invalidated_op_ids: Vec<String>,
-}
+use super::json_dto::CliInvalidationResp;
 
 #[derive(Debug, Deserialize)]
 struct CliKeepOutAddResp {
@@ -55,44 +48,10 @@ struct CliPresetId {
     id: String,
 }
 
-fn snapshot_statuses(project: &ProjectDocument) -> HashMap<(String, String), OperationStatus> {
-    let mut map = HashMap::new();
-    for setup in &project.setups {
-        for op in &setup.operations {
-            map.insert((setup.id.clone(), op.id.clone()), op.runtime_status.clone());
-        }
-    }
-    map
-}
-
-fn restore_unaffected_statuses(
-    reloaded: &mut ProjectDocument,
-    prev: &HashMap<(String, String), OperationStatus>,
-    dirty_setup_ids: &HashSet<String>,
-    dirty_op_ids: &HashSet<String>,
-) {
-    for setup in &mut reloaded.setups {
-        let whole_setup_dirty = dirty_setup_ids.contains(&setup.id);
-        for op in &mut setup.operations {
-            if whole_setup_dirty || dirty_op_ids.contains(&op.id) {
-                op.runtime_status = OperationStatus::Dirty;
-            } else if let Some(status) = prev.get(&(setup.id.clone(), op.id.clone())) {
-                op.runtime_status = status.clone();
-            } else {
-                op.runtime_status = OperationStatus::Dirty;
-            }
-        }
-    }
-}
-
-fn first_builtin_drill_id() -> Result<String, StepError> {
-    default_starter_tool_library()
-        .tools
-        .into_iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::TwistDrill { .. }))
-        .map(|t| t.id.0)
-        .ok_or_else(|| StepError::Execution("starter library missing drill tool".to_string()))
-}
+use crate::{
+    builders::tools::first_builtin_drill_id,
+    driver::json_dto_shared::{restore_unaffected_statuses, snapshot_statuses},
+};
 
 impl CliDriver {
     pub(super) fn p55_execute_impl(

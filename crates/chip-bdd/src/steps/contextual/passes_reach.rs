@@ -115,6 +115,8 @@ fn apply_positive_neck_clearance(world: &mut BddWorld) -> Result<(), StepError> 
     }));
 
     drop(op);
+    world.cursor.sim_plan.undercut_roof_verification =
+        crate::context::UndercutRoofVerification::Lollipop;
     world.cam_boundaries.lollipop_wall_len_x_mm = len_x;
     world.cam_boundaries.lollipop_lip_y_mm = 20.0;
     world.cam_boundaries.lollipop_r_sphere_mm = r_sphere;

@@ -631,8 +631,8 @@ fn when_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
     if world.materials.pre_apply_project.is_some() {
         return crate::steps::materials::when_invoke_undo_to_restore_prior_cutting_preset(world);
     }
-    if let Some(res) = crate::steps::orientation_workholding::try_undo_setup2_pose(world) {
-        return res;
+    if world.cursor.pending_undo_target == Some(crate::context::UndoTarget::Setup2ModelPose) {
+        return crate::steps::orientation_workholding::undo_setup2_model_pose(world);
     }
     if world.gui_state.vp_measure.is_some() {
         return super::super::session_and_viewport::when_undo_measured_bottom_height(world);

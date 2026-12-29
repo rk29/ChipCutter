@@ -283,8 +283,7 @@ impl GuiDriver {
         std::fs::write(&nc_path, req.gcode_text)
             .map_err(|e| StepError::Execution(format!("write temp G-code: {e}")))?;
 
-        let ctx = egui::Context::default();
-        let mut app = chip_gui::app::ChipCutterApp::new_headless(&ctx);
+        let (ctx, mut app) = crate::builders::gui_harness::new_headless_app();
         let initial_name = app.project().project_name.clone();
         let initial_dirty = app.is_project_dirty();
 
@@ -347,8 +346,7 @@ impl GuiDriver {
         &mut self,
         path: &Path,
     ) -> Result<Option<String>, StepError> {
-        let ctx = egui::Context::default();
-        let mut app = chip_gui::app::ChipCutterApp::new_headless(&ctx);
+        let (ctx, mut app) = crate::builders::gui_harness::new_headless_app();
         match app.open_gcode_backplot_file(path, &ctx) {
             Err(err) => Ok(Some(err)),
             Ok(()) => {

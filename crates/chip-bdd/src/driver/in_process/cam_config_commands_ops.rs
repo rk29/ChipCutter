@@ -14,7 +14,7 @@ use chip_project::{
     CommandError, CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession,
     SelectionEditMode, SelectionTarget, analyze_project_machinability,
 };
-use chip_tools::{CutterGeometry, Tool, default_starter_tool_library};
+use chip_tools::Tool;
 
 use super::InProcessDriver;
 use crate::{
@@ -29,13 +29,7 @@ use crate::{
     },
 };
 
-fn first_builtin_drill() -> Result<Tool, StepError> {
-    default_starter_tool_library()
-        .tools
-        .into_iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::TwistDrill { .. }))
-        .ok_or_else(|| StepError::Execution("starter library missing drill tool".to_string()))
-}
+use crate::builders::tools::first_builtin_drill;
 
 impl InProcessDriver {
     fn open_p55_session(&mut self, project: &ProjectDocument) -> ProjectSession {

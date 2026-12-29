@@ -11,15 +11,12 @@ use chip_cam::{
     PocketBoundaryMode, PocketPassOrder, PocketStrategyKind, Setup, SetupModelTransform,
     SetupPartPlacement, StockConfig, StrategyParams, WcsOriginMode, WorkOffsetSlot,
 };
-use chip_math::{DisplayUnit, ParamLength};
+use chip_math::ParamLength;
 use chip_project::{
     CommandOutcome, ModelEntry, ProjectCommand, ProjectDocument, compose_setup_cad_document,
     compute_sha256_hex,
 };
-use chip_tools::{
-    CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
-    ToolId,
-};
+use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
 
 use crate::{
     builders::prismatic_mesh_geometry::{
@@ -115,64 +112,32 @@ pub fn register(reg: &mut StepRegistry) {
 }
 
 fn make_face_mill(id: &str, tool_number: u32, diameter_mm: f64) -> Tool {
-    Tool {
-        id: ToolId(id.to_string()),
-        tool_number,
-        length_offset_number: tool_number,
-        diameter_offset_number: tool_number,
-        name: format!("{diameter_mm:.1}mm Face Mill"),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::AirBlast,
-        stickout_length_mm: 30.0,
-        geometry: CutterGeometry::FaceMill {
-            cutting_diameter_mm: diameter_mm,
-            outside_diameter_mm: diameter_mm + 2.0,
-            corner_radius_mm: 0.4,
-            flute_length_mm: 10.0,
-            overall_length_mm: 45.0,
-            shank_diameter_mm: 12.0,
-            flutes: 4,
-        },
-        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-            id: "p52_face_al",
-            name: "Al",
-            material: "Al",
-            diameter_mm,
-            flutes: 4,
-            surface_speed_m_min: 240.0,
-            chipload_mm_tooth: 0.05,
-            default_stepdown_mm: 2.0,
-            default_stepover_mm: diameter_mm * 0.65,
-            coolant_override: Some(CoolantMode::AirBlast),
-        })],
-    }
+    let mut tool = crate::builders::tools::face_mill(id, tool_number, diameter_mm, 4);
+    tool.default_coolant = CoolantMode::AirBlast;
+    tool.stickout_length_mm = 30.0;
+    tool.presets = vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+        id: "p52_face_al",
+        name: "Al",
+        material: "Al",
+        diameter_mm,
+        flutes: 4,
+        surface_speed_m_min: 240.0,
+        chipload_mm_tooth: 0.05,
+        default_stepdown_mm: 2.0,
+        default_stepover_mm: diameter_mm * 0.65,
+        coolant_override: Some(CoolantMode::AirBlast),
+    })];
+    tool
 }
 
 fn make_twist_drill(id: &str, tool_number: u32, diameter_mm: f64) -> Tool {
-    Tool {
-        id: ToolId(id.to_string()),
-        tool_number,
-        length_offset_number: tool_number,
-        diameter_offset_number: tool_number,
-        name: format!("{diameter_mm:.1}mm Twist Drill"),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::Flood,
-        stickout_length_mm: 32.0,
-        geometry: CutterGeometry::TwistDrill {
-            diameter_mm,
-            flute_length_mm: 28.0,
-            overall_length_mm: 65.0,
-            shank_diameter_mm: diameter_mm,
-            point_angle_deg: 118.0,
-            flutes: 2,
-        },
-        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+    crate::builders::tools::twist_drill(id, tool_number, diameter_mm)
+        .name(format!("{diameter_mm:.1}mm Twist Drill"))
+        .coolant(CoolantMode::Flood)
+        .flute_length(28.0)
+        .stickout(32.0)
+        .overall_length(65.0)
+        .with_preset(CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
             id: "p52_drill_al",
             name: "Al",
             material: "Al",
@@ -183,8 +148,8 @@ fn make_twist_drill(id: &str, tool_number: u32, diameter_mm: f64) -> Tool {
             default_stepdown_mm: diameter_mm * 0.75,
             default_stepover_mm: diameter_mm,
             coolant_override: Some(CoolantMode::Flood),
-        })],
-    }
+        }))
+        .build()
 }
 
 fn given_prismatic_stl_file_on_disk(

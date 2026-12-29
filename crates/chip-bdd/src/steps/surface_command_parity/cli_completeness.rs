@@ -5,9 +5,8 @@ use chip_cam::{
     FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset,
     GeometrySelectionItem, GridCoord, OperationKind, StrategyParams,
 };
-use chip_math::{DVec2, ParamLength};
+use chip_math::DVec2;
 use chip_project::ProjectCommand;
-use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 
 use crate::{
     driver::surface_command_parity_types::{
@@ -391,22 +390,9 @@ fn add_rect_sketch(world: &mut BddWorld, id: &str, name: &str) -> Result<(), Ste
         .project_doc()
         .and_then(|d| d.setups.first())
         .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
-    let mut sk = SketchLayer::new(id, name, setup_id);
-    sk.entities.push(SketchEntityEntry {
-        id: "rect_1".to_string(),
-        name: "Rectangle 1".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::Rectangle {
-            anchor: chip_sketch::RectAnchorMode::Center,
-            x: ParamLength::from_mm(0.0),
-            y: ParamLength::from_mm(0.0),
-            width: ParamLength::from_mm(20.0),
-            height: ParamLength::from_mm(12.0),
-            corner_radius: ParamLength::from_mm(0.0),
-            rotation_deg: 0.0,
-        },
-    });
+    let sk = crate::builders::geometry::make_centered_rect_sketch(
+        id, name, &setup_id, 0.0, 0.0, 20.0, 12.0,
+    );
     world.execute_project_command(ProjectCommand::AddSketch {
         sketch: Box::new(sk),
         initial_transform: None,

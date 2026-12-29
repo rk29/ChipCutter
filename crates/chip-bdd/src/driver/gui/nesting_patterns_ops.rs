@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use chip_cad::CadDocument;
-use chip_gui::{app::ChipCutterApp, theme::apply_theme};
+use chip_gui::app::ChipCutterApp;
 use chip_machines::{builtin_generic_machine, resolve_machine_definition};
 use chip_project::{
     ProjectDocument, ToolpathCache, analyze_project_machinability, validate_project,
@@ -36,13 +36,9 @@ impl GuiDriver {
         &mut self,
         theme: Option<chip_gui::theme::AppTheme>,
     ) -> Result<(egui::Context, ChipCutterApp), StepError> {
-        let ctx = egui::Context::default();
-        let mut app = ChipCutterApp::new_headless_welcome(&ctx);
-        if let Some(t) = theme {
-            apply_theme(&ctx, t);
-            app.set_theme(&ctx, t);
-        }
-        Ok((ctx, app))
+        Ok(crate::builders::gui_harness::new_headless_welcome_app(
+            theme,
+        ))
     }
 
     fn install_p47_project_into_app(

@@ -4,9 +4,9 @@ use std::fs;
 
 use chip_cad::{CadDocument, MeshImportOptions, load_mesh_bytes};
 use chip_cam::{
-    Block123Layout, Block123Orientation, Block123Standard, FixtureZRef, GridCoord,
-    InceptionJawMode, ParallelsPreset, ParallelsSpec, PinWcsZDatum, SetupBlock123Spec, VBlockAxis,
-    VBlockSeatMode, VBlockSpec, VBlockStockProfile, ViseClampAxis, VisePreset,
+    Block123Layout, Block123Orientation, Block123Standard, FixtureZRef, InceptionJawMode,
+    ParallelsPreset, ParallelsSpec, PinWcsZDatum, SetupBlock123Spec, VBlockAxis, VBlockSeatMode,
+    VBlockSpec, VBlockStockProfile, ViseClampAxis, VisePreset,
 };
 use chip_math::DVec2;
 use chip_project::{
@@ -622,24 +622,7 @@ impl CliDriver {
 
         *project = reload_project(&proj_path, "after plate-flip-wizard")?;
 
-        let to_coords = |v: Vec<[i32; 2]>| -> Vec<GridCoord> {
-            v.into_iter().map(|[c, r]| GridCoord::new(c, r)).collect()
-        };
-
-        Ok(DriverPlateFlipOutcome {
-            preset: parsed.preset,
-            grid_pitch_mm: parsed.grid_pitch_mm,
-            pin_spacing_mm: parsed.pin_spacing_mm,
-            max_flip_alignment_error_mm: parsed.max_flip_alignment_error_mm,
-            pin_grid_coords: to_coords(parsed.pin_grid_coords),
-            setup2_pin_grid_coords: to_coords(parsed.setup2_pin_grid_coords),
-            clamp_grid_coords: to_coords(parsed.clamp_grid_coords),
-            vise_prep_setup_idx: parsed.vise_prep_setup_idx,
-            setup1_idx: parsed.setup1_idx,
-            setup2_idx: parsed.setup2_idx,
-            probed_pin_wcs: parsed.probed_pin_wcs,
-            emit_probe_macro: parsed.emit_probe_macro,
-        })
+        Ok(parsed.into_outcome())
     }
 
     pub(super) fn add_vise_preset_impl(

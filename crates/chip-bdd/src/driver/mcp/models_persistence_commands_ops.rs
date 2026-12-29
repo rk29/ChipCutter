@@ -26,47 +26,9 @@ use crate::{
     steps::params::{ModelReloadFault, PersistenceGenFault},
 };
 
-fn snapshot_statuses(project: &ProjectDocument) -> HashMap<(String, String), OperationStatus> {
-    let mut map = HashMap::new();
-    for setup in &project.setups {
-        for op in &setup.operations {
-            map.insert((setup.id.clone(), op.id.clone()), op.runtime_status.clone());
-        }
-    }
-    map
-}
-
-fn json_string_set(val: &Value, key: &str) -> HashSet<String> {
-    val.get(key)
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn restore_unaffected_statuses(
-    reloaded: &mut ProjectDocument,
-    prev: &HashMap<(String, String), OperationStatus>,
-    dirty_setup_ids: &HashSet<String>,
-    dirty_op_ids: &HashSet<String>,
-) {
-    for setup in &mut reloaded.setups {
-        let whole_setup_dirty = dirty_setup_ids.contains(&setup.id);
-        for op in &mut setup.operations {
-            if whole_setup_dirty || dirty_op_ids.contains(&op.id) {
-                op.runtime_status = OperationStatus::Dirty;
-            } else if let Some(status) = prev.get(&(setup.id.clone(), op.id.clone())) {
-                op.runtime_status = status.clone();
-            } else {
-                op.runtime_status = OperationStatus::Dirty;
-            }
-        }
-    }
-}
+use crate::driver::json_dto_shared::{
+    json_string_set, restore_unaffected_statuses, snapshot_statuses,
+};
 
 fn open_session_with_project(
     pool: &mut TempWorkspacePool,

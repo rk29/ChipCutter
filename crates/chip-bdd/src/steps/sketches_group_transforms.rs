@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use chip_math::{DVec2, DisplayUnit, ParamLength};
 use chip_project::ProjectDocument;
-use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
+use chip_sketch::{SketchEntity, SketchEntityEntry};
 
 use crate::{
     driver::part_placement_types::{
@@ -114,12 +114,7 @@ pub fn register(reg: &mut StepRegistry) {
 }
 
 pub(crate) fn build_multishape_svg_bytes() -> Vec<u8> {
-    br#"<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="60mm" viewBox="0 0 120 60">
-  <rect x="10" y="10" width="60" height="40" fill="none" stroke="black"/>
-  <circle cx="40" cy="30" r="6" fill="none" stroke="black"/>
-  <rect x="80" y="10" width="30" height="30" fill="none" stroke="black"/>
-</svg>"#
-        .to_vec()
+    crate::builders::geometry::multishape_svg_bytes()
 }
 
 pub(crate) fn write_temp_multishape_svg(world: &mut BddWorld) -> Result<PathBuf, StepError> {
@@ -143,22 +138,18 @@ fn build_pure2d_multishape_project(with_circle: bool) -> ProjectDocument {
         DisplayUnit::Millimeter,
         &[],
     );
-    let mut sk = SketchLayer::new("sketch_1", "Imported Drawing", "setup_1");
-    sk.entities.push(SketchEntityEntry {
-        id: "rect_1".into(),
-        name: "rect_1".into(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::Rectangle {
-            anchor: Default::default(),
-            x: ParamLength::from_mm(40.0),
-            y: ParamLength::from_mm(30.0),
-            width: ParamLength::from_mm(60.0),
-            height: ParamLength::from_mm(40.0),
-            corner_radius: ParamLength::from_mm(0.0),
-            rotation_deg: 0.0,
-        },
-    });
+    let mut sk = crate::builders::geometry::make_centered_rect_sketch(
+        "sketch_1",
+        "Imported Drawing",
+        "setup_1",
+        40.0,
+        30.0,
+        60.0,
+        40.0,
+    );
+    if let Some(ent) = sk.entities.first_mut() {
+        ent.name = "rect_1".into();
+    }
     if with_circle {
         sk.entities.push(SketchEntityEntry {
             id: "circle_1".into(),

@@ -7,8 +7,6 @@
 
 use std::path::PathBuf;
 
-use chip_cad::encode_binary_stl;
-use chip_math::DVec3;
 use chip_project::{TempExtractGuard, create_private_temp_extract_dir};
 
 #[cfg(test)]
@@ -124,34 +122,14 @@ fn given_custom_fixture_mesh_file_on_disk(world: &mut BddWorld) -> Result<(), St
     let fx_z = world.rng.f64_step("cli_hum_fix_z", 6.0, 12.0, 1.0);
     let dir = create_private_temp_extract_dir("bdd_cli_custom_fixture_file")
         .map_err(|e| StepError::Execution(format!("create fixture temp dir: {e}")))?;
-    let stl_bytes = build_fixture_box_stl([0.0, 0.0, 0.0], [fx_x, fx_y, fx_z]);
+    let stl_bytes =
+        crate::builders::geometry::box_stl_bytes_aabb([0.0, 0.0, 0.0], [fx_x, fx_y, fx_z]);
     let stl_path = dir.join("custom_shop_fixture.stl");
     std::fs::write(&stl_path, &stl_bytes)
         .map_err(|e| StepError::Execution(format!("write custom fixture STL: {e}")))?;
     world.cli_human_errors.fixture_disk_path = Some(stl_path);
     world.cli_human_errors.fixture_temp_guard = Some(TempExtractGuard::new(dir));
     Ok(())
-}
-
-fn build_fixture_box_stl(min: [f64; 3], max: [f64; 3]) -> Vec<u8> {
-    let [x0, y0, z0] = min;
-    let [x1, y1, z1] = max;
-    let p = |x, y, z| DVec3::new(x, y, z);
-    let tris = vec![
-        [p(x0, y0, z0), p(x1, y1, z0), p(x1, y0, z0)],
-        [p(x0, y0, z0), p(x0, y1, z0), p(x1, y1, z0)],
-        [p(x0, y0, z1), p(x1, y0, z1), p(x1, y1, z1)],
-        [p(x0, y0, z1), p(x1, y1, z1), p(x0, y1, z1)],
-        [p(x0, y0, z0), p(x1, y0, z0), p(x1, y0, z1)],
-        [p(x0, y0, z0), p(x1, y0, z1), p(x0, y0, z1)],
-        [p(x0, y1, z0), p(x1, y1, z1), p(x1, y1, z0)],
-        [p(x0, y1, z0), p(x0, y1, z1), p(x1, y1, z1)],
-        [p(x0, y0, z0), p(x0, y0, z1), p(x0, y1, z1)],
-        [p(x0, y0, z0), p(x0, y1, z1), p(x0, y1, z0)],
-        [p(x1, y0, z0), p(x1, y1, z1), p(x1, y0, z1)],
-        [p(x1, y0, z0), p(x1, y1, z0), p(x1, y1, z1)],
-    ];
-    encode_binary_stl("custom_shop_fixture", &tris)
 }
 
 // ── When Steps ───────────────────────────────────────────────────────────────────────────────────

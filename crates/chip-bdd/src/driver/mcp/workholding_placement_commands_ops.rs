@@ -3,9 +3,9 @@
 //! `setup_set_part_pose`, `setup_arrange_parts`, `setup_align_parts`, `setup_pattern_parts`,
 //! and `setup_nest_sheet` tools on `McpServer<HeadlessMcpBackend>`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
-use chip_cam::{FixtureKind, OperationStatus};
+use chip_cam::FixtureKind;
 use chip_project::ProjectDocument;
 use serde_json::{Value, json};
 
@@ -25,47 +25,9 @@ use crate::{
     },
 };
 
-fn snapshot_statuses(project: &ProjectDocument) -> HashMap<(String, String), OperationStatus> {
-    let mut map = HashMap::new();
-    for setup in &project.setups {
-        for op in &setup.operations {
-            map.insert((setup.id.clone(), op.id.clone()), op.runtime_status.clone());
-        }
-    }
-    map
-}
-
-fn json_string_set(val: &Value, key: &str) -> HashSet<String> {
-    val.get(key)
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn restore_unaffected_statuses(
-    reloaded: &mut ProjectDocument,
-    prev: &HashMap<(String, String), OperationStatus>,
-    dirty_setup_ids: &HashSet<String>,
-    dirty_op_ids: &HashSet<String>,
-) {
-    for setup in &mut reloaded.setups {
-        let whole_setup_dirty = dirty_setup_ids.contains(&setup.id);
-        for op in &mut setup.operations {
-            if whole_setup_dirty || dirty_op_ids.contains(&op.id) {
-                op.runtime_status = OperationStatus::Dirty;
-            } else if let Some(status) = prev.get(&(setup.id.clone(), op.id.clone())) {
-                op.runtime_status = status.clone();
-            } else {
-                op.runtime_status = OperationStatus::Dirty;
-            }
-        }
-    }
-}
+use crate::driver::json_dto_shared::{
+    collect_new_op_ids, json_string_set, restore_unaffected_statuses, snapshot_statuses,
+};
 
 fn parse_vec3_json(val: &Value, key: &str) -> Option<[f64; 3]> {
     let arr = val.get(key)?.as_array()?;
@@ -73,20 +35,6 @@ fn parse_vec3_json(val: &Value, key: &str) -> Option<[f64; 3]> {
         return None;
     }
     Some([arr[0].as_f64()?, arr[1].as_f64()?, arr[2].as_f64()?])
-}
-
-fn collect_new_op_ids(before: &ProjectDocument, after: &ProjectDocument) -> Vec<String> {
-    let prev_ids: HashSet<String> = before
-        .setups
-        .iter()
-        .flat_map(|s| s.operations.iter().map(|o| o.id.clone()))
-        .collect();
-    after
-        .setups
-        .iter()
-        .flat_map(|s| s.operations.iter().map(|o| o.id.clone()))
-        .filter(|id| !prev_ids.contains(id))
-        .collect()
 }
 
 impl McpDriver {

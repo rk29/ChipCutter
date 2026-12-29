@@ -1187,6 +1187,8 @@ fn given_single_slot_tapered_engraving_pass(
     }
 
     world.cursor.sim_plan.preferred_resolution = Some(SimResolution::Fine);
+    world.cursor.sim_plan.post_sim_observer =
+        crate::context::PostSimObserver::TaperedGrooveMetrology;
     world.tapered_cutters.groove_cutter = Some(cutter);
     world.tapered_cutters.groove_cut_depth_mm = Some(cut_depth);
     world.tapered_cutters.groove_stock_top_z_mm = Some(0.0);
@@ -1625,9 +1627,40 @@ fn given_rotary_finishing_tapered_ball_op(world: &mut BddWorld) -> Result<(), St
     let new_op_idx = setup.operations.len() - 1;
     drop(project);
     world.cursor.active_op_idx = Some(new_op_idx);
+    world.cursor.sim_plan.post_sim_observer = crate::context::PostSimObserver::TaperedRotaryParity;
     world.tapered_cutters.rotary_cpu_sim = None;
     world.tapered_cutters.rotary_gpu_sim = None;
     Ok(())
+}
+
+pub(crate) fn record_sim_observation(
+    world: &mut BddWorld,
+    observer: crate::context::PostSimObserver,
+    summary: &DriverSimResult,
+    is_baseline: bool,
+) -> Result<(), StepError> {
+    match observer {
+        crate::context::PostSimObserver::None => Ok(()),
+        crate::context::PostSimObserver::TaperedGrooveMetrology => {
+            let measured = probe_groove_top_width_via_driver(world)?;
+            if !is_baseline && summary.backend_is_gpu {
+                world.tapered_cutters.groove_gpu_sim = Some(summary.clone_summary());
+                world.tapered_cutters.groove_gpu_measured_width_mm = Some(measured);
+            } else {
+                world.tapered_cutters.groove_cpu_sim = Some(summary.clone_summary());
+                world.tapered_cutters.groove_cpu_measured_width_mm = Some(measured);
+            }
+            Ok(())
+        }
+        crate::context::PostSimObserver::TaperedRotaryParity => {
+            if !is_baseline && summary.backend_is_gpu {
+                world.tapered_cutters.rotary_gpu_sim = Some(summary.clone_summary());
+            } else {
+                world.tapered_cutters.rotary_cpu_sim = Some(summary.clone_summary());
+            }
+            Ok(())
+        }
+    }
 }
 
 pub fn verify_rotary_positive_removal_zero_critical(

@@ -51,6 +51,43 @@ pub fn new_headless_app_with_theme(theme: AppTheme) -> (egui::Context, ChipCutte
     (ctx, app)
 }
 
+/// Creates a fresh isolated [`egui::Context`] paired with a headless [`ChipCutterApp`]
+/// initialized at the Welcome screen (`ChipCutterApp::new_headless_welcome`), optionally applying
+/// `theme`.
+#[must_use]
+pub fn new_headless_welcome_app(theme: Option<AppTheme>) -> (egui::Context, ChipCutterApp) {
+    let ctx = egui::Context::default();
+    let mut app = ChipCutterApp::new_headless_welcome(&ctx);
+    if let Some(t) = theme {
+        apply_theme(&ctx, t);
+        app.set_theme(&ctx, t);
+    }
+    (ctx, app)
+}
+
+/// Runs `frames` headless frames rendering a single [`WorkspacePane`] on `app`, advancing
+/// `frame_time` by `0.05 s` per frame and asserting ASCII-clean glyph output on each frame.
+pub fn pump_single_pane_frames(
+    ctx: &egui::Context,
+    app: &mut ChipCutterApp,
+    pane: chip_gui::WorkspacePane,
+    screen_size: egui::Vec2,
+    frame_time: &mut f64,
+    frames: usize,
+    label: &str,
+) -> Result<(Vec<egui::epaint::ClippedShape>, Vec<String>), StepError> {
+    let mut last_shapes = Vec::new();
+    let mut last_texts = Vec::new();
+    for frame_idx in 0..frames.max(1) {
+        *frame_time += 0.05;
+        last_shapes = pump_ui_frame(ctx, screen_size, *frame_time, Vec::new(), |ui| {
+            app.render_headless_single_pane(ui, pane);
+        });
+        last_texts = assert_no_exotic_glyphs(&last_shapes, &format!("{label} frame {frame_idx}"))?;
+    }
+    Ok((last_shapes, last_texts))
+}
+
 /// Runs a single headless `egui` frame with explicit viewport size, timestamp, modifiers, and
 /// input events, discarding texture deltas and returning the emitted [`egui::epaint::ClippedShape`]
 /// list.

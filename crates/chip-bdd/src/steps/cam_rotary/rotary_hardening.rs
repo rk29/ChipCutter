@@ -18,12 +18,12 @@ use chip_math::{DVec3, ParamLength};
 use chip_project::{ModelEntry, compute_sha256_hex};
 use chip_sim::{SimIssueKind, SimSeverity};
 use chip_stock::StockErrorReport;
-use chip_tools::{ALUMINUM_6061_T6_ID, ProjectMaterialSelection, Tool};
+use chip_tools::{ALUMINUM_6061_T6_ID, ProjectMaterialSelection};
 
 use crate::{
     builders::{
         geometry::push_x_cylinder_tris,
-        tools::{ball_endmill, find_starter_ball_endmill, find_starter_flat_endmill, flat_endmill},
+        tools::{find_starter_ball_endmill, find_starter_flat_endmill},
         world_context::{active_op_mut, active_setup_mut},
     },
     driver::DriverRayProbeResult,
@@ -96,25 +96,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-fn make_flat_3175_tool(id: &str, tool_number: u32) -> Tool {
-    flat_endmill(id, tool_number, 3.175)
-        .name("3.175mm Flat Endmill")
-        .flutes(3)
-        .flute_length(24.0)
-        .stickout(30.0)
-        .overall_length(50.0)
-        .build()
-}
-
-fn make_ball_3175_tool(id: &str, tool_number: u32) -> Tool {
-    ball_endmill(id, tool_number, 3.175)
-        .name("3.175mm Ball Endmill")
-        .flutes(2)
-        .flute_length(24.0)
-        .stickout(30.0)
-        .overall_length(50.0)
-        .build()
-}
+use crate::builders::tools::{
+    rotary_ball_3175 as make_ball_3175_tool, rotary_flat_3175 as make_flat_3175_tool,
+};
 
 fn configure_box_stub_setup(setup: &mut Setup, y_pad_pos: f64, y_pad_neg: f64, z_pad: f64) {
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {

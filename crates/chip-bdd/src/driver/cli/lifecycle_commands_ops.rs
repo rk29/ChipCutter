@@ -2,9 +2,8 @@
 //! (`setup add|duplicate|rm|rename`, `op reorder|suppress|duplicate|rm`) over scoped temp
 //! workspaces.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
-use chip_cam::OperationStatus;
 use chip_project::ProjectDocument;
 use serde::Deserialize;
 
@@ -53,35 +52,9 @@ struct CliInvalidatedOpsResp {
     invalidated_op_ids: Vec<String>,
 }
 
-fn snapshot_clean_ops(project: &ProjectDocument) -> HashMap<(String, String), OperationStatus> {
-    let mut map = HashMap::new();
-    for setup in &project.setups {
-        for op in &setup.operations {
-            map.insert((setup.id.clone(), op.id.clone()), op.runtime_status.clone());
-        }
-    }
-    map
-}
-
-fn restore_unaffected_statuses(
-    reloaded: &mut ProjectDocument,
-    prev: &HashMap<(String, String), OperationStatus>,
-    dirty_setup_ids: &HashSet<String>,
-    dirty_op_ids: &HashSet<String>,
-) {
-    for setup in &mut reloaded.setups {
-        let whole_setup_dirty = dirty_setup_ids.contains(&setup.id);
-        for op in &mut setup.operations {
-            if whole_setup_dirty || dirty_op_ids.contains(&op.id) {
-                op.runtime_status = OperationStatus::Dirty;
-            } else if let Some(status) = prev.get(&(setup.id.clone(), op.id.clone())) {
-                op.runtime_status = status.clone();
-            } else {
-                op.runtime_status = OperationStatus::Dirty;
-            }
-        }
-    }
-}
+use crate::driver::json_dto_shared::{
+    restore_unaffected_statuses, snapshot_statuses as snapshot_clean_ops,
+};
 
 impl CliDriver {
     pub(super) fn p53_execute_impl(

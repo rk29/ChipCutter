@@ -551,6 +551,8 @@ fn when_add_matched_parallels(world: &mut BddWorld) -> Result<(), StepError> {
     world.install_project(project);
     world.setups_state.expanded_workholding.added_fixture_idx = Some(f_idx);
     world.setups_state.expanded_workholding.expected_parallels = Some(spec);
+    world.cursor.sim_plan.encroaching_fixture_target =
+        crate::context::EncroachingFixtureTarget::Parallels;
     Ok(())
 }
 

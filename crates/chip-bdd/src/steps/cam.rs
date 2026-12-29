@@ -267,10 +267,8 @@ fn dist_point_segment_2d(p: DVec2, a: DVec2, b: DVec2) -> f64 {
 }
 
 fn then_cutting_passes_outside_fixture_margin(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) =
-        crate::steps::fixture_plate::try_verify_toolpaths_clear_of_plate_hardware(world)
-    {
-        return res;
+    if world.cursor.fixture_clearance_mode == crate::context::FixtureClearanceMode::PlateHardware {
+        return crate::steps::fixture_plate::verify_toolpaths_clear_of_plate_hardware(world);
     }
     let clearance_margin_mm = world
         .cursor

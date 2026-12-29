@@ -19,6 +19,7 @@ pub mod gui;
 pub mod gui_inspector_coverage_types;
 pub mod gui_shell_panels_coverage_types;
 pub mod in_process;
+pub(crate) mod json_dto_shared;
 pub mod lifecycle_commands_types;
 pub mod mcp;
 pub(crate) mod mcp_shared;

@@ -564,7 +564,9 @@ fn then_volumetric_sim_carves_undercut_cavity(world: &mut BddWorld) -> Result<()
             drv.query_simulation_metrics(env, Some(setup_idx), false, false)
         })?
         .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
-    let min_vol = if world.cam_boundaries.lollipop_wall_len_x_mm > 0.0 {
+    let min_vol = if world.cursor.sim_plan.undercut_roof_verification
+        == crate::context::UndercutRoofVerification::Lollipop
+    {
         15.0
     } else {
         10.0
@@ -579,8 +581,10 @@ fn then_volumetric_sim_carves_undercut_cavity(world: &mut BddWorld) -> Result<()
 }
 
 fn then_volumetric_sim_preserves_overhanging_roof(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::cam_boundaries::try_verify_lollipop_undercut_roof(world) {
-        return res;
+    if world.cursor.sim_plan.undercut_roof_verification
+        == crate::context::UndercutRoofVerification::Lollipop
+    {
+        return crate::steps::cam_boundaries::verify_lollipop_undercut_roof(world);
     }
     let setup_idx = world.active_setup_idx;
     let metrics = world

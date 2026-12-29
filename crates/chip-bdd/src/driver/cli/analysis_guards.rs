@@ -3,10 +3,8 @@
 
 use std::path::Path;
 
-use chip_cad::{CadDocument, EdgeId, FaceId, MeasurementResult};
-use chip_cam::{
-    OperationKind, OperationStatus, ReachAnalysisResult, ReachHighlightEdge, ReachHighlightFace,
-};
+use chip_cad::{CadDocument, FaceId, MeasurementResult};
+use chip_cam::{OperationKind, OperationStatus, ReachAnalysisResult};
 use chip_cli::CliRunOutput;
 use chip_machines::MachineDefinition;
 use chip_post::{PostError, PostProfile};
@@ -24,7 +22,7 @@ use crate::{
                 MachineCliJson, MatchPresetCliJson, MeasureReportCliJson, PostProfileCliJson,
                 ProjectSetPropsCliJson, ReachReportCliJson, ToolsAddPresetCliJson,
                 ToolsCalcCliJson, ToolsListCliJson, ValidateReportCliJson,
-                measure_payload_to_result, parse_reach_issue_kind, parse_reach_severity,
+                measure_payload_to_result,
             },
             machine_cli_arg, parse_cli_json, reload_project, require_model_bytes,
             require_project_model_bytes, run_cli, run_cli_json, run_cli_ok, setup_id_at,
@@ -133,48 +131,7 @@ impl CliDriver {
             ],
             "reach --json",
         )?;
-        Ok(ReachAnalysisResult {
-            tool_name: parsed.tool_name,
-            tool_diameter_mm: parsed.tool_diameter_mm,
-            tool_flute_length_mm: parsed.tool_flute_length_mm,
-            tool_effective_reach_mm: parsed.tool_effective_reach_mm,
-            tool_stickout_length_mm: parsed.tool_stickout_length_mm,
-            min_internal_radius_mm: parsed.min_internal_radius_mm,
-            has_sharp_internal_corners: parsed.has_sharp_internal_corners,
-            max_feature_depth_mm: parsed.max_feature_depth_mm,
-            amber_count: parsed.amber_count,
-            crimson_count: parsed.crimson_count,
-            tight_corner_count: parsed.tight_corner_count,
-            narrow_slot_count: parsed.narrow_slot_count,
-            flute_exceeded_count: parsed.flute_exceeded_count,
-            stickout_exceeded_count: parsed.stickout_exceeded_count,
-            highlight_faces: parsed
-                .face_issues
-                .into_iter()
-                .map(|f| ReachHighlightFace {
-                    face_id: f.face_id.map(FaceId),
-                    kind: parse_reach_issue_kind(&f.kind),
-                    severity: parse_reach_severity(&f.severity),
-                    triangles_world: Vec::new(),
-                    measured_value_mm: f.measured_value_mm,
-                    limit_value_mm: f.limit_value_mm,
-                    detail: f.detail,
-                })
-                .collect(),
-            highlight_edges: parsed
-                .edge_issues
-                .into_iter()
-                .map(|e| ReachHighlightEdge {
-                    edge_id: e.edge_id.map(EdgeId),
-                    kind: parse_reach_issue_kind(&e.kind),
-                    severity: parse_reach_severity(&e.severity),
-                    segments_world: Vec::new(),
-                    measured_value_mm: e.measured_value_mm,
-                    limit_value_mm: e.limit_value_mm,
-                    detail: e.detail,
-                })
-                .collect(),
-        })
+        Ok(parsed.into_reach_result())
     }
 
     pub(super) fn analyze_machinability_impl(

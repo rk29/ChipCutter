@@ -24,12 +24,12 @@ use chip_gui::{
     app::ChipCutterApp,
     panels::{InspectorFocus, OperationTab},
 };
-use chip_math::{DVec3, DisplayUnit, ParamLength};
+use chip_math::{DVec3, ParamLength};
 use chip_project::{ProjectDocument, ToolpathCache};
 use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{
-    CoolantMode, CutterGeometry, CuttingPreset, ProjectMaterialSelection, SpindleDirection,
-    SurfaceSpeedPresetSpec, Tool, ToolId, default_starter_tool_library,
+    CoolantMode, CutterGeometry, CuttingPreset, ProjectMaterialSelection, SurfaceSpeedPresetSpec,
+    Tool, ToolId, default_starter_tool_library,
 };
 
 use super::ui_helpers::{UiDriver, import_plate_step_into_app};
@@ -49,21 +49,10 @@ fn make_specialty_tool(
     geometry: CutterGeometry,
     presets: Vec<CuttingPreset>,
 ) -> Tool {
-    Tool {
-        id: ToolId(id.to_string()),
-        tool_number: num,
-        length_offset_number: num,
-        diameter_offset_number: num,
-        name: name.to_string(),
-        vendor: Some("ChipCutter R3".to_string()),
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::Flood,
-        stickout_length_mm: stickout_mm,
-        geometry,
-        presets,
-    }
+    let mut tool = crate::builders::tools::custom_tool(id, num, name, stickout_mm, geometry);
+    tool.vendor = Some("ChipCutter R3".to_string());
+    tool.presets = presets;
+    tool
 }
 
 fn add_specialty_tool_suite(project: &mut ProjectDocument) {
