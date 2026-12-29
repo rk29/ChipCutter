@@ -8,7 +8,6 @@ use chip_cad::{
     CadDocument, EdgeId, FaceId, PickFilter, TopologyGraph, snap_brep_edge_to_measure_target,
     snap_brep_face_to_measure_target,
 };
-use chip_cam::{FixturePlateClamp, FixturePlatePin};
 use chip_math::{DVec3, DisplayUnit, Ray3, RigidFrame3};
 use chip_project::{ProjectDocument, ToolpathCache};
 
@@ -16,8 +15,8 @@ use super::{GuiDriver, GuiWorkerPermit, HEADLESS_GUI_TIMEOUT};
 use crate::{
     driver::{
         DriverBackgroundCancelOutcome, DriverBackgroundGenOutcome, DriverBatchExportOutcome,
-        DriverCadPickOutcome, DriverExtendedPairMeasureOutcome, DriverKeepoutPlateMutationOutcome,
-        DriverTopologyExpandOutcome, DriverTopologyExpandRequest,
+        DriverCadPickOutcome, DriverExtendedPairMeasureOutcome, DriverTopologyExpandOutcome,
+        DriverTopologyExpandRequest,
     },
     registry::StepError,
 };
@@ -275,48 +274,6 @@ impl GuiDriver {
             succeeded_setups: summary.succeeded_setup_count(),
             failed_setups: summary.failed_setup_count(),
             written_files,
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn mutate_keepout_and_plate_hardware_impl(
-        &mut self,
-        project: &mut ProjectDocument,
-        setup_idx: usize,
-        op_idx: usize,
-        fixture_idx: usize,
-        updated_pin: FixturePlatePin,
-        updated_clamp: FixturePlateClamp,
-        remove_hardware_id: &str,
-    ) -> Result<DriverKeepoutPlateMutationOutcome, StepError> {
-        self.app
-            .install_headless_project_only(project.clone(), None, setup_idx);
-        let (
-            promoted_shared_id,
-            created_shared_id,
-            detached_ok,
-            pin_updated,
-            clamp_updated,
-            hardware_removed,
-        ) = self
-            .app
-            .mutate_keepout_and_plate_hardware_headless(
-                setup_idx,
-                op_idx,
-                fixture_idx,
-                updated_pin,
-                updated_clamp,
-                remove_hardware_id,
-            )
-            .map_err(StepError::Execution)?;
-        *project = self.app.project().clone();
-        Ok(DriverKeepoutPlateMutationOutcome {
-            promoted_shared_id,
-            created_shared_id,
-            detached_ok,
-            pin_updated,
-            clamp_updated,
-            hardware_removed,
         })
     }
 }

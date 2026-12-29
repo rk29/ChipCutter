@@ -219,7 +219,7 @@ pub(crate) fn probe_and_verify_p52_stock_probes(
 
 fn given_vertical_step_block_model(world: &mut BddWorld) -> Result<(), StepError> {
     let overhang = world.vars.get_f64("overhang").unwrap_or(10.0);
-    let step = build_vertical_step_block_step(overhang);
+    let step = build_vertical_step_block_step(overhang)?;
     attach_step_model_to_world(world, "vertical_step_block.step", step)?;
     world.record_observation("vertical_step_overhang_mm", format!("{overhang:.3}"));
     Ok(())
@@ -677,7 +677,7 @@ fn given_pocket_selecting_concave_notch_face(world: &mut BddWorld) -> Result<(),
 }
 
 fn given_sloped_chamfer_block_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let step = build_sloped_chamfer_block_step();
+    let step = build_sloped_chamfer_block_step()?;
     attach_step_model_to_world(world, "sloped_chamfer_block.step", step)
 }
 

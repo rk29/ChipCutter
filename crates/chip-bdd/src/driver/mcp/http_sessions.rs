@@ -485,23 +485,6 @@ impl McpDriver {
         Ok(())
     }
 
-    pub(super) fn mcp_http_expire_and_followup_impl(
-        &mut self,
-        session_id: &str,
-        original_client_name: &str,
-        original_client_version: Option<&str>,
-        wait_ms: u64,
-    ) -> Result<McpHttpIdleExpiryCapture, StepError> {
-        let mut cap = self.mcp_http_expire_idle_session_impl(
-            session_id,
-            original_client_name,
-            original_client_version,
-            wait_ms,
-        )?;
-        self.mcp_http_followup_expired_session_impl(session_id, &mut cap)?;
-        Ok(cap)
-    }
-
     pub(super) fn mcp_http_send_chunked_message_impl(
         &mut self,
         expected_project_name: &str,

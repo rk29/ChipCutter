@@ -1,6 +1,6 @@
 # ChipCutter Codebase Audit & Refactoring Playbook
 
-This guide defines the repeatable, evidence-driven architectural and refactoring audit methodology for the 20-crate ChipCutter workspace. It captures the exact 5-axis audit discipline used between major release phases (such as the pre-Phase 37 cleanup waves and Sawtooth hygiene passes) to keep production crates, multi-surface automation, and the 3-driver BDD harness modular, consistent, and free of release-history leakage.
+This guide defines the repeatable, evidence-driven architectural and refactoring audit methodology for the 21-crate ChipCutter workspace. It captures the exact 5-axis audit discipline used between major release phases (such as the pre-Phase 37 cleanup waves and Sawtooth hygiene passes) to keep production crates, multi-surface automation, and the 4-driver BDD harness modular, consistent, and free of release-history leakage.
 
 It is written for both **human contributors** and **AI coding/audit agents** (especially foreground coordinators dispatching read-only research sweeps before proposing refactoring waves).
 
@@ -29,7 +29,7 @@ Production crates and test harnesses must be named for **stable CNC/CAM domain c
 
 - **Primary scan targets:**
   - `crates/chip-bdd/src/` (filenames, `mod` declarations, world state structs/fields, step/workflow functions, and doc comments).
-  - Shipped library & binary crates (`crates/*/src/` across all 19 shipped crates).
+  - Shipped library & binary crates (`crates/*/src/` across all 20 shipped crates).
   - Crate integration tests (`crates/*/tests/`) — catalog milestone-prefixed integration test files (`m101_*.rs`, `m127_*.rs`, `phase37_*.rs`) separately so they can be renamed to domain names opportunistically without conflating them with shipped library or `chip-bdd` harness leakage.
 - **Explicit exemptions (NOT leakage):**
   - Roadmap, backlog, and planning history: [`specs/10-roadmap.md`](specs/10-roadmap.md), [`BACKLOG.md`](BACKLOG.md), [`PLANNING.md`](PLANNING.md), `plans/**/*.md`, [`docs/progression-analysis.md`](docs/progression-analysis.md), [`docs/progression.html`](docs/progression.html), and Git commit messages.
@@ -209,14 +209,14 @@ Any helper pattern duplicated across two or more step or driver modules should b
 
 ## Axis 3 — Workspace-Wide Domain-Summary & Diagnostic-Counting Duplication + Cross-Surface Drift Audit
 
-Audit all **20 workspace crates** defined in [`Cargo.toml`](Cargo.toml):
+Audit all **21 workspace crates** defined in [`Cargo.toml`](Cargo.toml):
 
-- **Core geometry, physics, & data crates (15):** `chip-math`, `chip-mesh-io`, `chip-fixtures`, `chip-bvh`, `chip-geom2d`, `chip-cad`, `chip-sketch`, `chip-tools`, `chip-machines`, `chip-cl`, `chip-stock`, `chip-cam`, `chip-sim`, `chip-post`, `chip-project`
+- **Core geometry, physics, & data crates (16):** `chip-math`, `chip-mesh-io`, `chip-fixtures`, `chip-bvh`, `chip-geom2d`, `chip-cad`, `chip-sketch`, `chip-tools`, `chip-machines`, `chip-cl`, `chip-stock`, `chip-cam`, `chip-sim`, `chip-post`, `chip-gcode`, `chip-project`
 - **Demos & automation/UI/test surfaces (5):** `chip-demos`, `chip-mcp`, `chip-cli`, `chip-gui`, `chip-bdd`
 
 ### 3.1 Domain-Summary & Diagnostic-Counting Duplication
 
-Search across all 20 crates (including `tests/`) for manual filtering, tallying, or aggregation logic that bypasses canonical domain helpers:
+Search across all 21 crates (including `tests/`) for manual filtering, tallying, or aggregation logic that bypasses canonical domain helpers:
 
 1. **Simulation Diagnostics & Severity Counting:**
    - Canonical source of truth: `SimDiagnosticCounts::from_diagnostics(...)` in [`crates/chip-sim/src/verifier.rs`](crates/chip-sim/src/verifier.rs) and helper methods on `SetupSimulationResult` in [`crates/chip-sim/src/result.rs`](crates/chip-sim/src/result.rs) (`diagnostic_counts()`, `critical_error_count()`, `warning_count()`, `has_critical_errors()`, `passed()`, `count_kind(...)`, `has_issue(...)`, `critical_diagnostics()`, `warning_diagnostics()`, `colliding_fixture_ids()`).
@@ -263,7 +263,7 @@ Check these five drift vectors explicitly:
 5. **Non-Negotiable Dependency Boundaries ([`AGENTS.md`](AGENTS.md) §2):**
    - Confirm UI-agnostic crates (`chip-math` through `chip-mcp`) never depend on `egui`, `eframe`, `egui_tiles`, or `wgpu` (except optional `chip-stock/gpu-compute`).
    - Confirm `chip-post` depends only on `chip-cl`, `chip-tools`, and `chip-math` (never `chip-cam` or CAD crates).
-   - Confirm `monstertruck-*` remains strictly encapsulated inside `chip-cad`.
+   - Confirm `monstertruck-*` remains strictly encapsulated inside `chip-cad` (as the sole production CAD kernel) and `chip-fixtures` (as the synthetic STEP fixture generator, keeping `chip-bdd` free of direct `monstertruck-*` dependencies).
 
 ```bash
 # Quick check for forbidden UI/CAD dependency leakage in Cargo.toml manifests

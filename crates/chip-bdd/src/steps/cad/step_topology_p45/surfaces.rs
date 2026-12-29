@@ -3,20 +3,26 @@
 
 use std::{collections::BTreeMap, f64::consts::PI};
 
-use chip_cad::{CadDocument, SurfaceKind};
+use chip_cad::CadDocument;
+#[cfg(test)]
+use chip_cad::SurfaceKind;
 use chip_cam::{BoxAnchor27, Setup, WcsOriginMode, WorkOffsetSlot};
-use chip_math::{Aabb3, DVec2, DVec3};
+use chip_math::DVec3;
+#[cfg(test)]
+use chip_math::{Aabb3, DVec2};
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 
 use super::builders::{
     build_nested_srrwt_assembly_step, build_parametric_stepped_holed_cylinder_step,
     build_spherical_dome_step,
 };
+#[cfg(test)]
+use crate::steps::cad::mesh_formats_p44::verify_mesh_bounds_size;
 use crate::{
     builders::geometry::build_parametric_plate_step,
     registry::{StepError, StepRegistry},
     steps::{
-        cad::{mesh_formats_p44::verify_mesh_bounds_size, state::CAD_BOUND_TOL_MM},
+        cad::state::CAD_BOUND_TOL_MM,
         params::{CurvedStepKind, StepSurfaceAssetKind},
     },
     world::BddWorld,
@@ -168,7 +174,7 @@ fn when_import_step_surface_asset(
 }
 
 /// Verifies a single curved STEP model (`freeform-curved-step` or `spherical-dome-step`).
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_single_curved_step_model(
     asset: CurvedStepKind,
     doc: &CadDocument,
@@ -450,7 +456,7 @@ fn then_multi_hole_plate_bounds_match(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn point_in_tri_2d(p: DVec2, a: DVec2, b: DVec2, c: DVec2) -> bool {
     let s1 = (b - a).perp_dot(p - a);
     let s2 = (c - b).perp_dot(p - b);
@@ -462,7 +468,7 @@ fn point_in_tri_2d(p: DVec2, a: DVec2, b: DVec2, c: DVec2) -> bool {
 
 /// Verifies every internal hole opening on the top planar face exists as an inner loop and is NOT
 /// covered by any tessellated planar triangle.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_multi_hole_planar_openings(
     doc: &CadDocument,
     expected_holes: &[(f64, f64, f64)],
@@ -636,7 +642,7 @@ fn then_nested_assembly_bounds_match(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 /// Verifies every resolved solid body in `doc` matches its expected multi-level transformed AABB.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_nested_assembly_body_aabbs(
     doc: &CadDocument,
     expected_aabbs: &[Aabb3],
@@ -787,7 +793,7 @@ fn then_stepped_cyl_bounds_match(world: &mut BddWorld) -> Result<(), StepError> 
 }
 
 /// Verifies the imported stepped periodic cylinder preserves strict `[0, z_hi]` Z bounds and net area.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_stepped_holed_cylinder_area(
     doc: &CadDocument,
     expected_z_hi: f64,

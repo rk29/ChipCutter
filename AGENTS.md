@@ -54,7 +54,7 @@
 ## 2. Non-Negotiable Architectural Invariants
 
 1. **UI-Agnostic Core Crates:**
-   `chip-math`, `chip-mesh-io`, `chip-bvh`, `chip-geom2d`, `chip-tools`, `chip-machines`, `chip-cl`, `chip-fixtures`, `chip-cad`, `chip-sketch`, `chip-stock`, `chip-cam`, `chip-sim`, `chip-post`, `chip-project`, `chip-demos`, and `chip-mcp` must **never** depend on `egui`, `eframe`, `egui_tiles`, or `wgpu` (except optional headless GPU compute behind `chip-stock`'s `gpu-compute` feature flag). Every core capability must work identically from `chip-cli` and `chip-gui`.
+   `chip-math`, `chip-mesh-io`, `chip-bvh`, `chip-geom2d`, `chip-tools`, `chip-machines`, `chip-cl`, `chip-fixtures`, `chip-cad`, `chip-sketch`, `chip-stock`, `chip-cam`, `chip-sim`, `chip-post`, `chip-gcode`, `chip-project`, `chip-demos`, and `chip-mcp` must **never** depend on `egui`, `eframe`, `egui_tiles`, or `wgpu` (except optional headless GPU compute behind `chip-stock`'s `gpu-compute` feature flag). Every core capability must work identically from `chip-cli` and `chip-gui`.
 2. **Canonical `f64` Millimeter Kernel:**
    Store and compute all internal coordinates, radii, tolerances, and linear feedrates (`mm/min`) in `f64` millimeters. Convert units (`in`, `ipm`, `sfm`, SVG `DPI`) **only** at UI display/expression boundaries, DXF/SVG import boundaries, and inside `chip-post` when emitting `G20` vs `G21`.
 3. **Exact Geometry for Toolpaths (Never Viewport Meshes):**
@@ -62,7 +62,7 @@
 4. **CAD-Agnostic 2.5D Strategy Boundary & True Arc Preservation:**
    `chip-cam` strategies operate on `ExtractedFeature25D` (never directly on `CadDocument`) and preserve analytic lines and circular arcs (`ArcPolyline2D` / `cavalier_contours` bulge polylines / `kurbo` biarcs) into `ClEvent::ArcMove` so CNC controllers receive smooth `G2`/`G3` moves.
 5. **CAD Kernel Encapsulation (`CadKernel` Trait):**
-   Isolate `monstertruck` (`monstertruck-io`, `monstertruck-modeling`, `monstertruck-meshing`) strictly inside `chip-cad`.
+   Isolate `monstertruck` (`monstertruck-io`, `monstertruck-modeling`, `monstertruck-meshing`) strictly inside `chip-cad` as the sole production CAD kernel; only the synthetic fixture generator crate `chip-fixtures` is additionally permitted to depend on `monstertruck-io` and `monstertruck-modeling` to construct deterministic STEP fixtures (keeping `chip-bdd` and all other crates free of direct `monstertruck-*` dependencies).
 6. **Explicit Regeneration (`Ctrl+G`), Zero Idle Clones, & Non-Blocking UI:**
    Editing parameters, sketches, tools, or setups mutates lightweight document state immediately (for `< 1 ms` Undo/Redo with zero idle per-frame document clones) and marks affected + downstream Rest Machining operations `Dirty`. Never run STEP/DXF/SVG loading, tessellation, polygon offsetting, Voronoi construction, or simulation synchronously on the `egui` thread; dispatch background `rayon` jobs with cancellation tokens.
 7. **Typed CL-Data Post Boundary (`chip-cl`):**

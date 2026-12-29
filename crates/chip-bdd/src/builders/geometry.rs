@@ -9,11 +9,6 @@ use chip_math::{
     ArcPolyline2D, ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, ParamLength,
 };
 use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
-use monstertruck_io::step::save::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
-use monstertruck_modeling::{
-    Face, Point3, Rad, Shell, Solid, Vector3, Wire,
-    builder::{self, SweepAngle},
-};
 
 use crate::registry::StepError;
 
@@ -46,27 +41,6 @@ pub fn build_block_step_and_doc(
     build_block_step_and_doc_named("part.step", lx, ly, lz)
 }
 
-/// Serializes a `monstertruck_modeling::Solid` to STEP AP203/AP214 ASCII text with a
-/// deterministic header.
-pub fn serialize_solid_step(solid: Solid, filename: &str) -> Result<String, StepError> {
-    let compressed = solid.compress();
-    let models = StepModels::from_iter([&compressed]);
-    let header = StepHeaderDescriptor {
-        file_name: filename.to_string(),
-        time_stamp: "2026-11-30T00:00:00".to_string(),
-        authors: vec!["ChipCutter BDD".to_string()],
-        organization: vec!["ChipCutter".to_string()],
-        organization_system: "monstertruck".to_string(),
-        authorization: String::new(),
-    };
-    Ok(CompleteStepDisplay::new(models, header).to_string())
-}
-
-/// Serializes a `monstertruck_modeling::Solid` to STEP UTF-8 bytes.
-pub fn serialize_solid_step_bytes(solid: Solid, filename: &str) -> Result<Vec<u8>, StepError> {
-    serialize_solid_step(solid, filename).map(String::into_bytes)
-}
-
 /// Procedurally builds a manifold ISO 10303-21 STEP solid plate
 /// `[0..size_xyz[0]] x [0..size_xyz[1]] x [z_base..z_base+size_xyz[2]]`
 /// containing exact cylindrical through-holes and stepped cylindrical counterbores.
@@ -78,170 +52,15 @@ pub fn build_parametric_plate_step(
     counterbores: &[(f64, f64, f64, f64, f64)],
     permute_shell_order: bool,
 ) -> Result<String, StepError> {
-    let [lx, ly, lz] = size_xyz;
-    let z_top = z_base + lz;
-
-    let v0 = builder::vertex(Point3::new(0.0, 0.0, z_base));
-    let v1 = builder::vertex(Point3::new(lx, 0.0, z_base));
-    let v2 = builder::vertex(Point3::new(lx, ly, z_base));
-    let v3 = builder::vertex(Point3::new(0.0, ly, z_base));
-    let outer_wire: Wire = vec![
-        builder::line(&v0, &v1),
-        builder::line(&v1, &v2),
-        builder::line(&v2, &v3),
-        builder::line(&v3, &v0),
-    ]
-    .into();
-
-    let mut bottom_wires = vec![outer_wire];
-    for &(cx, cy, r) in through_holes {
-        let seed = builder::vertex(Point3::new(cx + r, cy, z_base));
-        let wire_ccw: Wire = builder::revolve(
-            &seed,
-            Point3::new(cx, cy, z_base),
-            Vector3::unit_z(),
-            SweepAngle::Closed,
-            2,
-        );
-        bottom_wires.push(wire_ccw.inverse());
-    }
-
-    // Build stepped through-counterbore plugs separately so `base_solid` only extrudes outer +
-    // through-hole walls (zero duplicate faces!), while bottom & top caps share exact half-edges
-    // with the pilot and counterbore cavities.
-    let mut cb_shell_faces: Vec<Face> = Vec::new();
-    let mut cb_bottom_hole_wires: Vec<Wire> = Vec::new();
-    let mut cb_top_mouth_wires: Vec<Wire> = Vec::new();
-
-    for &(cx, cy, r_cb, r_pilot, cb_depth) in counterbores {
-        let z_floor = z_top - cb_depth;
-
-        // 1. Pilot through-bore cylinder from z_base -> z_floor
-        let pilot_seed = builder::vertex(Point3::new(cx + r_pilot, cy, z_base));
-        let pilot_wire_bot: Wire = builder::revolve(
-            &pilot_seed,
-            Point3::new(cx, cy, z_base),
-            Vector3::unit_z(),
-            SweepAngle::Closed,
-            2,
-        );
-        let pilot_bot_cap = builder::try_attach_plane(vec![pilot_wire_bot])
-            .map_err(|e| StepError::Execution(format!("pilot bottom plane: {e}")))?;
-        let pilot_plug = builder::extrude(&pilot_bot_cap, Vector3::new(0.0, 0.0, z_floor - z_base));
-        let mut pilot_faces: Vec<Face> = pilot_plug
-            .into_boundaries()
-            .into_iter()
-            .next()
-            .ok_or_else(|| StepError::Execution("missing pilot plug shell".to_string()))?
-            .into_iter()
-            .collect();
-        let pilot_top_cap = pilot_faces
-            .pop()
-            .ok_or_else(|| StepError::Execution("empty pilot plug".to_string()))?;
-        let pilot_bot_face = pilot_faces.remove(0);
-
-        let pilot_bot_wire = pilot_bot_face
-            .boundaries()
-            .into_iter()
-            .next()
-            .ok_or_else(|| StepError::Execution("missing pilot bottom wire".to_string()))?;
-        cb_bottom_hole_wires.push(pilot_bot_wire.inverse());
-
-        let pilot_top_wire = pilot_top_cap
-            .boundaries()
-            .into_iter()
-            .next()
-            .ok_or_else(|| StepError::Execution("missing pilot top wire".to_string()))?;
-        for wall in pilot_faces {
-            cb_shell_faces.push(wall.inverse());
-        }
-
-        // 2. Counterbore annular shelf at z_floor + upper counterbore wall z_floor -> z_top
-        let cb_seed = builder::vertex(Point3::new(cx + r_cb, cy, z_floor));
-        let cb_wire_floor: Wire = builder::revolve(
-            &cb_seed,
-            Point3::new(cx, cy, z_floor),
-            Vector3::unit_z(),
-            SweepAngle::Closed,
-            2,
-        );
-        let cb_annulus =
-            builder::try_attach_plane(vec![cb_wire_floor, pilot_top_wire.inverse()])
-                .map_err(|e| StepError::Execution(format!("counterbore annulus plane: {e}")))?;
-        let shared_cb_wire_floor = cb_annulus.boundaries()[0].clone();
-        cb_shell_faces.push(cb_annulus);
-
-        let cb_disk = builder::try_attach_plane(vec![shared_cb_wire_floor])
-            .map_err(|e| StepError::Execution(format!("counterbore disk plane: {e}")))?;
-        let cb_plug = builder::extrude(&cb_disk, Vector3::new(0.0, 0.0, cb_depth));
-        let mut cb_faces: Vec<Face> = cb_plug
-            .into_boundaries()
-            .into_iter()
-            .next()
-            .ok_or_else(|| StepError::Execution("missing counterbore plug shell".to_string()))?
-            .into_iter()
-            .collect();
-        let cb_top_cap = cb_faces
-            .pop()
-            .ok_or_else(|| StepError::Execution("empty counterbore plug".to_string()))?;
-        for wall in cb_faces.into_iter().skip(1) {
-            cb_shell_faces.push(wall.inverse());
-        }
-        let cb_mouth = cb_top_cap
-            .boundaries()
-            .into_iter()
-            .next()
-            .ok_or_else(|| StepError::Execution("missing counterbore top wire".to_string()))?;
-        cb_top_mouth_wires.push(cb_mouth.inverse());
-    }
-
-    let base_face = builder::try_attach_plane(bottom_wires)
-        .map_err(|e| StepError::Execution(format!("base plate plane: {e}")))?;
-    let base_solid = builder::extrude(&base_face, Vector3::new(0.0, 0.0, lz));
-    let mut base_faces: Vec<Face> = base_solid
-        .into_boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing extruded base shell".to_string()))?
-        .into_iter()
-        .collect();
-    let old_top_face = base_faces
-        .pop()
-        .ok_or_else(|| StepError::Execution("empty extruded base shell".to_string()))?;
-    let old_bottom_face = base_faces.remove(0);
-
-    let new_bottom_face = if cb_bottom_hole_wires.is_empty() {
-        old_bottom_face
-    } else {
-        let mut bot_wires = old_bottom_face.boundaries();
-        bot_wires.extend(cb_bottom_hole_wires);
-        builder::try_attach_plane(bot_wires).map_err(|e| {
-            StepError::Execution(format!("bottom plate plane with counterbores: {e}"))
-        })?
-    };
-
-    let mut top_wires = old_top_face.boundaries();
-    top_wires.extend(cb_top_mouth_wires);
-    let new_top_face = builder::try_attach_plane(top_wires)
-        .map_err(|e| StepError::Execution(format!("top plate plane: {e}")))?;
-
-    let mut all_faces = Vec::with_capacity(base_faces.len() + cb_shell_faces.len() + 2);
-    if permute_shell_order {
-        all_faces.push(new_top_face);
-        all_faces.extend(cb_shell_faces);
-        all_faces.extend(base_faces.into_iter().rev());
-        all_faces.push(new_bottom_face);
-    } else {
-        all_faces.push(new_bottom_face);
-        all_faces.extend(base_faces);
-        all_faces.extend(cb_shell_faces);
-        all_faces.push(new_top_face);
-    }
-
-    let shell: Shell = all_faces.into();
-    let solid = Solid::try_new(vec![shell])
-        .map_err(|e| StepError::Execution(format!("non-manifold parametric plate solid: {e}")))?;
-    serialize_solid_step(solid, file_name)
+    chip_fixtures::step::parametric::build_parametric_plate_step(
+        file_name,
+        size_xyz,
+        z_base,
+        through_holes,
+        counterbores,
+        permute_shell_order,
+    )
+    .map_err(|e| StepError::Execution(e.to_string()))
 }
 
 /// Builds a beveled STEP block whose top planar face (`+Z`) and beveled side face meet at
@@ -252,30 +71,8 @@ pub fn build_beveled_block_step(
     height_z: f64,
     acute_deg: f64,
 ) -> Result<String, StepError> {
-    let rad = acute_deg.to_radians();
-    let bevel_len = 5.0;
-    let bevel_run = bevel_len * rad.cos();
-    let bevel_drop = bevel_len * rad.sin();
-
-    // Closed pentagon in XZ plane (y = 0), extruded along +Y so top face has normal +Z
-    // and beveled face has normal (+sin(rad), 0, +cos(rad)), giving dihedral angle == acute_deg.
-    let p0 = builder::vertex(Point3::new(0.0, 0.0, 0.0));
-    let p1 = builder::vertex(Point3::new(base_x, 0.0, 0.0));
-    let p2 = builder::vertex(Point3::new(base_x, 0.0, height_z - bevel_drop));
-    let p3 = builder::vertex(Point3::new(base_x - bevel_run, 0.0, height_z));
-    let p4 = builder::vertex(Point3::new(0.0, 0.0, height_z));
-    let wire: Wire = vec![
-        builder::line(&p0, &p1),
-        builder::line(&p1, &p2),
-        builder::line(&p2, &p3),
-        builder::line(&p3, &p4),
-        builder::line(&p4, &p0),
-    ]
-    .into();
-    let front_face: Face = builder::try_attach_plane(vec![wire])
-        .map_err(|e| StepError::Execution(format!("beveled front face: {e}")))?;
-    let solid: Solid = builder::extrude(&front_face, Vector3::new(0.0, depth_y, 0.0));
-    serialize_solid_step(solid, "beveled_block.step")
+    chip_fixtures::step::parametric::build_beveled_block_step(base_x, depth_y, height_z, acute_deg)
+        .map_err(|e| StepError::Execution(e.to_string()))
 }
 
 /// Builds a manifold STEP plate `[0..lx] × [0..ly] × [0..lz]` with a centered rectangular pocket
@@ -287,75 +84,8 @@ pub fn build_pocketed_plate_step(
     pkt_margin: f64,
     pkt_depth: f64,
 ) -> Result<String, StepError> {
-    let v0 = builder::vertex(Point3::new(0.0, 0.0, 0.0));
-    let v1 = builder::vertex(Point3::new(lx, 0.0, 0.0));
-    let v2 = builder::vertex(Point3::new(lx, ly, 0.0));
-    let v3 = builder::vertex(Point3::new(0.0, ly, 0.0));
-    let outer_wire: Wire = vec![
-        builder::line(&v0, &v1),
-        builder::line(&v1, &v2),
-        builder::line(&v2, &v3),
-        builder::line(&v3, &v0),
-    ]
-    .into();
-    let base_face = builder::try_attach_plane(vec![outer_wire])
-        .map_err(|e| StepError::Execution(format!("pocket plate base: {e}")))?;
-    let base_solid = builder::extrude(&base_face, Vector3::new(0.0, 0.0, lz));
-    let mut shell_faces: Vec<Face> = base_solid
-        .into_boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing pocket plate shell".to_string()))?
-        .into_iter()
-        .collect();
-    let old_top = shell_faces
-        .pop()
-        .ok_or_else(|| StepError::Execution("empty pocket plate shell".to_string()))?;
-    let mut top_wires = old_top.boundaries();
-
-    let z_floor = lz - pkt_depth;
-    let p0 = builder::vertex(Point3::new(pkt_margin, pkt_margin, z_floor));
-    let p1 = builder::vertex(Point3::new(lx - pkt_margin, pkt_margin, z_floor));
-    let p2 = builder::vertex(Point3::new(lx - pkt_margin, ly - pkt_margin, z_floor));
-    let p3 = builder::vertex(Point3::new(pkt_margin, ly - pkt_margin, z_floor));
-    let pkt_wire: Wire = vec![
-        builder::line(&p0, &p1),
-        builder::line(&p1, &p2),
-        builder::line(&p2, &p3),
-        builder::line(&p3, &p0),
-    ]
-    .into();
-    let pkt_floor = builder::try_attach_plane(vec![pkt_wire])
-        .map_err(|e| StepError::Execution(format!("pocket floor plane: {e}")))?;
-    let pkt_plug = builder::extrude(&pkt_floor, Vector3::new(0.0, 0.0, pkt_depth));
-    let mut pkt_faces: Vec<Face> = pkt_plug
-        .into_boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing pocket plug".to_string()))?
-        .into_iter()
-        .collect();
-    let pkt_top = pkt_faces
-        .pop()
-        .ok_or_else(|| StepError::Execution("empty pocket plug".to_string()))?;
-    for f in pkt_faces {
-        shell_faces.push(f.inverse());
-    }
-    let pkt_mouth = pkt_top
-        .boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing pocket mouth wire".to_string()))?;
-    top_wires.push(pkt_mouth.inverse());
-
-    let new_top = builder::try_attach_plane(top_wires)
-        .map_err(|e| StepError::Execution(format!("pocket top face: {e}")))?;
-    shell_faces.push(new_top);
-
-    let shell: Shell = shell_faces.into();
-    let solid = Solid::try_new(vec![shell])
-        .map_err(|e| StepError::Execution(format!("non-manifold pocketed plate: {e}")))?;
-    serialize_solid_step(solid, "bdd_pocketed_plate.step")
+    chip_fixtures::step::parametric::build_pocketed_plate_step(lx, ly, lz, pkt_margin, pkt_depth)
+        .map_err(|e| StepError::Execution(e.to_string()))
 }
 
 /// Builds a manifold stepped plate rotated by `tilt_x_deg` around X then `tilt_z_deg` around Z,
@@ -365,93 +95,10 @@ pub fn build_tilted_stepped_plate_step(
     tilt_x_deg: f64,
     tilt_z_deg: f64,
 ) -> Result<String, StepError> {
-    let [lx, ly, lz] = size_xyz;
-    let v0 = builder::vertex(Point3::new(0.0, 0.0, 0.0));
-    let v1 = builder::vertex(Point3::new(lx, 0.0, 0.0));
-    let v2 = builder::vertex(Point3::new(lx, ly, 0.0));
-    let v3 = builder::vertex(Point3::new(0.0, ly, 0.0));
-    let outer_wire: Wire = vec![
-        builder::line(&v0, &v1),
-        builder::line(&v1, &v2),
-        builder::line(&v2, &v3),
-        builder::line(&v3, &v0),
-    ]
-    .into();
-
-    let cx = 0.5 * lx;
-    let cy = 0.5 * ly;
-    let r_cb = 8.0_f64.min(0.2 * ly);
-    let cb_depth = (0.3 * lz).clamp(2.0, lz - 2.0);
-    let z_floor = lz - cb_depth;
-
-    let bottom_face: Face = builder::try_attach_plane(vec![outer_wire])
-        .map_err(|e| StepError::Execution(format!("tilted bottom face: {e}")))?;
-    let base_solid: Solid = builder::extrude(&bottom_face, Vector3::new(0.0, 0.0, lz));
-    let mut base_faces: Vec<Face> = base_solid
-        .into_boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing base shell".to_string()))?
-        .into_iter()
-        .collect();
-    let old_top = base_faces
-        .pop()
-        .ok_or_else(|| StepError::Execution("missing top face".to_string()))?;
-
-    let cb_seed = builder::vertex(Point3::new(cx + r_cb, cy, z_floor));
-    let cb_floor_wire: Wire = builder::revolve(
-        &cb_seed,
-        Point3::new(cx, cy, z_floor),
-        Vector3::unit_z(),
-        SweepAngle::Closed,
-        2,
-    );
-    let cb_floor_cap = builder::try_attach_plane(vec![cb_floor_wire])
-        .map_err(|e| StepError::Execution(format!("cb floor plane: {e}")))?;
-    let cb_plug = builder::extrude(&cb_floor_cap, Vector3::new(0.0, 0.0, cb_depth));
-    let mut cb_faces: Vec<Face> = cb_plug
-        .into_boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing cb shell".to_string()))?
-        .into_iter()
-        .collect();
-    let cb_top_cap = cb_faces
-        .pop()
-        .ok_or_else(|| StepError::Execution("missing cb top cap".to_string()))?;
-    let cb_mouth_wire = cb_top_cap
-        .boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing cb mouth wire".to_string()))?;
-
-    let mut top_wires = old_top.into_boundaries();
-    top_wires.push(cb_mouth_wire.inverse());
-    let new_top = builder::try_attach_plane(top_wires)
-        .map_err(|e| StepError::Execution(format!("tilted top face with pocket: {e}")))?;
-
-    let mut all_faces = base_faces;
-    all_faces.push(new_top);
-    for f in cb_faces {
-        all_faces.push(f.inverse());
-    }
-    let shell: Shell = all_faces.into();
-    let solid = Solid::try_new(vec![shell])
-        .map_err(|e| StepError::Execution(format!("tilted solid non-manifold: {e}")))?;
-    let solid = builder::rotated(
-        &solid,
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::unit_x(),
-        Rad(tilt_x_deg.to_radians()),
-    );
-    let solid = builder::rotated(
-        &solid,
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::unit_z(),
-        Rad(tilt_z_deg.to_radians()),
-    );
-
-    serialize_solid_step(solid, "tilted_part.step")
+    chip_fixtures::step::parametric::build_tilted_stepped_plate_step(
+        size_xyz, tilt_x_deg, tilt_z_deg,
+    )
+    .map_err(|e| StepError::Execution(e.to_string()))
 }
 
 // ── 2. Binary STL, Box Meshes & Rotary Shaft Lofts ───────────────────────────────────────────────

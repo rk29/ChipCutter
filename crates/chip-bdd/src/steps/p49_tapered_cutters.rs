@@ -18,9 +18,11 @@ use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
 use chip_project::ProjectDocument;
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
+#[cfg(test)]
+use chip_tools::FusionImportReport;
 use chip_tools::{
-    CoolantMode, CutterGeometry, CutterKind, CutterProfileZone, FusionImportReport,
-    SpindleDirection, Tool, ToolId, ToolProfileReport,
+    CoolantMode, CutterGeometry, CutterKind, CutterProfileZone, SpindleDirection, Tool, ToolId,
+    ToolProfileReport,
 };
 
 use crate::{
@@ -271,7 +273,7 @@ fn when_add_tapered_ball_cutter(world: &mut BddWorld, args: &StepArgs) -> Result
     }
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_tool_is_tapered_ball(tool: &Tool) -> Result<(), StepError> {
     match tool.geometry {
         CutterGeometry::TaperedBallEndmill { .. } => Ok(()),
@@ -282,7 +284,7 @@ pub fn verify_tool_is_tapered_ball(tool: &Tool) -> Result<(), StepError> {
     }
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_tool_tip_diameter(tool: &Tool, expected_tip_mm: f64) -> Result<(), StepError> {
     let actual = tool.geometry.tip_diameter_mm();
     if !actual.is_finite() || (actual - expected_tip_mm).abs() > 0.02 {
@@ -294,7 +296,7 @@ pub fn verify_tool_tip_diameter(tool: &Tool, expected_tip_mm: f64) -> Result<(),
     Ok(())
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_tool_taper_angle(tool: &Tool, expected_deg: f64) -> Result<(), StepError> {
     let actual = match tool.geometry {
         CutterGeometry::TaperedBallEndmill {
@@ -316,7 +318,7 @@ pub fn verify_tool_taper_angle(tool: &Tool, expected_deg: f64) -> Result<(), Ste
     Ok(())
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_tapered_ball_derived_upper_diameter(
     tool: &Tool,
     expected_tip_mm: f64,
@@ -604,7 +606,7 @@ fn when_import_p49_fusion_library(world: &mut BddWorld) -> Result<(), StepError>
     Ok(())
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_imported_tapered_kind(
     rep: &FusionImportReport,
     expected: ImportedTaperedKind,
@@ -630,7 +632,7 @@ pub fn verify_imported_tapered_kind(
     Ok(())
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_imported_tip_diameter(
     rep: &FusionImportReport,
     expected_tip_mm: f64,
@@ -642,7 +644,7 @@ pub fn verify_imported_tip_diameter(
     verify_tool_tip_diameter(tool, expected_tip_mm)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_imported_taper_half_angle(
     rep: &FusionImportReport,
     expected_half_angle_deg: f64,
@@ -980,7 +982,7 @@ fn when_inspect_preferred_tools_for_machine(world: &mut BddWorld) -> Result<(), 
     }
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_preferred_catalog_has_20deg_engraving_bit(tools: &[Tool]) -> Result<(), StepError> {
     let found = tools.iter().any(|t| {
         matches!(
@@ -1000,7 +1002,7 @@ pub fn verify_preferred_catalog_has_20deg_engraving_bit(tools: &[Tool]) -> Resul
     Ok(())
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_preferred_catalog_has_5deg_tapered_ball(tools: &[Tool]) -> Result<(), StepError> {
     let found = tools.iter().any(|t| {
         matches!(

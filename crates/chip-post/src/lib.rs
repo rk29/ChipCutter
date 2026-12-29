@@ -25,3 +25,41 @@ pub use profile::{
     resolve_post_profile, resolve_post_profile_cli_override, save_user_post_profile,
     save_user_post_profile_in, user_post_profiles_dir,
 };
+
+#[cfg(test)]
+mod dependency_boundary_tests {
+    #[test]
+    fn chip_post_manifest_respects_typed_cl_boundary() {
+        let manifest_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let raw = std::fs::read_to_string(&manifest_path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", manifest_path.display()));
+        let parsed: toml::Value = toml::from_str(&raw)
+            .unwrap_or_else(|e| panic!("failed to parse {}: {e}", manifest_path.display()));
+        let deps = parsed
+            .get("dependencies")
+            .and_then(toml::Value::as_table)
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing [dependencies] table in {}",
+                    manifest_path.display()
+                )
+            });
+
+        let allowed_workspace: &[&str] = &["chip-cl", "chip-math", "chip-tools"];
+        let allowed_external: &[&str] = &["serde", "thiserror", "toml"];
+
+        for dep in deps.keys() {
+            if dep.starts_with("chip-") {
+                assert!(
+                    allowed_workspace.contains(&dep.as_str()),
+                    "chip-post must only depend on {allowed_workspace:?} among workspace crates, found `{dep}`"
+                );
+            } else {
+                assert!(
+                    allowed_external.contains(&dep.as_str()),
+                    "unexpected external dependency `{dep}` in chip-post/Cargo.toml (allowed: {allowed_external:?})"
+                );
+            }
+        }
+    }
+}

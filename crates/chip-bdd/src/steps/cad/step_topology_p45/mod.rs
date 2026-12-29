@@ -17,6 +17,7 @@ use chip_math::{Aabb3, DVec3};
 use chip_project::{CadReloadReport, ProjectDocument};
 
 pub(super) use builders::wrap_step_brep;
+#[cfg(test)]
 pub use measure_reload::verify_mirrored_outward_orientation;
 #[cfg(test)]
 pub use measure_reload::{

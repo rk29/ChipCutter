@@ -1268,21 +1268,6 @@ impl BddDriver for McpDriver {
         self.mcp_http_disconnect_session_impl(session_id, capture)
     }
 
-    fn mcp_http_expire_and_followup(
-        &mut self,
-        session_id: &str,
-        original_client_name: &str,
-        original_client_version: Option<&str>,
-        wait_ms: u64,
-    ) -> Result<crate::driver::McpHttpIdleExpiryCapture, StepError> {
-        self.mcp_http_expire_and_followup_impl(
-            session_id,
-            original_client_name,
-            original_client_version,
-            wait_ms,
-        )
-    }
-
     fn mcp_http_expire_idle_session(
         &mut self,
         session_id: &str,

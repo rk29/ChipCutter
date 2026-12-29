@@ -6,16 +6,23 @@
 
 use std::{collections::BTreeMap, f64::consts::TAU, fmt::Write as _};
 
+use chip_cad::{CadDocument, CadMeasureTargetSpec, ModelTransform};
+#[cfg(test)]
 use chip_cad::{
-    CadDocument, CadMeasureTargetSpec, CurveKind, ModelTransform, SurfaceKind, TopologyGraph,
-    snap_brep_edge_to_measure_target, snap_brep_face_to_measure_target,
+    CurveKind, SurfaceKind, TopologyGraph, snap_brep_edge_to_measure_target,
+    snap_brep_face_to_measure_target,
 };
+#[cfg(test)]
 use chip_math::RigidFrame3;
 
+#[cfg(test)]
+use super::mesh_formats_p44::verify_mesh_bounds_size;
+#[cfg(test)]
+use super::step_topology_p45::verify_mirrored_outward_orientation;
 use super::{
-    mesh_formats_p44::{cad_doc_to_binary_stl_bytes, verify_mesh_bounds_size},
+    mesh_formats_p44::cad_doc_to_binary_stl_bytes,
     state::{CAD_BOUND_TOL_MM, TempDiskFile},
-    step_topology_p45::{verify_mirrored_outward_orientation, wrap_step_brep},
+    step_topology_p45::wrap_step_brep,
 };
 use crate::{
     builders::geometry::build_parametric_plate_step,
@@ -333,7 +340,7 @@ fn then_high_knot_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
 
 /// Verifies the imported high-knot sculpted B-spline solid has a non-planar `OtherNurbs` face
 /// whose surface area strictly exceeds its flat `lx * ly` footprint projection.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_high_knot_bspline_surface(
     doc: &CadDocument,
     expected_size_mm: [f64; 3],
@@ -544,7 +551,7 @@ fn when_apply_featured_step_transform(
 
 /// Verifies a single featured STEP transform (`fit-axis-scale`, `non-uniform-scale`, or `yz-mirror`)
 /// preserves exact expected bounds and outward surface orientation.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_single_featured_step_transform(
     transform: FeaturedStepTransformKind,
     doc: &CadDocument,
@@ -831,7 +838,7 @@ fn when_import_periodic_bspline_sleeve_step(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn quantize_pt(p: chip_math::DVec3) -> [i64; 3] {
     [
         (p.x * 100.0).round() as i64,
@@ -843,7 +850,7 @@ fn quantize_pt(p: chip_math::DVec3) -> [i64; 3] {
 /// Verifies periodic closed B-spline STEP import, `-X` placement sanitization, outward-pointing
 /// surface normals (positive signed volume + outward radial dot products on lateral NURBS wall),
 /// and closed periodic seam continuity (0 open seam boundary edges along the lateral wall).
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_periodic_bspline_sleeve_doc(
     doc: &CadDocument,
     expected_size_mm: [f64; 3],
@@ -1181,7 +1188,7 @@ fn when_import_slanted_periodic_bspline_tube_step(world: &mut BddWorld) -> Resul
 }
 
 /// Verifiable assertion helper for slanted two-loop periodic B-spline STEP tube import.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_slanted_periodic_tube_doc(
     doc: &CadDocument,
     expected_size_mm: [f64; 3],

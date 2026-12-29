@@ -9,6 +9,8 @@ use std::{
 use chip_cad::encode_binary_stl;
 use chip_math::DVec3;
 
+use crate::registry::StepError;
+
 struct StepWriter {
     s: String,
     next_id: usize,
@@ -159,76 +161,6 @@ enum StepXyEdge {
     Arc { cx: f64, cy: f64, r: f64, ccw: bool },
 }
 
-fn build_extruded_xz_profile_step(
-    name: &str,
-    profile_xz: &[(f64, f64)],
-    y0: f64,
-    y1: f64,
-) -> String {
-    let mut w = StepWriter::new(name);
-    let (pds, rep_ctx, world_ax) = w.header_preamble(name);
-
-    let n = profile_xz.len();
-    let mut cp_front = Vec::with_capacity(n);
-    let mut cp_back = Vec::with_capacity(n);
-    let mut v_front = Vec::with_capacity(n);
-    let mut v_back = Vec::with_capacity(n);
-    for &(x, z) in profile_xz {
-        let pf = w.emit(&format!("CARTESIAN_POINT('',({x:.6},{y0:.6},{z:.6}))"));
-        let pb = w.emit(&format!("CARTESIAN_POINT('',({x:.6},{y1:.6},{z:.6}))"));
-        cp_front.push(pf);
-        cp_back.push(pb);
-        v_front.push(w.emit(&format!("VERTEX_POINT('',#{pf})")));
-        v_back.push(w.emit(&format!("VERTEX_POINT('',#{pb})")));
-    }
-
-    let mut e_front = Vec::with_capacity(n);
-    let mut e_back = Vec::with_capacity(n);
-    let mut e_long = Vec::with_capacity(n);
-    for i in 0..n {
-        let j = (i + 1) % n;
-        let (xi, zi) = profile_xz[i];
-        let (xj, zj) = profile_xz[j];
-        let d_prof = DVec3::new(xj - xi, 0.0, zj - zi);
-        e_front.push(w.line_edge(v_front[i], v_front[j], cp_front[i], d_prof));
-        e_back.push(w.line_edge(v_back[i], v_back[j], cp_back[i], d_prof));
-        e_long.push(w.line_edge(
-            v_front[i],
-            v_back[i],
-            cp_front[i],
-            DVec3::new(0.0, y1 - y0, 0.0),
-        ));
-    }
-
-    let mut face_ids = Vec::with_capacity(n + 2);
-    let front_pl = w.plane_surface(DVec3::new(0.0, y0, 0.0), DVec3::NEG_Y, DVec3::X);
-    let front_oe: Vec<(usize, bool)> = (0..n).map(|i| (e_front[i], true)).collect();
-    face_ids.push(w.face_with_surface(front_pl, true, &front_oe));
-
-    let back_pl = w.plane_surface(DVec3::new(0.0, y1, 0.0), DVec3::Y, DVec3::X);
-    let back_oe: Vec<(usize, bool)> = (0..n).rev().map(|i| (e_back[i], false)).collect();
-    face_ids.push(w.face_with_surface(back_pl, true, &back_oe));
-
-    for i in 0..n {
-        let j = (i + 1) % n;
-        let (xi, zi) = profile_xz[i];
-        let (xj, zj) = profile_xz[j];
-        let dx = xj - xi;
-        let dz = zj - zi;
-        let out_n = DVec3::new(dz, 0.0, -dx).normalize();
-        let oe = [
-            (e_front[i], false),
-            (e_long[i], true),
-            (e_back[i], true),
-            (e_long[j], false),
-        ];
-        let pl = w.plane_surface(DVec3::new(xi, y0, zi), out_n, DVec3::Y);
-        face_ids.push(w.face_with_surface(pl, true, &oe));
-    }
-
-    w.finish_solid(name, pds, rep_ctx, world_ax, &face_ids)
-}
-
 fn build_extruded_xy_step(
     name: &str,
     verts: &[(f64, f64)],
@@ -317,8 +249,7 @@ fn build_extruded_xy_step(
 
 /// STEP solid: vertical step block with lower shelf `[0..38] x [-20..20] x [0..10]` and upper
 /// vertical planar wall at `X = 20`, `Z in [10..20]`, outward normal `+X`.
-#[must_use]
-pub fn build_vertical_step_block_step(overhang_mm: f64) -> String {
+pub fn build_vertical_step_block_step(overhang_mm: f64) -> Result<String, StepError> {
     let base_x = 20.0 + overhang_mm;
     let step_xz = [
         (0.0, 0.0),
@@ -328,7 +259,13 @@ pub fn build_vertical_step_block_step(overhang_mm: f64) -> String {
         (20.0, 20.0),
         (0.0, 20.0),
     ];
-    build_extruded_xz_profile_step("vertical_step_block.step", &step_xz, -20.0, 20.0)
+    chip_fixtures::step::parametric::build_extruded_xz_profile_step(
+        "vertical_step_block.step",
+        &step_xz,
+        -20.0,
+        20.0,
+    )
+    .map_err(|e| StepError::Execution(e.to_string()))
 }
 
 /// STEP solid: rounded-end rectangular bar (`X in [0..40], Y in [-15..15], Z in [0..12]` plus
@@ -380,8 +317,7 @@ pub fn build_open_cylindrical_notch_step() -> String {
 
 /// STEP solid: 45-degree sloped chamfer block `(0,0) -> (30,0) -> (30,10) -> (20,20) -> (0,20)`
 /// extruded over `Y in [-15..15]`.
-#[must_use]
-pub fn build_sloped_chamfer_block_step() -> String {
+pub fn build_sloped_chamfer_block_step() -> Result<String, StepError> {
     let sloped_xz = [
         (0.0, 0.0),
         (30.0, 0.0),
@@ -389,7 +325,13 @@ pub fn build_sloped_chamfer_block_step() -> String {
         (20.0, 20.0),
         (0.0, 20.0),
     ];
-    build_extruded_xz_profile_step("sloped_chamfer_block.step", &sloped_xz, -15.0, 15.0)
+    chip_fixtures::step::parametric::build_extruded_xz_profile_step(
+        "sloped_chamfer_block.step",
+        &sloped_xz,
+        -15.0,
+        15.0,
+    )
+    .map_err(|e| StepError::Execution(e.to_string()))
 }
 
 // ── Watertight Binary STL Mesh Builders ──────────────────────────────────────────────────────────

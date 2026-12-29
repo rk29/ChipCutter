@@ -119,6 +119,7 @@ impl McpBackend for GuiMcpBackend {
             "generate"
                 | "simulate"
                 | "build_gcode"
+                | "verify_gcode"
                 | "cad_import_mesh"
                 | "cad_import_2d"
                 | "project_open"

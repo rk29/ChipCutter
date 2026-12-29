@@ -80,10 +80,20 @@ pub fn collect_ready_setup_operations<'a>(
     ready
 }
 
-/// Maps a [`PostProfile`]'s rapid rate, acceleration, and tool-change duration into
-/// [`MachineKinematicsConfig`].
+/// Maps a [`PostProfile`]'s rapid rate, acceleration, tool-change duration, and rotary slew rate
+/// into a canonical [`MachineKinematicsConfig`].
 pub fn kinematics_for_post_profile(profile: &PostProfile) -> MachineKinematicsConfig {
-    profile.to_kinematics_spec()
+    let rapid = profile.rapid_rate_mm_min.max(100.0);
+    MachineKinematicsConfig {
+        max_rapid_xy_mm_min: rapid,
+        max_rapid_z_mm_min: rapid,
+        max_cut_feed_xy_mm_min: rapid,
+        max_cut_feed_z_mm_min: rapid,
+        accel_mm_s2: profile.accel_mm_s2.max(10.0),
+        junction_deviation_mm: 0.05,
+        tool_change_time_sec: profile.tool_change_time_sec.max(0.0),
+        max_rotary_rate_deg_min: profile.rotary.max_rotary_feed_deg_min.max(60.0),
+    }
 }
 
 /// Resolves machine kinematics for `post_profile_key` (falling back to default kinematics if unknown).
@@ -92,7 +102,7 @@ pub fn resolve_kinematics_for_key(
     project_dir: Option<&Path>,
 ) -> MachineKinematicsConfig {
     resolve_post_profile(post_profile_key, project_dir)
-        .map(|p| p.to_kinematics_spec())
+        .map(|p| kinematics_for_post_profile(&p))
         .unwrap_or_default()
 }
 
@@ -1208,7 +1218,10 @@ mod tests {
         // No machine_id -> falls back to setup.post_profile ("linuxcnc")
         let linuxcnc_prof = chip_post::resolve_post_profile("linuxcnc", None).unwrap();
         let from_post = resolve_setup_kinematics(&proj, 0, None);
-        assert_eq!(from_post, linuxcnc_prof.to_kinematics_spec());
+        assert_eq!(
+            from_post,
+            super::kinematics_for_post_profile(&linuxcnc_prof)
+        );
 
         // Explicit machine_id -> honors machine kinematics over post_profile
         let carvera = chip_machines::builtin_carvera_air_machine();
@@ -1217,7 +1230,7 @@ mod tests {
         assert_eq!(from_machine, carvera.kinematics);
         assert_ne!(
             from_machine.max_rapid_z_mm_min,
-            linuxcnc_prof.to_kinematics_spec().max_rapid_z_mm_min
+            super::kinematics_for_post_profile(&linuxcnc_prof).max_rapid_z_mm_min
         );
     }
 

@@ -520,8 +520,6 @@ dependencies = [
  "egui",
  "gherkin",
  "image",
- "monstertruck-io",
- "monstertruck-modeling",
  "pollster 0.4.0",
  "serde",
  "serde_json",
@@ -760,7 +758,6 @@ name = "chip-post"
 version = "0.59.0"
 dependencies = [
  "chip-cl",
- "chip-machines",
  "chip-math",
  "chip-tools",
  "serde",

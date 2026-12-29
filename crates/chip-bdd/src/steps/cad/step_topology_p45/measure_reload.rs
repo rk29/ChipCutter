@@ -1,7 +1,9 @@
 //! Extended pair measurement, Y-up/mirror transforms, and associative STEP reload warning BDD steps.
 
+#[cfg(test)]
+use chip_cad::CadDocument;
 use chip_cad::{
-    CadDocument, CurveKind, EdgeId, MeasurementResult, ModelTransform, OrientedEdgeUse, SurfaceKind,
+    CurveKind, EdgeId, MeasurementResult, ModelTransform, OrientedEdgeUse, SurfaceKind,
 };
 use chip_cam::{
     GeometrySelectionItem, Operation, OperationKind, OperationStatus, Setup, SharedAvoidRegion,
@@ -10,13 +12,15 @@ use chip_cam::{
 use chip_math::DVec3;
 use chip_project::{CadReloadReport, ModelEntry, ProjectDocument, compute_sha256_hex};
 
+#[cfg(test)]
+use crate::steps::cad::mesh_formats_p44::verify_mesh_bounds_size;
 use crate::{
     builders::{geometry::build_parametric_plate_step, tools::flat_endmill},
     driver::DriverExtendedPairMeasureOutcome,
     registry::{StepError, StepRegistry},
     steps::{
         cad::{
-            mesh_formats_p44::{cad_doc_to_binary_stl_bytes, verify_mesh_bounds_size},
+            mesh_formats_p44::cad_doc_to_binary_stl_bytes,
             state::{CAD_BOUND_TOL_MM, CAD_MEASURE_TOL_MM},
         },
         params::{ExtendedCadMeasureMetric, ModelTransformAction, ReloadWarningChange},
@@ -363,7 +367,7 @@ fn when_apply_model_transform_action(
 
 /// Verifies outward surface orientation (positive divergence-theorem signed volume AND outward
 /// planar normals) on a transformed or mirrored [`CadDocument`].
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_mirrored_outward_orientation(doc: &CadDocument) -> Result<(), StepError> {
     if doc.render_mesh.pick_triangles.is_empty() {
         return Err(StepError::Assertion(
@@ -405,7 +409,7 @@ pub fn verify_mirrored_outward_orientation(doc: &CadDocument) -> Result<(), Step
 }
 
 /// Verifies a single [`ModelTransformAction`] transformed document's bounds and outward orientation.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_single_model_transform_action(
     action: ModelTransformAction,
     doc: &CadDocument,

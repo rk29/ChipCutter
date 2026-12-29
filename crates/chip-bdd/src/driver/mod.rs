@@ -1139,25 +1139,6 @@ pub trait BddDriver {
         output_dir: &Path,
     ) -> Result<DriverBatchExportOutcome, StepError>;
 
-    /// Exercises undoable shared keep-out promotion/creation/detachment and modular fixture-plate
-    /// pin/clamp update & removal (`InProcess` and `Gui`; `NotApplicableToDriver` on `Cli`/`Mcp`).
-    #[allow(clippy::too_many_arguments)]
-    fn mutate_keepout_and_plate_hardware(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _setup_idx: usize,
-        _op_idx: usize,
-        _fixture_idx: usize,
-        _updated_pin: chip_cam::FixturePlatePin,
-        _updated_clamp: chip_cam::FixturePlateClamp,
-        _remove_hardware_id: &str,
-    ) -> Result<DriverKeepoutPlateMutationOutcome, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "interactive keep-out promotion/detachment and fixture-plate hardware mutations",
-        ))
-    }
-
     /// Promotes an operation's local keep-out selections into a project-level shared keep-out.
     fn promote_local_keepout_to_shared(
         &mut self,
@@ -1435,21 +1416,6 @@ pub trait BddDriver {
         Err(not_applicable(
             self.kind(),
             "MCP-only HTTP DELETE session teardown",
-        ))
-    }
-
-    /// Waits past `session_idle_ttl`, observes idle expiry, and sends a follow-up request with
-    /// the expired `Mcp-Session-Id` to verify clean revival.
-    fn mcp_http_expire_and_followup(
-        &mut self,
-        _session_id: &str,
-        _original_client_name: &str,
-        _original_client_version: Option<&str>,
-        _wait_ms: u64,
-    ) -> Result<McpHttpIdleExpiryCapture, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only HTTP idle session expiry",
         ))
     }
 

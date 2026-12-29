@@ -75,7 +75,7 @@ const ALLOWED_PANEL_RAW_COLOR_MODULES: &[(&str, usize, &str)] = &[
     ),
     (
         "panels/tool_library/geometry_editor",
-        11,
+        8,
         "2D steel shank / gold carbide flute cutter schematic preview canvas",
     ),
 ];

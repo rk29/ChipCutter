@@ -2,7 +2,9 @@
 
 use std::sync::atomic::AtomicBool;
 
-use chip_cad::{CadDocument, FaceId, SurfaceKind, group_coaxial_holes};
+#[cfg(test)]
+use chip_cad::CadDocument;
+use chip_cad::{FaceId, SurfaceKind, group_coaxial_holes};
 use chip_cam::{
     GeometrySelectionItem, Operation, OperationKind, OperationStatus, Setup, WorkOffsetSlot,
     generate_operation_toolpath,
@@ -225,7 +227,7 @@ fn when_import_step_model_into_project(world: &mut BddWorld) -> Result<(), StepE
 
 /// Verifies `doc.aabb_mm` vertical bounds `[min.z, max.z]` match `[expected_z_min, expected_z_max]`
 /// within `tol_mm`. Exposed publicly for negative unit testing.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_step_vertical_bounds(
     doc: &CadDocument,
     expected_z_min: f64,
@@ -256,7 +258,7 @@ pub fn verify_step_vertical_bounds(
 
 /// Verifies every expected cylindrical bore & counterbore is recognized as a closed coaxial cylinder
 /// and that no tessellated surface vertex strays outside `[0..lx] x [0..ly] x [z_base..z_base+lz]`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_step_bores_and_no_stray_artifacts(
     doc: &CadDocument,
     state: &StepIntegrityState,
@@ -337,7 +339,7 @@ pub fn verify_step_bores_and_no_stray_artifacts(
 
 /// Checks that cylindrical wall tessellation around `(cx, cy)` of radius `r` covers all 4 angular
 /// quadrants (proving closed 360° bore closure without missing half-cylinder arcs).
-#[allow(dead_code)]
+#[cfg(test)]
 fn verify_bore_wall_360_coverage(
     doc: &CadDocument,
     cx: f64,

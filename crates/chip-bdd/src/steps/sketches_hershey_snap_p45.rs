@@ -259,7 +259,7 @@ fn when_place_hershey_lowercase_digits_punct(
 
 /// Verifies a single Hershey font produced open single-pass strokes covering lowercase, digits,
 /// and punctuation at the expected cap height with zero filled outline regions.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_single_hershey_font_open_strokes(
     obs: &HersheyFontObservation,
     expected_cap_height_mm: f64,
@@ -430,7 +430,7 @@ fn when_place_mirrored_multiline_hershey(
 
 /// Verifies `obs` spans multiple vertical lines and is horizontally mirrored (`x -> -x`) relative
 /// to the unmirrored reference with matching bounding width.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_mirrored_multiline_hershey(
     obs: &MirroredMultilineObservation,
 ) -> Result<(), StepError> {

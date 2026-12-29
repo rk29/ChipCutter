@@ -1182,28 +1182,6 @@ impl BddDriver for InProcessDriver {
         self.export_all_setups_gcode_impl(project, cad_doc, cad_revision, cache, output_dir)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn mutate_keepout_and_plate_hardware(
-        &mut self,
-        project: &mut ProjectDocument,
-        setup_idx: usize,
-        op_idx: usize,
-        fixture_idx: usize,
-        updated_pin: chip_cam::FixturePlatePin,
-        updated_clamp: chip_cam::FixturePlateClamp,
-        remove_hardware_id: &str,
-    ) -> Result<crate::driver::DriverKeepoutPlateMutationOutcome, StepError> {
-        self.mutate_keepout_and_plate_hardware_impl(
-            project,
-            setup_idx,
-            op_idx,
-            fixture_idx,
-            updated_pin,
-            updated_clamp,
-            remove_hardware_id,
-        )
-    }
-
     fn promote_local_keepout_to_shared(
         &mut self,
         project: &mut ProjectDocument,

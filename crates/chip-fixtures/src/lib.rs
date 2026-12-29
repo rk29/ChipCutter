@@ -8,7 +8,7 @@
 
 pub(crate) mod builtin_uri;
 pub(crate) mod mesh;
-pub(crate) mod step;
+pub mod step;
 pub(crate) mod vector;
 
 pub use builtin_uri::{
@@ -27,7 +27,10 @@ pub use mesh::{
     tutorial_yup_bracket_stl_bytes,
 };
 pub use step::{
-    SampleStepError, sample_ambiguous_twin_hole_step, sample_batch_clamp_plate_step,
+    SampleStepError, build_beveled_block_step, build_extruded_xz_profile_step,
+    build_filleted_l_plate_step_bytes, build_parametric_plate_step, build_pocketed_plate_step,
+    build_stepped_boss_step_named, build_tilted_stepped_plate_step,
+    sample_ambiguous_twin_hole_step, sample_batch_clamp_plate_step,
     sample_batch_clamp_plate_step_bytes, sample_cam_torture_block_step,
     sample_curved_deburr_overhang_step_bytes, sample_dovetail_rail_keyway_step_bytes,
     sample_handed_mounting_bracket_step, sample_handed_mounting_bracket_step_bytes,

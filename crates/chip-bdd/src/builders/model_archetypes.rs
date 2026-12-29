@@ -18,15 +18,13 @@ use chip_fixtures::{
     tutorial_adaptive_pocket_step,
 };
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3};
-use monstertruck_modeling::{Face, Point3, Shell, Solid, Vector3, Wire, builder};
 
 use crate::{
     builders::geometry::{
         build_block_step_and_doc_named, build_box_crankshaft_stl, build_curved_dome_stl,
         build_eccentric_throw_crankshaft_stl, build_parametric_plate_step,
         build_pocketed_plate_step, build_rotary_shaft_stl, encode_binary_stl,
-        encode_binary_stl_f32, push_box_tris, push_x_cylinder_tris, serialize_solid_step,
-        serialize_solid_step_bytes,
+        encode_binary_stl_f32, push_box_tris, push_x_cylinder_tris,
     },
     context::{ModelArchetype, ModelFeatures, ModelFormat, ThroughHoleDescriptor},
     gen_ctx::GenCtx,
@@ -527,70 +525,10 @@ fn build_stepped_boss_step_named(
     margin: f64,
     boss_h: f64,
 ) -> Result<String, StepError> {
-    let v0 = builder::vertex(Point3::new(0.0, 0.0, 0.0));
-    let v1 = builder::vertex(Point3::new(base_x, 0.0, 0.0));
-    let v2 = builder::vertex(Point3::new(base_x, base_y, 0.0));
-    let v3 = builder::vertex(Point3::new(0.0, base_y, 0.0));
-    let outer_wire: Wire = vec![
-        builder::line(&v0, &v1),
-        builder::line(&v1, &v2),
-        builder::line(&v2, &v3),
-        builder::line(&v3, &v0),
-    ]
-    .into();
-    let base_face = builder::try_attach_plane(vec![outer_wire])
-        .map_err(|e| StepError::Execution(format!("stepped base plane: {e}")))?;
-    let base_solid = builder::extrude(&base_face, Vector3::new(0.0, 0.0, base_h));
-    let mut shell_faces: Vec<Face> = base_solid
-        .into_boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing base shell".to_string()))?
-        .into_iter()
-        .collect();
-    let old_top = shell_faces
-        .pop()
-        .ok_or_else(|| StepError::Execution("empty base shell".to_string()))?;
-    let mut step_wires = old_top.boundaries();
-
-    let b0 = builder::vertex(Point3::new(margin, margin, base_h));
-    let b1 = builder::vertex(Point3::new(base_x - margin, margin, base_h));
-    let b2 = builder::vertex(Point3::new(base_x - margin, base_y - margin, base_h));
-    let b3 = builder::vertex(Point3::new(margin, base_y - margin, base_h));
-    let boss_wire: Wire = vec![
-        builder::line(&b0, &b1),
-        builder::line(&b1, &b2),
-        builder::line(&b2, &b3),
-        builder::line(&b3, &b0),
-    ]
-    .into();
-    let boss_base = builder::try_attach_plane(vec![boss_wire])
-        .map_err(|e| StepError::Execution(format!("boss base plane: {e}")))?;
-    let boss_solid = builder::extrude(&boss_base, Vector3::new(0.0, 0.0, boss_h));
-    let mut boss_faces: Vec<Face> = boss_solid
-        .into_boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing boss shell".to_string()))?
-        .into_iter()
-        .collect();
-    let boss_bottom = boss_faces.remove(0);
-    let boss_footprint_wire = boss_bottom
-        .boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing boss footprint wire".to_string()))?;
-    step_wires.push(boss_footprint_wire);
-
-    let step_face = builder::try_attach_plane(step_wires)
-        .map_err(|e| StepError::Execution(format!("stepped flange face: {e}")))?;
-    shell_faces.push(step_face);
-    shell_faces.extend(boss_faces);
-
-    let shell: Shell = shell_faces.into();
-    let solid = Solid::try_new(vec![shell])
-        .map_err(|e| StepError::Execution(format!("non-manifold stepped boss solid: {e}")))?;
-    serialize_solid_step(solid, file_name)
+    chip_fixtures::step::parametric::build_stepped_boss_step_named(
+        file_name, base_x, base_y, base_h, margin, boss_h,
+    )
+    .map_err(|e| StepError::Execution(e.to_string()))
 }
 
 fn build_curved_dome(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
@@ -819,19 +757,8 @@ pub(crate) fn build_extruded_xz_profile_step(
     ly: f64,
     filename: &str,
 ) -> Result<String, StepError> {
-    let verts: Vec<_> = xz_pts
-        .iter()
-        .map(|&(x, z)| builder::vertex(Point3::new(x, 0.0, z)))
-        .collect();
-    let mut edges = Vec::with_capacity(verts.len());
-    for i in 0..verts.len() {
-        edges.push(builder::line(&verts[i], &verts[(i + 1) % verts.len()]));
-    }
-    let profile_wire: Wire = edges.into();
-    let front_face = builder::try_attach_plane(vec![profile_wire.inverse()])
-        .map_err(|e| StepError::Execution(format!("attach extruded XZ profile plane: {e}")))?;
-    let solid = builder::extrude(&front_face, Vector3::new(0.0, ly, 0.0));
-    serialize_solid_step(solid, filename)
+    chip_fixtures::step::parametric::build_extruded_xz_profile_step(filename, xz_pts, 0.0, ly)
+        .map_err(|e| StepError::Execution(e.to_string()))
 }
 
 // ── Procedural STL Mesh Encoders ─────────────────────────────────────────────────────────────────
@@ -1172,36 +1099,12 @@ fn build_filleted_l_plate_step_bytes(
     fillet_r_mm: f64,
     pocket_depth_mm: f64,
 ) -> Result<(CadDocument, Vec<u8>, FaceId), StepError> {
-    let r = fillet_r_mm;
-    let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
-    let p0 = builder::vertex(Point3::new(0.0, 0.0, 0.0));
-    let p1 = builder::vertex(Point3::new(40.0, 0.0, 0.0));
-    let p2 = builder::vertex(Point3::new(40.0, 20.0, 0.0));
-    let p3 = builder::vertex(Point3::new(20.0 + r, 20.0, 0.0));
-    let p4 = builder::vertex(Point3::new(20.0, 20.0 + r, 0.0));
-    let p5 = builder::vertex(Point3::new(20.0, 40.0, 0.0));
-    let p6 = builder::vertex(Point3::new(0.0, 40.0, 0.0));
-
-    let arc_mid = Point3::new(
-        20.0 + r * (1.0 - inv_sqrt2),
-        20.0 + r * (1.0 - inv_sqrt2),
-        0.0,
-    );
-    let fillet_arc = builder::circle_arc(&p3, &p4, arc_mid);
-    let wire: Wire = vec![
-        builder::line(&p0, &p1),
-        builder::line(&p1, &p2),
-        builder::line(&p2, &p3),
-        fillet_arc,
-        builder::line(&p4, &p5),
-        builder::line(&p5, &p6),
-        builder::line(&p6, &p0),
-    ]
-    .into();
-    let bottom_face: Face = builder::try_attach_plane(vec![wire])
-        .map_err(|e| StepError::Execution(format!("attach L-plate bottom face: {e}")))?;
-    let solid: Solid = builder::extrude(&bottom_face, Vector3::new(0.0, 0.0, pocket_depth_mm));
-    let step_bytes = serialize_solid_step_bytes(solid, file_name)?;
+    let step_bytes = chip_fixtures::step::parametric::build_filleted_l_plate_step_bytes(
+        file_name,
+        fillet_r_mm,
+        pocket_depth_mm,
+    )
+    .map_err(|e| StepError::Execution(e.to_string()))?;
     let kernel = MonstertruckKernel;
     let doc = kernel
         .load_step_bytes(file_name, &step_bytes, DEFAULT_TESS_CHORD_TOL_MM)

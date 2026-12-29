@@ -36,8 +36,6 @@ chip-fixtures.workspace = true
 chip-cli = { version = "0.59.0", path = "../chip-cli" }
 chip-gui = { version = "0.59.0", path = "../chip-gui" }
 image.workspace = true
-monstertruck-io.workspace = true
-monstertruck-modeling.workspace = true
 egui.workspace = true
 wgpu.workspace = true
 pollster.workspace = true

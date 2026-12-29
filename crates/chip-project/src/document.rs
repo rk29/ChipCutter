@@ -393,34 +393,6 @@ impl ProjectDocument {
         true
     }
 
-    /// Upserts `placement` into `self.setups[setup_idx].part_placements` (matching by
-    /// `(model_id, body_index)`) and marks only that Setup's operations (plus any transitive
-    /// downstream `carryover_from_setup_id` Setup dependents) `Dirty`, leaving unrelated Setups
-    /// untouched.
-    #[allow(dead_code)]
-    pub(crate) fn apply_setup_part_placement(
-        &mut self,
-        setup_idx: usize,
-        placement: SetupPartPlacement,
-    ) -> bool {
-        let Some(target) = self.setups.get_mut(setup_idx) else {
-            return false;
-        };
-        if let Some(existing) = target.part_placements.iter_mut().find(|p| {
-            p.matches_full_key(
-                &placement.model_id,
-                placement.body_index,
-                placement.instance_id.as_deref(),
-            )
-        }) {
-            *existing = placement;
-        } else {
-            target.part_placements.push(placement);
-        }
-        self.mark_setup_and_carryover_dependents_dirty(setup_idx);
-        true
-    }
-
     /// Returns the effective per-part/per-body placements for `self.setups[setup_idx]`, expanding
     /// legacy implicit mode (`part_placements.is_empty()`) without mutating the project.
     ///
@@ -439,31 +411,6 @@ impl ProjectDocument {
             return Vec::new();
         };
         effective_placements_for_setup_parts(setup, &self.models, part_cads)
-    }
-
-    /// Ensures `self.setups[setup_idx].part_placements` is explicitly populated so mutating one
-    /// part or STEP body preserves all sibling parts/bodies cleanly.
-    ///
-    /// - If `part_placements` is currently empty, seeds entries for all `ModelRole::Part` models
-    ///   (expanding multi-body STEP models when `expand_model_bodies` matches or when a model has
-    ///   `> 1` bodies), inheriting `setup.model_transform` and resetting `setup.model_transform`
-    ///   to identity so transforms are never double-applied.
-    /// - If `expand_model_bodies` is `Some(mid)` and `part_placements` currently contains a
-    ///   whole-model entry (`body_index: None`) for `mid` whose loaded CAD has `> 1` bodies,
-    ///   replaces that whole-model entry in place with per-body entries preserving its existing
-    ///   `included` flag and `transform`.
-    #[allow(dead_code)]
-    pub(crate) fn seed_setup_part_placements<D: Borrow<CadDocument>>(
-        &mut self,
-        setup_idx: usize,
-        part_cads: &BTreeMap<String, D>,
-        expand_model_bodies: Option<&str>,
-    ) -> bool {
-        let Some(target) = self.setups.get_mut(setup_idx) else {
-            return false;
-        };
-        seed_setup_part_placements_for_parts(target, &self.models, part_cads, expand_model_bodies);
-        true
     }
 
     /// Updates `self.setups[setup_idx].stock_transform` to `transform` and marks only that Setup's
@@ -693,34 +640,6 @@ impl ProjectDocument {
         self.avoid_regions.iter().find(|r| r.id == id)
     }
 
-    /// Looks up a mutable project-level reusable [`SharedAvoidRegion`] by `id`.
-    #[allow(dead_code)]
-    pub(crate) fn avoid_region_mut(&mut self, id: &str) -> Option<&mut SharedAvoidRegion> {
-        self.avoid_regions.iter_mut().find(|r| r.id == id)
-    }
-
-    /// Removes the [`SharedAvoidRegion`] with `id`, prunes all stale `shared_region_ids`
-    /// references across every Setup/Operation, and marks affected operations (plus downstream
-    /// Rest Machining dependents) `Dirty`.
-    #[allow(dead_code)]
-    pub(crate) fn remove_avoid_region(&mut self, id: &str) -> bool {
-        let before = self.avoid_regions.len();
-        self.avoid_regions.retain(|r| r.id != id);
-        let removed = self.avoid_regions.len() < before;
-        for setup in &mut self.setups {
-            let mut affected = Vec::new();
-            for (op_idx, op) in setup.operations.iter_mut().enumerate() {
-                let before_refs = op.avoid.shared_region_ids.len();
-                op.avoid.shared_region_ids.retain(|rid| rid != id);
-                if op.avoid.shared_region_ids.len() < before_refs {
-                    affected.push(op_idx);
-                }
-            }
-            crate::mutations::mark_ops_dirty_with_rest(setup, &affected);
-        }
-        removed
-    }
-
     /// Counts how many operations across all Setups reference the [`SharedAvoidRegion`] `id`.
     pub fn avoid_region_usage_count(&self, id: &str) -> usize {
         self.setups
@@ -780,25 +699,6 @@ impl ProjectDocument {
         if self.tool(&global_tool.id).is_none() {
             self.tools.push(global_tool.clone());
             self.sort_tools_deterministically();
-        }
-    }
-
-    /// Explicitly overwrites an embedded project tool with an updated definition from the global library,
-    /// marking any operations referencing that tool as `Dirty`.
-    #[allow(dead_code)]
-    pub(crate) fn sync_tool_from_global(&mut self, updated_tool: &Tool) {
-        if let Some(existing) = self.tool_mut(&updated_tool.id) {
-            *existing = updated_tool.clone();
-        } else {
-            self.tools.push(updated_tool.clone());
-        }
-        self.sort_tools_deterministically();
-        for setup in &mut self.setups {
-            for op in &mut setup.operations {
-                if op.tool_id.as_ref() == Some(&updated_tool.id) {
-                    op.mark_dirty();
-                }
-            }
         }
     }
 
@@ -1357,8 +1257,6 @@ pub fn effective_placements_for_setup_parts<D: Borrow<CadDocument>>(
 
 /// Canonical free helper ensuring `setup.part_placements` is explicitly populated before
 /// per-part mutations, delegating directly to [`effective_placements_for_setup_parts`].
-///
-/// Shared by [`ProjectDocument::seed_setup_part_placements`] and split-borrow GUI callers.
 pub(crate) fn seed_setup_part_placements_for_parts<D: Borrow<CadDocument>>(
     setup: &mut Setup,
     models: &[ModelEntry],

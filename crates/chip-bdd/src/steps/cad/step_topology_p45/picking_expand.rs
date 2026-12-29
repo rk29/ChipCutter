@@ -3,14 +3,16 @@
 #[cfg(test)]
 use std::collections::BTreeMap;
 
-use chip_cad::{
-    CadDocument, CadMeasureTargetSpec, CurveKind, FaceId, OrientedEdgeUse, PickTarget, SurfaceKind,
-};
+#[cfg(test)]
+use chip_cad::CadDocument;
+use chip_cad::{CadMeasureTargetSpec, CurveKind, FaceId, OrientedEdgeUse, PickTarget, SurfaceKind};
 use chip_math::{DVec3, Ray3};
 
+#[cfg(test)]
+use crate::driver::DriverCadPickOutcome;
 use crate::{
     builders::geometry::build_parametric_plate_step,
-    driver::{DriverCadPickOutcome, DriverTopologyExpandRequest},
+    driver::DriverTopologyExpandRequest,
     registry::{StepError, StepRegistry},
     steps::params::{CadPickFilter, TopologyExpansionRule},
     world::BddWorld,
@@ -107,7 +109,7 @@ fn when_pick_with_3d_filter(world: &mut BddWorld, filter: CadPickFilter) -> Resu
 }
 
 /// Verifies a single filtered 3D pick returned its matching [`PickTarget`] and outward normal.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_single_3d_pick(
     doc: &CadDocument,
     filter: CadPickFilter,

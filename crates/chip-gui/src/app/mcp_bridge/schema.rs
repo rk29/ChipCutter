@@ -3,7 +3,7 @@ use serde_json::json;
 
 use super::URI_GUI_STATE;
 
-/// Returns the 7 live desktop GUI extension tool definitions exposed exclusively by [`super::GuiMcpBackend`].
+/// Returns the 9 live desktop GUI extension tool definitions exposed exclusively by [`super::GuiMcpBackend`].
 #[must_use]
 pub fn gui_tool_definitions() -> Vec<ToolDefinition> {
     let ro = Some(ToolAnnotations {

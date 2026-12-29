@@ -199,7 +199,8 @@ impl ChipCutterApp {
                     | "project_swap_machine"
                     | "project_models"
                     | "cad_import_mesh"
-                    | "cad_reload"
+                    | "machines_manage"
+                    | "posts_manage"
                     | "tools_manage"
                     | "sketch_manage"
                     | "cad_import_2d"
@@ -295,6 +296,15 @@ impl ChipCutterApp {
                 || assets.fixture_cads.keys().cloned().collect::<Vec<_>>() != before_fixture_keys;
             if cad_changed {
                 self.install_mcp_cad_assets(assets, false);
+            }
+            if name == "machines_manage" {
+                let proj_dir = self.active_project_dir().map(std::path::Path::to_path_buf);
+                self.machines = chip_machines::load_available_machines(proj_dir.as_deref());
+            } else if name == "posts_manage"
+                && let Some(tab) = self.tab_manager.active_tab_mut()
+            {
+                let proj_dir = tab.active_project_dir().map(std::path::Path::to_path_buf);
+                tab.gcode_panel.refresh_profiles(proj_dir.as_deref());
             }
             self.propagate_dirty_after_mcp_mutation();
             self.clamp_selection_bounds();

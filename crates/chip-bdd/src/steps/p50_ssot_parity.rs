@@ -1577,7 +1577,7 @@ fn when_add_default_cutter(world: &mut BddWorld, args: &StepArgs) -> Result<(), 
 }
 
 /// Verifies `tool` has cutter kind matching `expected`. Exposed publicly for negative unit testing.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_added_tool_cutter_kind(
     tool: &Tool,
     expected: P50DefaultCutter,
@@ -1594,7 +1594,7 @@ pub fn verify_added_tool_cutter_kind(
 
 /// Verifies `tool` cutting diameter matches `expected_dia_mm` within `0.01 mm`.
 /// Exposed publicly for negative unit testing.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_added_tool_diameter(tool: &Tool, expected_dia_mm: f64) -> Result<(), StepError> {
     let actual = tool.geometry.cutting_diameter_mm();
     if !actual.is_finite() || (actual - expected_dia_mm).abs() > 0.01 {
@@ -1613,7 +1613,7 @@ pub fn verify_tool_validates_cleanly(tool: &Tool) -> Result<(), StepError> {
 
 /// Verifies `tool` is a `BullNoseEndmill` whose `corner_radius_mm` is strictly `< 0.5 * micro_dia_mm`.
 /// Exposed publicly for negative unit testing.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_micro_bull_nose_corner_radius(
     tool: &Tool,
     micro_dia_mm: f64,
@@ -2225,7 +2225,7 @@ fn when_duplicate_block123_fixture(world: &mut BddWorld) -> Result<(), StepError
 }
 
 /// Verifies the setup contains exactly 2 `SetupBlock123` fixtures. Exposed publicly for negative tests.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_two_block123_fixtures(obs: &P50Block123DupObs) -> Result<(), StepError> {
     if obs.block123_count != 2 {
         return Err(StepError::Assertion(format!(

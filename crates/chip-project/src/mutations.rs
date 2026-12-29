@@ -7,7 +7,6 @@
 use chip_cam::{
     GeometrySelectionItem, Operation, OperationKind, RestMachiningMode, Setup, WorkOffsetSlot,
 };
-use chip_sketch::create_default_sketch_entity;
 use chip_tools::{CutterGeometry, Tool, ToolId, ToolLibrary};
 
 use crate::{
@@ -84,16 +83,6 @@ pub(crate) fn invalidate_changed_rest_dependents_returning_ids(
     mark_ops_dirty_with_rest_returning_ids(setup, &changed)
 }
 
-/// Marks any `FromPrecedingOperations` Rest Machining operation `Dirty` if its resolved upstream
-/// operation list changed compared to `before`.
-#[allow(dead_code)]
-pub(crate) fn invalidate_changed_rest_dependents(
-    setup: &mut Setup,
-    before: &[(String, Vec<String>)],
-) {
-    let _ = invalidate_changed_rest_dependents_returning_ids(setup, before, None);
-}
-
 /// Marks `changed_op_indices` in `setup` as `Dirty`, plus any downstream
 /// `FromPrecedingOperations` Rest Machining operations whose upstream coverage includes them,
 /// returning the exact ordered list of operation IDs marked `Dirty`.
@@ -136,12 +125,6 @@ pub(crate) fn mark_ops_dirty_with_rest_returning_ids(
         .filter(|(idx, _)| dirty_mask[*idx])
         .map(|(_, op)| op.id.clone())
         .collect()
-}
-
-/// Marks `changed_op_indices` in `setup` as `Dirty`, plus any downstream
-/// `FromPrecedingOperations` Rest Machining operations whose upstream coverage includes them.
-pub(crate) fn mark_ops_dirty_with_rest(setup: &mut Setup, changed_op_indices: &[usize]) {
-    let _ = mark_ops_dirty_with_rest_returning_ids(setup, changed_op_indices);
 }
 
 /// Updates `suppressed` on `setup.operations[op_idx]`, snapshots upstream Rest IDs beforehand,
@@ -280,12 +263,6 @@ pub(crate) fn mark_sketch_dependent_ops_dirty_with_carryover(
     mark_ops_dirty_with_rest_and_carryover(project, &affected_by_setup)
 }
 
-/// Marks every operation across all Setups referencing `sketch_id` (plus downstream Rest ops) `Dirty`.
-#[allow(dead_code)]
-pub(crate) fn mark_sketch_dependent_ops_dirty(project: &mut ProjectDocument, sketch_id: &str) {
-    let _ = mark_sketch_dependent_ops_dirty_with_carryover(project, sketch_id);
-}
-
 /// Remaps an existing item index `idx` after moving `from_idx` to `dst_idx` within a slice.
 pub const fn remap_index_after_slot_move(idx: usize, from_idx: usize, dst_idx: usize) -> usize {
     if idx == from_idx {
@@ -379,25 +356,6 @@ pub(crate) fn move_sketch_to_slot_in_project(
     let dst_idx = resolve_target_index(project.sketches.len(), from_idx, to_slot)?;
     let moved = project.sketches.remove(from_idx);
     project.sketches.insert(dst_idx, moved);
-    Some(dst_idx)
-}
-
-/// Moves `project.sketches[sketch_idx].entities[from_idx]` to insertion slot `to_slot`,
-/// rebuilding sketch regions and dirtying dependent ops.
-#[allow(dead_code)]
-pub(crate) fn move_sketch_entity_to_slot_in_project(
-    project: &mut ProjectDocument,
-    sketch_idx: usize,
-    from_idx: usize,
-    to_slot: usize,
-) -> Option<usize> {
-    let sk = project.sketches.get_mut(sketch_idx)?;
-    let dst_idx = resolve_target_index(sk.entities.len(), from_idx, to_slot)?;
-    let moved = sk.entities.remove(from_idx);
-    sk.entities.insert(dst_idx, moved);
-    sk.rebuild_regions(None);
-    let sk_id = sk.id.clone();
-    mark_sketch_dependent_ops_dirty(project, &sk_id);
     Some(dst_idx)
 }
 
@@ -667,79 +625,6 @@ pub(crate) fn remove_setup_in_project(
         cleared_carryover_setup_ids,
         remaining_setups: project.setups.len(),
     })
-}
-
-/// Duplicates `project.sketches[sketch_idx]` immediately below it with a unique ID.
-#[allow(dead_code)]
-pub(crate) fn duplicate_sketch_in_project(
-    project: &mut ProjectDocument,
-    sketch_idx: usize,
-) -> Option<usize> {
-    let mut copy = project.sketches.get(sketch_idx)?.clone();
-    let mut n = project.sketches.len() + 1;
-    copy.id = loop {
-        let cand = format!("sketch_{n}");
-        if !project.sketches.iter().any(|s| s.id == cand) {
-            break cand;
-        }
-        n += 1;
-    };
-    copy.name = format!("{} (Copy)", copy.name);
-    let dst = sketch_idx + 1;
-    project.sketches.insert(dst, copy);
-    Some(dst)
-}
-
-/// Inserts a preset entity into `project.sketches[sketch_idx]`, rebuilds regions, and dirties ops.
-#[allow(dead_code)]
-pub(crate) fn add_sketch_entity_preset_in_project(
-    project: &mut ProjectDocument,
-    sketch_idx: usize,
-    spec: u8,
-    sub_layer: Option<&str>,
-) -> Option<usize> {
-    let sk = project.sketches.get_mut(sketch_idx)?;
-    let mut n = sk.entities.len() + 1;
-    let entry = loop {
-        let cand = create_default_sketch_entity(n, spec, sub_layer);
-        if !sk.entities.iter().any(|e| e.id == cand.id) {
-            break cand;
-        }
-        n += 1;
-    };
-    sk.entities.push(entry);
-    sk.rebuild_regions(None);
-    let sk_id = sk.id.clone();
-    let new_idx = sk.entities.len() - 1;
-    mark_sketch_dependent_ops_dirty(project, &sk_id);
-    Some(new_idx)
-}
-
-/// Duplicates `project.sketches[sketch_idx].entities[entity_idx]` directly beneath it.
-#[allow(dead_code)]
-pub(crate) fn duplicate_sketch_entity_in_sketch(
-    project: &mut ProjectDocument,
-    sketch_idx: usize,
-    entity_idx: usize,
-) -> Option<usize> {
-    let sk = project.sketches.get_mut(sketch_idx)?;
-    let mut copy = sk.entities.get(entity_idx)?.clone();
-    let base_id = copy.id.clone();
-    let mut n = sk.entities.len() + 1;
-    copy.id = loop {
-        let cand = format!("{base_id}_copy_{n}");
-        if !sk.entities.iter().any(|e| e.id == cand) {
-            break cand;
-        }
-        n += 1;
-    };
-    copy.name = format!("{} (Copy)", copy.name);
-    let dst = entity_idx + 1;
-    sk.entities.insert(dst, copy);
-    sk.rebuild_regions(None);
-    let sk_id = sk.id.clone();
-    mark_sketch_dependent_ops_dirty(project, &sk_id);
-    Some(dst)
 }
 
 /// Selects the best dowel-pin drill or helical-boring endmill for `hole_dia_mm`.

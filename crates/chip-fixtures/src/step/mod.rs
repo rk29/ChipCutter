@@ -1,5 +1,6 @@
 mod builder;
 mod nesting_patterns;
+pub mod parametric;
 mod periodic_helical;
 mod prismatic;
 mod specialty;
@@ -23,6 +24,11 @@ pub use nesting_patterns::{
     sample_nested_l_gusset_step, sample_nested_l_gusset_step_bytes, sample_nested_tapered_rib_step,
     sample_nested_tapered_rib_step_bytes, sample_radial_clamp_lug_step,
     sample_radial_clamp_lug_step_bytes,
+};
+pub use parametric::{
+    build_beveled_block_step, build_extruded_xz_profile_step, build_filleted_l_plate_step_bytes,
+    build_parametric_plate_step, build_pocketed_plate_step, build_stepped_boss_step_named,
+    build_tilted_stepped_plate_step,
 };
 pub use periodic_helical::sample_periodic_helical_sweep_step;
 pub use prismatic::{

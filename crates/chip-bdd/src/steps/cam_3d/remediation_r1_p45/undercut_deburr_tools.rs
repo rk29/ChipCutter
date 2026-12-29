@@ -18,7 +18,9 @@ use chip_project::ProjectDocument;
 use chip_sketch::{
     RectAnchorMode, SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef,
 };
-use chip_tools::{CoolantMode, CutterGeometry, CutterKind, FusionImportReport};
+#[cfg(test)]
+use chip_tools::CutterGeometry;
+use chip_tools::{CoolantMode, CutterKind, FusionImportReport};
 
 use crate::{
     builders::{
@@ -333,7 +335,6 @@ fn given_blind_slot_with_verified_entry_bore(world: &mut BddWorld) -> Result<(),
 
 /// Verifies a blind T-slot undercut plunges/retracts strictly at `bore_center_xy` and cuts >= 2
 /// distinct axial Z levels and >= 3 distinct lateral Y offsets.
-#[allow(dead_code)]
 #[cfg(test)]
 pub fn verify_blind_slot_entry_bore_and_multipass(
     tp: &GeneratedToolpath,
@@ -701,7 +702,6 @@ fn given_explicit_deburr_bore_and_open_chain(world: &mut BddWorld) -> Result<(),
 
 /// Verifies explicit 3D deburr traces both a circular bore rim near `bore_center_xy` and a straight
 /// perimeter open chain with multiple passes.
-#[allow(dead_code)]
 #[cfg(test)]
 pub fn verify_explicit_deburr_bore_and_open_chain(
     tp: &GeneratedToolpath,
@@ -903,7 +903,6 @@ fn given_two_separated_pocket_cavities_across_clamp(world: &mut BddWorld) -> Res
 
 /// Verifies that rapid transit crossing X=0 between the left and right cavities lifts strictly
 /// above `clamp_top_z_wcs`.
-#[allow(dead_code)]
 #[cfg(test)]
 pub fn verify_rapid_fixture_routing_lifted_over_clamp(
     tp: &GeneratedToolpath,
@@ -1049,7 +1048,6 @@ fn given_cad_face_avoid_region_on_boss(world: &mut BddWorld) -> Result<(), StepE
 
 /// Verifies 3D parallel finishing passes generate cutting motion outside the boss avoid footprint
 /// and never cut inside the interior of the protected boss XY region.
-#[allow(dead_code)]
 #[cfg(test)]
 pub fn verify_parallel_3d_clears_cad_face_avoid_region(
     tp: &GeneratedToolpath,
@@ -1236,7 +1234,7 @@ fn given_single_specialty_fusion_archive(
 
 /// Verifies a single imported specialty Fusion 360 cutter matches `cutter` and `expected_d_mm`.
 /// Exposed publicly for negative unit testing.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_single_specialty_fusion_cutter(
     report: &FusionImportReport,
     cutter: FusionSpecialtyCutterKind,

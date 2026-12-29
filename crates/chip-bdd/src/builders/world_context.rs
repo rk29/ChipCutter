@@ -203,7 +203,7 @@ pub fn attach_model_archetype(
 
 /// Registers an additional disk-backed CAD or fixture model file into `world.project.models` and
 /// `world.model_files` so multi-model `CliDriver` workspaces materialize every referenced file.
-#[allow(dead_code)] // Exercised by multi-model scenarios in p40-m3 and context_tests.
+#[cfg(test)]
 pub fn attach_secondary_model_bytes(
     world: &mut BddWorld,
     model_id: &str,

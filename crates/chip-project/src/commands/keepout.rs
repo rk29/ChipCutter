@@ -13,7 +13,7 @@ use crate::{
     },
     document::ProjectDocument,
     history::UndoHistory,
-    mutations::{mark_ops_dirty_with_rest, mark_ops_dirty_with_rest_returning_ids},
+    mutations::mark_ops_dirty_with_rest_returning_ids,
 };
 
 // ── Absorbed Keep-Out Helpers (locked to `pub(crate)` in `p55-m5`) ─────────────────────────────
@@ -58,12 +58,6 @@ pub(crate) fn mark_shared_avoid_dependents_dirty_returning_ids(
     invalidated
 }
 
-/// Marks every operation across all Setups referencing `shared_id` (plus downstream Rest ops) `Dirty`.
-#[allow(dead_code)]
-pub(crate) fn mark_shared_avoid_dependents_dirty(project: &mut ProjectDocument, shared_id: &str) {
-    let _ = mark_shared_avoid_dependents_dirty_returning_ids(project, shared_id);
-}
-
 /// Moves `project.avoid_regions[from_idx]` to insertion slot `to_slot`.
 pub(crate) fn move_avoid_region_to_slot_in_project(
     project: &mut ProjectDocument,
@@ -103,183 +97,6 @@ pub(crate) fn next_shared_avoid_id_and_name(
         }
     };
     (id, name)
-}
-
-/// Promotes `project.setups[setup_idx].operations[op_idx]`'s local `avoid.selections` and
-/// `avoid.fixture_ids` into a new named [`SharedAvoidRegion`], clears those promoted local fields,
-/// and links the operation to the new shared ID in one atomic Undo step.
-#[allow(dead_code)]
-pub(crate) fn promote_local_avoid_to_shared(
-    project: &mut ProjectDocument,
-    history: &mut UndoHistory,
-    setup_idx: usize,
-    op_idx: usize,
-    requested_name: Option<&str>,
-) -> Option<String> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))?;
-    if op.avoid.selections.is_empty() && op.avoid.fixture_ids.is_empty() {
-        return None;
-    }
-    history.record_before_edit("Save Local Keep-Out as Shared", None, project);
-    let (id, name) = next_shared_avoid_id_and_name(project, requested_name);
-    let mut shared = SharedAvoidRegion::new(id.clone(), name);
-    {
-        let op_mut = &mut project.setups[setup_idx].operations[op_idx];
-        shared.selections = std::mem::take(&mut op_mut.avoid.selections);
-        shared.fixture_ids = std::mem::take(&mut op_mut.avoid.fixture_ids);
-        if !op_mut.avoid.shared_region_ids.contains(&id) {
-            op_mut.avoid.shared_region_ids.push(id.clone());
-        }
-    }
-    project.avoid_regions.push(shared);
-    mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
-    Some(id)
-}
-
-/// Creates a new empty [`SharedAvoidRegion`], links it to `(setup_idx, op_idx)`, and records Undo.
-#[allow(dead_code)]
-pub(crate) fn create_and_link_shared_avoid(
-    project: &mut ProjectDocument,
-    history: &mut UndoHistory,
-    setup_idx: usize,
-    op_idx: usize,
-    requested_name: Option<&str>,
-) -> Option<String> {
-    if setup_idx >= project.setups.len() || op_idx >= project.setups[setup_idx].operations.len() {
-        return None;
-    }
-    history.record_before_edit("New Shared Keep-Out Region", None, project);
-    let (id, name) = next_shared_avoid_id_and_name(project, requested_name);
-    project
-        .avoid_regions
-        .push(SharedAvoidRegion::new(id.clone(), name));
-    project.setups[setup_idx].operations[op_idx]
-        .avoid
-        .shared_region_ids
-        .push(id.clone());
-    mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
-    Some(id)
-}
-
-/// Copies a linked [`SharedAvoidRegion`]'s selections & fixture IDs into `op.avoid` and unlinks `shared_id`
-/// in one atomic Undo step.
-#[allow(dead_code)]
-pub(crate) fn detach_shared_avoid_to_local(
-    project: &mut ProjectDocument,
-    history: &mut UndoHistory,
-    setup_idx: usize,
-    op_idx: usize,
-    shared_id: &str,
-) -> bool {
-    let Some(shared_clone) = project.avoid_region(shared_id).cloned() else {
-        return false;
-    };
-    if setup_idx >= project.setups.len() || op_idx >= project.setups[setup_idx].operations.len() {
-        return false;
-    }
-    history.record_before_edit("Detach Shared Keep-Out to Local", None, project);
-    let op_mut = &mut project.setups[setup_idx].operations[op_idx];
-    for sel in shared_clone.selections {
-        if !op_mut.avoid.selections.contains(&sel) {
-            op_mut.avoid.selections.push(sel);
-        }
-    }
-    for fid in shared_clone.fixture_ids {
-        if !op_mut.avoid.fixture_ids.contains(&fid) {
-            op_mut.avoid.fixture_ids.push(fid);
-        }
-    }
-    op_mut.avoid.shared_region_ids.retain(|id| id != shared_id);
-    mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
-    true
-}
-
-/// Toggles whether `project.setups[setup_idx].operations[target_op_idx]` links `shared_id`,
-/// pushing an atomic Undo snapshot and marking affected + downstream Rest operations `Dirty`.
-#[allow(dead_code)]
-pub(crate) fn toggle_shared_avoid_link(
-    project: &mut ProjectDocument,
-    history: &mut UndoHistory,
-    setup_idx: usize,
-    target_op_idx: usize,
-    shared_id: &str,
-) -> bool {
-    if setup_idx >= project.setups.len()
-        || target_op_idx >= project.setups[setup_idx].operations.len()
-    {
-        return false;
-    }
-    let currently_linked = project.setups[setup_idx].operations[target_op_idx]
-        .avoid
-        .shared_region_ids
-        .iter()
-        .any(|id| id == shared_id);
-    let label = if currently_linked {
-        "Unlink Shared Keep-Out Region"
-    } else {
-        "Link Shared Keep-Out Region"
-    };
-    history.record_before_edit(label, None, project);
-    let op_mut = &mut project.setups[setup_idx].operations[target_op_idx];
-    if currently_linked {
-        op_mut.avoid.shared_region_ids.retain(|id| id != shared_id);
-    } else {
-        op_mut.avoid.shared_region_ids.push(shared_id.to_string());
-    }
-    mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[target_op_idx]);
-    true
-}
-
-/// Links or unlinks `shared_id` across every operation in `project.setups[setup_idx]`.
-#[allow(dead_code)]
-pub(crate) fn set_shared_avoid_for_all_setup_ops(
-    project: &mut ProjectDocument,
-    history: &mut UndoHistory,
-    setup_idx: usize,
-    shared_id: &str,
-    link: bool,
-) -> bool {
-    let Some(setup) = project.setups.get(setup_idx) else {
-        return false;
-    };
-    let changed_indices: Vec<usize> = setup
-        .operations
-        .iter()
-        .enumerate()
-        .filter(|(_, op)| {
-            let has = op.avoid.shared_region_ids.iter().any(|id| id == shared_id);
-            has != link
-        })
-        .map(|(idx, _)| idx)
-        .collect();
-    if changed_indices.is_empty() {
-        return false;
-    }
-    let label = if link {
-        "Apply Shared Keep-Out to Setup Operations"
-    } else {
-        "Remove Shared Keep-Out from Setup Operations"
-    };
-    history.record_before_edit(label, None, project);
-    let setup_mut = &mut project.setups[setup_idx];
-    for &idx in &changed_indices {
-        if link {
-            setup_mut.operations[idx]
-                .avoid
-                .shared_region_ids
-                .push(shared_id.to_string());
-        } else {
-            setup_mut.operations[idx]
-                .avoid
-                .shared_region_ids
-                .retain(|id| id != shared_id);
-        }
-    }
-    mark_ops_dirty_with_rest(setup_mut, &changed_indices);
-    true
 }
 
 // ── Command Handlers ───────────────────────────────────────────────────────────────────────────

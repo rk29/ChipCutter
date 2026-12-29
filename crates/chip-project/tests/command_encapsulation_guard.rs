@@ -2,7 +2,7 @@
 //!
 //! Enforces permanent architectural invariants for ChipCutter's Command-Based Core
 //! Architecture (`ProjectSession` / `ProjectCommand`):
-//! 1. Zero references to the 77 uniquely-named `pub(crate)`-locked Lifecycle, Core CAM,
+//! 1. Zero references to the 51 remaining uniquely-named `pub(crate)`-locked Lifecycle, Core CAM,
 //!    Workholding, Placement, Project/Tool, 2D Sketch, CAD Models/Reload, & Runtime Pipeline
 //!    helpers outside `crates/chip-project/` (plus `ProjectDocument::tool_mut`,
 //!    `ProjectDocument::sort_tools_deterministically`, and `JobDispatcher::dispatch_operations`
@@ -17,8 +17,7 @@
 //! 3. Permanent `0 / 0 / 0 / 0` lockout on transitional escape hatches
 //!    (`legacy_doc_mut`, `legacy_doc_and_history_mut`, `&mut ProjectDocument`, `let mut proj`)
 //!    across `chip-gui`, `chip-cli`, and `chip-mcp`, plus a workspace-wide ban ensuring
-//!    `legacy_doc_mut`, `legacy_doc_and_history_mut`, `legacy_history_mut`, and `.project_mut(`
-//!    never reappear anywhere under `crates/`.
+//!    deleted escape hatches and zero-caller legacy helpers never reappear anywhere under `crates/`.
 
 use std::{
     collections::BTreeMap,
@@ -27,7 +26,7 @@ use std::{
 };
 
 const LOCKED_COMMAND_HELPERS: &[&str] = &[
-    // Phase 53 — Setup & Operation Lifecycle (8)
+    // Setup & Operation Lifecycle (8)
     "add_setup_in_project",
     "duplicate_setup_in_project",
     "move_setup_to_slot_in_project",
@@ -36,40 +35,22 @@ const LOCKED_COMMAND_HELPERS: &[&str] = &[
     "duplicate_operation_in_setup",
     "delete_operation_in_setup",
     "move_operation_to_slot",
-    // Phase 55 — D1 Setup Config (1)
+    // D1 Setup Config (1)
     "apply_setup_stock_transform",
-    // Phase 55 — D3 Keep-Out Regions (10)
-    "mark_shared_avoid_dependents_dirty",
+    // D3 Keep-Out Regions (2)
     "move_avoid_region_to_slot_in_project",
-    "promote_local_avoid_to_shared",
-    "create_and_link_shared_avoid",
-    "detach_shared_avoid_to_local",
-    "toggle_shared_avoid_link",
-    "set_shared_avoid_for_all_setup_ops",
     "next_shared_avoid_id_and_name",
-    "avoid_region_mut",
-    "remove_avoid_region",
-    // Phase 55 — D2 Operation Config & Advisor (3)
-    "invalidate_changed_rest_dependents",
+    // D2 Operation Config & Advisor (1)
     "materialize_derived_preset_for_op",
-    "mark_ops_dirty_with_rest",
-    // Phase 56 — D4 Workholding Fixtures, Plate Hardware, & Wizards (23)
+    // D4 Workholding Fixtures, Plate Hardware, & Wizards (15)
     "add_fixture_preset_in_setup",
-    "add_fixture_plate_in_setup",
     "add_rotary_module_fixture_in_setup",
     "insert_vise_preset_in_setup",
     "add_vise_preset_in_setup",
     "insert_vblock_fixture_in_setup",
-    "add_vblock_fixture_in_setup",
     "insert_parallels_fixture_in_setup",
     "add_parallels_fixture_in_setup",
     "insert_block123_fixture_in_setup",
-    "add_block123_fixture_in_setup",
-    "add_plate_dowel_pin",
-    "update_plate_dowel_pin",
-    "add_plate_clamp",
-    "update_plate_clamp",
-    "remove_plate_hardware",
     "duplicate_fixture_in_setup",
     "move_fixture_to_slot_in_project",
     "apply_flip_jig_plan",
@@ -77,11 +58,9 @@ const LOCKED_COMMAND_HELPERS: &[&str] = &[
     "apply_fixture_plate_workflow_plan",
     "snapshot_rest_upstream_ids",
     "next_unique_setup_id",
-    // Phase 56 — D5 Part Placements, Model Pose, Arrange/Align, Patterns, & Sheet Nesting (12)
+    // D5 Part Placements, Model Pose, Arrange/Align, Patterns, & Sheet Nesting (10)
     "mark_setup_and_carryover_dependents_dirty",
     "apply_setup_model_transform",
-    "apply_setup_part_placement",
-    "seed_setup_part_placements",
     "seed_setup_part_placements_for_parts",
     "arrange_setup_parts",
     "align_setup_parts",
@@ -90,28 +69,21 @@ const LOCKED_COMMAND_HELPERS: &[&str] = &[
     "rebuild_pattern_placements",
     "nest_setup_sheet",
     "next_pattern_id",
-    // Phase 57 — D7 Project Properties, Tool Library, Material Presets, & Machine Swap (5; plus
-    // `ProjectDocument::tool_mut` compile-time locked via `pub(crate)` for 6 total D7 locks)
+    // D7 Project Properties, Tool Library, Material Presets, & Machine Swap (4; plus
+    // `ProjectDocument::tool_mut` compile-time locked via `pub(crate)`)
     "apply_matching_presets_for_material",
-    "sync_tool_from_global",
     "remove_tool_if_unused",
     "prune_unused_tools",
     "apply_machine_tool_swap",
-    // Phase 57 — D6 2D Sketches, Typography, Vector Import, & Sketch Transforms (7; 100% of
-    // mutators in `crates/chip-project/src/mutations.rs` locked)
-    "mark_sketch_dependent_ops_dirty",
+    // D6 2D Sketches, Typography, Vector Import, & Sketch Transforms (2)
     "move_sketch_to_slot_in_project",
-    "move_sketch_entity_to_slot_in_project",
-    "duplicate_sketch_in_project",
-    "add_sketch_entity_preset_in_project",
-    "duplicate_sketch_entity_in_sketch",
     "reevaluate_sketches",
-    // Phase 58 — D8 CAD Models, Machine Defaults, & Associative Reload (3 uniquely-named +
+    // D8 CAD Models, Machine Defaults, & Associative Reload (3 uniquely-named +
     // `ProjectDocument::sort_tools_deterministically` compile-time locked via `pub(crate)`)
     "apply_model_transform",
     "apply_machine_defaults",
     "rebind_project_to_reloaded_cad",
-    // Phase 58 — D9 Runtime Pipeline Reconciliation & Blocking Generation (5 uniquely-named +
+    // D9 Runtime Pipeline Reconciliation & Blocking Generation (5 uniquely-named +
     // `JobDispatcher::dispatch_operations` compile-time locked via `pub(crate)`)
     "reconcile_project_statuses",
     "poll_events",
@@ -680,6 +652,33 @@ fn legacy_escape_hatches_and_project_mut_deleted_workspace_wide() {
         "legacy_doc_and_history_mut",
         "legacy_history_mut",
         "simulate_setup_with_options_headless",
+        // Zero-caller legacy `pub(crate)` helpers permanently deleted from `chip-project`:
+        "mark_shared_avoid_dependents_dirty",
+        "promote_local_avoid_to_shared",
+        "create_and_link_shared_avoid",
+        "detach_shared_avoid_to_local",
+        "toggle_shared_avoid_link",
+        "set_shared_avoid_for_all_setup_ops",
+        "add_fixture_plate_in_setup",
+        "add_vblock_fixture_in_setup",
+        "add_block123_fixture_in_setup",
+        "add_plate_dowel_pin",
+        "update_plate_dowel_pin",
+        "add_plate_clamp",
+        "update_plate_clamp",
+        "remove_plate_hardware",
+        "apply_setup_part_placement",
+        "seed_setup_part_placements",
+        "avoid_region_mut",
+        "remove_avoid_region",
+        "sync_tool_from_global",
+        "invalidate_changed_rest_dependents",
+        "mark_ops_dirty_with_rest",
+        "mark_sketch_dependent_ops_dirty",
+        "move_sketch_entity_to_slot_in_project",
+        "duplicate_sketch_in_project",
+        "add_sketch_entity_preset_in_project",
+        "duplicate_sketch_entity_in_sketch",
     ];
 
     let root = workspace_root();

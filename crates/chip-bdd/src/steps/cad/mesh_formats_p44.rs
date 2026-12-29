@@ -443,7 +443,7 @@ pub(super) fn when_import_obj_ngon_mesh(world: &mut BddWorld) -> Result<(), Step
 }
 
 /// Verifies `doc.aabb_mm.size()` matches `expected_size` within `tol_mm`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_mesh_bounds_size(
     doc: &CadDocument,
     expected_size: [f64; 3],
@@ -857,7 +857,7 @@ fn extract_loop_and_edge_indices(
 
 /// Verifies `doc` contains planar, conical, toroidal, and cylindrical faces with positive surface
 /// areas and bounding box matching `[-r_base..r_base] × [-r_base..r_base] × [0..total_h]`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn verify_periodic_housing_surfaces_and_bounds(
     doc: &CadDocument,
     expected_r_base: f64,
