@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.61.0" date="2026-12-29">
+      <description>
+        <p>BDD architecture modernization, MCP read-only mode removal, &amp; .feature contract cleanup release completing Phase 61 (p61-m1–p61-m4):</p>
+        <ul>
+          <li>Split all remaining integration test files over 2,500 LOC (project_integration.rs, gpu_parity.rs, strategies_invariants.rs) and near-ceiling chip-bdd modules (modals.rs, cross_surface_parity.rs) so 0 .rs files exceed 2,500 LOC workspace-wide, consolidated 91 duplicated local BDD builders into crates/chip-bdd/src/builders/, extracted shared CLI/MCP response helpers into driver/json_dto_shared.rs, removed setup_sim.rs cross-module peeks, and retired 4 non-contextual fn try_* interceptors (MAX_TOTAL_TRY_FNS 6 to 2) with zero new external Rust crates and zero breaking .chip.toml schema changes.</li>
+          <li>Decomposed 20 Tier 4 multiplexed BddDriver routers (512 variants) and non-wizard Tier 3 composites into cohesive domain workflows under crates/chip-bdd/src/workflows/ built over Tier 2 atomic primitives, split the 92-variant OpPassModifier catch-all enum into per-domain pass-modifier enums, and replaced all 79 GuiDriver When-action direct ProjectCommand shortcuts with real egui widget driving while isolating the 25 Given precondition seeders behind permanent static guard zero_gui_driver_when_project_command_shortcuts (19/19 honesty_guards at 0 allowlists).</li>
+          <li>Removed MCP read-only mode (allow_write, mcp_read_only, require_write_access, --allow-write, GUI Settings Read-Only Mode, SERVER_INSTRUCTIONS_READ_ONLY, tool_requires_write) across chip-mcp, chip-cli, chip-gui, chip-bdd, docs, skills, specs, and README.md, replacing tool_requires_write in mcp_bridge/dispatch.rs with pure chip_mcp::tool_mutates_project(tool_name, args) while preserving ToolAnnotations::read_only_hint, built-in read-only presets, ProjectQuery, all transport/sandbox security guards, and exact 56 core / 65 GUI MCP tools.</li>
+          <li>Completed isolated .feature contract cleanup (43 to 0 multi-invariant Then lines backed by deterministic negative verifier unit tests in atomic_step_verifiers.rs, 24 to 0 high-density compound When steps, 14 to 0 non-tolerance physical-unit literals, and 65 to 0 arbitrary snake_case CLI IDs) verified across all 4 drivers (1,651 Active scenarios across 166 features; 4,772/4,772 per seed / 14,316/14,316 over 3 seeds; 0 @ignore, 0 @disabled, 0 unsupported; command_encapsulation_guard at 0/0/0/0 direct sites / 100.0% 4-surface routing).</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.60.0" date="2026-12-29">
       <description>
         <p>Post-encapsulation codebase audit, cross-surface parity, command completeness, &amp; machine/library command release completing Phase 60 (p60-m1–p60-m5):</p>

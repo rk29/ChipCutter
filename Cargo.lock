@@ -498,7 +498,7 @@ dependencies = [
 
 [[package]]
 name = "chip-bdd"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-cad",
  "chip-cam",
@@ -530,7 +530,7 @@ dependencies = [
 
 [[package]]
 name = "chip-bvh"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "bytemuck",
  "chip-math",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "chip-cad"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-bvh",
  "chip-fixtures",
@@ -556,7 +556,7 @@ dependencies = [
 
 [[package]]
 name = "chip-cam"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-bvh",
  "chip-cad",
@@ -576,7 +576,7 @@ dependencies = [
 
 [[package]]
 name = "chip-cl"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-math",
  "chip-tools",
@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "chip-cli"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-cad",
  "chip-cam",
@@ -608,7 +608,7 @@ dependencies = [
 
 [[package]]
 name = "chip-demos"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-cad",
  "chip-cam",
@@ -622,7 +622,7 @@ dependencies = [
 
 [[package]]
 name = "chip-fixtures"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-math",
  "chip-mesh-io",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "chip-gcode"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-cl",
  "chip-math",
@@ -648,7 +648,7 @@ dependencies = [
 
 [[package]]
 name = "chip-geom2d"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "boostvoronoi",
  "cavalier_contours",
@@ -657,7 +657,7 @@ dependencies = [
 
 [[package]]
 name = "chip-gui"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "bytemuck",
  "chip-cad",
@@ -699,7 +699,7 @@ dependencies = [
 
 [[package]]
 name = "chip-machines"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-math",
  "chip-tools",
@@ -710,7 +710,7 @@ dependencies = [
 
 [[package]]
 name = "chip-math"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "glam",
  "serde",
@@ -719,7 +719,7 @@ dependencies = [
 
 [[package]]
 name = "chip-mcp"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-cad",
  "chip-cam",
@@ -745,7 +745,7 @@ dependencies = [
 
 [[package]]
 name = "chip-mesh-io"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-math",
  "serde",
@@ -755,7 +755,7 @@ dependencies = [
 
 [[package]]
 name = "chip-post"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-cl",
  "chip-math",
@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "chip-project"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-bvh",
  "chip-cad",
@@ -794,7 +794,7 @@ dependencies = [
 
 [[package]]
 name = "chip-sim"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-bvh",
  "chip-cad",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "chip-sketch"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-fixtures",
  "chip-geom2d",
@@ -829,7 +829,7 @@ dependencies = [
 
 [[package]]
 name = "chip-stock"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "bytemuck",
  "chip-bvh",
@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "chip-tools"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "chip-math",
  "dirs",

@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 61 — BDD Architecture Modernization, MCP Read-Only Removal, & `.feature` Contract Cleanup (Completed — p61-m1–p61-m4)
+# Phase 61 — BDD Architecture Modernization, MCP Read-Only Removal, & `.feature` Contract Cleanup (Shipped — v0.61.0, p61-m1–p61-m4)
 
 **Bottom Line:** Phase 61 completes the structural BDD harness modernization, MCP read-only mode removal, and isolated `.feature` contract cleanup sequenced cleanly after [Phase 60](../p060-audit-and-command-parity/000-overview.md) across four milestones (`p61-m1`–`p61-m4`). It splits all remaining `> 2,500` LOC integration tests and near-ceiling `chip-bdd` files, consolidates `91` duplicated BDD builders, retires `4` non-contextual `fn try_*` interceptors (`MAX_TOTAL_TRY_FNS: 6 -> 2`), decomposes `20` Tier 4 multiplexed `BddDriver` routers (`512` variants) into `workflows/`, splits `OpPassModifier` (`92` variants), remediates all `79` `GuiDriver` `When`-action direct `ProjectCommand` shortcuts behind a static guard, removes MCP read-only mode across all crates/docs/skills/specs/`README.md` and `4` exact `.feature` files (preserving `tool_mutates_project`, `ToolAnnotations::read_only_hint`, and all transport/sandbox security guards), and lands the isolated `.feature` contract-cleanup pass plus full 4-driver 3-seed / LLVM coverage verification.
 
