@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 62 — SLOC Reduction, BDD Harness Consolidation, & Integration Test Streamlining (Completed — p62-m1–p62-m5)
+# Phase 62 — SLOC Reduction, BDD Harness Consolidation, & Integration Test Streamlining (Shipped — v0.62.0, p62-m1–p62-m5)
 
 **Bottom Line:** Phase 62 delivered a strictly net-negative **`-47,822` net Rust LOC** (`800,982 -> 753,160` LOC, **`-5.97%`** workspace-wide across `433` `.rs` files) consolidation while **removing zero tests, zero scenarios, and zero behavioral assertions** across the entire workspace. Integration test binaries were consolidated from **`86` down to `27`** (`-68.6%` link targets), **`chip-gui` live behavior-test-only LLVM line coverage increased from `80.01%` to `80.44%` (`+0.43 pp`)**, and live combined coverage lifted to **`Core 18: 80.37%` L / `60.65%` B** and **`All 20: 80.43%` L / `60.52%` B** (`5/5` exact proofs, `14,316/14,316` 4-driver × 3-seed PASS). Milestones `p62-m1` through `p62-m4` carried **zero `.feature` edits**; the approved `.feature`-touching single-use step template consolidation landed cleanly in isolated Commit 1 (`013e05fb`, `-4,548` net Rust LOC, lifting template reuse from `26.64%` to **`32.95%`**) ahead of the final convergence gate in Commit 2.
 

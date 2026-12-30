@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.62.0" date="2026-12-30">
+      <description>
+        <p>Phase 62 SLOC reduction, BDD harness consolidation, &amp; full-retention integration test streamlining release completing Phase 62 (p62-m1–p62-m5):</p>
+        <ul>
+          <li>Delivered a net -47,822 Rust LOC consolidation (800,982 to 753,160 LOC, -5.97% workspace-wide across 433 .rs files) with zero tests removed, zero scenarios removed, zero assertions removed, zero new external Rust crates, zero breaking .chip.toml schema changes, and zero .rs files over 2,500 LOC (max 2,438 LOC).</li>
+          <li>Consolidated workspace integration test binaries from 86 down to 27 (-68.6% link targets) with shared per-crate common.rs harnesses while preserving all 1,303 non-BDD workspace tests and every CI-pinned guard/oracle binary, and cleaned up crates/chip-gui/src/app/headless_api/ to lift chip-gui live LLVM line coverage from 80.01% to 80.44% (+0.43 pp).</li>
+          <li>Replaced hand-written StepParam impls with define_step_param!, rolled ensure_step!/ensure_approx_eq!/require_state! and #[track_caller] registration/verifier macros across chip-bdd steps, unified BddWorld/PrefixSnapshot pure-data slots behind PureDomainStates, consolidated all 38 negative_tests/ modules onto assert_rejects_mutations! (retaining 435/435 chip-bdd --lib tests), and eliminated mechanical boilerplate across all four BddDriver backends while keeping 19/19 honesty_guards at 0 allowlists and 7/7 command_encapsulation_guard at 0/0/0/0 direct sites (100.0%).</li>
+          <li>Consolidated high-density single-use literal steps across 21 .feature files onto cohesive lowercase kebab-case parameterized templates (709 to 788 templates, lifting template reuse from 26.64% / 3.06x to 32.95% / 3.53x), verified across all 4 drivers and 3 seeds (1,651 Active scenarios across 166 features; 4,772/4,772 per seed / 14,316/14,316 total; 0 @ignore, 0 @disabled, 0 unsupported) with live 4-backend LLVM coverage at Core 18 80.37% lines / 60.65% branches and All 20 80.43% lines / 60.52% branches (5/5 exact proofs).</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.61.0" date="2026-12-29">
       <description>
         <p>BDD architecture modernization, MCP read-only mode removal, &amp; .feature contract cleanup release completing Phase 61 (p61-m1–p61-m4):</p>
