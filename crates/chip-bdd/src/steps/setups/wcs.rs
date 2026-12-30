@@ -80,18 +80,15 @@ pub(super) fn given_3d_part_in_raw_stock(world: &mut BddWorld) -> Result<(), Ste
 
 fn when_anchor_wcs_to_stock_box_with_offset(world: &mut BddWorld) -> Result<(), StepError> {
     let anchors = BoxAnchor27::all_27();
-    let anchor = world
-        .rng
-        .pick("wcs_stock_box_anchor", &anchors)
-        .copied()
-        .ok_or_else(|| StepError::Execution("empty BoxAnchor27 list".to_string()))?;
+    let anchor = require_exec!(
+        world.rng.pick("wcs_stock_box_anchor", &anchors).copied(),
+        "empty BoxAnchor27 list"
+    );
     let off_x = world.rng.f64_step("wcs_offset_x_mm", -12.0, 12.0, 0.5);
     let off_y = world.rng.f64_step("wcs_offset_y_mm", -12.0, 12.0, 0.5);
     let off_z = world.rng.f64_step("wcs_offset_z_mm", -6.0, 6.0, 0.5);
 
-    let project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = require_state!(world.take_project_doc(), "project");
 
     let mut wcs = project.setups[0].wcs.clone();
     wcs.orientation = WcsOrientationMode::ModelOrientation {
@@ -140,36 +137,31 @@ pub fn verify_wcs_shifted_anchor_at_origin(
     let anchored_pt_in_wcs = anchor.eval_on_aabb(&stock_aabb);
     let shifted_pt = anchored_pt_in_wcs + extra_offset_mm;
     let err = shifted_pt.length();
-    if err > 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "anchored stock box point ({:.4}, {:.4}, {:.4}) + offset ({:.4}, {:.4}, {:.4}) = ({:.4}, {:.4}, {:.4}), expected (0, 0, 0) (err={err:.6} mm)",
-            anchored_pt_in_wcs.x,
-            anchored_pt_in_wcs.y,
-            anchored_pt_in_wcs.z,
-            extra_offset_mm.x,
-            extra_offset_mm.y,
-            extra_offset_mm.z,
-            shifted_pt.x,
-            shifted_pt.y,
-            shifted_pt.z,
-        )));
-    }
+    ensure_step!(
+        err <= 1e-4,
+        "anchored stock box point ({:.4}, {:.4}, {:.4}) + offset ({:.4}, {:.4}, {:.4}) = ({:.4}, {:.4}, {:.4}), expected (0, 0, 0) (err={err:.6} mm)",
+        anchored_pt_in_wcs.x,
+        anchored_pt_in_wcs.y,
+        anchored_pt_in_wcs.z,
+        extra_offset_mm.x,
+        extra_offset_mm.y,
+        extra_offset_mm.z,
+        shifted_pt.x,
+        shifted_pt.y,
+        shifted_pt.z
+    );
     let origin_roundtrip = resolved
         .frame
         .world_to_local_point(resolved.frame.origin_mm);
-    if origin_roundtrip.length() > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "frame origin round-trip failed: got {origin_roundtrip:?}"
-        )));
-    }
+    ensure_step!(
+        origin_roundtrip.length() <= 1e-6,
+        "frame origin round-trip failed: got {origin_roundtrip:?}"
+    );
     Ok(())
 }
 
 fn then_wcs_places_shifted_anchor_at_origin(world: &mut BddWorld) -> Result<(), StepError> {
-    let anchor = world
-        .setups_state
-        .wcs_anchor
-        .ok_or_else(|| StepError::MissingState("wcs_anchor".to_string()))?;
+    let anchor = require_state!(world.setups_state.wcs_anchor, "wcs_anchor");
     let extra_offset = world.setups_state.wcs_extra_offset_mm;
     let insp = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
@@ -180,11 +172,10 @@ fn then_wcs_places_shifted_anchor_at_origin(world: &mut BddWorld) -> Result<(), 
         y_axis: DVec3::from_array(insp.wcs_y_axis),
         z_axis: DVec3::from_array(insp.wcs_z_axis),
     };
-    if !frame.is_orthonormal_right_handed(1e-6) {
-        return Err(StepError::Assertion(
-            "resolved WCS frame is not orthonormal right-handed".to_string(),
-        ));
-    }
+    ensure_step!(
+        frame.is_orthonormal_right_handed(1e-6),
+        "resolved WCS frame is not orthonormal right-handed"
+    );
     let stock_aabb = Aabb3::new(
         DVec3::from_array(insp.stock_aabb_min_wcs),
         DVec3::from_array(insp.stock_aabb_max_wcs),
@@ -192,11 +183,10 @@ fn then_wcs_places_shifted_anchor_at_origin(world: &mut BddWorld) -> Result<(), 
     let anchor_in_wcs = anchor.eval_on_aabb(&stock_aabb);
     let expected_anchor_wcs = -extra_offset;
     let err = (anchor_in_wcs - expected_anchor_wcs).length();
-    if err > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "shifted stock anchor {anchor:?} landed at {anchor_in_wcs:?} instead of {expected_anchor_wcs:?} (err={err:.6} mm)"
-        )));
-    }
+    ensure_step!(
+        err <= 1e-3,
+        "shifted stock anchor {anchor:?} landed at {anchor_in_wcs:?} instead of {expected_anchor_wcs:?} (err={err:.6} mm)"
+    );
     Ok(())
 }
 
@@ -208,11 +198,10 @@ fn then_part_bounds_match_generated_dims_in_wcs(world: &mut BddWorld) -> Result<
     let [nx, px, ny, py, bz, tz] = world.setups_state.wcs_margins_xy_z;
     let part_sz = DVec3::from_array(insp.model_size_mm);
     let expected_part = DVec3::new(lx, ly, lz);
-    if (part_sz - expected_part).abs().max_element() > 5e-2 {
-        return Err(StepError::Assertion(format!(
-            "resolved model size {part_sz:?} does not match generated {expected_part:?}"
-        )));
-    }
+    ensure_step!(
+        (part_sz - expected_part).abs().max_element() <= 5e-2,
+        "resolved model size {part_sz:?} does not match generated {expected_part:?}"
+    );
     let stock_min = DVec3::from_array(insp.stock_aabb_min_wcs);
     let stock_max = DVec3::from_array(insp.stock_aabb_max_wcs);
     let model_min = DVec3::from_array(insp.model_aabb_min_wcs);
@@ -231,11 +220,12 @@ fn then_part_bounds_match_generated_dims_in_wcs(world: &mut BddWorld) -> Result<
         .zip(expected_margins.iter())
         .enumerate()
     {
-        if (act - exp).abs() > 5e-2 {
-            return Err(StepError::Assertion(format!(
-                "stock-to-part margin #{idx} mismatch: got {act:.4} mm, expected {exp:.4} mm"
-            )));
-        }
+        ensure_approx_eq!(
+            act,
+            exp,
+            5e-2,
+            "stock-to-part margin #{idx} mismatch: got {act:.4} mm, expected {exp:.4} mm"
+        );
     }
     Ok(())
 }
@@ -277,20 +267,15 @@ fn when_configure_3d_cad_feature_wcs_on_pure_2d(world: &mut BddWorld) -> Result<
 
 pub(super) fn then_validation_fails_with_wcs_error(world: &mut BddWorld) -> Result<(), StepError> {
     let insp_res = world.query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?;
-    if !matches!(
-        insp_res,
-        Err(crate::driver::measurement_queries_types::QueryError::SetupResolutionFailed { .. })
-    ) {
-        return Err(StepError::Assertion(format!(
-            "expected query_setup_inspection to return SetupResolutionFailed for pure-2D 3D-CAD-feature WCS, got {insp_res:?}"
-        )));
-    }
+    ensure_step!(
+        matches!(
+            insp_res,
+            Err(crate::driver::measurement_queries_types::QueryError::SetupResolutionFailed { .. })
+        ),
+        "expected query_setup_inspection to return SetupResolutionFailed for pure-2D 3D-CAD-feature WCS, got {insp_res:?}"
+    );
 
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_validation_report_has_error_matching(
         report,
         &["pure-2d", "wcs", "3d"],

@@ -286,10 +286,7 @@ fn when_measure_single_cad_entity(
             CadMeasureTargetSpec::PlanarFace { face_id: fid }
         }
         P54CadMeasureEntityKind::LinearEdge => {
-            let doc = world
-                .cad_doc
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+            let doc = require_state!(world.cad_doc.as_ref());
             let eid = doc
                 .edges
                 .iter()
@@ -299,10 +296,7 @@ fn when_measure_single_cad_entity(
             CadMeasureTargetSpec::Edge { edge_id: eid }
         }
         P54CadMeasureEntityKind::CircularEdge => {
-            let doc = world
-                .cad_doc
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+            let doc = require_state!(world.cad_doc.as_ref());
             let eid = doc
                 .edges
                 .iter()
@@ -314,11 +308,15 @@ fn when_measure_single_cad_entity(
         P54CadMeasureEntityKind::ModelVertex => CadMeasureTargetSpec::Vertex { vertex_idx: 0 },
     };
 
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_cad_measure(env, Some(setup_idx), target, None))?
-        .map_err(|e| {
-            StepError::Assertion(format!("single-entity query_cad_measure failed: {e}"))
-        })?;
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_cad_measure(
+            env,
+            Some(setup_idx),
+            target,
+            None
+        ))?,
+        "single-entity query_cad_measure failed"
+    );
     world.record_observation("cad_measure.single_summary", &rep.summary_mm);
     world.measurement_queries.last_cad_measure = Some(rep);
     Ok(())
@@ -327,10 +325,7 @@ fn when_measure_single_cad_entity(
 fn when_measure_between_two_reference_vertices(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let (v_min_idx, v_max_idx) = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
         let topo = chip_cad::TopologyGraph::build(doc);
         let lo = topo
             .vertices_mm
@@ -394,9 +389,10 @@ fn apply_measured_pocket_floor_helper(world: &mut BddWorld) -> Result<(), StepEr
     let cad_insp = world
         .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, true, None))?
         .map_err(|e| StepError::Assertion(format!("query_cad_inspection failed: {e}")))?;
-    let topo = cad_insp.faces_topology.as_ref().ok_or_else(|| {
-        StepError::Assertion("pocket block inspection missing faces_topology".to_string())
-    })?;
+    let topo = require_step!(
+        cad_insp.faces_topology.as_ref(),
+        "pocket block inspection missing faces_topology"
+    );
     let z_lo = cad_insp.aabb_min_mm[2] + 0.5;
     let z_hi = cad_insp.aabb_max_mm[2] - 0.5;
     let pocket_floor_face_id = topo
@@ -430,11 +426,11 @@ fn apply_measured_pocket_floor_helper(world: &mut BddWorld) -> Result<(), StepEr
 
     let prev_z_wcs = {
         let mut proj = world.edit_project_doc()?;
-        let op = proj
-            .setups
-            .get_mut(setup_idx)
-            .and_then(|s| s.operations.get_mut(op_idx))
-            .ok_or_else(|| StepError::MissingState("active operation".to_string()))?;
+        let op = require_state!(
+            proj.setups
+                .get_mut(setup_idx)
+                .and_then(|s| s.operations.get_mut(op_idx))
+        );
         let cur = resolve_height_spec_wcs(&op.heights.bottom, &setup_insp);
         if (cur - measured_z_wcs).abs() < 0.5 {
             // Ensure a clearly distinct prior bottom height so apply + Undo are visibly falsifiable.
@@ -446,9 +442,7 @@ fn apply_measured_pocket_floor_helper(world: &mut BddWorld) -> Result<(), StepEr
         }
     };
 
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     let cad_doc = world.cad_doc.as_ref();
     let res = world.driver.apply_measured_operation_bottom_height(
         &mut project,
@@ -463,11 +457,7 @@ fn apply_measured_pocket_floor_helper(world: &mut BddWorld) -> Result<(), StepEr
     );
     world.install_project(project);
     world.mark_driver_exercised();
-    let outcome = res?.map_err(|e| {
-        StepError::Assertion(format!(
-            "apply_measured_operation_bottom_height failed: {e}"
-        ))
-    })?;
+    let outcome = require_ok!(res?, "apply_measured_operation_bottom_height failed");
     world.record_observation("op_bottom_z.previous_wcs_mm", format!("{prev_z_wcs:.4}"));
     world.record_observation(
         "op_bottom_z.measured_wcs_mm",
@@ -520,12 +510,7 @@ fn then_model_size_axis_between(
 ) -> Result<(), StepError> {
     let low = args.var_num("low")?;
     let high = args.var_num("high")?;
-    let val = world
-        .measurement_queries
-        .last_cad_inspection
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p54.last_cad_inspection".to_string()))?
-        .size_mm[axis];
+    let val = require_state!(world.measurement_queries.last_cad_inspection.as_ref()).size_mm[axis];
     assert_quant_between(world, label, val, low, high, "mm")
 }
 
@@ -543,12 +528,8 @@ fn then_model_size_z_between(world: &mut BddWorld, args: &StepArgs) -> Result<()
 
 fn then_model_planar_face_count_ge(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let min = args.usize("min")?;
-    let actual = world
-        .measurement_queries
-        .last_cad_inspection
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p54.last_cad_inspection".to_string()))?
-        .planar_face_count;
+    let actual =
+        require_state!(world.measurement_queries.last_cad_inspection.as_ref()).planar_face_count;
     assert_quant_metric(
         world,
         "cad.planar_face_count",
@@ -563,14 +544,11 @@ pub(super) fn then_every_surface_face_outward_normal(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let (all_ok, face_count, bad_faces) = {
-        let rep = world
-            .measurement_queries
-            .last_cad_inspection
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("p54.last_cad_inspection".to_string()))?;
-        let topo = rep.faces_topology.as_ref().ok_or_else(|| {
-            StepError::Assertion("surface topology inspection missing faces_topology".to_string())
-        })?;
+        let rep = require_state!(world.measurement_queries.last_cad_inspection.as_ref());
+        let topo = require_step!(
+            rep.faces_topology.as_ref(),
+            "surface topology inspection missing faces_topology"
+        );
         let bad: Vec<u32> = topo
             .iter()
             .filter(|f| !f.outward_normal_ok)
@@ -579,11 +557,10 @@ pub(super) fn then_every_surface_face_outward_normal(
         (rep.all_face_normals_outward, topo.len(), bad)
     };
     world.record_observation("cad.outward_normals_faces", face_count.to_string());
-    if !all_ok || face_count == 0 || !bad_faces.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "surface topology outward normal check failed (all_ok={all_ok}, faces={face_count}, bad={bad_faces:?})"
-        )));
-    }
+    ensure_step!(
+        all_ok && face_count != 0 && bad_faces.is_empty(),
+        "surface topology outward normal check failed (all_ok={all_ok}, faces={face_count}, bad={bad_faces:?})"
+    );
     Ok(())
 }
 
@@ -593,14 +570,11 @@ fn then_top_planar_deck_inner_hole_loop_count_ge(
 ) -> Result<(), StepError> {
     let min = args.usize("min")?;
     let loops = {
-        let rep = world
-            .measurement_queries
-            .last_cad_inspection
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("p54.last_cad_inspection".to_string()))?;
-        let topo = rep.faces_topology.as_ref().ok_or_else(|| {
-            StepError::Assertion("surface topology inspection missing faces_topology".to_string())
-        })?;
+        let rep = require_state!(world.measurement_queries.last_cad_inspection.as_ref());
+        let topo = require_step!(
+            rep.faces_topology.as_ref(),
+            "surface topology inspection missing faces_topology"
+        );
         topo.iter()
             .filter(|f| f.surface_kind == "plane" && f.normal_or_axis[2] > 0.99)
             .max_by(|a, b| a.aabb_max_mm[2].total_cmp(&b.aabb_max_mm[2]))
@@ -623,14 +597,11 @@ pub(super) fn then_curved_periodic_sleeve_closed_boundary(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let (periodic_count, all_closed) = {
-        let rep = world
-            .measurement_queries
-            .last_cad_inspection
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("p54.last_cad_inspection".to_string()))?;
-        let topo = rep.faces_topology.as_ref().ok_or_else(|| {
-            StepError::Assertion("surface topology inspection missing faces_topology".to_string())
-        })?;
+        let rep = require_state!(world.measurement_queries.last_cad_inspection.as_ref());
+        let topo = require_step!(
+            rep.faces_topology.as_ref(),
+            "surface topology inspection missing faces_topology"
+        );
         let periodic: Vec<_> = topo.iter().filter(|f| f.is_periodic_surface).collect();
         (
             periodic.len(),
@@ -638,11 +609,10 @@ pub(super) fn then_curved_periodic_sleeve_closed_boundary(
         )
     };
     world.record_observation("cad.periodic_surfaces", periodic_count.to_string());
-    if !all_closed {
-        return Err(StepError::Assertion(format!(
-            "expected >= 1 closed periodic curved surface boundary, found count={periodic_count}, all_closed={all_closed}"
-        )));
-    }
+    ensure_step!(
+        all_closed,
+        "expected >= 1 closed periodic curved surface boundary, found count={periodic_count}, all_closed={all_closed}"
+    );
     Ok(())
 }
 
@@ -650,11 +620,7 @@ fn then_single_entity_measurement_exact(
     world: &mut BddWorld,
     entity_kind: P54CadMeasureEntityKind,
 ) -> Result<(), StepError> {
-    let rep = world
-        .measurement_queries
-        .last_cad_measure
-        .clone()
-        .ok_or_else(|| StepError::MissingState("p54.last_cad_measure".to_string()))?;
+    let rep = require_state!(world.measurement_queries.last_cad_measure.clone());
     world.record_observation("cad_measure.verified_summary", &rep.summary_mm);
     let MeasurementResult::SingleEntity { target, .. } = &rep.result else {
         return Err(StepError::Assertion(format!(
@@ -672,11 +638,10 @@ fn then_single_entity_measurement_exact(
                 ..
             },
         ) => {
-            if !point_wcs.is_finite() || normal_wcs.length() < 0.99 || *area_mm2 <= 0.0 {
-                return Err(StepError::Assertion(format!(
-                    "invalid planar-face WCS measurement: point={point_wcs:?}, normal={normal_wcs:?}, area={area_mm2}"
-                )));
-            }
+            ensure_step!(
+                point_wcs.is_finite() && normal_wcs.length() >= 0.99 && *area_mm2 > 0.0,
+                "invalid planar-face WCS measurement: point={point_wcs:?}, normal={normal_wcs:?}, area={area_mm2}"
+            );
             Ok(())
         }
         (
@@ -687,11 +652,10 @@ fn then_single_entity_measurement_exact(
                 ..
             },
         ) => {
-            if !length_mm.is_finite() || *length_mm <= 0.0 {
-                return Err(StepError::Assertion(format!(
-                    "invalid linear-edge measurement length: {length_mm}"
-                )));
-            }
+            ensure_step!(
+                length_mm.is_finite() && *length_mm > 0.0,
+                "invalid linear-edge measurement length: {length_mm}"
+            );
             Ok(())
         }
         (
@@ -701,19 +665,17 @@ fn then_single_entity_measurement_exact(
                 ..
             },
         ) => {
-            if !r.is_finite() || (*r - 5.0).abs() > 0.05 {
-                return Err(StepError::Assertion(format!(
-                    "circular-edge radius {r:.4} mm does not match expected 5.0 mm"
-                )));
-            }
+            ensure_step!(
+                r.is_finite() && (*r - 5.0).abs() <= 0.05,
+                "circular-edge radius {r:.4} mm does not match expected 5.0 mm"
+            );
             Ok(())
         }
         (P54CadMeasureEntityKind::ModelVertex, MeasureSnapTarget::BRepVertex { pos_wcs }) => {
-            if !pos_wcs.is_finite() {
-                return Err(StepError::Assertion(format!(
-                    "invalid model-vertex WCS position: {pos_wcs:?}"
-                )));
-            }
+            ensure_step!(
+                pos_wcs.is_finite(),
+                "invalid model-vertex WCS position: {pos_wcs:?}"
+            );
             Ok(())
         }
         other => Err(StepError::Assertion(format!(
@@ -775,10 +737,7 @@ fn then_active_op_bottom_height_matches_measured(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let tol = args.var_num("tol")?;
-    let expected = world
-        .measurement_queries
-        .measured_target_z_wcs_mm
-        .ok_or_else(|| StepError::MissingState("p54.measured_target_z_wcs_mm".to_string()))?;
+    let expected = require_state!(world.measurement_queries.measured_target_z_wcs_mm);
     let actual = resolve_active_op_bottom_z_wcs(world)?;
     assert_quant_between(
         world,
@@ -795,10 +754,7 @@ fn then_active_op_bottom_height_matches_previous(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let tol = args.var_num("tol")?;
-    let expected = world
-        .measurement_queries
-        .previous_op_bottom_height_mm
-        .ok_or_else(|| StepError::MissingState("p54.previous_op_bottom_height_mm".to_string()))?;
+    let expected = require_state!(world.measurement_queries.previous_op_bottom_height_mm);
     let actual = resolve_active_op_bottom_z_wcs(world)?;
     assert_quant_between(
         world,
@@ -816,22 +772,16 @@ pub(super) fn then_cad_measure_query_rejected(
 ) -> Result<(), StepError> {
     let expected = fault.expected_error_code();
     let (actual, detail) = {
-        let err = world
-            .measurement_queries
-            .last_query_error
-            .as_ref()
-            .ok_or_else(|| {
-                StepError::Assertion(format!(
-                    "expected CAD measurement rejection `{expected}`, but query succeeded"
-                ))
-            })?;
+        let err = require_step!(
+            world.measurement_queries.last_query_error.as_ref(),
+            "expected CAD measurement rejection `{expected}`, but query succeeded"
+        );
         (err.error_code(), err.to_string())
     };
     world.record_observation("cad_measure.error_code", actual);
-    if actual != expected {
-        return Err(StepError::Assertion(format!(
-            "expected CAD measurement error code `{expected}`, got `{actual}` ({detail})"
-        )));
-    }
+    ensure_step!(
+        actual == expected,
+        "expected CAD measurement error code `{expected}`, got `{actual}` ({detail})"
+    );
     Ok(())
 }

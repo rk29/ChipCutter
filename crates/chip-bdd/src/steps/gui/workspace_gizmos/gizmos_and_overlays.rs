@@ -51,11 +51,7 @@ pub(super) fn given_workspace_with_placed_part_and_keepout(
     std::fs::write(&stl_path, sample_sculpted_dome_stl_bytes())
         .map_err(|e| StepError::Execution(format!("write gizmo STL: {e}")))?;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let import_res = app.import_mesh_headless(&stl_path, None);
     let _ = std::fs::remove_file(&stl_path);
     import_res.map_err(|e| StepError::Execution(format!("import_mesh_headless: {e}")))?;
@@ -169,27 +165,22 @@ pub(super) fn when_drag_part_gizmo_with_snap(world: &mut BddWorld) -> Result<(),
     let screen = egui::vec2(1280.0, 800.0);
     let viewport_rect = Rect::from_min_size(Pos2::ZERO, screen);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.set_pick_mode(ViewportPickMode::InspectEntity);
-    let part_key = app.project().setups[0]
-        .part_placements
-        .first()
-        .map(SetupPartPlacement::part_key)
-        .ok_or_else(|| StepError::MissingState("setup part placement".to_string()))?;
+    let part_key = require_state!(
+        app.project().setups[0]
+            .part_placements
+            .first()
+            .map(SetupPartPlacement::part_key)
+    );
     app.set_selected_setup_part(Some(part_key));
 
     // Activate Translate mode via global `G` shortcut.
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::G, Modifiers::NONE);
-    if !app.part_gizmo_state().enabled || app.part_gizmo_state().mode != PartGizmoMode::Translate {
-        return Err(StepError::Assertion(
-            "pressing G with a selected part must enable PartTransformGizmo in Translate mode"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        app.part_gizmo_state().enabled && app.part_gizmo_state().mode == PartGizmoMode::Translate,
+        "pressing G with a selected part must enable PartTransformGizmo in Translate mode"
+    );
 
     app.part_gizmo_state_mut().snap_enabled = true;
     app.part_gizmo_state_mut().snap_linear_mm = 5.0;
@@ -250,11 +241,7 @@ pub(super) fn when_drag_part_gizmo_with_snap(world: &mut BddWorld) -> Result<(),
 }
 
 fn invoke_part_gizmo_undo(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.undo();
     if let Some(cap) = world.gui_state.workspace_gizmos.part_gizmo_keepout.as_mut()
         && let Some(p) = app.project().setups[0].part_placements.first()
@@ -271,26 +258,21 @@ pub(super) fn when_drag_part_gizmo_shift_bypass(world: &mut BddWorld) -> Result<
     let screen = egui::vec2(1280.0, 800.0);
     let viewport_rect = Rect::from_min_size(Pos2::ZERO, screen);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.set_pick_mode(ViewportPickMode::InspectEntity);
-    let part_key = app.project().setups[0]
-        .part_placements
-        .first()
-        .map(SetupPartPlacement::part_key)
-        .ok_or_else(|| StepError::MissingState("setup part placement".to_string()))?;
+    let part_key = require_state!(
+        app.project().setups[0]
+            .part_placements
+            .first()
+            .map(SetupPartPlacement::part_key)
+    );
     app.set_selected_setup_part(Some(part_key));
 
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::G, Modifiers::NONE);
-    if !app.part_gizmo_state().enabled || app.part_gizmo_state().mode != PartGizmoMode::Translate {
-        return Err(StepError::Assertion(
-            "pressing G with a selected part must enable PartTransformGizmo in Translate mode"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        app.part_gizmo_state().enabled && app.part_gizmo_state().mode == PartGizmoMode::Translate,
+        "pressing G with a selected part must enable PartTransformGizmo in Translate mode"
+    );
     app.part_gizmo_state_mut().snap_enabled = true;
     app.part_gizmo_state_mut().snap_linear_mm = 5.0;
 
@@ -349,26 +331,22 @@ pub(super) fn when_rotate_part_gizmo_z(world: &mut BddWorld) -> Result<(), StepE
     let screen = egui::vec2(1280.0, 800.0);
     let viewport_rect = Rect::from_min_size(Pos2::ZERO, screen);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.set_pick_mode(ViewportPickMode::InspectEntity);
-    let part_key = app.project().setups[0]
-        .part_placements
-        .first()
-        .map(SetupPartPlacement::part_key)
-        .ok_or_else(|| StepError::MissingState("setup part placement".to_string()))?;
+    let part_key = require_state!(
+        app.project().setups[0]
+            .part_placements
+            .first()
+            .map(SetupPartPlacement::part_key)
+    );
     app.set_selected_setup_part(Some(part_key));
 
     let initial_pose = app.project().setups[0].part_placements[0].transform;
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::R, Modifiers::NONE);
-    if !app.part_gizmo_state().enabled || app.part_gizmo_state().mode != PartGizmoMode::Rotate {
-        return Err(StepError::Assertion(
-            "pressing R must switch PartTransformGizmo to Rotate mode".to_string(),
-        ));
-    }
+    ensure_step!(
+        app.part_gizmo_state().enabled && app.part_gizmo_state().mode == PartGizmoMode::Rotate,
+        "pressing R must switch PartTransformGizmo to Rotate mode"
+    );
     app.part_gizmo_state_mut().snap_enabled = true;
     app.part_gizmo_state_mut().snap_angle_deg = 15.0;
 
@@ -436,11 +414,7 @@ pub(super) fn when_edit_keepout_inspector_clearances(
         .f64_step("p44m6_keepout_radial_mm", 4.0, 12.0, 2.0);
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.set_inspector_focus(InspectorFocus::KeepOutRegion { region_idx: 0 });
     let texts = pump_panel_and_assert_ascii_glyphs(
         &ctx,
@@ -495,22 +469,21 @@ pub fn verify_part_gizmo_snapped_translation(
 ) -> Result<(), StepError> {
     let snapped_delta = (cap.snapped_translate_x_mm - cap.initial_translate_x_mm).abs();
     let snapped_rem = (snapped_delta % 5.0).min(5.0 - (snapped_delta % 5.0));
-    if snapped_delta < 4.5 || snapped_rem > 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "snapped gizmo translate delta {snapped_delta:.4} mm was not quantized to 5 mm grid"
-        )));
-    }
+    ensure_step!(
+        snapped_delta >= 4.5 && snapped_rem <= 1e-4,
+        "snapped gizmo translate delta {snapped_delta:.4} mm was not quantized to 5 mm grid"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for snapped 3D part gizmo single Undo snapshot recording.
 pub fn verify_part_gizmo_undo_snapshot(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
-    if cap.undo_len_after_drag != cap.undo_len_before_drag + 1 {
-        return Err(StepError::Assertion(format!(
-            "gizmo drag must record exactly 1 atomic Undo snapshot (before={}, after={})",
-            cap.undo_len_before_drag, cap.undo_len_after_drag
-        )));
-    }
+    ensure_step!(
+        cap.undo_len_after_drag == cap.undo_len_before_drag + 1,
+        "gizmo drag must record exactly 1 atomic Undo snapshot (before={}, after={})",
+        cap.undo_len_before_drag,
+        cap.undo_len_after_drag
+    );
     Ok(())
 }
 
@@ -523,18 +496,20 @@ pub fn verify_part_gizmo_snapped_drag(cap: &PartGizmoKeepoutCapture) -> Result<(
 
 /// Pure read-only verifier for standalone Undo of a snapped 3D part gizmo drag.
 pub fn verify_part_gizmo_undo(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
-    if (cap.snapped_translate_x_mm - cap.initial_translate_x_mm).abs() < 4.5 {
-        return Err(StepError::Assertion(format!(
-            "precondition failed: snapped drag did not move part (initial={:.4}, snapped={:.4})",
-            cap.initial_translate_x_mm, cap.snapped_translate_x_mm
-        )));
-    }
-    if (cap.translate_x_after_undo_mm - cap.initial_translate_x_mm).abs() > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "single atomic Undo did not restore part translate X: initial={:.4}, after_undo={:.4}",
-            cap.initial_translate_x_mm, cap.translate_x_after_undo_mm
-        )));
-    }
+    ensure_step!(
+        (cap.snapped_translate_x_mm - cap.initial_translate_x_mm).abs() >= 4.5,
+        "precondition failed: snapped drag did not move part (initial={:.4}, snapped={:.4})",
+        cap.initial_translate_x_mm,
+        cap.snapped_translate_x_mm
+    );
+    ensure_approx_eq!(
+        cap.translate_x_after_undo_mm,
+        cap.initial_translate_x_mm,
+        1e-6,
+        "single atomic Undo did not restore part translate X: initial={:.4}, after_undo={:.4}",
+        cap.initial_translate_x_mm,
+        cap.translate_x_after_undo_mm
+    );
     Ok(())
 }
 
@@ -542,22 +517,20 @@ pub fn verify_part_gizmo_undo(cap: &PartGizmoKeepoutCapture) -> Result<(), StepE
 pub fn verify_part_gizmo_shift_bypass(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
     let bypass_delta = (cap.bypass_translate_x_mm - cap.snapped_translate_x_mm).abs();
     let bypass_rem = (bypass_delta % 5.0).min(5.0 - (bypass_delta % 5.0));
-    if bypass_delta < 0.25 || bypass_rem < 0.05 {
-        return Err(StepError::Assertion(format!(
-            "Shift snap-bypass delta {bypass_delta:.4} mm did not bypass 5 mm grid snap"
-        )));
-    }
+    ensure_step!(
+        bypass_delta >= 0.25 && bypass_rem >= 0.05,
+        "Shift snap-bypass delta {bypass_delta:.4} mm did not bypass 5 mm grid snap"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Z rotation gizmo drag.
 pub fn verify_part_gizmo_rotate_z(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
     let rot_delta = (cap.rotated_z_deg - cap.initial_rotate_z_deg).abs();
-    if rot_delta < 10.0 {
-        return Err(StepError::Assertion(format!(
-            "Rotate gizmo drag did not rotate part around Z (delta={rot_delta:.2} deg)"
-        )));
-    }
+    ensure_step!(
+        rot_delta >= 10.0,
+        "Rotate gizmo drag did not rotate part around Z (delta={rot_delta:.2} deg)"
+    );
     Ok(())
 }
 
@@ -570,11 +543,10 @@ pub fn verify_part_gizmo_shift_and_rotate(cap: &PartGizmoKeepoutCapture) -> Resu
 
 /// Pure read-only verifier for Keep-Out Inspector clearance edits.
 pub fn verify_keepout_inspector_clearances(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
-    if !cap.keepout_inspector_rendered || !cap.keepout_clearance_updated {
-        return Err(StepError::Assertion(format!(
-            "KeepoutInspector render/clearance edit failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.keepout_inspector_rendered && cap.keepout_clearance_updated,
+        "KeepoutInspector render/clearance edit failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -590,64 +562,34 @@ pub fn verify_part_gizmo_keepout_capture(cap: &PartGizmoKeepoutCapture) -> Resul
 pub(super) fn then_verify_part_gizmo_snapped_translation(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .part_gizmo_keepout
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("part_gizmo_keepout".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.part_gizmo_keepout.as_ref());
     verify_part_gizmo_snapped_translation(cap)
 }
 
 pub(super) fn then_verify_part_gizmo_undo_snapshot(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .part_gizmo_keepout
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("part_gizmo_keepout".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.part_gizmo_keepout.as_ref());
     verify_part_gizmo_undo_snapshot(cap)
 }
 
 pub(super) fn then_verify_part_gizmo_undo(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .part_gizmo_keepout
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("part_gizmo_keepout".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.part_gizmo_keepout.as_ref());
     verify_part_gizmo_undo(cap)
 }
 
 pub(super) fn then_verify_part_gizmo_shift_bypass(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .part_gizmo_keepout
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("part_gizmo_keepout".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.part_gizmo_keepout.as_ref());
     verify_part_gizmo_shift_bypass(cap)
 }
 
 pub(super) fn then_verify_part_gizmo_rotate_z(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .part_gizmo_keepout
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("part_gizmo_keepout".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.part_gizmo_keepout.as_ref());
     verify_part_gizmo_rotate_z(cap)
 }
 
 pub(super) fn then_verify_keepout_inspector_clearances(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .part_gizmo_keepout
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("part_gizmo_keepout".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.part_gizmo_keepout.as_ref());
     verify_keepout_inspector_clearances(cap)
 }
 
@@ -664,11 +606,7 @@ pub(super) fn when_exercise_single_viewport_overlay(
     let screen = egui::vec2(1280.0, 800.0);
     let viewport_rect = Rect::from_min_size(Pos2::ZERO, screen);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let wcs_default = app.project().setups[0].wcs.origin.clone();
     let mut cap = ViewportOverlaysCapture {
@@ -707,12 +645,10 @@ pub(super) fn when_exercise_single_viewport_overlay(
                 .map_err(|e| StepError::Execution(format!("resolve setup: {e}")))?;
             let p_wcs = target_anchor.eval_on_stock(&rs.stock);
             let p_world = rs.frame.local_to_world_point(p_wcs);
-            let corner_px = app
-                .camera()
-                .project_world_to_screen(p_world, viewport_rect)
-                .ok_or_else(|| {
-                    StepError::Execution("failed to project 27pt WCS corner".to_string())
-                })?;
+            let corner_px = require_exec!(
+                app.camera().project_world_to_screen(p_world, viewport_rect),
+                "failed to project 27pt WCS corner"
+            );
 
             ft += 0.05;
             let dot_shapes = pump_ui_frame(&ctx, screen, ft, click_primary(corner_px), |ui| {
@@ -729,11 +665,10 @@ pub(super) fn when_exercise_single_viewport_overlay(
                 app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
             });
             let (_, fwd_before, _, _) = app.camera().basis();
-            let top_btn = find_text_rect(&shapes, "Top").ok_or_else(|| {
-                StepError::Assertion(
-                    "ViewCube 'Top' quick-snap button was not rendered".to_string(),
-                )
-            })?;
+            let top_btn = require_step!(
+                find_text_rect(&shapes, "Top"),
+                "ViewCube 'Top' quick-snap button was not rendered"
+            );
             ft += 0.05;
             let vc_shapes =
                 pump_ui_frame(&ctx, screen, ft, click_primary(top_btn.center()), |ui| {
@@ -789,11 +724,7 @@ pub(super) fn given_tabbed_contour_op_ready_for_manual_tabs(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     world.require_gui("given_tabbed_contour_op_ready_for_manual_tabs")?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let mut sk = SketchLayer::new("sk_tabs", "Tab Contour Sketch", "setup_1");
     sk.entities.push(SketchEntityEntry {
@@ -854,66 +785,33 @@ pub(super) fn given_tabbed_contour_op_ready_for_manual_tabs(
 }
 
 pub(super) fn when_place_manual_holding_tab(world: &mut BddWorld) -> Result<(), StepError> {
-    let op_idx = world
-        .gui_state
-        .workspace_gizmos
-        .manual_tab_op_idx
-        .ok_or_else(|| StepError::MissingState("manual_tab_op_idx".to_string()))?;
-    let tab_ray = world
-        .gui_state
-        .workspace_gizmos
-        .manual_tab_ray
-        .ok_or_else(|| StepError::MissingState("manual_tab_ray".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let op_idx = require_state!(world.gui_state.workspace_gizmos.manual_tab_op_idx);
+    let tab_ray = require_state!(world.gui_state.workspace_gizmos.manual_tab_ray);
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.trigger_manual_tab_click_headless(0, op_idx, tab_ray, 0.25, true, false);
     Ok(())
 }
 
 pub(super) fn when_remove_manual_holding_tab(world: &mut BddWorld) -> Result<(), StepError> {
-    let op_idx = world
-        .gui_state
-        .workspace_gizmos
-        .manual_tab_op_idx
-        .ok_or_else(|| StepError::MissingState("manual_tab_op_idx".to_string()))?;
-    let tab_ray = world
-        .gui_state
-        .workspace_gizmos
-        .manual_tab_ray
-        .ok_or_else(|| StepError::MissingState("manual_tab_ray".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let op_idx = require_state!(world.gui_state.workspace_gizmos.manual_tab_op_idx);
+    let tab_ray = require_state!(world.gui_state.workspace_gizmos.manual_tab_ray);
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.trigger_manual_tab_click_headless(0, op_idx, tab_ray, 0.25, false, true);
     Ok(())
 }
 
 /// Pure read-only verifier for current contour manual holding tab count.
 pub fn verify_manual_holding_tab_count(actual: usize, expected: usize) -> Result<(), StepError> {
-    if actual != expected {
-        return Err(StepError::Assertion(format!(
-            "expected {expected} manual holding tab(s) on contour operation, got {actual}"
-        )));
-    }
+    ensure_step!(
+        actual == expected,
+        "expected {expected} manual holding tab(s) on contour operation, got {actual}"
+    );
     Ok(())
 }
 
 fn current_manual_holding_tab_count(world: &BddWorld) -> Result<usize, StepError> {
-    let op_idx = world
-        .gui_state
-        .workspace_gizmos
-        .manual_tab_op_idx
-        .ok_or_else(|| StepError::MissingState("manual_tab_op_idx".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let op_idx = require_state!(world.gui_state.workspace_gizmos.manual_tab_op_idx);
+    let app = require_state!(world.gui_state.app.as_ref(), "app");
     let count = match app.project().setups[0].operations[op_idx].resolved_strategy() {
         StrategyParams::Contour2D(p) => p.tabs.manual_anchors.len(),
         _ => 0,
@@ -940,27 +838,23 @@ pub fn verify_single_viewport_overlay(
 ) -> Result<(), StepError> {
     match overlay {
         ViewportOverlayKindParam::Wcs27pt => {
-            if cap.wcs_origin_after == cap.wcs_origin_before {
-                return Err(StepError::Assertion(format!(
-                    "picking a 27-point stock corner did not update WCS origin (still {:?})",
-                    cap.wcs_origin_after
-                )));
-            }
+            ensure_step!(
+                cap.wcs_origin_after != cap.wcs_origin_before,
+                "picking a 27-point stock corner did not update WCS origin (still {:?})",
+                cap.wcs_origin_after
+            );
         }
         ViewportOverlayKindParam::ViewCubeTop => {
-            if !cap.viewcube_snapped_camera {
-                return Err(StepError::Assertion(
-                    "clicking ViewCube 'Top' button did not snap camera to Top orientation"
-                        .to_string(),
-                ));
-            }
+            ensure_step!(
+                cap.viewcube_snapped_camera,
+                "clicking ViewCube 'Top' button did not snap camera to Top orientation"
+            );
         }
         ViewportOverlayKindParam::ReachLegend => {
-            if !cap.reach_legend_rendered {
-                return Err(StepError::Assertion(
-                    "tool reach legend overlay did not render in viewport".to_string(),
-                ));
-            }
+            ensure_step!(
+                cap.reach_legend_rendered,
+                "tool reach legend overlay did not render in viewport"
+            );
         }
     }
     Ok(())
@@ -986,16 +880,10 @@ pub(super) fn then_verify_single_viewport_overlay(
 ) -> Result<(), StepError> {
     let overlay: ViewportOverlayKindParam = args.param("overlay")?;
     let expected: ViewportOverlayKindParam = args.param("expected")?;
-    if overlay != expected {
-        return Err(StepError::Assertion(format!(
-            "mismatched ViewportOverlayKindParam: {overlay:?} != {expected:?}"
-        )));
-    }
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .viewport_overlays
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("viewport_overlays".to_string()))?;
+    ensure_step!(
+        overlay == expected,
+        "mismatched ViewportOverlayKindParam: {overlay:?} != {expected:?}"
+    );
+    let cap = require_state!(world.gui_state.workspace_gizmos.viewport_overlays.as_ref());
     verify_single_viewport_overlay(cap, overlay)
 }

@@ -149,28 +149,31 @@ pub fn verify_linear_x_arranged_parts(
     linear: &P46ArrangeReport,
     gap_mm: f64,
 ) -> Result<(), StepError> {
-    if linear.parts.len() < 2 {
-        return Err(StepError::Assertion(
-            "expected at least 2 arranged parts".into(),
-        ));
-    }
+    ensure_step!(
+        linear.parts.len() >= 2,
+        "expected at least 2 arranged parts"
+    );
     for i in 1..linear.parts.len() {
         let prev = &linear.parts[i - 1];
         let curr = &linear.parts[i];
         let actual_gap = curr.min_mm[0] - prev.max_mm[0];
-        if (actual_gap - gap_mm).abs() > TOL_MM {
-            return Err(StepError::Assertion(format!(
-                "linear gap {actual_gap:.3} mm != expected {gap_mm:.3} mm"
-            )));
-        }
+        ensure_approx_eq!(
+            actual_gap,
+            gap_mm,
+            TOL_MM,
+            "linear gap {actual_gap:.3} mm != expected {gap_mm:.3} mm"
+        );
     }
     for p in &linear.parts {
-        if (p.min_mm[2] - linear.stock_bottom_z).abs() > TOL_MM {
-            return Err(StepError::Assertion(format!(
-                "linear part '{}' min_z={:.3} != stock_bottom_z={:.3}",
-                p.part_key, p.min_mm[2], linear.stock_bottom_z
-            )));
-        }
+        ensure_approx_eq!(
+            p.min_mm[2],
+            linear.stock_bottom_z,
+            TOL_MM,
+            "linear part '{}' min_z={:.3} != stock_bottom_z={:.3}",
+            p.part_key,
+            p.min_mm[2],
+            linear.stock_bottom_z
+        );
     }
     Ok(())
 }
@@ -180,36 +183,34 @@ pub fn verify_wrapped_grid_arranged_parts(
     grid: &P46ArrangeReport,
     gap_mm: f64,
 ) -> Result<(), StepError> {
-    if grid.parts.len() < 2 {
-        return Err(StepError::Assertion(
-            "expected at least 2 arranged parts".into(),
-        ));
-    }
-    if grid.row_count < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected wrapped 2D grid row_count >= 2, got {}",
-            grid.row_count
-        )));
-    }
+    ensure_step!(grid.parts.len() >= 2, "expected at least 2 arranged parts");
+    ensure_step!(
+        grid.row_count >= 2,
+        "expected wrapped 2D grid row_count >= 2, got {}",
+        grid.row_count
+    );
     for i in 0..grid.parts.len() {
         let a = &grid.parts[i];
-        if (a.min_mm[2] - grid.stock_bottom_z).abs() > TOL_MM {
-            return Err(StepError::Assertion(format!(
-                "grid part '{}' min_z={:.3} != stock_bottom_z={:.3}",
-                a.part_key, a.min_mm[2], grid.stock_bottom_z
-            )));
-        }
+        ensure_approx_eq!(
+            a.min_mm[2],
+            grid.stock_bottom_z,
+            TOL_MM,
+            "grid part '{}' min_z={:.3} != stock_bottom_z={:.3}",
+            a.part_key,
+            a.min_mm[2],
+            grid.stock_bottom_z
+        );
         for b in grid.parts.iter().skip(i + 1) {
             let overlap_x =
                 a.min_mm[0] < b.max_mm[0] - TOL_MM && a.max_mm[0] > b.min_mm[0] + TOL_MM;
             let overlap_y =
                 a.min_mm[1] < b.max_mm[1] - TOL_MM && a.max_mm[1] > b.min_mm[1] + TOL_MM;
-            if overlap_x && overlap_y {
-                return Err(StepError::Assertion(format!(
-                    "grid parts '{}' and '{}' overlap in XY",
-                    a.part_key, b.part_key
-                )));
-            }
+            ensure_step!(
+                !(overlap_x && overlap_y),
+                "grid parts '{}' and '{}' overlap in XY",
+                a.part_key,
+                b.part_key
+            );
         }
     }
     let mut rows: Vec<Vec<&P46PartBounds>> = Vec::new();
@@ -224,22 +225,22 @@ pub fn verify_wrapped_grid_arranged_parts(
         }
     }
     rows.sort_by(|a, b| a[0].min_mm[1].total_cmp(&b[0].min_mm[1]));
-    if rows.len() < 2 || rows.len() != grid.row_count {
-        return Err(StepError::Assertion(format!(
-            "grid Y-row grouping mismatch: found {} rows, report says {}",
-            rows.len(),
-            grid.row_count
-        )));
-    }
+    ensure_step!(
+        rows.len() >= 2 && rows.len() == grid.row_count,
+        "grid Y-row grouping mismatch: found {} rows, report says {}",
+        rows.len(),
+        grid.row_count
+    );
     for row in &mut rows {
         row.sort_by(|a, b| a.min_mm[0].total_cmp(&b.min_mm[0]));
         for pair in row.windows(2) {
             let col_gap = pair[1].min_mm[0] - pair[0].max_mm[0];
-            if (col_gap - gap_mm).abs() > TOL_MM {
-                return Err(StepError::Assertion(format!(
-                    "grid inter-column gap {col_gap:.3} mm != expected {gap_mm:.3} mm"
-                )));
-            }
+            ensure_approx_eq!(
+                col_gap,
+                gap_mm,
+                TOL_MM,
+                "grid inter-column gap {col_gap:.3} mm != expected {gap_mm:.3} mm"
+            );
         }
     }
     for pair in rows.windows(2) {
@@ -252,11 +253,12 @@ pub fn verify_wrapped_grid_arranged_parts(
             .map(|p| p.min_mm[1])
             .fold(f64::INFINITY, f64::min);
         let row_gap = curr_min_y - prev_max_y;
-        if (row_gap - gap_mm).abs() > TOL_MM {
-            return Err(StepError::Assertion(format!(
-                "grid inter-row gap {row_gap:.3} mm != expected {gap_mm:.3} mm"
-            )));
-        }
+        ensure_approx_eq!(
+            row_gap,
+            gap_mm,
+            TOL_MM,
+            "grid inter-row gap {row_gap:.3} mm != expected {gap_mm:.3} mm"
+        );
     }
     Ok(())
 }
@@ -279,9 +281,10 @@ fn then_verify_linear_x_arranged_parts(
     let clr = world
         .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
         .map_err(|e| StepError::Assertion(format!("linear-x clearances query failed: {e}")))?;
-    let min_gap = clr.min_part_to_part_gap_mm.ok_or_else(|| {
-        StepError::Assertion("linear-x SetupClearanceReport missing min_part_to_part_gap_mm".into())
-    })?;
+    let min_gap = require_step!(
+        clr.min_part_to_part_gap_mm,
+        "linear-x SetupClearanceReport missing min_part_to_part_gap_mm"
+    );
     world.record_observation(
         "p46_linear_x.min_gap_mm",
         format!(
@@ -289,22 +292,18 @@ fn then_verify_linear_x_arranged_parts(
             clr.placed_instance_count
         ),
     );
-    if clr.placed_instance_count < 2 {
-        return Err(StepError::Assertion(format!(
-            "linear-x expected >= 2 placed instances, got {}",
-            clr.placed_instance_count
-        )));
-    }
-    if (min_gap - gap_mm).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "linear-x SetupClearanceReport min_part_to_part_gap_mm {min_gap:.3} != expected {gap_mm:.3}"
-        )));
-    }
-    let linear = world
-        .part_placement
-        .linear_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("linear arrange report".into()))?;
+    ensure_step!(
+        clr.placed_instance_count >= 2,
+        "linear-x expected >= 2 placed instances, got {}",
+        clr.placed_instance_count
+    );
+    ensure_approx_eq!(
+        min_gap,
+        gap_mm,
+        TOL_MM,
+        "linear-x SetupClearanceReport min_part_to_part_gap_mm {min_gap:.3} != expected {gap_mm:.3}"
+    );
+    let linear = require_state!(world.part_placement.linear_report.as_ref());
     verify_linear_x_arranged_parts(linear, gap_mm)
 }
 
@@ -316,11 +315,10 @@ fn then_verify_wrapped_grid_arranged_parts(
     let clr = world
         .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
         .map_err(|e| StepError::Assertion(format!("wrapped-grid clearances query failed: {e}")))?;
-    let min_gap = clr.min_part_to_part_gap_mm.ok_or_else(|| {
-        StepError::Assertion(
-            "wrapped-grid SetupClearanceReport missing min_part_to_part_gap_mm".into(),
-        )
-    })?;
+    let min_gap = require_step!(
+        clr.min_part_to_part_gap_mm,
+        "wrapped-grid SetupClearanceReport missing min_part_to_part_gap_mm"
+    );
     world.record_observation(
         "p46_grid.min_gap_mm",
         format!(
@@ -328,22 +326,16 @@ fn then_verify_wrapped_grid_arranged_parts(
             clr.placed_instance_count
         ),
     );
-    if clr.placed_instance_count < 2 {
-        return Err(StepError::Assertion(format!(
-            "wrapped-grid expected >= 2 placed instances, got {}",
-            clr.placed_instance_count
-        )));
-    }
-    if min_gap + TOL_MM < gap_mm {
-        return Err(StepError::Assertion(format!(
-            "wrapped-grid SetupClearanceReport min_part_to_part_gap_mm {min_gap:.3} < expected {gap_mm:.3}"
-        )));
-    }
-    let grid = world
-        .part_placement
-        .grid_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("grid arrange report".into()))?;
+    ensure_step!(
+        clr.placed_instance_count >= 2,
+        "wrapped-grid expected >= 2 placed instances, got {}",
+        clr.placed_instance_count
+    );
+    ensure_step!(
+        min_gap + TOL_MM >= gap_mm,
+        "wrapped-grid SetupClearanceReport min_part_to_part_gap_mm {min_gap:.3} < expected {gap_mm:.3}"
+    );
+    let grid = require_state!(world.part_placement.grid_report.as_ref());
     verify_wrapped_grid_arranged_parts(grid, gap_mm)
 }
 
@@ -370,35 +362,37 @@ pub(crate) fn verify_linear_y_arranged_parts(
     linear_y: &P46ArrangeReport,
     gap_mm: f64,
 ) -> Result<(), StepError> {
-    if linear_y.parts.len() < 2 {
-        return Err(StepError::Assertion(
-            "expected at least 2 arranged parts".into(),
-        ));
-    }
+    ensure_step!(
+        linear_y.parts.len() >= 2,
+        "expected at least 2 arranged parts"
+    );
     for i in 1..linear_y.parts.len() {
         let prev = &linear_y.parts[i - 1];
         let curr = &linear_y.parts[i];
         let actual_gap = curr.min_mm[1] - prev.max_mm[1];
-        if (actual_gap - gap_mm).abs() > TOL_MM {
-            return Err(StepError::Assertion(format!(
-                "linear-y gap {actual_gap:.3} mm != expected {gap_mm:.3} mm"
-            )));
-        }
+        ensure_approx_eq!(
+            actual_gap,
+            gap_mm,
+            TOL_MM,
+            "linear-y gap {actual_gap:.3} mm != expected {gap_mm:.3} mm"
+        );
     }
     for p in &linear_y.parts {
         let cx = 0.5 * (p.min_mm[0] + p.max_mm[0]);
-        if cx.abs() > TOL_MM {
-            return Err(StepError::Assertion(format!(
-                "linear-y part '{}' X center={cx:.3} != 0.0",
-                p.part_key
-            )));
-        }
-        if (p.min_mm[2] - linear_y.stock_bottom_z).abs() > TOL_MM {
-            return Err(StepError::Assertion(format!(
-                "linear-y part '{}' min_z={:.3} != stock_bottom_z={:.3}",
-                p.part_key, p.min_mm[2], linear_y.stock_bottom_z
-            )));
-        }
+        ensure_step!(
+            cx.abs() <= TOL_MM,
+            "linear-y part '{}' X center={cx:.3} != 0.0",
+            p.part_key
+        );
+        ensure_approx_eq!(
+            p.min_mm[2],
+            linear_y.stock_bottom_z,
+            TOL_MM,
+            "linear-y part '{}' min_z={:.3} != stock_bottom_z={:.3}",
+            p.part_key,
+            p.min_mm[2],
+            linear_y.stock_bottom_z
+        );
     }
     Ok(())
 }
@@ -411,9 +405,10 @@ fn then_verify_linear_y_arranged_parts(
     let clr = world
         .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
         .map_err(|e| StepError::Assertion(format!("linear-y clearances query failed: {e}")))?;
-    let min_gap = clr.min_part_to_part_gap_mm.ok_or_else(|| {
-        StepError::Assertion("linear-y SetupClearanceReport missing min_part_to_part_gap_mm".into())
-    })?;
+    let min_gap = require_step!(
+        clr.min_part_to_part_gap_mm,
+        "linear-y SetupClearanceReport missing min_part_to_part_gap_mm"
+    );
     world.record_observation(
         "p46_linear_y.min_gap_mm",
         format!(
@@ -421,22 +416,18 @@ fn then_verify_linear_y_arranged_parts(
             clr.placed_instance_count
         ),
     );
-    if clr.placed_instance_count < 2 {
-        return Err(StepError::Assertion(format!(
-            "linear-y expected >= 2 placed instances, got {}",
-            clr.placed_instance_count
-        )));
-    }
-    if (min_gap - gap_mm).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "linear-y SetupClearanceReport min_part_to_part_gap_mm {min_gap:.3} != expected {gap_mm:.3}"
-        )));
-    }
-    let linear_y = world
-        .part_placement
-        .linear_y_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("linear_y arrange report".into()))?;
+    ensure_step!(
+        clr.placed_instance_count >= 2,
+        "linear-y expected >= 2 placed instances, got {}",
+        clr.placed_instance_count
+    );
+    ensure_approx_eq!(
+        min_gap,
+        gap_mm,
+        TOL_MM,
+        "linear-y SetupClearanceReport min_part_to_part_gap_mm {min_gap:.3} != expected {gap_mm:.3}"
+    );
+    let linear_y = require_state!(world.part_placement.linear_y_report.as_ref());
     verify_linear_y_arranged_parts(linear_y, gap_mm)
 }
 
@@ -562,34 +553,33 @@ pub fn verify_aligned_single_plane_target(
     let b = find_part(&rep.parts, "part_b")?;
     match plane {
         MultiModelAlignPlane::Bottom => {
-            if (a.min_mm[2] - pre_b.min_mm[2]).abs() > TOL_MM
-                || (b.min_mm[2] - pre_b.min_mm[2]).abs() > TOL_MM
-            {
-                return Err(StepError::Assertion(format!(
-                    "bottoms not aligned to reference part_b ({:.3}): a={:.3}, b={:.3}",
-                    pre_b.min_mm[2], a.min_mm[2], b.min_mm[2]
-                )));
-            }
+            ensure_step!(
+                (a.min_mm[2] - pre_b.min_mm[2]).abs() <= TOL_MM
+                    && (b.min_mm[2] - pre_b.min_mm[2]).abs() <= TOL_MM,
+                "bottoms not aligned to reference part_b ({:.3}): a={:.3}, b={:.3}",
+                pre_b.min_mm[2],
+                a.min_mm[2],
+                b.min_mm[2]
+            );
         }
         MultiModelAlignPlane::Top => {
-            if (a.max_mm[2] - pre_b.max_mm[2]).abs() > TOL_MM
-                || (b.max_mm[2] - pre_b.max_mm[2]).abs() > TOL_MM
-            {
-                return Err(StepError::Assertion(format!(
-                    "tops not aligned to reference part_b ({:.3}): a={:.3}, b={:.3}",
-                    pre_b.max_mm[2], a.max_mm[2], b.max_mm[2]
-                )));
-            }
+            ensure_step!(
+                (a.max_mm[2] - pre_b.max_mm[2]).abs() <= TOL_MM
+                    && (b.max_mm[2] - pre_b.max_mm[2]).abs() <= TOL_MM,
+                "tops not aligned to reference part_b ({:.3}): a={:.3}, b={:.3}",
+                pre_b.max_mm[2],
+                a.max_mm[2],
+                b.max_mm[2]
+            );
         }
         MultiModelAlignPlane::Center => {
             let pre_b_cx = (pre_b.min_mm[0] + pre_b.max_mm[0]) * 0.5;
             let cxa = (a.min_mm[0] + a.max_mm[0]) * 0.5;
             let cxb = (b.min_mm[0] + b.max_mm[0]) * 0.5;
-            if (cxa - pre_b_cx).abs() > TOL_MM || (cxb - pre_b_cx).abs() > TOL_MM {
-                return Err(StepError::Assertion(format!(
-                    "center_x not aligned to reference part_b ({pre_b_cx:.3}): a={cxa:.3}, b={cxb:.3}"
-                )));
-            }
+            ensure_step!(
+                (cxa - pre_b_cx).abs() <= TOL_MM && (cxb - pre_b_cx).abs() <= TOL_MM,
+                "center_x not aligned to reference part_b ({pre_b_cx:.3}): a={cxa:.3}, b={cxb:.3}"
+            );
         }
     }
     Ok(())
@@ -602,12 +592,14 @@ pub fn verify_non_selected_parts_undisturbed(
     let pre_c = find_part(pre, "part_c")?;
     let post_c = find_part(&rep.parts, "part_c")?;
     for k in 0..3 {
-        if (pre_c.translate_mm[k] - post_c.translate_mm[k]).abs() > 1e-6 {
-            return Err(StepError::Assertion(format!(
-                "non-selected part_c moved on axis {k}: {:?} -> {:?}",
-                pre_c.translate_mm, post_c.translate_mm
-            )));
-        }
+        ensure_approx_eq!(
+            pre_c.translate_mm[k],
+            post_c.translate_mm[k],
+            1e-6,
+            "non-selected part_c moved on axis {k}: {:?} -> {:?}",
+            pre_c.translate_mm,
+            post_c.translate_mm
+        );
     }
     Ok(())
 }
@@ -763,11 +755,10 @@ pub fn verify_single_pose_op(
     expected_rot_angle_deg: f64,
     pre_bounds: Option<&P46PartBounds>,
 ) -> Result<(), StepError> {
-    if rep.other_setup_poses != initial_other_setups {
-        return Err(StepError::Assertion(
-            "unrelated setup pose was altered".into(),
-        ));
-    }
+    ensure_step!(
+        rep.other_setup_poses == initial_other_setups,
+        "unrelated setup pose was altered"
+    );
     let ext_x = rep.part.max_mm[0] - rep.part.min_mm[0];
     let ext_y = rep.part.max_mm[1] - rep.part.min_mm[1];
     let ext_z = rep.part.max_mm[2] - rep.part.min_mm[2];
@@ -777,23 +768,21 @@ pub fn verify_single_pose_op(
                 + rep.part.rotate_deg[1].powi(2)
                 + rep.part.rotate_deg[2].powi(2))
             .sqrt();
-            if rot_mag < expected_rot_angle_deg - 1.0 {
-                return Err(StepError::Assertion(format!(
-                    "pose rotate_deg {:?} does not reflect requested rotation ({expected_rot_angle_deg:.1} deg)",
-                    rep.part.rotate_deg
-                )));
-            }
+            ensure_step!(
+                rot_mag >= expected_rot_angle_deg - 1.0,
+                "pose rotate_deg {:?} does not reflect requested rotation ({expected_rot_angle_deg:.1} deg)",
+                rep.part.rotate_deg
+            );
             if let Some(pre) = pre_bounds {
                 let l1 = pre.max_mm[0] - pre.min_mm[0];
                 let l2 = pre.max_mm[1] - pre.min_mm[1];
                 let (s, c) = expected_rot_angle_deg.to_radians().sin_cos();
                 let exp_x = l1 * c.abs() + l2 * s.abs();
                 let exp_y = l1 * s.abs() + l2 * c.abs();
-                if (ext_x - exp_x).abs() > TOL_MM * 3.0 || (ext_y - exp_y).abs() > TOL_MM * 3.0 {
-                    return Err(StepError::Assertion(format!(
-                        "rotated XY extents ({ext_x:.2}x{ext_y:.2}) != expected ({exp_x:.2}x{exp_y:.2}) for {expected_rot_angle_deg:.1} deg"
-                    )));
-                }
+                ensure_step!(
+                    (ext_x - exp_x).abs() <= TOL_MM * 3.0 && (ext_y - exp_y).abs() <= TOL_MM * 3.0,
+                    "rotated XY extents ({ext_x:.2}x{ext_y:.2}) != expected ({exp_x:.2}x{exp_y:.2}) for {expected_rot_angle_deg:.1} deg"
+                );
             }
         }
         MultiModelPoseOp::FlatFace => {
@@ -801,12 +790,11 @@ pub fn verify_single_pose_op(
                 + rep.part.rotate_deg[1].powi(2)
                 + rep.part.rotate_deg[2].powi(2))
             .sqrt();
-            if rot_mag < 45.0 {
-                return Err(StepError::Assertion(format!(
-                    "lay-flat on vertical side face did not reorient part (rotate_deg={:?})",
-                    rep.part.rotate_deg
-                )));
-            }
+            ensure_step!(
+                rot_mag >= 45.0,
+                "lay-flat on vertical side face did not reorient part (rotate_deg={:?})",
+                rep.part.rotate_deg
+            );
             if let Some(pre) = pre_bounds {
                 let pre_dims = [
                     pre.max_mm[0] - pre.min_mm[0],
@@ -815,21 +803,20 @@ pub fn verify_single_pose_op(
                 ];
                 let matches_side = (ext_z - pre_dims[0]).abs() <= TOL_MM * 2.0
                     || (ext_z - pre_dims[1]).abs() <= TOL_MM * 2.0;
-                if !matches_side {
-                    return Err(StepError::Assertion(format!(
-                        "laid-flat Z extent {ext_z:.3} did not become one of side dimensions ({:.1} or {:.1})",
-                        pre_dims[0], pre_dims[1]
-                    )));
-                }
+                ensure_step!(
+                    matches_side,
+                    "laid-flat Z extent {ext_z:.3} did not become one of side dimensions ({:.1} or {:.1})",
+                    pre_dims[0],
+                    pre_dims[1]
+                );
             }
         }
         MultiModelPoseOp::ZLevel => {
-            if rep.part.min_mm[2].abs() > TOL_MM {
-                return Err(StepError::Assertion(format!(
-                    "expected drop_z0 to ground min_z to 0.0, got {:.3}",
-                    rep.part.min_mm[2]
-                )));
-            }
+            ensure_step!(
+                rep.part.min_mm[2].abs() <= TOL_MM,
+                "expected drop_z0 to ground min_z to 0.0, got {:.3}",
+                rep.part.min_mm[2]
+            );
         }
     }
     Ok(())
@@ -842,22 +829,20 @@ pub(crate) fn verify_pose_update(
     expected_rot_angle_deg: f64,
     pre_bounds: Option<&P46PartBounds>,
 ) -> Result<(), StepError> {
-    if rep.part.min_mm[2].abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "expected drop_z0 to ground min_z to 0.0, got {:.3}",
-            rep.part.min_mm[2]
-        )));
-    }
+    ensure_step!(
+        rep.part.min_mm[2].abs() <= TOL_MM,
+        "expected drop_z0 to ground min_z to 0.0, got {:.3}",
+        rep.part.min_mm[2]
+    );
     let rot_mag = (rep.part.rotate_deg[0].powi(2)
         + rep.part.rotate_deg[1].powi(2)
         + rep.part.rotate_deg[2].powi(2))
     .sqrt();
-    if rot_mag < expected_rot_angle_deg - 1.0 {
-        return Err(StepError::Assertion(format!(
-            "pose rotate_deg {:?} does not reflect requested rotation ({expected_rot_angle_deg:.1} deg)",
-            rep.part.rotate_deg
-        )));
-    }
+    ensure_step!(
+        rot_mag >= expected_rot_angle_deg - 1.0,
+        "pose rotate_deg {:?} does not reflect requested rotation ({expected_rot_angle_deg:.1} deg)",
+        rep.part.rotate_deg
+    );
     let ext_x = rep.part.max_mm[0] - rep.part.min_mm[0];
     let ext_y = rep.part.max_mm[1] - rep.part.min_mm[1];
     let ext_z = rep.part.max_mm[2] - rep.part.min_mm[2];
@@ -872,11 +857,12 @@ pub(crate) fn verify_pose_update(
             .enumerate()
             .min_by(|(_, a), (_, b)| (*a - ext_z).abs().total_cmp(&(*b - ext_z).abs()))
             .map_or(2, |(i, _)| i);
-        if (dims[z_match_idx] - ext_z).abs() > TOL_MM * 2.0 {
-            return Err(StepError::Assertion(format!(
-                "laid-flat Z extent {ext_z:.3} does not match any box dimension {dims:?}"
-            )));
-        }
+        ensure_approx_eq!(
+            dims[z_match_idx],
+            ext_z,
+            TOL_MM * 2.0,
+            "laid-flat Z extent {ext_z:.3} does not match any box dimension {dims:?}"
+        );
         dims.swap(z_match_idx, 2);
         let (l1, l2) = (dims[0], dims[1]);
         let (s, c) = expected_rot_angle_deg.to_radians().sin_cos();
@@ -886,26 +872,20 @@ pub(crate) fn verify_pose_update(
             (ext_x - exp_a).abs() <= TOL_MM * 3.0 && (ext_y - exp_b).abs() <= TOL_MM * 3.0;
         let match_swapped =
             (ext_x - exp_b).abs() <= TOL_MM * 3.0 && (ext_y - exp_a).abs() <= TOL_MM * 3.0;
-        if !match_direct && !match_swapped {
-            return Err(StepError::Assertion(format!(
-                "posed XY extents ({ext_x:.2}x{ext_y:.2}) do not reflect lay_flat_face + {expected_rot_angle_deg:.1} deg rotation (expected {exp_a:.2}x{exp_b:.2})"
-            )));
-        }
+        ensure_step!(
+            !(!match_direct && !match_swapped),
+            "posed XY extents ({ext_x:.2}x{ext_y:.2}) do not reflect lay_flat_face + {expected_rot_angle_deg:.1} deg rotation (expected {exp_a:.2}x{exp_b:.2})"
+        );
     }
-    if rep.other_setup_poses != initial_other_setups {
-        return Err(StepError::Assertion(
-            "unrelated setup pose was altered".into(),
-        ));
-    }
+    ensure_step!(
+        rep.other_setup_poses == initial_other_setups,
+        "unrelated setup pose was altered"
+    );
     Ok(())
 }
 
 fn then_verify_single_pose_op(world: &mut BddWorld, op: MultiModelPoseOp) -> Result<(), StepError> {
-    let rep = world
-        .part_placement
-        .pose_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("pose report".into()))?;
+    let rep = require_state!(world.part_placement.pose_report.as_ref(), "pose report");
     verify_single_pose_op(
         rep,
         &world.part_placement.setup2_initial_poses,
@@ -976,11 +956,10 @@ pub fn verify_single_arrange_fault_rejected(
                 || lower.contains("selector")
         }
     };
-    if !matches_fault {
-        return Err(StepError::Assertion(format!(
-            "arrangement rejection message did not identify {fault:?}: '{lower}'"
-        )));
-    }
+    ensure_step!(
+        matches_fault,
+        "arrangement rejection message did not identify {fault:?}: '{lower}'"
+    );
     Ok(())
 }
 
@@ -989,19 +968,15 @@ pub(crate) fn verify_invalid_arrange_rejected(
     pre_parts: &[P46PartBounds],
     post_parts: &[P46PartBounds],
 ) -> Result<(), StepError> {
-    let Some(msg) = err else {
-        return Err(StepError::Assertion(
-            "expected specific error for invalid arrangement / unknown part".into(),
-        ));
-    };
-    if msg.trim().is_empty() {
-        return Err(StepError::Assertion("error message was empty".into()));
-    }
-    if pre_parts != post_parts {
-        return Err(StepError::Assertion(
-            "existing placements were modified despite rejected request".into(),
-        ));
-    }
+    let msg = require_step!(
+        err,
+        "expected specific error for invalid arrangement / unknown part"
+    );
+    ensure_step!(!msg.trim().is_empty(), "error message was empty");
+    ensure_step!(
+        pre_parts == post_parts,
+        "existing placements were modified despite rejected request"
+    );
     Ok(())
 }
 

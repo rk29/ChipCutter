@@ -393,18 +393,11 @@ fn given_2d_pocket_with_max_stepdown(
     let max_stepdown = args.var_num("stepdown")?;
     let setup_idx = world.cursor.require_setup_idx()?;
     let features = world.cursor.require_model_features()?.clone();
-    let pocket_floor_z = features
-        .pocket_floor_z_mm
-        .ok_or_else(|| StepError::MissingState("pocket_floor_z_mm".into()))?;
-    let pocket_depth = features
-        .pocket_depth_mm
-        .ok_or_else(|| StepError::MissingState("pocket_depth_mm".into()))?;
+    let pocket_floor_z = require_state!(features.pocket_floor_z_mm, "pocket_floor_z_mm");
+    let pocket_depth = require_state!(features.pocket_depth_mm, "pocket_depth_mm");
 
     configure_zero_allowance_top_center_setup(world, setup_idx)?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".into()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let floor_binding = find_pocket_floor_binding(doc, pocket_floor_z)?;
 
     let tool = flat_endmill("p54_tp_pkt_flat", 1, 6.0)
@@ -461,12 +454,13 @@ fn given_pocket_entry_test_model(
         }
         P54ToolpathEntryMode::OpenAirEntry => {
             attach_model_archetype(world, ModelArchetype::UChannelBracket)?;
-            let u_spec = world
-                .cursor
-                .model_features
-                .as_ref()
-                .and_then(|f| f.u_channel_spec)
-                .ok_or_else(|| StepError::MissingState("u_channel_spec".into()))?;
+            let u_spec = require_state!(
+                world
+                    .cursor
+                    .model_features
+                    .as_ref()
+                    .and_then(|f| f.u_channel_spec)
+            );
             let floor_z = u_spec[3];
             let total_z = u_spec[4];
             if let Some(f) = world.cursor.model_features.as_mut() {
@@ -484,18 +478,11 @@ fn given_2d_pocket_for_entry_mode(
 ) -> Result<(), StepError> {
     let setup_idx = world.cursor.require_setup_idx()?;
     let features = world.cursor.require_model_features()?.clone();
-    let floor_z = features
-        .pocket_floor_z_mm
-        .ok_or_else(|| StepError::MissingState("pocket_floor_z_mm".into()))?;
-    let pocket_depth = features
-        .pocket_depth_mm
-        .ok_or_else(|| StepError::MissingState("pocket_depth_mm".into()))?;
+    let floor_z = require_state!(features.pocket_floor_z_mm, "pocket_floor_z_mm");
+    let pocket_depth = require_state!(features.pocket_depth_mm, "pocket_depth_mm");
 
     configure_zero_allowance_top_center_setup(world, setup_idx)?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".into()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let floor_binding = find_pocket_floor_binding(doc, floor_z)?;
 
     let tool = flat_endmill("p54_entry_flat", 1, 6.0)
@@ -674,18 +661,11 @@ fn given_facing_op_avoiding_fixtures_and_keepout(world: &mut BddWorld) -> Result
 fn given_2d_pocket_with_feed_opt(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.cursor.require_setup_idx()?;
     let features = world.cursor.require_model_features()?.clone();
-    let pocket_floor_z = features
-        .pocket_floor_z_mm
-        .ok_or_else(|| StepError::MissingState("pocket_floor_z_mm".into()))?;
-    let pocket_depth = features
-        .pocket_depth_mm
-        .ok_or_else(|| StepError::MissingState("pocket_depth_mm".into()))?;
+    let pocket_floor_z = require_state!(features.pocket_floor_z_mm, "pocket_floor_z_mm");
+    let pocket_depth = require_state!(features.pocket_depth_mm, "pocket_depth_mm");
 
     configure_zero_allowance_top_center_setup(world, setup_idx)?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".into()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let floor_binding = find_pocket_floor_binding(doc, pocket_floor_z)?;
 
     let tool = flat_endmill("p54_feedopt_flat", 1, 6.0)
@@ -907,9 +887,10 @@ fn then_toolpath_z_level_count_ge(world: &mut BddWorld, args: &StepArgs) -> Resu
 
 fn then_toolpath_max_stepdown_le(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
-    let max_sd = last_inspection(world)?.max_stepdown_mm.ok_or_else(|| {
-        StepError::Assertion("missing max_stepdown_mm in ToolpathInspectionReport".into())
-    })?;
+    let max_sd = require_step!(
+        last_inspection(world)?.max_stepdown_mm,
+        "missing max_stepdown_mm in ToolpathInspectionReport"
+    );
     assert_quant_metric(
         world,
         "toolpath.max_stepdown_mm",
@@ -956,11 +937,10 @@ fn then_toolpath_reports_entry_mode(
     let expected = entry_mode.expected_detected_mode();
     let modes = last_inspection(world)?.detected_entry_modes.clone();
     world.record_observation("toolpath.detected_entry_modes", format!("{modes:?}"));
-    if !modes.contains(&expected) {
-        return Err(StepError::Assertion(format!(
-            "expected detected_entry_modes to contain {expected:?}, got {modes:?}"
-        )));
-    }
+    ensure_step!(
+        modes.contains(&expected),
+        "expected detected_entry_modes to contain {expected:?}, got {modes:?}"
+    );
     Ok(())
 }
 
@@ -970,14 +950,11 @@ fn then_toolpath_min_fixture_clearance_ge(
 ) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let rep = last_inspection(world)?;
-    let clr = rep
-        .min_fixture_clearance_xy_mm
-        .or(rep.min_fixture_clearance_3d_mm)
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "missing min_fixture_clearance_xy_mm/3d_mm in ToolpathInspectionReport".into(),
-            )
-        })?;
+    let clr = require_step!(
+        rep.min_fixture_clearance_xy_mm
+            .or(rep.min_fixture_clearance_3d_mm),
+        "missing min_fixture_clearance_xy_mm/3d_mm in ToolpathInspectionReport"
+    );
     assert_quant_metric(
         world,
         "toolpath.min_fixture_clearance_mm",
@@ -993,13 +970,10 @@ fn then_toolpath_min_keepout_clearance_ge(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
-    let clr = last_inspection(world)?
-        .min_keepout_clearance_xy_mm
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "missing min_keepout_clearance_xy_mm in ToolpathInspectionReport".into(),
-            )
-        })?;
+    let clr = require_step!(
+        last_inspection(world)?.min_keepout_clearance_xy_mm,
+        "missing min_keepout_clearance_xy_mm in ToolpathInspectionReport"
+    );
     assert_quant_metric(
         world,
         "toolpath.min_keepout_clearance_xy_mm",
@@ -1026,19 +1000,14 @@ fn then_toolpath_min_rapid_retract_clears_clamp(world: &mut BddWorld) -> Result<
         .iter()
         .filter_map(|f| f.aabb_max_wcs.map(|a| a[2]))
         .fold(f64::NEG_INFINITY, f64::max);
-    if !clamp_top_z.is_finite() {
-        return Err(StepError::Assertion(
-            "expected at least one resolved clamp fixture in SetupInspectionReport".into(),
-        ));
-    }
-    let rapid_z = rep
-        .min_retract_z_wcs
-        .or(rep.min_rapid_z_wcs)
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "missing min_retract_z_wcs/min_rapid_z_wcs in ToolpathInspectionReport".into(),
-            )
-        })?;
+    ensure_step!(
+        clamp_top_z.is_finite(),
+        "expected at least one resolved clamp fixture in SetupInspectionReport"
+    );
+    let rapid_z = require_step!(
+        rep.min_retract_z_wcs.or(rep.min_rapid_z_wcs),
+        "missing min_retract_z_wcs/min_rapid_z_wcs in ToolpathInspectionReport"
+    );
     world.record_observation("clamp.top_z_wcs", format!("{clamp_top_z:.3}"));
     assert_quant_metric(
         world,
@@ -1068,13 +1037,10 @@ fn then_toolpath_tab_marker_count_ge(
 
 fn then_toolpath_tab_ramp_err_le(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
-    let err = last_inspection(world)?
-        .tab_marker_vs_ramp_center_err_mm
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "missing tab_marker_vs_ramp_center_err_mm in ToolpathInspectionReport".into(),
-            )
-        })?;
+    let err = require_step!(
+        last_inspection(world)?.tab_marker_vs_ramp_center_err_mm,
+        "missing tab_marker_vs_ramp_center_err_mm in ToolpathInspectionReport"
+    );
     assert_quant_metric(
         world,
         "toolpath.tab_marker_vs_ramp_center_err_mm",
@@ -1091,9 +1057,10 @@ fn then_toolpath_min_tab_bridge_z_ge(
 ) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let rep = last_inspection(world)?;
-    let bridge_h = rep.min_tab_bridge_height_mm.ok_or_else(|| {
-        StepError::Assertion("missing min_tab_bridge_height_mm in ToolpathInspectionReport".into())
-    })?;
+    let bridge_h = require_step!(
+        rep.min_tab_bridge_height_mm,
+        "missing min_tab_bridge_height_mm in ToolpathInspectionReport"
+    );
     if let Some(z_wcs) = rep.min_tab_bridge_z_wcs {
         world.record_observation("toolpath.min_tab_bridge_z_wcs", format!("{z_wcs:.3}"));
     }
@@ -1168,13 +1135,10 @@ fn then_toolpath_min_chuck_clearance_gt(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
-    let clr = last_inspection(world)?
-        .min_chuck_clearance_mm
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "missing min_chuck_clearance_mm in ToolpathInspectionReport".into(),
-            )
-        })?;
+    let clr = require_step!(
+        last_inspection(world)?.min_chuck_clearance_mm,
+        "missing min_chuck_clearance_mm in ToolpathInspectionReport"
+    );
     assert_quant_metric(
         world,
         "toolpath.min_chuck_clearance_mm",
@@ -1191,23 +1155,17 @@ fn then_toolpath_inspect_query_rejected(
 ) -> Result<(), StepError> {
     let expected = fault.expected_error_code();
     let (actual, detail) = {
-        let err = world
-            .measurement_queries
-            .last_query_error
-            .as_ref()
-            .ok_or_else(|| {
-                StepError::Assertion(format!(
-                    "expected toolpath inspection rejection `{expected}`, but query succeeded"
-                ))
-            })?;
+        let err = require_step!(
+            world.measurement_queries.last_query_error.as_ref(),
+            "expected toolpath inspection rejection `{expected}`, but query succeeded"
+        );
         (err.error_code(), err.to_string())
     };
     world.record_observation("toolpath_inspect.error_code", actual);
-    if actual != expected {
-        return Err(StepError::Assertion(format!(
-            "expected toolpath inspection error code `{expected}`, got `{actual}` ({detail})"
-        )));
-    }
+    ensure_step!(
+        actual == expected,
+        "expected toolpath inspection error code `{expected}`, got `{actual}` ({detail})"
+    );
     Ok(())
 }
 

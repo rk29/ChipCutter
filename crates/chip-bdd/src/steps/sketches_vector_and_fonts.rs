@@ -179,10 +179,7 @@ fn author_single_primitive(
         }
     };
     let setup_idx = world.active_setup_idx;
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+    let setup = require_state!(project.setups.get(setup_idx), "setup #{setup_idx}");
     let setup_id = setup.id.clone();
     let (stock_w, stock_h) = match &setup.stock {
         chip_cam::StockConfig::FixedBox {
@@ -310,11 +307,10 @@ fn author_single_primitive(
     world.mark_driver_exercised();
 
     if primitive == SketchPrimitiveKind::LinearHoleGrid {
-        let sk = project
-            .sketches
-            .iter()
-            .find(|s| s.id == sketch_id)
-            .ok_or_else(|| StepError::MissingState(format!("sketch '{sketch_id}'")))?;
+        let sk = require_state!(
+            project.sketches.iter().find(|s| s.id == sketch_id),
+            "sketch '{sketch_id}'"
+        );
         let holes: Vec<DVec2> = sk
             .entities
             .iter()
@@ -345,28 +341,21 @@ fn then_sketch_evaluates_regions_and_holes(
     let expected_regions = args.usize("regions")?;
     let expected_holes = args.usize("holes")?;
     let _primitive = args.param::<SketchPrimitiveKind>("primitive")?;
-    let sketch_id = world
-        .sketches
-        .p44_m4
-        .primitives_sketch_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("primitives_sketch_id".to_string()))?;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "query_sketch_inspection('{sketch_id}') failed: {e}"
-            ))
-        })?;
+    let sketch_id = require_state!(world.sketches.p44_m4.primitives_sketch_id.clone());
+    let rep = require_ok!(
+        world.query_with_driver(
+            |drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None)
+        )?,
+        "query_sketch_inspection('{sketch_id}') failed"
+    );
     let actual_regions = rep.closed_region_count;
     let actual_holes: usize = rep.entities.iter().map(|e| e.hole_centers_xy.len()).sum();
     world.record_observation("sketch_regions", actual_regions.to_string());
     world.record_observation("sketch_holes", actual_holes.to_string());
-    if actual_regions != expected_regions || actual_holes != expected_holes {
-        return Err(StepError::Assertion(format!(
-            "sketch '{sketch_id}' evaluated {actual_regions} closed region(s) and {actual_holes} hole(s), expected {expected_regions} and {expected_holes}"
-        )));
-    }
+    ensure_step!(
+        actual_regions == expected_regions && actual_holes == expected_holes,
+        "sketch '{sketch_id}' evaluated {actual_regions} closed region(s) and {actual_holes} hole(s), expected {expected_regions} and {expected_holes}"
+    );
     Ok(())
 }
 
@@ -390,12 +379,7 @@ fn given_authored_closed_primitives_with_contour_op(world: &mut BddWorld) -> Res
     ] {
         author_single_primitive(world, kind)?;
     }
-    let sketch_id = world
-        .sketches
-        .p44_m4
-        .primitives_sketch_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("primitives_sketch_id".to_string()))?;
+    let sketch_id = require_state!(world.sketches.p44_m4.primitives_sketch_id.clone());
     let active_setup_idx = world.active_setup_idx;
     let mut project = world.edit_project_doc()?;
     let tool = flat_endmill("p44_sk_flat_3", 1, 3.0)
@@ -440,32 +424,19 @@ fn given_authored_closed_primitives_with_contour_op(world: &mut BddWorld) -> Res
 fn when_move_active_sketch_entity(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let dx = args.var_num("dx")?;
     let dy = args.var_num("dy")?;
-    let sketch_id = world
-        .sketches
-        .p44_m4
-        .primitives_sketch_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("primitives_sketch_id".to_string()))?;
-    let entity_id = world
-        .sketches
-        .p44_m4
-        .active_entity_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("active_entity_id".to_string()))?;
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let sketch_id = require_state!(world.sketches.p44_m4.primitives_sketch_id.clone());
+    let entity_id = require_state!(world.sketches.p44_m4.active_entity_id.clone());
+    let mut project = require_state!(world.take_project_doc(), "project");
 
     world
         .driver
         .move_sketch_entity(&mut project, &sketch_id, &entity_id, dx, dy)?;
     world.mark_driver_exercised();
 
-    let sk = project
-        .sketches
-        .iter()
-        .find(|s| s.id == sketch_id)
-        .ok_or_else(|| StepError::MissingState(format!("sketch '{sketch_id}'")))?;
+    let sk = require_state!(
+        project.sketches.iter().find(|s| s.id == sketch_id),
+        "sketch '{sketch_id}'"
+    );
     let after: Vec<DVec2> = sk
         .entities
         .iter()
@@ -486,21 +457,19 @@ pub fn verify_linear_hole_grid_shifted(
     dx: f64,
     dy: f64,
 ) -> Result<(), StepError> {
-    if before.len() != 4 || after.len() != 4 {
-        return Err(StepError::Assertion(format!(
-            "expected 4 grid holes before/after move, got {}/{}",
-            before.len(),
-            after.len()
-        )));
-    }
+    ensure_step!(
+        before.len() == 4 && after.len() == 4,
+        "expected 4 grid holes before/after move, got {}/{}",
+        before.len(),
+        after.len()
+    );
     for (b, a) in before.iter().zip(after.iter()) {
         let exp = *b + DVec2::new(dx, dy);
         let err = (*a - exp).length();
-        if err > 0.05 {
-            return Err(StepError::Assertion(format!(
-                "moved linear grid hole {a:?} differs from expected {exp:?} (err {err:.4} mm)"
-            )));
-        }
+        ensure_step!(
+            err <= 0.05,
+            "moved linear grid hole {a:?} differs from expected {exp:?} (err {err:.4} mm)"
+        );
     }
     Ok(())
 }
@@ -511,19 +480,13 @@ fn then_linear_hole_grid_shifted_by_delta(
 ) -> Result<(), StepError> {
     let dx = args.var_num("dx")?;
     let dy = args.var_num("dy")?;
-    let sketch_id = world
-        .sketches
-        .p44_m4
-        .primitives_sketch_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("primitives_sketch_id".to_string()))?;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "query_sketch_inspection('{sketch_id}') failed: {e}"
-            ))
-        })?;
+    let sketch_id = require_state!(world.sketches.p44_m4.primitives_sketch_id.clone());
+    let rep = require_ok!(
+        world.query_with_driver(
+            |drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None)
+        )?,
+        "query_sketch_inspection('{sketch_id}') failed"
+    );
     let after: Vec<DVec2> = rep
         .entities
         .iter()
@@ -539,21 +502,9 @@ fn then_linear_hole_grid_shifted_by_delta(
 }
 
 fn when_remove_active_sketch_entity(world: &mut BddWorld) -> Result<(), StepError> {
-    let sketch_id = world
-        .sketches
-        .p44_m4
-        .primitives_sketch_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("primitives_sketch_id".to_string()))?;
-    let entity_id = world
-        .sketches
-        .p44_m4
-        .active_entity_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("active_entity_id".to_string()))?;
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let sketch_id = require_state!(world.sketches.p44_m4.primitives_sketch_id.clone());
+    let entity_id = require_state!(world.sketches.p44_m4.active_entity_id.clone());
+    let mut project = require_state!(world.take_project_doc(), "project");
 
     world
         .driver
@@ -580,28 +531,25 @@ fn then_removed_entity_absent_and_regions_remain(
                 .ok_or_else(|| StepError::MissingState("removed_entity_id".to_string()))?,
         )
     };
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "query_sketch_inspection('{sketch_id}') failed: {e}"
-            ))
-        })?;
+    let rep = require_ok!(
+        world.query_with_driver(
+            |drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None)
+        )?,
+        "query_sketch_inspection('{sketch_id}') failed"
+    );
     world.record_observation(
         "sketch.remaining_regions",
         rep.closed_region_count.to_string(),
     );
-    if rep.entities.iter().any(|e| e.id == removed_id) {
-        return Err(StepError::Assertion(format!(
-            "removed entity '{removed_id}' still present in sketch '{sketch_id}'"
-        )));
-    }
-    if rep.closed_region_count != expected_regions {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_regions} remaining closed regions after removal, got {}",
-            rep.closed_region_count
-        )));
-    }
+    ensure_step!(
+        !rep.entities.iter().any(|e| e.id == removed_id),
+        "removed entity '{removed_id}' still present in sketch '{sketch_id}'"
+    );
+    ensure_step!(
+        rep.closed_region_count == expected_regions,
+        "expected {expected_regions} remaining closed regions after removal, got {}",
+        rep.closed_region_count
+    );
     Ok(())
 }
 
@@ -612,16 +560,16 @@ fn then_authored_primitives_contour_toolpath_non_empty(
     let summary = world
         .query_with_driver(|drv, env| drv.query_toolpath_summary(env, setup_idx, Some(0)))?
         .map_err(|e| StepError::Assertion(format!("2D contour toolpath summary failed: {e}")))?;
-    let op_sum = summary.operations.first().ok_or_else(|| {
-        StepError::Assertion("2D contour toolpath summary returned 0 operations".to_string())
-    })?;
+    let op_sum = require_step!(
+        summary.operations.first(),
+        "2D contour toolpath summary returned 0 operations"
+    );
     let total_len = op_sum.cutting_distance_mm + op_sum.rapid_distance_mm;
-    if op_sum.segment_count == 0 || total_len <= 10.0 {
-        return Err(StepError::Assertion(format!(
-            "expected non-trivial 2D contour cutting toolpath, got {} segments ({total_len:.2} mm)",
-            op_sum.segment_count,
-        )));
-    }
+    ensure_step!(
+        op_sum.segment_count != 0 && total_len > 10.0,
+        "expected non-trivial 2D contour cutting toolpath, got {} segments ({total_len:.2} mm)",
+        op_sum.segment_count
+    );
     world.record_observation("contour_cut_len_mm", format!("{total_len:.2}"));
     Ok(())
 }
@@ -700,11 +648,7 @@ fn when_place_custom_font_outline_typography(world: &mut BddWorld) -> Result<(),
     };
 
     let mut project = ensure_lettering_project(world);
-    let sketch_id = project
-        .sketches
-        .first()
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("typography sketch".to_string()))?;
+    let sketch_id = require_state!(project.sketches.first().map(|s| s.id.clone()));
 
     let strokes = world
         .driver
@@ -733,21 +677,12 @@ fn when_place_custom_font_outline_typography(world: &mut BddWorld) -> Result<(),
 }
 
 fn when_attempt_place_corrupt_font_typography(world: &mut BddWorld) -> Result<(), StepError> {
-    let corrupt_path = world
-        .sketches
-        .p44_m4
-        .corrupt_font_file
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("corrupt_font_file".to_string()))?
+    let corrupt_path = require_state!(world.sketches.p44_m4.corrupt_font_file.as_ref())
         .path
         .display()
         .to_string();
     let mut project = ensure_lettering_project(world);
-    let sketch_id = project
-        .sketches
-        .first()
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("typography sketch".to_string()))?;
+    let sketch_id = require_state!(project.sketches.first().map(|s| s.id.clone()));
     let bad_spec = SketchTextSpec {
         content: "BAD".to_string(),
         font: SketchFontSource::CustomFile {
@@ -777,16 +712,14 @@ fn when_attempt_place_corrupt_font_typography(world: &mut BddWorld) -> Result<()
 
 /// Verifies `err` is `Some(non_empty_msg)` rejecting a corrupt `.ttf` font file.
 pub fn verify_corrupt_font_rejection(err: Option<&str>) -> Result<(), StepError> {
-    let msg = err.ok_or_else(|| {
-        StepError::Assertion(
-            "expected corrupt .ttf font file to be rejected, but it succeeded".to_string(),
-        )
-    })?;
-    if msg.trim().is_empty() {
-        return Err(StepError::Assertion(
-            "corrupt font rejection error returned an empty message".to_string(),
-        ));
-    }
+    let msg = require_step!(
+        err,
+        "expected corrupt .ttf font file to be rejected, but it succeeded"
+    );
+    ensure_step!(
+        !msg.trim().is_empty(),
+        "corrupt font rejection error returned an empty message"
+    );
     Ok(())
 }
 
@@ -818,68 +751,52 @@ fn then_custom_font_typography_aligned_rotated_spaced(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let (sketch_id, base) = {
-        let proj = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let sid = proj
-            .sketches
-            .first()
-            .map(|s| s.id.clone())
-            .ok_or_else(|| StepError::MissingState("typography sketch".to_string()))?;
-        let base = world
-            .sketches
-            .p44_m4
-            .baseline_unrotated_aabb
-            .ok_or_else(|| StepError::MissingState("baseline_unrotated_aabb".to_string()))?;
+        let proj = world.require_project()?;
+        let sid = require_state!(proj.sketches.first().map(|s| s.id.clone()));
+        let base = require_state!(world.sketches.p44_m4.baseline_unrotated_aabb);
         (sid, base)
     };
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "query_sketch_inspection('{sketch_id}') failed: {e}"
-            ))
-        })?;
+    let rep = require_ok!(
+        world.query_with_driver(
+            |drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None)
+        )?,
+        "query_sketch_inspection('{sketch_id}') failed"
+    );
     world.record_observation("custom_font.regions", rep.closed_region_count.to_string());
     world.record_observation("custom_font.y_span_mm", format!("{:.3}", rep.size_xy[1]));
-    if !rep.has_geometry {
-        return Err(StepError::Assertion(
-            "custom font outline typography produced zero geometry".to_string(),
-        ));
-    }
-    if rep.open_chain_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "custom font outline typography produced {} non-closed open chain(s)",
-            rep.open_chain_count
-        )));
-    }
-    if rep.closed_region_count < 3 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 3 closed regions for 'CAM' custom font glyphs, got {}",
-            rep.closed_region_count
-        )));
-    }
-    if !base.is_valid() {
-        return Err(StepError::Assertion(
-            "invalid baseline bounding box on custom font typography".to_string(),
-        ));
-    }
+    ensure_step!(
+        rep.has_geometry,
+        "custom font outline typography produced zero geometry"
+    );
+    ensure_step!(
+        rep.open_chain_count == 0,
+        "custom font outline typography produced {} non-closed open chain(s)",
+        rep.open_chain_count
+    );
+    ensure_step!(
+        rep.closed_region_count >= 3,
+        "expected >= 3 closed regions for 'CAM' custom font glyphs, got {}",
+        rep.closed_region_count
+    );
+    ensure_step!(
+        base.is_valid(),
+        "invalid baseline bounding box on custom font typography"
+    );
     let custom_center = DVec2::new(
         0.5 * (rep.aabb_min_xy[0] + rep.aabb_max_xy[0]),
         0.5 * (rep.aabb_min_xy[1] + rep.aabb_max_xy[1]),
     );
-    if custom_center.length() > 3.5 {
-        return Err(StepError::Assertion(format!(
-            "Center/Middle aligned custom font centroid {custom_center:?} is not centered near (0, 0)"
-        )));
-    }
+    ensure_step!(
+        custom_center.length() <= 3.5,
+        "Center/Middle aligned custom font centroid {custom_center:?} is not centered near (0, 0)"
+    );
     let base_sz = base.size();
-    if rep.size_xy[1] <= base_sz.y + 1.0 {
-        return Err(StepError::Assertion(format!(
-            "rotated custom font Y span ({:.2} mm) did not expand over unrotated baseline ({:.2} mm)",
-            rep.size_xy[1], base_sz.y
-        )));
-    }
+    ensure_step!(
+        rep.size_xy[1] > base_sz.y + 1.0,
+        "rotated custom font Y span ({:.2} mm) did not expand over unrotated baseline ({:.2} mm)",
+        rep.size_xy[1],
+        base_sz.y
+    );
     Ok(())
 }
 
@@ -1038,11 +955,10 @@ pub fn verify_imported_vector_min_regions(
     actual_regions: usize,
     min_regions: usize,
 ) -> Result<(), StepError> {
-    if actual_regions < min_regions {
-        return Err(StepError::Assertion(format!(
-            "{label} expected at least {min_regions} closed machinable profiles, got {actual_regions}"
-        )));
-    }
+    ensure_step!(
+        actual_regions >= min_regions,
+        "{label} expected at least {min_regions} closed machinable profiles, got {actual_regions}"
+    );
     Ok(())
 }
 
@@ -1092,12 +1008,11 @@ mod tests {
             .iter()
             .map(|e| e.entity.evaluate_holes().len())
             .sum();
-        if actual_regions != expected_regions || actual_holes != expected_holes {
-            return Err(StepError::Assertion(format!(
-                "sketch '{}' evaluated {actual_regions} closed region(s) and {actual_holes} hole(s), expected {expected_regions} and {expected_holes}",
-                sk.id
-            )));
-        }
+        ensure_step!(
+            actual_regions == expected_regions && actual_holes == expected_holes,
+            "sketch '{}' evaluated {actual_regions} closed region(s) and {actual_holes} hole(s), expected {expected_regions} and {expected_holes}",
+            sk.id
+        );
         Ok(())
     }
 
@@ -1106,18 +1021,16 @@ mod tests {
         removed_id: &str,
         expected_regions: usize,
     ) -> Result<(), StepError> {
-        if sk.entities.iter().any(|e| e.id == removed_id) {
-            return Err(StepError::Assertion(format!(
-                "removed entity '{removed_id}' still present in sketch '{}'",
-                sk.id
-            )));
-        }
-        if sk.regions.len() != expected_regions {
-            return Err(StepError::Assertion(format!(
-                "expected {expected_regions} remaining closed regions after removal, got {}",
-                sk.regions.len()
-            )));
-        }
+        ensure_step!(
+            !sk.entities.iter().any(|e| e.id == removed_id),
+            "removed entity '{removed_id}' still present in sketch '{}'",
+            sk.id
+        );
+        ensure_step!(
+            sk.regions.len() == expected_regions,
+            "expected {expected_regions} remaining closed regions after removal, got {}",
+            sk.regions.len()
+        );
         Ok(())
     }
 }

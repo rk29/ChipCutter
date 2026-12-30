@@ -127,16 +127,7 @@ pub(super) fn try_apply_special_setup_preset(
 }
 
 fn setup_oversized_stock_for_target_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let machine = world
-        .post_state
-        .travel_target_machine
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState(
-                "travel_target_machine (add `a target machine of class compact-travel-limit` first)"
-                    .to_string(),
-            )
-        })?;
+    let machine = require_state!(world.post_state.travel_target_machine.clone());
     let axis = world.rng.usize_range("travel_exceed_axis", 0, 2);
     let excess_mm = world.rng.f64_step("travel_excess_mm", 20.0, 60.0, 10.0);
 
@@ -348,13 +339,10 @@ pub(super) fn apply_machine_class(
                 .into_iter()
                 .filter(|m| m.tool_change == MachineToolChangeKind::AutomaticAtc)
                 .collect();
-            let machine = world
-                .rng
-                .pick("atc_machine_id", &atc_machines)
-                .cloned()
-                .ok_or_else(|| {
-                    StepError::Execution("no built-in AutomaticAtc machine profile found".into())
-                })?;
+            let machine = require_exec!(
+                world.rng.pick("atc_machine_id", &atc_machines).cloned(),
+                "no built-in AutomaticAtc machine profile found"
+            );
             let post_profile =
                 resolve_post_profile(&machine.default_post_profile, None).map_err(|e| {
                     StepError::Execution(format!(
@@ -394,13 +382,13 @@ pub(super) fn apply_machine_class(
                     p.tool_change_mode == ToolChangeMode::SplitFilesByTool && !p.rotary.enabled
                 })
                 .collect();
-            let profile = world
-                .rng
-                .pick("split_post_profile_id", &split_profiles)
-                .cloned()
-                .ok_or_else(|| {
-                    StepError::Execution("no built-in SplitFilesByTool post profile found".into())
-                })?;
+            let profile = require_exec!(
+                world
+                    .rng
+                    .pick("split_post_profile_id", &split_profiles)
+                    .cloned(),
+                "no built-in SplitFilesByTool post profile found"
+            );
             let suffix = world.rng.u32_range("split_job_suffix", 100, 999);
             let part_z = world
                 .cursor
@@ -427,11 +415,10 @@ pub(super) fn apply_machine_class(
         }
         ContextMachineClass::CompactTravelLimit => {
             let builtins = builtin_machine_definitions();
-            let machine = world
-                .rng
-                .pick("travel_machine_id", &builtins)
-                .cloned()
-                .ok_or_else(|| StepError::Execution("no built-in machines available".into()))?;
+            let machine = require_exec!(
+                world.rng.pick("travel_machine_id", &builtins).cloned(),
+                "no built-in machines available"
+            );
             world.cursor.target_machine_id = Some(machine.id.clone());
             world.post_state.travel_target_machine = Some(machine);
             Ok(())
@@ -474,13 +461,8 @@ fn attach_bridge_toe_clamp_across_rapids(world: &mut BddWorld) -> Result<(), Ste
     }
 
     let longest_rapid = {
-        let mut project = world
-            .take_project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let cad_doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let mut project = require_state!(world.take_project_doc(), "project");
+        let cad_doc = require_state!(world.cad_doc.as_ref());
         let model_ref = world
             .primary_model_bytes
             .as_ref()
@@ -658,11 +640,13 @@ pub(super) fn apply_keepout_preset(
             let max_y = cy + 0.5 * keep_h;
 
             let setup_idx = world.cursor.require_setup_idx()?;
-            let setup_id = world
-                .project_doc()
-                .and_then(|p| p.setups.get(setup_idx))
-                .map(|s| s.id.clone())
-                .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+            let setup_id = require_state!(
+                world
+                    .project_doc()
+                    .and_then(|p| p.setups.get(setup_idx))
+                    .map(|s| s.id.clone()),
+                "setup {setup_idx}"
+            );
 
             let mut keep_sk =
                 SketchLayer::new("sk_keepout", "Keep-Out Footprint", setup_id.clone());
@@ -679,14 +663,12 @@ pub(super) fn apply_keepout_preset(
                 entity: SketchEntity::new_polyline(rect_ccw_polyline(min_x, min_y, max_x, max_y)),
             });
             keep_sk.rebuild_regions(None);
-            let keep_region_id = keep_sk
-                .regions
-                .first()
-                .ok_or_else(|| {
-                    StepError::Execution("keep-out sketch produced no closed region".to_string())
-                })?
-                .id
-                .clone();
+            let keep_region_id = require_exec!(
+                keep_sk.regions.first(),
+                "keep-out sketch produced no closed region"
+            )
+            .id
+            .clone();
 
             let mut project = world.edit_project_doc()?;
             project.sketches.push(keep_sk);
@@ -721,11 +703,13 @@ pub(super) fn apply_keepout_preset(
 
             let span_x = features.size_mm.x.max(70.0) + 2.0 * margin;
             let span_y = features.size_mm.y.max(70.0) + 2.0 * margin;
-            let setup_id = world
-                .project_doc()
-                .and_then(|p| p.setups.get(setup_idx))
-                .map(|s| s.id.clone())
-                .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+            let setup_id = require_state!(
+                world
+                    .project_doc()
+                    .and_then(|p| p.setups.get(setup_idx))
+                    .map(|s| s.id.clone()),
+                "setup {setup_idx}"
+            );
 
             let sk_full = make_rect_sketch(
                 "sk_full",
@@ -894,14 +878,12 @@ fn apply_shared_face_pocket_region(world: &mut BddWorld) -> Result<(), StepError
                 )),
             });
             mach_sk.rebuild_regions(None);
-            let rid = mach_sk
-                .regions
-                .first()
-                .ok_or_else(|| {
-                    StepError::Execution("machining sketch produced no closed region".to_string())
-                })?
-                .id
-                .clone();
+            let rid = require_exec!(
+                mach_sk.regions.first(),
+                "machining sketch produced no closed region"
+            )
+            .id
+            .clone();
             project.sketches.push(mach_sk);
             rid
         };
@@ -940,9 +922,7 @@ fn apply_shared_face_pocket_region(world: &mut BddWorld) -> Result<(), StepError
 fn apply_two_zone_across_stock_pockets(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let (sketch_id, left_c, right_c, pkt_w, pkt_h) = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let project = world.require_project()?;
         match &project.setups[setup_idx].stock {
             StockConfig::FixedCylinder { length, .. } => {
                 let px = 0.5 * length.value_mm - 14.0;
@@ -1014,10 +994,10 @@ fn apply_central_through_cut_pocket(world: &mut BddWorld) -> Result<(), StepErro
         entity: SketchEntity::new_polyline(rect_ccw_polyline(-10.0, -8.0, 10.0, 8.0)),
     });
     sk.rebuild_regions(None);
-    let reg_id =
-        sk.regions.first().map(|r| r.id.clone()).ok_or_else(|| {
-            StepError::Execution("central pocket sketch produced no region".into())
-        })?;
+    let reg_id = require_exec!(
+        sk.regions.first().map(|r| r.id.clone()),
+        "central pocket sketch produced no region"
+    );
     project.sketches.push(sk);
 
     let op = &mut project.setups[setup_idx].operations[op_idx];

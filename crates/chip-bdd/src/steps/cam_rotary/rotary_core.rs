@@ -182,13 +182,8 @@ fn given_rotary_2linear_pattern(
     }
 
     let (axis, resolved_rotary) = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
+        let project = world.require_project()?;
         let setup = &project.setups[setup_idx];
         let rot = setup
             .resolve_immutable(doc, DisplayUnit::Millimeter)
@@ -235,13 +230,8 @@ fn given_rotary_4axis_auto_tilt_spiral(world: &mut BddWorld) -> Result<(), StepE
     }
 
     let (axis, resolved_rotary) = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
+        let project = world.require_project()?;
         let setup = &project.setups[setup_idx];
         let rot = setup
             .resolve_immutable(doc, DisplayUnit::Millimeter)
@@ -287,13 +277,8 @@ fn given_rotary_4axis_fixed_offset_flowline(world: &mut BddWorld) -> Result<(), 
     }
 
     let resolved_rotary = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
+        let project = world.require_project()?;
         project.setups[setup_idx]
             .resolve_immutable(doc, DisplayUnit::Millimeter)
             .map_err(|e| StepError::Execution(format!("resolve 4ax flowline setup: {e}")))?
@@ -319,21 +304,21 @@ fn then_rotary_2linear_centerline_locked(world: &mut BddWorld) -> Result<(), Ste
         .map(|st| (st.axis, st.is_spiral, st.resolved_rotary.center_wcs))
     {
         let setup_idx = world.active_setup_idx;
-        let rep = world
-            .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
-            .map_err(|e| {
-                StepError::Assertion(format!("rotary 2-linear toolpath inspect failed: {e}"))
-            })?;
+        let rep = require_ok!(
+            world.query_with_driver(
+                |drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false)
+            )?,
+            "rotary 2-linear toolpath inspect failed"
+        );
         world.record_observation(
             "rotary_2lin.segment_count",
             format!("{}", rep.summary.segment_count),
         );
-        if is_spiral && rep.summary.segment_count <= 150 {
-            return Err(StepError::Assertion(format!(
-                "spiral should produce dense rotary motion, got {}",
-                rep.summary.segment_count
-            )));
-        }
+        ensure_step!(
+            !(is_spiral && rep.summary.segment_count <= 150),
+            "spiral should produce dense rotary motion, got {}",
+            rep.summary.segment_count
+        );
         return verify_rotary_centerline_lock_report(&rep, axis, center_wcs, 1e-9);
     }
     then_wrapped_2d_pocket_centerline_locked(world)
@@ -361,39 +346,29 @@ fn then_rotary_sim_removes_substantial_material(world: &mut BddWorld) -> Result<
     } else {
         1_000.0
     };
-    if metrics.removed_volume_mm3 <= min_vol_mm3 {
-        return Err(StepError::Assertion(format!(
-            "expected substantial rotary stock removal (> {min_vol_mm3:.0} mm³), got {:.1} mm³",
-            metrics.removed_volume_mm3
-        )));
-    }
+    ensure_step!(
+        metrics.removed_volume_mm3 > min_vol_mm3,
+        "expected substantial rotary stock removal (> {min_vol_mm3:.0} mm³), got {:.1} mm³",
+        metrics.removed_volume_mm3
+    );
     Ok(())
 }
 
 // ── Wrapped 2D Rectangular Pocket ────────────────────────────────────────────────────────────────
 
 fn then_wrapped_2d_pocket_centerline_locked(world: &mut BddWorld) -> Result<(), StepError> {
-    let center_wcs = world
-        .cam_rotary
-        .wrap_pocket
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("wrap_pocket".to_string()))?
-        .center_wcs;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("wrapped pocket toolpath inspect failed: {e}"))
-        })?;
+    let center_wcs =
+        require_state!(world.cam_rotary.wrap_pocket.as_ref(), "wrap_pocket").center_wcs;
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, false))?,
+        "wrapped pocket toolpath inspect failed"
+    );
     verify_rotary_centerline_lock_report(&rep, RotaryAxisKind::XAxis, center_wcs, 1e-9)
 }
 
 fn then_wrapped_2d_pocket_span_and_radius(world: &mut BddWorld) -> Result<(), StepError> {
     let (center_z, pocket_arc_height_mm, tool_radius_mm, wrap_radius_mm, pocket_depth_mm) = {
-        let st = world
-            .cam_rotary
-            .wrap_pocket
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("wrap_pocket".to_string()))?;
+        let st = require_state!(world.cam_rotary.wrap_pocket.as_ref(), "wrap_pocket");
         (
             st.center_wcs.z,
             st.pocket_arc_height_mm,
@@ -402,17 +377,18 @@ fn then_wrapped_2d_pocket_span_and_radius(world: &mut BddWorld) -> Result<(), St
             st.pocket_depth_mm,
         )
     };
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("wrapped pocket toolpath inspect failed: {e}"))
-        })?;
-    let min_deg = rep.rotary_angle_min_deg.ok_or_else(|| {
-        StepError::Assertion("wrapped pocket missing rotary_angle_min_deg".to_string())
-    })?;
-    let max_deg = rep.rotary_angle_max_deg.ok_or_else(|| {
-        StepError::Assertion("wrapped pocket missing rotary_angle_max_deg".to_string())
-    })?;
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, false))?,
+        "wrapped pocket toolpath inspect failed"
+    );
+    let min_deg = require_step!(
+        rep.rotary_angle_min_deg,
+        "wrapped pocket missing rotary_angle_min_deg"
+    );
+    let max_deg = require_step!(
+        rep.rotary_angle_max_deg,
+        "wrapped pocket missing rotary_angle_max_deg"
+    );
     let min_r = rep
         .rotary_r_min_mm
         .unwrap_or_else(|| rep.summary.bounds_min_wcs[2] - center_z);
@@ -425,17 +401,15 @@ fn then_wrapped_2d_pocket_span_and_radius(world: &mut BddWorld) -> Result<(), St
 
     let expected_deg =
         ((0.5 * pocket_arc_height_mm - tool_radius_mm) / wrap_radius_mm).to_degrees();
-    if (max_deg - expected_deg).abs() >= 1.2 || (min_deg + expected_deg).abs() >= 1.2 {
-        return Err(StepError::Assertion(format!(
-            "expected wrapped angular span ±{expected_deg:.2}°, got [{min_deg:.2}°, {max_deg:.2}°]"
-        )));
-    }
+    ensure_step!(
+        (max_deg - expected_deg).abs() < 1.2 && (min_deg + expected_deg).abs() < 1.2,
+        "expected wrapped angular span ±{expected_deg:.2}°, got [{min_deg:.2}°, {max_deg:.2}°]"
+    );
     let expected_floor_r = wrap_radius_mm - pocket_depth_mm;
-    if (min_r - expected_floor_r).abs() >= 0.06 {
-        return Err(StepError::Assertion(format!(
-            "expected wrapped cut floor radius {expected_floor_r:.3} mm, got {min_r:.3} mm"
-        )));
-    }
+    ensure_step!(
+        (min_r - expected_floor_r).abs() < 0.06,
+        "expected wrapped cut floor radius {expected_floor_r:.3} mm, got {min_r:.3} mm"
+    );
     Ok(())
 }
 
@@ -446,32 +420,26 @@ fn then_wrapped_2d_pocket_removes_stock(world: &mut BddWorld) -> Result<(), Step
             drv.query_simulation_metrics(env, Some(setup_idx), false, false)
         })?
         .map_err(|e| StepError::Assertion(format!("query wrapped pocket metrics failed: {e}")))?;
-    if metrics.removed_volume_mm3 <= 300.0 {
-        return Err(StepError::Assertion(format!(
-            "expected > 300 mm³ removed by wrapped pocket, got {:.1}",
-            metrics.removed_volume_mm3
-        )));
-    }
+    ensure_step!(
+        metrics.removed_volume_mm3 > 300.0,
+        "expected > 300 mm³ removed by wrapped pocket, got {:.1}",
+        metrics.removed_volume_mm3
+    );
     Ok(())
 }
 
 // ── Indexed 3+1 Four Shaft Faces ─────────────────────────────────────────────────────────────────
 
 fn then_indexed_four_flats_angles(world: &mut BddWorld) -> Result<(), StepError> {
-    let expected_angles_deg = world
-        .cam_rotary
-        .indexed_four_flats
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("indexed_four_flats".to_string()))?
+    let expected_angles_deg = require_state!(world.cam_rotary.indexed_four_flats.as_ref())
         .expected_angles_deg
         .clone();
 
     for (idx, angle_deg) in expected_angles_deg.into_iter().enumerate() {
-        let rep = world
-            .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, idx, false))?
-            .map_err(|e| {
-                StepError::Assertion(format!("indexed op {idx} toolpath inspect failed: {e}"))
-            })?;
+        let rep = require_ok!(
+            world.query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, idx, false))?,
+            "indexed op {idx} toolpath inspect failed"
+        );
         world.record_observation(
             format!("indexed_op_{idx}.angle_deg"),
             format!(
@@ -486,20 +454,15 @@ fn then_indexed_four_flats_angles(world: &mut BddWorld) -> Result<(), StepError>
 
 fn then_indexed_four_flats_retracts(world: &mut BddWorld) -> Result<(), StepError> {
     let (count, safe_z_wcs) = {
-        let st = world
-            .cam_rotary
-            .indexed_four_flats
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("indexed_four_flats".to_string()))?;
+        let st = require_state!(world.cam_rotary.indexed_four_flats.as_ref());
         (st.expected_angles_deg.len(), st.safe_z_wcs)
     };
 
     for idx in 0..count {
-        let rep = world
-            .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, idx, false))?
-            .map_err(|e| {
-                StepError::Assertion(format!("indexed op {idx} toolpath inspect failed: {e}"))
-            })?;
+        let rep = require_ok!(
+            world.query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, idx, false))?,
+            "indexed op {idx} toolpath inspect failed"
+        );
         verify_indexed_rotary_retract_report(&rep, safe_z_wcs)?;
     }
     Ok(())
@@ -514,11 +477,10 @@ pub fn verify_simultaneous_4axis_off_centerline_report(
     axis: RotaryAxisKind,
     center_wcs: DVec3,
 ) -> Result<(), StepError> {
-    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "simultaneous 4-axis {axis:?} auto-tilt emitted zero cutting segments"
-        )));
-    }
+    ensure_step!(
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+        "simultaneous 4-axis {axis:?} auto-tilt emitted zero cutting segments"
+    );
     let bmin = rep.summary.bounds_min_wcs;
     let bmax = rep.summary.bounds_max_wcs;
     let max_abs_cross = match axis {
@@ -529,11 +491,10 @@ pub fn verify_simultaneous_4axis_off_centerline_report(
             .abs()
             .max((bmax[0] - center_wcs.x).abs()),
     };
-    if max_abs_cross <= 1.2 {
-        return Err(StepError::Assertion(format!(
-            "simultaneous 4-axis {axis:?} auto-tilt did not move off centerline: max cross={max_abs_cross:.3}"
-        )));
-    }
+    ensure_step!(
+        max_abs_cross > 1.2,
+        "simultaneous 4-axis {axis:?} auto-tilt did not move off centerline: max cross={max_abs_cross:.3}"
+    );
     Ok(())
 }
 
@@ -544,19 +505,17 @@ pub fn verify_fixed_lateral_offset_flowline_report(
     center_y: f64,
     lateral_offset_mm: f64,
 ) -> Result<(), StepError> {
-    if rep.summary.segment_count == 0 {
-        return Err(StepError::Assertion(
-            "fixed lateral offset flowline emitted 0 segments".to_string(),
-        ));
-    }
+    ensure_step!(
+        rep.summary.segment_count != 0,
+        "fixed lateral offset flowline emitted 0 segments"
+    );
     let expected_y = center_y + lateral_offset_mm;
     let min_y = rep.summary.bounds_min_wcs[1];
     let max_y = rep.summary.bounds_max_wcs[1];
-    if (min_y - expected_y).abs() >= 1e-6 || (max_y - expected_y).abs() >= 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "fixed lateral offset flowline did not stay at Y={expected_y:.3} (got [{min_y:.6}, {max_y:.6}])"
-        )));
-    }
+    ensure_step!(
+        (min_y - expected_y).abs() < 1e-6 && (max_y - expected_y).abs() < 1e-6,
+        "fixed lateral offset flowline did not stay at Y={expected_y:.3} (got [{min_y:.6}, {max_y:.6}])"
+    );
     Ok(())
 }
 
@@ -582,16 +541,14 @@ pub fn verify_simultaneous_4axis_off_centerline(
             max_d_cross = max_d_cross.max((c1 - c0).abs());
         }
     }
-    if max_abs_cross <= 1.2 {
-        return Err(StepError::Assertion(format!(
-            "simultaneous 4-axis {axis:?} auto-tilt did not move off centerline: max cross={max_abs_cross:.3}"
-        )));
-    }
-    if max_d_cross >= 2.5 {
-        return Err(StepError::Assertion(format!(
-            "smoothed cross-axis step too abrupt on {axis:?}: max |d_cross|={max_d_cross:.3}"
-        )));
-    }
+    ensure_step!(
+        max_abs_cross > 1.2,
+        "simultaneous 4-axis {axis:?} auto-tilt did not move off centerline: max cross={max_abs_cross:.3}"
+    );
+    ensure_step!(
+        max_d_cross < 2.5,
+        "smoothed cross-axis step too abrupt on {axis:?}: max |d_cross|={max_d_cross:.3}"
+    );
     Ok(())
 }
 
@@ -603,39 +560,31 @@ pub fn verify_fixed_lateral_offset_flowline(
     center_y: f64,
     lateral_offset_mm: f64,
 ) -> Result<(), StepError> {
-    if tp.segments_wcs.is_empty() {
-        return Err(StepError::Assertion(
-            "fixed lateral offset flowline emitted 0 segments".to_string(),
-        ));
-    }
+    ensure_step!(
+        !tp.segments_wcs.is_empty(),
+        "fixed lateral offset flowline emitted 0 segments"
+    );
     let expected_y = center_y + lateral_offset_mm;
-    if !tp
-        .segments_wcs
-        .iter()
-        .all(|s| (s.start_wcs.y - expected_y).abs() < 1e-6)
-    {
-        return Err(StepError::Assertion(format!(
-            "fixed lateral offset flowline did not stay at Y={expected_y:.3}"
-        )));
-    }
+    ensure_step!(
+        tp.segments_wcs
+            .iter()
+            .all(|s| (s.start_wcs.y - expected_y).abs() < 1e-6),
+        "fixed lateral offset flowline did not stay at Y={expected_y:.3}"
+    );
     Ok(())
 }
 
 fn then_rotary_4axis_helical_off_centerline(world: &mut BddWorld) -> Result<(), StepError> {
     let (axis, center_wcs) = {
-        let st = world
-            .cam_rotary
-            .rotary_4ax_single
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("rotary_4ax_single".to_string()))?;
+        let st = require_state!(world.cam_rotary.rotary_4ax_single.as_ref());
         (st.axis, st.resolved_rotary.center_wcs)
     };
     let setup_idx = world.active_setup_idx;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("4-axis auto-tilt spiral inspect failed: {e}"))
-        })?;
+    let rep = require_ok!(
+        world
+            .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?,
+        "4-axis auto-tilt spiral inspect failed"
+    );
     world.record_observation(
         "rotary_4ax.bounds_y_mm",
         format!(
@@ -648,14 +597,8 @@ fn then_rotary_4axis_helical_off_centerline(world: &mut BddWorld) -> Result<(), 
 
 fn then_rotary_4axis_helical_lateral_offset(world: &mut BddWorld) -> Result<(), StepError> {
     let (center_y, lateral_off) = {
-        let st = world
-            .cam_rotary
-            .rotary_4ax_single
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("rotary_4ax_single".to_string()))?;
-        let lateral_off = st
-            .lateral_offset_mm
-            .ok_or_else(|| StepError::MissingState("lateral_offset_mm".to_string()))?;
+        let st = require_state!(world.cam_rotary.rotary_4ax_single.as_ref());
+        let lateral_off = require_state!(st.lateral_offset_mm, "lateral_offset_mm");
         (st.resolved_rotary.center_wcs.y, lateral_off)
     };
     let setup_idx = world.active_setup_idx;

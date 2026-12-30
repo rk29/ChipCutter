@@ -82,13 +82,9 @@ fn then_waterline_adaptive_cusp_and_flats_verified(world: &mut BddWorld) -> Resu
         .cursor
         .op_params_by_tag(OpTag::WaterlineAdaptiveFlats)?
         .clone();
-    let flat_z = p_a
-        .flat_shelf_z_wcs
-        .ok_or_else(|| StepError::MissingState("flat_shelf_z_wcs".to_string()))?;
+    let flat_z = require_state!(p_a.flat_shelf_z_wcs, "flat_shelf_z_wcs");
     let z_top = p_a.cut_z_top_wcs.unwrap_or(0.0);
-    let max_step = p_a
-        .max_stepdown_mm
-        .ok_or_else(|| StepError::MissingState("max_stepdown_mm".to_string()))?;
+    let max_step = require_state!(p_a.max_stepdown_mm, "max_stepdown_mm");
 
     let rep_uniform = query_toolpath_inspection_ok(world, s_u, o_u, false)?;
     let rep_adaptive = query_toolpath_inspection_ok(world, s_a, o_a, false)?;
@@ -96,58 +92,51 @@ fn then_waterline_adaptive_cusp_and_flats_verified(world: &mut BddWorld) -> Resu
     let uniform_levels = &rep_uniform.distinct_z_levels_wcs;
     let adaptive_levels = &rep_adaptive.distinct_z_levels_wcs;
 
-    if uniform_levels.is_empty() {
-        return Err(StepError::Assertion(
-            "uniform non-flat 3D Waterline baseline emitted zero cutting Z levels".to_string(),
-        ));
-    }
-    if adaptive_levels.is_empty() {
-        return Err(StepError::Assertion(
-            "adaptive flat-detecting 3D Waterline op emitted zero cutting Z levels".to_string(),
-        ));
-    }
-    if uniform_levels.iter().any(|&z| (z - flat_z).abs() <= 0.30) {
-        return Err(StepError::Assertion(format!(
-            "uniform non-flat baseline unexpectedly landed near flat shelf Z={flat_z:.3} mm (levels={uniform_levels:?})"
-        )));
-    }
-    if adaptive_levels.len() < uniform_levels.len() + 3 {
-        return Err(StepError::Assertion(format!(
-            "adaptive flat-detecting 3D Waterline did not emit enough refined Z levels vs uniform baseline: adaptive={} ({adaptive_levels:?}) vs uniform={} ({uniform_levels:?})",
-            adaptive_levels.len(),
-            uniform_levels.len(),
-        )));
-    }
+    ensure_step!(
+        !uniform_levels.is_empty(),
+        "uniform non-flat 3D Waterline baseline emitted zero cutting Z levels"
+    );
+    ensure_step!(
+        !adaptive_levels.is_empty(),
+        "adaptive flat-detecting 3D Waterline op emitted zero cutting Z levels"
+    );
+    ensure_step!(
+        !uniform_levels.iter().any(|&z| (z - flat_z).abs() <= 0.30),
+        "uniform non-flat baseline unexpectedly landed near flat shelf Z={flat_z:.3} mm (levels={uniform_levels:?})"
+    );
+    ensure_step!(
+        adaptive_levels.len() >= uniform_levels.len() + 3,
+        "adaptive flat-detecting 3D Waterline did not emit enough refined Z levels vs uniform baseline: adaptive={} ({adaptive_levels:?}) vs uniform={} ({uniform_levels:?})",
+        adaptive_levels.len(),
+        uniform_levels.len()
+    );
 
     let upper_levels: Vec<f64> = adaptive_levels
         .iter()
         .copied()
         .filter(|&z| z > flat_z + 0.10 && z < z_top - 1e-4)
         .collect();
-    if upper_levels.len() < 3 {
-        return Err(StepError::Assertion(format!(
-            "adaptive 3D Waterline expected >= 3 refined Z levels on the shallow upper slope above Z={flat_z:.2} mm, got {upper_levels:?}"
-        )));
-    }
+    ensure_step!(
+        upper_levels.len() >= 3,
+        "adaptive 3D Waterline expected >= 3 refined Z levels on the shallow upper slope above Z={flat_z:.2} mm, got {upper_levels:?}"
+    );
     let min_upper_gap = upper_levels
         .windows(2)
         .map(|w| (w[0] - w[1]).abs())
         .fold(f64::INFINITY, f64::min);
-    if min_upper_gap >= 0.60 * max_step {
-        return Err(StepError::Assertion(format!(
-            "adaptive 3D Waterline did not subdivide shallow slope spacing below 60% of max_stepdown ({max_step:.2} mm): min_gap={min_upper_gap:.3} mm"
-        )));
-    }
+    ensure_step!(
+        min_upper_gap < 0.60 * max_step,
+        "adaptive 3D Waterline did not subdivide shallow slope spacing below 60% of max_stepdown ({max_step:.2} mm): min_gap={min_upper_gap:.3} mm"
+    );
 
     let nearest_flat_err = adaptive_levels
         .iter()
         .map(|&z| (z - flat_z).abs())
         .fold(f64::INFINITY, f64::min);
-    if nearest_flat_err > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "flat-detecting 3D Waterline missed horizontal flat plateau Z={flat_z:.3} mm (nearest error={nearest_flat_err:.3} mm, levels={adaptive_levels:?})"
-        )));
-    }
+    ensure_step!(
+        nearest_flat_err <= 0.05,
+        "flat-detecting 3D Waterline missed horizontal flat plateau Z={flat_z:.3} mm (nearest error={nearest_flat_err:.3} mm, levels={adaptive_levels:?})"
+    );
     Ok(())
 }
 
@@ -160,32 +149,24 @@ fn then_waterline_even_stepdown_verified(world: &mut BddWorld) -> Result<(), Ste
         .op_params_by_tag(OpTag::WaterlineUniformEven)?
         .clone();
     let z_top = p_e.cut_z_top_wcs.unwrap_or(0.0);
-    let z_bottom = p_e
-        .cut_z_bottom_wcs
-        .ok_or_else(|| StepError::MissingState("cut_z_bottom_wcs".to_string()))?;
-    let max_step = p_e
-        .max_stepdown_mm
-        .ok_or_else(|| StepError::MissingState("max_stepdown_mm".to_string()))?;
-    let level_count = p_e
-        .expected_level_count
-        .ok_or_else(|| StepError::MissingState("expected_level_count".to_string()))?;
+    let z_bottom = require_state!(p_e.cut_z_bottom_wcs, "cut_z_bottom_wcs");
+    let max_step = require_state!(p_e.max_stepdown_mm, "max_stepdown_mm");
+    let level_count = require_state!(p_e.expected_level_count, "expected_level_count");
 
     let rep = query_toolpath_inspection_ok(world, s_e, o_e, false)?;
     let even_levels = &rep.distinct_z_levels_wcs;
-    if even_levels.len() != level_count || even_levels.len() < 3 {
-        return Err(StepError::Assertion(format!(
-            "even-stepdown 3D Waterline expected {level_count} Z levels, got {} ({even_levels:?})",
-            even_levels.len()
-        )));
-    }
+    ensure_step!(
+        even_levels.len() == level_count && even_levels.len() >= 3,
+        "even-stepdown 3D Waterline expected {level_count} Z levels, got {} ({even_levels:?})",
+        even_levels.len()
+    );
     let expected_even_gap = (z_top - z_bottom) / level_count as f64;
     let even_gaps = consecutive_z_gaps(z_top, even_levels);
     for (idx, &g) in even_gaps.iter().enumerate() {
-        if (g - expected_even_gap).abs() > 0.03 || g > max_step + 0.03 {
-            return Err(StepError::Assertion(format!(
-                "even-stepdown 3D Waterline gap[{idx}] = {g:.4} mm diverged from equal spacing {expected_even_gap:.4} mm (max_step={max_step:.3} mm, gaps={even_gaps:?})"
-            )));
-        }
+        ensure_step!(
+            (g - expected_even_gap).abs() <= 0.03 && g <= max_step + 0.03,
+            "even-stepdown 3D Waterline gap[{idx}] = {g:.4} mm diverged from equal spacing {expected_even_gap:.4} mm (max_step={max_step:.3} mm, gaps={even_gaps:?})"
+        );
     }
     Ok(())
 }
@@ -197,41 +178,32 @@ fn then_waterline_uneven_stepdown_verified(world: &mut BddWorld) -> Result<(), S
         .op_params_by_tag(OpTag::WaterlineUniformUneven)?
         .clone();
     let z_top = p_u.cut_z_top_wcs.unwrap_or(0.0);
-    let max_step = p_u
-        .max_stepdown_mm
-        .ok_or_else(|| StepError::MissingState("max_stepdown_mm".to_string()))?;
-    let rem_step = p_u
-        .remainder_stepdown_mm
-        .ok_or_else(|| StepError::MissingState("remainder_stepdown_mm".to_string()))?;
-    let level_count = p_u
-        .expected_level_count
-        .ok_or_else(|| StepError::MissingState("expected_level_count".to_string()))?;
+    let max_step = require_state!(p_u.max_stepdown_mm, "max_stepdown_mm");
+    let rem_step = require_state!(p_u.remainder_stepdown_mm, "remainder_stepdown_mm");
+    let level_count = require_state!(p_u.expected_level_count, "expected_level_count");
 
     let rep = query_toolpath_inspection_ok(world, s_u, o_u, false)?;
     let uneven_levels = &rep.distinct_z_levels_wcs;
-    if uneven_levels.len() != level_count || uneven_levels.len() < 3 {
-        return Err(StepError::Assertion(format!(
-            "uneven-stepdown 3D Waterline expected {level_count} Z levels, got {} ({uneven_levels:?})",
-            uneven_levels.len()
-        )));
-    }
+    ensure_step!(
+        uneven_levels.len() == level_count && uneven_levels.len() >= 3,
+        "uneven-stepdown 3D Waterline expected {level_count} Z levels, got {} ({uneven_levels:?})",
+        uneven_levels.len()
+    );
     let uneven_gaps = consecutive_z_gaps(z_top, uneven_levels);
     let upper_count = uneven_gaps.len().saturating_sub(1);
     for (idx, &g) in uneven_gaps[..upper_count].iter().enumerate() {
-        if (g - max_step).abs() > 0.03 {
-            return Err(StepError::Assertion(format!(
-                "uneven-stepdown 3D Waterline upper gap[{idx}] = {g:.4} mm != max_stepdown {max_step:.4} mm (gaps={uneven_gaps:?})"
-            )));
-        }
+        ensure_approx_eq!(
+            g,
+            max_step,
+            0.03,
+            "uneven-stepdown 3D Waterline upper gap[{idx}] = {g:.4} mm != max_stepdown {max_step:.4} mm (gaps={uneven_gaps:?})"
+        );
     }
-    let final_gap = *uneven_gaps
-        .last()
-        .ok_or_else(|| StepError::Assertion("missing final uneven Z gap".to_string()))?;
-    if (final_gap - rem_step).abs() > 0.03 || final_gap >= max_step - 0.20 {
-        return Err(StepError::Assertion(format!(
-            "uneven-stepdown 3D Waterline final remainder gap = {final_gap:.4} mm != expected {rem_step:.4} mm (must be strictly < max_step {max_step:.3} mm)"
-        )));
-    }
+    let final_gap = *require_step!(uneven_gaps.last(), "missing final uneven Z gap");
+    ensure_step!(
+        (final_gap - rem_step).abs() <= 0.03 && final_gap < max_step - 0.20,
+        "uneven-stepdown 3D Waterline final remainder gap = {final_gap:.4} mm != expected {rem_step:.4} mm (must be strictly < max_step {max_step:.3} mm)"
+    );
     Ok(())
 }
 
@@ -248,11 +220,10 @@ pub fn verify_waterline_excluded_slope_error(errors: &[(String, String)]) -> Res
             || lower_msg.contains("produced no");
         is_empty_diag && (lower_scope.contains("waterline") || lower_msg.contains("waterline"))
     });
-    if !has_empty_err {
-        return Err(StepError::Assertion(format!(
-            "expected actionable EmptyToolpath error for excluded-slope-band 3D Waterline, got: {errors:?}"
-        )));
-    }
+    ensure_step!(
+        has_empty_err,
+        "expected actionable EmptyToolpath error for excluded-slope-band 3D Waterline, got: {errors:?}"
+    );
     Ok(())
 }
 
@@ -268,9 +239,7 @@ fn then_waterline_steep_walls_only_verified(world: &mut BddWorld) -> Result<(), 
         .op_params_by_tag(OpTag::WaterlineSteepOnly)?
         .clone();
     let features = world.cursor.require_model_features()?.clone();
-    let [_r_base, r_mid, r_top, _shelf_h, slope_h] = features
-        .stepped_dome_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_dome_spec".to_string()))?;
+    let [_r_base, r_mid, r_top, _shelf_h, slope_h] = require_state!(features.stepped_dome_spec);
     let min_slope_deg = p.min_slope_deg.unwrap_or(55.0);
     let flat_shelf_z = p.flat_shelf_z_wcs.unwrap_or(-slope_h);
 
@@ -282,27 +251,24 @@ fn then_waterline_steep_walls_only_verified(world: &mut BddWorld) -> Result<(), 
 
     let rep = query_toolpath_inspection_ok(world, s_idx, o_idx, false)?;
     let levels = &rep.distinct_z_levels_wcs;
-    if levels.is_empty() {
-        return Err(StepError::Assertion(
-            "steep-walls-only 3D Waterline produced zero cutting Z levels".to_string(),
-        ));
-    }
+    ensure_step!(
+        !levels.is_empty(),
+        "steep-walls-only 3D Waterline produced zero cutting Z levels"
+    );
     let shallow_violations: Vec<f64> = levels
         .iter()
         .copied()
         .filter(|&z| z > shallow_crown_limit)
         .collect();
-    if !shallow_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "steep-walls-only 3D Waterline emitted shallow crown cutting pass(es) above Z={shallow_crown_limit:.2} mm: {shallow_violations:?}"
-        )));
-    }
+    ensure_step!(
+        shallow_violations.is_empty(),
+        "steep-walls-only 3D Waterline emitted shallow crown cutting pass(es) above Z={shallow_crown_limit:.2} mm: {shallow_violations:?}"
+    );
     let steep_skirt_levels = levels.iter().filter(|&&z| z < flat_shelf_z - 0.10).count();
-    if steep_skirt_levels < 2 {
-        return Err(StepError::Assertion(format!(
-            "steep-walls-only 3D Waterline expected >= 2 cutting Z levels on the steep vertical skirt below Z={flat_shelf_z:.2} mm, got {steep_skirt_levels} (levels={levels:?})"
-        )));
-    }
+    ensure_step!(
+        steep_skirt_levels >= 2,
+        "steep-walls-only 3D Waterline expected >= 2 cutting Z levels on the steep vertical skirt below Z={flat_shelf_z:.2} mm, got {steep_skirt_levels} (levels={levels:?})"
+    );
     Ok(())
 }
 
@@ -311,32 +277,30 @@ fn then_waterline_steep_walls_only_verified(world: &mut BddWorld) -> Result<(), 
 fn then_waterline_by_level_climb_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let (s_lvl, o_lvl) = world.cursor.op_by_tag(OpTag::WaterlineByLevelClimb)?;
     let features = world.cursor.require_model_features()?.clone();
-    let [_px, _py, sep_half, _bhx, _bhy, _base_h, _boss_h] = features
-        .dual_boss_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.dual_boss_spec".to_string()))?;
+    let [_px, _py, sep_half, _bhx, _bhy, _base_h, _boss_h] =
+        require_state!(features.dual_boss_spec);
 
     let rep = query_toolpath_inspection_ok(world, s_lvl, o_lvl, false)?;
     let cut_moves = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if rep.distinct_z_level_count < 3 || cut_moves < 6 {
-        return Err(StepError::Assertion(format!(
-            "ByLevel Climb 3D Waterline expected >= 3 Z levels and >= 6 cut moves, got {} levels / {cut_moves} cut moves",
-            rep.distinct_z_level_count
-        )));
-    }
-    if rep.cutting_bounds_min_wcs[0] >= -sep_half || rep.cutting_bounds_max_wcs[0] <= sep_half {
-        return Err(StepError::Assertion(format!(
-            "ByLevel Climb 3D Waterline X bounds [{:.2}..{:.2}] did not cut both bosses at ±{sep_half:.2}",
-            rep.cutting_bounds_min_wcs[0], rep.cutting_bounds_max_wcs[0]
-        )));
-    }
+    ensure_step!(
+        rep.distinct_z_level_count >= 3 && cut_moves >= 6,
+        "ByLevel Climb 3D Waterline expected >= 3 Z levels and >= 6 cut moves, got {} levels / {cut_moves} cut moves",
+        rep.distinct_z_level_count
+    );
+    ensure_step!(
+        rep.cutting_bounds_min_wcs[0] < -sep_half && rep.cutting_bounds_max_wcs[0] > sep_half,
+        "ByLevel Climb 3D Waterline X bounds [{:.2}..{:.2}] did not cut both bosses at ±{sep_half:.2}",
+        rep.cutting_bounds_min_wcs[0],
+        rep.cutting_bounds_max_wcs[0]
+    );
     // External boss Climb winding is CW; `ToolpathInspectionReport` scores CCW as `climb` for
     // non-Contour2D ops, so CW external boss chains report >= 80% `conventional_cutting_share_pct`.
-    if rep.conventional_cutting_share_pct < 80.0 {
-        return Err(StepError::Assertion(format!(
-            "ByLevel Climb 3D Waterline external boss passes did not wind consistently CW: cw_share={:.1}% (ccw_share={:.1}%)",
-            rep.conventional_cutting_share_pct, rep.climb_cutting_share_pct
-        )));
-    }
+    ensure_step!(
+        rep.conventional_cutting_share_pct >= 80.0,
+        "ByLevel Climb 3D Waterline external boss passes did not wind consistently CW: cw_share={:.1}% (ccw_share={:.1}%)",
+        rep.conventional_cutting_share_pct,
+        rep.climb_cutting_share_pct
+    );
     Ok(())
 }
 
@@ -347,31 +311,29 @@ fn then_waterline_by_depth_region_conventional_verified(
         .cursor
         .op_by_tag(OpTag::WaterlineByDepthRegionConventional)?;
     let features = world.cursor.require_model_features()?.clone();
-    let [_px, _py, sep_half, _bhx, _bhy, _base_h, _boss_h] = features
-        .dual_boss_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.dual_boss_spec".to_string()))?;
+    let [_px, _py, sep_half, _bhx, _bhy, _base_h, _boss_h] =
+        require_state!(features.dual_boss_spec);
 
     let rep = query_toolpath_inspection_ok(world, s_dep, o_dep, false)?;
     let cut_moves = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if rep.distinct_z_level_count < 3 || cut_moves < 6 {
-        return Err(StepError::Assertion(format!(
-            "ByDepthRegion Conventional 3D Waterline expected >= 3 Z levels and >= 6 cut moves, got {} levels / {cut_moves} cut moves",
-            rep.distinct_z_level_count
-        )));
-    }
-    if rep.cutting_bounds_min_wcs[0] >= -sep_half || rep.cutting_bounds_max_wcs[0] <= sep_half {
-        return Err(StepError::Assertion(format!(
-            "ByDepthRegion Conventional 3D Waterline X bounds [{:.2}..{:.2}] did not cut both bosses at ±{sep_half:.2}",
-            rep.cutting_bounds_min_wcs[0], rep.cutting_bounds_max_wcs[0]
-        )));
-    }
+    ensure_step!(
+        rep.distinct_z_level_count >= 3 && cut_moves >= 6,
+        "ByDepthRegion Conventional 3D Waterline expected >= 3 Z levels and >= 6 cut moves, got {} levels / {cut_moves} cut moves",
+        rep.distinct_z_level_count
+    );
+    ensure_step!(
+        rep.cutting_bounds_min_wcs[0] < -sep_half && rep.cutting_bounds_max_wcs[0] > sep_half,
+        "ByDepthRegion Conventional 3D Waterline X bounds [{:.2}..{:.2}] did not cut both bosses at ±{sep_half:.2}",
+        rep.cutting_bounds_min_wcs[0],
+        rep.cutting_bounds_max_wcs[0]
+    );
     // External boss Conventional winding is CCW, reported as `climb_cutting_share_pct` >= 80%.
-    if rep.climb_cutting_share_pct < 80.0 {
-        return Err(StepError::Assertion(format!(
-            "ByDepthRegion Conventional 3D Waterline external boss passes did not wind consistently CCW: ccw_share={:.1}% (cw_share={:.1}%)",
-            rep.climb_cutting_share_pct, rep.conventional_cutting_share_pct
-        )));
-    }
+    ensure_step!(
+        rep.climb_cutting_share_pct >= 80.0,
+        "ByDepthRegion Conventional 3D Waterline external boss passes did not wind consistently CCW: ccw_share={:.1}% (cw_share={:.1}%)",
+        rep.climb_cutting_share_pct,
+        rep.conventional_cutting_share_pct
+    );
     Ok(())
 }
 
@@ -389,11 +351,10 @@ pub fn verify_waterline_ramped_inside_silhouette(
     let max_abs_y = cutting_bounds_min_wcs[1]
         .abs()
         .max(cutting_bounds_max_wcs[1].abs());
-    if max_abs_x > max_inside_r + 0.15 || max_abs_y > max_inside_r + 0.15 {
-        return Err(StepError::Assertion(format!(
-            "ramped 3D Waterline cutting extents ({max_abs_x:.2}, {max_abs_y:.2}) exceeded ModelSilhouette ToolInside radius {max_inside_r:.2} mm"
-        )));
-    }
+    ensure_step!(
+        max_abs_x <= max_inside_r + 0.15 && max_abs_y <= max_inside_r + 0.15,
+        "ramped 3D Waterline cutting extents ({max_abs_x:.2}, {max_abs_y:.2}) exceeded ModelSilhouette ToolInside radius {max_inside_r:.2} mm"
+    );
     Ok(())
 }
 
@@ -402,11 +363,10 @@ pub fn verify_waterline_ramped_stock_allowance(
     distinct_z_level_count: usize,
     total_cut_moves: usize,
 ) -> Result<(), StepError> {
-    if distinct_z_level_count < 2 || total_cut_moves == 0 {
-        return Err(StepError::Assertion(format!(
-            "ramped 3D Waterline expected >= 2 cutting Z levels with cutting moves, got levels={distinct_z_level_count} cuts={total_cut_moves}"
-        )));
-    }
+    ensure_step!(
+        distinct_z_level_count >= 2 && total_cut_moves != 0,
+        "ramped 3D Waterline expected >= 2 cutting Z levels with cutting moves, got levels={distinct_z_level_count} cuts={total_cut_moves}"
+    );
     Ok(())
 }
 
@@ -415,18 +375,16 @@ pub fn verify_waterline_ramped_descents(
     ramp_move_count: usize,
     detected_entry_modes: &[DetectedEntryMode],
 ) -> Result<(), StepError> {
-    if ramp_move_count < 3
-        || !detected_entry_modes.iter().any(|m| {
-            matches!(
-                m,
-                DetectedEntryMode::LinearRamp | DetectedEntryMode::HelicalRamp
-            )
-        })
-    {
-        return Err(StepError::Assertion(format!(
-            "ramped 3D Waterline expected contour-following ramp descents (ramps >= 3), got ramps={ramp_move_count} modes={detected_entry_modes:?}"
-        )));
-    }
+    ensure_step!(
+        ramp_move_count >= 3
+            && detected_entry_modes.iter().any(|m| {
+                matches!(
+                    m,
+                    DetectedEntryMode::LinearRamp | DetectedEntryMode::HelicalRamp
+                )
+            }),
+        "ramped 3D Waterline expected contour-following ramp descents (ramps >= 3), got ramps={ramp_move_count} modes={detected_entry_modes:?}"
+    );
     Ok(())
 }
 
@@ -439,9 +397,7 @@ fn then_waterline_ramped_inside_silhouette_verified(world: &mut BddWorld) -> Res
         .op_params_by_tag(OpTag::WaterlineRampedStockAllowance)?
         .clone();
     let features = world.cursor.require_model_features()?.clone();
-    let dome_r = features
-        .outer_radius_mm
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.outer_radius_mm".to_string()))?;
+    let dome_r = require_state!(features.outer_radius_mm, "ModelFeatures.outer_radius_mm");
     let tool_r = p.tool_radius_mm.unwrap_or(3.0);
     let rep = query_toolpath_inspection_ok(world, s_idx, o_idx, false)?;
     verify_waterline_ramped_inside_silhouette(
@@ -518,58 +474,49 @@ mod tests {
         let uniform_levels = collect_finish_z_levels_desc(tp_uniform);
         let adaptive_levels = collect_finish_z_levels_desc(tp_adaptive);
 
-        if uniform_levels.is_empty() {
-            return Err(StepError::Assertion(
-                "uniform non-flat 3D Waterline baseline emitted zero cutting Z levels".to_string(),
-            ));
-        }
-        if adaptive_levels.is_empty() {
-            return Err(StepError::Assertion(
-                "adaptive flat-detecting 3D Waterline op emitted zero cutting Z levels".to_string(),
-            ));
-        }
-        if uniform_levels
-            .iter()
-            .any(|&z| (z - expected_flat_z_wcs).abs() <= 0.30)
-        {
-            return Err(StepError::Assertion(format!(
-                "uniform non-flat baseline unexpectedly landed near flat shelf Z={expected_flat_z_wcs:.3} mm"
-            )));
-        }
-        if adaptive_levels.len() < uniform_levels.len() + 3 {
-            return Err(StepError::Assertion(
-                "adaptive flat-detecting 3D Waterline did not emit enough refined Z levels vs uniform baseline".to_string(),
-            ));
-        }
+        ensure_step!(
+            !uniform_levels.is_empty(),
+            "uniform non-flat 3D Waterline baseline emitted zero cutting Z levels"
+        );
+        ensure_step!(
+            !adaptive_levels.is_empty(),
+            "adaptive flat-detecting 3D Waterline op emitted zero cutting Z levels"
+        );
+        ensure_step!(
+            !(uniform_levels
+                .iter()
+                .any(|&z| (z - expected_flat_z_wcs).abs() <= 0.30)),
+            "uniform non-flat baseline unexpectedly landed near flat shelf Z={expected_flat_z_wcs:.3} mm"
+        );
+        ensure_step!(
+            adaptive_levels.len() >= uniform_levels.len() + 3,
+            "adaptive flat-detecting 3D Waterline did not emit enough refined Z levels vs uniform baseline"
+        );
         let upper_levels: Vec<f64> = adaptive_levels
             .iter()
             .copied()
             .filter(|&z| z > expected_flat_z_wcs + 0.10 && z < z_top_wcs - 1e-4)
             .collect();
-        if upper_levels.len() < 3 {
-            return Err(StepError::Assertion(
-                "adaptive 3D Waterline expected >= 3 refined Z levels on the shallow upper slope"
-                    .to_string(),
-            ));
-        }
+        ensure_step!(
+            upper_levels.len() >= 3,
+            "adaptive 3D Waterline expected >= 3 refined Z levels on the shallow upper slope"
+        );
         let min_upper_gap = upper_levels
             .windows(2)
             .map(|w| (w[0] - w[1]).abs())
             .fold(f64::INFINITY, f64::min);
-        if min_upper_gap >= 0.60 * max_stepdown_mm {
-            return Err(StepError::Assertion(
-                "adaptive 3D Waterline did not subdivide shallow slope spacing below 60% of max_stepdown".to_string(),
-            ));
-        }
+        ensure_step!(
+            min_upper_gap < 0.60 * max_stepdown_mm,
+            "adaptive 3D Waterline did not subdivide shallow slope spacing below 60% of max_stepdown"
+        );
         let nearest_flat_err = adaptive_levels
             .iter()
             .map(|&z| (z - expected_flat_z_wcs).abs())
             .fold(f64::INFINITY, f64::min);
-        if nearest_flat_err > 0.05 {
-            return Err(StepError::Assertion(format!(
-                "flat-detecting 3D Waterline missed horizontal flat plateau Z={expected_flat_z_wcs:.3} mm"
-            )));
-        }
+        ensure_step!(
+            nearest_flat_err <= 0.05,
+            "flat-detecting 3D Waterline missed horizontal flat plateau Z={expected_flat_z_wcs:.3} mm"
+        );
         Ok(())
     }
 
@@ -581,20 +528,18 @@ mod tests {
         expected_level_count: usize,
     ) -> Result<(), StepError> {
         let even_levels = collect_finish_z_levels_desc(tp_even);
-        if even_levels.len() != expected_level_count || even_levels.len() < 3 {
-            return Err(StepError::Assertion(format!(
-                "even-stepdown 3D Waterline expected {expected_level_count} Z levels, got {}",
-                even_levels.len()
-            )));
-        }
+        ensure_step!(
+            even_levels.len() == expected_level_count && even_levels.len() >= 3,
+            "even-stepdown 3D Waterline expected {expected_level_count} Z levels, got {}",
+            even_levels.len()
+        );
         let expected_even_gap = (z_top_wcs - z_bottom_wcs) / expected_level_count as f64;
         let even_gaps = consecutive_z_gaps(z_top_wcs, &even_levels);
         for (idx, &g) in even_gaps.iter().enumerate() {
-            if (g - expected_even_gap).abs() > 1e-3 || g > max_stepdown_mm + 1e-3 {
-                return Err(StepError::Assertion(format!(
-                    "even-stepdown 3D Waterline gap[{idx}] = {g:.4} mm diverged from equal spacing {expected_even_gap:.4} mm"
-                )));
-            }
+            ensure_step!(
+                (g - expected_even_gap).abs() <= 1e-3 && g <= max_stepdown_mm + 1e-3,
+                "even-stepdown 3D Waterline gap[{idx}] = {g:.4} mm diverged from equal spacing {expected_even_gap:.4} mm"
+            );
         }
         Ok(())
     }
@@ -607,29 +552,26 @@ mod tests {
         expected_level_count: usize,
     ) -> Result<(), StepError> {
         let uneven_levels = collect_finish_z_levels_desc(tp_uneven);
-        if uneven_levels.len() != expected_level_count || uneven_levels.len() < 3 {
-            return Err(StepError::Assertion(format!(
-                "uneven-stepdown 3D Waterline expected {expected_level_count} Z levels, got {}",
-                uneven_levels.len()
-            )));
-        }
+        ensure_step!(
+            uneven_levels.len() == expected_level_count && uneven_levels.len() >= 3,
+            "uneven-stepdown 3D Waterline expected {expected_level_count} Z levels, got {}",
+            uneven_levels.len()
+        );
         let uneven_gaps = consecutive_z_gaps(z_top_wcs, &uneven_levels);
         let upper_count = uneven_gaps.len().saturating_sub(1);
         for (idx, &g) in uneven_gaps[..upper_count].iter().enumerate() {
-            if (g - max_stepdown_mm).abs() > 1e-3 {
-                return Err(StepError::Assertion(format!(
-                    "uneven-stepdown 3D Waterline upper gap[{idx}] = {g:.4} mm != max_stepdown {max_stepdown_mm:.4} mm"
-                )));
-            }
+            ensure_approx_eq!(
+                g,
+                max_stepdown_mm,
+                1e-3,
+                "uneven-stepdown 3D Waterline upper gap[{idx}] = {g:.4} mm != max_stepdown {max_stepdown_mm:.4} mm"
+            );
         }
-        let final_gap = *uneven_gaps
-            .last()
-            .ok_or_else(|| StepError::Assertion("missing final uneven Z gap".to_string()))?;
-        if (final_gap - expected_remainder_mm).abs() > 1e-3 || final_gap >= max_stepdown_mm - 0.20 {
-            return Err(StepError::Assertion(format!(
-                "uneven-stepdown 3D Waterline final remainder gap = {final_gap:.4} mm != expected {expected_remainder_mm:.4} mm"
-            )));
-        }
+        let final_gap = *require_step!(uneven_gaps.last(), "missing final uneven Z gap");
+        ensure_step!(
+            (final_gap - expected_remainder_mm).abs() <= 1e-3 && final_gap < max_stepdown_mm - 0.20,
+            "uneven-stepdown 3D Waterline final remainder gap = {final_gap:.4} mm != expected {expected_remainder_mm:.4} mm"
+        );
         Ok(())
     }
 
@@ -665,25 +607,22 @@ mod tests {
         flat_shelf_z_wcs: f64,
     ) -> Result<(), StepError> {
         let levels = collect_finish_z_levels_desc(tp_steep);
-        if levels.is_empty() {
-            return Err(StepError::Assertion(
-                "steep-walls-only 3D Waterline produced zero cutting Z levels".to_string(),
-            ));
-        }
-        if levels.iter().any(|&z| z > shallow_crown_z_limit_wcs) {
-            return Err(StepError::Assertion(format!(
-                "steep-walls-only 3D Waterline emitted shallow crown cutting pass(es) above Z={shallow_crown_z_limit_wcs:.2} mm"
-            )));
-        }
+        ensure_step!(
+            !levels.is_empty(),
+            "steep-walls-only 3D Waterline produced zero cutting Z levels"
+        );
+        ensure_step!(
+            !levels.iter().any(|&z| z > shallow_crown_z_limit_wcs),
+            "steep-walls-only 3D Waterline emitted shallow crown cutting pass(es) above Z={shallow_crown_z_limit_wcs:.2} mm"
+        );
         let steep_skirt_levels = levels
             .iter()
             .filter(|&&z| z < flat_shelf_z_wcs - 0.10)
             .count();
-        if steep_skirt_levels < 2 {
-            return Err(StepError::Assertion(
-                "steep-walls-only 3D Waterline expected >= 2 cutting Z levels on the steep vertical skirt".to_string(),
-            ));
-        }
+        ensure_step!(
+            steep_skirt_levels >= 2,
+            "steep-walls-only 3D Waterline expected >= 2 cutting Z levels on the steep vertical skirt"
+        );
         Ok(())
     }
 
@@ -800,30 +739,25 @@ mod tests {
     ) -> Result<(), StepError> {
         let level_passes = extract_dual_boss_passes(tp_by_level_climb, boss_sep_half_mm)?;
         let level_zs = distinct_pass_zs(&level_passes);
-        if level_zs.len() < 3 || level_passes.len() < 6 {
-            return Err(StepError::Assertion(
-                "ByLevel Climb 3D Waterline expected >= 3 Z levels and >= 6 boss passes"
-                    .to_string(),
-            ));
-        }
+        ensure_step!(
+            level_zs.len() >= 3 && level_passes.len() >= 6,
+            "ByLevel Climb 3D Waterline expected >= 3 Z levels and >= 6 boss passes"
+        );
         for w in level_passes.windows(2) {
-            if w[1].z_wcs > w[0].z_wcs + 1e-3 {
-                return Err(StepError::Assertion(
-                    "ByLevel 3D Waterline climbed back up in Z".to_string(),
-                ));
-            }
+            ensure_step!(
+                w[1].z_wcs <= w[0].z_wcs + 1e-3,
+                "ByLevel 3D Waterline climbed back up in Z"
+            );
         }
-        if count_boss_switches(&level_passes) < level_zs.len() {
-            return Err(StepError::Assertion(
-                "ByLevel 3D Waterline did not switch bosses at each Z level".to_string(),
-            ));
-        }
+        ensure_step!(
+            count_boss_switches(&level_passes) >= level_zs.len(),
+            "ByLevel 3D Waterline did not switch bosses at each Z level"
+        );
         for pass in &level_passes {
-            if pass.signed_swept_angle_rad > -0.95 * TAU {
-                return Err(StepError::Assertion(
-                    "ByLevel Climb boss pass did not wind CW".to_string(),
-                ));
-            }
+            ensure_step!(
+                pass.signed_swept_angle_rad <= -0.95 * TAU,
+                "ByLevel Climb boss pass did not wind CW"
+            );
         }
         Ok(())
     }
@@ -834,23 +768,19 @@ mod tests {
     ) -> Result<(), StepError> {
         let depth_passes = extract_dual_boss_passes(tp_by_depth_conv, boss_sep_half_mm)?;
         let depth_zs = distinct_pass_zs(&depth_passes);
-        if depth_zs.len() < 3 || depth_passes.len() < 6 {
-            return Err(StepError::Assertion(
-                "ByDepthRegion Conventional 3D Waterline expected >= 3 Z levels and >= 6 passes"
-                    .to_string(),
-            ));
-        }
-        if count_boss_switches(&depth_passes) != 1 {
-            return Err(StepError::Assertion(
-                "ByDepthRegion 3D Waterline expected exactly 1 boss switch".to_string(),
-            ));
-        }
+        ensure_step!(
+            depth_zs.len() >= 3 && depth_passes.len() >= 6,
+            "ByDepthRegion Conventional 3D Waterline expected >= 3 Z levels and >= 6 passes"
+        );
+        ensure_step!(
+            count_boss_switches(&depth_passes) == 1,
+            "ByDepthRegion 3D Waterline expected exactly 1 boss switch"
+        );
         for pass in &depth_passes {
-            if pass.signed_swept_angle_rad < 0.95 * TAU {
-                return Err(StepError::Assertion(
-                    "ByDepthRegion Conventional boss pass did not wind CCW".to_string(),
-                ));
-            }
+            ensure_step!(
+                pass.signed_swept_angle_rad >= 0.95 * TAU,
+                "ByDepthRegion Conventional boss pass did not wind CCW"
+            );
         }
         Ok(())
     }
@@ -897,18 +827,16 @@ mod tests {
             if is_cut || is_ramp {
                 for pt in [seg.start_wcs, seg.sample_point(0.5), seg.end_wcs] {
                     let r_xy = pt.x.hypot(pt.y);
-                    if r_xy > max_inside_r + 0.15 {
-                        return Err(StepError::Assertion(
-                            "3D Waterline exceeded ModelSilhouette ToolInside radius".to_string(),
-                        ));
-                    }
+                    ensure_step!(
+                        r_xy <= max_inside_r + 0.15,
+                        "3D Waterline exceeded ModelSilhouette ToolInside radius"
+                    );
                     let eff_r = (r_xy - radial_stl_mm).max(0.0);
                     let eff_dz = (pt.z + tool_r_mm - axial_stl_mm) - dome_center_z_wcs;
-                    if eff_dz >= 0.0 && eff_r.hypot(eff_dz) < nominal_contact_r - 0.18 {
-                        return Err(StepError::Assertion(
-                            "3D Waterline breached radial/axial stock-to-leave".to_string(),
-                        ));
-                    }
+                    ensure_step!(
+                        !(eff_dz >= 0.0 && eff_r.hypot(eff_dz) < nominal_contact_r - 0.18),
+                        "3D Waterline breached radial/axial stock-to-leave"
+                    );
                 }
             }
             if is_cut {
@@ -932,25 +860,21 @@ mod tests {
                     ramp_count += 1;
                     total_ramp_xy_mm += dxy;
                     let slope_deg = (dz / dxy).atan().to_degrees();
-                    if slope_deg > ramp_angle_deg + 4.0 {
-                        return Err(StepError::Assertion(
-                            "3D Waterline ramp slope exceeded configured ramp_angle_deg"
-                                .to_string(),
-                        ));
-                    }
+                    ensure_step!(
+                        slope_deg <= ramp_angle_deg + 4.0,
+                        "3D Waterline ramp slope exceeded configured ramp_angle_deg"
+                    );
                 }
             }
         }
-        if cut_count == 0 || cut_z_levels.len() < 2 {
-            return Err(StepError::Assertion(
-                "ramped 3D Waterline expected >= 2 cutting Z levels".to_string(),
-            ));
-        }
-        if ramp_count < 3 || total_ramp_xy_mm < 4.0 {
-            return Err(StepError::Assertion(
-                "ramped 3D Waterline expected contour-following ramp descents".to_string(),
-            ));
-        }
+        ensure_step!(
+            cut_count != 0 && cut_z_levels.len() >= 2,
+            "ramped 3D Waterline expected >= 2 cutting Z levels"
+        );
+        ensure_step!(
+            ramp_count >= 3 && total_ramp_xy_mm >= 4.0,
+            "ramped 3D Waterline expected contour-following ramp descents"
+        );
         Ok(())
     }
 }

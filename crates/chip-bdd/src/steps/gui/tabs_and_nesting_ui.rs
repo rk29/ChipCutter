@@ -250,17 +250,8 @@ fn run_p47_gui(
     req: NestingPatternsGuiRequest,
 ) -> Result<NestingPatternsGuiOutcome, StepError> {
     world.require_gui("p47_gui")?;
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("gui_state.app_ctx".into()))?
-        .clone();
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("gui_state.app".into()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.as_ref(), "gui_state.app_ctx").clone();
+    let app = require_state!(world.gui_state.app.as_mut(), "gui_state.app");
     let out = world.driver.nesting_patterns_gui_execute(app, &ctx, req)?;
     world.mark_driver_exercised();
     Ok(out)
@@ -357,66 +348,52 @@ fn when_open_second_saved_project(world: &mut BddWorld) -> Result<(), StepError>
 
 /// Pure read-only verifier for zero-tab embedded main-window Welcome screen.
 pub fn verify_zero_tab_welcome_screen(obs: &P47ZeroTabWelcomeObs) -> Result<(), StepError> {
-    if !obs.is_welcome_view || obs.tab_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected zero-tab Welcome View (is_welcome={}, tab_count={})",
-            obs.is_welcome_view, obs.tab_count
-        )));
-    }
-    if !obs.welcome_actions_rendered {
-        return Err(StepError::Assertion(
-            "embedded Welcome screen omitted primary action controls".into(),
-        ));
-    }
-    if !obs.no_floating_welcome_modal {
-        return Err(StepError::Assertion(
-            "deprecated floating Welcome dialog controls unexpectedly rendered".into(),
-        ));
-    }
-    if !obs.tab_bar_hidden {
-        return Err(StepError::Assertion(
-            "project tab bar must be hidden when 0 tabs are open".into(),
-        ));
-    }
-    if !obs.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "Welcome screen rendered banned exotic glyphs: {:?}",
-            obs.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        obs.is_welcome_view && obs.tab_count == 0,
+        "expected zero-tab Welcome View (is_welcome={}, tab_count={})",
+        obs.is_welcome_view,
+        obs.tab_count
+    );
+    ensure_step!(
+        obs.welcome_actions_rendered,
+        "embedded Welcome screen omitted primary action controls"
+    );
+    ensure_step!(
+        obs.no_floating_welcome_modal,
+        "deprecated floating Welcome dialog controls unexpectedly rendered"
+    );
+    ensure_step!(
+        obs.tab_bar_hidden,
+        "project tab bar must be hidden when 0 tabs are open"
+    );
+    ensure_step!(
+        obs.exotic_glyph_violations.is_empty(),
+        "Welcome screen rendered banned exotic glyphs: {:?}",
+        obs.exotic_glyph_violations
+    );
     Ok(())
 }
 
 fn then_verify_zero_tab_welcome_screen(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .zero_tab_welcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.zero_tab_welcome".into()))?;
+    let obs = require_state!(world.nesting_patterns.zero_tab_welcome.as_ref());
     verify_zero_tab_welcome_screen(obs)
 }
 
 /// Pure read-only verifier for opening the first saved project into a workspace tab.
 pub fn verify_first_workspace_tab_opened(obs: &P47OpenedTabObs) -> Result<(), StepError> {
-    if obs.is_welcome_view || obs.tab_count != 1 || obs.active_tab_id.is_none() {
-        return Err(StepError::Assertion(format!(
-            "expected 1 active project tab leaving Welcome View, got {obs:?}"
-        )));
-    }
-    if obs.active_project_name.trim().is_empty() {
-        return Err(StepError::Assertion(
-            "opened project tab has empty project name".into(),
-        ));
-    }
+    ensure_step!(
+        !obs.is_welcome_view && obs.tab_count == 1 && !obs.active_tab_id.is_none(),
+        "expected 1 active project tab leaving Welcome View, got {obs:?}"
+    );
+    ensure_step!(
+        !obs.active_project_name.trim().is_empty(),
+        "opened project tab has empty project name"
+    );
     Ok(())
 }
 
 fn then_verify_first_workspace_tab_opened(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .first_open_tab
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.first_open_tab".into()))?;
+    let obs = require_state!(world.nesting_patterns.first_open_tab.as_ref());
     verify_first_workspace_tab_opened(obs)
 }
 
@@ -452,29 +429,26 @@ fn given_distinct_edits_in_each_tab(world: &mut BddWorld) -> Result<(), StepErro
 
 /// Pure read-only verifier proving undoing in the active tab restores only that tab.
 pub fn verify_active_tab_undone(obs: &P47TabUndoIsolationObs) -> Result<(), StepError> {
-    if !obs.undo_succeeded {
-        return Err(StepError::Assertion(
-            "undo in active tab A reported failure".into(),
-        ));
-    }
-    if obs.tab_a_name_after_undo != obs.expected_tab_a_original {
-        return Err(StepError::Assertion(format!(
-            "undo did not restore tab A original name '{}' (got '{}')",
-            obs.expected_tab_a_original, obs.tab_a_name_after_undo
-        )));
-    }
+    ensure_step!(obs.undo_succeeded, "undo in active tab A reported failure");
+    ensure_step!(
+        obs.tab_a_name_after_undo == obs.expected_tab_a_original,
+        "undo did not restore tab A original name '{}' (got '{}')",
+        obs.expected_tab_a_original,
+        obs.tab_a_name_after_undo
+    );
     Ok(())
 }
 
 pub fn verify_other_tab_edit_history_preserved(
     obs: &P47TabUndoIsolationObs,
 ) -> Result<(), StepError> {
-    if obs.tab_b_name_after_undo != obs.expected_tab_b_edited || obs.tab_b_undo_len_after == 0 {
-        return Err(StepError::Assertion(format!(
-            "undo in tab A leaked into tab B (got name='{}', expected='{}', undo_len={})",
-            obs.tab_b_name_after_undo, obs.expected_tab_b_edited, obs.tab_b_undo_len_after
-        )));
-    }
+    ensure_step!(
+        obs.tab_b_name_after_undo == obs.expected_tab_b_edited && obs.tab_b_undo_len_after != 0,
+        "undo in tab A leaked into tab B (got name='{}', expected='{}', undo_len={})",
+        obs.tab_b_name_after_undo,
+        obs.expected_tab_b_edited,
+        obs.tab_b_undo_len_after
+    );
     Ok(())
 }
 
@@ -485,20 +459,12 @@ pub fn verify_tab_undo_isolation(obs: &P47TabUndoIsolationObs) -> Result<(), Ste
 }
 
 fn then_verify_active_tab_undone(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .tab_undo_isolation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.tab_undo_isolation".into()))?;
+    let obs = require_state!(world.nesting_patterns.tab_undo_isolation.as_ref());
     verify_active_tab_undone(obs)
 }
 
 fn then_verify_other_tab_edit_history_preserved(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .tab_undo_isolation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.tab_undo_isolation".into()))?;
+    let obs = require_state!(world.nesting_patterns.tab_undo_isolation.as_ref());
     verify_other_tab_edit_history_preserved(obs)
 }
 
@@ -521,9 +487,7 @@ fn given_single_dirty_project_tab(world: &mut BddWorld) -> Result<(), StepError>
     else {
         return Err(StepError::Execution("expected OpenedTab outcome".into()));
     };
-    let tid = obs
-        .active_tab_id
-        .ok_or_else(|| StepError::MissingState("active tab id".into()))?;
+    let tid = require_state!(obs.active_tab_id, "active tab id");
     world.nesting_patterns.opened_tab_ids.push(tid);
     let _ = run_p47_gui(
         world,
@@ -559,59 +523,51 @@ fn when_edit_select_and_switch_tabs(world: &mut BddWorld) -> Result<(), StepErro
 
 /// Pure read-only verifier ensuring multiple opened projects each appear in their own tab.
 pub fn verify_distinct_workspace_tabs(obs: &P47TabIsolationObs) -> Result<(), StepError> {
-    if obs.tab_count < 2 || obs.tab_titles.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 distinct workspace tabs, got count={} titles={:?}",
-            obs.tab_count, obs.tab_titles
-        )));
-    }
-    if obs.tab_a_name == obs.tab_b_name {
-        return Err(StepError::Assertion(format!(
-            "distinct project tabs collapsed to identical name '{}'",
-            obs.tab_a_name
-        )));
-    }
+    ensure_step!(
+        obs.tab_count >= 2 && obs.tab_titles.len() >= 2,
+        "expected >= 2 distinct workspace tabs, got count={} titles={:?}",
+        obs.tab_count,
+        obs.tab_titles
+    );
+    ensure_step!(
+        obs.tab_a_name != obs.tab_b_name,
+        "distinct project tabs collapsed to identical name '{}'",
+        obs.tab_a_name
+    );
     Ok(())
 }
 
 /// Pure read-only verifier ensuring selection focus, undo stacks, and 3D CAD revisions are isolated.
 pub fn verify_tab_isolation(obs: &P47TabIsolationObs) -> Result<(), StepError> {
-    if !obs.tab_a_focus_isolated || !obs.tab_b_focus_isolated {
-        return Err(StepError::Assertion(format!(
-            "inspector selection leaked across tabs (a_ok={}, b_ok={})",
-            obs.tab_a_focus_isolated, obs.tab_b_focus_isolated
-        )));
-    }
-    if obs.tab_a_undo_len == 0 || obs.tab_b_undo_len == 0 || !obs.tab_a_undo_isolated {
-        return Err(StepError::Assertion(format!(
-            "undo history not isolated across tabs (a_undo={}, b_undo={}, isolated={})",
-            obs.tab_a_undo_len, obs.tab_b_undo_len, obs.tab_a_undo_isolated
-        )));
-    }
-    if obs.tab_a_cad_rev == 0 || obs.tab_b_cad_rev == 0 || obs.tab_a_cad_rev == obs.tab_b_cad_rev {
-        return Err(StepError::Assertion(format!(
-            "3D viewport CAD revisions not isolated across tabs (rev_a={}, rev_b={})",
-            obs.tab_a_cad_rev, obs.tab_b_cad_rev
-        )));
-    }
+    ensure_step!(
+        obs.tab_a_focus_isolated && obs.tab_b_focus_isolated,
+        "inspector selection leaked across tabs (a_ok={}, b_ok={})",
+        obs.tab_a_focus_isolated,
+        obs.tab_b_focus_isolated
+    );
+    ensure_step!(
+        obs.tab_a_undo_len != 0 && obs.tab_b_undo_len != 0 && obs.tab_a_undo_isolated,
+        "undo history not isolated across tabs (a_undo={}, b_undo={}, isolated={})",
+        obs.tab_a_undo_len,
+        obs.tab_b_undo_len,
+        obs.tab_a_undo_isolated
+    );
+    ensure_step!(
+        obs.tab_a_cad_rev != 0 && obs.tab_b_cad_rev != 0 && obs.tab_a_cad_rev != obs.tab_b_cad_rev,
+        "3D viewport CAD revisions not isolated across tabs (rev_a={}, rev_b={})",
+        obs.tab_a_cad_rev,
+        obs.tab_b_cad_rev
+    );
     Ok(())
 }
 
 fn then_verify_distinct_workspace_tabs(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .tab_isolation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.tab_isolation".into()))?;
+    let obs = require_state!(world.nesting_patterns.tab_isolation.as_ref());
     verify_distinct_workspace_tabs(obs)
 }
 
 fn then_verify_tab_isolation(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .tab_isolation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.tab_isolation".into()))?;
+    let obs = require_state!(world.nesting_patterns.tab_isolation.as_ref());
     verify_tab_isolation(obs)
 }
 
@@ -623,12 +579,7 @@ fn given_two_distinct_saved_project_tabs(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn when_reopen_first_project_file(world: &mut BddWorld) -> Result<(), StepError> {
-    let first_path = world
-        .nesting_patterns
-        .saved_project_paths
-        .first()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("first saved project path".into()))?;
+    let first_path = require_state!(world.nesting_patterns.saved_project_paths.first().cloned());
     // Open via non-normalized canonical equivalent (`parent/./file`).
     let non_norm = first_path
         .parent()
@@ -651,32 +602,22 @@ pub fn verify_duplicate_open_focuses_existing(
     expected_tab_count: usize,
     obs: &P47OpenedTabObs,
 ) -> Result<(), StepError> {
-    if obs.tab_count != expected_tab_count {
-        return Err(StepError::Assertion(format!(
-            "re-opening existing project created duplicate tab (expected {expected_tab_count}, got {})",
-            obs.tab_count
-        )));
-    }
-    if obs.active_tab_id != Some(expected_tab_id) {
-        return Err(StepError::Assertion(format!(
-            "re-opening existing project did not focus tab {expected_tab_id} (got {:?})",
-            obs.active_tab_id
-        )));
-    }
+    ensure_step!(
+        obs.tab_count == expected_tab_count,
+        "re-opening existing project created duplicate tab (expected {expected_tab_count}, got {})",
+        obs.tab_count
+    );
+    ensure_step!(
+        obs.active_tab_id == Some(expected_tab_id),
+        "re-opening existing project did not focus tab {expected_tab_id} (got {:?})",
+        obs.active_tab_id
+    );
     Ok(())
 }
 
 fn then_verify_duplicate_open_focuses_existing_tab(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .duplicate_open_tab
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.duplicate_open_tab".into()))?;
-    let first_id = *world
-        .nesting_patterns
-        .opened_tab_ids
-        .first()
-        .ok_or_else(|| StepError::MissingState("first opened tab id".into()))?;
+    let obs = require_state!(world.nesting_patterns.duplicate_open_tab.as_ref());
+    let first_id = *require_state!(world.nesting_patterns.opened_tab_ids.first());
     verify_duplicate_open_focuses_existing(first_id, 2, obs)
 }
 
@@ -723,11 +664,7 @@ fn given_clean_and_two_dirty_project_tabs(world: &mut BddWorld) -> Result<(), St
 }
 
 fn when_close_clean_project_tab(world: &mut BddWorld) -> Result<(), StepError> {
-    let clean_id = *world
-        .nesting_patterns
-        .opened_tab_ids
-        .first()
-        .ok_or_else(|| StepError::MissingState("clean tab id".into()))?;
+    let clean_id = *require_state!(world.nesting_patterns.opened_tab_ids.first());
     let NestingPatternsGuiOutcome::TabClosed(obs) = run_p47_gui(
         world,
         NestingPatternsGuiRequest::CloseTabWithChoice {
@@ -775,11 +712,7 @@ fn when_close_dirty_tab_and_discard(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn when_close_remaining_dirty_tab_and_save(world: &mut BddWorld) -> Result<(), StepError> {
-    let dirty_id = *world
-        .nesting_patterns
-        .opened_tab_ids
-        .last()
-        .ok_or_else(|| StepError::MissingState("dirty tab id".into()))?;
+    let dirty_id = *require_state!(world.nesting_patterns.opened_tab_ids.last(), "dirty tab id");
     let NestingPatternsGuiOutcome::TabClosed(obs) = run_p47_gui(
         world,
         NestingPatternsGuiRequest::CloseTabWithChoice {
@@ -796,46 +729,41 @@ fn when_close_remaining_dirty_tab_and_save(world: &mut BddWorld) -> Result<(), S
 
 /// Pure read-only verifier for closing a clean tab without prompting.
 pub fn verify_clean_tab_closed_immediately(obs: &P47TabCloseObs) -> Result<(), StepError> {
-    if obs.prompted_unsaved {
-        return Err(StepError::Assertion(
-            "closing a clean tab unexpectedly displayed unsaved-changes prompt".into(),
-        ));
-    }
-    if obs.tab_still_open {
-        return Err(StepError::Assertion(
-            "clean tab remained open after close request".into(),
-        ));
-    }
+    ensure_step!(
+        !obs.prompted_unsaved,
+        "closing a clean tab unexpectedly displayed unsaved-changes prompt"
+    );
+    ensure_step!(
+        !obs.tab_still_open,
+        "clean tab remained open after close request"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for canceling a dirty-tab close prompt.
 pub fn verify_cancel_dirty_tab_close(cancel: &P47TabCloseObs) -> Result<(), StepError> {
-    if !cancel.prompted_unsaved || !cancel.tab_still_open {
-        return Err(StepError::Assertion(format!(
-            "Cancel on dirty tab must prompt and preserve the tab: {cancel:?}"
-        )));
-    }
+    ensure_step!(
+        cancel.prompted_unsaved && cancel.tab_still_open,
+        "Cancel on dirty tab must prompt and preserve the tab: {cancel:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for discarding a dirty tab.
 pub fn verify_discard_dirty_tab_close(discard: &P47TabCloseObs) -> Result<(), StepError> {
-    if !discard.prompted_unsaved || discard.tab_still_open {
-        return Err(StepError::Assertion(format!(
-            "Discard on dirty tab must prompt and close the tab: {discard:?}"
-        )));
-    }
+    ensure_step!(
+        discard.prompted_unsaved && !discard.tab_still_open,
+        "Discard on dirty tab must prompt and close the tab: {discard:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for saving and closing a dirty tab.
 pub fn verify_save_dirty_tab_close(save: &P47TabCloseObs) -> Result<(), StepError> {
-    if !save.prompted_unsaved || save.tab_still_open || !save.saved_to_disk_ok {
-        return Err(StepError::Assertion(format!(
-            "Save & Close on dirty tab must prompt, save, and close the tab: {save:?}"
-        )));
-    }
+    ensure_step!(
+        save.prompted_unsaved && !save.tab_still_open && save.saved_to_disk_ok,
+        "Save & Close on dirty tab must prompt, save, and close the tab: {save:?}"
+    );
     Ok(())
 }
 
@@ -853,56 +781,35 @@ pub fn verify_dirty_tab_close_outcomes(
 
 /// Pure read-only verifier ensuring closing the final tab returns to the zero-tab Welcome View.
 pub fn verify_final_tab_close_returns_welcome(obs: &P47TabCloseObs) -> Result<(), StepError> {
-    if obs.tab_count != 0 || !obs.is_welcome_view {
-        return Err(StepError::Assertion(format!(
-            "closing final tab did not return to zero-tab Welcome View: {obs:?}"
-        )));
-    }
+    ensure_step!(
+        obs.tab_count == 0 && obs.is_welcome_view,
+        "closing final tab did not return to zero-tab Welcome View: {obs:?}"
+    );
     Ok(())
 }
 
 fn then_verify_clean_tab_closed_immediately(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .close_clean_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.close_clean_obs".into()))?;
+    let obs = require_state!(world.nesting_patterns.close_clean_obs.as_ref());
     verify_clean_tab_closed_immediately(obs)
 }
 
 fn then_verify_cancel_preserves_dirty_tab(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .close_cancel_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.close_cancel_obs".into()))?;
+    let obs = require_state!(world.nesting_patterns.close_cancel_obs.as_ref());
     verify_cancel_dirty_tab_close(obs)
 }
 
 fn then_verify_discard_closes_dirty_tab(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .close_discard_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.close_discard_obs".into()))?;
+    let obs = require_state!(world.nesting_patterns.close_discard_obs.as_ref());
     verify_discard_dirty_tab_close(obs)
 }
 
 fn then_verify_save_closes_dirty_tab(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .close_save_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.close_save_obs".into()))?;
+    let obs = require_state!(world.nesting_patterns.close_save_obs.as_ref());
     verify_save_dirty_tab_close(obs)
 }
 
 fn then_verify_final_tab_close_returns_welcome(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .close_save_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.close_save_obs".into()))?;
+    let obs = require_state!(world.nesting_patterns.close_save_obs.as_ref());
     verify_final_tab_close_returns_welcome(obs)
 }
 
@@ -944,24 +851,23 @@ fn when_close_all_tabs_and_resolve(world: &mut BddWorld) -> Result<(), StepError
 /// Pure read-only verifier ensuring top project tab bar height stays stable (`<= 1.0 px`) with zero
 /// missing glyphs in a single theme.
 pub fn verify_single_theme_tab_bar_stability(obs: &P47TabBarThemeObs) -> Result<(), StepError> {
-    if !obs.tab_bar_rendered || obs.heights_px.len() < 8 {
-        return Err(StepError::Assertion(format!(
-            "tab bar did not render across multi-frame audit in '{}' theme",
-            obs.theme_label
-        )));
-    }
-    if obs.max_drift_px > 1.0 {
-        return Err(StepError::Assertion(format!(
-            "tab bar height drifted {:.2} px (> 1.0 px) in '{}' theme",
-            obs.max_drift_px, obs.theme_label
-        )));
-    }
-    if !obs.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "tab bar rendered exotic glyphs in '{}' theme: {:?}",
-            obs.theme_label, obs.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        obs.tab_bar_rendered && obs.heights_px.len() >= 8,
+        "tab bar did not render across multi-frame audit in '{}' theme",
+        obs.theme_label
+    );
+    ensure_step!(
+        obs.max_drift_px <= 1.0,
+        "tab bar height drifted {:.2} px (> 1.0 px) in '{}' theme",
+        obs.max_drift_px,
+        obs.theme_label
+    );
+    ensure_step!(
+        obs.exotic_glyph_violations.is_empty(),
+        "tab bar rendered exotic glyphs in '{}' theme: {:?}",
+        obs.theme_label,
+        obs.exotic_glyph_violations
+    );
     Ok(())
 }
 
@@ -969,12 +875,11 @@ pub fn verify_single_theme_tab_bar_stability(obs: &P47TabBarThemeObs) -> Result<
 /// missing glyphs across both Light and Dark themes.
 #[cfg(test)]
 pub fn verify_tab_bar_theme_stability(obs_list: &[P47TabBarThemeObs]) -> Result<(), StepError> {
-    if obs_list.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected tab bar inspected across both light and dark themes, got {}",
-            obs_list.len()
-        )));
-    }
+    ensure_step!(
+        obs_list.len() >= 2,
+        "expected tab bar inspected across both light and dark themes, got {}",
+        obs_list.len()
+    );
     for obs in obs_list {
         verify_single_theme_tab_bar_stability(obs)?;
     }
@@ -983,35 +888,24 @@ pub fn verify_tab_bar_theme_stability(obs_list: &[P47TabBarThemeObs]) -> Result<
 
 /// Pure read-only verifier for `Close All Tabs` returning cleanly to the zero-tab Welcome screen.
 pub fn verify_close_all_tabs_outcome(obs: &P47CloseAllTabsObs) -> Result<(), StepError> {
-    if !obs.prompted_unsaved {
-        return Err(StepError::Assertion(
-            "Close All Tabs with dirty tabs did not show unsaved-changes confirmation prompt"
-                .into(),
-        ));
-    }
-    if obs.final_tab_count != 0 || !obs.returned_to_welcome || !obs.tab_bar_hidden {
-        return Err(StepError::Assertion(format!(
-            "Close All Tabs did not return cleanly to zero-tab Welcome View: {obs:?}"
-        )));
-    }
+    ensure_step!(
+        obs.prompted_unsaved,
+        "Close All Tabs with dirty tabs did not show unsaved-changes confirmation prompt"
+    );
+    ensure_step!(
+        obs.final_tab_count == 0 && obs.returned_to_welcome && obs.tab_bar_hidden,
+        "Close All Tabs did not return cleanly to zero-tab Welcome View: {obs:?}"
+    );
     Ok(())
 }
 
 fn then_verify_single_theme_tab_bar_stable(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .tab_bar_themes
-        .last()
-        .ok_or_else(|| StepError::MissingState("p47.tab_bar_themes".into()))?;
+    let obs = require_state!(world.nesting_patterns.tab_bar_themes.last());
     verify_single_theme_tab_bar_stability(obs)
 }
 
 fn then_verify_close_all_tabs_returns_welcome(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .close_all_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.close_all_obs".into()))?;
+    let obs = require_state!(world.nesting_patterns.close_all_obs.as_ref());
     verify_close_all_tabs_outcome(obs)
 }
 
@@ -1148,12 +1042,12 @@ pub fn verify_pattern_instance_count(
     obs: &P47PatternMeasureObs,
     expected_count: usize,
 ) -> Result<(), StepError> {
-    if obs.placement_count_after != expected_count {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_count} placed instances for {:?} pattern, got {}",
-            obs.mode, obs.placement_count_after
-        )));
-    }
+    ensure_step!(
+        obs.placement_count_after == expected_count,
+        "expected {expected_count} placed instances for {:?} pattern, got {}",
+        obs.mode,
+        obs.placement_count_after
+    );
     Ok(())
 }
 
@@ -1164,20 +1058,21 @@ pub fn verify_rect_pattern_row_gaps(
     expected_dx_mm: f64,
 ) -> Result<(), StepError> {
     const TOL: f64 = 0.05;
-    if obs.mode != PartPatternUiMode::RectangularArray || obs.pairs.len() < 5 {
-        return Err(StepError::Assertion(format!(
-            "expected 5 rectangular Measure-tool pairs, got mode={:?} pairs={}",
-            obs.mode,
-            obs.pairs.len()
-        )));
-    }
+    ensure_step!(
+        obs.mode == PartPatternUiMode::RectangularArray && obs.pairs.len() >= 5,
+        "expected 5 rectangular Measure-tool pairs, got mode={:?} pairs={}",
+        obs.mode,
+        obs.pairs.len()
+    );
     for row_pair in &obs.pairs[0..4] {
-        if (row_pair.delta_x_mm - expected_dx_mm).abs() > TOL || row_pair.delta_y_mm.abs() > TOL {
-            return Err(StepError::Assertion(format!(
-                "Measure pair '{}' reported dx={:.3} dy={:.3}, expected dx={:.3} dy=0.0",
-                row_pair.label, row_pair.delta_x_mm, row_pair.delta_y_mm, expected_dx_mm
-            )));
-        }
+        ensure_step!(
+            (row_pair.delta_x_mm - expected_dx_mm).abs() <= TOL && row_pair.delta_y_mm.abs() <= TOL,
+            "Measure pair '{}' reported dx={:.3} dy={:.3}, expected dx={:.3} dy=0.0",
+            row_pair.label,
+            row_pair.delta_x_mm,
+            row_pair.delta_y_mm,
+            expected_dx_mm
+        );
     }
     Ok(())
 }
@@ -1188,20 +1083,21 @@ pub fn verify_rect_pattern_col_gap(
     expected_dy_mm: f64,
 ) -> Result<(), StepError> {
     const TOL: f64 = 0.05;
-    if obs.mode != PartPatternUiMode::RectangularArray || obs.pairs.len() < 5 {
-        return Err(StepError::Assertion(format!(
-            "expected 5 rectangular Measure-tool pairs, got mode={:?} pairs={}",
-            obs.mode,
-            obs.pairs.len()
-        )));
-    }
+    ensure_step!(
+        obs.mode == PartPatternUiMode::RectangularArray && obs.pairs.len() >= 5,
+        "expected 5 rectangular Measure-tool pairs, got mode={:?} pairs={}",
+        obs.mode,
+        obs.pairs.len()
+    );
     let col_pair = &obs.pairs[4];
-    if col_pair.delta_x_mm.abs() > TOL || (col_pair.delta_y_mm - expected_dy_mm).abs() > TOL {
-        return Err(StepError::Assertion(format!(
-            "Measure pair '{}' reported dx={:.3} dy={:.3}, expected dx=0.0 dy={:.3}",
-            col_pair.label, col_pair.delta_x_mm, col_pair.delta_y_mm, expected_dy_mm
-        )));
-    }
+    ensure_step!(
+        col_pair.delta_x_mm.abs() <= TOL && (col_pair.delta_y_mm - expected_dy_mm).abs() <= TOL,
+        "Measure pair '{}' reported dx={:.3} dy={:.3}, expected dx=0.0 dy={:.3}",
+        col_pair.label,
+        col_pair.delta_x_mm,
+        col_pair.delta_y_mm,
+        expected_dy_mm
+    );
     Ok(())
 }
 
@@ -1223,46 +1119,45 @@ pub fn verify_polar_pattern_measure_radius(
 ) -> Result<(), StepError> {
     const DIST_TOL: f64 = 0.08;
     const ANG_TOL_DEG: f64 = 0.5;
-    if obs.mode != PartPatternUiMode::PolarArray
-        || obs.pairs.len() != expected_count
-        || obs.instance_angles_deg.len() != expected_count
-        || obs.instance_rot_z_deg.len() != expected_count
-    {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_count} polar Measure-tool observations, got mode={:?} pairs={}",
-            obs.mode,
-            obs.pairs.len()
-        )));
-    }
+    ensure_step!(
+        obs.mode == PartPatternUiMode::PolarArray
+            && obs.pairs.len() == expected_count
+            && obs.instance_angles_deg.len() == expected_count
+            && obs.instance_rot_z_deg.len() == expected_count,
+        "expected {expected_count} polar Measure-tool observations, got mode={:?} pairs={}",
+        obs.mode,
+        obs.pairs.len()
+    );
     let step_deg = 360.0 / (expected_count as f64);
     for (idx, pair) in obs.pairs.iter().enumerate() {
-        if (pair.distance_xy_mm - expected_radius_mm).abs() > DIST_TOL {
-            return Err(StepError::Assertion(format!(
-                "Measure pair '{}' reported radial distance {:.3} mm != expected {:.3} mm",
-                pair.label, pair.distance_xy_mm, expected_radius_mm
-            )));
-        }
+        ensure_approx_eq!(
+            pair.distance_xy_mm,
+            expected_radius_mm,
+            DIST_TOL,
+            "Measure pair '{}' reported radial distance {:.3} mm != expected {:.3} mm",
+            pair.label,
+            pair.distance_xy_mm,
+            expected_radius_mm
+        );
         let expected_ang = (idx as f64 * step_deg).rem_euclid(360.0);
         let ang_err =
             (obs.instance_angles_deg[idx] - expected_ang + 540.0).rem_euclid(360.0) - 180.0;
-        if ang_err.abs() > ANG_TOL_DEG {
-            return Err(StepError::Assertion(format!(
-                "polar instance {} orbital angle {:.2} deg != expected {:.2} deg",
-                idx + 1,
-                obs.instance_angles_deg[idx],
-                expected_ang
-            )));
-        }
+        ensure_step!(
+            ang_err.abs() <= ANG_TOL_DEG,
+            "polar instance {} orbital angle {:.2} deg != expected {:.2} deg",
+            idx + 1,
+            obs.instance_angles_deg[idx],
+            expected_ang
+        );
         let rot_err =
             (obs.instance_rot_z_deg[idx] - expected_ang + 540.0).rem_euclid(360.0) - 180.0;
-        if rot_err.abs() > ANG_TOL_DEG {
-            return Err(StepError::Assertion(format!(
-                "polar instance {} Z-rotation {:.2} deg != expected {:.2} deg",
-                idx + 1,
-                obs.instance_rot_z_deg[idx],
-                expected_ang
-            )));
-        }
+        ensure_step!(
+            rot_err.abs() <= ANG_TOL_DEG,
+            "polar instance {} Z-rotation {:.2} deg != expected {:.2} deg",
+            idx + 1,
+            obs.instance_rot_z_deg[idx],
+            expected_ang
+        );
     }
     Ok(())
 }
@@ -1270,23 +1165,20 @@ pub fn verify_polar_pattern_measure_radius(
 /// Pure read-only verifier checking Measure-tool X-mirror equidistance, identical Y/Z, and mirror flag.
 /// Pure read-only verifier checking X-mirror mirrored flag on part 2.
 pub fn verify_mirror_x_flagged(obs: &P47PatternMeasureObs) -> Result<(), StepError> {
-    if obs.mode != PartPatternUiMode::Mirrored
-        || obs.pairs.len() < 3
-        || obs.mirrored_flags.len() < 2
-        || obs.instance_centers_wcs.len() < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "expected X-mirror observations for 2 instances, got mode={:?} pairs={}",
-            obs.mode,
-            obs.pairs.len()
-        )));
-    }
-    if obs.mirrored_flags[0] || !obs.mirrored_flags[1] {
-        return Err(StepError::Assertion(format!(
-            "expected part 1 unmirrored and part 2 flagged mirrored across X, got {:?}",
-            obs.mirrored_flags
-        )));
-    }
+    ensure_step!(
+        obs.mode == PartPatternUiMode::Mirrored
+            && obs.pairs.len() >= 3
+            && obs.mirrored_flags.len() >= 2
+            && obs.instance_centers_wcs.len() >= 2,
+        "expected X-mirror observations for 2 instances, got mode={:?} pairs={}",
+        obs.mode,
+        obs.pairs.len()
+    );
+    ensure_step!(
+        !obs.mirrored_flags[0] && obs.mirrored_flags[1],
+        "expected part 1 unmirrored and part 2 flagged mirrored across X, got {:?}",
+        obs.mirrored_flags
+    );
     Ok(())
 }
 
@@ -1296,33 +1188,30 @@ pub fn verify_mirror_x_equidistant(
     expected_offset_mm: f64,
 ) -> Result<(), StepError> {
     const TOL: f64 = 0.08;
-    if obs.mode != PartPatternUiMode::Mirrored
-        || obs.pairs.len() < 3
-        || obs.instance_centers_wcs.len() < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "expected X-mirror observations for 2 instances, got mode={:?} pairs={}",
-            obs.mode,
-            obs.pairs.len()
-        )));
-    }
+    ensure_step!(
+        obs.mode == PartPatternUiMode::Mirrored
+            && obs.pairs.len() >= 3
+            && obs.instance_centers_wcs.len() >= 2,
+        "expected X-mirror observations for 2 instances, got mode={:?} pairs={}",
+        obs.mode,
+        obs.pairs.len()
+    );
     let d1 = obs.pairs[0].distance_xy_mm;
     let d2 = obs.pairs[1].distance_xy_mm;
     let c1 = obs.instance_centers_wcs[0];
     let c2 = obs.instance_centers_wcs[1];
     let mid_x = 0.5 * (c1[0] + c2[0]);
-    if d1 <= 1.0 || d2 <= 1.0 || (d1 - d2).abs() > TOL || (mid_x - expected_offset_mm).abs() > TOL {
-        return Err(StepError::Assertion(format!(
-            "mirrored parts not distinctly equidistant from X={expected_offset_mm:.3}: d1={d1:.3}, d2={d2:.3}, mid_x={mid_x:.3}"
-        )));
-    }
+    ensure_step!(
+        d1 > 1.0 && d2 > 1.0 && (d1 - d2).abs() <= TOL && (mid_x - expected_offset_mm).abs() <= TOL,
+        "mirrored parts not distinctly equidistant from X={expected_offset_mm:.3}: d1={d1:.3}, d2={d2:.3}, mid_x={mid_x:.3}"
+    );
     let between = &obs.pairs[2];
-    if between.delta_y_mm.abs() > TOL || between.delta_z_mm.abs() > TOL {
-        return Err(StepError::Assertion(format!(
-            "mirrored twin Y/Z drifted: dy={:.3} mm, dz={:.3} mm",
-            between.delta_y_mm, between.delta_z_mm
-        )));
-    }
+    ensure_step!(
+        between.delta_y_mm.abs() <= TOL && between.delta_z_mm.abs() <= TOL,
+        "mirrored twin Y/Z drifted: dy={:.3} mm, dz={:.3} mm",
+        between.delta_y_mm,
+        between.delta_z_mm
+    );
     Ok(())
 }
 
@@ -1341,27 +1230,22 @@ pub fn verify_pattern_undo_restored_pose(
     undo: &P47PatternUndoObs,
 ) -> Result<(), StepError> {
     const TOL: f64 = 1e-4;
-    if !undo.undo_succeeded || undo.placement_count_after_undo != 1 {
-        return Err(StepError::Assertion(format!(
-            "undo must restore 1 placed instance (undo_ok={}, count={})",
-            undo.undo_succeeded, undo.placement_count_after_undo
-        )));
-    }
-    let Some(t) = undo.translate_after_undo else {
-        return Err(StepError::Assertion("missing restored translate_mm".into()));
-    };
-    let Some(r) = undo.rotate_after_undo else {
-        return Err(StepError::Assertion("missing restored rotate_deg".into()));
-    };
+    ensure_step!(
+        undo.undo_succeeded && undo.placement_count_after_undo == 1,
+        "undo must restore 1 placed instance (undo_ok={}, count={})",
+        undo.undo_succeeded,
+        undo.placement_count_after_undo
+    );
+    let t = require_step!(undo.translate_after_undo, "missing restored translate_mm");
+    let r = require_step!(undo.rotate_after_undo, "missing restored rotate_deg");
     for k in 0..3 {
-        if (t[k] - pre.pre_pattern_translate_mm[k]).abs() > TOL
-            || (r[k] - pre.pre_pattern_rotate_deg[k]).abs() > TOL
-        {
-            return Err(StepError::Assertion(format!(
-                "undo did not restore pre-pattern pose on axis {k}: expected t={:?} r={:?}, got t={t:?} r={r:?}",
-                pre.pre_pattern_translate_mm, pre.pre_pattern_rotate_deg
-            )));
-        }
+        ensure_step!(
+            (t[k] - pre.pre_pattern_translate_mm[k]).abs() <= TOL
+                && (r[k] - pre.pre_pattern_rotate_deg[k]).abs() <= TOL,
+            "undo did not restore pre-pattern pose on axis {k}: expected t={:?} r={:?}, got t={t:?} r={r:?}",
+            pre.pre_pattern_translate_mm,
+            pre.pre_pattern_rotate_deg
+        );
     }
     Ok(())
 }
@@ -1371,11 +1255,7 @@ fn then_verify_active_setup_instance_count(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected = args.usize("count")?;
-    let obs = world
-        .nesting_patterns
-        .pattern_measure_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.pattern_measure_obs".into()))?;
+    let obs = require_state!(world.nesting_patterns.pattern_measure_obs.as_ref());
     verify_pattern_instance_count(obs, expected)
 }
 
@@ -1384,11 +1264,7 @@ fn then_verify_rect_pattern_row_gaps(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let dx = args.var_num("dx")?;
-    let obs = world
-        .nesting_patterns
-        .pattern_measure_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.pattern_measure_obs".into()))?;
+    let obs = require_state!(world.nesting_patterns.pattern_measure_obs.as_ref());
     verify_rect_pattern_row_gaps(obs, dx)
 }
 
@@ -1397,11 +1273,7 @@ fn then_verify_rect_pattern_col_gap(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let dy = args.var_num("dy")?;
-    let obs = world
-        .nesting_patterns
-        .pattern_measure_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.pattern_measure_obs".into()))?;
+    let obs = require_state!(world.nesting_patterns.pattern_measure_obs.as_ref());
     verify_rect_pattern_col_gap(obs, dy)
 }
 
@@ -1411,20 +1283,12 @@ fn then_verify_polar_pattern_measured_radius(
 ) -> Result<(), StepError> {
     let radius = args.var_num("radius")?;
     let count = args.usize("count")?;
-    let obs = world
-        .nesting_patterns
-        .pattern_measure_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.pattern_measure_obs".into()))?;
+    let obs = require_state!(world.nesting_patterns.pattern_measure_obs.as_ref());
     verify_polar_pattern_measure_radius(obs, count, radius)
 }
 
 fn then_verify_mirror_x_flagged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .pattern_measure_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.pattern_measure_obs".into()))?;
+    let obs = require_state!(world.nesting_patterns.pattern_measure_obs.as_ref());
     verify_mirror_x_flagged(obs)
 }
 
@@ -1433,25 +1297,13 @@ fn then_verify_mirror_x_equidistant(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let offset = args.var_num("offset")?;
-    let obs = world
-        .nesting_patterns
-        .pattern_measure_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.pattern_measure_obs".into()))?;
+    let obs = require_state!(world.nesting_patterns.pattern_measure_obs.as_ref());
     verify_mirror_x_equidistant(obs, offset)
 }
 
 fn then_verify_pattern_undo_restored_pose(world: &mut BddWorld) -> Result<(), StepError> {
-    let pre = world
-        .nesting_patterns
-        .pattern_measure_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.pattern_measure_obs".into()))?;
-    let undo = world
-        .nesting_patterns
-        .pattern_undo_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.pattern_undo_obs".into()))?;
+    let pre = require_state!(world.nesting_patterns.pattern_measure_obs.as_ref());
+    let undo = require_state!(world.nesting_patterns.pattern_undo_obs.as_ref());
     verify_pattern_undo_restored_pose(pre, undo)
 }
 
@@ -1462,34 +1314,33 @@ pub fn verify_inspector_patterns_and_undo(
     undo_ok: bool,
     undo_count: Option<usize>,
 ) -> Result<(), StepError> {
-    if runs.len() < 3 {
-        return Err(StepError::Assertion(format!(
-            "expected all 3 pattern modes (rectangular, polar, mirrored) applied from Setup Inspector, got {}",
-            runs.len()
-        )));
-    }
+    ensure_step!(
+        runs.len() >= 3,
+        "expected all 3 pattern modes (rectangular, polar, mirrored) applied from Setup Inspector, got {}",
+        runs.len()
+    );
     for run in runs {
-        if run.placement_count_after <= 1 || run.undo_len_after == 0 {
-            return Err(StepError::Assertion(format!(
-                "Setup Inspector pattern {:?} did not expand placed instances or push undo (count={}, undo_len={})",
-                run.mode, run.placement_count_after, run.undo_len_after
-            )));
-        }
-        if run.mode == PartPatternUiMode::Mirrored && !run.has_mirrored_placement {
-            return Err(StepError::Assertion(
-                "Setup Inspector mirrored pattern produced no mirrored placement".into(),
-            ));
-        }
+        ensure_step!(
+            run.placement_count_after > 1 && run.undo_len_after != 0,
+            "Setup Inspector pattern {:?} did not expand placed instances or push undo (count={}, undo_len={})",
+            run.mode,
+            run.placement_count_after,
+            run.undo_len_after
+        );
+        ensure_step!(
+            !(run.mode == PartPatternUiMode::Mirrored && !run.has_mirrored_placement),
+            "Setup Inspector mirrored pattern produced no mirrored placement"
+        );
     }
     let last_before = runs.last().map_or(0, |r| r.placement_count_before);
-    let after_undo = undo_count.ok_or_else(|| {
-        StepError::Assertion("missing undo placement count after Setup Inspector pattern".into())
-    })?;
-    if !undo_ok || after_undo != last_before {
-        return Err(StepError::Assertion(format!(
-            "undo after Setup Inspector pattern failed to restore placement count {last_before} (undo_ok={undo_ok}, after_undo={after_undo})"
-        )));
-    }
+    let after_undo = require_step!(
+        undo_count,
+        "missing undo placement count after Setup Inspector pattern"
+    );
+    ensure_step!(
+        undo_ok && after_undo == last_before,
+        "undo after Setup Inspector pattern failed to restore placement count {last_before} (undo_ok={undo_ok}, after_undo={after_undo})"
+    );
     Ok(())
 }
 
@@ -1546,53 +1397,49 @@ fn when_run_inspector_nesting(world: &mut BddWorld) -> Result<(), StepError> {
 
 /// Pure read-only verifier for Setup Inspector 2D sheet nesting utilization, bounds & overflow count.
 pub fn verify_inspector_nesting_feedback(obs: &P47InspectorNestingObs) -> Result<(), StepError> {
-    let rep = obs.report.as_ref().ok_or_else(|| {
-        StepError::Assertion("Setup Inspector nesting run did not store a SheetNestReport".into())
-    })?;
-    if rep.placed_count == 0
-        || !rep.utilization_pct.is_finite()
-        || rep.utilization_pct <= 0.0
-        || rep.utilization_pct > 100.0
-    {
-        return Err(StepError::Assertion(format!(
-            "Setup Inspector nesting reported invalid utilization/placement: placed={} util={:.2}%",
-            rep.placed_count, rep.utilization_pct
-        )));
-    }
-    if !obs.placed_within_sheet_bounds {
-        return Err(StepError::Assertion(format!(
-            "placed nested instances exceeded sheet bounds ({:.1}x{:.1} mm)",
-            obs.sheet_width_mm, obs.sheet_height_mm
-        )));
-    }
+    let rep = require_step!(
+        obs.report.as_ref(),
+        "Setup Inspector nesting run did not store a SheetNestReport"
+    );
+    ensure_step!(
+        rep.placed_count != 0
+            && rep.utilization_pct.is_finite()
+            && rep.utilization_pct > 0.0
+            && rep.utilization_pct <= 100.0,
+        "Setup Inspector nesting reported invalid utilization/placement: placed={} util={:.2}%",
+        rep.placed_count,
+        rep.utilization_pct
+    );
+    ensure_step!(
+        obs.placed_within_sheet_bounds,
+        "placed nested instances exceeded sheet bounds ({:.1}x{:.1} mm)",
+        obs.sheet_width_mm,
+        obs.sheet_height_mm
+    );
     let overflow_total: usize = rep
         .unplaced_overflow
         .iter()
         .map(|o| o.unplaced_count as usize)
         .sum();
     let expected_overflow = rep.requested_count.saturating_sub(rep.placed_count);
-    if overflow_total == 0 || overflow_total != expected_overflow {
-        return Err(StepError::Assertion(format!(
-            "expected exact unplaced overflow count {expected_overflow} (> 0), got {overflow_total}"
-        )));
-    }
-    if !obs.rendered_utilization_text || !obs.rendered_overflow_text {
-        return Err(StepError::Assertion(format!(
-            "Setup Inspector omitted rendered utilization/overflow feedback (util_rendered={}, overflow_rendered={}, status={:?})",
-            obs.rendered_utilization_text, obs.rendered_overflow_text, obs.status_text
-        )));
-    }
+    ensure_step!(
+        overflow_total != 0 && overflow_total == expected_overflow,
+        "expected exact unplaced overflow count {expected_overflow} (> 0), got {overflow_total}"
+    );
+    ensure_step!(
+        obs.rendered_utilization_text && obs.rendered_overflow_text,
+        "Setup Inspector omitted rendered utilization/overflow feedback (util_rendered={}, overflow_rendered={}, status={:?})",
+        obs.rendered_utilization_text,
+        obs.rendered_overflow_text,
+        obs.status_text
+    );
     Ok(())
 }
 
 fn then_verify_inspector_nesting_utilization_and_overflow(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .inspector_nesting_run
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.inspector_nesting_run".into()))?;
+    let obs = require_state!(world.nesting_patterns.inspector_nesting_run.as_ref());
     verify_inspector_nesting_feedback(obs)
 }
 
@@ -1626,72 +1473,63 @@ fn when_inspect_setup_pattern_nesting_stability(world: &mut BddWorld) -> Result<
 
 /// Pure read-only verifier ensuring shared holding tabs are enabled on the Contour2D operation.
 pub fn verify_shared_tabs_ui_enabled(obs: &P47SharedTabsUiObs) -> Result<(), StepError> {
-    if !obs.tabs_enabled || !obs.shared_tabs_enabled {
-        return Err(StepError::Assertion(format!(
-            "Contour2D shared holding tabs not enabled via Operation Inspector: {obs:?}"
-        )));
-    }
-    if !obs.silhouettes_selected {
-        return Err(StepError::Assertion(
-            "PartOuterSilhouettes not selected via Contour2D Geometry tab".into(),
-        ));
-    }
+    ensure_step!(
+        obs.tabs_enabled && obs.shared_tabs_enabled,
+        "Contour2D shared holding tabs not enabled via Operation Inspector: {obs:?}"
+    );
+    ensure_step!(
+        obs.silhouettes_selected,
+        "PartOuterSilhouettes not selected via Contour2D Geometry tab"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier ensuring Contour shared-tab inspector maintains `<= 1.0 px` drift & 0 exotic glyphs.
 pub fn verify_contour_shared_tabs_stability(obs: &P47SharedTabsUiObs) -> Result<(), StepError> {
-    if obs.frames_checked < 8 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 8 stability frames checked on Contour Passes tab, got {}",
-            obs.frames_checked
-        )));
-    }
-    if obs.contour_passes_max_drift_px > 1.0 {
-        return Err(StepError::Assertion(format!(
-            "Contour Passes tab layout drift exceeded 1.0 px: {:.2} px",
-            obs.contour_passes_max_drift_px
-        )));
-    }
-    if !obs.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "Contour Passes tab rendered banned exotic glyphs: {:?}",
-            obs.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        obs.frames_checked >= 8,
+        "expected >= 8 stability frames checked on Contour Passes tab, got {}",
+        obs.frames_checked
+    );
+    ensure_step!(
+        obs.contour_passes_max_drift_px <= 1.0,
+        "Contour Passes tab layout drift exceeded 1.0 px: {:.2} px",
+        obs.contour_passes_max_drift_px
+    );
+    ensure_step!(
+        obs.exotic_glyph_violations.is_empty(),
+        "Contour Passes tab rendered banned exotic glyphs: {:?}",
+        obs.exotic_glyph_violations
+    );
     Ok(())
 }
 
 /// Pure read-only verifier ensuring pattern & nesting Setup Inspector controls maintain `<= 1.0 px`
 /// multi-frame layout stability and zero exotic glyphs.
 pub fn verify_inspector_ui_drift_only(obs: &P47InspectorStabilityObs) -> Result<(), StepError> {
-    if obs.frames_checked < 8 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 8 stability frames checked, got {}",
-            obs.frames_checked
-        )));
-    }
-    if obs.setup_pattern_max_drift_px > 1.0
-        || obs.setup_nesting_max_drift_px > 1.0
-        || obs.contour_passes_max_drift_px > 1.0
-    {
-        return Err(StepError::Assertion(format!(
-            "inspector layout drift exceeded 1.0 px: pattern={:.2}, nesting={:.2}, contour_passes={:.2}",
-            obs.setup_pattern_max_drift_px,
-            obs.setup_nesting_max_drift_px,
-            obs.contour_passes_max_drift_px
-        )));
-    }
+    ensure_step!(
+        obs.frames_checked >= 8,
+        "expected >= 8 stability frames checked, got {}",
+        obs.frames_checked
+    );
+    ensure_step!(
+        obs.setup_pattern_max_drift_px <= 1.0
+            && obs.setup_nesting_max_drift_px <= 1.0
+            && obs.contour_passes_max_drift_px <= 1.0,
+        "inspector layout drift exceeded 1.0 px: pattern={:.2}, nesting={:.2}, contour_passes={:.2}",
+        obs.setup_pattern_max_drift_px,
+        obs.setup_nesting_max_drift_px,
+        obs.contour_passes_max_drift_px
+    );
     Ok(())
 }
 
 pub fn verify_inspector_ui_glyphs_only(obs: &P47InspectorStabilityObs) -> Result<(), StepError> {
-    if !obs.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "inspector controls rendered banned exotic glyphs: {:?}",
-            obs.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        obs.exotic_glyph_violations.is_empty(),
+        "inspector controls rendered banned exotic glyphs: {:?}",
+        obs.exotic_glyph_violations
+    );
     Ok(())
 }
 
@@ -1702,37 +1540,21 @@ pub fn verify_inspector_ui_stability(obs: &P47InspectorStabilityObs) -> Result<(
 }
 
 fn then_verify_shared_tabs_enabled_on_contour(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .shared_tabs_ui
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.shared_tabs_ui".into()))?;
+    let obs = require_state!(world.nesting_patterns.shared_tabs_ui.as_ref());
     verify_shared_tabs_ui_enabled(obs)
 }
 
 fn then_verify_contour_shared_tabs_stability(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .shared_tabs_ui
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.shared_tabs_ui".into()))?;
+    let obs = require_state!(world.nesting_patterns.shared_tabs_ui.as_ref());
     verify_contour_shared_tabs_stability(obs)
 }
 
 fn then_verify_setup_pattern_nesting_drift(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .inspector_stability
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.inspector_stability".into()))?;
+    let obs = require_state!(world.nesting_patterns.inspector_stability.as_ref());
     verify_inspector_ui_drift_only(obs)
 }
 
 fn then_verify_setup_pattern_nesting_glyphs(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .nesting_patterns
-        .inspector_stability
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.inspector_stability".into()))?;
+    let obs = require_state!(world.nesting_patterns.inspector_stability.as_ref());
     verify_inspector_ui_glyphs_only(obs)
 }

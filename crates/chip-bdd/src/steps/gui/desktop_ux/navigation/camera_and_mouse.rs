@@ -45,11 +45,7 @@ pub(super) fn when_cycle_standard_camera_views(world: &mut BddWorld) -> Result<(
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(1280.0, 800.0);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.reset_and_fit_isometric_workspace_camera();
 
     let mut views = Vec::new();
@@ -68,11 +64,10 @@ pub(super) fn when_cycle_standard_camera_views(world: &mut BddWorld) -> Result<(
             app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
         });
         let _ = assert_no_exotic_glyphs(&shapes, &format!("viewcube_before_{btn_label}"))?;
-        let btn_rect = find_text_rect(&shapes, btn_label).ok_or_else(|| {
-            StepError::Assertion(format!(
-                "ViewCube overlay did not render '{btn_label}' quick-snap button"
-            ))
-        })?;
+        let btn_rect = require_step!(
+            find_text_rect(&shapes, btn_label),
+            "ViewCube overlay did not render '{btn_label}' quick-snap button"
+        );
         ft += 0.05;
         let after_shapes =
             pump_ui_frame(&ctx, screen, ft, click_primary(btn_rect.center()), |ui| {
@@ -104,11 +99,7 @@ pub(super) fn when_cycle_standard_camera_views(world: &mut BddWorld) -> Result<(
 
 pub(super) fn given_viewport_in_perspective_mode(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_viewport_in_perspective_mode")?;
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_ref(), "app");
     if app.camera().projection.is_orthographic() {
         when_toggle_viewport_projection_pill(world)?;
     }
@@ -117,11 +108,7 @@ pub(super) fn given_viewport_in_perspective_mode(world: &mut BddWorld) -> Result
 
 pub(super) fn given_viewport_in_orthographic_mode(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_viewport_in_orthographic_mode")?;
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_ref(), "app");
     if !app.camera().projection.is_orthographic() {
         when_toggle_viewport_projection_pill(world)?;
     }
@@ -134,11 +121,7 @@ pub(super) fn when_toggle_viewport_projection_pill(world: &mut BddWorld) -> Resu
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(1280.0, 800.0);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let started_orthographic = app.camera().projection.is_orthographic();
     ft += 0.05;
     let shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
@@ -149,11 +132,10 @@ pub(super) fn when_toggle_viewport_projection_pill(world: &mut BddWorld) -> Resu
     } else {
         "Persp"
     };
-    let toggle_rect = find_text_rect(&shapes, pill_lbl).ok_or_else(|| {
-        StepError::Assertion(format!(
-            "Viewport overlay did not render projection toggle '{pill_lbl}'"
-        ))
-    })?;
+    let toggle_rect = require_step!(
+        find_text_rect(&shapes, pill_lbl),
+        "Viewport overlay did not render projection toggle '{pill_lbl}'"
+    );
     ft += 0.05;
     let shapes_after = pump_ui_frame(
         &ctx,
@@ -198,15 +180,17 @@ pub fn verify_standard_camera_views_only(
         StandardView::Isometric,
     ];
     for req in required {
-        let obs = cap.views.iter().find(|o| o.view == req).ok_or_else(|| {
-            StepError::Assertion(format!("missing camera observation for view {req:?}"))
-        })?;
-        if obs.forward_err > 1e-4 || obs.right_err > 1e-4 || obs.up_err > 1e-4 {
-            return Err(StepError::Assertion(format!(
-                "camera view {req:?} misaligned: fwd_err={:.3e}, right_err={:.3e}, up_err={:.3e}",
-                obs.forward_err, obs.right_err, obs.up_err
-            )));
-        }
+        let obs = require_step!(
+            cap.views.iter().find(|o| o.view == req),
+            "missing camera observation for view {req:?}"
+        );
+        ensure_step!(
+            obs.forward_err <= 1e-4 && obs.right_err <= 1e-4 && obs.up_err <= 1e-4,
+            "camera view {req:?} misaligned: fwd_err={:.3e}, right_err={:.3e}, up_err={:.3e}",
+            obs.forward_err,
+            obs.right_err,
+            obs.up_err
+        );
     }
     Ok(())
 }
@@ -214,22 +198,18 @@ pub fn verify_standard_camera_views_only(
 /// Pure read-only verifier for perspective/orthographic projection toggle (retained for unit tests).
 #[cfg(test)]
 pub fn verify_projection_toggle_only(cap: &CameraViewsProjectionCapture) -> Result<(), StepError> {
-    if cap.after_first_toggle_orthographic == cap.started_orthographic {
-        return Err(StepError::Assertion(
-            "first projection toggle did not switch between orthographic and perspective"
-                .to_string(),
-        ));
-    }
-    if cap.after_second_toggle_orthographic != cap.started_orthographic {
-        return Err(StepError::Assertion(
-            "second projection toggle did not restore original projection mode".to_string(),
-        ));
-    }
-    if !cap.projection_params_finite {
-        return Err(StepError::Assertion(
-            "camera projection parameters became non-finite or non-positive".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.after_first_toggle_orthographic != cap.started_orthographic,
+        "first projection toggle did not switch between orthographic and perspective"
+    );
+    ensure_step!(
+        cap.after_second_toggle_orthographic == cap.started_orthographic,
+        "second projection toggle did not restore original projection mode"
+    );
+    ensure_step!(
+        cap.projection_params_finite,
+        "camera projection parameters became non-finite or non-positive"
+    );
     Ok(())
 }
 
@@ -245,57 +225,36 @@ pub fn verify_camera_views_projection_capture(
 pub(super) fn then_verify_standard_camera_views_only(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .camera_views
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("camera_views".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.camera_views.as_ref());
     verify_standard_camera_views_only(cap)
 }
 
 pub(super) fn then_verify_projection_is_orthographic(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    if !app.camera().projection.is_orthographic() {
-        return Err(StepError::Assertion(
-            "expected current 3D viewport projection mode to be Orthographic".to_string(),
-        ));
-    }
+    let app = require_state!(world.gui_state.app.as_ref(), "app");
+    ensure_step!(
+        app.camera().projection.is_orthographic(),
+        "expected current 3D viewport projection mode to be Orthographic"
+    );
     Ok(())
 }
 
 pub(super) fn then_verify_projection_is_perspective(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    if app.camera().projection.is_orthographic() {
-        return Err(StepError::Assertion(
-            "expected current 3D viewport projection mode to be Perspective".to_string(),
-        ));
-    }
+    let app = require_state!(world.gui_state.app.as_ref(), "app");
+    ensure_step!(
+        !app.camera().projection.is_orthographic(),
+        "expected current 3D viewport projection mode to be Perspective"
+    );
     Ok(())
 }
 
 pub(super) fn then_verify_projection_params_finite(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .camera_views
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("camera_views".to_string()))?;
-    if !cap.projection_params_finite {
-        return Err(StepError::Assertion(
-            "camera projection parameters became non-finite or non-positive".to_string(),
-        ));
-    }
+    let cap = require_state!(world.gui_state.desktop_ux.camera_views.as_ref());
+    ensure_step!(
+        cap.projection_params_finite,
+        "camera projection parameters became non-finite or non-positive"
+    );
     Ok(())
 }
 
@@ -410,11 +369,7 @@ pub(super) fn when_exercise_all_mouse_navigation_presets(
     let screen = egui::vec2(1280.0, 800.0);
     let center = Pos2::new(640.0, 400.0);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let mut observations = Vec::new();
     for preset in MousePreset::ALL {
@@ -554,37 +509,30 @@ pub fn verify_single_mouse_preset(
     preset: MouseNavPresetParam,
 ) -> Result<(), StepError> {
     let req = to_mouse_preset(preset);
-    let obs = cap
-        .presets
-        .iter()
-        .find(|o| o.preset == req)
-        .ok_or_else(|| {
-            StepError::Assertion(format!("missing mouse preset observation for {req:?}"))
-        })?;
-    if obs.orbit_forward_delta < 0.05 {
-        return Err(StepError::Assertion(format!(
-            "mouse preset {req:?} orbit drag did not rotate camera (delta={:.4})",
-            obs.orbit_forward_delta
-        )));
-    }
-    if obs.pan_target_shift_mm < 0.5 {
-        return Err(StepError::Assertion(format!(
-            "mouse preset {req:?} pan drag did not shift camera target (shift={:.4} mm)",
-            obs.pan_target_shift_mm
-        )));
-    }
-    if obs.zoom_relative_delta < 0.02 {
-        return Err(StepError::Assertion(format!(
-            "mouse preset {req:?} scroll zoom did not change zoom distance (rel_delta={:.4})",
-            obs.zoom_relative_delta
-        )));
-    }
-    if cap.trackball_orbit_delta < 0.05 {
-        return Err(StepError::Assertion(format!(
-            "FreeTrackball orbit did not rotate camera (delta={:.4})",
-            cap.trackball_orbit_delta
-        )));
-    }
+    let obs = require_step!(
+        cap.presets.iter().find(|o| o.preset == req),
+        "missing mouse preset observation for {req:?}"
+    );
+    ensure_step!(
+        obs.orbit_forward_delta >= 0.05,
+        "mouse preset {req:?} orbit drag did not rotate camera (delta={:.4})",
+        obs.orbit_forward_delta
+    );
+    ensure_step!(
+        obs.pan_target_shift_mm >= 0.5,
+        "mouse preset {req:?} pan drag did not shift camera target (shift={:.4} mm)",
+        obs.pan_target_shift_mm
+    );
+    ensure_step!(
+        obs.zoom_relative_delta >= 0.02,
+        "mouse preset {req:?} scroll zoom did not change zoom distance (rel_delta={:.4})",
+        obs.zoom_relative_delta
+    );
+    ensure_step!(
+        cap.trackball_orbit_delta >= 0.05,
+        "FreeTrackball orbit did not rotate camera (delta={:.4})",
+        cap.trackball_orbit_delta
+    );
     Ok(())
 }
 
@@ -605,11 +553,6 @@ pub(super) fn then_verify_single_mouse_navigation_preset(
     world: &mut BddWorld,
     preset: MouseNavPresetParam,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .mouse_presets
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mouse_presets".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.mouse_presets.as_ref());
     verify_single_mouse_preset(cap, preset)
 }

@@ -219,10 +219,7 @@ fn append_flat_depth_vcarve_op(world: &mut BddWorld, flat_depth_mm: f64) -> Resu
         .ok_or_else(|| StepError::MissingState("60-degree V-bit cutter in project".to_string()))?;
     let cutter_r = 0.5 * vbit.geometry.cutting_diameter_mm();
 
-    let sketch = project
-        .sketches
-        .first()
-        .ok_or_else(|| StepError::MissingState("curved text sketch".to_string()))?;
+    let sketch = require_state!(project.sketches.first(), "curved text sketch");
     let selections: Vec<GeometrySelectionItem> = sketch
         .regions
         .iter()
@@ -240,10 +237,7 @@ fn append_flat_depth_vcarve_op(world: &mut BddWorld, flat_depth_mm: f64) -> Resu
         vp.flat_depth = Some(ParamLength::from_mm(flat_depth_mm));
     }
 
-    let setup = project
-        .setups
-        .get_mut(active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup = require_state!(project.setups.get_mut(active_setup_idx), "active setup");
     setup.operations.push(op);
 
     drop(project);
@@ -278,10 +272,7 @@ fn given_active_post_dialect_and_units(
 
     let active_setup_idx = world.active_setup_idx;
     let mut project = world.edit_project_doc()?;
-    let setup = project
-        .setups
-        .get_mut(active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup = require_state!(project.setups.get_mut(active_setup_idx), "active setup");
     setup.post_profile = base_id.to_string();
 
     match units {
@@ -309,14 +300,8 @@ fn when_post_gcode_for_dialect(
     let profile_id = dialect.profile_id();
     let profile = resolve_post_profile(profile_id, None)
         .map_err(|e| StepError::Execution(format!("resolve post profile '{profile_id}': {e}")))?;
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -347,14 +332,8 @@ fn then_posted_gcode_zero_implicit_full_circles(world: &mut BddWorld) -> Result<
 }
 
 fn then_posted_cutting_moves_within_artwork_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    let bounds = world
-        .mesh_features_vcarve
-        .vcarve_artwork_bounds_wcs
-        .ok_or_else(|| StepError::MissingState("vcarve_artwork_bounds_wcs".to_string()))?;
-    let cutter_r = world
-        .mesh_features_vcarve
-        .vcarve_cutter_radius_mm
-        .ok_or_else(|| StepError::MissingState("vcarve_cutter_radius_mm".to_string()))?;
+    let bounds = require_state!(world.mesh_features_vcarve.vcarve_artwork_bounds_wcs);
+    let cutter_r = require_state!(world.mesh_features_vcarve.vcarve_cutter_radius_mm);
     verify_posted_cutting_moves_within_bounds(&world.posted_files, bounds, cutter_r)
 }
 
@@ -435,11 +414,8 @@ fn given_external_gcode_with_arc_fault(
 }
 
 fn when_run_backplot_on_external_gcode_file(world: &mut BddWorld) -> Result<(), StepError> {
-    let (file_name, gcode_text) = world
-        .mesh_features_vcarve
-        .external_gcode_file
-        .clone()
-        .ok_or_else(|| StepError::MissingState("external_gcode_file".to_string()))?;
+    let (file_name, gcode_text) =
+        require_state!(world.mesh_features_vcarve.external_gcode_file.clone());
     let empty_overrides = BTreeMap::new();
     let obs = world
         .driver
@@ -469,10 +445,6 @@ fn then_backplot_reports_arc_warning(
     world: &mut BddWorld,
     diagnostic: VcarveArcDiagnosticKind,
 ) -> Result<(), StepError> {
-    let obs = world
-        .mesh_features_vcarve
-        .external_backplot_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("external_backplot_obs".to_string()))?;
+    let obs = require_state!(world.mesh_features_vcarve.external_backplot_obs.as_ref());
     verify_backplot_reports_arc_warning(obs, diagnostic)
 }

@@ -118,22 +118,19 @@ pub fn register(reg: &mut StepRegistry) {
 // ── Shared `cam_2d`-local canonical When steps ───────────────────────────────────────────────────
 
 pub(super) fn when_validate_project(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let project_dir = world.project_state.active_validation_dir.as_deref();
-    let has_target_machine = world.post_state.travel_target_machine.is_some();
+    let project_dir = world.domain.project_state.active_validation_dir.as_deref();
+    let has_target_machine = world.domain.post_state.travel_target_machine.is_some();
     let report = world.driver.validate_project(
         &project,
         project_dir,
         world.cad_doc.as_ref(),
         model_ref,
-        world.post_state.travel_target_machine.as_ref(),
+        world.domain.post_state.travel_target_machine.as_ref(),
     )?;
     world.mark_driver_exercised();
     if has_target_machine {
@@ -161,13 +158,12 @@ pub(crate) fn when_import_fusion_library(world: &mut BddWorld) -> Result<(), Ste
 pub fn verify_validation_report_has_error(
     report: Option<&chip_project::ProjectValidationReport>,
 ) -> Result<(), StepError> {
-    let report = report.ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
-    if report.error_count() == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected project validation to report at least one error, got {:?}",
-            report.diagnostics
-        )));
-    }
+    let report = require_state!(report, "validation_report");
+    ensure_step!(
+        report.error_count() != 0,
+        "expected project validation to report at least one error, got {:?}",
+        report.diagnostics
+    );
     Ok(())
 }
 
@@ -176,17 +172,16 @@ pub fn verify_validation_report_has_error(
 pub fn verify_validation_report_has_warning(
     report: Option<&chip_project::ProjectValidationReport>,
 ) -> Result<(), StepError> {
-    let report = report.ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(report, "validation_report");
     let has_warn = report
         .diagnostics
         .iter()
         .any(|d| d.severity == chip_project::DiagnosticSeverity::Warning);
-    if !has_warn {
-        return Err(StepError::Assertion(format!(
-            "expected project validation to report at least one warning, got {:?}",
-            report.diagnostics
-        )));
-    }
+    ensure_step!(
+        has_warn,
+        "expected project validation to report at least one warning, got {:?}",
+        report.diagnostics
+    );
     Ok(())
 }
 
@@ -196,11 +191,10 @@ pub fn verify_validation_report_has_warning(
 pub fn verify_toolpath_generation_failed_actionably(
     errors: &[(String, String)],
 ) -> Result<(), StepError> {
-    if errors.is_empty() || errors.iter().all(|(_, msg)| msg.trim().is_empty()) {
-        return Err(StepError::Assertion(format!(
-            "expected toolpath generation to fail with an actionable error, got {errors:?}"
-        )));
-    }
+    ensure_step!(
+        !errors.is_empty() && !errors.iter().all(|(_, msg)| msg.trim().is_empty()),
+        "expected toolpath generation to fail with an actionable error, got {errors:?}"
+    );
     Ok(())
 }
 
@@ -280,17 +274,11 @@ fn then_cam_toolpath_gen_fails_with_kind(
 }
 
 fn then_reloading_saved_project_preserves_state(world: &mut BddWorld) -> Result<(), StepError> {
-    let check = world
-        .cam_2d
-        .expected_reload_check
-        .ok_or_else(|| StepError::MissingState("expected_reload_check".to_string()))?;
+    let check = require_state!(world.cam_2d.expected_reload_check, "expected_reload_check");
     check(world)
 }
 
 fn then_imported_model_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
-    let check = world
-        .cam_2d
-        .expected_model_bounds_check
-        .ok_or_else(|| StepError::MissingState("expected_model_bounds_check".to_string()))?;
+    let check = require_state!(world.cam_2d.expected_model_bounds_check);
     check(world)
 }

@@ -20,23 +20,21 @@ pub fn verify_report_within_radius(
     max_r_mm: f64,
     label: &str,
 ) -> Result<(), StepError> {
-    if rep.summary.segment_count <= 10 {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected > 10 toolpath segments, got {}",
-            rep.summary.segment_count
-        )));
-    }
+    ensure_step!(
+        rep.summary.segment_count > 10,
+        "{label}: expected > 10 toolpath segments, got {}",
+        rep.summary.segment_count
+    );
     let max_x = rep.cutting_bounds_min_wcs[0]
         .abs()
         .max(rep.cutting_bounds_max_wcs[0].abs());
     let max_y = rep.cutting_bounds_min_wcs[1]
         .abs()
         .max(rep.cutting_bounds_max_wcs[1].abs());
-    if max_x > max_r_mm || max_y > max_r_mm {
-        return Err(StepError::Assertion(format!(
-            "{label}: cutting bounds ±({max_x:.2}, {max_y:.2}) escaped circular bound max_r={max_r_mm:.2} mm"
-        )));
-    }
+    ensure_step!(
+        max_x <= max_r_mm && max_y <= max_r_mm,
+        "{label}: cutting bounds ±({max_x:.2}, {max_y:.2}) escaped circular bound max_r={max_r_mm:.2} mm"
+    );
     Ok(())
 }
 
@@ -51,12 +49,11 @@ pub fn verify_report_has_warning_containing(
         .warnings
         .iter()
         .any(|w| needles.iter().all(|n| w.contains(n)));
-    if !matched {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected warning containing {needles:?}, got {:?}",
-            rep.summary.warnings
-        )));
-    }
+    ensure_step!(
+        matched,
+        "{label}: expected warning containing {needles:?}, got {:?}",
+        rep.summary.warnings
+    );
     Ok(())
 }
 
@@ -68,18 +65,13 @@ pub fn verify_report_cut_x_span_within(
     label: &str,
 ) -> Result<(f64, f64), StepError> {
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected cutting moves, got 0"
-        )));
-    }
+    ensure_step!(cut_count != 0, "{label}: expected cutting moves, got 0");
     let obs_min = rep.cutting_bounds_min_wcs[0];
     let obs_max = rep.cutting_bounds_max_wcs[0];
-    if obs_min < min_x_mm || obs_max > max_x_mm {
-        return Err(StepError::Assertion(format!(
-            "{label}: cut X span [{obs_min:.3}, {obs_max:.3}] escaped allowed [{min_x_mm:.3}, {max_x_mm:.3}]"
-        )));
-    }
+    ensure_step!(
+        obs_min >= min_x_mm && obs_max <= max_x_mm,
+        "{label}: cut X span [{obs_min:.3}, {obs_max:.3}] escaped allowed [{min_x_mm:.3}, {max_x_mm:.3}]"
+    );
     Ok((obs_min, obs_max))
 }
 
@@ -92,18 +84,16 @@ pub fn verify_report_lollipop_neck_clipping(
     neck_clr_mm: f64,
 ) -> Result<(), StepError> {
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count < 5 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 5 undercut cutting moves, got {cut_count}"
-        )));
-    }
+    ensure_step!(
+        cut_count >= 5,
+        "expected >= 5 undercut cutting moves, got {cut_count}"
+    );
     let min_allowed_cut_y = lip_y_mm + r_neck_mm + neck_clr_mm - 0.02;
-    if rep.cutting_bounds_min_wcs[1] < min_allowed_cut_y {
-        return Err(StepError::Assertion(format!(
-            "neck-clearance clipping violated: lip at Y={lip_y_mm:.2} requires cut Y >= {min_allowed_cut_y:.3}, got min_y={:.3}",
-            rep.cutting_bounds_min_wcs[1]
-        )));
-    }
+    ensure_step!(
+        rep.cutting_bounds_min_wcs[1] >= min_allowed_cut_y,
+        "neck-clearance clipping violated: lip at Y={lip_y_mm:.2} requires cut Y >= {min_allowed_cut_y:.3}, got min_y={:.3}",
+        rep.cutting_bounds_min_wcs[1]
+    );
     if let Some(neck_clr) = rep.min_relieved_neck_clearance_mm
         && neck_clr <= 0.0
     {
@@ -121,12 +111,11 @@ pub fn verify_report_lollipop_open_air_entry(
     neck_clr_mm: f64,
 ) -> Result<(), StepError> {
     let min_allowed_vert_y = lip_y_mm + r_sphere_mm + neck_clr_mm - 0.02;
-    if rep.summary.bounds_max_wcs[1] < min_allowed_vert_y {
-        return Err(StepError::Assertion(format!(
-            "vertical plunge/retract must reach open air past overhang lip (Y >= {min_allowed_vert_y:.3}), got max_y={:.3}",
-            rep.summary.bounds_max_wcs[1]
-        )));
-    }
+    ensure_step!(
+        rep.summary.bounds_max_wcs[1] >= min_allowed_vert_y,
+        "vertical plunge/retract must reach open air past overhang lip (Y >= {min_allowed_vert_y:.3}), got max_y={:.3}",
+        rep.summary.bounds_max_wcs[1]
+    );
     Ok(())
 }
 
@@ -194,21 +183,19 @@ mod tests {
         max_r_mm: f64,
         label: &str,
     ) -> Result<(), StepError> {
-        if tp.segments_wcs.len() <= 10 {
-            return Err(StepError::Assertion(format!(
-                "{label}: expected > 10 toolpath segments, got {}",
-                tp.segments_wcs.len()
-            )));
-        }
+        ensure_step!(
+            tp.segments_wcs.len() > 10,
+            "{label}: expected > 10 toolpath segments, got {}",
+            tp.segments_wcs.len()
+        );
         for seg in &tp.segments_wcs {
             if !matches!(seg.motion, SegmentMotion3D::Rapid) {
                 let r_s = seg.start_wcs.x.hypot(seg.start_wcs.y);
                 let r_e = seg.end_wcs.x.hypot(seg.end_wcs.y);
-                if r_s > max_r_mm || r_e > max_r_mm {
-                    return Err(StepError::Assertion(format!(
-                        "{label}: cutting move escaped circular bound max_r={max_r_mm:.2} mm (r_s={r_s:.2}, r_e={r_e:.2})"
-                    )));
-                }
+                ensure_step!(
+                    r_s <= max_r_mm && r_e <= max_r_mm,
+                    "{label}: cutting move escaped circular bound max_r={max_r_mm:.2} mm (r_s={r_s:.2}, r_e={r_e:.2})"
+                );
             }
         }
         Ok(())
@@ -223,12 +210,11 @@ mod tests {
             .warnings
             .iter()
             .any(|w| needles.iter().all(|n| w.contains(n)));
-        if !matched {
-            return Err(StepError::Assertion(format!(
-                "{label}: expected warning containing {needles:?}, got {:?}",
-                tp.warnings
-            )));
-        }
+        ensure_step!(
+            matched,
+            "{label}: expected warning containing {needles:?}, got {:?}",
+            tp.warnings
+        );
         Ok(())
     }
 
@@ -247,16 +233,11 @@ mod tests {
                 obs_max = obs_max.max(seg.start_wcs.x).max(seg.end_wcs.x);
             }
         }
-        if count == 0 {
-            return Err(StepError::Assertion(format!(
-                "{label}: expected cutting moves, got 0"
-            )));
-        }
-        if obs_min < min_x_mm || obs_max > max_x_mm {
-            return Err(StepError::Assertion(format!(
-                "{label}: cut X span [{obs_min:.3}, {obs_max:.3}] escaped allowed [{min_x_mm:.3}, {max_x_mm:.3}]"
-            )));
-        }
+        ensure_step!(count != 0, "{label}: expected cutting moves, got 0");
+        ensure_step!(
+            obs_min >= min_x_mm && obs_max <= max_x_mm,
+            "{label}: cut X span [{obs_min:.3}, {obs_max:.3}] escaped allowed [{min_x_mm:.3}, {max_x_mm:.3}]"
+        );
         Ok((obs_min, obs_max))
     }
 
@@ -273,27 +254,24 @@ mod tests {
         for seg in &tp.segments_wcs {
             if is_cut_or_finish_motion(seg) {
                 cut_count += 1;
-                if seg.start_wcs.y < min_allowed_cut_y || seg.end_wcs.y < min_allowed_cut_y {
-                    return Err(StepError::Assertion(format!(
-                        "neck-clearance clipping violated: lip at Y={lip_y_mm:.2} requires cut Y >= {min_allowed_cut_y:.3}, got ({:.3} -> {:.3})",
-                        seg.start_wcs.y, seg.end_wcs.y
-                    )));
-                }
+                ensure_step!(
+                    seg.start_wcs.y >= min_allowed_cut_y && seg.end_wcs.y >= min_allowed_cut_y,
+                    "neck-clearance clipping violated: lip at Y={lip_y_mm:.2} requires cut Y >= {min_allowed_cut_y:.3}, got ({:.3} -> {:.3})",
+                    seg.start_wcs.y,
+                    seg.end_wcs.y
+                );
             }
-            if (seg.end_wcs.z - seg.start_wcs.z).abs() > 1e-4
-                && seg.start_wcs.y < min_allowed_vert_y
-            {
-                return Err(StepError::Assertion(format!(
-                    "vertical plunge/retract must occur in open air past overhang lip (Y >= {min_allowed_vert_y:.3}), got Y={:.3}",
-                    seg.start_wcs.y
-                )));
-            }
+            ensure_step!(
+                !((seg.end_wcs.z - seg.start_wcs.z).abs() > 1e-4
+                    && seg.start_wcs.y < min_allowed_vert_y),
+                "vertical plunge/retract must occur in open air past overhang lip (Y >= {min_allowed_vert_y:.3}), got Y={:.3}",
+                seg.start_wcs.y
+            );
         }
-        if cut_count < 5 {
-            return Err(StepError::Assertion(format!(
-                "expected >= 5 undercut cutting moves, got {cut_count}"
-            )));
-        }
+        ensure_step!(
+            cut_count >= 5,
+            "expected >= 5 undercut cutting moves, got {cut_count}"
+        );
         Ok(())
     }
 

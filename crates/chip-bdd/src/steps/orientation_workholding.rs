@@ -211,25 +211,15 @@ fn setup_rotary_module_fixture_project_mode(
 pub(crate) fn when_add_rotary_module_fixture_to_setup(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let req = world
-        .orientation_workholding
-        .rotary_req
-        .clone()
-        .ok_or_else(|| StepError::MissingState("rotary_req".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let req = require_state!(world.orientation_workholding.rotary_req.clone());
+    let cad_doc = require_state!(world.cad_doc.clone(), "cad_doc");
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     // Verify default preset chuck without chuck/jaw override (Carvera Air & Makera Z1 default 4-jaw).
-    let mut default_proj = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut default_proj = require_state!(world.project_doc().cloned(), "project");
     let def_idx = world.driver.add_rotary_module_fixture(
         &mut default_proj,
         0,
@@ -246,9 +236,7 @@ pub(crate) fn when_add_rotary_module_fixture_to_setup(
     );
 
     // Apply requested rotary module fixture onto the active world project.
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     let f_idx = world.driver.add_rotary_module_fixture(
         &mut project,
         0,
@@ -290,11 +278,10 @@ pub(crate) fn when_add_rotary_module_fixture_to_setup(
 }
 
 pub fn verify_rotary_fixture_default_four_jaw(out: &RotaryFixtureOutcome) -> Result<(), StepError> {
-    if !out.default_chuck_is_four_jaw {
-        return Err(StepError::Assertion(
-            "Carvera Air and Makera Z1 rotary presets must default to 4-jaw chuck".to_string(),
-        ));
-    }
+    ensure_step!(
+        out.default_chuck_is_four_jaw,
+        "Carvera Air and Makera Z1 rotary presets must default to 4-jaw chuck"
+    );
     Ok(())
 }
 
@@ -302,36 +289,35 @@ pub fn verify_rotary_fixture_keepout_geometry(
     req: &RotaryFixtureRequest,
     out: &RotaryFixtureOutcome,
 ) -> Result<(), StepError> {
-    if out.applied_chuck_kind != req.chuck_kind {
-        return Err(StepError::Assertion(format!(
-            "applied chuck kind {:?} != requested {:?}",
-            out.applied_chuck_kind, req.chuck_kind
-        )));
-    }
-    if out.applied_jaw_orientation != req.jaw_orientation {
-        return Err(StepError::Assertion(format!(
-            "applied jaw orientation {:?} != requested {:?}",
-            out.applied_jaw_orientation, req.jaw_orientation
-        )));
-    }
-    if out.has_tailstock != req.include_tailstock {
-        return Err(StepError::Assertion(format!(
-            "tailstock flag {} != requested {}",
-            out.has_tailstock, req.include_tailstock
-        )));
-    }
-    if out.resolved_triangle_count < 24 {
-        return Err(StepError::Assertion(format!(
-            "expected substantial rotary module mesh triangles, got {}",
-            out.resolved_triangle_count
-        )));
-    }
-    if out.resolved_span_u_mm <= req.stock_length_mm + 40.0 {
-        return Err(StepError::Assertion(format!(
-            "rotary module assembly U span ({:.2} mm) must extend past both chuck and tailstock ends of {:.2} mm stock",
-            out.resolved_span_u_mm, req.stock_length_mm
-        )));
-    }
+    ensure_step!(
+        out.applied_chuck_kind == req.chuck_kind,
+        "applied chuck kind {:?} != requested {:?}",
+        out.applied_chuck_kind,
+        req.chuck_kind
+    );
+    ensure_step!(
+        out.applied_jaw_orientation == req.jaw_orientation,
+        "applied jaw orientation {:?} != requested {:?}",
+        out.applied_jaw_orientation,
+        req.jaw_orientation
+    );
+    ensure_step!(
+        out.has_tailstock == req.include_tailstock,
+        "tailstock flag {} != requested {}",
+        out.has_tailstock,
+        req.include_tailstock
+    );
+    ensure_step!(
+        out.resolved_triangle_count >= 24,
+        "expected substantial rotary module mesh triangles, got {}",
+        out.resolved_triangle_count
+    );
+    ensure_step!(
+        out.resolved_span_u_mm > req.stock_length_mm + 40.0,
+        "rotary module assembly U span ({:.2} mm) must extend past both chuck and tailstock ends of {:.2} mm stock",
+        out.resolved_span_u_mm,
+        req.stock_length_mm
+    );
     Ok(())
 }
 
@@ -339,18 +325,15 @@ pub fn verify_rotary_fixture_keepout_geometry(
 pub(crate) fn verify_rotary_fixture_collisions(
     out: &RotaryFixtureOutcome,
 ) -> Result<(), StepError> {
-    if out.encroaching_fixture_collisions == 0 {
-        return Err(StepError::Assertion(
-            "expected encroaching pass into rotary chuck/headstock to trigger >= 1 FixtureCollision"
-                .to_string(),
-        ));
-    }
-    if out.safe_fixture_collisions != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected safe-clearance rotary pass to have 0 FixtureCollisions, got {}",
-            out.safe_fixture_collisions
-        )));
-    }
+    ensure_step!(
+        out.encroaching_fixture_collisions != 0,
+        "expected encroaching pass into rotary chuck/headstock to trigger >= 1 FixtureCollision"
+    );
+    ensure_step!(
+        out.safe_fixture_collisions == 0,
+        "expected safe-clearance rotary pass to have 0 FixtureCollisions, got {}",
+        out.safe_fixture_collisions
+    );
     Ok(())
 }
 
@@ -380,11 +363,7 @@ fn then_rotary_fixture_defaults_to_four_jaw_chuck(world: &mut BddWorld) -> Resul
 }
 
 fn then_rotary_fixture_resolves_keepout_geometry(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = world
-        .orientation_workholding
-        .rotary_req
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_req".to_string()))?;
+    let req = require_state!(world.orientation_workholding.rotary_req.as_ref());
     let out = build_rotary_fixture_outcome(world)?;
     verify_rotary_fixture_keepout_geometry(req, &out)
 }
@@ -414,14 +393,8 @@ pub(crate) fn setup_part_for_metric_plate_flip(world: &mut BddWorld) -> Result<(
 }
 
 pub(crate) fn when_add_default_metric_fixture_plate(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut plate_proj = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let mut plate_proj = require_state!(world.project_doc().cloned(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -467,18 +440,9 @@ fn when_resolve_makera_z1_machine_alias(world: &mut BddWorld) -> Result<(), Step
 pub(crate) fn when_run_modular_plate_flip_wizard_two_clamps(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let cfg = world
-        .orientation_workholding
-        .smw_flip_cfg
-        .clone()
-        .ok_or_else(|| StepError::MissingState("smw_flip_cfg".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
+    let cfg = require_state!(world.orientation_workholding.smw_flip_cfg.clone());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -502,90 +466,73 @@ pub(crate) fn when_run_modular_plate_flip_wizard_two_clamps(
 pub(crate) fn verify_opposing_clamps_and_clean_sim(
     out: &SmwAliasClampsOutcome,
 ) -> Result<(), StepError> {
-    if out.clamp_count != 2 {
-        return Err(StepError::Assertion(format!(
-            "expected exactly 2 balanced clamps, got {}",
-            out.clamp_count
-        )));
-    }
-    if out.clamp_inward_dot >= -0.5 {
-        return Err(StepError::Assertion(format!(
-            "2 clamps must oppose each other (inward unit dot < -0.5), got {:.3}",
-            out.clamp_inward_dot
-        )));
-    }
-    if out.sim_fixture_collisions != 0 || out.sim_rapid_crashes != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected 0 fixture collisions and 0 rapid crashes, got fixtures={} rapids={}",
-            out.sim_fixture_collisions, out.sim_rapid_crashes
-        )));
-    }
+    ensure_step!(
+        out.clamp_count == 2,
+        "expected exactly 2 balanced clamps, got {}",
+        out.clamp_count
+    );
+    ensure_step!(
+        out.clamp_inward_dot < -0.5,
+        "2 clamps must oppose each other (inward unit dot < -0.5), got {:.3}",
+        out.clamp_inward_dot
+    );
+    ensure_step!(
+        out.sim_fixture_collisions == 0 && out.sim_rapid_crashes == 0,
+        "expected 0 fixture collisions and 0 rapid crashes, got fixtures={} rapids={}",
+        out.sim_fixture_collisions,
+        out.sim_rapid_crashes
+    );
     Ok(())
 }
 
 fn then_smw_defaults_to_staggered_combined(world: &mut BddWorld) -> Result<(), StepError> {
-    let pattern = world
-        .orientation_workholding
-        .smw_default_pattern
-        .ok_or_else(|| StepError::MissingState("smw_default_pattern".to_string()))?;
-    if pattern != FixtureGridPattern::StaggeredCombined {
-        return Err(StepError::Assertion(format!(
-            "SMW 20mm default hole pattern must be StaggeredCombined, got {pattern:?}"
-        )));
-    }
+    let pattern = require_state!(world.orientation_workholding.smw_default_pattern);
+    ensure_step!(
+        pattern == FixtureGridPattern::StaggeredCombined,
+        "SMW 20mm default hole pattern must be StaggeredCombined, got {pattern:?}"
+    );
     Ok(())
 }
 
 fn then_makera_z1_alias_resolves_to_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    let resolved_id = world
-        .orientation_workholding
-        .smw_alias_resolved_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("smw_alias_resolved_id".to_string()))?;
-    let resolved_name = world
-        .orientation_workholding
-        .smw_alias_resolved_name
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("smw_alias_resolved_name".to_string()))?;
-    if resolved_id != "carvera-z1" {
-        return Err(StepError::Assertion(format!(
-            "alias 'makera-z1' must resolve to canonical ID 'carvera-z1', got '{resolved_id}'"
-        )));
-    }
-    if resolved_name != "Makera Z1" {
-        return Err(StepError::Assertion(format!(
-            "canonical 'carvera-z1' display name must be 'Makera Z1', got '{resolved_name}'"
-        )));
-    }
+    let resolved_id = require_state!(
+        world
+            .orientation_workholding
+            .smw_alias_resolved_id
+            .as_deref()
+    );
+    let resolved_name = require_state!(
+        world
+            .orientation_workholding
+            .smw_alias_resolved_name
+            .as_deref()
+    );
+    ensure_step!(
+        resolved_id == "carvera-z1",
+        "alias 'makera-z1' must resolve to canonical ID 'carvera-z1', got '{resolved_id}'"
+    );
+    ensure_step!(
+        resolved_name == "Makera Z1",
+        "canonical 'carvera-z1' display name must be 'Makera Z1', got '{resolved_name}'"
+    );
     Ok(())
 }
 
 fn then_two_clamps_positioned_on_opposing_sides(world: &mut BddWorld) -> Result<(), StepError> {
-    let clamp_count = world
-        .orientation_workholding
-        .smw_clamp_count
-        .ok_or_else(|| StepError::MissingState("smw_clamp_count".to_string()))?;
-    let clamp_inward_dot = world
-        .orientation_workholding
-        .smw_clamp_inward_dot
-        .ok_or_else(|| StepError::MissingState("smw_clamp_inward_dot".to_string()))?;
-    if clamp_count != 2 {
-        return Err(StepError::Assertion(format!(
-            "expected exactly 2 balanced clamps, got {clamp_count}"
-        )));
-    }
-    if clamp_inward_dot >= -0.5 {
-        return Err(StepError::Assertion(format!(
-            "2 clamps must oppose each other (inward unit dot < -0.5), got {clamp_inward_dot:.3}"
-        )));
-    }
-    let clr = world
-        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 1))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "opposing clamps query_setup_clearances failed: {e}"
-            ))
-        })?;
+    let clamp_count = require_state!(world.orientation_workholding.smw_clamp_count);
+    let clamp_inward_dot = require_state!(world.orientation_workholding.smw_clamp_inward_dot);
+    ensure_step!(
+        clamp_count == 2,
+        "expected exactly 2 balanced clamps, got {clamp_count}"
+    );
+    ensure_step!(
+        clamp_inward_dot < -0.5,
+        "2 clamps must oppose each other (inward unit dot < -0.5), got {clamp_inward_dot:.3}"
+    );
+    let clr = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_setup_clearances(env, 1))?,
+        "opposing clamps query_setup_clearances failed"
+    );
     world.record_observation(
         "smw_flip_clamps.count_and_dot",
         format!(
@@ -597,18 +544,16 @@ fn then_two_clamps_positioned_on_opposing_sides(world: &mut BddWorld) -> Result<
                 .collect::<Vec<_>>()
         ),
     );
-    if clr.clamp_readouts.len() != 2 {
-        return Err(StepError::Assertion(format!(
-            "SetupClearanceReport expected 2 clamp_readouts on Setup 1, got {}",
-            clr.clamp_readouts.len()
-        )));
-    }
-    if clr.clamp_readouts.iter().any(|c| c.strap_span_mm <= 0.0) {
-        return Err(StepError::Assertion(format!(
-            "expected positive clamp strap_span_mm for both clamps, got {:?}",
-            clr.clamp_readouts
-        )));
-    }
+    ensure_step!(
+        clr.clamp_readouts.len() == 2,
+        "SetupClearanceReport expected 2 clamp_readouts on Setup 1, got {}",
+        clr.clamp_readouts.len()
+    );
+    ensure_step!(
+        !clr.clamp_readouts.iter().any(|c| c.strap_span_mm <= 0.0),
+        "expected positive clamp strap_span_mm for both clamps, got {:?}",
+        clr.clamp_readouts
+    );
     Ok(())
 }
 
@@ -666,18 +611,9 @@ fn when_orient_part_in_setup_pose(world: &mut BddWorld, args: &StepArgs) -> Resu
 }
 
 fn when_orient_part_in_setup1_axis_angle(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = world
-        .orientation_workholding
-        .model_pose_req
-        .clone()
-        .ok_or_else(|| StepError::MissingState("model_pose_req".to_string()))?;
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let req = require_state!(world.orientation_workholding.model_pose_req.clone());
+    let mut project = require_state!(world.take_project_doc(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -703,22 +639,10 @@ fn when_orient_part_in_setup1_axis_angle(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn when_orient_part_in_setup2_euler(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = world
-        .orientation_workholding
-        .model_pose_req
-        .clone()
-        .ok_or_else(|| StepError::MissingState("model_pose_req".to_string()))?;
-    let s1_pose_before = world
-        .orientation_workholding
-        .setup1_pose_before_s2
-        .ok_or_else(|| StepError::MissingState("setup1_pose_before_s2".to_string()))?;
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let req = require_state!(world.orientation_workholding.model_pose_req.clone());
+    let s1_pose_before = require_state!(world.orientation_workholding.setup1_pose_before_s2);
+    let mut project = require_state!(world.take_project_doc(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -757,17 +681,9 @@ fn when_orient_part_in_setup2_euler(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 pub(crate) fn undo_setup2_model_pose(world: &mut BddWorld) -> Result<(), StepError> {
-    let s1_pose_applied = world
-        .orientation_workholding
-        .setup1_pose_applied
-        .ok_or_else(|| StepError::MissingState("setup1_pose_applied".to_string()))?;
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let s1_pose_applied = require_state!(world.orientation_workholding.setup1_pose_applied);
+    let mut project = require_state!(world.take_project_doc(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -792,80 +708,60 @@ pub(crate) fn verify_per_setup_model_pose_outcome(
     out: &PerSetupModelPoseOutcome,
 ) -> Result<(), StepError> {
     let [lx, ly, lz] = req.part_size_xyz_mm;
-    if !out.setup1_pose_unchanged_after_setup2_edit {
-        return Err(StepError::Assertion(
-            "editing Setup 2 model pose must not mutate Setup 1 model pose".to_string(),
-        ));
-    }
-    if out.setup1_pose_applied.is_identity() || out.setup2_pose_applied.is_identity() {
-        return Err(StepError::Assertion(
-            "expected non-identity independent model poses on Setup 1 and Setup 2".to_string(),
-        ));
-    }
-    if (out.setup1_model_aabb_size[0] - ly).abs() > 0.2
-        || (out.setup1_model_aabb_size[1] - lx).abs() > 0.2
-        || (out.setup1_model_aabb_size[2] - lz).abs() > 0.2
-    {
-        return Err(StepError::Assertion(format!(
-            "Setup 1 bounds {:?} do not match ±90 deg Z-rotated part ({ly} x {lx} x {lz})",
-            out.setup1_model_aabb_size
-        )));
-    }
-    if (out.setup2_model_aabb_size[0] - lx).abs() > 0.2
-        || (out.setup2_model_aabb_size[1] - ly).abs() > 0.2
-        || (out.setup2_model_aabb_size[2] - lz).abs() > 0.2
-    {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 bounds {:?} do not match 180 deg X-flipped part ({lx} x {ly} x {lz})",
-            out.setup2_model_aabb_size
-        )));
-    }
-    if out.carryover_from_setup1.is_none() {
-        return Err(StepError::Assertion(
-            "expected Setup 2 simulation to carry over remaining stock from Setup 1".to_string(),
-        ));
-    }
-    if out.setup1_removed_volume_mm3 <= 1.0 {
-        return Err(StepError::Assertion(format!(
-            "expected Setup 1 facing to remove material, got {:.2} mm^3",
-            out.setup1_removed_volume_mm3
-        )));
-    }
-    if out.setup2_starting_volume_mm3 >= out.setup2_initial_volume_mm3 - 0.5 {
-        return Err(StepError::Assertion(format!(
-            "expected Setup 2 starting stock ({:.2}) < uncut initial stock ({:.2})",
-            out.setup2_starting_volume_mm3, out.setup2_initial_volume_mm3
-        )));
-    }
-    if out.total_critical_errors != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected 0 critical simulation errors across posed Setup 1 & 2, got {}",
-            out.total_critical_errors
-        )));
-    }
-    if !out.pose_restored_after_undo {
-        return Err(StepError::Assertion(
-            "Undo/revert must restore Setup 2 prior pose without disturbing Setup 1".to_string(),
-        ));
-    }
+    ensure_step!(
+        out.setup1_pose_unchanged_after_setup2_edit,
+        "editing Setup 2 model pose must not mutate Setup 1 model pose"
+    );
+    ensure_step!(
+        !out.setup1_pose_applied.is_identity() && !out.setup2_pose_applied.is_identity(),
+        "expected non-identity independent model poses on Setup 1 and Setup 2"
+    );
+    ensure_step!(
+        (out.setup1_model_aabb_size[0] - ly).abs() <= 0.2
+            && (out.setup1_model_aabb_size[1] - lx).abs() <= 0.2
+            && (out.setup1_model_aabb_size[2] - lz).abs() <= 0.2,
+        "Setup 1 bounds {:?} do not match ±90 deg Z-rotated part ({ly} x {lx} x {lz})",
+        out.setup1_model_aabb_size
+    );
+    ensure_step!(
+        (out.setup2_model_aabb_size[0] - lx).abs() <= 0.2
+            && (out.setup2_model_aabb_size[1] - ly).abs() <= 0.2
+            && (out.setup2_model_aabb_size[2] - lz).abs() <= 0.2,
+        "Setup 2 bounds {:?} do not match 180 deg X-flipped part ({lx} x {ly} x {lz})",
+        out.setup2_model_aabb_size
+    );
+    ensure_step!(
+        !out.carryover_from_setup1.is_none(),
+        "expected Setup 2 simulation to carry over remaining stock from Setup 1"
+    );
+    ensure_step!(
+        out.setup1_removed_volume_mm3 > 1.0,
+        "expected Setup 1 facing to remove material, got {:.2} mm^3",
+        out.setup1_removed_volume_mm3
+    );
+    ensure_step!(
+        out.setup2_starting_volume_mm3 < out.setup2_initial_volume_mm3 - 0.5,
+        "expected Setup 2 starting stock ({:.2}) < uncut initial stock ({:.2})",
+        out.setup2_starting_volume_mm3,
+        out.setup2_initial_volume_mm3
+    );
+    ensure_step!(
+        out.total_critical_errors == 0,
+        "expected 0 critical simulation errors across posed Setup 1 & 2, got {}",
+        out.total_critical_errors
+    );
+    ensure_step!(
+        out.pose_restored_after_undo,
+        "Undo/revert must restore Setup 2 prior pose without disturbing Setup 1"
+    );
     Ok(())
 }
 
 fn then_two_setups_resolve_independent_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    let [lx, ly, lz] = world
-        .orientation_workholding
-        .model_pose_req
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("model_pose_req".to_string()))?
-        .part_size_xyz_mm;
-    let s1_pose = world
-        .orientation_workholding
-        .setup1_pose_applied
-        .ok_or_else(|| StepError::MissingState("setup1_pose_applied".to_string()))?;
-    let s2_pose = world
-        .orientation_workholding
-        .setup2_pose_applied
-        .ok_or_else(|| StepError::MissingState("setup2_pose_applied".to_string()))?;
+    let [lx, ly, lz] =
+        require_state!(world.orientation_workholding.model_pose_req.as_ref()).part_size_xyz_mm;
+    let s1_pose = require_state!(world.orientation_workholding.setup1_pose_applied);
+    let s2_pose = require_state!(world.orientation_workholding.setup2_pose_applied);
     let s1_unchanged = world
         .orientation_workholding
         .setup1_pose_unchanged_after_s2_edit;
@@ -879,66 +775,56 @@ fn then_two_setups_resolve_independent_bounds(world: &mut BddWorld) -> Result<()
     let s1_bounds = insp1.model_size_mm;
     let s2_bounds = insp2.model_size_mm;
 
-    if !s1_unchanged {
-        return Err(StepError::Assertion(
-            "editing Setup 2 model pose must not mutate Setup 1 model pose".to_string(),
-        ));
-    }
-    if s1_pose.is_identity() || s2_pose.is_identity() {
-        return Err(StepError::Assertion(
-            "expected non-identity independent model poses on Setup 1 and Setup 2".to_string(),
-        ));
-    }
-    if (s1_bounds[0] - ly).abs() > 0.2
-        || (s1_bounds[1] - lx).abs() > 0.2
-        || (s1_bounds[2] - lz).abs() > 0.2
-    {
-        return Err(StepError::Assertion(format!(
-            "Setup 1 bounds {s1_bounds:?} do not match ±90 deg Z-rotated part ({ly} x {lx} x {lz})"
-        )));
-    }
-    if (s2_bounds[0] - lx).abs() > 0.2
-        || (s2_bounds[1] - ly).abs() > 0.2
-        || (s2_bounds[2] - lz).abs() > 0.2
-    {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 bounds {s2_bounds:?} do not match 180 deg X-flipped part ({lx} x {ly} x {lz})"
-        )));
-    }
+    ensure_step!(
+        s1_unchanged,
+        "editing Setup 2 model pose must not mutate Setup 1 model pose"
+    );
+    ensure_step!(
+        !s1_pose.is_identity() && !s2_pose.is_identity(),
+        "expected non-identity independent model poses on Setup 1 and Setup 2"
+    );
+    ensure_step!(
+        (s1_bounds[0] - ly).abs() <= 0.2
+            && (s1_bounds[1] - lx).abs() <= 0.2
+            && (s1_bounds[2] - lz).abs() <= 0.2,
+        "Setup 1 bounds {s1_bounds:?} do not match ±90 deg Z-rotated part ({ly} x {lx} x {lz})"
+    );
+    ensure_step!(
+        (s2_bounds[0] - lx).abs() <= 0.2
+            && (s2_bounds[1] - ly).abs() <= 0.2
+            && (s2_bounds[2] - lz).abs() <= 0.2,
+        "Setup 2 bounds {s2_bounds:?} do not match 180 deg X-flipped part ({lx} x {ly} x {lz})"
+    );
     Ok(())
 }
 
 fn then_two_setup_carryover_reduces_stock_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.driver_sim_results.len() < 2 {
-        return Err(StepError::Assertion(
-            "expected 2 setup simulation results".to_string(),
-        ));
-    }
+    ensure_step!(
+        world.driver_sim_results.len() >= 2,
+        "expected 2 setup simulation results"
+    );
     let sim1 = &world.driver_sim_results[0];
     let sim2 = &world.driver_sim_results[1];
-    if sim2.carried_over_from_setup.is_none() {
-        return Err(StepError::Assertion(
-            "expected Setup 2 simulation to carry over remaining stock from Setup 1".to_string(),
-        ));
-    }
-    if sim1.removed_volume_mm3 <= 1.0 {
-        return Err(StepError::Assertion(format!(
-            "expected Setup 1 facing to remove material, got {:.2} mm^3",
-            sim1.removed_volume_mm3
-        )));
-    }
-    if sim2.starting_stock_volume_mm3 >= sim2.initial_stock_volume_mm3 - 0.5 {
-        return Err(StepError::Assertion(format!(
-            "expected Setup 2 starting stock ({:.2}) < uncut initial stock ({:.2})",
-            sim2.starting_stock_volume_mm3, sim2.initial_stock_volume_mm3
-        )));
-    }
+    ensure_step!(
+        !sim2.carried_over_from_setup.is_none(),
+        "expected Setup 2 simulation to carry over remaining stock from Setup 1"
+    );
+    ensure_step!(
+        sim1.removed_volume_mm3 > 1.0,
+        "expected Setup 1 facing to remove material, got {:.2} mm^3",
+        sim1.removed_volume_mm3
+    );
+    ensure_step!(
+        sim2.starting_stock_volume_mm3 < sim2.initial_stock_volume_mm3 - 0.5,
+        "expected Setup 2 starting stock ({:.2}) < uncut initial stock ({:.2})",
+        sim2.starting_stock_volume_mm3,
+        sim2.initial_stock_volume_mm3
+    );
     let total_critical = sim1.critical_error_count + sim2.critical_error_count;
-    if total_critical != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected 0 critical simulation errors across posed Setup 1 & 2, got {total_critical}"
-        )));
-    }
+    ensure_step!(
+        total_critical == 0,
+        "expected 0 critical simulation errors across posed Setup 1 & 2, got {total_critical}"
+    );
     Ok(())
 }
 
@@ -948,34 +834,22 @@ fn then_undo_restores_setup2_pose(world: &mut BddWorld) -> Result<(), StepError>
 }
 
 fn then_setup2_model_pose_is_identity(world: &mut BddWorld) -> Result<(), StepError> {
-    let restored = world
-        .orientation_workholding
-        .pose_restored_after_undo
-        .ok_or_else(|| StepError::MissingState("pose_restored_after_undo".to_string()))?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    if !restored || !project.setups[1].model_transform.is_identity() {
-        return Err(StepError::Assertion(
-            "Setup 2 model pose must be at identity after undo".to_string(),
-        ));
-    }
+    let restored = require_state!(world.orientation_workholding.pose_restored_after_undo);
+    let project = world.require_project()?;
+    ensure_step!(
+        restored && project.setups[1].model_transform.is_identity(),
+        "Setup 2 model pose must be at identity after undo"
+    );
     Ok(())
 }
 
 fn then_setup1_model_pose_remains_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let s1_pose_applied = world
-        .orientation_workholding
-        .setup1_pose_applied
-        .ok_or_else(|| StepError::MissingState("setup1_pose_applied".to_string()))?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    if project.setups[0].model_transform != s1_pose_applied {
-        return Err(StepError::Assertion(
-            "Setup 1 model pose must remain unchanged after reverting Setup 2".to_string(),
-        ));
-    }
+    let s1_pose_applied = require_state!(world.orientation_workholding.setup1_pose_applied);
+    let project = world.require_project()?;
+    ensure_step!(
+        project.setups[0].model_transform == s1_pose_applied,
+        "Setup 1 model pose must remain unchanged after reverting Setup 2"
+    );
     Ok(())
 }
 
@@ -1021,17 +895,9 @@ pub(crate) fn setup_ready_for_oriented_stock(world: &mut BddWorld) -> Result<(),
 }
 
 fn when_rotate_and_translate_raw_stock(world: &mut BddWorld) -> Result<(), StepError> {
-    let stock_xf = world
-        .orientation_workholding
-        .oriented_stock_target_xf
-        .ok_or_else(|| StepError::MissingState("oriented_stock_target_xf".to_string()))?;
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let stock_xf = require_state!(world.orientation_workholding.oriented_stock_target_xf);
+    let mut project = require_state!(world.take_project_doc(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -1055,34 +921,29 @@ pub(crate) fn verify_oriented_stock_outcome(
     req: &OrientedStockRequest,
     out: &OrientedStockOutcome,
 ) -> Result<(), StepError> {
-    if !out.requires_volumetric_sim {
-        return Err(StepError::Assertion(
-            "tilted stock must mark Setup::requires_volumetric_sim() == true".to_string(),
-        ));
-    }
-    if out.sim_stock_kind != "tri_dexel" {
-        return Err(StepError::Assertion(format!(
-            "tilted stock must auto-promote simulation to volumetric 'tri_dexel', got '{}'",
-            out.sim_stock_kind
-        )));
-    }
-    if !out.facing_and_roughing_generated {
-        return Err(StepError::Assertion(
-            "expected Facing and 3D Adaptive roughing operations to generate cleanly".to_string(),
-        ));
-    }
-    if out.removed_volume_mm3 <= 1.0 {
-        return Err(StepError::Assertion(format!(
-            "expected positive stock removal on oriented blank, got {:.2} mm^3",
-            out.removed_volume_mm3
-        )));
-    }
-    if out.critical_error_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected 0 rapid crashes / gouges on oriented blank, got {} critical errors",
-            out.critical_error_count
-        )));
-    }
+    ensure_step!(
+        out.requires_volumetric_sim,
+        "tilted stock must mark Setup::requires_volumetric_sim() == true"
+    );
+    ensure_step!(
+        out.sim_stock_kind == "tri_dexel",
+        "tilted stock must auto-promote simulation to volumetric 'tri_dexel', got '{}'",
+        out.sim_stock_kind
+    );
+    ensure_step!(
+        out.facing_and_roughing_generated,
+        "expected Facing and 3D Adaptive roughing operations to generate cleanly"
+    );
+    ensure_step!(
+        out.removed_volume_mm3 > 1.0,
+        "expected positive stock removal on oriented blank, got {:.2} mm^3",
+        out.removed_volume_mm3
+    );
+    ensure_step!(
+        out.critical_error_count == 0,
+        "expected 0 rapid crashes / gouges on oriented blank, got {} critical errors",
+        out.critical_error_count
+    );
     verify_reloaded_stock_transform(req, out.reloaded_stock_transform)
 }
 
@@ -1093,42 +954,42 @@ pub fn verify_reloaded_stock_transform(
 ) -> Result<(), StepError> {
     let expected_rot = [req.tilt_rx_deg, req.tilt_ry_deg, req.yaw_rz_deg];
     for i in 0..3 {
-        if (reloaded_stock_transform.rotate_deg[i] - expected_rot[i]).abs() > 1e-4 {
-            return Err(StepError::Assertion(format!(
-                "reloaded stock_transform.rotate_deg[{i}] = {} != {}",
-                reloaded_stock_transform.rotate_deg[i], expected_rot[i]
-            )));
-        }
-        if (reloaded_stock_transform.translate_mm[i] - req.translate_mm[i]).abs() > 1e-4 {
-            return Err(StepError::Assertion(format!(
-                "reloaded stock_transform.translate_mm[{i}] = {} != {}",
-                reloaded_stock_transform.translate_mm[i], req.translate_mm[i]
-            )));
-        }
+        ensure_approx_eq!(
+            reloaded_stock_transform.rotate_deg[i],
+            expected_rot[i],
+            1e-4,
+            "reloaded stock_transform.rotate_deg[{i}] = {} != {}",
+            reloaded_stock_transform.rotate_deg[i],
+            expected_rot[i]
+        );
+        ensure_approx_eq!(
+            reloaded_stock_transform.translate_mm[i],
+            req.translate_mm[i],
+            1e-4,
+            "reloaded stock_transform.translate_mm[{i}] = {} != {}",
+            reloaded_stock_transform.translate_mm[i],
+            req.translate_mm[i]
+        );
     }
     Ok(())
 }
 
 fn then_tilted_stock_selects_volumetric_sim(world: &mut BddWorld) -> Result<(), StepError> {
-    let requires = world
-        .orientation_workholding
-        .oriented_requires_volumetric_sim
-        .ok_or_else(|| StepError::MissingState("oriented_requires_volumetric_sim".to_string()))?;
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("oriented stock sim result".to_string()))?;
-    if !requires {
-        return Err(StepError::Assertion(
-            "tilted stock must mark Setup::requires_volumetric_sim() == true".to_string(),
-        ));
-    }
-    if sim.stock_kind != "tri_dexel" {
-        return Err(StepError::Assertion(format!(
-            "tilted stock must auto-promote simulation to volumetric 'tri_dexel', got '{}'",
-            sim.stock_kind
-        )));
-    }
+    let requires = require_state!(
+        world
+            .orientation_workholding
+            .oriented_requires_volumetric_sim
+    );
+    let sim = require_state!(world.driver_sim_results.first());
+    ensure_step!(
+        requires,
+        "tilted stock must mark Setup::requires_volumetric_sim() == true"
+    );
+    ensure_step!(
+        sim.stock_kind == "tri_dexel",
+        "tilted stock must auto-promote simulation to volumetric 'tri_dexel', got '{}'",
+        sim.stock_kind
+    );
     Ok(())
 }
 
@@ -1139,11 +1000,10 @@ fn then_facing_and_roughing_clear_oriented_blank(world: &mut BddWorld) -> Result
     let rough_rep = world
         .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 1, false))?
         .map_err(|e| StepError::Assertion(format!("oriented 3D roughing inspect failed: {e}")))?;
-    if face_rep.summary.segment_count == 0 || rough_rep.summary.segment_count == 0 {
-        return Err(StepError::Assertion(
-            "expected Facing and 3D Adaptive roughing operations to generate cleanly".to_string(),
-        ));
-    }
+    ensure_step!(
+        face_rep.summary.segment_count != 0 && rough_rep.summary.segment_count != 0,
+        "expected Facing and 3D Adaptive roughing operations to generate cleanly"
+    );
     let sim = world
         .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
         .map_err(|e| StepError::Assertion(format!("oriented blank sim metrics failed: {e}")))?;
@@ -1154,32 +1014,22 @@ fn then_facing_and_roughing_clear_oriented_blank(world: &mut BddWorld) -> Result
             sim.removed_volume_mm3, sim.critical_error_count
         ),
     );
-    if sim.removed_volume_mm3 <= 1.0 {
-        return Err(StepError::Assertion(format!(
-            "expected positive stock removal on oriented blank, got {:.2} mm^3",
-            sim.removed_volume_mm3
-        )));
-    }
-    if sim.critical_error_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected 0 rapid crashes / gouges on oriented blank, got {} critical errors",
-            sim.critical_error_count
-        )));
-    }
+    ensure_step!(
+        sim.removed_volume_mm3 > 1.0,
+        "expected positive stock removal on oriented blank, got {:.2} mm^3",
+        sim.removed_volume_mm3
+    );
+    ensure_step!(
+        sim.critical_error_count == 0,
+        "expected 0 rapid crashes / gouges on oriented blank, got {} critical errors",
+        sim.critical_error_count
+    );
     Ok(())
 }
 
 fn then_reloaded_project_preserves_raw_stock_pose(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = world
-        .orientation_workholding
-        .oriented_stock_req
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("oriented_stock_req".to_string()))?;
-    let reloaded = world
-        .project_state
-        .reloaded_project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reloaded_project".to_string()))?;
+    let req = require_state!(world.orientation_workholding.oriented_stock_req.as_ref());
+    let reloaded = require_state!(world.project_state.reloaded_project.as_ref());
     verify_reloaded_stock_transform(req, reloaded.setups[0].stock_transform)
 }
 

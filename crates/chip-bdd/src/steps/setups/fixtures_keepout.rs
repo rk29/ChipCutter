@@ -55,13 +55,8 @@ fn when_add_workholding_fixtures_and_fixture_model(world: &mut BddWorld) -> Resu
         .f64_step("fixture_clamp_extra_y_mm", 15.0, 35.0, 2.0);
     let fix_model_id = "fixture_tombstone_1".to_string();
 
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
+    let doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -124,33 +119,27 @@ pub fn verify_part_bounds_unpolluted(
         .abs()
         .max((after.model_aabb_wcs.max - before.model_aabb_wcs.max).abs())
         .max_element();
-    if model_diff > 1e-5 {
-        return Err(StepError::Assertion(format!(
-            "target part bounds shifted by {model_diff:.6} mm after adding fixtures (before={:?}, after={:?})",
-            before.model_aabb_wcs, after.model_aabb_wcs
-        )));
-    }
+    ensure_step!(
+        model_diff <= 1e-5,
+        "target part bounds shifted by {model_diff:.6} mm after adding fixtures (before={:?}, after={:?})",
+        before.model_aabb_wcs,
+        after.model_aabb_wcs
+    );
     let stock_before = before.stock.aabb_wcs();
     let stock_after = after.stock.aabb_wcs();
     let stock_diff = (stock_after.min - stock_before.min)
         .abs()
         .max((stock_after.max - stock_before.max).abs())
         .max_element();
-    if stock_diff > 1e-5 {
-        return Err(StepError::Assertion(format!(
-            "stock bounds shifted by {stock_diff:.6} mm after adding fixtures (before={stock_before:?}, after={stock_after:?})"
-        )));
-    }
+    ensure_step!(
+        stock_diff <= 1e-5,
+        "stock bounds shifted by {stock_diff:.6} mm after adding fixtures (before={stock_before:?}, after={stock_after:?})"
+    );
     Ok(())
 }
 
 fn then_target_part_bounds_unpolluted_by_fixtures(world: &mut BddWorld) -> Result<(), StepError> {
-    let before = world
-        .setups_state
-        .baseline_resolved_setup
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("baseline_resolved_setup".to_string()))?
-        .clone();
+    let before = require_state!(world.setups_state.baseline_resolved_setup.as_ref()).clone();
     let insp = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
         .map_err(|e| StepError::Assertion(format!("fixture query_setup_inspection failed: {e}")))?;
@@ -167,76 +156,59 @@ fn then_target_part_bounds_unpolluted_by_fixtures(world: &mut BddWorld) -> Resul
         .abs()
         .max((m_max_before - m_max_after).abs())
         .max_element();
-    if model_diff > 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "target part bounds shifted by {model_diff:.6} mm after adding fixtures"
-        )));
-    }
+    ensure_step!(
+        model_diff <= 1e-4,
+        "target part bounds shifted by {model_diff:.6} mm after adding fixtures"
+    );
     let stock_diff = (s_min_before - s_min_after)
         .abs()
         .max((s_max_before - s_max_after).abs())
         .max_element();
-    if stock_diff > 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "stock bounds shifted by {stock_diff:.6} mm after adding fixtures"
-        )));
-    }
+    ensure_step!(
+        stock_diff <= 1e-4,
+        "stock bounds shifted by {stock_diff:.6} mm after adding fixtures"
+    );
     Ok(())
 }
 
 fn then_validation_recognizes_fixture_role_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let fix_id = world
-        .setups_state
-        .fixture_model_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("fixture_model_id".to_string()))?;
+    let project = world.require_project()?;
+    let fix_id = require_state!(world.setups_state.fixture_model_id.as_deref());
 
-    let primary = project
-        .primary_part_model()
-        .ok_or_else(|| StepError::Assertion("primary_part_model() returned None".to_string()))?;
-    if primary.id == fix_id || primary.role != ModelRole::Part {
-        return Err(StepError::Assertion(format!(
-            "primary_part_model() unexpectedly returned fixture model {:?}",
-            primary
-        )));
-    }
-    if !project.fixture_models().any(|m| m.id == fix_id) {
-        return Err(StepError::Assertion(format!(
-            "fixture_models() did not include fixture-role model '{fix_id}'"
-        )));
-    }
+    let primary = require_step!(
+        project.primary_part_model(),
+        "primary_part_model() returned None"
+    );
+    ensure_step!(
+        primary.id != fix_id && primary.role == ModelRole::Part,
+        "primary_part_model() unexpectedly returned fixture model {:?}",
+        primary
+    );
+    ensure_step!(
+        project.fixture_models().any(|m| m.id == fix_id),
+        "fixture_models() did not include fixture-role model '{fix_id}'"
+    );
 
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
-    if !report.is_valid() {
-        return Err(StepError::Assertion(format!(
-            "expected valid project with fixture-role model, got errors: {:?}",
-            report.diagnostics
-        )));
-    }
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
+    ensure_step!(
+        report.is_valid(),
+        "expected valid project with fixture-role model, got errors: {:?}",
+        report.diagnostics
+    );
     let has_role_warning = report
         .diagnostics
         .iter()
         .any(|d| d.message.to_ascii_lowercase().contains("has role 'part'"));
-    if has_role_warning {
-        return Err(StepError::Assertion(format!(
-            "validation unexpectedly warned that fixture-role model has role 'part': {:?}",
-            report.diagnostics
-        )));
-    }
+    ensure_step!(
+        !has_role_warning,
+        "validation unexpectedly warned that fixture-role model has role 'part': {:?}",
+        report.diagnostics
+    );
     Ok(())
 }
 
 fn when_link_reusable_keepout_to_both_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -302,17 +274,16 @@ pub fn verify_cutting_passes_outside_keepout_box(
         }
     }
 
-    if checked_cuts == 0 {
-        return Err(StepError::Assertion(
-            "operation produced zero cutting motion samples to verify".to_string(),
-        ));
-    }
-    if worst_dist < required_dist - tol {
-        return Err(StepError::Assertion(format!(
-            "cutting pass at ({:.2}, {:.2}) intruded into keep-out box: dist={worst_dist:.3} mm < required tool_r+clearance={required_dist:.3} mm (tol={tol})",
-            worst_pt.x, worst_pt.y
-        )));
-    }
+    ensure_step!(
+        checked_cuts != 0,
+        "operation produced zero cutting motion samples to verify"
+    );
+    ensure_step!(
+        worst_dist >= required_dist - tol,
+        "cutting pass at ({:.2}, {:.2}) intruded into keep-out box: dist={worst_dist:.3} mm < required tool_r+clearance={required_dist:.3} mm (tol={tol})",
+        worst_pt.x,
+        worst_pt.y
+    );
     Ok(())
 }
 
@@ -335,42 +306,31 @@ fn signed_dist_point_to_aabb2(p: DVec2, aabb: Aabb2) -> f64 {
 fn then_linked_ops_cutting_passes_stay_outside_keepout(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let op_count = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?
-        .setups[0]
-        .operations
-        .len();
+    let op_count = world.require_project()?.setups[0].operations.len();
     let clearance = world.setups_state.keepout_clearance_mm;
 
-    if op_count < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 linked operations, got {op_count}"
-        )));
-    }
+    ensure_step!(
+        op_count >= 2,
+        "expected >= 2 linked operations, got {op_count}"
+    );
     for op_idx in 0..op_count {
-        let rep = world
-            .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, op_idx, true))?
-            .map_err(|e| {
-                StepError::Assertion(format!(
-                    "linked op #{op_idx} toolpath inspection failed: {e}"
-                ))
-            })?;
-        if rep.summary.segment_count == 0 {
-            return Err(StepError::Assertion(format!(
-                "linked op #{op_idx} produced zero toolpath segments"
-            )));
-        }
-        let ko_clr = rep.min_keepout_clearance_xy_mm.ok_or_else(|| {
-            StepError::Assertion(format!(
-                "linked op #{op_idx} inspection reported no keep-out XY clearance"
-            ))
-        })?;
-        if ko_clr < clearance - 0.25 {
-            return Err(StepError::Assertion(format!(
-                "linked op #{op_idx} intruded into keep-out box: min_keepout_clearance_xy_mm={ko_clr:.3} < clearance={clearance:.3} (tol=0.25)"
-            )));
-        }
+        let rep = require_ok!(
+            world
+                .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, op_idx, true))?,
+            "linked op #{op_idx} toolpath inspection failed"
+        );
+        ensure_step!(
+            rep.summary.segment_count != 0,
+            "linked op #{op_idx} produced zero toolpath segments"
+        );
+        let ko_clr = require_step!(
+            rep.min_keepout_clearance_xy_mm,
+            "linked op #{op_idx} inspection reported no keep-out XY clearance"
+        );
+        ensure_step!(
+            ko_clr >= clearance - 0.25,
+            "linked op #{op_idx} intruded into keep-out box: min_keepout_clearance_xy_mm={ko_clr:.3} < clearance={clearance:.3} (tol=0.25)"
+        );
     }
     Ok(())
 }
@@ -385,10 +345,7 @@ fn when_set_negative_keepout_clearance(world: &mut BddWorld) -> Result<(), StepE
 
     let mut project = world.edit_project_doc()?;
 
-    let shared = project
-        .avoid_regions
-        .first_mut()
-        .ok_or_else(|| StepError::MissingState("shared avoid_region".to_string()))?;
+    let shared = require_state!(project.avoid_regions.first_mut(), "shared avoid_region");
     if test_axial {
         shared.axial_clearance = Some(ParamLength::from_mm(neg_margin));
     } else {
@@ -400,11 +357,7 @@ fn when_set_negative_keepout_clearance(world: &mut BddWorld) -> Result<(), StepE
 pub(super) fn then_validation_fails_with_keepout_clearance_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_validation_report_has_error_matching(
         report,
         &["clearance", "must be finite and >= 0"],

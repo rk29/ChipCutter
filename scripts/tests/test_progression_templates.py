@@ -65,6 +65,36 @@ class TestRustParamAndTemplateExtraction(unittest.TestCase):
         )
         self.assertNotIn("DummyOnlyInTests", params)
 
+    def test_extract_define_step_param_macro_with_aliases_and_multiple_enums(self) -> None:
+        rs_src = r'''
+        define_step_param! {
+            /// Toggle state.
+            pub enum EnableDisable {
+                Disable => "disabled",
+                Enable => "enabled",
+            }
+
+            pub enum WorkholdingWizardKind {
+                FlipJig => "flip-jig" | "two-sided-flip-jig" | "dowel-flip",
+                SoftJaw => "soft-jaw" | "soft-jaws",
+            }
+        }
+        '''
+        params = up.extract_step_params_from_rs(rs_src)
+        self.assertEqual(
+            params,
+            {
+                "EnableDisable": ["disabled", "enabled"],
+                "WorkholdingWizardKind": [
+                    "flip-jig",
+                    "two-sided-flip-jig",
+                    "dowel-flip",
+                    "soft-jaw",
+                    "soft-jaws",
+                ],
+            },
+        )
+
     def test_extract_all_template_registration_forms_and_ignore_tests_or_strings(self) -> None:
         rs_src = r'''
         const SHARED_TPL: &'static str = "I load {count:u32} fixture(s)";

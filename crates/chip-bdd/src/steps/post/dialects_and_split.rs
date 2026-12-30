@@ -125,33 +125,31 @@ pub fn verify_split_by_tool_files_and_headers(
     project_name: &str,
     setup_name: &str,
 ) -> Result<(), StepError> {
-    if expected_tools.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "split-by-tool test requires at least 2 distinct tools, got {expected_tools:?}"
-        )));
-    }
-    if files.len() != expected_tools.len() {
-        return Err(StepError::Assertion(format!(
-            "expected {} split G-code files for tool sequence {:?}, got {}",
-            expected_tools.len(),
-            expected_tools,
-            files.len()
-        )));
-    }
+    ensure_step!(
+        expected_tools.len() >= 2,
+        "split-by-tool test requires at least 2 distinct tools, got {expected_tools:?}"
+    );
+    ensure_step!(
+        files.len() == expected_tools.len(),
+        "expected {} split G-code files for tool sequence {:?}, got {}",
+        expected_tools.len(),
+        expected_tools,
+        files.len()
+    );
     for (idx, (file, &expected_t)) in files.iter().zip(expected_tools.iter()).enumerate() {
         let expected_tag = format!("_{:02}_T{expected_t}_", idx + 1);
-        if !file.filename.contains(&expected_tag) {
-            return Err(StepError::Assertion(format!(
-                "split file #{idx} filename '{}' does not contain ordered tool tag '{expected_tag}'",
-                file.filename
-            )));
-        }
-        if file.tool_numbers != vec![expected_t] {
-            return Err(StepError::Assertion(format!(
-                "split file '{}' reported tool_numbers {:?}, expected [{}]",
-                file.filename, file.tool_numbers, expected_t
-            )));
-        }
+        ensure_step!(
+            file.filename.contains(&expected_tag),
+            "split file #{idx} filename '{}' does not contain ordered tool tag '{expected_tag}'",
+            file.filename
+        );
+        ensure_step!(
+            file.tool_numbers == vec![expected_t],
+            "split file '{}' reported tool_numbers {:?}, expected [{}]",
+            file.filename,
+            file.tool_numbers,
+            expected_t
+        );
         for required_header in [
             "Project:",
             project_name,
@@ -163,12 +161,11 @@ pub fn verify_split_by_tool_files_and_headers(
             &format!("T{expected_t}:"),
             "Est. Cycle:",
         ] {
-            if !file.content.contains(required_header) {
-                return Err(StepError::Assertion(format!(
-                    "split file '{}' missing setup header field '{required_header}'",
-                    file.filename
-                )));
-            }
+            ensure_step!(
+                file.content.contains(required_header),
+                "split file '{}' missing setup header field '{required_header}'",
+                file.filename
+            );
         }
     }
     Ok(())
@@ -176,21 +173,19 @@ pub fn verify_split_by_tool_files_and_headers(
 
 /// Verifies split-by-tool output files emit zero `M6`/`M06` automatic tool-change commands.
 pub fn verify_split_by_tool_no_m6(files: &[PostOutputFile]) -> Result<(), StepError> {
-    if files.is_empty() {
-        return Err(StepError::Assertion(
-            "expected at least one split-by-tool G-code file".to_string(),
-        ));
-    }
+    ensure_step!(
+        !files.is_empty(),
+        "expected at least one split-by-tool G-code file"
+    );
     for file in files {
         for raw_line in file.content.lines() {
             let code = strip_gcode_comments(raw_line).trim().to_ascii_uppercase();
             for tok in code.split_whitespace() {
-                if tok == "M6" || tok == "M06" {
-                    return Err(StepError::Assertion(format!(
-                        "split-by-tool file '{}' must not emit automatic tool-change command '{tok}' (line: `{raw_line}`)",
-                        file.filename
-                    )));
-                }
+                ensure_step!(
+                    tok != "M6" && tok != "M06",
+                    "split-by-tool file '{}' must not emit automatic tool-change command '{tok}' (line: `{raw_line}`)",
+                    file.filename
+                );
             }
         }
     }
@@ -211,26 +206,16 @@ pub fn verify_split_by_tool_output(
 }
 
 fn then_split_by_tool_files_ordered_with_headers(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup = project
-        .setups
-        .get(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let project = world.require_project()?;
+    let setup = require_state!(project.setups.get(world.active_setup_idx), "active setup");
 
     let mut expected_tools = Vec::new();
     for op in &setup.operations {
         if op.suppressed {
             continue;
         }
-        let tid = op
-            .tool_id
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState(format!("tool_id on op '{}'", op.name)))?;
-        let tool = project
-            .tool(tid)
-            .ok_or_else(|| StepError::MissingState(format!("embedded tool '{tid}'")))?;
+        let tid = require_state!(op.tool_id.as_ref(), "tool_id on op '{}'", op.name);
+        let tool = require_state!(project.tool(tid), "embedded tool '{tid}'");
         expected_tools.push(tool.tool_number);
     }
 
@@ -251,10 +236,7 @@ fn then_split_by_tool_files_contain_no_m6(world: &mut BddWorld) -> Result<(), St
 fn given_deep_peck_drilling_on_unique_holes(world: &mut BddWorld) -> Result<(), StepError> {
     let peck_q = world.rng.f64_step("drill_peck_q_mm", 2.0, 4.0, 0.5);
     let unique_holes: Vec<GeometrySelectionItem> = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
         let mut seen: Vec<(i64, i64)> = Vec::new();
         let mut items = Vec::new();
         for face in &doc.faces {
@@ -339,9 +321,7 @@ fn given_rotary_continuous_spiral_pass(world: &mut BddWorld) -> Result<(), StepE
 
 fn record_expected_drill_holes_from_cache(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     let (_, tp) = world
         .toolpath_cache
         .get_for_operation(project, setup_idx, op_idx, world.cad_revision)
@@ -375,14 +355,8 @@ fn when_post_drilling_inch(world: &mut BddWorld, mode: InchDrillMode) -> Result<
 }
 
 fn when_post_drilling_native_inch(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -417,14 +391,8 @@ fn when_post_drilling_native_inch(world: &mut BddWorld) -> Result<(), StepError>
 }
 
 fn when_post_drilling_expanded_inch(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -463,12 +431,11 @@ pub fn verify_inch_native_drill_gcode(
     native_files: &[PostOutputFile],
     expected_holes_mm: &[[f64; 3]],
 ) -> Result<(), StepError> {
-    if native_files.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected 1 native G-code file, got {}",
-            native_files.len()
-        )));
-    }
+    ensure_step!(
+        native_files.len() == 1,
+        "expected 1 native G-code file, got {}",
+        native_files.len()
+    );
     let native_code = &native_files[0].content;
 
     let mut native_has_g20 = false;
@@ -483,52 +450,51 @@ pub fn verify_inch_native_drill_gcode(
         if tokens.contains(&"G20") {
             native_has_g20 = true;
         }
-        if tokens.contains(&"G21") {
-            return Err(StepError::Assertion(format!(
-                "inch native output unexpectedly emitted metric G21 on line: `{raw_line}`"
-            )));
-        }
+        ensure_step!(
+            !tokens.contains(&"G21"),
+            "inch native output unexpectedly emitted metric G21 on line: `{raw_line}`"
+        );
         if tokens.contains(&"G80") {
             native_has_g80 = true;
         }
         if tokens.contains(&"G83") {
-            let x = parse_word_f64(&code, 'X').ok_or_else(|| {
-                StepError::Assertion(format!("G83 line missing X coordinate: `{raw_line}`"))
-            })?;
-            let y = parse_word_f64(&code, 'Y').ok_or_else(|| {
-                StepError::Assertion(format!("G83 line missing Y coordinate: `{raw_line}`"))
-            })?;
-            let z = parse_word_f64(&code, 'Z').ok_or_else(|| {
-                StepError::Assertion(format!("G83 line missing Z coordinate: `{raw_line}`"))
-            })?;
-            let q = parse_word_f64(&code, 'Q').ok_or_else(|| {
-                StepError::Assertion(format!("G83 line missing Q peck depth: `{raw_line}`"))
-            })?;
-            if q <= 0.0 {
-                return Err(StepError::Assertion(format!(
-                    "G83 peck depth Q must be positive, got {q} on `{raw_line}`"
-                )));
-            }
+            let x = require_step!(
+                parse_word_f64(&code, 'X'),
+                "G83 line missing X coordinate: `{raw_line}`"
+            );
+            let y = require_step!(
+                parse_word_f64(&code, 'Y'),
+                "G83 line missing Y coordinate: `{raw_line}`"
+            );
+            let z = require_step!(
+                parse_word_f64(&code, 'Z'),
+                "G83 line missing Z coordinate: `{raw_line}`"
+            );
+            let q = require_step!(
+                parse_word_f64(&code, 'Q'),
+                "G83 line missing Q peck depth: `{raw_line}`"
+            );
+            ensure_step!(
+                q > 0.0,
+                "G83 peck depth Q must be positive, got {q} on `{raw_line}`"
+            );
             g83_holes_in.push([x, y, z]);
         }
     }
-    if !native_has_g20 {
-        return Err(StepError::Assertion(
-            "inch native canned-cycle output did not emit G20 inch mode".to_string(),
-        ));
-    }
-    if !native_has_g80 {
-        return Err(StepError::Assertion(
-            "inch native canned-cycle output did not cancel canned cycle with G80".to_string(),
-        ));
-    }
-    if g83_holes_in.len() != expected_holes_mm.len() {
-        return Err(StepError::Assertion(format!(
-            "expected {} G83 canned drill blocks, got {}",
-            expected_holes_mm.len(),
-            g83_holes_in.len()
-        )));
-    }
+    ensure_step!(
+        native_has_g20,
+        "inch native canned-cycle output did not emit G20 inch mode"
+    );
+    ensure_step!(
+        native_has_g80,
+        "inch native canned-cycle output did not cancel canned cycle with G80"
+    );
+    ensure_step!(
+        g83_holes_in.len() == expected_holes_mm.len(),
+        "expected {} G83 canned drill blocks, got {}",
+        expected_holes_mm.len(),
+        g83_holes_in.len()
+    );
     for (idx, (&actual_in, &exp_mm)) in g83_holes_in
         .iter()
         .zip(expected_holes_mm.iter())
@@ -540,12 +506,14 @@ pub fn verify_inch_native_drill_gcode(
             exp_mm[2] / MM_PER_INCH,
         ];
         for axis in 0..3 {
-            if (actual_in[axis] - exp_in[axis]).abs() > 1e-3 {
-                return Err(StepError::Assertion(format!(
-                    "G83 hole #{idx} axis {axis} inch coordinate {:.4} differs from expected {:.4}",
-                    actual_in[axis], exp_in[axis]
-                )));
-            }
+            ensure_approx_eq!(
+                actual_in[axis],
+                exp_in[axis],
+                1e-3,
+                "G83 hole #{idx} axis {axis} inch coordinate {:.4} differs from expected {:.4}",
+                actual_in[axis],
+                exp_in[axis]
+            );
         }
     }
     Ok(())
@@ -556,12 +524,11 @@ pub fn verify_inch_expanded_drill_gcode(
     expanded_files: &[PostOutputFile],
     expected_holes_mm: &[[f64; 3]],
 ) -> Result<(), StepError> {
-    if expanded_files.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected 1 expanded G-code file, got {}",
-            expanded_files.len()
-        )));
-    }
+    ensure_step!(
+        expanded_files.len() == 1,
+        "expected 1 expanded G-code file, got {}",
+        expanded_files.len()
+    );
     let expanded_code = &expanded_files[0].content;
 
     let mut exp_has_g20 = false;
@@ -578,11 +545,10 @@ pub fn verify_inch_expanded_drill_gcode(
             exp_has_g20 = true;
         }
         for banned in ["G73", "G81", "G82", "G83"] {
-            if tokens.contains(&banned) {
-                return Err(StepError::Assertion(format!(
-                    "expanded drill output must not emit canned cycle {banned} (line: `{raw_line}`)"
-                )));
-            }
+            ensure_step!(
+                !tokens.contains(&banned),
+                "expanded drill output must not emit canned cycle {banned} (line: `{raw_line}`)"
+            );
         }
         if tokens.contains(&"G0") {
             cur_motion = Some("G0");
@@ -596,26 +562,25 @@ pub fn verify_inch_expanded_drill_gcode(
             min_z_in = min_z_in.min(z);
         }
     }
-    if !exp_has_g20 {
-        return Err(StepError::Assertion(
-            "expanded inch drill output did not emit G20 inch mode".to_string(),
-        ));
-    }
-    if g1_plunge_count < expected_holes_mm.len() * 2 {
-        return Err(StepError::Assertion(format!(
-            "expanded peck drill output expected multiple G1 Z peck plunges (>= {}), got {g1_plunge_count}",
-            expected_holes_mm.len() * 2
-        )));
-    }
+    ensure_step!(
+        exp_has_g20,
+        "expanded inch drill output did not emit G20 inch mode"
+    );
+    ensure_step!(
+        g1_plunge_count >= expected_holes_mm.len() * 2,
+        "expanded peck drill output expected multiple G1 Z peck plunges (>= {}), got {g1_plunge_count}",
+        expected_holes_mm.len() * 2
+    );
     let exp_min_z_in = expected_holes_mm
         .iter()
         .map(|h| h[2] / MM_PER_INCH)
         .fold(f64::INFINITY, f64::min);
-    if (min_z_in - exp_min_z_in).abs() > 2e-3 {
-        return Err(StepError::Assertion(format!(
-            "expanded drill minimum Z {min_z_in:.4} in does not reach expected hole bottom {exp_min_z_in:.4} in"
-        )));
-    }
+    ensure_approx_eq!(
+        min_z_in,
+        exp_min_z_in,
+        2e-3,
+        "expanded drill minimum Z {min_z_in:.4} in does not reach expected hole bottom {exp_min_z_in:.4} in"
+    );
     Ok(())
 }
 
@@ -653,14 +618,8 @@ fn when_post_rotary_4axis(world: &mut BddWorld) -> Result<(), StepError> {
         .pick("rotary_4axis_post_id", &["linuxcnc_4axis", "grblhal_4axis"])
         .ok_or_else(|| StepError::Execution("failed to pick 4-axis post profile".to_string()))?;
 
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -698,14 +657,8 @@ fn when_post_rotary_wrap(world: &mut BddWorld) -> Result<(), StepError> {
         )
         .ok_or_else(|| StepError::Execution("failed to pick rotary wrap axis".to_string()))?;
 
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -740,11 +693,10 @@ fn when_post_rotary_wrap(world: &mut BddWorld) -> Result<(), StepError> {
 
 /// Verifies simultaneous 4th-axis `G93` inverse-time feedrates + `A` words + `G94` restoration.
 pub fn verify_rotary_4axis_gcode(sim_files: &[PostOutputFile]) -> Result<(), StepError> {
-    if sim_files.is_empty() {
-        return Err(StepError::Assertion(
-            "simultaneous 4th-axis output must contain at least one file".to_string(),
-        ));
-    }
+    ensure_step!(
+        !sim_files.is_empty(),
+        "simultaneous 4th-axis output must contain at least one file"
+    );
 
     let sim_content = &sim_files[0].content;
     let mut in_g93 = false;
@@ -772,26 +724,22 @@ pub fn verify_rotary_4axis_gcode(sim_files: &[PostOutputFile]) -> Result<(), Ste
             let has_a = parse_word_f64(&code, 'A').is_some();
             let has_f = parse_word_f64(&code, 'F').is_some();
             if has_a {
-                if !has_f {
-                    return Err(StepError::Assertion(format!(
-                        "G93 inverse-time rotary block missing mandatory F word: `{raw_line}`"
-                    )));
-                }
+                ensure_step!(
+                    has_f,
+                    "G93 inverse-time rotary block missing mandatory F word: `{raw_line}`"
+                );
                 g93_rotary_blocks += 1;
             }
         }
     }
-    if !saw_g93 || g93_rotary_blocks == 0 {
-        return Err(StepError::Assertion(format!(
-            "simultaneous 4th-axis output must emit G93 inverse-time blocks with rotary A moves (saw_g93={saw_g93}, blocks={g93_rotary_blocks})"
-        )));
-    }
-    if !restored_g94_after_g93 {
-        return Err(StepError::Assertion(
-            "simultaneous 4th-axis output must restore G94 feed-per-minute mode after G93"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        saw_g93 && g93_rotary_blocks != 0,
+        "simultaneous 4th-axis output must emit G93 inverse-time blocks with rotary A moves (saw_g93={saw_g93}, blocks={g93_rotary_blocks})"
+    );
+    ensure_step!(
+        restored_g94_after_g93,
+        "simultaneous 4th-axis output must restore G94 feed-per-minute mode after G93"
+    );
     Ok(())
 }
 
@@ -800,11 +748,10 @@ pub fn verify_rotary_wrap_gcode(
     wrap_files: &[PostOutputFile],
     swap_target: SwapAxisTarget,
 ) -> Result<(), StepError> {
-    if wrap_files.is_empty() {
-        return Err(StepError::Assertion(
-            "rotary-wrap output must contain at least one file".to_string(),
-        ));
-    }
+    ensure_step!(
+        !wrap_files.is_empty(),
+        "rotary-wrap output must contain at least one file"
+    );
 
     let target_axis = match swap_target {
         SwapAxisTarget::ReplaceY => 'Y',
@@ -820,39 +767,34 @@ pub fn verify_rotary_wrap_gcode(
         if code.is_empty() {
             continue;
         }
-        if parse_word_f64(&code, 'A').is_some() {
-            return Err(StepError::Assertion(format!(
-                "rotary-wrap output must not emit raw rotary A word: `{raw_line}`"
-            )));
-        }
-        if code.split_whitespace().any(|t| t == "G93") {
-            return Err(StepError::Assertion(format!(
-                "rotary-wrap output must not emit G93 inverse-time mode: `{raw_line}`"
-            )));
-        }
+        ensure_step!(
+            !parse_word_f64(&code, 'A').is_some(),
+            "rotary-wrap output must not emit raw rotary A word: `{raw_line}`"
+        );
+        ensure_step!(
+            !code.split_whitespace().any(|t| t == "G93"),
+            "rotary-wrap output must not emit G93 inverse-time mode: `{raw_line}`"
+        );
         if let Some(val) = parse_word_f64(&code, target_axis) {
             min_mapped = min_mapped.min(val);
             max_mapped = max_mapped.max(val);
             mapped_word_count += 1;
         }
     }
-    if mapped_word_count < 3 || (max_mapped - min_mapped).abs() < 10.0 {
-        return Err(StepError::Assertion(format!(
-            "rotary-wrap output did not map rotary travel onto linear axis {target_axis} (count={mapped_word_count}, span={:.3})",
-            max_mapped - min_mapped
-        )));
-    }
+    ensure_step!(
+        mapped_word_count >= 3 && (max_mapped - min_mapped).abs() >= 10.0,
+        "rotary-wrap output did not map rotary travel onto linear axis {target_axis} (count={mapped_word_count}, span={:.3})",
+        max_mapped - min_mapped
+    );
     let expected_warn_fragment = format!("onto linear axis {target_axis}");
-    if !wrap_file
-        .warnings
-        .iter()
-        .any(|w| w.contains(&expected_warn_fragment))
-    {
-        return Err(StepError::Assertion(format!(
-            "rotary-wrap output missing expected warning '{expected_warn_fragment}'; got {:?}",
-            wrap_file.warnings
-        )));
-    }
+    ensure_step!(
+        wrap_file
+            .warnings
+            .iter()
+            .any(|w| w.contains(&expected_warn_fragment)),
+        "rotary-wrap output missing expected warning '{expected_warn_fragment}'; got {:?}",
+        wrap_file.warnings
+    );
     Ok(())
 }
 
@@ -873,10 +815,7 @@ fn then_verify_rotary_4axis_gcode(world: &mut BddWorld) -> Result<(), StepError>
 }
 
 fn then_verify_rotary_wrap_gcode(world: &mut BddWorld) -> Result<(), StepError> {
-    let swap_target = world
-        .post_state
-        .rotary_wrap_swap_target
-        .ok_or_else(|| StepError::MissingState("rotary_wrap_swap_target".to_string()))?;
+    let swap_target = require_state!(world.post_state.rotary_wrap_swap_target);
     verify_rotary_wrap_gcode(&world.post_state.rotary_wrap_files, swap_target)
 }
 

@@ -161,11 +161,7 @@ fn ensure_keepout_sketch(world: &mut BddWorld) -> Result<String, StepError> {
         return Ok(existing);
     }
     let mut project = world.edit_project_doc()?;
-    let setup_id = project
-        .setups
-        .first()
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("primary setup".to_string()))?;
+    let setup_id = require_state!(project.setups.first().map(|s| s.id.clone()));
     let sketch_id = "sk_keepout_zone".to_string();
     let layer = make_rect_sketch(
         &sketch_id,
@@ -206,9 +202,7 @@ fn given_shared_keepout_linked_to_roughing(world: &mut BddWorld) -> Result<(), S
     let sk_id = ensure_keepout_sketch(world)?;
     let setup_idx = world.active_setup_idx;
     let (rough_idx, rest_id) = {
-        let proj = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let proj = world.require_project()?;
         let setup = &proj.setups[setup_idx];
         let rough_idx = setup
             .operations
@@ -320,9 +314,7 @@ fn given_local_keepout_on_contour(world: &mut BddWorld) -> Result<(), StepError>
     let sk_id = ensure_keepout_sketch(world)?;
     let setup_idx = world.active_setup_idx;
     let op_idx = {
-        let proj = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let proj = world.require_project()?;
         find_op_idx_by_kind(proj, setup_idx, OperationKind::Contour2D)?
     };
     let _ = world.execute_project_command(ProjectCommand::SetOperationSelections {
@@ -345,9 +337,7 @@ fn given_shared_keepout_linked_to_contour(world: &mut BddWorld) -> Result<(), St
     let sk_id = ensure_keepout_sketch(world)?;
     let setup_idx = world.active_setup_idx;
     let op_idx = {
-        let proj = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let proj = world.require_project()?;
         find_op_idx_by_kind(proj, setup_idx, OperationKind::Contour2D)?
     };
     let item = GeometrySelectionItem::SketchLayerAll {
@@ -382,9 +372,7 @@ fn given_shared_keepout_linked_to_facing(world: &mut BddWorld) -> Result<(), Ste
     let sk_id = ensure_keepout_sketch(world)?;
     let setup_idx = world.active_setup_idx;
     let op_idx = {
-        let proj = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let proj = world.require_project()?;
         find_op_idx_by_kind(proj, setup_idx, OperationKind::Facing)?
     };
     let out = world.execute_project_command(ProjectCommand::AddSharedKeepOut {
@@ -415,11 +403,7 @@ fn given_shared_keepout_linked_to_facing(world: &mut BddWorld) -> Result<(), Ste
 
 fn given_shared_keepout_removed(world: &mut BddWorld) -> Result<(), StepError> {
     world.prefix_cache_eligible = false;
-    let region_id = world
-        .cam_config_commands
-        .keepout_region_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("keepout_region_id".to_string()))?;
+    let region_id = require_state!(world.cam_config_commands.keepout_region_id.clone());
     let _ = world
         .dispatch_cam_config_command(CamConfigCommandRequest::RemoveSharedKeepOut { region_id })?;
     world.cam_config_commands.has_pending_undo = true;
@@ -431,11 +415,7 @@ fn given_shared_keepout_removed(world: &mut BddWorld) -> Result<(), StepError> {
 fn when_create_shared_keepout(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let radial = args.var_num("radial")?;
     let axial = args.var_num("axial")?;
-    let sketch_id = world
-        .cam_config_commands
-        .keepout_sketch_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("keepout_sketch_id".to_string()))?;
+    let sketch_id = require_state!(world.cam_config_commands.keepout_sketch_id.clone());
     match world.dispatch_cam_config_command(CamConfigCommandRequest::CreateSharedKeepOut {
         name: "Workholding Clamp Zone".to_string(),
         sketch_id,
@@ -462,11 +442,7 @@ fn when_apply_shared_keepout_change(
 ) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let rough_op_idx = world.cam_config_commands.rough_op_idx.unwrap_or(0);
-    let region_id = world
-        .cam_config_commands
-        .keepout_region_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("keepout_region_id".to_string()))?;
+    let region_id = require_state!(world.cam_config_commands.keepout_region_id.clone());
     let _ =
         world.dispatch_cam_config_command(CamConfigCommandRequest::ApplySharedKeepOutChange {
             setup_idx,
@@ -480,11 +456,7 @@ fn when_apply_shared_keepout_change(
 
 fn when_apply_shared_keepout_to_all_ops(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let region_id = world
-        .cam_config_commands
-        .keepout_region_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("keepout_region_id".to_string()))?;
+    let region_id = require_state!(world.cam_config_commands.keepout_region_id.clone());
     let _ = world.dispatch_cam_config_command(
         CamConfigCommandRequest::ApplySharedKeepOutToAllSetupOps {
             setup_idx,
@@ -518,11 +490,7 @@ fn when_promote_contour_local_keepout(world: &mut BddWorld) -> Result<(), StepEr
 fn when_detach_shared_keepout_to_contour(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let op_idx = world.cam_config_commands.contour_op_idx.unwrap_or(0);
-    let region_id = world
-        .cam_config_commands
-        .keepout_region_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("keepout_region_id".to_string()))?;
+    let region_id = require_state!(world.cam_config_commands.keepout_region_id.clone());
     let _ =
         world.dispatch_cam_config_command(CamConfigCommandRequest::DetachSharedKeepOutToLocal {
             setup_idx,
@@ -536,11 +504,7 @@ fn when_submit_invalid_keepout_fault(
     world: &mut BddWorld,
     fault: KeepOutFault,
 ) -> Result<(), StepError> {
-    let existing_region_id = world
-        .cam_config_commands
-        .keepout_region_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("keepout_region_id".to_string()))?;
+    let existing_region_id = require_state!(world.cam_config_commands.keepout_region_id.clone());
     match world.dispatch_cam_config_command(CamConfigCommandRequest::SubmitInvalidKeepOutFault {
         existing_region_id,
         fault,
@@ -563,12 +527,11 @@ pub fn verify_keepout_count(
     project: &ProjectDocument,
     expected_count: usize,
 ) -> Result<(), StepError> {
-    if project.avoid_regions.len() != expected_count {
-        return Err(StepError::Assertion(format!(
-            "project has {} shared keep-out region(s), expected {expected_count}",
-            project.avoid_regions.len()
-        )));
-    }
+    ensure_step!(
+        project.avoid_regions.len() == expected_count,
+        "project has {} shared keep-out region(s), expected {expected_count}",
+        project.avoid_regions.len()
+    );
     Ok(())
 }
 
@@ -581,18 +544,16 @@ pub fn verify_keepout_radial_clearance(
     let region = project
         .avoid_region(region_id)
         .ok_or_else(|| StepError::Assertion(format!("missing shared keep-out '{region_id}'")))?;
-    let actual = region
-        .radial_clearance
-        .as_ref()
-        .map(|p| p.value_mm)
-        .ok_or_else(|| {
-            StepError::Assertion(format!("keep-out '{region_id}' missing radial_clearance"))
-        })?;
-    if (actual - expected_mm).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "keep-out '{region_id}' radial_clearance={actual:.4} mm != expected {expected_mm:.4} mm"
-        )));
-    }
+    let actual = require_step!(
+        region.radial_clearance.as_ref().map(|p| p.value_mm),
+        "keep-out '{region_id}' missing radial_clearance"
+    );
+    ensure_approx_eq!(
+        actual,
+        expected_mm,
+        TOL_MM,
+        "keep-out '{region_id}' radial_clearance={actual:.4} mm != expected {expected_mm:.4} mm"
+    );
     Ok(())
 }
 
@@ -605,18 +566,16 @@ pub fn verify_keepout_axial_clearance(
     let region = project
         .avoid_region(region_id)
         .ok_or_else(|| StepError::Assertion(format!("missing shared keep-out '{region_id}'")))?;
-    let actual = region
-        .axial_clearance
-        .as_ref()
-        .map(|p| p.value_mm)
-        .ok_or_else(|| {
-            StepError::Assertion(format!("keep-out '{region_id}' missing axial_clearance"))
-        })?;
-    if (actual - expected_mm).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "keep-out '{region_id}' axial_clearance={actual:.4} mm != expected {expected_mm:.4} mm"
-        )));
-    }
+    let actual = require_step!(
+        region.axial_clearance.as_ref().map(|p| p.value_mm),
+        "keep-out '{region_id}' missing axial_clearance"
+    );
+    ensure_approx_eq!(
+        actual,
+        expected_mm,
+        TOL_MM,
+        "keep-out '{region_id}' axial_clearance={actual:.4} mm != expected {expected_mm:.4} mm"
+    );
     Ok(())
 }
 
@@ -627,19 +586,19 @@ pub fn verify_op_dirty(
     op_idx: usize,
     label: &str,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| {
-            StepError::Assertion(format!("missing {label} op ({setup_idx},{op_idx})"))
-        })?;
-    if !matches!(op.runtime_status, OperationStatus::Dirty) {
-        return Err(StepError::Assertion(format!(
-            "{label} op '{}' expected Dirty, found {:?}",
-            op.id, op.runtime_status
-        )));
-    }
+    let op = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx)),
+        "missing {label} op ({setup_idx},{op_idx})"
+    );
+    ensure_step!(
+        matches!(op.runtime_status, OperationStatus::Dirty),
+        "{label} op '{}' expected Dirty, found {:?}",
+        op.id,
+        op.runtime_status
+    );
     Ok(())
 }
 
@@ -649,23 +608,23 @@ pub fn verify_setup_ops_clean(
     setup_idx: usize,
     label: &str,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing {label} setup #{setup_idx}")))?;
-    if setup.operations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "{label} setup '{}' has zero operations",
-            setup.id
-        )));
-    }
+    let setup = require_step!(
+        project.setups.get(setup_idx),
+        "missing {label} setup #{setup_idx}"
+    );
+    ensure_step!(
+        !setup.operations.is_empty(),
+        "{label} setup '{}' has zero operations",
+        setup.id
+    );
     for op in &setup.operations {
-        if !matches!(op.runtime_status, OperationStatus::Clean) {
-            return Err(StepError::Assertion(format!(
-                "{label} setup '{}' op '{}' expected Clean, found {:?}",
-                setup.id, op.id, op.runtime_status
-            )));
-        }
+        ensure_step!(
+            matches!(op.runtime_status, OperationStatus::Clean),
+            "{label} setup '{}' op '{}' expected Clean, found {:?}",
+            setup.id,
+            op.id,
+            op.runtime_status
+        );
     }
     Ok(())
 }
@@ -676,22 +635,14 @@ pub fn verify_every_setup_op_links_keepout(
     setup_idx: usize,
     region_id: &str,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
-    if setup.operations.is_empty() {
-        return Err(StepError::Assertion(
-            "setup has zero operations".to_string(),
-        ));
-    }
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
+    ensure_step!(!setup.operations.is_empty(), "setup has zero operations");
     for op in &setup.operations {
-        if !op.avoid.shared_region_ids.iter().any(|id| id == region_id) {
-            return Err(StepError::Assertion(format!(
-                "op '{}' does not link shared keep-out '{region_id}'",
-                op.id
-            )));
-        }
+        ensure_step!(
+            op.avoid.shared_region_ids.iter().any(|id| id == region_id),
+            "op '{}' does not link shared keep-out '{region_id}'",
+            op.id
+        );
     }
     Ok(())
 }
@@ -704,18 +655,19 @@ pub fn verify_op_keepout_link(
     region_id: &str,
     expected_linked: bool,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| StepError::Assertion(format!("missing op ({setup_idx},{op_idx})")))?;
+    let op = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx)),
+        "missing op ({setup_idx},{op_idx})"
+    );
     let linked = op.avoid.shared_region_ids.iter().any(|id| id == region_id);
-    if linked != expected_linked {
-        return Err(StepError::Assertion(format!(
-            "op '{}' link state for '{region_id}' is {linked}, expected {expected_linked}",
-            op.id
-        )));
-    }
+    ensure_step!(
+        linked == expected_linked,
+        "op '{}' link state for '{region_id}' is {linked}, expected {expected_linked}",
+        op.id
+    );
     Ok(())
 }
 
@@ -725,19 +677,20 @@ pub fn verify_op_no_local_keepout(
     setup_idx: usize,
     op_idx: usize,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| StepError::Assertion(format!("missing op ({setup_idx},{op_idx})")))?;
-    if !op.avoid.selections.is_empty() || !op.avoid.fixture_ids.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "op '{}' still has local keep-out geometry ({} selections, {} fixtures)",
-            op.id,
-            op.avoid.selections.len(),
-            op.avoid.fixture_ids.len()
-        )));
-    }
+    let op = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx)),
+        "missing op ({setup_idx},{op_idx})"
+    );
+    ensure_step!(
+        op.avoid.selections.is_empty() && op.avoid.fixture_ids.is_empty(),
+        "op '{}' still has local keep-out geometry ({} selections, {} fixtures)",
+        op.id,
+        op.avoid.selections.len(),
+        op.avoid.fixture_ids.len()
+    );
     Ok(())
 }
 
@@ -748,24 +701,24 @@ pub fn verify_op_holds_local_keepout(
     op_idx: usize,
     expected_selections: &[GeometrySelectionItem],
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| StepError::Assertion(format!("missing op ({setup_idx},{op_idx})")))?;
-    if op.avoid.selections.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "op '{}' has empty local avoid.selections after detach",
-            op.id
-        )));
-    }
+    let op = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx)),
+        "missing op ({setup_idx},{op_idx})"
+    );
+    ensure_step!(
+        !op.avoid.selections.is_empty(),
+        "op '{}' has empty local avoid.selections after detach",
+        op.id
+    );
     for sel in expected_selections {
-        if !op.avoid.selections.contains(sel) {
-            return Err(StepError::Assertion(format!(
-                "op '{}' local avoid.selections missing expected {sel:?}",
-                op.id
-            )));
-        }
+        ensure_step!(
+            op.avoid.selections.contains(sel),
+            "op '{}' local avoid.selections missing expected {sel:?}",
+            op.id
+        );
     }
     Ok(())
 }
@@ -775,18 +728,17 @@ pub fn verify_keepout_fault_rejected(
     obs: &P55KeepOutFaultObs,
     expected_fault: KeepOutFault,
 ) -> Result<(), StepError> {
-    if obs.fault != expected_fault {
-        return Err(StepError::Assertion(format!(
-            "recorded fault {:?} != expected {:?}",
-            obs.fault, expected_fault
-        )));
-    }
-    if !obs.rejected {
-        return Err(StepError::Assertion(format!(
-            "invalid {expected_fault:?} request was NOT rejected ({})",
-            obs.error_message
-        )));
-    }
+    ensure_step!(
+        obs.fault == expected_fault,
+        "recorded fault {:?} != expected {:?}",
+        obs.fault,
+        expected_fault
+    );
+    ensure_step!(
+        obs.rejected,
+        "invalid {expected_fault:?} request was NOT rejected ({})",
+        obs.error_message
+    );
     let lower = obs.error_message.to_ascii_lowercase();
     let ok = match expected_fault {
         KeepOutFault::DuplicateKeepOutId => {
@@ -799,23 +751,22 @@ pub fn verify_keepout_fault_rejected(
             lower.contains("negative") || lower.contains("clearance") || lower.contains(">= 0")
         }
     };
-    if !ok {
-        return Err(StepError::Assertion(format!(
-            "error '{}' did not describe expected fault {:?}",
-            obs.error_message, expected_fault
-        )));
-    }
+    ensure_step!(
+        ok,
+        "error '{}' did not describe expected fault {:?}",
+        obs.error_message,
+        expected_fault
+    );
     Ok(())
 }
 
 /// Verifies a rejected D3 keep-out request left `project.avoid_regions` unchanged.
 pub fn verify_keepout_list_unchanged(obs: &P55KeepOutFaultObs) -> Result<(), StepError> {
-    if obs.before != obs.after {
-        return Err(StepError::Assertion(format!(
-            "project shared keep-out list mutated after rejected {:?} request",
-            obs.fault
-        )));
-    }
+    ensure_step!(
+        obs.before == obs.after,
+        "project shared keep-out list mutated after rejected {:?} request",
+        obs.fault
+    );
     Ok(())
 }
 
@@ -826,9 +777,7 @@ fn then_project_contains_n_keepouts(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let count = args.usize("count")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_keepout_count(proj, count)
 }
 
@@ -837,14 +786,8 @@ fn then_keepout_has_radial_clearance(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let radial = args.var_num("radial")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let rid = world
-        .cam_config_commands
-        .keepout_region_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("keepout_region_id".to_string()))?;
+    let proj = world.require_project()?;
+    let rid = require_state!(world.cam_config_commands.keepout_region_id.as_deref());
     verify_keepout_radial_clearance(proj, rid, radial)
 }
 
@@ -853,21 +796,13 @@ fn then_keepout_has_axial_clearance(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let axial = args.var_num("axial")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let rid = world
-        .cam_config_commands
-        .keepout_region_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("keepout_region_id".to_string()))?;
+    let proj = world.require_project()?;
+    let rid = require_state!(world.cam_config_commands.keepout_region_id.as_deref());
     verify_keepout_axial_clearance(proj, rid, axial)
 }
 
 fn then_linked_roughing_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_op_dirty(
         proj,
         world.active_setup_idx,
@@ -877,41 +812,25 @@ fn then_linked_roughing_op_out_of_date(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn then_unrelated_setup_op_clean(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     let unrelated_idx = world.cam_config_commands.unrelated_setup_idx.unwrap_or(1);
     verify_setup_ops_clean(proj, unrelated_idx, "unrelated")
 }
 
 fn then_every_active_setup_op_links_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let rid = world
-        .cam_config_commands
-        .keepout_region_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("keepout_region_id".to_string()))?;
+    let proj = world.require_project()?;
+    let rid = require_state!(world.cam_config_commands.keepout_region_id.as_deref());
     verify_every_setup_op_links_keepout(proj, world.active_setup_idx, rid)
 }
 
 fn then_every_active_setup_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     super::setup_config::verify_setup_ops_dirty(proj, world.active_setup_idx, "active")
 }
 
 fn then_contour_links_promoted_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let rid = world
-        .cam_config_commands
-        .promoted_region_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("promoted_region_id".to_string()))?;
+    let proj = world.require_project()?;
+    let rid = require_state!(world.cam_config_commands.promoted_region_id.as_deref());
     verify_op_keepout_link(
         proj,
         world.active_setup_idx,
@@ -922,9 +841,7 @@ fn then_contour_links_promoted_keepout(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn then_contour_has_no_local_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_op_no_local_keepout(
         proj,
         world.active_setup_idx,
@@ -933,14 +850,8 @@ fn then_contour_has_no_local_keepout(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 fn then_contour_no_longer_links_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let rid = world
-        .cam_config_commands
-        .keepout_region_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("keepout_region_id".to_string()))?;
+    let proj = world.require_project()?;
+    let rid = require_state!(world.cam_config_commands.keepout_region_id.as_deref());
     verify_op_keepout_link(
         proj,
         world.active_setup_idx,
@@ -951,9 +862,7 @@ fn then_contour_no_longer_links_keepout(world: &mut BddWorld) -> Result<(), Step
 }
 
 fn then_contour_holds_copied_local_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_op_holds_local_keepout(
         proj,
         world.active_setup_idx,
@@ -966,32 +875,18 @@ fn then_keepout_rejected_with_fault(
     world: &mut BddWorld,
     fault: KeepOutFault,
 ) -> Result<(), StepError> {
-    let obs = world
-        .cam_config_commands
-        .keepout_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p55.keepout_fault".to_string()))?;
+    let obs = require_state!(world.cam_config_commands.keepout_fault.as_ref());
     verify_keepout_fault_rejected(obs, fault)
 }
 
 fn then_project_keepout_list_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .cam_config_commands
-        .keepout_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p55.keepout_fault".to_string()))?;
+    let obs = require_state!(world.cam_config_commands.keepout_fault.as_ref());
     verify_keepout_list_unchanged(obs)
 }
 
 fn then_facing_links_restored_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let rid = world
-        .cam_config_commands
-        .keepout_region_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("keepout_region_id".to_string()))?;
+    let proj = world.require_project()?;
+    let rid = require_state!(world.cam_config_commands.keepout_region_id.as_deref());
     verify_op_keepout_link(
         proj,
         world.active_setup_idx,

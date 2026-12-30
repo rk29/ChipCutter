@@ -76,11 +76,14 @@ fn query_op_toolpath_summary(
     op_idx: usize,
     label: &str,
 ) -> Result<chip_cam::ToolpathSummaryReport, StepError> {
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_toolpath_summary(env, setup_idx, Some(op_idx)))?
-        .map_err(|e| {
-            StepError::Assertion(format!("{label}: query_toolpath_summary failed: {e}"))
-        })?;
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_toolpath_summary(
+            env,
+            setup_idx,
+            Some(op_idx)
+        ))?,
+        "{label}: query_toolpath_summary failed"
+    );
     rep.operations.into_iter().next().ok_or_else(|| {
         StepError::Assertion(format!("{label}: toolpath summary returned 0 operations"))
     })
@@ -91,14 +94,12 @@ fn verify_warnings_contain(
     needles: &[&str],
     label: &str,
 ) -> Result<(), StepError> {
-    if !warnings
-        .iter()
-        .any(|w| needles.iter().all(|n| w.contains(n)))
-    {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected warning containing {needles:?}, got {warnings:?}"
-        )));
-    }
+    ensure_step!(
+        warnings
+            .iter()
+            .any(|w| needles.iter().all(|n| w.contains(n))),
+        "{label}: expected warning containing {needles:?}, got {warnings:?}"
+    );
     Ok(())
 }
 
@@ -172,11 +173,10 @@ fn then_overhang_avoiding_milling_generates_passes(world: &mut BddWorld) -> Resu
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let op_sum =
         query_op_toolpath_summary(world, setup_idx, op_idx, "overhang-avoiding milling op")?;
-    if op_sum.segment_count == 0 {
-        return Err(StepError::Assertion(
-            "expected non-empty overhang-avoiding milling toolpath".to_string(),
-        ));
-    }
+    ensure_step!(
+        op_sum.segment_count != 0,
+        "expected non-empty overhang-avoiding milling toolpath"
+    );
     Ok(())
 }
 
@@ -191,12 +191,11 @@ pub fn verify_overhang_avoiding_drilling_skips_occluded(
         &["Skipped hole", "occluded"],
         "DrillBore overhang avoidance",
     )?;
-    if tp.stats.pass_count != 1 {
-        return Err(StepError::Assertion(format!(
-            "DrillBore with avoid_model_overhangs=true should drill only 1 clear hole, got {}",
-            tp.stats.pass_count
-        )));
-    }
+    ensure_step!(
+        tp.stats.pass_count == 1,
+        "DrillBore with avoid_model_overhangs=true should drill only 1 clear hole, got {}",
+        tp.stats.pass_count
+    );
     Ok(())
 }
 
@@ -208,12 +207,11 @@ fn then_overhang_avoiding_drilling_skips_occluded(world: &mut BddWorld) -> Resul
         &["Skipped hole", "occluded"],
         "DrillBore overhang avoidance",
     )?;
-    if op_sum.pass_count != 1 {
-        return Err(StepError::Assertion(format!(
-            "DrillBore with avoid_model_overhangs=true should drill only 1 clear hole, got {}",
-            op_sum.pass_count
-        )));
-    }
+    ensure_step!(
+        op_sum.pass_count == 1,
+        "DrillBore with avoid_model_overhangs=true should drill only 1 clear hole, got {}",
+        op_sum.pass_count
+    );
     Ok(())
 }
 
@@ -240,12 +238,11 @@ pub(super) fn then_volumetric_sim_reports_zero_gouges_or_holder_collisions(
 /// Exposed publicly for negative unit testing.
 #[cfg(test)]
 pub fn verify_prismatic_op_zero_overhang_warnings(tp: &GeneratedToolpath) -> Result<(), StepError> {
-    if tp.warnings.iter().any(|w| w.contains("overhanging")) {
-        return Err(StepError::Assertion(format!(
-            "Normal prismatic 2.5D operation emitted false overhang warning: {:?}",
-            tp.warnings
-        )));
-    }
+    ensure_step!(
+        !tp.warnings.iter().any(|w| w.contains("overhanging")),
+        "Normal prismatic 2.5D operation emitted false overhang warning: {:?}",
+        tp.warnings
+    );
     Ok(())
 }
 
@@ -254,16 +251,14 @@ fn then_prismatic_bracket_op_emits_zero_overhang_warnings(
 ) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let op_sum = query_op_toolpath_summary(world, setup_idx, op_idx, "prismatic 2.5D op")?;
-    if op_sum.segment_count == 0 {
-        return Err(StepError::Assertion(
-            "Normal prismatic 2.5D operation generated zero toolpath segments".to_string(),
-        ));
-    }
-    if op_sum.warnings.iter().any(|w| w.contains("overhanging")) {
-        return Err(StepError::Assertion(format!(
-            "Normal prismatic 2.5D operation emitted false overhang warning: {:?}",
-            op_sum.warnings
-        )));
-    }
+    ensure_step!(
+        op_sum.segment_count != 0,
+        "Normal prismatic 2.5D operation generated zero toolpath segments"
+    );
+    ensure_step!(
+        !op_sum.warnings.iter().any(|w| w.contains("overhanging")),
+        "Normal prismatic 2.5D operation emitted false overhang warning: {:?}",
+        op_sum.warnings
+    );
     Ok(())
 }

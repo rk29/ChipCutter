@@ -1,9 +1,63 @@
 //! Closed-set [`StepParam`] domain enums for parameterized BDD step templates
 //! (`equivalence-class value discipline` & `the reusable step-library rule`).
 //!
-//! Every enum implements [`StepParam`] explicitly with a finite, verified `VARIANTS` table so both
-//! `StepRegistry::validate_templates()` and static tooling (`scripts/update_progression.py`) can
-//! extract and validate every token deterministically.
+//! Every enum implements [`StepParam`] explicitly via [`define_step_param!`] with a finite,
+//! verified `VARIANTS` table so both `StepRegistry::validate_templates()` and static tooling
+//! (`scripts/update_progression.py`) can extract and validate every token deterministically.
+
+/// Defines one or more closed-set [`crate::template::StepParam`] domain enums from a concise
+/// `Variant => "kebab-case-slug"` (plus optional `| "alias"` tokens) table, generating
+/// `#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]`, `as_str(&self)`, and
+/// `impl crate::template::StepParam`.
+macro_rules! define_step_param {
+    (
+        $(
+            $(#[$meta:meta])*
+            $vis:vis enum $name:ident {
+                $(
+                    $(#[$vmeta:meta])*
+                    $variant:ident => $primary:literal $( | $alias:literal )*
+                ),+ $(,)?
+            }
+        )+
+    ) => {
+        $(
+            $(#[$meta])*
+            #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+            $vis enum $name {
+                $(
+                    $(#[$vmeta])*
+                    $variant,
+                )+
+            }
+
+            impl $name {
+                /// Returns the canonical primary `kebab-case` slug for this variant.
+                #[allow(dead_code)]
+                #[must_use]
+                pub const fn as_str(self) -> &'static str {
+                    match self {
+                        $(Self::$variant => $primary,)+
+                    }
+                }
+            }
+
+            impl $crate::template::StepParam for $name {
+                const TYPE_NAME: &'static str = stringify!($name);
+                const VARIANTS: &'static [&'static str] = &[
+                    $($primary, $($alias,)*)+
+                ];
+
+                fn parse(token: &str) -> Option<Self> {
+                    match token {
+                        $($primary $(| $alias)* => Some(Self::$variant),)+
+                        _ => None,
+                    }
+                }
+            }
+        )+
+    };
+}
 
 mod cad_cam_post;
 mod cam_strategies_and_cutters;

@@ -46,22 +46,25 @@ pub fn verify_imperial_inch_bounds(
     expected_mm: [f64; 3],
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    if doc.detected_unit != StepUnitKind::Inch {
-        return Err(StepError::Assertion(format!(
-            "expected StepUnitKind::Inch, got {:?}",
-            doc.detected_unit
-        )));
-    }
+    ensure_step!(
+        doc.detected_unit == StepUnitKind::Inch,
+        "expected StepUnitKind::Inch, got {:?}",
+        doc.detected_unit
+    );
     let sz = doc.aabb_mm.size();
     let dx = (sz.x - expected_mm[0]).abs();
     let dy = (sz.y - expected_mm[1]).abs();
     let dz = (sz.z - expected_mm[2]).abs();
-    if dx > tol_mm || dy > tol_mm || dz > tol_mm {
-        return Err(StepError::Assertion(format!(
-            "converted imperial bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm (tol {tol_mm} mm)",
-            sz.x, sz.y, sz.z, expected_mm[0], expected_mm[1], expected_mm[2]
-        )));
-    }
+    ensure_step!(
+        dx <= tol_mm && dy <= tol_mm && dz <= tol_mm,
+        "converted imperial bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm (tol {tol_mm} mm)",
+        sz.x,
+        sz.y,
+        sz.z,
+        expected_mm[0],
+        expected_mm[1],
+        expected_mm[2]
+    );
     Ok(())
 }
 
@@ -78,21 +81,19 @@ pub fn verify_parallel_plane_gap(
             is_horizontal,
             ..
         } => {
-            if !*is_horizontal {
-                return Err(StepError::Assertion(
-                    "expected horizontal parallel planar faces".to_string(),
-                ));
-            }
-            if (*perpendicular_gap_mm - expected_gap_mm).abs() > tol_mm {
-                return Err(StepError::Assertion(format!(
-                    "parallel gap {perpendicular_gap_mm:.6} mm differs from expected {expected_gap_mm:.6} mm (tol {tol_mm})"
-                )));
-            }
-            if (delta_z_wcs.abs() - expected_gap_mm).abs() > tol_mm {
-                return Err(StepError::Assertion(format!(
-                    "parallel delta_z_wcs {delta_z_wcs:.6} mm differs from expected ±{expected_gap_mm:.6} mm"
-                )));
-            }
+            ensure_step!(*is_horizontal, "expected horizontal parallel planar faces");
+            ensure_approx_eq!(
+                *perpendicular_gap_mm,
+                expected_gap_mm,
+                tol_mm,
+                "parallel gap {perpendicular_gap_mm:.6} mm differs from expected {expected_gap_mm:.6} mm (tol {tol_mm})"
+            );
+            ensure_approx_eq!(
+                delta_z_wcs.abs(),
+                expected_gap_mm,
+                tol_mm,
+                "parallel delta_z_wcs {delta_z_wcs:.6} mm differs from expected ±{expected_gap_mm:.6} mm"
+            );
             Ok(())
         }
         other => Err(StepError::Assertion(format!(
@@ -115,21 +116,22 @@ pub fn verify_angled_planes_dihedral(
             intersection_dir_wcs,
             ..
         } => {
-            if (*acute_angle_deg - expected_acute_deg).abs() > tol_deg {
-                return Err(StepError::Assertion(format!(
-                    "acute dihedral angle {acute_angle_deg:.6}° differs from expected {expected_acute_deg:.6}°"
-                )));
-            }
-            if (*supplementary_angle_deg - expected_supp).abs() > tol_deg {
-                return Err(StepError::Assertion(format!(
-                    "supplementary angle {supplementary_angle_deg:.6}° differs from expected {expected_supp:.6}°"
-                )));
-            }
-            if intersection_dir_wcs.y.abs() <= 0.999_999 {
-                return Err(StepError::Assertion(format!(
-                    "expected plane intersection direction along Y axis, got {intersection_dir_wcs:?}"
-                )));
-            }
+            ensure_approx_eq!(
+                *acute_angle_deg,
+                expected_acute_deg,
+                tol_deg,
+                "acute dihedral angle {acute_angle_deg:.6}° differs from expected {expected_acute_deg:.6}°"
+            );
+            ensure_approx_eq!(
+                *supplementary_angle_deg,
+                expected_supp,
+                tol_deg,
+                "supplementary angle {supplementary_angle_deg:.6}° differs from expected {expected_supp:.6}°"
+            );
+            ensure_step!(
+                intersection_dir_wcs.y.abs() > 0.999_999,
+                "expected plane intersection direction along Y axis, got {intersection_dir_wcs:?}"
+            );
             Ok(())
         }
         other => Err(StepError::Assertion(format!(
@@ -176,13 +178,12 @@ fn given_imperial_inch_step_model(world: &mut BddWorld, args: &StepArgs) -> Resu
 }
 
 pub(super) fn when_import_imperial_step_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let step_bytes = world
-        .cad_state
-        .inch_step_text
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing imperial STEP text".to_string()))?
-        .as_bytes()
-        .to_vec();
+    let step_bytes = require_exec!(
+        world.cad_state.inch_step_text.as_ref(),
+        "missing imperial STEP text"
+    )
+    .as_bytes()
+    .to_vec();
     let doc = world
         .driver
         .import_step("imperial_part.step", &step_bytes)?;
@@ -197,27 +198,26 @@ fn then_verify_imperial_inch_bounds(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected = [args.var_num("w")?, args.var_num("d")?, args.var_num("h")?];
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
-        .map_err(|e| {
-            StepError::Assertion(format!("imperial STEP query_cad_inspection failed: {e}"))
-        })?;
-    if rep.detected_unit != StepUnitKind::Inch {
-        return Err(StepError::Assertion(format!(
-            "expected StepUnitKind::Inch, got {:?}",
-            rep.detected_unit
-        )));
-    }
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?,
+        "imperial STEP query_cad_inspection failed"
+    );
+    ensure_step!(
+        rep.detected_unit == StepUnitKind::Inch,
+        "expected StepUnitKind::Inch, got {:?}",
+        rep.detected_unit
+    );
     let sz = rep.size_mm;
     for (ax, (actual, exp)) in ["X", "Y", "Z"]
         .into_iter()
         .zip(sz.into_iter().zip(expected))
     {
-        if (actual - exp).abs() > INCH_STEP_BOUND_TOL_MM {
-            return Err(StepError::Assertion(format!(
-                "converted imperial {ax} bound {actual:.3} mm differs from expected {exp:.3} mm (tol {INCH_STEP_BOUND_TOL_MM} mm)"
-            )));
-        }
+        ensure_approx_eq!(
+            actual,
+            exp,
+            INCH_STEP_BOUND_TOL_MM,
+            "converted imperial {ax} bound {actual:.3} mm differs from expected {exp:.3} mm (tol {INCH_STEP_BOUND_TOL_MM} mm)"
+        );
     }
     world.record_observation(
         "imperial_step_bounds_mm",
@@ -276,10 +276,7 @@ fn given_step_with_parallel_planar_faces(world: &mut BddWorld) -> Result<(), Ste
 }
 
 pub(super) fn when_measure_parallel_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing CAD doc".to_string()))?;
+    let doc = require_exec!(world.cad_doc.as_ref(), "missing CAD doc");
     let (top_id, floor_id) = world
         .cad_state
         .parallel_faces
@@ -297,10 +294,10 @@ pub(super) fn when_measure_parallel_planar_faces(world: &mut BddWorld) -> Result
 }
 
 pub(super) fn then_verify_parallel_planar_gap(world: &mut BddWorld) -> Result<(), StepError> {
-    let res =
-        world.cad_state.parallel_result.as_ref().ok_or_else(|| {
-            StepError::Execution("missing parallel measurement result".to_string())
-        })?;
+    let res = require_exec!(
+        world.cad_state.parallel_result.as_ref(),
+        "missing parallel measurement result"
+    );
     verify_parallel_plane_gap(
         res,
         world.cad_state.parallel_gap_expected_mm,
@@ -345,14 +342,11 @@ fn given_two_angled_planar_faces(world: &mut BddWorld) -> Result<(), StepError> 
 }
 
 pub(super) fn when_measure_angled_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing beveled CAD doc".to_string()))?;
-    let (fa, fb) = world
-        .cad_state
-        .angled_faces
-        .ok_or_else(|| StepError::Execution("missing angled planar face IDs".to_string()))?;
+    let doc = require_exec!(world.cad_doc.as_ref(), "missing beveled CAD doc");
+    let (fa, fb) = require_exec!(
+        world.cad_state.angled_faces,
+        "missing angled planar face IDs"
+    );
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -364,11 +358,10 @@ pub(super) fn when_measure_angled_planar_faces(world: &mut BddWorld) -> Result<(
 }
 
 pub(super) fn then_verify_angled_planar_dihedral(world: &mut BddWorld) -> Result<(), StepError> {
-    let res = world
-        .cad_state
-        .angled_result
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing angled measurement result".to_string()))?;
+    let res = require_exec!(
+        world.cad_state.angled_result.as_ref(),
+        "missing angled measurement result"
+    );
     verify_angled_planes_dihedral(
         res,
         world.cad_state.angled_expected_deg,

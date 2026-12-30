@@ -494,48 +494,42 @@ fn when_drive_op_linking_retract_entry_and_leads(world: &mut BddWorld) -> Result
 /// Pure read-only verifier for Tool tab incompatible warning + compatible assignment (unit tests).
 #[cfg(test)]
 pub fn verify_op_tool_incompat_and_assign(cap: &OpToolTabCapture) -> Result<(), StepError> {
-    if !cap.empty_tool_banner_rendered
-        || !cap.incompatible_tool_warning_rendered
-        || !cap.compatible_tool_assigned
-        || cap.frames_audited < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Tool tab incompatibility/assign check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.empty_tool_banner_rendered
+            && cap.incompatible_tool_warning_rendered
+            && cap.compatible_tool_assigned
+            && cap.frames_audited >= 2,
+        "Operation Inspector Tool tab incompatibility/assign check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Tool tab mismatched preset + derived preset materialization (unit tests).
 #[cfg(test)]
 pub fn verify_op_tool_preset_materialize(cap: &OpToolTabCapture) -> Result<(), StepError> {
-    if !cap.mismatched_preset_badge_rendered
-        || !cap.switched_to_derived_preset
-        || !cap.derived_preset_materialized
-        || cap.frames_audited < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Tool tab preset materialization check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.mismatched_preset_badge_rendered
+            && cap.switched_to_derived_preset
+            && cap.derived_preset_materialized
+            && cap.frames_audited >= 2,
+        "Operation Inspector Tool tab preset materialization check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Tool tab coupled speeds/feeds + RCT banner + Reset (unit tests).
 #[cfg(test)]
 pub fn verify_op_tool_coupled_feeds_and_reset(cap: &OpToolTabCapture) -> Result<(), StepError> {
-    if !cap.rpm_coupled_feed_updated
-        || !cap.surface_speed_updated_rpm
-        || !cap.chipload_and_feed_edited
-        || !cap.coolant_changed_and_reset
-        || !cap.rct_banner_rendered
-        || !cap.all_overrides_reset
-        || cap.frames_audited < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Tool tab coupled feeds/reset check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.rpm_coupled_feed_updated
+            && cap.surface_speed_updated_rpm
+            && cap.chipload_and_feed_edited
+            && cap.coolant_changed_and_reset
+            && cap.rct_banner_rendered
+            && cap.all_overrides_reset
+            && cap.frames_audited >= 2,
+        "Operation Inspector Tool tab coupled feeds/reset check failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -545,12 +539,11 @@ pub fn verify_op_tool_tab(cap: &OpToolTabCapture) -> Result<(), StepError> {
     verify_op_tool_incompat_and_assign(cap)?;
     verify_op_tool_preset_materialize(cap)?;
     verify_op_tool_coupled_feeds_and_reset(cap)?;
-    if cap.frames_audited < 10 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Tool tab frames_audited too low: {}",
-            cap.frames_audited
-        )));
-    }
+    ensure_step!(
+        cap.frames_audited >= 10,
+        "Operation Inspector Tool tab frames_audited too low: {}",
+        cap.frames_audited
+    );
     Ok(())
 }
 
@@ -565,135 +558,121 @@ fn require_op_tool_cap(world: &BddWorld) -> Result<&OpToolTabCapture, StepError>
 
 fn then_verify_op_tool_empty_banner(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_tool_cap(world)?;
-    if !cap.empty_tool_banner_rendered || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "empty-tool guidance banner did not render: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.empty_tool_banner_rendered && cap.frames_audited >= 2,
+        "empty-tool guidance banner did not render: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_tool_incompat_warning(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_tool_cap(world)?;
-    if !cap.incompatible_tool_warning_rendered || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "incompatibility warning did not render: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.incompatible_tool_warning_rendered && cap.frames_audited >= 2,
+        "incompatibility warning did not render: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_tool_compatible_assigned(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_tool_cap(world)?;
-    if !cap.compatible_tool_assigned || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "compatible cutter was not bound to active operation: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.compatible_tool_assigned && cap.frames_audited >= 2,
+        "compatible cutter was not bound to active operation: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_tool_mismatch_badge(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_tool_cap(world)?;
-    if !cap.mismatched_preset_badge_rendered || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Mismatch badge did not render: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.mismatched_preset_badge_rendered && cap.frames_audited >= 2,
+        "Mismatch badge did not render: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_tool_auto_derived(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_tool_cap(world)?;
-    if !cap.switched_to_derived_preset || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Auto derived speeds did not activate: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.switched_to_derived_preset && cap.frames_audited >= 2,
+        "Auto derived speeds did not activate: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_tool_saved_preset(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_tool_cap(world)?;
-    if !cap.derived_preset_materialized || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "saving derived preset did not add a preset to cutter: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.derived_preset_materialized && cap.frames_audited >= 2,
+        "saving derived preset did not add a preset to cutter: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_tool_coupled_overrides_active(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_tool_cap(world)?;
-    if !cap.rpm_coupled_feed_updated
-        || !cap.surface_speed_updated_rpm
-        || !cap.chipload_and_feed_edited
-        || cap.frames_audited < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "coupled speed/feed overrides did not update: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.rpm_coupled_feed_updated
+            && cap.surface_speed_updated_rpm
+            && cap.chipload_and_feed_edited
+            && cap.frames_audited >= 2,
+        "coupled speed/feed overrides did not update: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_tool_rct_banner(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_tool_cap(world)?;
-    if !cap.rct_banner_rendered {
-        return Err(StepError::Assertion(format!(
-            "RCT banner did not render: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.rct_banner_rendered,
+        "RCT banner did not render: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_tool_coolant_mist(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_tool_cap(world)?;
-    if !cap.coolant_override_is_mist {
-        return Err(StepError::Assertion(format!(
-            "coolant override did not become Mist: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.coolant_override_is_mist,
+        "coolant override did not become Mist: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_tool_overrides_inherited(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_tool_cap(world)?;
-    if !cap.all_overrides_reset || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "clicking Reset did not restore every override to inherited: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.all_overrides_reset && cap.frames_audited >= 2,
+        "clicking Reset did not restore every override to inherited: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for all 4 3D machining boundary sources.
 pub fn verify_op_geometry_boundary_sources(cap: &OpGeometryCapture) -> Result<(), StepError> {
-    if cap.machining_boundary_modes_cycled < 4 || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Geometry 3D boundary sources failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.machining_boundary_modes_cycled >= 4 && cap.frames_audited >= 2,
+        "Operation Inspector Geometry 3D boundary sources failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for all 3 tool containment modes.
 pub fn verify_op_geometry_tool_containment(cap: &OpGeometryCapture) -> Result<(), StepError> {
-    if cap.tool_containment_modes_cycled < 3 || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Geometry tool containment modes failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.tool_containment_modes_cycled >= 3 && cap.frames_audited >= 2,
+        "Operation Inspector Geometry tool containment modes failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for silhouette fill-through-holes toggle.
 pub fn verify_op_geometry_silhouette_fill(cap: &OpGeometryCapture) -> Result<(), StepError> {
-    if !cap.silhouette_fill_holes_toggled || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Geometry silhouette fill-through-holes failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.silhouette_fill_holes_toggled && cap.frames_audited >= 2,
+        "Operation Inspector Geometry silhouette fill-through-holes failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -707,31 +686,28 @@ pub fn verify_op_geometry_3d_boundaries(cap: &OpGeometryCapture) -> Result<(), S
 
 /// Pure read-only verifier for Geometry tab live Effective U readout.
 pub fn verify_op_geometry_rotary_readout(cap: &OpGeometryCapture) -> Result<(), StepError> {
-    if !cap.rotary_readout_rendered || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Geometry live Effective U readout missing: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.rotary_readout_rendered && cap.frames_audited >= 2,
+        "Operation Inspector Geometry live Effective U readout missing: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for all 4 rotary axial sources.
 pub fn verify_op_geometry_rotary_axial(cap: &OpGeometryCapture) -> Result<(), StepError> {
-    if cap.rotary_axial_modes_cycled < 4 || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Geometry rotary axial sources failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.rotary_axial_modes_cycled >= 4 && cap.frames_audited >= 2,
+        "Operation Inspector Geometry rotary axial sources failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for all 3 rotary angular presets.
 pub fn verify_op_geometry_rotary_angular(cap: &OpGeometryCapture) -> Result<(), StepError> {
-    if cap.rotary_angular_presets_cycled < 3 || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Geometry rotary angular presets failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.rotary_angular_presets_cycled >= 3 && cap.frames_audited >= 2,
+        "Operation Inspector Geometry rotary angular presets failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -748,27 +724,24 @@ pub fn verify_op_geometry_rotary_window(cap: &OpGeometryCapture) -> Result<(), S
 pub fn verify_op_geometry_pocket_contour_and_picks(
     cap: &OpGeometryCapture,
 ) -> Result<(), StepError> {
-    if !cap.pocket_area_modes_toggled
-        || !cap.contour_stock_clip_toggled
-        || cap.pick_targets_and_modes_cycled < 6
-        || !cap.auto_expand_and_sketch_quick_add_worked
-        || cap.frames_audited < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Geometry 2D pocket/contour/picks check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.pocket_area_modes_toggled
+            && cap.contour_stock_clip_toggled
+            && cap.pick_targets_and_modes_cycled >= 6
+            && cap.auto_expand_and_sketch_quick_add_worked
+            && cap.frames_audited >= 2,
+        "Operation Inspector Geometry 2D pocket/contour/picks check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Geometry tab shared keep-out region CRUD & detach (unit tests).
 #[cfg(test)]
 pub fn verify_op_geometry_shared_avoid(cap: &OpGeometryCapture) -> Result<(), StepError> {
-    if !cap.shared_avoid_created_linked_edited_detached || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Geometry shared keep-out check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.shared_avoid_created_linked_edited_detached && cap.frames_audited >= 2,
+        "Operation Inspector Geometry shared keep-out check failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -779,12 +752,11 @@ pub fn verify_op_geometry_tab(cap: &OpGeometryCapture) -> Result<(), StepError> 
     verify_op_geometry_rotary_window(cap)?;
     verify_op_geometry_pocket_contour_and_picks(cap)?;
     verify_op_geometry_shared_avoid(cap)?;
-    if cap.frames_audited < 10 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Geometry tab frames_audited too low: {}",
-            cap.frames_audited
-        )));
-    }
+    ensure_step!(
+        cap.frames_audited >= 10,
+        "Operation Inspector Geometry tab frames_audited too low: {}",
+        cap.frames_audited
+    );
     Ok(())
 }
 
@@ -823,74 +795,66 @@ fn then_verify_op_geometry_rotary_angular(world: &mut BddWorld) -> Result<(), St
 
 fn then_verify_op_geometry_pocket_and_picks(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_geometry_cap(world)?;
-    if !cap.pocket_area_modes_toggled
-        || cap.pick_targets_and_modes_cycled < 6
-        || cap.frames_audited < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "2D pocket boundary mode / pick modes did not update: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.pocket_area_modes_toggled
+            && cap.pick_targets_and_modes_cycled >= 6
+            && cap.frames_audited >= 2,
+        "2D pocket boundary mode / pick modes did not update: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_geometry_selections_non_empty(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_geometry_cap(world)?;
-    if !cap.selections_non_empty {
-        return Err(StepError::Assertion(format!(
-            "2D pocket operation did not store quick-added sketch selections: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.selections_non_empty,
+        "2D pocket operation did not store quick-added sketch selections: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_geometry_contour_clip_toggled(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_geometry_cap(world)?;
-    if !cap.contour_stock_clip_toggled {
-        return Err(StepError::Assertion(format!(
-            "contour stock clipping did not toggle: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.contour_stock_clip_toggled,
+        "contour stock clipping did not toggle: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_geometry_selections_cleared(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_geometry_cap(world)?;
-    if !cap.selections_cleared || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Clear All did not empty 2D pocket operation selections: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.selections_cleared && cap.frames_audited >= 2,
+        "Clear All did not empty 2D pocket operation selections: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_geometry_shared_avoid_created(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_geometry_cap(world)?;
-    if !cap.shared_avoid_created || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "creating shared keep-out region did not increment count: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.shared_avoid_created && cap.frames_audited >= 2,
+        "creating shared keep-out region did not increment count: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_geometry_avoid_all_fixtures(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_geometry_cap(world)?;
-    if !cap.avoid_all_fixtures_enabled || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Avoid All Setup Fixtures did not enable on active operation: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.avoid_all_fixtures_enabled && cap.frames_audited >= 2,
+        "Avoid All Setup Fixtures did not enable on active operation: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_op_geometry_detached_to_local(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_op_geometry_cap(world)?;
-    if !cap.detached_to_local_keepout || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "detaching linked shared keep-out region to local failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.detached_to_local_keepout && cap.frames_audited >= 2,
+        "detaching linked shared keep-out region to local failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -915,11 +879,10 @@ pub fn verify_op_passes_25d_strategy(
             cap.slot_undercut_and_dovetail_updated
         }
     };
-    if !ok || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector 2.5D Passes verification failed for {strategy:?}: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        ok && cap.frames_audited >= 2,
+        "Operation Inspector 2.5D Passes verification failed for {strategy:?}: {cap:?}"
+    );
     Ok(())
 }
 
@@ -939,12 +902,11 @@ pub fn verify_op_passes_25d(cap: &OpPasses25dCapture) -> Result<(), StepError> {
     ] {
         verify_op_passes_25d_strategy(cap, strat)?;
     }
-    if cap.frames_audited < 10 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector 2.5D Passes frames_audited too low: {}",
-            cap.frames_audited
-        )));
-    }
+    ensure_step!(
+        cap.frames_audited >= 10,
+        "Operation Inspector 2.5D Passes frames_audited too low: {}",
+        cap.frames_audited
+    );
     Ok(())
 }
 
@@ -953,12 +915,7 @@ fn then_verify_op_passes_25d_strategy(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let strategy: OpPasses25dStrategyParam = args.param("strategy")?;
-    let cap = world
-        .gui_state
-        .inspector_coverage
-        .op_passes_25d
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("op_passes_25d".to_string()))?;
+    let cap = require_state!(world.gui_state.inspector_coverage.op_passes_25d.as_ref());
     verify_op_passes_25d_strategy(cap, strategy)
 }
 
@@ -966,11 +923,10 @@ fn then_verify_op_passes_25d_strategy(
 pub fn verify_op_passes_3d_surfacing(
     cap: &OpPasses3dHeightsLinkingCapture,
 ) -> Result<(), StepError> {
-    if cap.surface_3d_strategies_updated < 5 || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector 3D surfacing passes failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.surface_3d_strategies_updated >= 5 && cap.frames_audited >= 2,
+        "Operation Inspector 3D surfacing passes failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -978,21 +934,19 @@ pub fn verify_op_passes_3d_surfacing(
 pub fn verify_op_passes_deburr_undercut(
     cap: &OpPasses3dHeightsLinkingCapture,
 ) -> Result<(), StepError> {
-    if !cap.deburr3d_and_undercut3d_updated || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector 3D deburr/undercut cards failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.deburr3d_and_undercut3d_updated && cap.frames_audited >= 2,
+        "Operation Inspector 3D deburr/undercut cards failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for 4th-axis rotary pass modes.
 pub fn verify_op_passes_rotary(cap: &OpPasses3dHeightsLinkingCapture) -> Result<(), StepError> {
-    if !cap.rotary_strategies_and_indexed_card_updated || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector 4th-axis rotary passes failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.rotary_strategies_and_indexed_card_updated && cap.frames_audited >= 2,
+        "Operation Inspector 4th-axis rotary passes failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1010,11 +964,10 @@ pub fn verify_op_passes_3d_and_rotary(
 pub fn verify_op_heights_planes_toggled(
     cap: &OpPasses3dHeightsLinkingCapture,
 ) -> Result<(), StepError> {
-    if !cap.heights_refs_and_z_planes_toggled || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Heights Z-Planes/Bottom Ref failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.heights_refs_and_z_planes_toggled && cap.frames_audited >= 2,
+        "Operation Inspector Heights Z-Planes/Bottom Ref failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1022,11 +975,10 @@ pub fn verify_op_heights_planes_toggled(
 pub fn verify_op_heights_banners_rendered(
     cap: &OpPasses3dHeightsLinkingCapture,
 ) -> Result<(), StepError> {
-    if !cap.heights_contextual_and_error_banners_rendered || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Heights contextual notices failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.heights_contextual_and_error_banners_rendered && cap.frames_audited >= 2,
+        "Operation Inspector Heights contextual notices failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1043,14 +995,12 @@ pub fn verify_op_heights_planes_and_banners(
 pub fn verify_op_linking_retract_entry_and_leads(
     cap: &OpPasses3dHeightsLinkingCapture,
 ) -> Result<(), StepError> {
-    if cap.linking_retract_and_entry_modes_cycled < 4
-        || !cap.linking_lead_in_and_independent_lead_out_toggled
-        || cap.frames_audited < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector Linking verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.linking_retract_and_entry_modes_cycled >= 4
+            && cap.linking_lead_in_and_independent_lead_out_toggled
+            && cap.frames_audited >= 2,
+        "Operation Inspector Linking verification failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1062,12 +1012,11 @@ pub fn verify_op_passes_3d_heights_linking(
     verify_op_passes_3d_and_rotary(cap)?;
     verify_op_heights_planes_and_banners(cap)?;
     verify_op_linking_retract_entry_and_leads(cap)?;
-    if cap.frames_audited < 10 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector 3D/Heights/Linking frames_audited too low: {}",
-            cap.frames_audited
-        )));
-    }
+    ensure_step!(
+        cap.frames_audited >= 10,
+        "Operation Inspector 3D/Heights/Linking frames_audited too low: {}",
+        cap.frames_audited
+    );
     Ok(())
 }
 
@@ -1103,11 +1052,12 @@ fn then_verify_op_heights_banners_rendered(world: &mut BddWorld) -> Result<(), S
 }
 
 fn then_verify_op_linking_retract_entry_and_leads(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspector_coverage
-        .op_passes_3d_heights_linking
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("op_passes_3d_heights_linking".to_string()))?;
+    let cap = require_state!(
+        world
+            .gui_state
+            .inspector_coverage
+            .op_passes_3d_heights_linking
+            .as_ref()
+    );
     verify_op_linking_retract_entry_and_leads(cap)
 }

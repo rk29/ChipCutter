@@ -112,31 +112,21 @@ fn total_rapid_lifts_for_setup0(world: &mut BddWorld) -> Result<usize, StepError
 }
 
 fn then_rapid_avoid_disabled_collides(world: &mut BddWorld) -> Result<(), StepError> {
-    let clamp_id = world
-        .keepout_reach
-        .rapid_avoid
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?
+    let clamp_id = require_state!(world.keepout_reach.rapid_avoid.as_ref(), "rapid_avoid")
         .clamp_id
         .clone();
     let lifts_off = total_rapid_lifts_for_setup0(world)?;
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let sim = require_state!(world.driver_sim_results.first(), "driver_sim_results");
     let collision_off = sim.colliding_fixture_ids().contains(&clamp_id);
 
-    if lifts_off != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected 0 rapid lifts when disabled, got {lifts_off}"
-        )));
-    }
-    if !collision_off {
-        return Err(StepError::Assertion(
-            "expected FixtureCollision on bridge clamp when automatic rapid avoidance is disabled"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        lifts_off == 0,
+        "expected 0 rapid lifts when disabled, got {lifts_off}"
+    );
+    ensure_step!(
+        collision_off,
+        "expected FixtureCollision on bridge clamp when automatic rapid avoidance is disabled"
+    );
     Ok(())
 }
 
@@ -149,18 +139,14 @@ fn then_rapid_avoid_enabled_lifts_cleanly(world: &mut BddWorld) -> Result<(), St
         .diagnostic_counts()
         .has_kind(SimIssueKind::FixtureCollision);
 
-    if lifts_on < 1 {
-        return Err(StepError::Assertion(
-            "expected >= 1 rapid lift inserted when automatic rapid avoidance is enabled"
-                .to_string(),
-        ));
-    }
-    if collision_on {
-        return Err(StepError::Assertion(
-            "expected 0 FixtureCollision diagnostics once automatic rapid avoidance is enabled"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        lifts_on >= 1,
+        "expected >= 1 rapid lift inserted when automatic rapid avoidance is enabled"
+    );
+    ensure_step!(
+        !collision_on,
+        "expected 0 FixtureCollision diagnostics once automatic rapid avoidance is enabled"
+    );
     Ok(())
 }
 
@@ -357,12 +343,11 @@ fn then_removed_volume_at_least(world: &mut BddWorld, args: &StepArgs) -> Result
             drv.query_simulation_metrics(env, Some(setup_idx), false, false)
         })?
         .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
-    if metrics.removed_volume_mm3 < min_vol {
-        return Err(StepError::Assertion(format!(
-            "removed {:.1} mm³ < expected minimum {min_vol:.1} mm³",
-            metrics.removed_volume_mm3
-        )));
-    }
+    ensure_step!(
+        metrics.removed_volume_mm3 >= min_vol,
+        "removed {:.1} mm³ < expected minimum {min_vol:.1} mm³",
+        metrics.removed_volume_mm3
+    );
     Ok(())
 }
 
@@ -375,17 +360,9 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
     let radial_clr = world.rng.f64_step("radial_clearance_mm", 1.0, 1.6, 0.2);
 
     let (setup_id, op_kind, tool_r) = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let setup = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
-        let op = setup
-            .operations
-            .get(op_idx)
-            .ok_or_else(|| StepError::MissingState(format!("op {op_idx}")))?;
+        let project = world.require_project()?;
+        let setup = require_state!(project.setups.get(setup_idx), "setup {setup_idx}");
+        let op = require_state!(setup.operations.get(op_idx), "op {op_idx}");
         let r = op
             .tool_id
             .as_ref()
@@ -527,11 +504,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
             Ok(())
         }
         OperationKind::DrillBore => {
-            let doc = world
-                .cad_doc
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?
-                .clone();
+            let doc = require_state!(world.cad_doc.as_ref()).clone();
             let r3_seed = doc
                 .faces
                 .iter()
@@ -549,9 +522,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
                 .id;
             let mut hole_items = Vec::new();
             for fid in find_same_diameter_holes(&doc, r3_seed, 1e-3, 1e-3) {
-                let binding = doc
-                    .bind_face(fid)
-                    .ok_or_else(|| StepError::Execution("bind bracket hole failed".to_string()))?;
+                let binding = require_exec!(doc.bind_face(fid), "bind bracket hole failed");
                 hole_items.push(GeometrySelectionItem::CylindricalHole { binding });
             }
 
@@ -612,11 +583,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
             Ok(())
         }
         OperationKind::Deburr3D => {
-            let doc = world
-                .cad_doc
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?
-                .clone();
+            let doc = require_state!(world.cad_doc.as_ref()).clone();
             let r3_seed = doc
                 .faces
                 .iter()
@@ -632,9 +599,7 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
                 })
                 .ok_or_else(|| StepError::Execution("missing Ø6mm hole on bracket".to_string()))?
                 .id;
-            let hole_binding = doc
-                .bind_face(r3_seed)
-                .ok_or_else(|| StepError::Execution("bind bracket hole failed".to_string()))?;
+            let hole_binding = require_exec!(doc.bind_face(r3_seed), "bind bracket hole failed");
 
             let mut project = world.edit_project_doc()?;
             let rs = project.setups[setup_idx]

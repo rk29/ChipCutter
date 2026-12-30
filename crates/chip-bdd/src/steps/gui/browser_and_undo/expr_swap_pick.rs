@@ -93,9 +93,7 @@ pub(in crate::steps::gui) fn drive_expr_input_submit(
             field_center = Some(Pos2::new(start.x + 40.0, start.y + 10.0));
         });
     });
-    let click_pos = field_center.ok_or_else(|| {
-        StepError::Execution("failed to locate expression input widget".to_string())
-    })?;
+    let click_pos = require_exec!(field_center, "failed to locate expression input widget");
 
     // Frame 2: click text box to focus
     *time += 0.1;
@@ -152,25 +150,13 @@ pub(in crate::steps::gui) fn drive_expr_input_submit(
 }
 
 pub(super) fn when_enter_valid_expressions(world: &mut BddWorld) -> Result<(), StepError> {
-    let eval_ctx = world
-        .gui_state
-        .expr_eval_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("expr_eval_ctx".to_string()))?;
-    let egui_ctx = world
-        .gui_state
-        .expr_egui_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("expr_egui_ctx".to_string()))?;
+    let eval_ctx = require_state!(world.gui_state.expr_eval_ctx.clone(), "expr_eval_ctx");
+    let egui_ctx = require_state!(world.gui_state.expr_egui_ctx.clone(), "expr_egui_ctx");
     let mixed_formula = world.gui_state.expr_mixed_formula.clone();
     let var_formula = world.gui_state.expr_var_formula.clone();
     let mut time = world.gui_state.expr_time;
 
-    let widget = world
-        .gui_state
-        .expr_widget
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("expr_widget".to_string()))?;
+    let widget = require_state!(world.gui_state.expr_widget.as_mut(), "expr_widget");
 
     // 1. Mixed-unit formula
     drive_expr_input_submit(&egui_ctx, widget, &eval_ctx, &mut time, &mixed_formula)?;
@@ -187,16 +173,8 @@ pub(super) fn when_enter_valid_expressions(world: &mut BddWorld) -> Result<(), S
 }
 
 pub(super) fn when_enter_invalid_expression(world: &mut BddWorld) -> Result<(), StepError> {
-    let eval_ctx = world
-        .gui_state
-        .expr_eval_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("expr_eval_ctx".to_string()))?;
-    let egui_ctx = world
-        .gui_state
-        .expr_egui_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("expr_egui_ctx".to_string()))?;
+    let eval_ctx = require_state!(world.gui_state.expr_eval_ctx.clone(), "expr_eval_ctx");
+    let egui_ctx = require_state!(world.gui_state.expr_egui_ctx.clone(), "expr_egui_ctx");
     let invalid_formula = world.gui_state.expr_invalid_formula.clone();
     let mut time = world.gui_state.expr_time;
 
@@ -204,11 +182,7 @@ pub(super) fn when_enter_invalid_expression(world: &mut BddWorld) -> Result<(), 
     let invalid_eval_failed = evaluate_length_mm(&invalid_formula, &eval_ctx).is_err()
         && ParamLength::parse(&invalid_formula, &eval_ctx).is_err();
 
-    let widget = world
-        .gui_state
-        .expr_widget
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("expr_widget".to_string()))?;
+    let widget = require_state!(world.gui_state.expr_widget.as_mut(), "expr_widget");
     drive_expr_input_submit(&egui_ctx, widget, &eval_ctx, &mut time, &invalid_formula)?;
     let value_after = widget.value_mm();
     let text_after = widget.param.expr.clone();
@@ -240,16 +214,18 @@ pub fn verify_valid_expression_evaluations(
     var_actual_mm: f64,
     var_expected_mm: f64,
 ) -> Result<(), StepError> {
-    if (mixed_actual_mm - mixed_expected_mm).abs() > 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "mixed-unit expression evaluated to {mixed_actual_mm:.6} mm, expected {mixed_expected_mm:.6} mm"
-        )));
-    }
-    if (var_actual_mm - var_expected_mm).abs() > 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "variable expression evaluated to {var_actual_mm:.6} mm, expected {var_expected_mm:.6} mm"
-        )));
-    }
+    ensure_approx_eq!(
+        mixed_actual_mm,
+        mixed_expected_mm,
+        1e-4,
+        "mixed-unit expression evaluated to {mixed_actual_mm:.6} mm, expected {mixed_expected_mm:.6} mm"
+    );
+    ensure_approx_eq!(
+        var_actual_mm,
+        var_expected_mm,
+        1e-4,
+        "variable expression evaluated to {var_actual_mm:.6} mm, expected {var_expected_mm:.6} mm"
+    );
     Ok(())
 }
 
@@ -261,18 +237,15 @@ pub fn verify_invalid_expression_preserves_value(
     expected_preserved_mm: f64,
     expected_preserved_expr: &str,
 ) -> Result<(), StepError> {
-    if !invalid_eval_failed {
-        return Err(StepError::Assertion(
-            "invalid formula expression did not produce an evaluation error".to_string(),
-        ));
-    }
-    if (after_invalid_mm - expected_preserved_mm).abs() > 1e-4
-        || after_invalid_expr != Some(expected_preserved_expr)
-    {
-        return Err(StepError::Assertion(format!(
-            "invalid formula corrupted stored value/expr: got ({after_invalid_mm:.6} mm, {after_invalid_expr:?}), expected ({expected_preserved_mm:.6} mm, Some({expected_preserved_expr:?}))"
-        )));
-    }
+    ensure_step!(
+        invalid_eval_failed,
+        "invalid formula expression did not produce an evaluation error"
+    );
+    ensure_step!(
+        (after_invalid_mm - expected_preserved_mm).abs() <= 1e-4
+            && after_invalid_expr == Some(expected_preserved_expr),
+        "invalid formula corrupted stored value/expr: got ({after_invalid_mm:.6} mm, {after_invalid_expr:?}), expected ({expected_preserved_mm:.6} mm, Some({expected_preserved_expr:?}))"
+    );
     Ok(())
 }
 
@@ -401,19 +374,9 @@ pub(super) fn given_confirmed_machine_switch_tool_swap(
 pub(super) fn when_initiate_machine_switch_tool_swap(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let source_machine = world
-        .gui_state
-        .swap_source_machine
-        .clone()
-        .ok_or_else(|| StepError::MissingState("swap_source_machine".to_string()))?;
-    let target_machine = world
-        .gui_state
-        .swap_target_machine
-        .clone()
-        .ok_or_else(|| StepError::MissingState("swap_target_machine".to_string()))?;
+    let project = world.require_project()?;
+    let source_machine = require_state!(world.gui_state.swap_source_machine.clone());
+    let target_machine = require_state!(world.gui_state.swap_target_machine.clone());
 
     let plan = project.plan_machine_tool_swap(&target_machine);
     let mut modal = MachineToolSwapModalState::default();
@@ -440,11 +403,10 @@ pub(super) fn when_initiate_machine_switch_tool_swap(
             break;
         }
     }
-    let confirm_rect = confirm_rect.ok_or_else(|| {
-        StepError::Execution(
-            "Switch Machine & Swap Tools button not rendered in swap modal".to_string(),
-        )
-    })?;
+    let confirm_rect = require_exec!(
+        confirm_rect,
+        "Switch Machine & Swap Tools button not rendered in swap modal"
+    );
 
     world.gui_state.swap_plan = Some(plan);
     world.gui_state.swap_modal = Some(modal);
@@ -455,24 +417,13 @@ pub(super) fn when_initiate_machine_switch_tool_swap(
 }
 
 pub(super) fn when_confirm_machine_switch_tool_swap(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .swap_egui_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("swap_egui_ctx".to_string()))?;
-    let confirm_rect = world
-        .gui_state
-        .swap_confirm_rect
-        .ok_or_else(|| StepError::MissingState("swap_confirm_rect".to_string()))?;
+    let ctx = require_state!(world.gui_state.swap_egui_ctx.clone(), "swap_egui_ctx");
+    let confirm_rect = require_state!(world.gui_state.swap_confirm_rect, "swap_confirm_rect");
     let screen_size = egui::vec2(1024.0, 768.0);
     let time = world.gui_state.swap_time + 0.1;
     let mut commit_opt = None;
     {
-        let modal = world
-            .gui_state
-            .swap_modal
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("swap_modal".to_string()))?;
+        let modal = require_state!(world.gui_state.swap_modal.as_mut(), "swap_modal");
         let _ = pump_ui_frame(
             &ctx,
             screen_size,
@@ -484,13 +435,12 @@ pub(super) fn when_confirm_machine_switch_tool_swap(world: &mut BddWorld) -> Res
         );
     }
 
-    let commit = commit_opt.ok_or_else(|| {
-        StepError::Execution("clicking confirm in MachineToolSwapModal did not commit".to_string())
-    })?;
+    let commit = require_exec!(
+        commit_opt,
+        "clicking confirm in MachineToolSwapModal did not commit"
+    );
 
-    let (doc_in, _old_hist) = world
-        .take_project_parts()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let (doc_in, _old_hist) = world.require_project_parts()?;
     let mut session = ProjectSession::new(doc_in);
     let cmd_choices = commit
         .choices
@@ -541,9 +491,7 @@ pub(super) fn when_confirm_machine_switch_tool_swap(world: &mut BddWorld) -> Res
 }
 
 pub(super) fn when_undo_machine_switch_tool_swap(world: &mut BddWorld) -> Result<(), StepError> {
-    let (mut project, proj_hist) = world
-        .take_project_parts()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let (mut project, proj_hist) = world.require_project_parts()?;
     let Some(history) = world.gui_state.swap_history.as_mut() else {
         world.restore_project_parts(project, proj_hist);
         return Err(StepError::MissingState("swap_history".to_string()));
@@ -564,23 +512,20 @@ fn verify_tool_swap_proposals(
     target_machine: &MachineDefinition,
     plan: &MachineToolSwapPlan,
 ) -> Result<(), StepError> {
-    if plan.entries.is_empty() {
-        return Err(StepError::Assertion(
-            "expected at least one non-matching tool swap proposal when switching between distinct machine libraries"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        !plan.entries.is_empty(),
+        "expected at least one non-matching tool swap proposal when switching between distinct machine libraries"
+    );
     for entry in &plan.entries {
         match &entry.suggested {
             ToolSwapChoice::ReplaceWith(cand) => {
-                if std::mem::discriminant(&cand.geometry)
-                    != std::mem::discriminant(&entry.current_tool.geometry)
-                {
-                    return Err(StepError::Assertion(format!(
-                        "proposed replacement '{}' has mismatched cutter kind for '{}'",
-                        cand.name, entry.current_tool.name
-                    )));
-                }
+                ensure_step!(
+                    std::mem::discriminant(&cand.geometry)
+                        == std::mem::discriminant(&entry.current_tool.geometry),
+                    "proposed replacement '{}' has mismatched cutter kind for '{}'",
+                    cand.name,
+                    entry.current_tool.name
+                );
             }
             ToolSwapChoice::KeepExisting => {
                 return Err(StepError::Assertion(format!(
@@ -600,33 +545,28 @@ fn verify_tool_swap_applied_and_dirty(
     post_op_tool_ids: &[Option<ToolId>],
     post_ops_all_dirty: bool,
 ) -> Result<(), StepError> {
-    if post_machine_id != Some(target_machine.id.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "project machine_id {:?} != target '{}'",
-            post_machine_id, target_machine.id
-        )));
-    }
-    if summary.replaced_tool_count == 0 || summary.updated_operation_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected tool swap to replace tools and update operations, got {summary:?}"
-        )));
-    }
+    ensure_step!(
+        post_machine_id == Some(target_machine.id.as_str()),
+        "project machine_id {:?} != target '{}'",
+        post_machine_id,
+        target_machine.id
+    );
+    ensure_step!(
+        summary.replaced_tool_count != 0 && summary.updated_operation_count != 0,
+        "expected tool swap to replace tools and update operations, got {summary:?}"
+    );
     for tid_opt in post_op_tool_ids {
-        let tid = tid_opt
-            .as_ref()
-            .ok_or_else(|| StepError::Assertion("operation lost tool_id after swap".to_string()))?;
-        if target_machine.tool(tid).is_none() {
-            return Err(StepError::Assertion(format!(
-                "swapped operation tool '{tid}' does not belong to target machine '{}'",
-                target_machine.id
-            )));
-        }
+        let tid = require_step!(tid_opt.as_ref(), "operation lost tool_id after swap");
+        ensure_step!(
+            !target_machine.tool(tid).is_none(),
+            "swapped operation tool '{tid}' does not belong to target machine '{}'",
+            target_machine.id
+        );
     }
-    if !post_ops_all_dirty {
-        return Err(StepError::Assertion(
-            "swapped operations were not marked out-of-date (Dirty)".to_string(),
-        ));
-    }
+    ensure_step!(
+        post_ops_all_dirty,
+        "swapped operations were not marked out-of-date (Dirty)"
+    );
     Ok(())
 }
 
@@ -636,13 +576,11 @@ fn verify_tool_swap_pruned_unused(
     post_remaining_tools: &[ToolId],
 ) -> Result<(), StepError> {
     for old_id in original_tool_ids {
-        if !post_op_tool_ids.iter().any(|t| t.as_ref() == Some(old_id))
-            && post_remaining_tools.contains(old_id)
-        {
-            return Err(StepError::Assertion(format!(
-                "replaced unused tool '{old_id}' was not pruned from project tools"
-            )));
-        }
+        ensure_step!(
+            !(!post_op_tool_ids.iter().any(|t| t.as_ref() == Some(old_id))
+                && post_remaining_tools.contains(old_id)),
+            "replaced unused tool '{old_id}' was not pruned from project tools"
+        );
     }
     Ok(())
 }
@@ -653,49 +591,32 @@ fn verify_tool_swap_undo_restored(
     after_undo_machine_id: Option<&str>,
     after_undo_op_tool_ids: &[Option<ToolId>],
 ) -> Result<(), StepError> {
-    if after_undo_machine_id != Some(source_machine.id.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "Undo did not restore source machine '{}' (got {:?})",
-            source_machine.id, after_undo_machine_id
-        )));
-    }
+    ensure_step!(
+        after_undo_machine_id == Some(source_machine.id.as_str()),
+        "Undo did not restore source machine '{}' (got {:?})",
+        source_machine.id,
+        after_undo_machine_id
+    );
     let expected_orig_opts: Vec<Option<ToolId>> =
         original_tool_ids.iter().cloned().map(Some).collect();
-    if after_undo_op_tool_ids != expected_orig_opts.as_slice() {
-        return Err(StepError::Assertion(format!(
-            "Undo did not restore original operation tools: got {after_undo_op_tool_ids:?}, expected {expected_orig_opts:?}"
-        )));
-    }
+    ensure_step!(
+        after_undo_op_tool_ids == expected_orig_opts.as_slice(),
+        "Undo did not restore original operation tools: got {after_undo_op_tool_ids:?}, expected {expected_orig_opts:?}"
+    );
     Ok(())
 }
 
 pub(super) fn then_verify_tool_swap_proposals(world: &mut BddWorld) -> Result<(), StepError> {
-    let dst = world
-        .gui_state
-        .swap_target_machine
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("swap_target_machine".to_string()))?;
-    let plan = world
-        .gui_state
-        .swap_plan
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("swap_plan".to_string()))?;
+    let dst = require_state!(world.gui_state.swap_target_machine.as_ref());
+    let plan = require_state!(world.gui_state.swap_plan.as_ref(), "swap_plan");
     verify_tool_swap_proposals(dst, plan)
 }
 
 pub(super) fn then_verify_tool_swap_applied_and_dirty(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let dst = world
-        .gui_state
-        .swap_target_machine
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("swap_target_machine".to_string()))?;
-    let summary = world
-        .gui_state
-        .swap_summary
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("swap_summary".to_string()))?;
+    let dst = require_state!(world.gui_state.swap_target_machine.as_ref());
+    let summary = require_state!(world.gui_state.swap_summary.as_ref(), "swap_summary");
     verify_tool_swap_applied_and_dirty(
         dst,
         summary,
@@ -714,11 +635,7 @@ pub(super) fn then_verify_tool_swap_pruned_unused(world: &mut BddWorld) -> Resul
 }
 
 pub(super) fn then_verify_tool_swap_undo_restored(world: &mut BddWorld) -> Result<(), StepError> {
-    let src = world
-        .gui_state
-        .swap_source_machine
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("swap_source_machine".to_string()))?;
+    let src = require_state!(world.gui_state.swap_source_machine.as_ref());
     verify_tool_swap_undo_restored(
         src,
         &world.gui_state.swap_original_tool_ids,
@@ -793,11 +710,7 @@ pub(super) fn when_pick_face_and_bore_for_cutting_targets(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let (planar_ray, bore_ray) = viewport_pick_rays(world)?;
-    let app = world
-        .gui_state
-        .vp_app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("vp_app".to_string()))?;
+    let app = require_state!(world.gui_state.vp_app.as_mut(), "vp_app");
     let mm_per_px = 0.08;
 
     // 1. Cutting target: planar face on op 0 (Pocket2D)
@@ -846,11 +759,7 @@ pub(super) fn when_pick_face_and_bore_for_keepout_targets(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let (planar_ray, bore_ray) = viewport_pick_rays(world)?;
-    let app = world
-        .gui_state
-        .vp_app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("vp_app".to_string()))?;
+    let app = require_state!(world.gui_state.vp_app.as_mut(), "vp_app");
     let mm_per_px = 0.08;
 
     // 3. Keep-out target (operation local avoid): planar face on op 0
@@ -898,15 +807,15 @@ fn verify_viewport_pair_pick_bindings(
     bore_label: &str,
     bore_face: Option<FaceId>,
 ) -> Result<(), StepError> {
-    let fid = planar_face.ok_or_else(|| {
-        StepError::Assertion(format!("{planar_label}: no planar face binding recorded"))
-    })?;
-    let face = doc.face(fid).ok_or_else(|| {
-        StepError::Assertion(format!(
-            "{planar_label}: FaceId({}) not found in CAD doc",
-            fid.0
-        ))
-    })?;
+    let fid = require_step!(
+        planar_face,
+        "{planar_label}: no planar face binding recorded"
+    );
+    let face = require_step!(
+        doc.face(fid),
+        "{planar_label}: FaceId({}) not found in CAD doc",
+        fid.0
+    );
     match face.surface {
         SurfaceKind::Plane { origin_mm, normal }
             if (origin_mm.z - expected_top_z).abs() < 0.05 && normal.z.abs() > 0.99 => {}
@@ -919,17 +828,15 @@ fn verify_viewport_pair_pick_bindings(
     }
 
     let (hx, hy, hr) = expected_hole_xyr;
-    let bfid = bore_face.ok_or_else(|| {
-        StepError::Assertion(format!(
-            "{bore_label}: no cylindrical bore binding recorded"
-        ))
-    })?;
-    let bface = doc.face(bfid).ok_or_else(|| {
-        StepError::Assertion(format!(
-            "{bore_label}: FaceId({}) not found in CAD doc",
-            bfid.0
-        ))
-    })?;
+    let bfid = require_step!(
+        bore_face,
+        "{bore_label}: no cylindrical bore binding recorded"
+    );
+    let bface = require_step!(
+        doc.face(bfid),
+        "{bore_label}: FaceId({}) not found in CAD doc",
+        bfid.0
+    );
     match bface.surface {
         SurfaceKind::Cylinder {
             axis_origin_mm,
@@ -982,10 +889,7 @@ pub fn verify_viewport_pick_bindings(
 }
 
 pub(super) fn then_verify_cutting_viewport_picks(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     verify_viewport_pair_pick_bindings(
         doc,
         world.gui_state.vp_plate_dims[2],
@@ -998,10 +902,7 @@ pub(super) fn then_verify_cutting_viewport_picks(world: &mut BddWorld) -> Result
 }
 
 pub(super) fn then_verify_keepout_viewport_picks(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     verify_viewport_pair_pick_bindings(
         doc,
         world.gui_state.vp_plate_dims[2],

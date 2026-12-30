@@ -62,10 +62,7 @@ pub(super) fn given_setup_for_holder_sim_mode(
     let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
-    let setup = project
-        .setups
-        .get_mut(active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup = require_state!(project.setups.get_mut(active_setup_idx), "active setup");
     setup.operations.clear();
 
     match mode {
@@ -222,10 +219,7 @@ pub(super) fn given_4th_axis_indexed_setup_with_overhead_obstruction(
     let cy = h * rot_rad.sin();
     let cz = h * rot_rad.cos();
 
-    let setup = project
-        .setups
-        .get_mut(active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup = require_state!(project.setups.get_mut(active_setup_idx), "active setup");
     setup.rotary.mode = RotaryDriveMode::Indexed3Plus1;
     setup.rotary.axis = RotaryAxisKind::XAxis;
     // Box stock spans X in [0..14], Y in [-8..8], Z in [-8..8] around stock center, then WCS origin
@@ -309,20 +303,18 @@ pub fn verify_sim_reports_critical_holder_collision(
     sim: Option<&DriverSimResult>,
     mode: HolderSimMode,
 ) -> Result<(), StepError> {
-    let sim =
-        sim.ok_or_else(|| StepError::MissingState(format!("simulation result for {mode:?}")))?;
+    let sim = require_state!(sim, "simulation result for {mode:?}");
     let found = sim.diagnostics.iter().any(|d| {
         d.kind == SimIssueKind::HolderCollision
             && d.severity == SimSeverity::CriticalError
             && d.max_excess_mm.is_finite()
             && d.max_excess_mm > 0.0
     });
-    if !found {
-        return Err(StepError::Assertion(format!(
-            "{mode:?} stock simulation did not report a critical HolderCollision diagnostic (diagnostics: {:?})",
-            sim.diagnostics
-        )));
-    }
+    ensure_step!(
+        found,
+        "{mode:?} stock simulation did not report a critical HolderCollision diagnostic (diagnostics: {:?})",
+        sim.diagnostics
+    );
     Ok(())
 }
 

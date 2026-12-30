@@ -43,10 +43,7 @@ fn given_inverted_height_planes(world: &mut BddWorld) -> Result<(), StepError> {
 
     let mut project = world.edit_project_doc()?;
 
-    let op = project.setups[0]
-        .operations
-        .first_mut()
-        .ok_or_else(|| StepError::MissingState("operation".to_string()))?;
+    let op = require_state!(project.setups[0].operations.first_mut(), "operation");
 
     // Explicitly anchor all 5 planes to StockTop and invert the chosen adjacent pair
     op.heights.clearance = HeightSpec::new(HeightReference::StockTop, 10.0);
@@ -110,43 +107,31 @@ pub fn verify_inverted_heights_validation_error(
 }
 
 fn then_validation_rejects_inverted_heights(world: &mut BddWorld) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_inverted_heights_validation_error(report)
 }
 
 fn then_toolpath_generation_failed_without_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.cam_2d.last_gen_errors.is_empty() {
-        return Err(StepError::Assertion(
-            "expected toolpath generation to fail on inverted Z heights, but it succeeded"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        !world.cam_2d.last_gen_errors.is_empty(),
+        "expected toolpath generation to fail on inverted Z heights, but it succeeded"
+    );
     let has_height_err = world.cam_2d.last_gen_errors.iter().any(|(_, e)| {
         let lo = e.to_ascii_lowercase();
         lo.contains("height hierarchy") || lo.contains("must be >=")
     });
-    if !has_height_err {
-        return Err(StepError::Assertion(format!(
-            "toolpath generation errors did not mention height hierarchy: {:?}",
-            world.cam_2d.last_gen_errors
-        )));
-    }
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    if world
-        .toolpath_cache
-        .get_for_operation(project, 0, 0, world.cad_revision)
-        .is_some()
-    {
-        return Err(StepError::Assertion(
-            "toolpath cache unexpectedly contains a toolpath after inverted-height failure"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        has_height_err,
+        "toolpath generation errors did not mention height hierarchy: {:?}",
+        world.cam_2d.last_gen_errors
+    );
+    let project = world.require_project()?;
+    ensure_step!(
+        !(world
+            .toolpath_cache
+            .get_for_operation(project, 0, 0, world.cad_revision)
+            .is_some()),
+        "toolpath cache unexpectedly contains a toolpath after inverted-height failure"
+    );
     Ok(())
 }

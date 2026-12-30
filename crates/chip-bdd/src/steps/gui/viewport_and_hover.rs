@@ -109,25 +109,19 @@ pub(super) fn given_open_project_with_sketch_in_browser(
 pub(super) fn when_move_pointer_over_sketch_visibility_icon(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let (mut project, history) = world
-        .take_project_parts()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let (mut project, history) = world.require_project_parts()?;
     let res = (|| -> Result<(), StepError> {
-        let bh = world
-            .browser_hover
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("browser_hover".to_string()))?;
+        let bh = require_state!(world.browser_hover.as_mut(), "browser_hover");
 
         // Frame 1: unhovered baseline
         let shapes_unhovered =
             bh.browser
                 .step_browser_with_cache(&mut project, &world.toolpath_cache, Vec::new());
-        let sk_label = find_text_rect(&shapes_unhovered, &bh.sketch_name).ok_or_else(|| {
-            StepError::Execution(format!(
-                "sketch label '{}' not rendered in Project Browser",
-                bh.sketch_name
-            ))
-        })?;
+        let sk_label = require_exec!(
+            find_text_rect(&shapes_unhovered, &bh.sketch_name),
+            "sketch label '{}' not rendered in Project Browser",
+            bh.sketch_name
+        );
         let row_y = sk_label.center().y;
         let unhovered_clusters =
             trailing_widget_clusters(&shapes_unhovered, row_y, sk_label.right());
@@ -168,11 +162,10 @@ pub fn verify_visibility_icon_stationary(
     hovered_eye: Rect,
 ) -> Result<(), StepError> {
     let dx = (hovered_eye.center().x - unhovered_eye.center().x).abs();
-    if dx >= MAX_EYEBALL_HOVER_SHIFT_PX {
-        return Err(StepError::Assertion(format!(
-            "visibility icon shifted horizontally by {dx:.2} px on hover (unhovered={unhovered_eye:?}, hovered={hovered_eye:?}; limit < {MAX_EYEBALL_HOVER_SHIFT_PX} px)"
-        )));
-    }
+    ensure_step!(
+        dx < MAX_EYEBALL_HOVER_SHIFT_PX,
+        "visibility icon shifted horizontally by {dx:.2} px on hover (unhovered={unhovered_eye:?}, hovered={hovered_eye:?}; limit < {MAX_EYEBALL_HOVER_SHIFT_PX} px)"
+    );
     Ok(())
 }
 
@@ -182,35 +175,24 @@ pub fn verify_delete_control_no_overlap(
     unhovered_eye: Rect,
     hovered_trash: Rect,
 ) -> Result<(), StepError> {
-    if hovered_trash.intersects(unhovered_eye) {
-        return Err(StepError::Assertion(format!(
-            "hover-only delete control {hovered_trash:?} overlaps unhovered visibility icon {unhovered_eye:?}"
-        )));
-    }
-    if hovered_trash.right() >= unhovered_eye.left() {
-        return Err(StepError::Assertion(format!(
-            "hover-only delete control {hovered_trash:?} is not strictly left of visibility icon {unhovered_eye:?}"
-        )));
-    }
+    ensure_step!(
+        !hovered_trash.intersects(unhovered_eye),
+        "hover-only delete control {hovered_trash:?} overlaps unhovered visibility icon {unhovered_eye:?}"
+    );
+    ensure_step!(
+        hovered_trash.right() < unhovered_eye.left(),
+        "hover-only delete control {hovered_trash:?} is not strictly left of visibility icon {unhovered_eye:?}"
+    );
     Ok(())
 }
 
 pub(super) fn then_sketch_hover_stationary_and_no_overlap(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let bh = world
-        .browser_hover
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("browser_hover".to_string()))?;
-    let unhov = bh
-        .unhovered_eye_rect
-        .ok_or_else(|| StepError::MissingState("unhovered_eye_rect".to_string()))?;
-    let hov = bh
-        .hovered_eye_rect
-        .ok_or_else(|| StepError::MissingState("hovered_eye_rect".to_string()))?;
-    let trash = bh
-        .hovered_trash_rect
-        .ok_or_else(|| StepError::MissingState("hovered_trash_rect".to_string()))?;
+    let bh = require_state!(world.browser_hover.as_ref(), "browser_hover");
+    let unhov = require_state!(bh.unhovered_eye_rect, "unhovered_eye_rect");
+    let hov = require_state!(bh.hovered_eye_rect, "hovered_eye_rect");
+    let trash = require_state!(bh.hovered_trash_rect, "hovered_trash_rect");
     verify_visibility_icon_stationary(unhov, hov)?;
     verify_delete_control_no_overlap(unhov, trash)
 }
@@ -218,17 +200,10 @@ pub(super) fn then_sketch_hover_stationary_and_no_overlap(
 pub(super) fn then_clicking_toggles_visibility_without_deleting(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let (mut project, history) = world
-        .take_project_parts()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let (mut project, history) = world.require_project_parts()?;
     let res = (|| -> Result<(), StepError> {
-        let bh = world
-            .browser_hover
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("browser_hover".to_string()))?;
-        let unhovered_eye = bh
-            .unhovered_eye_rect
-            .ok_or_else(|| StepError::MissingState("unhovered_eye_rect".to_string()))?;
+        let bh = require_state!(world.browser_hover.as_mut(), "browser_hover");
+        let unhovered_eye = require_state!(bh.unhovered_eye_rect, "unhovered_eye_rect");
         let eye_pos = unhovered_eye.center();
 
         // 1. First click at the unhovered visibility icon position toggles visibility without deleting.
@@ -238,23 +213,20 @@ pub(super) fn then_clicking_toggles_visibility_without_deleting(
             click_primary(eye_pos),
         );
 
-        if project.sketches.len() != bh.initial_sketch_count {
-            return Err(StepError::Assertion(format!(
-                "clicking unhovered visibility icon position deleted a sketch (count {} -> {})",
-                bh.initial_sketch_count,
-                project.sketches.len()
-            )));
-        }
-        let after_first_vis = project
-            .sketches
-            .get(bh.sketch_idx)
-            .map(|s| s.visible)
-            .ok_or_else(|| StepError::Assertion("target sketch missing after click".to_string()))?;
-        if after_first_vis == bh.initial_visible {
-            return Err(StepError::Assertion(format!(
-                "clicking visibility icon did not toggle visibility (remained {after_first_vis})"
-            )));
-        }
+        ensure_step!(
+            project.sketches.len() == bh.initial_sketch_count,
+            "clicking unhovered visibility icon position deleted a sketch (count {} -> {})",
+            bh.initial_sketch_count,
+            project.sketches.len()
+        );
+        let after_first_vis = require_step!(
+            project.sketches.get(bh.sketch_idx).map(|s| s.visible),
+            "target sketch missing after click"
+        );
+        ensure_step!(
+            after_first_vis != bh.initial_visible,
+            "clicking visibility icon did not toggle visibility (remained {after_first_vis})"
+        );
 
         // 2. Unhover and confirm the toggled icon (Eye / EyeOff) stays at the exact same X coordinate.
         let shapes_toggled_unhovered = bh.browser.step_browser_with_cache(
@@ -262,22 +234,19 @@ pub(super) fn then_clicking_toggles_visibility_without_deleting(
             &world.toolpath_cache,
             vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))],
         );
-        let sk_label =
-            find_text_rect(&shapes_toggled_unhovered, &bh.sketch_name).ok_or_else(|| {
-                StepError::Assertion(format!(
-                    "sketch label '{}' missing after toggling visibility",
-                    bh.sketch_name
-                ))
-            })?;
+        let sk_label = require_step!(
+            find_text_rect(&shapes_toggled_unhovered, &bh.sketch_name),
+            "sketch label '{}' missing after toggling visibility",
+            bh.sketch_name
+        );
         let row_y = sk_label.center().y;
         let toggled_unhovered_clusters =
             trailing_widget_clusters(&shapes_toggled_unhovered, row_y, sk_label.right());
-        if toggled_unhovered_clusters.len() != 1 {
-            return Err(StepError::Assertion(format!(
-                "expected 1 unhovered trailing icon after visibility toggle, got {}: {toggled_unhovered_clusters:?}",
-                toggled_unhovered_clusters.len()
-            )));
-        }
+        ensure_step!(
+            toggled_unhovered_clusters.len() == 1,
+            "expected 1 unhovered trailing icon after visibility toggle, got {}: {toggled_unhovered_clusters:?}",
+            toggled_unhovered_clusters.len()
+        );
         verify_visibility_icon_stationary(unhovered_eye, toggled_unhovered_clusters[0])?;
 
         // 3. Re-hover onto the exact same coordinate and confirm both icons stay stationary & non-overlapping.
@@ -288,12 +257,11 @@ pub(super) fn then_clicking_toggles_visibility_without_deleting(
         );
         let rehovered_clusters =
             trailing_widget_clusters(&shapes_rehovered, row_y, sk_label.right());
-        if rehovered_clusters.len() != 2 {
-            return Err(StepError::Assertion(format!(
-                "expected 2 re-hovered trailing icons [Delete, Eye/EyeOff], got {}: {rehovered_clusters:?}",
-                rehovered_clusters.len()
-            )));
-        }
+        ensure_step!(
+            rehovered_clusters.len() == 2,
+            "expected 2 re-hovered trailing icons [Delete, Eye/EyeOff], got {}: {rehovered_clusters:?}",
+            rehovered_clusters.len()
+        );
         verify_visibility_icon_stationary(unhovered_eye, rehovered_clusters[1])?;
         verify_delete_control_no_overlap(unhovered_eye, rehovered_clusters[0])?;
 
@@ -303,26 +271,21 @@ pub(super) fn then_clicking_toggles_visibility_without_deleting(
             &world.toolpath_cache,
             click_primary(eye_pos),
         );
-        if project.sketches.len() != bh.initial_sketch_count {
-            return Err(StepError::Assertion(format!(
-                "second click on visibility icon deleted a sketch (count {} -> {})",
-                bh.initial_sketch_count,
-                project.sketches.len()
-            )));
-        }
-        let after_second_vis = project
-            .sketches
-            .get(bh.sketch_idx)
-            .map(|s| s.visible)
-            .ok_or_else(|| {
-                StepError::Assertion("target sketch missing after second click".to_string())
-            })?;
-        if after_second_vis != bh.initial_visible {
-            return Err(StepError::Assertion(format!(
-                "second click on visibility icon did not restore visibility to {} (got {after_second_vis})",
-                bh.initial_visible
-            )));
-        }
+        ensure_step!(
+            project.sketches.len() == bh.initial_sketch_count,
+            "second click on visibility icon deleted a sketch (count {} -> {})",
+            bh.initial_sketch_count,
+            project.sketches.len()
+        );
+        let after_second_vis = require_step!(
+            project.sketches.get(bh.sketch_idx).map(|s| s.visible),
+            "target sketch missing after second click"
+        );
+        ensure_step!(
+            after_second_vis == bh.initial_visible,
+            "second click on visibility icon did not restore visibility to {} (got {after_second_vis})",
+            bh.initial_visible
+        );
 
         // 5. Unhover once more so BOTH Eye and EyeOff unhovered stationarity are guaranteed regardless
         // of `initial_visible`, then re-hover and verify clicking the dedicated Delete slot left of
@@ -334,12 +297,11 @@ pub(super) fn then_clicking_toggles_visibility_without_deleting(
         );
         let restored_clusters =
             trailing_widget_clusters(&shapes_restored_unhovered, row_y, sk_label.right());
-        if restored_clusters.len() != 1 {
-            return Err(StepError::Assertion(format!(
-                "expected 1 unhovered trailing icon after second toggle, got {}: {restored_clusters:?}",
-                restored_clusters.len()
-            )));
-        }
+        ensure_step!(
+            restored_clusters.len() == 1,
+            "expected 1 unhovered trailing icon after second toggle, got {}: {restored_clusters:?}",
+            restored_clusters.len()
+        );
         verify_visibility_icon_stationary(unhovered_eye, restored_clusters[0])?;
 
         let shapes_before_delete = bh.browser.step_browser_with_cache(
@@ -349,12 +311,11 @@ pub(super) fn then_clicking_toggles_visibility_without_deleting(
         );
         let delete_clusters =
             trailing_widget_clusters(&shapes_before_delete, row_y, sk_label.right());
-        if delete_clusters.len() != 2 {
-            return Err(StepError::Assertion(format!(
-                "expected 2 hovered trailing icons before explicit delete, got {}: {delete_clusters:?}",
-                delete_clusters.len()
-            )));
-        }
+        ensure_step!(
+            delete_clusters.len() == 2,
+            "expected 2 hovered trailing icons before explicit delete, got {}: {delete_clusters:?}",
+            delete_clusters.len()
+        );
         let trash_rect = delete_clusters[0];
         verify_delete_control_no_overlap(unhovered_eye, trash_rect)?;
 
@@ -368,19 +329,17 @@ pub(super) fn then_clicking_toggles_visibility_without_deleting(
             &world.toolpath_cache,
             click_primary(trash_rect.center()),
         );
-        if project.sketches.len() != bh.initial_sketch_count - 1 {
-            return Err(StepError::Assertion(format!(
-                "clicking dedicated hover Delete slot left of visibility icon did not delete sketch (count {} -> {})",
-                bh.initial_sketch_count,
-                project.sketches.len()
-            )));
-        }
-        if project.sketches.iter().any(|s| s.name == bh.sketch_name) {
-            return Err(StepError::Assertion(format!(
-                "target sketch '{}' still exists after clicking dedicated hover Delete slot",
-                bh.sketch_name
-            )));
-        }
+        ensure_step!(
+            project.sketches.len() == bh.initial_sketch_count - 1,
+            "clicking dedicated hover Delete slot left of visibility icon did not delete sketch (count {} -> {})",
+            bh.initial_sketch_count,
+            project.sketches.len()
+        );
+        ensure_step!(
+            !project.sketches.iter().any(|s| s.name == bh.sketch_name),
+            "target sketch '{}' still exists after clicking dedicated hover Delete slot",
+            bh.sketch_name
+        );
         Ok(())
     })();
     world.restore_project_parts(project, history);
@@ -539,10 +498,7 @@ fn given_open_carryover_project_with_sketches_toolpaths_and_sim(
 }
 
 fn when_continuously_orbit_pan_zoom_viewport(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
     let cad_doc = Arc::new(
         world
             .cad_doc
@@ -761,18 +717,19 @@ fn when_continuously_orbit_pan_zoom_viewport(world: &mut BddWorld) -> Result<(),
 /// Evaluates viewport navigation frame-time bounds per `specs/12-behavior-testing.md` §4.
 /// Exposed publicly for negative unit testing.
 pub fn verify_viewport_responsiveness(perf: &ViewportPerfState) -> Result<(), StepError> {
-    if perf.frame_count == 0 {
-        return Err(StepError::Assertion(
-            "viewport navigation recorded zero frames".to_string(),
-        ));
-    }
+    ensure_step!(
+        perf.frame_count != 0,
+        "viewport navigation recorded zero frames"
+    );
     if perf.is_hardware_gpu {
-        if perf.p95_frame_ms >= HW_GPU_FRAME_BUDGET_MS {
-            return Err(StepError::Assertion(format!(
-                "hardware GPU ('{}') p95 frame time {:.2} ms >= {HW_GPU_FRAME_BUDGET_MS:.1} ms (mean={:.2} ms, max={:.2} ms)",
-                perf.adapter_name, perf.p95_frame_ms, perf.mean_frame_ms, perf.max_frame_ms
-            )));
-        }
+        ensure_step!(
+            perf.p95_frame_ms < HW_GPU_FRAME_BUDGET_MS,
+            "hardware GPU ('{}') p95 frame time {:.2} ms >= {HW_GPU_FRAME_BUDGET_MS:.1} ms (mean={:.2} ms, max={:.2} ms)",
+            perf.adapter_name,
+            perf.p95_frame_ms,
+            perf.mean_frame_ms,
+            perf.max_frame_ms
+        );
     } else if perf.mean_cpu_prep_ms >= SW_CPU_PREP_BUDGET_MS {
         return Err(StepError::Assertion(format!(
             "software rasterizer ('{}') mean CPU frame prep {:.2} ms >= {SW_CPU_PREP_BUDGET_MS:.1} ms (max_cpu_prep={:.2} ms, total_mean={:.2} ms)",
@@ -785,9 +742,6 @@ pub fn verify_viewport_responsiveness(perf: &ViewportPerfState) -> Result<(), St
 fn then_viewport_frame_time_within_interactive_bounds(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let perf = world
-        .viewport_perf
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("viewport_perf".to_string()))?;
+    let perf = require_state!(world.viewport_perf.as_ref(), "viewport_perf");
     verify_viewport_responsiveness(perf)
 }

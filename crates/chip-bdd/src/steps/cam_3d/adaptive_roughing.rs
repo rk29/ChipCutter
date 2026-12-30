@@ -54,16 +54,14 @@ pub fn verify_adaptive3d_intermediate_terrace_levels(
     z_top: f64,
     z_bottom: f64,
 ) -> Result<(), StepError> {
-    if coarse_levels.is_empty() {
-        return Err(StepError::Assertion(
-            "coarse-only 3D Adaptive baseline produced zero cutting Z levels".to_string(),
-        ));
-    }
-    if fine_levels.is_empty() {
-        return Err(StepError::Assertion(
-            "fine step-up 3D Adaptive op produced zero cutting Z levels".to_string(),
-        ));
-    }
+    ensure_step!(
+        !coarse_levels.is_empty(),
+        "coarse-only 3D Adaptive baseline produced zero cutting Z levels"
+    );
+    ensure_step!(
+        !fine_levels.is_empty(),
+        "fine step-up 3D Adaptive op produced zero cutting Z levels"
+    );
     let is_intermediate = |&z: &f64| z > z_bottom + 0.15 && z < z_top - 0.15;
     let coarse_inter = coarse_levels
         .iter()
@@ -71,11 +69,10 @@ pub fn verify_adaptive3d_intermediate_terrace_levels(
         .filter(is_intermediate)
         .count();
     let fine_inter = fine_levels.iter().copied().filter(is_intermediate).count();
-    if fine_inter < coarse_inter + 2 {
-        return Err(StepError::Assertion(format!(
-            "fine step-up 3D Adaptive did not insert enough intermediate terrace Z levels in ({z_bottom:.2}, {z_top:.2}): fine={fine_inter} ({fine_levels:?}) vs coarse={coarse_inter} ({coarse_levels:?})"
-        )));
-    }
+    ensure_step!(
+        fine_inter >= coarse_inter + 2,
+        "fine step-up 3D Adaptive did not insert enough intermediate terrace Z levels in ({z_bottom:.2}, {z_top:.2}): fine={fine_inter} ({fine_levels:?}) vs coarse={coarse_inter} ({coarse_levels:?})"
+    );
     Ok(())
 }
 
@@ -88,20 +85,18 @@ pub fn verify_adaptive3d_flat_plateau_levels(
     let coarse_hit_flat = coarse_levels
         .iter()
         .any(|&z| (z - expected_flat_target_z_wcs).abs() <= 0.30);
-    if coarse_hit_flat {
-        return Err(StepError::Assertion(format!(
-            "coarse-only baseline unexpectedly landed near flat target Z={expected_flat_target_z_wcs:.3} mm (levels={coarse_levels:?})"
-        )));
-    }
+    ensure_step!(
+        !coarse_hit_flat,
+        "coarse-only baseline unexpectedly landed near flat target Z={expected_flat_target_z_wcs:.3} mm (levels={coarse_levels:?})"
+    );
     let nearest_flat_err = fine_levels
         .iter()
         .map(|&z| (z - expected_flat_target_z_wcs).abs())
         .fold(f64::INFINITY, f64::min);
-    if nearest_flat_err > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "flat-detecting 3D Adaptive missed horizontal flat target Z={expected_flat_target_z_wcs:.3} mm (nearest error={nearest_flat_err:.3} mm, levels={fine_levels:?})"
-        )));
-    }
+    ensure_step!(
+        nearest_flat_err <= 0.05,
+        "flat-detecting 3D Adaptive missed horizontal flat target Z={expected_flat_target_z_wcs:.3} mm (nearest error={nearest_flat_err:.3} mm, levels={fine_levels:?})"
+    );
     Ok(())
 }
 
@@ -112,12 +107,8 @@ fn then_fine_stepup_terrace_passes_verified(world: &mut BddWorld) -> Result<(), 
         .cursor
         .op_params_by_tag(OpTag::Adaptive3DFineDetectFlats)?
         .clone();
-    let z_top = p_f
-        .cut_z_top_wcs
-        .ok_or_else(|| StepError::MissingState("cut_z_top_wcs".to_string()))?;
-    let z_bottom = p_f
-        .cut_z_bottom_wcs
-        .ok_or_else(|| StepError::MissingState("cut_z_bottom_wcs".to_string()))?;
+    let z_top = require_state!(p_f.cut_z_top_wcs, "cut_z_top_wcs");
+    let z_bottom = require_state!(p_f.cut_z_bottom_wcs, "cut_z_bottom_wcs");
 
     let rep_coarse = query_toolpath_inspection_ok(world, s_c, o_c, false)?;
     let rep_fine = query_toolpath_inspection_ok(world, s_f, o_f, false)?;
@@ -136,9 +127,7 @@ fn then_flat_detecting_plateau_levels_verified(world: &mut BddWorld) -> Result<(
         .cursor
         .op_params_by_tag(OpTag::Adaptive3DFineDetectFlats)?
         .clone();
-    let shelf_z = p_f
-        .flat_shelf_z_wcs
-        .ok_or_else(|| StepError::MissingState("flat_shelf_z_wcs".to_string()))?;
+    let shelf_z = require_state!(p_f.flat_shelf_z_wcs, "flat_shelf_z_wcs");
     let axial_stl = p_f.stock_to_leave_axial_mm.unwrap_or(0.0);
     let expected_flat_target_z_wcs = shelf_z + axial_stl;
 
@@ -162,69 +151,53 @@ fn then_enclosed_cavity_helical_and_full_clearance_verified(
         .op_params_by_tag(OpTag::Adaptive3DEnclosedHelical)?
         .clone();
     let features = world.cursor.require_model_features()?.clone();
-    let [_, _, inner_hx, inner_hy, div_hx, _, _] = features
-        .closed_cavity_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.closed_cavity_spec".to_string()))?;
-    let tool_r = p
-        .tool_radius_mm
-        .ok_or_else(|| StepError::MissingState("tool_radius_mm".to_string()))?;
-    let retract_z = p
-        .retract_z_wcs
-        .ok_or_else(|| StepError::MissingState("retract_z_wcs".to_string()))?;
-    let clearance_z = p
-        .clearance_z_wcs
-        .ok_or_else(|| StepError::MissingState("clearance_z_wcs".to_string()))?;
+    let [_, _, inner_hx, inner_hy, div_hx, _, _] = require_state!(features.closed_cavity_spec);
+    let tool_r = require_state!(p.tool_radius_mm, "tool_radius_mm");
+    let retract_z = require_state!(p.retract_z_wcs, "retract_z_wcs");
+    let clearance_z = require_state!(p.clearance_z_wcs, "clearance_z_wcs");
 
     let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
-    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-        return Err(StepError::Assertion(
-            "enclosed 3D cavity rougher emitted zero cutting segments".to_string(),
-        ));
-    }
-    if !rep
-        .detected_entry_modes
-        .contains(&DetectedEntryMode::HelicalRamp)
-        || rep.summary.ramp_move_count < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "enclosed 3D cavity rougher expected descending helical ramp entries inside cavity lobes, got modes={:?} ramps={}",
-            rep.detected_entry_modes, rep.summary.ramp_move_count
-        )));
-    }
+    ensure_step!(
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+        "enclosed 3D cavity rougher emitted zero cutting segments"
+    );
+    ensure_step!(
+        rep.detected_entry_modes
+            .contains(&DetectedEntryMode::HelicalRamp)
+            && rep.summary.ramp_move_count >= 2,
+        "enclosed 3D cavity rougher expected descending helical ramp entries inside cavity lobes, got modes={:?} ramps={}",
+        rep.detected_entry_modes,
+        rep.summary.ramp_move_count
+    );
 
     let lim_x = inner_hx - tool_r + 0.30;
     let lim_y = inner_hy - tool_r + 0.30;
-    if rep.cutting_bounds_min_wcs[0] < -lim_x
-        || rep.cutting_bounds_max_wcs[0] > lim_x
-        || rep.cutting_bounds_min_wcs[1] < -lim_y
-        || rep.cutting_bounds_max_wcs[1] > lim_y
-    {
-        return Err(StepError::Assertion(format!(
-            "enclosed 3D cavity cutting bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] breached cavity walls ±({lim_x:.2}, {lim_y:.2})",
-            rep.cutting_bounds_min_wcs[0],
-            rep.cutting_bounds_max_wcs[0],
-            rep.cutting_bounds_min_wcs[1],
-            rep.cutting_bounds_max_wcs[1]
-        )));
-    }
-    if rep.cutting_bounds_min_wcs[0] >= -div_hx || rep.cutting_bounds_max_wcs[0] <= div_hx {
-        return Err(StepError::Assertion(format!(
-            "enclosed 3D cavity cutting X [{:.2}..{:.2}] did not machine both left and right lobes across divider ±{div_hx:.2}",
-            rep.cutting_bounds_min_wcs[0], rep.cutting_bounds_max_wcs[0]
-        )));
-    }
+    ensure_step!(
+        rep.cutting_bounds_min_wcs[0] >= -lim_x
+            && rep.cutting_bounds_max_wcs[0] <= lim_x
+            && rep.cutting_bounds_min_wcs[1] >= -lim_y
+            && rep.cutting_bounds_max_wcs[1] <= lim_y,
+        "enclosed 3D cavity cutting bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] breached cavity walls ±({lim_x:.2}, {lim_y:.2})",
+        rep.cutting_bounds_min_wcs[0],
+        rep.cutting_bounds_max_wcs[0],
+        rep.cutting_bounds_min_wcs[1],
+        rep.cutting_bounds_max_wcs[1]
+    );
+    ensure_step!(
+        rep.cutting_bounds_min_wcs[0] < -div_hx && rep.cutting_bounds_max_wcs[0] > div_hx,
+        "enclosed 3D cavity cutting X [{:.2}..{:.2}] did not machine both left and right lobes across divider ±{div_hx:.2}",
+        rep.cutting_bounds_min_wcs[0],
+        rep.cutting_bounds_max_wcs[0]
+    );
 
-    let min_rap = rep.min_rapid_z_wcs.ok_or_else(|| {
-        StepError::Assertion(
-            "enclosed 3D cavity rougher emitted zero inter-region horizontal rapid retracts"
-                .to_string(),
-        )
-    })?;
-    if (min_rap - clearance_z).abs() > 0.05 || min_rap <= retract_z + 1.0 {
-        return Err(StepError::Assertion(format!(
-            "FullClearance inter-region rapid linked at min_rapid_z={min_rap:.3} mm instead of clearance height {clearance_z:.3} mm (retract={retract_z:.3} mm)"
-        )));
-    }
+    let min_rap = require_step!(
+        rep.min_rapid_z_wcs,
+        "enclosed 3D cavity rougher emitted zero inter-region horizontal rapid retracts"
+    );
+    ensure_step!(
+        (min_rap - clearance_z).abs() <= 0.05 && min_rap > retract_z + 1.0,
+        "FullClearance inter-region rapid linked at min_rapid_z={min_rap:.3} mm instead of clearance height {clearance_z:.3} mm (retract={retract_z:.3} mm)"
+    );
     Ok(())
 }
 
@@ -234,9 +207,7 @@ fn then_preceding_op_adaptive3d_rest_verified(world: &mut BddWorld) -> Result<()
     let (s_r, o_r) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
     let (s_f, o_f) = world.cursor.op_by_tag(OpTag::RestFinish)?;
     let features = world.cursor.require_model_features()?.clone();
-    let part_outer_r = features
-        .outer_radius_mm
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.outer_radius_mm".to_string()))?;
+    let part_outer_r = require_state!(features.outer_radius_mm, "ModelFeatures.outer_radius_mm");
     let rough_stl = world
         .cursor
         .op_params_by_tag(OpTag::PrimaryRough)?
@@ -253,16 +224,14 @@ fn then_preceding_op_adaptive3d_rest_verified(world: &mut BddWorld) -> Result<()
 
     let large_len = rep_rough.summary.cutting_distance_mm;
     let rest_len = rep_rest.summary.cutting_distance_mm;
-    if large_len <= 10.0 {
-        return Err(StepError::Assertion(format!(
-            "upstream larger 3D Adaptive rougher emitted negligible cutting length ({large_len:.2} mm)"
-        )));
-    }
-    if rest_len <= 5.0 {
-        return Err(StepError::Assertion(format!(
-            "preceding-operation 3D Adaptive rest rougher emitted negligible cutting length ({rest_len:.2} mm)"
-        )));
-    }
+    ensure_step!(
+        large_len > 10.0,
+        "upstream larger 3D Adaptive rougher emitted negligible cutting length ({large_len:.2} mm)"
+    );
+    ensure_step!(
+        rest_len > 5.0,
+        "preceding-operation 3D Adaptive rest rougher emitted negligible cutting length ({rest_len:.2} mm)"
+    );
 
     let far_r = part_outer_r + rough_stl + small_tool_r + 4.5;
     let rest_max_x = rep_rest.cutting_bounds_min_wcs[0]
@@ -274,11 +243,10 @@ fn then_preceding_op_adaptive3d_rest_verified(world: &mut BddWorld) -> Result<()
     let rough_max_x = rep_rough.cutting_bounds_min_wcs[0]
         .abs()
         .max(rep_rough.cutting_bounds_max_wcs[0].abs());
-    if rest_max_x > far_r && rest_max_x >= rough_max_x - 0.5 && rest_max_y > far_r {
-        return Err(StepError::Assertion(format!(
-            "preceding-operation 3D Adaptive rest rougher re-cut already-cleared outer stock: rest max XY ({rest_max_x:.2}, {rest_max_y:.2}) > far_r {far_r:.2}"
-        )));
-    }
+    ensure_step!(
+        !(rest_max_x > far_r && rest_max_x >= rough_max_x - 0.5 && rest_max_y > far_r),
+        "preceding-operation 3D Adaptive rest rougher re-cut already-cleared outer stock: rest max XY ({rest_max_x:.2}, {rest_max_y:.2}) > far_r {far_r:.2}"
+    );
     world.record_observation(
         "adaptive3d.rest_lengths",
         format!("rough={large_len:.1}mm rest={rest_len:.1}mm rest_max_xy=({rest_max_x:.2},{rest_max_y:.2})"),
@@ -297,32 +265,25 @@ fn then_analytical_previous_tool_adaptive3d_rest_verified(
         .cursor
         .op_params_by_tag(OpTag::Adaptive3DAnalyticalRest)?
         .clone();
-    let prev_d = p_rest
-        .prev_tool_diameter_mm
-        .ok_or_else(|| StepError::MissingState("prev_tool_diameter_mm".to_string()))?;
+    let prev_d = require_state!(p_rest.prev_tool_diameter_mm, "prev_tool_diameter_mm");
     let features = world.cursor.require_model_features()?.clone();
-    let [_, _, inner_hx, inner_hy, div_hx, _, _] = features
-        .closed_cavity_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.closed_cavity_spec".to_string()))?;
+    let [_, _, inner_hx, inner_hy, div_hx, _, _] = require_state!(features.closed_cavity_spec);
 
     {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let rest_op = project
-            .setups
-            .get(s_rest)
-            .and_then(|s| s.operations.get(o_rest))
-            .ok_or_else(|| StepError::MissingState("analytical rest op".to_string()))?;
-        if !matches!(
-            rest_op.passes.rest_machining.mode,
-            RestMachiningMode::FromPreviousTool { .. }
-        ) {
-            return Err(StepError::Assertion(
-                "expected RestMachiningMode::FromPreviousTool on analytical rest Adaptive3D op"
-                    .to_string(),
-            ));
-        }
+        let project = world.require_project()?;
+        let rest_op = require_state!(
+            project
+                .setups
+                .get(s_rest)
+                .and_then(|s| s.operations.get(o_rest))
+        );
+        ensure_step!(
+            matches!(
+                rest_op.passes.rest_machining.mode,
+                RestMachiningMode::FromPreviousTool { .. }
+            ),
+            "expected RestMachiningMode::FromPreviousTool on analytical rest Adaptive3D op"
+        );
     }
 
     let rep_full = query_toolpath_inspection_ok(world, s_full, o_full, false)?;
@@ -330,40 +291,35 @@ fn then_analytical_previous_tool_adaptive3d_rest_verified(
 
     let full_len = rep_full.summary.cutting_distance_mm;
     let rest_len = rep_rest.summary.cutting_distance_mm;
-    if full_len <= 20.0 {
-        return Err(StepError::Assertion(format!(
-            "full-clearing 3D Adaptive baseline emitted negligible cutting length ({full_len:.2} mm)"
-        )));
-    }
-    if rest_len <= 5.0 {
-        return Err(StepError::Assertion(format!(
-            "analytical previous-tool 3D Adaptive rest rougher emitted negligible cutting length ({rest_len:.2} mm)"
-        )));
-    }
-    if rest_len >= 0.50 * full_len {
-        return Err(StepError::Assertion(format!(
-            "analytical previous-tool 3D Adaptive rest length ({rest_len:.1} mm) did not substantially skip wide open stock vs full clearing ({full_len:.1} mm)"
-        )));
-    }
+    ensure_step!(
+        full_len > 20.0,
+        "full-clearing 3D Adaptive baseline emitted negligible cutting length ({full_len:.2} mm)"
+    );
+    ensure_step!(
+        rest_len > 5.0,
+        "analytical previous-tool 3D Adaptive rest rougher emitted negligible cutting length ({rest_len:.2} mm)"
+    );
+    ensure_step!(
+        rest_len < 0.50 * full_len,
+        "analytical previous-tool 3D Adaptive rest length ({rest_len:.1} mm) did not substantially skip wide open stock vs full clearing ({full_len:.1} mm)"
+    );
 
     let prev_r = 0.5 * prev_d;
     let lobe_cx_abs = 0.5 * (div_hx + inner_hx);
     let lobe_hx = 0.5 * (inner_hx - div_hx);
     let corner_x_thresh = lobe_hx - prev_r * 0.85;
     let corner_y_thresh = inner_hy - prev_r * 0.85;
-    if rep_rest.cutting_bounds_min_wcs[0] > -(lobe_cx_abs + corner_x_thresh)
-        || rep_rest.cutting_bounds_max_wcs[0] < (lobe_cx_abs + corner_x_thresh)
-        || rep_rest.cutting_bounds_min_wcs[1] > -corner_y_thresh
-        || rep_rest.cutting_bounds_max_wcs[1] < corner_y_thresh
-    {
-        return Err(StepError::Assertion(format!(
-            "analytical previous-tool 3D Adaptive rest rougher bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] did not reach outer tight cavity corners",
-            rep_rest.cutting_bounds_min_wcs[0],
-            rep_rest.cutting_bounds_max_wcs[0],
-            rep_rest.cutting_bounds_min_wcs[1],
-            rep_rest.cutting_bounds_max_wcs[1]
-        )));
-    }
+    ensure_step!(
+        rep_rest.cutting_bounds_min_wcs[0] <= -(lobe_cx_abs + corner_x_thresh)
+            && rep_rest.cutting_bounds_max_wcs[0] >= (lobe_cx_abs + corner_x_thresh)
+            && rep_rest.cutting_bounds_min_wcs[1] <= -corner_y_thresh
+            && rep_rest.cutting_bounds_max_wcs[1] >= corner_y_thresh,
+        "analytical previous-tool 3D Adaptive rest rougher bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] did not reach outer tight cavity corners",
+        rep_rest.cutting_bounds_min_wcs[0],
+        rep_rest.cutting_bounds_max_wcs[0],
+        rep_rest.cutting_bounds_min_wcs[1],
+        rep_rest.cutting_bounds_max_wcs[1]
+    );
     Ok(())
 }
 
@@ -379,11 +335,10 @@ pub fn verify_adaptive3d_empty_cad_error(errors: &[(String, String)]) -> Result<
             || lower.contains("emptycaddocument")
             || (lower.contains("cad document") && lower.contains("no "))
     });
-    if !has_empty_cad {
-        return Err(StepError::Assertion(format!(
-            "expected actionable EmptyCadDocument error for Adaptive3D in pure-2D setup, got: {errors:?}"
-        )));
-    }
+    ensure_step!(
+        has_empty_cad,
+        "expected actionable EmptyCadDocument error for Adaptive3D in pure-2D setup, got: {errors:?}"
+    );
     Ok(())
 }
 
@@ -450,26 +405,22 @@ mod tests {
         let coarse_levels = collect_cut_z_levels_desc(tp_coarse);
         let fine_levels = collect_cut_z_levels_desc(tp_fine);
 
-        if coarse_levels.is_empty() {
-            return Err(StepError::Assertion(
-                "coarse-only 3D Adaptive baseline produced zero cutting Z levels".to_string(),
-            ));
-        }
-        if fine_levels.is_empty() {
-            return Err(StepError::Assertion(
-                "fine step-up & flat-detecting 3D Adaptive op produced zero cutting Z levels"
-                    .to_string(),
-            ));
-        }
+        ensure_step!(
+            !coarse_levels.is_empty(),
+            "coarse-only 3D Adaptive baseline produced zero cutting Z levels"
+        );
+        ensure_step!(
+            !fine_levels.is_empty(),
+            "fine step-up & flat-detecting 3D Adaptive op produced zero cutting Z levels"
+        );
 
         let coarse_hit_flat = coarse_levels
             .iter()
             .any(|&z| (z - expected_flat_target_z_wcs).abs() <= 0.30);
-        if coarse_hit_flat {
-            return Err(StepError::Assertion(format!(
-                "coarse-only baseline unexpectedly landed near flat target Z={expected_flat_target_z_wcs:.3} mm (levels={coarse_levels:?})"
-            )));
-        }
+        ensure_step!(
+            !coarse_hit_flat,
+            "coarse-only baseline unexpectedly landed near flat target Z={expected_flat_target_z_wcs:.3} mm (levels={coarse_levels:?})"
+        );
 
         let is_intermediate = |&z: &f64| z > z_bottom_wcs + 0.15 && z < z_top_wcs - 0.15;
         let coarse_inter = coarse_levels
@@ -478,21 +429,19 @@ mod tests {
             .filter(is_intermediate)
             .count();
         let fine_inter = fine_levels.iter().copied().filter(is_intermediate).count();
-        if fine_inter < coarse_inter + 2 {
-            return Err(StepError::Assertion(format!(
-                "fine step-up 3D Adaptive did not insert enough intermediate terrace Z levels in ({z_bottom_wcs:.2}, {z_top_wcs:.2}): fine={fine_inter} ({fine_levels:?}) vs coarse={coarse_inter} ({coarse_levels:?})"
-            )));
-        }
+        ensure_step!(
+            fine_inter >= coarse_inter + 2,
+            "fine step-up 3D Adaptive did not insert enough intermediate terrace Z levels in ({z_bottom_wcs:.2}, {z_top_wcs:.2}): fine={fine_inter} ({fine_levels:?}) vs coarse={coarse_inter} ({coarse_levels:?})"
+        );
 
         let nearest_flat_err = fine_levels
             .iter()
             .map(|&z| (z - expected_flat_target_z_wcs).abs())
             .fold(f64::INFINITY, f64::min);
-        if nearest_flat_err > 0.05 {
-            return Err(StepError::Assertion(format!(
-                "flat-detecting 3D Adaptive missed horizontal flat target Z={expected_flat_target_z_wcs:.3} mm (nearest error={nearest_flat_err:.3} mm, levels={fine_levels:?})"
-            )));
-        }
+        ensure_step!(
+            nearest_flat_err <= 0.05,
+            "flat-detecting 3D Adaptive missed horizontal flat target Z={expected_flat_target_z_wcs:.3} mm (nearest error={nearest_flat_err:.3} mm, levels={fine_levels:?})"
+        );
 
         Ok(())
     }
@@ -528,12 +477,13 @@ mod tests {
                 } if radius_mm > 0.1 && seg.end_wcs.z < seg.start_wcs.z - 1e-4 => {
                     helical_ramps += 1;
                     for pt in [seg.start_wcs, seg.sample_point(0.5), seg.end_wcs] {
-                        if !in_lobe_xy(pt.x, pt.y, 0.25) {
-                            return Err(StepError::Assertion(format!(
-                                "helical ramp point ({:.2}, {:.2}, {:.2}) fell outside enclosed cavity lobe walls",
-                                pt.x, pt.y, pt.z
-                            )));
-                        }
+                        ensure_step!(
+                            in_lobe_xy(pt.x, pt.y, 0.25),
+                            "helical ramp point ({:.2}, {:.2}, {:.2}) fell outside enclosed cavity lobe walls",
+                            pt.x,
+                            pt.y,
+                            pt.z
+                        );
                     }
                     if seg.start_wcs.x < 0.0 {
                         left_lobe_helix = true;
@@ -556,40 +506,36 @@ mod tests {
             if is_cut_or_finish_motion(seg) {
                 cut_count += 1;
                 for pt in [seg.start_wcs, seg.sample_point(0.5), seg.end_wcs] {
-                    if !in_lobe_xy(pt.x, pt.y, 0.30) {
-                        return Err(StepError::Assertion(format!(
-                            "cutting move at ({:.2}, {:.2}, {:.2}) breached enclosed cavity walls/divider",
-                            pt.x, pt.y, pt.z
-                        )));
-                    }
+                    ensure_step!(
+                        in_lobe_xy(pt.x, pt.y, 0.30),
+                        "cutting move at ({:.2}, {:.2}, {:.2}) breached enclosed cavity walls/divider",
+                        pt.x,
+                        pt.y,
+                        pt.z
+                    );
                 }
             }
         }
 
-        if cut_count == 0 {
-            return Err(StepError::Assertion(
-                "enclosed 3D cavity rougher emitted zero cutting segments".to_string(),
-            ));
-        }
-        if helical_ramps < 2 || !left_lobe_helix || !right_lobe_helix {
-            return Err(StepError::Assertion(format!(
-                "enclosed 3D cavity rougher expected descending helical ramp entries inside BOTH enclosed lobes, got count={helical_ramps} (left={left_lobe_helix}, right={right_lobe_helix})"
-            )));
-        }
+        ensure_step!(
+            cut_count != 0,
+            "enclosed 3D cavity rougher emitted zero cutting segments"
+        );
+        ensure_step!(
+            helical_ramps >= 2 && left_lobe_helix && right_lobe_helix,
+            "enclosed 3D cavity rougher expected descending helical ramp entries inside BOTH enclosed lobes, got count={helical_ramps} (left={left_lobe_helix}, right={right_lobe_helix})"
+        );
 
         let linking_zs = collect_inter_cut_horizontal_rapid_zs(tp);
-        if linking_zs.is_empty() {
-            return Err(StepError::Assertion(
-                "enclosed 3D cavity rougher emitted zero inter-region horizontal rapid retracts"
-                    .to_string(),
-            ));
-        }
+        ensure_step!(
+            !linking_zs.is_empty(),
+            "enclosed 3D cavity rougher emitted zero inter-region horizontal rapid retracts"
+        );
         for &z in &linking_zs {
-            if (z - clearance_z_wcs).abs() > 0.05 || z <= retract_z_wcs + 1.0 {
-                return Err(StepError::Assertion(format!(
-                    "FullClearance inter-region rapid linked at Z={z:.3} mm instead of clearance height {clearance_z_wcs:.3} mm (retract={retract_z_wcs:.3} mm)"
-                )));
-            }
+            ensure_step!(
+                (z - clearance_z_wcs).abs() <= 0.05 && z > retract_z_wcs + 1.0,
+                "FullClearance inter-region rapid linked at Z={z:.3} mm instead of clearance height {clearance_z_wcs:.3} mm (retract={retract_z_wcs:.3} mm)"
+            );
         }
 
         Ok(())
@@ -607,26 +553,22 @@ mod tests {
         let rest_len = cutting_path_length_mm(tp_rest_small);
         let full_len = cutting_path_length_mm(tp_full_small_baseline);
 
-        if large_len <= 10.0 {
-            return Err(StepError::Assertion(format!(
-                "upstream larger 3D Adaptive rougher emitted negligible cutting length ({large_len:.2} mm)"
-            )));
-        }
-        if rest_len <= 5.0 {
-            return Err(StepError::Assertion(format!(
-                "preceding-operation 3D Adaptive rest rougher emitted negligible cutting length ({rest_len:.2} mm)"
-            )));
-        }
-        if full_len <= 20.0 {
-            return Err(StepError::Assertion(format!(
-                "full non-rest 3D Adaptive baseline emitted negligible cutting length ({full_len:.2} mm)"
-            )));
-        }
-        if rest_len >= 0.75 * full_len {
-            return Err(StepError::Assertion(format!(
-                "preceding-operation 3D Adaptive rest length ({rest_len:.1} mm) did not substantially reduce cutting vs full clearing ({full_len:.1} mm)"
-            )));
-        }
+        ensure_step!(
+            large_len > 10.0,
+            "upstream larger 3D Adaptive rougher emitted negligible cutting length ({large_len:.2} mm)"
+        );
+        ensure_step!(
+            rest_len > 5.0,
+            "preceding-operation 3D Adaptive rest rougher emitted negligible cutting length ({rest_len:.2} mm)"
+        );
+        ensure_step!(
+            full_len > 20.0,
+            "full non-rest 3D Adaptive baseline emitted negligible cutting length ({full_len:.2} mm)"
+        );
+        ensure_step!(
+            rest_len < 0.75 * full_len,
+            "preceding-operation 3D Adaptive rest length ({rest_len:.1} mm) did not substantially reduce cutting vs full clearing ({full_len:.1} mm)"
+        );
 
         let far_r = part_outer_r_mm + rough_radial_stl_mm + small_tool_r_mm + 4.5;
         let measure_far_cut_len = |tp: &GeneratedToolpath| -> f64 {
@@ -642,11 +584,10 @@ mod tests {
         };
         let far_full = measure_far_cut_len(tp_full_small_baseline);
         let far_rest = measure_far_cut_len(tp_rest_small);
-        if far_full > 10.0 && far_rest > 0.15 * far_full {
-            return Err(StepError::Assertion(format!(
-                "preceding-operation 3D Adaptive rest rougher re-cut already-cleared outer stock (r > {far_r:.2} mm): rest={far_rest:.1} mm vs full={far_full:.1} mm"
-            )));
-        }
+        ensure_step!(
+            !(far_full > 10.0 && far_rest > 0.15 * far_full),
+            "preceding-operation 3D Adaptive rest rougher re-cut already-cleared outer stock (r > {far_r:.2} mm): rest={far_rest:.1} mm vs full={far_full:.1} mm"
+        );
         Ok(())
     }
 
@@ -661,21 +602,18 @@ mod tests {
         let full_len = cutting_path_length_mm(tp_full);
         let rest_len = cutting_path_length_mm(tp_rest);
 
-        if full_len <= 20.0 {
-            return Err(StepError::Assertion(format!(
-                "full-clearing 3D Adaptive baseline emitted negligible cutting length ({full_len:.2} mm)"
-            )));
-        }
-        if rest_len <= 5.0 {
-            return Err(StepError::Assertion(format!(
-                "analytical previous-tool 3D Adaptive rest rougher emitted negligible cutting length ({rest_len:.2} mm)"
-            )));
-        }
-        if rest_len >= 0.50 * full_len {
-            return Err(StepError::Assertion(format!(
-                "analytical previous-tool 3D Adaptive rest length ({rest_len:.1} mm) did not substantially skip wide open stock vs full clearing ({full_len:.1} mm)"
-            )));
-        }
+        ensure_step!(
+            full_len > 20.0,
+            "full-clearing 3D Adaptive baseline emitted negligible cutting length ({full_len:.2} mm)"
+        );
+        ensure_step!(
+            rest_len > 5.0,
+            "analytical previous-tool 3D Adaptive rest rougher emitted negligible cutting length ({rest_len:.2} mm)"
+        );
+        ensure_step!(
+            rest_len < 0.50 * full_len,
+            "analytical previous-tool 3D Adaptive rest length ({rest_len:.1} mm) did not substantially skip wide open stock vs full clearing ({full_len:.1} mm)"
+        );
 
         let prev_r = 0.5 * prev_tool_d_mm;
         let lobe_cx_abs = 0.5 * (div_hx + inner_hx);
@@ -714,16 +652,14 @@ mod tests {
             }
         }
 
-        if center_cuts > 0 {
-            return Err(StepError::Assertion(format!(
-                "analytical previous-tool 3D Adaptive rest rougher emitted {center_cuts} cutting segment(s) inside already-cleared cavity lobe center"
-            )));
-        }
-        if !corners_hit.iter().all(|&h| h) {
-            return Err(StepError::Assertion(format!(
-                "analytical previous-tool 3D Adaptive rest rougher did not reach all 8 tight cavity corners, hit={corners_hit:?}"
-            )));
-        }
+        ensure_step!(
+            center_cuts == 0,
+            "analytical previous-tool 3D Adaptive rest rougher emitted {center_cuts} cutting segment(s) inside already-cleared cavity lobe center"
+        );
+        ensure_step!(
+            corners_hit.iter().all(|&h| h),
+            "analytical previous-tool 3D Adaptive rest rougher did not reach all 8 tight cavity corners, hit={corners_hit:?}"
+        );
         Ok(())
     }
 }

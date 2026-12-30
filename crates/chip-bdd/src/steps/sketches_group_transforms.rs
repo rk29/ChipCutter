@@ -223,13 +223,11 @@ fn query_p46_sketch_report(
     world: &mut BddWorld,
     sketch_id: &str,
 ) -> Result<P46SketchTransformReport, StepError> {
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, sketch_id, None, None))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "query_sketch_inspection('{sketch_id}') failed: {e}"
-            ))
-        })?;
+    let rep = require_ok!(
+        world
+            .query_with_driver(|drv, env| drv.query_sketch_inspection(env, sketch_id, None, None))?,
+        "query_sketch_inspection('{sketch_id}') failed"
+    );
     Ok(sketch_inspection_to_p46_report(&rep))
 }
 
@@ -281,39 +279,39 @@ pub(crate) fn verify_uniform_group_scale(
     let pre_h = pre.bbox_max_mm[1] - pre.bbox_min_mm[1];
     let post_w = post.bbox_max_mm[0] - post.bbox_min_mm[0];
     let post_h = post.bbox_max_mm[1] - post.bbox_min_mm[1];
-    if (post_w - pre_w * scale).abs() > SKETCH_TOL || (post_h - pre_h * scale).abs() > SKETCH_TOL {
-        return Err(StepError::Assertion(format!(
-            "scaled bbox ({post_w:.3}x{post_h:.3}) != expected ({:.3}x{:.3})",
-            pre_w * scale,
-            pre_h * scale
-        )));
-    }
+    ensure_step!(
+        (post_w - pre_w * scale).abs() <= SKETCH_TOL
+            && (post_h - pre_h * scale).abs() <= SKETCH_TOL,
+        "scaled bbox ({post_w:.3}x{post_h:.3}) != expected ({:.3}x{:.3})",
+        pre_w * scale,
+        pre_h * scale
+    );
     let pre_cx = (pre.bbox_min_mm[0] + pre.bbox_max_mm[0]) * 0.5;
     let pre_cy = (pre.bbox_min_mm[1] + pre.bbox_max_mm[1]) * 0.5;
     let post_cx = (post.bbox_min_mm[0] + post.bbox_max_mm[0]) * 0.5;
     let post_cy = (post.bbox_min_mm[1] + post.bbox_max_mm[1]) * 0.5;
-    if (post_cx - pre_cx).abs() > SKETCH_TOL || (post_cy - pre_cy).abs() > SKETCH_TOL {
-        return Err(StepError::Assertion(format!(
-            "group center shifted during group-center scale: ({pre_cx:.3},{pre_cy:.3}) -> ({post_cx:.3},{post_cy:.3})"
-        )));
-    }
-    if pre.circle_radii.is_empty() || post.circle_radii.is_empty() {
-        return Err(StepError::Assertion("missing circle radius check".into()));
-    }
-    if (post.circle_radii[0] - pre.circle_radii[0] * scale).abs() > SKETCH_TOL {
-        return Err(StepError::Assertion(format!(
-            "circle radius {:.3} != expected {:.3}",
-            post.circle_radii[0],
-            pre.circle_radii[0] * scale
-        )));
-    }
-    if pre.entity_centers.len() < 2 || pre.entity_centers.len() != post.entity_centers.len() {
-        return Err(StepError::Assertion(format!(
-            "entity center count mismatch: pre={}, post={}",
-            pre.entity_centers.len(),
-            post.entity_centers.len()
-        )));
-    }
+    ensure_step!(
+        (post_cx - pre_cx).abs() <= SKETCH_TOL && (post_cy - pre_cy).abs() <= SKETCH_TOL,
+        "group center shifted during group-center scale: ({pre_cx:.3},{pre_cy:.3}) -> ({post_cx:.3},{post_cy:.3})"
+    );
+    ensure_step!(
+        !pre.circle_radii.is_empty() && !post.circle_radii.is_empty(),
+        "missing circle radius check"
+    );
+    ensure_approx_eq!(
+        post.circle_radii[0],
+        pre.circle_radii[0] * scale,
+        SKETCH_TOL,
+        "circle radius {:.3} != expected {:.3}",
+        post.circle_radii[0],
+        pre.circle_radii[0] * scale
+    );
+    ensure_step!(
+        pre.entity_centers.len() >= 2 && pre.entity_centers.len() == post.entity_centers.len(),
+        "entity center count mismatch: pre={}, post={}",
+        pre.entity_centers.len(),
+        post.entity_centers.len()
+    );
     for (idx, (pc, qc)) in pre
         .entity_centers
         .iter()
@@ -322,12 +320,12 @@ pub(crate) fn verify_uniform_group_scale(
     {
         let exp_x = pre_cx + (pc[0] - pre_cx) * scale;
         let exp_y = pre_cy + (pc[1] - pre_cy) * scale;
-        if (qc[0] - exp_x).abs() > SKETCH_TOL || (qc[1] - exp_y).abs() > SKETCH_TOL {
-            return Err(StepError::Assertion(format!(
-                "entity {idx} relative center drifted during group scale: got ({:.3},{:.3}), expected ({exp_x:.3},{exp_y:.3})",
-                qc[0], qc[1]
-            )));
-        }
+        ensure_step!(
+            (qc[0] - exp_x).abs() <= SKETCH_TOL && (qc[1] - exp_y).abs() <= SKETCH_TOL,
+            "entity {idx} relative center drifted during group scale: got ({:.3},{:.3}), expected ({exp_x:.3},{exp_y:.3})",
+            qc[0],
+            qc[1]
+        );
     }
     for i in 0..pre.entity_centers.len() {
         for j in (i + 1)..pre.entity_centers.len() {
@@ -338,11 +336,12 @@ pub(crate) fn verify_uniform_group_scale(
                     .distance(DVec2::from_array(post.entity_centers[j]));
                 let pre_ratio = pre_d / pre_w.max(1e-6);
                 let post_ratio = post_d / post_w.max(1e-6);
-                if (post_ratio - pre_ratio).abs() > 0.01 {
-                    return Err(StepError::Assertion(format!(
-                        "relative hole-to-outline spacing ratio between entities {i} and {j} drifted: pre={pre_ratio:.4}, post={post_ratio:.4}"
-                    )));
-                }
+                ensure_approx_eq!(
+                    post_ratio,
+                    pre_ratio,
+                    0.01,
+                    "relative hole-to-outline spacing ratio between entities {i} and {j} drifted: pre={pre_ratio:.4}, post={post_ratio:.4}"
+                );
             }
         }
     }
@@ -351,11 +350,7 @@ pub(crate) fn verify_uniform_group_scale(
 
 fn then_verify_uniform_group_scale(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let scale = args.var_num("scale")?;
-    let pre = world
-        .part_placement
-        .sketch_pre_report
-        .clone()
-        .ok_or_else(|| StepError::MissingState("pre sketch report".into()))?;
+    let pre = require_state!(world.part_placement.sketch_pre_report.clone());
     let post = query_p46_sketch_report(world, "sketch_1")?;
     verify_uniform_group_scale(&pre, &post, scale)
 }
@@ -369,12 +364,11 @@ pub(crate) fn verify_min_regions_regenerated(
     post: &P46SketchTransformReport,
     min_regions: usize,
 ) -> Result<(), StepError> {
-    if post.region_count < min_regions {
-        return Err(StepError::Assertion(format!(
-            "expected at least {min_regions} regenerated closed machinable carving region(s), got {}",
-            post.region_count
-        )));
-    }
+    ensure_step!(
+        post.region_count >= min_regions,
+        "expected at least {min_regions} regenerated closed machinable carving region(s), got {}",
+        post.region_count
+    );
     Ok(())
 }
 
@@ -450,18 +444,20 @@ pub(crate) fn verify_single_axis_fit_dimension(
     let h = post.bbox_max_mm[1] - post.bbox_min_mm[1];
     match mode {
         SketchFitMode::FitWidth => {
-            if (w - target_mm).abs() > SKETCH_TOL {
-                return Err(StepError::Assertion(format!(
-                    "fitted width {w:.3} != expected {target_mm:.3}"
-                )));
-            }
+            ensure_approx_eq!(
+                w,
+                target_mm,
+                SKETCH_TOL,
+                "fitted width {w:.3} != expected {target_mm:.3}"
+            );
         }
         SketchFitMode::FitHeight => {
-            if (h - target_mm).abs() > SKETCH_TOL {
-                return Err(StepError::Assertion(format!(
-                    "fitted height {h:.3} != expected {target_mm:.3}"
-                )));
-            }
+            ensure_approx_eq!(
+                h,
+                target_mm,
+                SKETCH_TOL,
+                "fitted height {h:.3} != expected {target_mm:.3}"
+            );
         }
     }
     Ok(())
@@ -474,11 +470,12 @@ pub(crate) fn verify_fitted_drawing_aspect_ratio(
     let w = post.bbox_max_mm[0] - post.bbox_min_mm[0];
     let h = post.bbox_max_mm[1] - post.bbox_min_mm[1];
     let aspect = w / h.max(1e-6);
-    if (aspect - expected_aspect).abs() > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "fitted drawing aspect ratio drifted: {aspect:.4} != {expected_aspect:.4}"
-        )));
-    }
+    ensure_approx_eq!(
+        aspect,
+        expected_aspect,
+        0.01,
+        "fitted drawing aspect ratio drifted: {aspect:.4} != {expected_aspect:.4}"
+    );
     Ok(())
 }
 
@@ -573,34 +570,30 @@ pub(crate) fn verify_layer_translated(
     dx_mm: f64,
     dy_mm: f64,
 ) -> Result<(), StepError> {
-    if post.entity_count < 2 || post.region_count == 0 {
-        return Err(StepError::Assertion(
-            "expected multi-shape entities and regions intact after translate".into(),
-        ));
-    }
+    ensure_step!(
+        post.entity_count >= 2 && post.region_count != 0,
+        "expected multi-shape entities and regions intact after translate"
+    );
     let pre_cx = (pre.bbox_min_mm[0] + pre.bbox_max_mm[0]) * 0.5;
     let pre_cy = (pre.bbox_min_mm[1] + pre.bbox_max_mm[1]) * 0.5;
     let post_cx = (post.bbox_min_mm[0] + post.bbox_max_mm[0]) * 0.5;
     let post_cy = (post.bbox_min_mm[1] + post.bbox_max_mm[1]) * 0.5;
-    if ((post_cx - pre_cx) - dx_mm).abs() > SKETCH_TOL
-        || ((post_cy - pre_cy) - dy_mm).abs() > SKETCH_TOL
-    {
-        return Err(StepError::Assertion(format!(
-            "translated center delta ({:.3}, {:.3}) != expected ({dx_mm:.3}, {dy_mm:.3})",
-            post_cx - pre_cx,
-            post_cy - pre_cy
-        )));
-    }
+    ensure_step!(
+        ((post_cx - pre_cx) - dx_mm).abs() <= SKETCH_TOL
+            && ((post_cy - pre_cy) - dy_mm).abs() <= SKETCH_TOL,
+        "translated center delta ({:.3}, {:.3}) != expected ({dx_mm:.3}, {dy_mm:.3})",
+        post_cx - pre_cx,
+        post_cy - pre_cy
+    );
     if pre.entity_centers.len() >= 2 && post.entity_centers.len() == pre.entity_centers.len() {
         let dv_pre =
             DVec2::from_array(pre.entity_centers[1]) - DVec2::from_array(pre.entity_centers[0]);
         let dv_post =
             DVec2::from_array(post.entity_centers[1]) - DVec2::from_array(post.entity_centers[0]);
-        if (dv_post - dv_pre).length() > SKETCH_TOL {
-            return Err(StepError::Assertion(format!(
-                "inter-shape vector changed during translate: pre={dv_pre:?}, post={dv_post:?}"
-            )));
-        }
+        ensure_step!(
+            (dv_post - dv_pre).length() <= SKETCH_TOL,
+            "inter-shape vector changed during translate: pre={dv_pre:?}, post={dv_post:?}"
+        );
     }
     Ok(())
 }
@@ -608,11 +601,7 @@ pub(crate) fn verify_layer_translated(
 fn then_verify_layer_translated(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let dx = args.var_num("dx")?;
     let dy = args.var_num("dy")?;
-    let pre = world
-        .part_placement
-        .sketch_pre_report
-        .clone()
-        .ok_or_else(|| StepError::MissingState("pre sketch report".into()))?;
+    let pre = require_state!(world.part_placement.sketch_pre_report.clone());
     let post = query_p46_sketch_report(world, "sketch_1")?;
     verify_layer_translated(&pre, &post, dx, dy)
 }
@@ -655,36 +644,29 @@ pub(crate) fn verify_layer_centered_at_origin(
 ) -> Result<(), StepError> {
     let cx = (post.bbox_min_mm[0] + post.bbox_max_mm[0]) * 0.5;
     let cy = (post.bbox_min_mm[1] + post.bbox_max_mm[1]) * 0.5;
-    if cx.abs() > SKETCH_TOL || cy.abs() > SKETCH_TOL {
-        return Err(StepError::Assertion(format!(
-            "centered sketch center ({cx:.3}, {cy:.3}) != (0, 0)"
-        )));
-    }
-    if post.entity_count < 2 || post.region_count == 0 {
-        return Err(StepError::Assertion(
-            "expected multi-shape entities and regions intact after centering".into(),
-        ));
-    }
+    ensure_step!(
+        cx.abs() <= SKETCH_TOL && cy.abs() <= SKETCH_TOL,
+        "centered sketch center ({cx:.3}, {cy:.3}) != (0, 0)"
+    );
+    ensure_step!(
+        post.entity_count >= 2 && post.region_count != 0,
+        "expected multi-shape entities and regions intact after centering"
+    );
     if pre.entity_centers.len() >= 2 && post.entity_centers.len() == pre.entity_centers.len() {
         let dv_pre =
             DVec2::from_array(pre.entity_centers[1]) - DVec2::from_array(pre.entity_centers[0]);
         let dv_post =
             DVec2::from_array(post.entity_centers[1]) - DVec2::from_array(post.entity_centers[0]);
-        if (dv_post - dv_pre).length() > SKETCH_TOL {
-            return Err(StepError::Assertion(format!(
-                "inter-shape vector changed during center-at-origin: pre={dv_pre:?}, post={dv_post:?}"
-            )));
-        }
+        ensure_step!(
+            (dv_post - dv_pre).length() <= SKETCH_TOL,
+            "inter-shape vector changed during center-at-origin: pre={dv_pre:?}, post={dv_post:?}"
+        );
     }
     Ok(())
 }
 
 fn then_verify_layer_centered_at_origin(world: &mut BddWorld) -> Result<(), StepError> {
-    let pre = world
-        .part_placement
-        .sketch_pre_report
-        .clone()
-        .ok_or_else(|| StepError::MissingState("pre sketch report".into()))?;
+    let pre = require_state!(world.part_placement.sketch_pre_report.clone());
     let post = query_p46_sketch_report(world, "sketch_1")?;
     verify_layer_centered_at_origin(&pre, &post)
 }
@@ -728,24 +710,21 @@ pub(crate) fn verify_layer_rotated(
     post: &P46SketchTransformReport,
     rot_deg: f64,
 ) -> Result<(), StepError> {
-    if post.entity_count < 2 || post.region_count == 0 {
-        return Err(StepError::Assertion(
-            "expected multi-shape entities and regions intact after rotation".into(),
-        ));
-    }
+    ensure_step!(
+        post.entity_count >= 2 && post.region_count != 0,
+        "expected multi-shape entities and regions intact after rotation"
+    );
     let pre_w = pre.bbox_max_mm[0] - pre.bbox_min_mm[0];
     let pre_h = pre.bbox_max_mm[1] - pre.bbox_min_mm[1];
     let post_w = post.bbox_max_mm[0] - post.bbox_min_mm[0];
     let post_h = post.bbox_max_mm[1] - post.bbox_min_mm[1];
-    if rot_deg.abs() > 1.0
-        && (rot_deg.rem_euclid(180.0)).abs() > 1.0
-        && (post_w - pre_w).abs() < 0.5
-        && (post_h - pre_h).abs() < 0.5
-    {
-        return Err(StepError::Assertion(format!(
-            "rotation by {rot_deg:.1} deg did not alter non-square bbox: pre=({pre_w:.2}x{pre_h:.2}), post=({post_w:.2}x{post_h:.2})"
-        )));
-    }
+    ensure_step!(
+        !(rot_deg.abs() > 1.0
+            && (rot_deg.rem_euclid(180.0)).abs() > 1.0
+            && (post_w - pre_w).abs() < 0.5
+            && (post_h - pre_h).abs() < 0.5),
+        "rotation by {rot_deg:.1} deg did not alter non-square bbox: pre=({pre_w:.2}x{pre_h:.2}), post=({post_w:.2}x{post_h:.2})"
+    );
     if pre.entity_centers.len() >= 2 && post.entity_centers.len() == pre.entity_centers.len() {
         let dv_pre =
             DVec2::from_array(pre.entity_centers[1]) - DVec2::from_array(pre.entity_centers[0]);
@@ -753,11 +732,10 @@ pub(crate) fn verify_layer_rotated(
         let exp_dv = DVec2::new(dv_pre.x * c - dv_pre.y * s, dv_pre.x * s + dv_pre.y * c);
         let dv_post =
             DVec2::from_array(post.entity_centers[1]) - DVec2::from_array(post.entity_centers[0]);
-        if (dv_post - exp_dv).length() > SKETCH_TOL * 2.0 {
-            return Err(StepError::Assertion(format!(
-                "inter-entity vector did not rotate together by {rot_deg:.1} deg: got {dv_post:?}, expected {exp_dv:?}"
-            )));
-        }
+        ensure_step!(
+            (dv_post - exp_dv).length() <= SKETCH_TOL * 2.0,
+            "inter-entity vector did not rotate together by {rot_deg:.1} deg: got {dv_post:?}, expected {exp_dv:?}"
+        );
     }
     Ok(())
 }
@@ -772,21 +750,16 @@ pub(crate) fn verify_layer_translated_centered_rotated(
 ) -> Result<(), StepError> {
     let cx = (post.bbox_min_mm[0] + post.bbox_max_mm[0]) * 0.5;
     let cy = (post.bbox_min_mm[1] + post.bbox_max_mm[1]) * 0.5;
-    if (cx - dx_mm).abs() > SKETCH_TOL || (cy - dy_mm).abs() > SKETCH_TOL {
-        return Err(StepError::Assertion(format!(
-            "layer center ({cx:.3},{cy:.3}) != expected ({dx_mm:.3},{dy_mm:.3})"
-        )));
-    }
+    ensure_step!(
+        (cx - dx_mm).abs() <= SKETCH_TOL && (cy - dy_mm).abs() <= SKETCH_TOL,
+        "layer center ({cx:.3},{cy:.3}) != expected ({dx_mm:.3},{dy_mm:.3})"
+    );
     verify_layer_rotated(pre, post, rot_deg)
 }
 
 fn then_verify_layer_rotated(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let rot = args.var_num("angle")?;
-    let pre = world
-        .part_placement
-        .sketch_pre_report
-        .clone()
-        .ok_or_else(|| StepError::MissingState("pre sketch report".into()))?;
+    let pre = require_state!(world.part_placement.sketch_pre_report.clone());
     let post = query_p46_sketch_report(world, "sketch_1")?;
     verify_layer_rotated(&pre, &post, rot)
 }
@@ -808,11 +781,7 @@ fn when_import_2d_with_transform(world: &mut BddWorld, args: &StepArgs) -> Resul
     let rot = args.var_num("angle")?;
     world.part_placement.sketch_scale_factor = scale;
     world.part_placement.sketch_rot_deg = rot;
-    let file_path = world
-        .part_placement
-        .vector_file_path
-        .clone()
-        .ok_or_else(|| StepError::MissingState("vector_file_path".into()))?;
+    let file_path = require_state!(world.part_placement.vector_file_path.clone());
     let out = world.dispatch_part_placement(PartPlacementRequest::Import2dTransformed(
         P46Import2dTransformReq {
             file_path,
@@ -847,33 +816,29 @@ pub(crate) fn verify_imported_transformed_sketch(
 ) -> Result<(), StepError> {
     let cx = (post.bbox_min_mm[0] + post.bbox_max_mm[0]) * 0.5;
     let cy = (post.bbox_min_mm[1] + post.bbox_max_mm[1]) * 0.5;
-    if cx.abs() > SKETCH_TOL || cy.abs() > SKETCH_TOL {
-        return Err(StepError::Assertion(format!(
-            "imported centered sketch center ({cx:.3},{cy:.3}) != (0,0)"
-        )));
-    }
-    if post.entity_count < 2 || post.region_count == 0 {
-        return Err(StepError::Assertion(
-            "expected imported entities and regions".into(),
-        ));
-    }
-    if !post.circle_radii.is_empty() && (post.circle_radii[0] - 6.0 * scale).abs() > SKETCH_TOL {
-        return Err(StepError::Assertion(format!(
-            "imported circle radius {:?} does not reflect scale {scale:.2} (expected {:.3})",
-            post.circle_radii,
-            6.0 * scale
-        )));
-    }
+    ensure_step!(
+        cx.abs() <= SKETCH_TOL && cy.abs() <= SKETCH_TOL,
+        "imported centered sketch center ({cx:.3},{cy:.3}) != (0,0)"
+    );
+    ensure_step!(
+        post.entity_count >= 2 && post.region_count != 0,
+        "expected imported entities and regions"
+    );
+    ensure_step!(
+        !(!post.circle_radii.is_empty() && (post.circle_radii[0] - 6.0 * scale).abs() > SKETCH_TOL),
+        "imported circle radius {:?} does not reflect scale {scale:.2} (expected {:.3})",
+        post.circle_radii,
+        6.0 * scale
+    );
     let post_w = post.bbox_max_mm[0] - post.bbox_min_mm[0];
     let post_h = post.bbox_max_mm[1] - post.bbox_min_mm[1];
     let rad = rot_deg.to_radians();
     let exp_w = (100.0 * rad.cos().abs() + 30.0 * rad.sin().abs()) * scale;
     let exp_h = (100.0 * rad.sin().abs() + 40.0 * rad.cos().abs()) * scale;
-    if (post_w - exp_w).abs() > 0.5 || (post_h - exp_h).abs() > 0.5 {
-        return Err(StepError::Assertion(format!(
-            "imported bbox ({post_w:.2}x{post_h:.2}) does not reflect scale={scale:.2} and rot={rot_deg:.1} deg (expected {exp_w:.2}x{exp_h:.2})"
-        )));
-    }
+    ensure_step!(
+        (post_w - exp_w).abs() <= 0.5 && (post_h - exp_h).abs() <= 0.5,
+        "imported bbox ({post_w:.2}x{post_h:.2}) does not reflect scale={scale:.2} and rot={rot_deg:.1} deg (expected {exp_w:.2}x{exp_h:.2})"
+    );
     Ok(())
 }
 
@@ -938,37 +903,29 @@ pub(crate) fn verify_invalid_scale_rejected(
     pre: &P46SketchTransformReport,
     post: &P46SketchTransformReport,
 ) -> Result<(), StepError> {
-    let Some(msg) = err else {
-        return Err(StepError::Assertion(
-            "expected non-positive scale error for invalid scale factor".into(),
-        ));
-    };
+    let msg = require_step!(
+        err,
+        "expected non-positive scale error for invalid scale factor"
+    );
     let low = msg.to_ascii_lowercase();
-    if msg.trim().is_empty()
-        || (!low.contains("scale")
-            && !low.contains("positive")
-            && !low.contains("zero")
-            && !low.contains("invalid"))
-    {
-        return Err(StepError::Assertion(format!(
-            "unexpected non-positive-scale error message: '{msg}'"
-        )));
-    }
-    if pre != post {
-        return Err(StepError::Assertion(
-            "sketch geometry changed despite rejected scale factor".into(),
-        ));
-    }
+    ensure_step!(
+        !msg.trim().is_empty()
+            && !(!low.contains("scale")
+                && !low.contains("positive")
+                && !low.contains("zero")
+                && !low.contains("invalid")),
+        "unexpected non-positive-scale error message: '{msg}'"
+    );
+    ensure_step!(
+        pre == post,
+        "sketch geometry changed despite rejected scale factor"
+    );
     Ok(())
 }
 
 fn then_verify_invalid_scale_rejected(world: &mut BddWorld) -> Result<(), StepError> {
     let post_rep = query_p46_sketch_report(world, "sketch_1")?;
-    let pre_rep = world
-        .part_placement
-        .sketch_pre_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("pre sketch report".into()))?;
+    let pre_rep = require_state!(world.part_placement.sketch_pre_report.as_ref());
     verify_invalid_scale_rejected(
         world.part_placement.sketch_error_msg.as_deref(),
         pre_rep,

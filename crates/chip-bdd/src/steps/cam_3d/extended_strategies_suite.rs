@@ -324,10 +324,7 @@ pub(super) fn given_auto_by_tool_margin_bore(world: &mut BddWorld) -> Result<(),
 pub(super) fn given_modeled_face_chamfer(world: &mut BddWorld) -> Result<(), StepError> {
     let (_setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let bevel_binding = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
         let bevel_face = doc
             .faces
             .iter()
@@ -446,10 +443,7 @@ pub(super) fn given_spiral_wear_contour(world: &mut BddWorld) -> Result<(), Step
     let _setup_id = ensure_bevel_plate_margin_stock(world)?;
 
     let bottom_loop_binding = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
         let bottom_face = doc
             .faces
             .iter()
@@ -463,9 +457,7 @@ pub(super) fn given_spiral_wear_contour(world: &mut BddWorld) -> Result<(), Step
             .ok_or_else(|| {
                 StepError::Execution("missing bottom face on beveled plate".to_string())
             })?;
-        let outer_loop = bottom_face
-            .outer_loop
-            .ok_or_else(|| StepError::Execution("bottom face missing outer loop".to_string()))?;
+        let outer_loop = require_exec!(bottom_face.outer_loop, "bottom face missing outer loop");
         doc.bind_loop(outer_loop)
             .ok_or_else(|| StepError::Execution("bind bottom outer loop".to_string()))?
     };
@@ -516,24 +508,24 @@ pub(super) fn given_spiral_wear_contour(world: &mut BddWorld) -> Result<(), Step
 }
 
 pub(super) fn then_angled_face_mill_emits_cuts(world: &mut BddWorld) -> Result<(), StepError> {
-    let idx = world
-        .cam_3d
-        .extended
-        .multi_suite
-        .as_ref()
-        .and_then(|s| s.facing_op_idx)
-        .ok_or_else(|| StepError::MissingState("facing_op_idx".to_string()))?;
+    let idx = require_state!(
+        world
+            .cam_3d
+            .extended
+            .multi_suite
+            .as_ref()
+            .and_then(|s| s.facing_op_idx)
+    );
     let setup_idx = world.active_setup_idx;
     let rep = query_toolpath_inspection_ok(world, setup_idx, idx, false)?;
     let cuts = rep.summary.cut_move_count
         + rep.summary.finish_cut_move_count
         + rep.summary.ramp_move_count
         + rep.summary.plunge_move_count;
-    if cuts < 3 {
-        return Err(StepError::Assertion(format!(
-            "angled face-mill facing expected >= 3 cutting segments, got {cuts}"
-        )));
-    }
+    ensure_step!(
+        cuts >= 3,
+        "angled face-mill facing expected >= 3 cutting segments, got {cuts}"
+    );
     Ok(())
 }
 
@@ -542,12 +534,7 @@ pub(super) fn then_margin_hole_drill_emits_cycle(
     cycle: MarginDrillCycleKind,
 ) -> Result<(), StepError> {
     let (idx, label, expected_kind) = {
-        let st = world
-            .cam_3d
-            .extended
-            .multi_suite
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("extended.multi_suite".to_string()))?;
+        let st = require_state!(world.cam_3d.extended.multi_suite.as_ref());
         match cycle {
             MarginDrillCycleKind::SpotDrillWithDwell => {
                 (st.spot_drill_op_idx, "Spot Drill", DrillCycleKind::Spot)
@@ -564,97 +551,99 @@ pub(super) fn then_margin_hole_drill_emits_cycle(
             ),
         }
     };
-    let idx = idx.ok_or_else(|| StepError::MissingState(format!("{label} op_idx")))?;
+    let idx = require_state!(idx, "{label} op_idx");
     let setup_idx = world.active_setup_idx;
     let rep = query_toolpath_inspection_ok(world, setup_idx, idx, false)?;
-    if rep.summary.drill_cycle_count == 0 || !rep.drill_cycle_kinds.contains(&expected_kind) {
-        return Err(StepError::Assertion(format!(
-            "{label} op did not emit DrillCycleKind::{expected_kind:?} (kinds={:?}, count={})",
-            rep.drill_cycle_kinds, rep.summary.drill_cycle_count
-        )));
-    }
+    ensure_step!(
+        rep.summary.drill_cycle_count != 0 && rep.drill_cycle_kinds.contains(&expected_kind),
+        "{label} op did not emit DrillCycleKind::{expected_kind:?} (kinds={:?}, count={})",
+        rep.drill_cycle_kinds,
+        rep.summary.drill_cycle_count
+    );
     Ok(())
 }
 
 pub(super) fn then_auto_by_tool_bore_emits_arcs(world: &mut BddWorld) -> Result<(), StepError> {
-    let idx = world
-        .cam_3d
-        .extended
-        .multi_suite
-        .as_ref()
-        .and_then(|s| s.auto_bore_op_idx)
-        .ok_or_else(|| StepError::MissingState("auto_bore_op_idx".to_string()))?;
+    let idx = require_state!(
+        world
+            .cam_3d
+            .extended
+            .multi_suite
+            .as_ref()
+            .and_then(|s| s.auto_bore_op_idx)
+    );
     let setup_idx = world.active_setup_idx;
     let rep = query_toolpath_inspection_ok(world, setup_idx, idx, false)?;
-    if rep.summary.arc_move_count < 2 {
-        return Err(StepError::Assertion(format!(
-            "AutoByTool helical bore expected >= 2 helical arc moves, got {}",
-            rep.summary.arc_move_count
-        )));
-    }
+    ensure_step!(
+        rep.summary.arc_move_count >= 2,
+        "AutoByTool helical bore expected >= 2 helical arc moves, got {}",
+        rep.summary.arc_move_count
+    );
     Ok(())
 }
 
 pub(super) fn then_modeled_face_chamfer_emits_cuts(world: &mut BddWorld) -> Result<(), StepError> {
-    let idx = world
-        .cam_3d
-        .extended
-        .multi_suite
-        .as_ref()
-        .and_then(|s| s.modeled_chamfer_op_idx)
-        .ok_or_else(|| StepError::MissingState("modeled_chamfer_op_idx".to_string()))?;
+    let idx = require_state!(
+        world
+            .cam_3d
+            .extended
+            .multi_suite
+            .as_ref()
+            .and_then(|s| s.modeled_chamfer_op_idx)
+    );
     let setup_idx = world.active_setup_idx;
     let rep = query_toolpath_inspection_ok(world, setup_idx, idx, false)?;
     let cuts = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cuts < 1 {
-        return Err(StepError::Assertion(
-            "modeled-face chamfer op emitted zero cutting segments".to_string(),
-        ));
-    }
+    ensure_step!(
+        cuts >= 1,
+        "modeled-face chamfer op emitted zero cutting segments"
+    );
     Ok(())
 }
 
 pub(super) fn then_compensated_trace_emits_cuts(world: &mut BddWorld) -> Result<(), StepError> {
-    let idx = world
-        .cam_3d
-        .extended
-        .multi_suite
-        .as_ref()
-        .and_then(|s| s.trace_op_idx)
-        .ok_or_else(|| StepError::MissingState("trace_op_idx".to_string()))?;
+    let idx = require_state!(
+        world
+            .cam_3d
+            .extended
+            .multi_suite
+            .as_ref()
+            .and_then(|s| s.trace_op_idx)
+    );
     let setup_idx = world.active_setup_idx;
     let rep = query_toolpath_inspection_ok(world, setup_idx, idx, false)?;
     let cuts = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cuts < 1 {
-        return Err(StepError::Assertion(
-            "compensated curve trace op emitted zero cutting segments".to_string(),
-        ));
-    }
+    ensure_step!(
+        cuts >= 1,
+        "compensated curve trace op emitted zero cutting segments"
+    );
     Ok(())
 }
 
 pub(super) fn then_spiral_wear_contour_emits_comp_and_ramp(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let idx = world
-        .cam_3d
-        .extended
-        .multi_suite
-        .as_ref()
-        .and_then(|s| s.contour_op_idx)
-        .ok_or_else(|| StepError::MissingState("contour_op_idx".to_string()))?;
+    let idx = require_state!(
+        world
+            .cam_3d
+            .extended
+            .multi_suite
+            .as_ref()
+            .and_then(|s| s.contour_op_idx)
+    );
     let setup_idx = world.active_setup_idx;
     let rep = query_toolpath_inspection_ok(world, setup_idx, idx, false)?;
     let has_wear_comp = (rep.cutter_comp_left_count + rep.cutter_comp_right_count) > 0;
     let z_span = (rep.summary.bounds_max_wcs[2] - rep.summary.bounds_min_wcs[2]).abs();
     let has_spiral_descent =
         (rep.summary.ramp_move_count > 0 || z_span > 0.05) && rep.summary.cutting_distance_mm > 0.5;
-    if !has_wear_comp || !has_spiral_descent {
-        return Err(StepError::Assertion(format!(
-            "spiral-ramp wear-compensated contour missing wear comp (left={}, right={}) or spiral descent (ramp_moves={}, z_span={z_span:.3})",
-            rep.cutter_comp_left_count, rep.cutter_comp_right_count, rep.summary.ramp_move_count
-        )));
-    }
+    ensure_step!(
+        has_wear_comp && has_spiral_descent,
+        "spiral-ramp wear-compensated contour missing wear comp (left={}, right={}) or spiral descent (ramp_moves={}, z_span={z_span:.3})",
+        rep.cutter_comp_left_count,
+        rep.cutter_comp_right_count,
+        rep.summary.ramp_move_count
+    );
     Ok(())
 }
 
@@ -714,11 +703,10 @@ pub(super) fn given_advisor_single_hazard(
         entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, 40.0, 30.0)),
     });
     sk.rebuild_regions(None);
-    let reg_id = sk
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("missing advisor pocket region".to_string()))?;
+    let reg_id = require_exec!(
+        sk.regions.first().map(|r| r.id.clone()),
+        "missing advisor pocket region"
+    );
 
     let tool_defl = flat_endmill("ctx_adv_slender", 1, 3.0)
         .flutes(2)
@@ -935,11 +923,10 @@ pub fn verify_advisor_single_hazard_resolved(
         .filter(|f| f.kind == want || f.severity == MachinabilitySeverity::Critical)
         .map(|f| (f.kind, f.severity))
         .collect();
-    if !remaining.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected {want:?} and all Critical hazards cleared after applying advisor fixes, still found: {remaining:?}"
-        )));
-    }
+    ensure_step!(
+        remaining.is_empty(),
+        "expected {want:?} and all Critical hazards cleared after applying advisor fixes, still found: {remaining:?}"
+    );
     Ok(())
 }
 
@@ -947,12 +934,13 @@ pub(super) fn then_advisor_flags_single_hazard(
     world: &mut BddWorld,
     hazard: AdvisorSingleHazardKind,
 ) -> Result<(), StepError> {
-    let initial = world
-        .cam_3d
-        .advisor
-        .as_ref()
-        .and_then(|s| s.initial_setup_report.as_ref())
-        .ok_or_else(|| StepError::MissingState("advisor.initial_setup_report".to_string()))?;
+    let initial = require_state!(
+        world
+            .cam_3d
+            .advisor
+            .as_ref()
+            .and_then(|s| s.initial_setup_report.as_ref())
+    );
     verify_advisor_single_hazard_flagged(initial, hazard)
 }
 
@@ -960,12 +948,13 @@ pub(super) fn then_advisor_fixes_resolve_single_hazard(
     world: &mut BddWorld,
     hazard: AdvisorSingleHazardKind,
 ) -> Result<(), StepError> {
-    let after = world
-        .cam_3d
-        .advisor
-        .as_ref()
-        .and_then(|s| s.after_setup_report.as_ref())
-        .ok_or_else(|| StepError::MissingState("advisor.after_setup_report".to_string()))?;
+    let after = require_state!(
+        world
+            .cam_3d
+            .advisor
+            .as_ref()
+            .and_then(|s| s.after_setup_report.as_ref())
+    );
     verify_advisor_single_hazard_resolved(after, hazard)
 }
 
@@ -992,11 +981,10 @@ pub fn verify_advisor_detects_four_hazards(
         MachinabilityCheckKind::SlowOpenAirPlunge,
     ];
     for kind in required {
-        if !found_with_fix.contains(&kind) {
-            return Err(StepError::Assertion(format!(
-                "Machinability Advisor did not detect {kind:?} with a suggested fix (found: {found_with_fix:?})"
-            )));
-        }
+        ensure_step!(
+            found_with_fix.contains(&kind),
+            "Machinability Advisor did not detect {kind:?} with a suggested fix (found: {found_with_fix:?})"
+        );
     }
     Ok(())
 }
@@ -1007,11 +995,10 @@ pub fn verify_advisor_fixes_resolved_four_hazards(
     after: &ProjectMachinabilityReport,
     applied_fix_count: usize,
 ) -> Result<(), StepError> {
-    if applied_fix_count < 4 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 4 applied Machinability Advisor fixes, got {applied_fix_count}"
-        )));
-    }
+    ensure_step!(
+        applied_fix_count >= 4,
+        "expected >= 4 applied Machinability Advisor fixes, got {applied_fix_count}"
+    );
     let mut remaining: Vec<(String, MachinabilityCheckKind, MachinabilitySeverity)> = Vec::new();
     let watched = [
         MachinabilityCheckKind::ToolDeflectionSnap,
@@ -1028,11 +1015,10 @@ pub fn verify_advisor_fixes_resolved_four_hazards(
             }
         }
     }
-    if !remaining.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "detected Machinability Advisor hazards remained unresolved after applying fixes: {remaining:?}"
-        )));
-    }
+    ensure_step!(
+        remaining.is_empty(),
+        "detected Machinability Advisor hazards remained unresolved after applying fixes: {remaining:?}"
+    );
     Ok(())
 }
 
@@ -1214,12 +1200,7 @@ pub(super) fn then_deburr_multi_pass_spring_emits_passes(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let (deb_idx, expected_passes) = {
-        let st = world
-            .cam_3d
-            .extended
-            .deburr_undercut
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("extended.deburr_undercut".to_string()))?;
+        let st = require_state!(world.cam_3d.extended.deburr_undercut.as_ref());
         (
             st.deburr_op_idx
                 .ok_or_else(|| StepError::MissingState("deburr_op_idx".to_string()))?,
@@ -1230,36 +1211,33 @@ pub(super) fn then_deburr_multi_pass_spring_emits_passes(
     let rep = query_toolpath_inspection_ok(world, setup_idx, deb_idx, false)?;
     let cuts = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
     let min_expected = (expected_passes + 1) as usize;
-    if cuts < min_expected {
-        return Err(StepError::Assertion(format!(
-            "multi-pass spring 3D deburr expected >= {min_expected} cutting segments, got {cuts}"
-        )));
-    }
+    ensure_step!(
+        cuts >= min_expected,
+        "multi-pass spring 3D deburr expected >= {min_expected} cutting segments, got {cuts}"
+    );
     Ok(())
 }
 
 pub(super) fn then_undercut_cusp_and_leadout_valid(world: &mut BddWorld) -> Result<(), StepError> {
-    let u3d_idx = world
-        .cam_3d
-        .extended
-        .deburr_undercut
-        .as_ref()
-        .and_then(|st| st.undercut_op_idx)
-        .ok_or_else(|| StepError::MissingState("undercut_op_idx".to_string()))?;
+    let u3d_idx = require_state!(
+        world
+            .cam_3d
+            .extended
+            .deburr_undercut
+            .as_ref()
+            .and_then(|st| st.undercut_op_idx)
+    );
     let setup_idx = world.active_setup_idx;
     let rep = query_toolpath_inspection_ok(world, setup_idx, u3d_idx, false)?;
-    if rep.distinct_z_level_count < 2 {
-        return Err(StepError::Assertion(format!(
-            "cusp-driven 3D undercut expected >= 2 distinct Z levels, got {}",
-            rep.distinct_z_level_count
-        )));
-    }
-    if rep.summary.lead_out_move_count == 0 {
-        return Err(StepError::Assertion(
-            "3D undercut emitted zero horizontal lead-out clearance moves before retracting"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        rep.distinct_z_level_count >= 2,
+        "cusp-driven 3D undercut expected >= 2 distinct Z levels, got {}",
+        rep.distinct_z_level_count
+    );
+    ensure_step!(
+        rep.summary.lead_out_move_count != 0,
+        "3D undercut emitted zero horizontal lead-out clearance moves before retracting"
+    );
     Ok(())
 }
 
@@ -1282,11 +1260,10 @@ mod tests {
             .iter()
             .filter(|s| motion_is_cutting(&s.motion))
             .count();
-        if facing_cuts < 3 {
-            return Err(StepError::Assertion(format!(
-                "angled face-mill facing expected >= 3 cutting segments, got {facing_cuts}"
-            )));
-        }
+        ensure_step!(
+            facing_cuts >= 3,
+            "angled face-mill facing expected >= 3 cutting segments, got {facing_cuts}"
+        );
         Ok(())
     }
 
@@ -1306,12 +1283,10 @@ mod tests {
                         } if *dwell_sec > 0.1
                     )
                 });
-                if !ok {
-                    return Err(StepError::Assertion(
-                        "spot drill op did not emit DrillCycleKind::Spot with positive dwell"
-                            .to_string(),
-                    ));
-                }
+                ensure_step!(
+                    ok,
+                    "spot drill op did not emit DrillCycleKind::Spot with positive dwell"
+                );
             }
             MarginDrillCycleKind::SimpleDrill => {
                 let ok = tp.events.iter().any(|ev| {
@@ -1323,11 +1298,7 @@ mod tests {
                         }
                     )
                 });
-                if !ok {
-                    return Err(StepError::Assertion(
-                        "simple drill op did not emit DrillCycleKind::Simple".to_string(),
-                    ));
-                }
+                ensure_step!(ok, "simple drill op did not emit DrillCycleKind::Simple");
             }
             MarginDrillCycleKind::DecreasingPeck => {
                 let ok = tp.events.iter().any(|ev| {
@@ -1340,12 +1311,10 @@ mod tests {
                         } if *f > 0.0 && *f < 1.0
                     )
                 });
-                if !ok {
-                    return Err(StepError::Assertion(
-                        "decreasing peck drill op did not emit DeepPeck with decreasing_factor"
-                            .to_string(),
-                    ));
-                }
+                ensure_step!(
+                    ok,
+                    "decreasing peck drill op did not emit DeepPeck with decreasing_factor"
+                );
             }
         }
         Ok(())
@@ -1359,11 +1328,10 @@ mod tests {
             .iter()
             .filter(|s| matches!(s.motion, SegmentMotion3D::Arc { .. }))
             .count();
-        if bore_arcs < 2 {
-            return Err(StepError::Assertion(format!(
-                "AutoByTool helical bore expected >= 2 helical arc moves, got {bore_arcs}"
-            )));
-        }
+        ensure_step!(
+            bore_arcs >= 2,
+            "AutoByTool helical bore expected >= 2 helical arc moves, got {bore_arcs}"
+        );
         Ok(())
     }
 
@@ -1375,11 +1343,10 @@ mod tests {
             .iter()
             .filter(|s| motion_is_cutting(&s.motion))
             .count();
-        if chamf_cuts < 1 {
-            return Err(StepError::Assertion(
-                "modeled-face chamfer op emitted zero cutting segments".to_string(),
-            ));
-        }
+        ensure_step!(
+            chamf_cuts >= 1,
+            "modeled-face chamfer op emitted zero cutting segments"
+        );
         Ok(())
     }
 
@@ -1391,11 +1358,10 @@ mod tests {
             .iter()
             .filter(|s| motion_is_cutting(&s.motion))
             .count();
-        if trace_cuts < 1 {
-            return Err(StepError::Assertion(
-                "compensated curve trace op emitted zero cutting segments".to_string(),
-            ));
-        }
+        ensure_step!(
+            trace_cuts >= 1,
+            "compensated curve trace op emitted zero cutting segments"
+        );
         Ok(())
     }
 
@@ -1415,12 +1381,10 @@ mod tests {
                 && (s.end_wcs.z - s.start_wcs.z) < -0.05
                 && (s.end_wcs.x - s.start_wcs.x).hypot(s.end_wcs.y - s.start_wcs.y) > 0.5
         });
-        if !has_wear_comp || !has_spiral_descent {
-            return Err(StepError::Assertion(
-                "spiral-ramp wear-compensated contour missing wear comp or spiral descent"
-                    .to_string(),
-            ));
-        }
+        ensure_step!(
+            has_wear_comp && has_spiral_descent,
+            "spiral-ramp wear-compensated contour missing wear comp or spiral descent"
+        );
         Ok(())
     }
 
@@ -1455,11 +1419,10 @@ mod tests {
             .filter(|s| motion_is_cutting(&s.motion))
             .count();
         let min_expected_passes = (expected_deburr_passes + 1) as usize;
-        if deburr_cuts < min_expected_passes {
-            return Err(StepError::Assertion(format!(
-                "multi-pass spring 3D deburr expected >= {min_expected_passes} cutting segments, got {deburr_cuts}"
-            )));
-        }
+        ensure_step!(
+            deburr_cuts >= min_expected_passes,
+            "multi-pass spring 3D deburr expected >= {min_expected_passes} cutting segments, got {deburr_cuts}"
+        );
         Ok(())
     }
 
@@ -1487,18 +1450,15 @@ mod tests {
                 }
             }
         }
-        if z_levels.len() < 2 {
-            return Err(StepError::Assertion(format!(
-                "cusp-driven 3D undercut expected >= 2 distinct Z levels, got {}",
-                z_levels.len()
-            )));
-        }
-        if horizontal_lead_outs == 0 {
-            return Err(StepError::Assertion(
-                "3D undercut emitted zero horizontal lead-out clearance moves before retracting"
-                    .to_string(),
-            ));
-        }
+        ensure_step!(
+            z_levels.len() >= 2,
+            "cusp-driven 3D undercut expected >= 2 distinct Z levels, got {}",
+            z_levels.len()
+        );
+        ensure_step!(
+            horizontal_lead_outs != 0,
+            "3D undercut emitted zero horizontal lead-out clearance moves before retracting"
+        );
         Ok(())
     }
 

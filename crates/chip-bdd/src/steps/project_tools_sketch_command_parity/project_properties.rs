@@ -304,11 +304,12 @@ fn given_pure2d_parametric_unit_expr_sketch(world: &mut BddWorld) -> Result<(), 
 
 fn given_contour_op_cutting_parametric_sketch(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let sketch_id = world
-        .project_doc()
-        .and_then(|p| p.sketches.first())
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("parametric sketch".to_string()))?;
+    let sketch_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.sketches.first())
+            .map(|s| s.id.clone())
+    );
     let starter = default_starter_tool_library();
     let out = world.execute_project_command(ProjectCommand::AddOperation {
         setup_idx,
@@ -343,11 +344,13 @@ fn given_contour_op_cutting_parametric_sketch(world: &mut BddWorld) -> Result<()
 
 fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let setup_id = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+    let setup_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .map(|s| s.id.clone()),
+        "setup #{setup_idx}"
+    );
 
     // Ensure a closed sketch exists for V-Carve baseline toolpath generation.
     let sketch_id = if let Some(existing) = world
@@ -552,9 +555,7 @@ fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), 
 
 fn given_unused_ball_nose_cutter_in_project(world: &mut BddWorld) -> Result<(), StepError> {
     let tool = {
-        let proj = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let proj = world.require_project()?;
         build_unused_ball_nose_tool(proj)
     };
     let tid = tool.id.0.clone();
@@ -688,40 +689,34 @@ fn when_submit_invalid_project_property_fault(
 // ── Then ─────────────────────────────────────────────────────────────────────────────────────────
 
 fn then_project_uses_target_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let expected = world
-        .project_tools_sketch_commands
-        .target_machine_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("target_machine_id".to_string()))?;
+    let proj = world.require_project()?;
+    let expected = require_state!(
+        world
+            .project_tools_sketch_commands
+            .target_machine_id
+            .as_deref()
+    );
     verify_project_machine_id(proj, expected)
 }
 
 fn then_rotary_setup_retains_4axis_post(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_rotary_setup_post_is_4axis(proj, 0)
 }
 
 fn then_rotary_setup_chuck_matches_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let target = world
-        .project_tools_sketch_commands
-        .target_machine_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("target_machine_id".to_string()))?;
+    let proj = world.require_project()?;
+    let target = require_state!(
+        world
+            .project_tools_sketch_commands
+            .target_machine_id
+            .as_deref()
+    );
     verify_rotary_setup_chuck_matches_machine(proj, 0, target)
 }
 
 fn then_setup_retains_custom_post_override(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     let expected = world
         .project_tools_sketch_commands
         .custom_post_profile_id
@@ -731,63 +726,51 @@ fn then_setup_retains_custom_post_override(world: &mut BddWorld) -> Result<(), S
 }
 
 fn then_project_display_units_inch(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_display_units(proj, DisplayUnit::Inch)
 }
 
 fn then_parametric_sketch_evaluates_under_inch(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_parametric_sketch_evaluated_in_inches(proj, 0)
 }
 
 fn then_project_material_is_al6061(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_workpiece_material(proj, ALUMINUM_6061_T6_ID)
 }
 
 fn then_roughing_pocket_uses_al6061_preset(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_roughing_pocket_uses_material_preset(proj, 0, ALUMINUM_6061_T6_ID)
 }
 
 fn then_vcarve_clearing_uses_al6061_preset(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_vcarve_clearing_uses_material_preset(proj, 0, ALUMINUM_6061_T6_ID)
 }
 
 fn then_roughing_and_clearing_use_target_machine_cutters(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let target = world
-        .project_tools_sketch_commands
-        .target_machine_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("target_machine_id".to_string()))?;
+    let proj = world.require_project()?;
+    let target = require_state!(
+        world
+            .project_tools_sketch_commands
+            .target_machine_id
+            .as_deref()
+    );
     verify_ops_reference_target_machine_cutters(proj, 0, target)
 }
 
 fn then_unused_ball_nose_removed(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tid = world
-        .project_tools_sketch_commands
-        .unused_ball_tool_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("unused_ball_tool_id".to_string()))?;
+    let proj = world.require_project()?;
+    let tid = require_state!(
+        world
+            .project_tools_sketch_commands
+            .unused_ball_tool_id
+            .as_deref()
+    );
     verify_tool_absent_from_project(proj, tid)
 }
 
@@ -795,44 +778,44 @@ fn then_project_property_fault_rejected(
     world: &mut BddWorld,
     fault: ProjectPropertyFault,
 ) -> Result<(), StepError> {
-    let obs = world
-        .project_tools_sketch_commands
-        .last_project_property_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_project_property_fault".to_string()))?;
+    let obs = require_state!(
+        world
+            .project_tools_sketch_commands
+            .last_project_property_fault
+            .as_ref()
+    );
     verify_project_property_fault_rejected(obs, fault)
 }
 
 fn then_project_props_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .project_tools_sketch_commands
-        .last_project_property_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_project_property_fault".to_string()))?;
+    let obs = require_state!(
+        world
+            .project_tools_sketch_commands
+            .last_project_property_fault
+            .as_ref()
+    );
     verify_project_props_unchanged(obs)
 }
 
 fn then_project_uses_original_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let orig = world
-        .project_tools_sketch_commands
-        .original_machine_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("original_machine_id".to_string()))?;
+    let proj = world.require_project()?;
+    let orig = require_state!(
+        world
+            .project_tools_sketch_commands
+            .original_machine_id
+            .as_deref()
+    );
     verify_project_machine_id(proj, orig)
 }
 
 fn then_pocket_op_uses_original_cutter(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let orig = world
-        .project_tools_sketch_commands
-        .original_pocket_tool_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("original_pocket_tool_id".to_string()))?;
+    let proj = world.require_project()?;
+    let orig = require_state!(
+        world
+            .project_tools_sketch_commands
+            .original_pocket_tool_id
+            .as_deref()
+    );
     verify_op_tool_id(proj, 0, 0, orig)
 }
 
@@ -844,11 +827,10 @@ pub fn verify_project_machine_id(
     expected_machine_id: &str,
 ) -> Result<(), StepError> {
     let actual = project.effective_machine_id();
-    if !actual.eq_ignore_ascii_case(expected_machine_id) {
-        return Err(StepError::Assertion(format!(
-            "expected project machine '{expected_machine_id}', found '{actual}'"
-        )));
-    }
+    ensure_step!(
+        actual.eq_ignore_ascii_case(expected_machine_id),
+        "expected project machine '{expected_machine_id}', found '{actual}'"
+    );
     Ok(())
 }
 
@@ -857,22 +839,18 @@ pub fn verify_rotary_setup_post_is_4axis(
     project: &ProjectDocument,
     setup_idx: usize,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
-    if !setup.rotary.is_enabled() {
-        return Err(StepError::Assertion(format!(
-            "setup '{}' is not a 4-axis rotary setup",
-            setup.id
-        )));
-    }
-    if !setup.post_profile.to_ascii_lowercase().contains("4axis") {
-        return Err(StepError::Assertion(format!(
-            "4-axis rotary setup '{}' post profile '{}' is not a 4-axis rotary post profile",
-            setup.id, setup.post_profile
-        )));
-    }
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
+    ensure_step!(
+        setup.rotary.is_enabled(),
+        "setup '{}' is not a 4-axis rotary setup",
+        setup.id
+    );
+    ensure_step!(
+        setup.post_profile.to_ascii_lowercase().contains("4axis"),
+        "4-axis rotary setup '{}' post profile '{}' is not a 4-axis rotary post profile",
+        setup.id,
+        setup.post_profile
+    );
     Ok(())
 }
 
@@ -882,28 +860,25 @@ pub fn verify_rotary_setup_chuck_matches_machine(
     setup_idx: usize,
     machine_id: &str,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     let machine = resolve_machine_definition_in(machine_id, None, None)
         .map_err(|e| StepError::Assertion(format!("resolve machine '{machine_id}': {e}")))?;
-    let rotary_defaults = machine.rotary.as_ref().ok_or_else(|| {
-        StepError::Assertion(format!("machine '{machine_id}' has no rotary defaults"))
-    })?;
+    let rotary_defaults = require_step!(
+        machine.rotary.as_ref(),
+        "machine '{machine_id}' has no rotary defaults"
+    );
     let dia_err = (setup.rotary.chuck_diameter.value_mm - rotary_defaults.chuck_diameter_mm).abs();
     let len_err = (setup.rotary.chuck_length.value_mm - rotary_defaults.chuck_length_mm).abs();
-    if dia_err > TOL_MM || len_err > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "rotary setup '{}' chuck ({:.3} x {:.3} mm) does not match machine '{}' ({:.3} x {:.3} mm)",
-            setup.id,
-            setup.rotary.chuck_diameter.value_mm,
-            setup.rotary.chuck_length.value_mm,
-            machine_id,
-            rotary_defaults.chuck_diameter_mm,
-            rotary_defaults.chuck_length_mm
-        )));
-    }
+    ensure_step!(
+        dia_err <= TOL_MM && len_err <= TOL_MM,
+        "rotary setup '{}' chuck ({:.3} x {:.3} mm) does not match machine '{}' ({:.3} x {:.3} mm)",
+        setup.id,
+        setup.rotary.chuck_diameter.value_mm,
+        setup.rotary.chuck_length.value_mm,
+        machine_id,
+        rotary_defaults.chuck_diameter_mm,
+        rotary_defaults.chuck_length_mm
+    );
     Ok(())
 }
 
@@ -913,16 +888,13 @@ pub fn verify_setup_post_profile(
     setup_idx: usize,
     expected_post: &str,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
-    if setup.post_profile != expected_post {
-        return Err(StepError::Assertion(format!(
-            "setup '{}' post profile '{}' != expected '{expected_post}'",
-            setup.id, setup.post_profile
-        )));
-    }
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
+    ensure_step!(
+        setup.post_profile == expected_post,
+        "setup '{}' post profile '{}' != expected '{expected_post}'",
+        setup.id,
+        setup.post_profile
+    );
     Ok(())
 }
 
@@ -931,12 +903,12 @@ pub fn verify_display_units(
     project: &ProjectDocument,
     expected: DisplayUnit,
 ) -> Result<(), StepError> {
-    if project.display_units != expected {
-        return Err(StepError::Assertion(format!(
-            "expected display units {:?}, found {:?}",
-            expected, project.display_units
-        )));
-    }
+    ensure_step!(
+        project.display_units == expected,
+        "expected display units {:?}, found {:?}",
+        expected,
+        project.display_units
+    );
     Ok(())
 }
 
@@ -946,14 +918,11 @@ pub fn verify_parametric_sketch_evaluated_in_inches(
     project: &ProjectDocument,
     sketch_idx: usize,
 ) -> Result<(), StepError> {
-    let sk = project
-        .sketches
-        .get(sketch_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing sketch #{sketch_idx}")))?;
-    let ent = sk
-        .entities
-        .first()
-        .ok_or_else(|| StepError::Assertion("parametric sketch has 0 entities".to_string()))?;
+    let sk = require_step!(
+        project.sketches.get(sketch_idx),
+        "missing sketch #{sketch_idx}"
+    );
+    let ent = require_step!(sk.entities.first(), "parametric sketch has 0 entities");
     let SketchEntity::Rectangle { width, height, .. } = &ent.entity else {
         return Err(StepError::Assertion(
             "expected parametric Rectangle entity".to_string(),
@@ -970,17 +939,18 @@ pub fn verify_parametric_sketch_evaluated_in_inches(
         .as_deref()
         .and_then(|ex| chip_math::evaluate_length_mm(ex, &eval_ctx).ok())
         .unwrap_or(25.4);
-    if (width.value_mm - expected_w).abs() > 0.05 || (height.value_mm - expected_h).abs() > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "parametric sketch dimensions ({:.3} x {:.3} mm) did not re-evaluate under Inch ({:.3} x {:.3} mm)",
-            width.value_mm, height.value_mm, expected_w, expected_h
-        )));
-    }
-    if sk.regions.is_empty() {
-        return Err(StepError::Assertion(
-            "parametric sketch has 0 evaluated closed regions".to_string(),
-        ));
-    }
+    ensure_step!(
+        (width.value_mm - expected_w).abs() <= 0.05 && (height.value_mm - expected_h).abs() <= 0.05,
+        "parametric sketch dimensions ({:.3} x {:.3} mm) did not re-evaluate under Inch ({:.3} x {:.3} mm)",
+        width.value_mm,
+        height.value_mm,
+        expected_w,
+        expected_h
+    );
+    ensure_step!(
+        !sk.regions.is_empty(),
+        "parametric sketch has 0 evaluated closed regions"
+    );
     Ok(())
 }
 
@@ -994,11 +964,10 @@ pub fn verify_workpiece_material(
         .as_ref()
         .map(|m| m.material_id.as_str())
         .unwrap_or("");
-    if !actual.eq_ignore_ascii_case(expected_material_id) {
-        return Err(StepError::Assertion(format!(
-            "expected workpiece material '{expected_material_id}', found '{actual}'"
-        )));
-    }
+    ensure_step!(
+        actual.eq_ignore_ascii_case(expected_material_id),
+        "expected workpiece material '{expected_material_id}', found '{actual}'"
+    );
     Ok(())
 }
 
@@ -1040,10 +1009,7 @@ pub fn verify_roughing_pocket_uses_material_preset(
     setup_idx: usize,
     material_id: &str,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     let op = setup
         .operations
         .iter()
@@ -1055,17 +1021,18 @@ pub fn verify_roughing_pocket_uses_material_preset(
                 )
         })
         .ok_or_else(|| StepError::Assertion("roughing pocket operation not found".to_string()))?;
-    if !preset_matches_material(
-        project,
-        op.tool_id.as_ref(),
-        op.preset_id.as_deref(),
-        material_id,
-    ) {
-        return Err(StepError::Assertion(format!(
-            "roughing pocket '{}' preset {:?} (tool {:?}) does not match material '{material_id}'",
-            op.id, op.preset_id, op.tool_id
-        )));
-    }
+    ensure_step!(
+        preset_matches_material(
+            project,
+            op.tool_id.as_ref(),
+            op.preset_id.as_deref(),
+            material_id,
+        ),
+        "roughing pocket '{}' preset {:?} (tool {:?}) does not match material '{material_id}'",
+        op.id,
+        op.preset_id,
+        op.tool_id
+    );
     Ok(())
 }
 
@@ -1075,31 +1042,31 @@ pub fn verify_vcarve_clearing_uses_material_preset(
     setup_idx: usize,
     material_id: &str,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
-    let op = setup
-        .operations
-        .iter()
-        .find(|o| o.kind == OperationKind::VCarve)
-        .ok_or_else(|| StepError::Assertion("V-Carve operation not found".to_string()))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
+    let op = require_step!(
+        setup
+            .operations
+            .iter()
+            .find(|o| o.kind == OperationKind::VCarve),
+        "V-Carve operation not found"
+    );
     let Some(StrategyParams::VCarve(vp)) = &op.strategy else {
         return Err(StepError::Assertion(
             "V-Carve operation missing VCarveParams".to_string(),
         ));
     };
-    if !preset_matches_material(
-        project,
-        vp.clearing_tool_id.as_ref(),
-        vp.clearing_preset_id.as_deref(),
-        material_id,
-    ) {
-        return Err(StepError::Assertion(format!(
-            "V-Carve '{}' clearing preset {:?} (tool {:?}) does not match material '{material_id}'",
-            op.id, vp.clearing_preset_id, vp.clearing_tool_id
-        )));
-    }
+    ensure_step!(
+        preset_matches_material(
+            project,
+            vp.clearing_tool_id.as_ref(),
+            vp.clearing_preset_id.as_deref(),
+            material_id,
+        ),
+        "V-Carve '{}' clearing preset {:?} (tool {:?}) does not match material '{material_id}'",
+        op.id,
+        vp.clearing_preset_id,
+        vp.clearing_tool_id
+    );
     Ok(())
 }
 
@@ -1113,10 +1080,7 @@ pub fn verify_ops_reference_target_machine_cutters(
         .map_err(|e| StepError::Assertion(format!("resolve machine '{target_machine_id}': {e}")))?;
     let target_ids: std::collections::HashSet<&str> =
         machine.tools.iter().map(|t| t.id.0.as_str()).collect();
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     let rough = setup
         .operations
         .iter()
@@ -1129,25 +1093,25 @@ pub fn verify_ops_reference_target_machine_cutters(
         })
         .ok_or_else(|| StepError::Assertion("roughing pocket not found".to_string()))?;
     let rough_tid = rough.tool_id.as_ref().map(|t| t.0.as_str()).unwrap_or("");
-    if !target_ids.contains(rough_tid) {
-        return Err(StepError::Assertion(format!(
-            "roughing pocket cutter '{rough_tid}' is not in target machine '{target_machine_id}' tool set"
-        )));
-    }
-    let vcarve = setup
-        .operations
-        .iter()
-        .find(|o| o.kind == OperationKind::VCarve)
-        .ok_or_else(|| StepError::Assertion("V-Carve op not found".to_string()))?;
+    ensure_step!(
+        target_ids.contains(rough_tid),
+        "roughing pocket cutter '{rough_tid}' is not in target machine '{target_machine_id}' tool set"
+    );
+    let vcarve = require_step!(
+        setup
+            .operations
+            .iter()
+            .find(|o| o.kind == OperationKind::VCarve),
+        "V-Carve op not found"
+    );
     let clearing_tid = vcarve
         .clearing_tool_id()
         .map(|t| t.0.as_str())
         .unwrap_or("");
-    if !target_ids.contains(clearing_tid) {
-        return Err(StepError::Assertion(format!(
-            "V-Carve clearing cutter '{clearing_tid}' is not in target machine '{target_machine_id}' tool set"
-        )));
-    }
+    ensure_step!(
+        target_ids.contains(clearing_tid),
+        "V-Carve clearing cutter '{clearing_tid}' is not in target machine '{target_machine_id}' tool set"
+    );
     Ok(())
 }
 
@@ -1156,11 +1120,10 @@ pub fn verify_tool_absent_from_project(
     project: &ProjectDocument,
     tool_id: &str,
 ) -> Result<(), StepError> {
-    if project.tools.iter().any(|t| t.id.0 == tool_id) {
-        return Err(StepError::Assertion(format!(
-            "expected tool '{tool_id}' to be removed from project tool library, but it is still present"
-        )));
-    }
+    ensure_step!(
+        !project.tools.iter().any(|t| t.id.0 == tool_id),
+        "expected tool '{tool_id}' to be removed from project tool library, but it is still present"
+    );
     Ok(())
 }
 
@@ -1169,18 +1132,16 @@ pub fn verify_project_property_fault_rejected(
     obs: &P57ProjectPropertyFaultObs,
     expected: ProjectPropertyFault,
 ) -> Result<(), StepError> {
-    if obs.fault != expected {
-        return Err(StepError::Assertion(format!(
-            "recorded fault {:?} != expected {expected:?}",
-            obs.fault
-        )));
-    }
-    if !obs.rejected {
-        return Err(StepError::Assertion(format!(
-            "invalid {expected:?} request was NOT rejected: {}",
-            obs.error_message
-        )));
-    }
+    ensure_step!(
+        obs.fault == expected,
+        "recorded fault {:?} != expected {expected:?}",
+        obs.fault
+    );
+    ensure_step!(
+        obs.rejected,
+        "invalid {expected:?} request was NOT rejected: {}",
+        obs.error_message
+    );
     let lower = obs.error_message.to_ascii_lowercase();
     let ok = match expected {
         ProjectPropertyFault::BlankProjectName => {
@@ -1202,23 +1163,23 @@ pub fn verify_project_property_fault_rejected(
                 || lower.contains("replacement")
         }
     };
-    if !ok {
-        return Err(StepError::Assertion(format!(
-            "rejection message '{}' did not match expected fault {expected:?}",
-            obs.error_message
-        )));
-    }
+    ensure_step!(
+        ok,
+        "rejection message '{}' did not match expected fault {expected:?}",
+        obs.error_message
+    );
     Ok(())
 }
 
 /// Verifies `obs.before == obs.after` after a rejected project property / machine swap fault.
 pub fn verify_project_props_unchanged(obs: &P57ProjectPropertyFaultObs) -> Result<(), StepError> {
-    if obs.before != obs.after {
-        return Err(StepError::Assertion(format!(
-            "project properties mutated after rejected {:?} fault: before={:?}, after={:?}",
-            obs.fault, obs.before, obs.after
-        )));
-    }
+    ensure_step!(
+        obs.before == obs.after,
+        "project properties mutated after rejected {:?} fault: before={:?}, after={:?}",
+        obs.fault,
+        obs.before,
+        obs.after
+    );
     Ok(())
 }
 
@@ -1229,18 +1190,19 @@ pub fn verify_op_tool_id(
     op_idx: usize,
     expected_tool_id: &str,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| StepError::Assertion(format!("missing op ({setup_idx}, {op_idx})")))?;
+    let op = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx)),
+        "missing op ({setup_idx}, {op_idx})"
+    );
     let actual = op.tool_id.as_ref().map(|t| t.0.as_str()).unwrap_or("");
-    if actual != expected_tool_id {
-        return Err(StepError::Assertion(format!(
-            "op '{}' tool_id '{actual}' != expected '{expected_tool_id}'",
-            op.id
-        )));
-    }
+    ensure_step!(
+        actual == expected_tool_id,
+        "op '{}' tool_id '{actual}' != expected '{expected_tool_id}'",
+        op.id
+    );
     Ok(())
 }
 
@@ -1251,18 +1213,18 @@ pub fn verify_op_dirty(
     op_idx: usize,
     label: &str,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| {
-            StepError::Assertion(format!("missing {label} op ({setup_idx}, {op_idx})"))
-        })?;
-    if !matches!(op.runtime_status, OperationStatus::Dirty) {
-        return Err(StepError::Assertion(format!(
-            "{label} operation '{}' expected Dirty (out of date), found {:?}",
-            op.id, op.runtime_status
-        )));
-    }
+    let op = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx)),
+        "missing {label} op ({setup_idx}, {op_idx})"
+    );
+    ensure_step!(
+        matches!(op.runtime_status, OperationStatus::Dirty),
+        "{label} operation '{}' expected Dirty (out of date), found {:?}",
+        op.id,
+        op.runtime_status
+    );
     Ok(())
 }

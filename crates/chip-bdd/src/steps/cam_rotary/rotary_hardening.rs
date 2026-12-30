@@ -271,32 +271,28 @@ pub fn verify_box_stock_rotary_report(
     max_stepdown_mm: f64,
     stepover_mm: f64,
 ) -> Result<(), StepError> {
-    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "{label}: produced zero cutting moves"
-        )));
-    }
+    ensure_step!(
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+        "{label}: produced zero cutting moves"
+    );
     let first_z = rep.cutting_bounds_max_wcs[2];
     let turns = rep.rotary_angular_span_deg / 360.0;
     let plunges = rep.summary.plunge_move_count;
     let min_first_z = r_stock_mm - max_stepdown_mm - 0.05;
-    if first_z < min_first_z || first_z > r_stock_mm + 0.05 {
-        return Err(StepError::Assertion(format!(
-            "{label}: first_cut_z={first_z:.3} mm must start within 1 stepdown ({max_stepdown_mm:.2} mm) of R_stock={r_stock_mm:.3} mm"
-        )));
-    }
+    ensure_step!(
+        first_z >= min_first_z && first_z <= r_stock_mm + 0.05,
+        "{label}: first_cut_z={first_z:.3} mm must start within 1 stepdown ({max_stepdown_mm:.2} mm) of R_stock={r_stock_mm:.3} mm"
+    );
     let naive_turns = (r_stock_mm / max_stepdown_mm).ceil() * ((52.0 / stepover_mm).ceil() + 2.0);
-    if turns > naive_turns * 0.65 {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected stock-aware skipping to cut turns below {:.1}, got {turns:.1}",
-            naive_turns * 0.65
-        )));
-    }
-    if plunges >= 100 {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected bounded plunges (< 100, no per-revolution thrashing), got {plunges}"
-        )));
-    }
+    ensure_step!(
+        turns <= naive_turns * 0.65,
+        "{label}: expected stock-aware skipping to cut turns below {:.1}, got {turns:.1}",
+        naive_turns * 0.65
+    );
+    ensure_step!(
+        plunges < 100,
+        "{label}: expected bounded plunges (< 100, no per-revolution thrashing), got {plunges}"
+    );
     Ok(())
 }
 
@@ -313,33 +309,26 @@ pub fn verify_box_stock_rotary_metrics(
 ) -> Result<(), StepError> {
     let (first_z, turns, plunges) = measure_rotary_tp_metrics(tp);
     let min_first_z = r_stock_mm - max_stepdown_mm - 0.05;
-    if first_z < min_first_z || first_z > r_stock_mm + 0.05 {
-        return Err(StepError::Assertion(format!(
-            "{label}: first_cut_z={first_z:.3} mm must start within 1 stepdown ({max_stepdown_mm:.2} mm) of R_stock={r_stock_mm:.3} mm"
-        )));
-    }
+    ensure_step!(
+        first_z >= min_first_z && first_z <= r_stock_mm + 0.05,
+        "{label}: first_cut_z={first_z:.3} mm must start within 1 stepdown ({max_stepdown_mm:.2} mm) of R_stock={r_stock_mm:.3} mm"
+    );
     let naive_turns = (r_stock_mm / max_stepdown_mm).ceil() * ((52.0 / stepover_mm).ceil() + 2.0);
-    if turns > naive_turns * 0.65 {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected stock-aware skipping to cut turns below {:.1}, got {turns:.1}",
-            naive_turns * 0.65
-        )));
-    }
-    if plunges >= 100 {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected bounded plunges (< 100, no per-revolution thrashing), got {plunges}"
-        )));
-    }
+    ensure_step!(
+        turns <= naive_turns * 0.65,
+        "{label}: expected stock-aware skipping to cut turns below {:.1}, got {turns:.1}",
+        naive_turns * 0.65
+    );
+    ensure_step!(
+        plunges < 100,
+        "{label}: expected bounded plunges (< 100, no per-revolution thrashing), got {plunges}"
+    );
     Ok(())
 }
 
 fn then_box_stock_rotary_passes_safe(world: &mut BddWorld) -> Result<(), StepError> {
     let (label, r_stock_mm, max_stepdown_mm, stepover_mm) = {
-        let st = world
-            .cam_rotary
-            .box_stock_single
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("box_stock_single".to_string()))?;
+        let st = require_state!(world.cam_rotary.box_stock_single.as_ref());
         (
             st.label.clone(),
             st.r_stock_mm,
@@ -367,11 +356,11 @@ fn then_box_stock_rotary_passes_safe(world: &mut BddWorld) -> Result<(), StepErr
 
 fn then_offaxis_eccentric_reaches_underside(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 1, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("op_ecc_finish toolpath inspection failed: {e}"))
-        })?;
+    let rep = require_ok!(
+        world
+            .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 1, false))?,
+        "op_ecc_finish toolpath inspection failed"
+    );
     let min_finish_z = rep.summary.bounds_min_wcs[2];
     let max_abs_finish_y = rep.summary.bounds_min_wcs[1]
         .abs()
@@ -381,16 +370,14 @@ fn then_offaxis_eccentric_reaches_underside(world: &mut BddWorld) -> Result<(), 
         format!("min_z={min_finish_z:.3}, max_abs_y={max_abs_finish_y:.3}"),
     );
 
-    if min_finish_z >= -1.0 {
-        return Err(StepError::Assertion(format!(
-            "ball-nose finish pass must dip below centerline (< -1.0 mm), got {min_finish_z:.3} mm"
-        )));
-    }
-    if max_abs_finish_y <= 2.0 {
-        return Err(StepError::Assertion(format!(
-            "ball-nose finish pass must shift laterally (> 2.0 mm), got {max_abs_finish_y:.3} mm"
-        )));
-    }
+    ensure_step!(
+        min_finish_z < -1.0,
+        "ball-nose finish pass must dip below centerline (< -1.0 mm), got {min_finish_z:.3} mm"
+    );
+    ensure_step!(
+        max_abs_finish_y > 2.0,
+        "ball-nose finish pass must shift laterally (> 2.0 mm), got {max_abs_finish_y:.3} mm"
+    );
     Ok(())
 }
 
@@ -406,15 +393,15 @@ fn then_offaxis_eccentric_sim_clean(world: &mut BddWorld) -> Result<(), StepErro
         .map_err(|e| {
             StepError::Assertion(format!("eccentric query_simulation_metrics failed: {e}"))
         })?;
-    let err_rep = metrics.error_report.as_ref().ok_or_else(|| {
-        StepError::Assertion("eccentric Tri-Dexel missing error_report".to_string())
-    })?;
+    let err_rep = require_step!(
+        metrics.error_report.as_ref(),
+        "eccentric Tri-Dexel missing error_report"
+    );
     let max_gouge_mm = err_rep.max_gouge_mm;
-    if max_gouge_mm > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "eccentric crankshaft max_gouge {max_gouge_mm:.4} mm exceeded 0.05 mm"
-        )));
-    }
+    ensure_step!(
+        max_gouge_mm <= 0.05,
+        "eccentric crankshaft max_gouge {max_gouge_mm:.4} mm exceeded 0.05 mm"
+    );
 
     for (label, origin_wcs, cz, r) in [
         ("crankpin underside", [34.0, 0.0, -25.0], 10.0, 7.5),
@@ -441,11 +428,10 @@ fn then_offaxis_eccentric_sim_clean(world: &mut BddWorld) -> Result<(), StepErro
         let probe =
             crate::driver::measurement_queries_types::stock_ray_report_to_driver_probe(&ray);
         let excess = underside_excess_from_z_ray(&probe, cz, r);
-        if excess > 0.10 {
-            return Err(StepError::Assertion(format!(
-                "{label} excess {excess:.3} mm exceeded 0.10 mm"
-            )));
-        }
+        ensure_step!(
+            excess <= 0.10,
+            "{label} excess {excess:.3} mm exceeded 0.10 mm"
+        );
     }
     Ok(())
 }
@@ -571,43 +557,29 @@ fn given_rotary_cycle_time_parity_op(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 fn then_rotary_advisor_unroughed_fixed(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .advisor
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("advisor".to_string()))?;
-    let rep_before = st
-        .initial_setup_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("initial_setup_report".to_string()))?;
-    let rep_after = st
-        .after_setup_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("after_setup_report".to_string()))?;
+    let st = require_state!(world.cam_3d.advisor.as_ref(), "advisor");
+    let rep_before = require_state!(st.initial_setup_report.as_ref(), "initial_setup_report");
+    let rep_after = require_state!(st.after_setup_report.as_ref(), "after_setup_report");
     let multi_depths_after = world
         .project_doc()
         .and_then(|p| p.setups.get(world.active_setup_idx))
         .and_then(|s| s.operations.first())
         .is_some_and(|op| op.passes.multiple_depths);
 
-    if rep_before.severity != MachinabilitySeverity::Critical {
-        return Err(StepError::Assertion(format!(
-            "unroughed single-depth rotary finish expected Critical severity before fix, got {:?}",
-            rep_before.severity
-        )));
-    }
-    if !multi_depths_after {
-        return Err(StepError::Assertion(
-            "applying MachinabilityFix::SetMaxStepdown on single-depth rotary op must enable multiple_depths = true"
-                .to_string(),
-        ));
-    }
-    if rep_after.critical_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected 0 Critical findings after applying rotary advisor fix, got {}",
-            rep_after.critical_count
-        )));
-    }
+    ensure_step!(
+        rep_before.severity == MachinabilitySeverity::Critical,
+        "unroughed single-depth rotary finish expected Critical severity before fix, got {:?}",
+        rep_before.severity
+    );
+    ensure_step!(
+        multi_depths_after,
+        "applying MachinabilityFix::SetMaxStepdown on single-depth rotary op must enable multiple_depths = true"
+    );
+    ensure_step!(
+        rep_after.critical_count == 0,
+        "expected 0 Critical findings after applying rotary advisor fix, got {}",
+        rep_after.critical_count
+    );
     Ok(())
 }
 
@@ -628,18 +600,16 @@ fn then_rotary_cycle_time_parity_ok(world: &mut BddWorld) -> Result<(), StepErro
         format!("est={est_time_sec:.2}s, sim={sim_time_sec:.2}s"),
     );
 
-    if est_time_sec <= 5.0 || sim_time_sec <= 5.0 {
-        return Err(StepError::Assertion(format!(
-            "expected non-trivial rotary cycle time (> 5s), got est={est_time_sec:.2}s sim={sim_time_sec:.2}s"
-        )));
-    }
+    ensure_step!(
+        est_time_sec > 5.0 && sim_time_sec > 5.0,
+        "expected non-trivial rotary cycle time (> 5s), got est={est_time_sec:.2}s sim={sim_time_sec:.2}s"
+    );
     let rel_err = (est_time_sec - sim_time_sec).abs() / sim_time_sec.max(1e-6);
-    if rel_err > 0.10 {
-        return Err(StepError::Assertion(format!(
-            "generated rotary est ({est_time_sec:.2}s) diverged from simulated ({sim_time_sec:.2}s) by {:.1}% (must be <= 10%)",
-            rel_err * 100.0
-        )));
-    }
+    ensure_step!(
+        rel_err <= 0.10,
+        "generated rotary est ({est_time_sec:.2}s) diverged from simulated ({sim_time_sec:.2}s) by {:.1}% (must be <= 10%)",
+        rel_err * 100.0
+    );
     Ok(())
 }
 
@@ -697,23 +667,20 @@ pub fn verify_polar_emits_centerline_void_warning(
     polar_has_void_warn: bool,
     polar_warn_mentions_tridexel: bool,
 ) -> Result<(), StepError> {
-    if !polar_has_void_warn || !polar_warn_mentions_tridexel {
-        return Err(StepError::Assertion(
-            "polar simulation on eccentric part must emit PolarRotaryCenterlineVoid warning recommending Tri-Dexel"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        polar_has_void_warn && polar_warn_mentions_tridexel,
+        "polar simulation on eccentric part must emit PolarRotaryCenterlineVoid warning recommending Tri-Dexel"
+    );
     Ok(())
 }
 
 pub fn verify_volumetric_emits_no_centerline_void_warning(
     td_eccentric_has_void_warn: bool,
 ) -> Result<(), StepError> {
-    if td_eccentric_has_void_warn {
-        return Err(StepError::Assertion(
-            "Tri-Dexel on eccentric part expected no polar centerline-void warning".to_string(),
-        ));
-    }
+    ensure_step!(
+        !td_eccentric_has_void_warn,
+        "Tri-Dexel on eccentric part expected no polar centerline-void warning"
+    );
     Ok(())
 }
 
@@ -730,11 +697,7 @@ pub fn verify_polar_void_vs_volumetric_warning(
 }
 
 fn then_polar_emits_centerline_void_warning(world: &mut BddWorld) -> Result<(), StepError> {
-    let polar_sim = world
-        .simulation
-        .baseline_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("polar rotary baseline_sim".to_string()))?;
+    let polar_sim = require_state!(world.simulation.baseline_sim.as_ref());
     let (polar_has_void_warn, polar_warn_mentions_tridexel) = polar_sim
         .diagnostics
         .iter()
@@ -849,36 +812,35 @@ pub fn verify_stubbed_shaft_metrology(
     td_report: Option<&StockErrorReport>,
 ) -> Result<(), StepError> {
     for (label, rep_opt) in [("Cylindrical", cyl_report), ("Tri-Dexel", td_report)] {
-        let rep = rep_opt
-            .ok_or_else(|| StepError::Assertion(format!("{label}: missing StockErrorReport")))?;
-        let stub_vol = rep.holding_stub_volume_mm3.ok_or_else(|| {
-            StepError::Assertion(format!("{label}: missing holding_stub_volume_mm3"))
-        })?;
-        let part_ex = rep.part_excess_volume_mm3.ok_or_else(|| {
-            StepError::Assertion(format!("{label}: missing part_excess_volume_mm3"))
-        })?;
-        if (stub_vol - 12_800.0).abs() > 1_200.0 {
-            return Err(StepError::Assertion(format!(
-                "{label}: expected holding_stub_volume_mm3 near 12,800 mm³, got {stub_vol:.1}"
-            )));
-        }
-        if part_ex > 1_500.0 {
-            return Err(StepError::Assertion(format!(
-                "{label}: part_excess_volume_mm3 ({part_ex:.1} mm³) must exclude the 12,800 mm³ stub"
-            )));
-        }
-        if rep.max_excess_mm >= 1.5 {
-            return Err(StepError::Assertion(format!(
-                "{label}: max_excess_mm ({:.3} mm) must reflect part window, not chuck stub",
-                rep.max_excess_mm
-            )));
-        }
-        if rep.in_tolerance_surface_pct < 85.0 {
-            return Err(StepError::Assertion(format!(
-                "{label}: in_tolerance_surface_pct ({:.1}%) must be >= 85%",
-                rep.in_tolerance_surface_pct
-            )));
-        }
+        let rep = require_step!(rep_opt, "{label}: missing StockErrorReport");
+        let stub_vol = require_step!(
+            rep.holding_stub_volume_mm3,
+            "{label}: missing holding_stub_volume_mm3"
+        );
+        let part_ex = require_step!(
+            rep.part_excess_volume_mm3,
+            "{label}: missing part_excess_volume_mm3"
+        );
+        ensure_approx_eq!(
+            stub_vol,
+            12_800.0,
+            1_200.0,
+            "{label}: expected holding_stub_volume_mm3 near 12,800 mm³, got {stub_vol:.1}"
+        );
+        ensure_step!(
+            part_ex <= 1_500.0,
+            "{label}: part_excess_volume_mm3 ({part_ex:.1} mm³) must exclude the 12,800 mm³ stub"
+        );
+        ensure_step!(
+            rep.max_excess_mm < 1.5,
+            "{label}: max_excess_mm ({:.3} mm) must reflect part window, not chuck stub",
+            rep.max_excess_mm
+        );
+        ensure_step!(
+            rep.in_tolerance_surface_pct >= 85.0,
+            "{label}: in_tolerance_surface_pct ({:.1}%) must be >= 85%",
+            rep.in_tolerance_surface_pct
+        );
     }
     Ok(())
 }

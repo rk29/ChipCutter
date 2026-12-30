@@ -46,35 +46,35 @@ pub fn verify_rotary_axial_and_angular_bounds_report(
     rep: &ToolpathInspectionReport,
     st: &RotaryBoundsState,
 ) -> Result<(), StepError> {
-    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-        return Err(StepError::Assertion(
-            "4th-axis rotary operation emitted zero rotary cutting moves".to_string(),
-        ));
-    }
+    ensure_step!(
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+        "4th-axis rotary operation emitted zero rotary cutting moves"
+    );
     let effective_u_min = st.explicit_u_start_mm.max(st.chuck_guard_u_mm);
     let effective_u_max = st.explicit_u_end_mm;
     let u_tol = 0.25;
     let ang_tol = 0.5;
     let cut_u_min = rep.cutting_bounds_min_wcs[0];
     let cut_u_max = rep.cutting_bounds_max_wcs[0];
-    if cut_u_min < effective_u_min - u_tol || cut_u_max > effective_u_max + u_tol {
-        return Err(StepError::Assertion(format!(
-            "rotary cutting axial U [{cut_u_min:.3}, {cut_u_max:.3}] mm violates clamped axial bounds [{effective_u_min:.3}, {effective_u_max:.3}] mm (chuck guard={:.3} mm)",
-            st.chuck_guard_u_mm
-        )));
-    }
-    let a_min = rep.rotary_angle_min_deg.ok_or_else(|| {
-        StepError::Assertion("rotary surfacing report missing rotary_angle_min_deg".to_string())
-    })?;
-    let a_max = rep.rotary_angle_max_deg.ok_or_else(|| {
-        StepError::Assertion("rotary surfacing report missing rotary_angle_max_deg".to_string())
-    })?;
-    if a_min < st.start_angle_deg - ang_tol || a_max > st.end_angle_deg + ang_tol {
-        return Err(StepError::Assertion(format!(
-            "rotary angle span [{a_min:.2}°, {a_max:.2}°] violates configured angular span [{:.2}°, {:.2}°]",
-            st.start_angle_deg, st.end_angle_deg
-        )));
-    }
+    ensure_step!(
+        cut_u_min >= effective_u_min - u_tol && cut_u_max <= effective_u_max + u_tol,
+        "rotary cutting axial U [{cut_u_min:.3}, {cut_u_max:.3}] mm violates clamped axial bounds [{effective_u_min:.3}, {effective_u_max:.3}] mm (chuck guard={:.3} mm)",
+        st.chuck_guard_u_mm
+    );
+    let a_min = require_step!(
+        rep.rotary_angle_min_deg,
+        "rotary surfacing report missing rotary_angle_min_deg"
+    );
+    let a_max = require_step!(
+        rep.rotary_angle_max_deg,
+        "rotary surfacing report missing rotary_angle_max_deg"
+    );
+    ensure_step!(
+        a_min >= st.start_angle_deg - ang_tol && a_max <= st.end_angle_deg + ang_tol,
+        "rotary angle span [{a_min:.2}°, {a_max:.2}°] violates configured angular span [{:.2}°, {:.2}°]",
+        st.start_angle_deg,
+        st.end_angle_deg
+    );
     Ok(())
 }
 
@@ -84,15 +84,15 @@ pub fn verify_rotary_chuck_clearance_report(
     rep: &ToolpathInspectionReport,
     st: &RotaryBoundsState,
 ) -> Result<(), StepError> {
-    let min_chuck = rep.min_chuck_clearance_mm.ok_or_else(|| {
-        StepError::Assertion("rotary surfacing report missing min_chuck_clearance_mm".to_string())
-    })?;
-    if min_chuck < -0.05 {
-        return Err(StepError::Assertion(format!(
-            "rotary chuck clearance {min_chuck:.3} mm intruded into chuck keep-out zone (guard={:.3} mm)",
-            st.chuck_guard_u_mm
-        )));
-    }
+    let min_chuck = require_step!(
+        rep.min_chuck_clearance_mm,
+        "rotary surfacing report missing min_chuck_clearance_mm"
+    );
+    ensure_step!(
+        min_chuck >= -0.05,
+        "rotary chuck clearance {min_chuck:.3} mm intruded into chuck keep-out zone (guard={:.3} mm)",
+        st.chuck_guard_u_mm
+    );
     Ok(())
 }
 
@@ -118,29 +118,27 @@ fn verify_rotary_axial_and_angular_bounds(
             rotary_cut_count += 1;
             for pt in [seg.start_wcs, seg.end_wcs] {
                 let u = pt.x; // XAxis rotary
-                if u < effective_u_min - u_tol || u > effective_u_max + u_tol {
-                    return Err(StepError::Assertion(format!(
-                        "rotary cutting move axial U={u:.3} mm violates clamped axial bounds [{effective_u_min:.3}, {effective_u_max:.3}] mm (chuck guard={:.3} mm)",
-                        st.chuck_guard_u_mm
-                    )));
-                }
+                ensure_step!(
+                    u >= effective_u_min - u_tol && u <= effective_u_max + u_tol,
+                    "rotary cutting move axial U={u:.3} mm violates clamped axial bounds [{effective_u_min:.3}, {effective_u_max:.3}] mm (chuck guard={:.3} mm)",
+                    st.chuck_guard_u_mm
+                );
             }
             for ang in [seg.start_rotary_deg, seg.end_rotary_deg] {
-                if ang < st.start_angle_deg - ang_tol || ang > st.end_angle_deg + ang_tol {
-                    return Err(StepError::Assertion(format!(
-                        "rotary cutting move angle {ang:.2}° violates configured angular span [{:.2}°, {:.2}°]",
-                        st.start_angle_deg, st.end_angle_deg
-                    )));
-                }
+                ensure_step!(
+                    ang >= st.start_angle_deg - ang_tol && ang <= st.end_angle_deg + ang_tol,
+                    "rotary cutting move angle {ang:.2}° violates configured angular span [{:.2}°, {:.2}°]",
+                    st.start_angle_deg,
+                    st.end_angle_deg
+                );
             }
         }
     }
 
-    if rotary_cut_count == 0 {
-        return Err(StepError::Assertion(
-            "4th-axis rotary operation emitted zero rotary cutting moves".to_string(),
-        ));
-    }
+    ensure_step!(
+        rotary_cut_count != 0,
+        "4th-axis rotary operation emitted zero rotary cutting moves"
+    );
     Ok(())
 }
 
@@ -174,11 +172,7 @@ pub fn verify_rotary_bounds_and_chuck_clearance(
 fn then_rotary_cuts_stay_within_axial_and_angular_bounds(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .rotary_bounds
-        .clone()
-        .ok_or_else(|| StepError::MissingState("rotary_bounds".to_string()))?;
+    let st = require_state!(world.cam_3d.rotary_bounds.clone(), "rotary_bounds");
     let setup_idx = world.active_setup_idx;
     let rep = world
         .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
@@ -197,11 +191,7 @@ fn then_rotary_cuts_stay_within_axial_and_angular_bounds(
 }
 
 fn then_rotary_moves_stay_outside_chuck_clearance(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .rotary_bounds
-        .clone()
-        .ok_or_else(|| StepError::MissingState("rotary_bounds".to_string()))?;
+    let st = require_state!(world.cam_3d.rotary_bounds.clone(), "rotary_bounds");
     let setup_idx = world.active_setup_idx;
     let rep = world
         .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, true))?
@@ -224,33 +214,30 @@ pub fn verify_indexed_rotary_carryover_reduction_metrics(
     angle_first_deg: f64,
     angle_second_deg: f64,
 ) -> Result<(), StepError> {
-    if first_len_mm <= 1.0 {
-        return Err(StepError::Assertion(format!(
-            "first indexed rotary operation at {angle_first_deg:.1}° emitted negligible cutting length ({first_len_mm:.2} mm)"
-        )));
-    }
-    let a_min = second_rep.rotary_angle_min_deg.ok_or_else(|| {
-        StepError::Assertion("second indexed rotary op missing rotary_angle_min_deg".to_string())
-    })?;
-    let a_max = second_rep.rotary_angle_max_deg.ok_or_else(|| {
-        StepError::Assertion("second indexed rotary op missing rotary_angle_max_deg".to_string())
-    })?;
-    if (a_min - angle_second_deg).abs() >= 0.5 || (a_max - angle_second_deg).abs() >= 0.5 {
-        return Err(StepError::Assertion(format!(
-            "second indexed rotary toolpath angles [{a_min:.1}°, {a_max:.1}°] did not match expected index angle {angle_second_deg:.1}°"
-        )));
-    }
-    if second_without_carryover_len_mm <= 1.0 {
-        return Err(StepError::Assertion(
-            "baseline indexed rotary operation without carryover emitted negligible cutting length"
-                .to_string(),
-        ));
-    }
-    if second_with_carryover_len_mm >= second_without_carryover_len_mm - 1.0 {
-        return Err(StepError::Assertion(format!(
-            "indexed rotary carryover did not reduce cutting path length at {angle_second_deg:.1}°: with carryover={second_with_carryover_len_mm:.2} mm vs without carryover={second_without_carryover_len_mm:.2} mm"
-        )));
-    }
+    ensure_step!(
+        first_len_mm > 1.0,
+        "first indexed rotary operation at {angle_first_deg:.1}° emitted negligible cutting length ({first_len_mm:.2} mm)"
+    );
+    let a_min = require_step!(
+        second_rep.rotary_angle_min_deg,
+        "second indexed rotary op missing rotary_angle_min_deg"
+    );
+    let a_max = require_step!(
+        second_rep.rotary_angle_max_deg,
+        "second indexed rotary op missing rotary_angle_max_deg"
+    );
+    ensure_step!(
+        (a_min - angle_second_deg).abs() < 0.5 && (a_max - angle_second_deg).abs() < 0.5,
+        "second indexed rotary toolpath angles [{a_min:.1}°, {a_max:.1}°] did not match expected index angle {angle_second_deg:.1}°"
+    );
+    ensure_step!(
+        second_without_carryover_len_mm > 1.0,
+        "baseline indexed rotary operation without carryover emitted negligible cutting length"
+    );
+    ensure_step!(
+        second_with_carryover_len_mm < second_without_carryover_len_mm - 1.0,
+        "indexed rotary carryover did not reduce cutting path length at {angle_second_deg:.1}°: with carryover={second_with_carryover_len_mm:.2} mm vs without carryover={second_without_carryover_len_mm:.2} mm"
+    );
     Ok(())
 }
 
@@ -266,11 +253,10 @@ pub fn verify_indexed_rotary_carryover_reduction(
     angle_second_deg: f64,
 ) -> Result<(), StepError> {
     let first_len = cutting_path_length_mm(tp_first);
-    if first_len <= 1.0 {
-        return Err(StepError::Assertion(format!(
-            "first indexed rotary operation at {angle_first_deg:.1}° emitted negligible cutting length ({first_len:.2} mm)"
-        )));
-    }
+    ensure_step!(
+        first_len > 1.0,
+        "first indexed rotary operation at {angle_first_deg:.1}° emitted negligible cutting length ({first_len:.2} mm)"
+    );
 
     let has_expected_angle = tp_second_with_carryover.events.iter().any(|ev| {
         matches!(
@@ -282,35 +268,27 @@ pub fn verify_indexed_rotary_carryover_reduction(
         (seg.start_rotary_deg - angle_second_deg).abs() < 0.5
             && (seg.end_rotary_deg - angle_second_deg).abs() < 0.5
     });
-    if !has_expected_angle {
-        return Err(StepError::Assertion(format!(
-            "second indexed rotary toolpath did not position to expected index angle {angle_second_deg:.1}°"
-        )));
-    }
+    ensure_step!(
+        has_expected_angle,
+        "second indexed rotary toolpath did not position to expected index angle {angle_second_deg:.1}°"
+    );
 
     let with_len = cutting_path_length_mm(tp_second_with_carryover);
     let without_len = cutting_path_length_mm(tp_second_without_carryover);
-    if without_len <= 1.0 {
-        return Err(StepError::Assertion(
-            "baseline indexed rotary operation without carryover emitted negligible cutting length"
-                .to_string(),
-        ));
-    }
-    if with_len >= without_len - 1.0 {
-        return Err(StepError::Assertion(format!(
-            "indexed rotary carryover did not reduce cutting path length at {angle_second_deg:.1}°: with carryover={with_len:.2} mm vs without carryover={without_len:.2} mm"
-        )));
-    }
+    ensure_step!(
+        without_len > 1.0,
+        "baseline indexed rotary operation without carryover emitted negligible cutting length"
+    );
+    ensure_step!(
+        with_len < without_len - 1.0,
+        "indexed rotary carryover did not reduce cutting path length at {angle_second_deg:.1}°: with carryover={with_len:.2} mm vs without carryover={without_len:.2} mm"
+    );
     Ok(())
 }
 
 fn then_indexed_rotary_carries_stock_and_cuts_less(world: &mut BddWorld) -> Result<(), StepError> {
     let (angle_first_deg, angle_second_deg) = {
-        let st = world
-            .cam_3d
-            .rotary_indexed
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("rotary_indexed".to_string()))?;
+        let st = require_state!(world.cam_3d.rotary_indexed.as_ref(), "rotary_indexed");
         (st.angle_first_deg, st.angle_second_deg)
     };
     let setup_idx = world.active_setup_idx;
@@ -319,12 +297,11 @@ fn then_indexed_rotary_carries_stock_and_cuts_less(world: &mut BddWorld) -> Resu
     let setup_sum = world
         .query_with_driver(|drv, env| drv.query_toolpath_summary(env, setup_idx, None))?
         .map_err(|e| StepError::Assertion(format!("indexed setup summary failed: {e}")))?;
-    if setup_sum.operations.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 indexed operations in summary, got {}",
-            setup_sum.operations.len()
-        )));
-    }
+    ensure_step!(
+        setup_sum.operations.len() >= 2,
+        "expected >= 2 indexed operations in summary, got {}",
+        setup_sum.operations.len()
+    );
     let first_len_mm = setup_sum.operations[0].cutting_distance_mm;
     let with_carryover_len_mm = setup_sum.operations[1].cutting_distance_mm;
 
@@ -333,14 +310,8 @@ fn then_indexed_rotary_carries_stock_and_cuts_less(world: &mut BddWorld) -> Resu
         .map_err(|e| StepError::Assertion(format!("indexed op 1 inspect failed: {e}")))?;
 
     // Generate baseline without carryover through the active BddDriver and inspect it.
-    let mut baseline_proj = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let mut baseline_proj = require_state!(world.project_doc().cloned(), "project");
+    let cad_doc = require_state!(world.cad_doc.clone(), "cad_doc");
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -411,12 +382,11 @@ pub fn verify_inverted_rotary_span_error(
         d.severity == DiagnosticSeverity::Error
             && d.message.to_ascii_lowercase().contains("angular span")
     });
-    if !found {
-        return Err(StepError::Assertion(format!(
-            "expected Error diagnostic for inverted rotary angular span; got: {:?}",
-            report.diagnostics
-        )));
-    }
+    ensure_step!(
+        found,
+        "expected Error diagnostic for inverted rotary angular span; got: {:?}",
+        report.diagnostics
+    );
     Ok(())
 }
 
@@ -431,34 +401,25 @@ pub fn verify_wrapped_chuck_intrusion_warning(
             && low.contains("wrapped")
             && low.contains("chuck")
     });
-    if !found {
-        return Err(StepError::Assertion(format!(
-            "expected Warning diagnostic for wrapped geometry intruding into rotary chuck; got: {:?}",
-            report.diagnostics
-        )));
-    }
+    ensure_step!(
+        found,
+        "expected Warning diagnostic for wrapped geometry intruding into rotary chuck; got: {:?}",
+        report.diagnostics
+    );
     Ok(())
 }
 
 pub(crate) fn then_validation_fails_for_inverted_rotary_span(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_inverted_rotary_span_error(report)
 }
 
 pub(crate) fn then_validation_warns_wrapped_chuck_intrusion(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_wrapped_chuck_intrusion_warning(report)
 }
 

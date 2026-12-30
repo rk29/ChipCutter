@@ -228,61 +228,46 @@ fn when_run_advisor_fix_scope(world: &mut BddWorld, args: &StepArgs) -> Result<(
 }
 
 fn then_advisor_fix_applied_zero(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .advisor_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 advisor_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.advisor_obs.as_ref());
     verify_advisor_fix_applied_zero(obs)
 }
 
 pub(crate) fn verify_advisor_fix_applied_zero(obs: &AdvisorFixScopeObs) -> Result<(), StepError> {
-    if obs.applied_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected 0 applied fixes in critical-only mode, got {}",
-            obs.applied_count
-        )));
-    }
+    ensure_step!(
+        obs.applied_count == 0,
+        "expected 0 applied fixes in critical-only mode, got {}",
+        obs.applied_count
+    );
     Ok(())
 }
 
 fn then_advisor_fix_has_remaining_warnings(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .advisor_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 advisor_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.advisor_obs.as_ref());
     verify_advisor_fix_has_remaining_warnings(obs)
 }
 
 pub(crate) fn verify_advisor_fix_has_remaining_warnings(
     obs: &AdvisorFixScopeObs,
 ) -> Result<(), StepError> {
-    if obs.remaining_warning_count == 0 {
-        return Err(StepError::Assertion(
-            "expected >= 1 remaining warning finding after critical-only auto-fix".into(),
-        ));
-    }
+    ensure_step!(
+        obs.remaining_warning_count != 0,
+        "expected >= 1 remaining warning finding after critical-only auto-fix"
+    );
     Ok(())
 }
 
 fn then_advisor_fix_applied_at_least_one(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .advisor_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 advisor_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.advisor_obs.as_ref());
     verify_advisor_fix_applied_at_least_one(obs)
 }
 
 pub(crate) fn verify_advisor_fix_applied_at_least_one(
     obs: &AdvisorFixScopeObs,
 ) -> Result<(), StepError> {
-    if obs.applied_count == 0 {
-        return Err(StepError::Assertion(
-            "expected >= 1 applied fix in all-severities mode, got 0".into(),
-        ));
-    }
+    ensure_step!(
+        obs.applied_count != 0,
+        "expected >= 1 applied fix in all-severities mode, got 0"
+    );
     Ok(())
 }
 
@@ -298,11 +283,7 @@ fn when_emit_canonical_dto(world: &mut BddWorld, args: &StepArgs) -> Result<(), 
 
 fn then_canonical_dto_deserializes(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let kind: CanonicalDtoReportKind = args.param("report")?;
-    let obs = world
-        .surface_command_parity
-        .dto_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 dto_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.dto_obs.as_ref(), "p60 dto_obs");
     verify_canonical_dto_deserializes(obs, kind)
 }
 
@@ -310,74 +291,61 @@ pub(crate) fn verify_canonical_dto_deserializes(
     obs: &CanonicalDtoObs,
     expected_kind: CanonicalDtoReportKind,
 ) -> Result<(), StepError> {
-    if obs.kind != expected_kind {
-        return Err(StepError::Assertion(format!(
-            "DTO kind mismatch: expected {expected_kind:?}, got {:?}",
-            obs.kind
-        )));
-    }
+    ensure_step!(
+        obs.kind == expected_kind,
+        "DTO kind mismatch: expected {expected_kind:?}, got {:?}",
+        obs.kind
+    );
     match expected_kind {
         CanonicalDtoReportKind::GenerateReport => {
             let dto: GenerateReportJson = serde_json::from_str(&obs.raw_json)
                 .map_err(|e| StepError::Assertion(format!("invalid GenerateReportJson: {e}")))?;
-            if dto.project_name.trim().is_empty() {
-                return Err(StepError::Assertion(
-                    "empty GenerateReportJson.project_name".into(),
-                ));
-            }
+            ensure_step!(
+                !dto.project_name.trim().is_empty(),
+                "empty GenerateReportJson.project_name"
+            );
         }
         CanonicalDtoReportKind::ClExportBundle => {
             let dto: ClExportBundle = serde_json::from_str(&obs.raw_json)
                 .map_err(|e| StepError::Assertion(format!("invalid ClExportBundle: {e}")))?;
-            if dto.schema_version == 0 || dto.setups.is_empty() {
-                return Err(StepError::Assertion("empty ClExportBundle setups".into()));
-            }
+            ensure_step!(
+                dto.schema_version != 0 && !dto.setups.is_empty(),
+                "empty ClExportBundle setups"
+            );
         }
         CanonicalDtoReportKind::BuildSummary => {
             let dto: BuildSummaryJson = serde_json::from_str(&obs.raw_json)
                 .map_err(|e| StepError::Assertion(format!("invalid BuildSummaryJson: {e}")))?;
-            if dto.files.is_empty() {
-                return Err(StepError::Assertion(
-                    "BuildSummaryJson emitted 0 files".into(),
-                ));
-            }
+            ensure_step!(!dto.files.is_empty(), "BuildSummaryJson emitted 0 files");
         }
         CanonicalDtoReportKind::AdvisorFixReport => {
             let dto: AdvisorFixReportJson = serde_json::from_str(&obs.raw_json)
                 .map_err(|e| StepError::Assertion(format!("invalid AdvisorFixReportJson: {e}")))?;
-            if dto.project_name.trim().is_empty() {
-                return Err(StepError::Assertion(
-                    "empty AdvisorFixReportJson.project_name".into(),
-                ));
-            }
+            ensure_step!(
+                !dto.project_name.trim().is_empty(),
+                "empty AdvisorFixReportJson.project_name"
+            );
         }
         CanonicalDtoReportKind::VerifyGcodeReport => {
             let dto: VerifyGcodeReportJson = serde_json::from_str(&obs.raw_json)
                 .map_err(|e| StepError::Assertion(format!("invalid VerifyGcodeReportJson: {e}")))?;
-            if dto
-                .backend
-                .as_ref()
-                .is_none_or(|b| b.adapter_name.trim().is_empty())
-            {
-                return Err(StepError::Assertion(
-                    "empty VerifyGcodeReportJson.backend.adapter_name".into(),
-                ));
-            }
+            ensure_step!(
+                !(dto
+                    .backend
+                    .as_ref()
+                    .is_none_or(|b| b.adapter_name.trim().is_empty())),
+                "empty VerifyGcodeReportJson.backend.adapter_name"
+            );
         }
         CanonicalDtoReportKind::ProjectSimReport => {
             let dto: ProjectSimReportJson = serde_json::from_str(&obs.raw_json)
                 .map_err(|e| StepError::Assertion(format!("invalid ProjectSimReportJson: {e}")))?;
-            let first = dto
-                .setups
-                .first()
-                .ok_or_else(|| StepError::Assertion("ProjectSimReportJson has 0 setups".into()))?;
-            if first.backend.adapter_name.trim().is_empty()
-                || !first.initial_stock_volume_mm3.is_finite()
-            {
-                return Err(StepError::Assertion(
-                    "ProjectSimReportJson missing backend.adapter_name or finite metrics".into(),
-                ));
-            }
+            let first = require_step!(dto.setups.first(), "ProjectSimReportJson has 0 setups");
+            ensure_step!(
+                !first.backend.adapter_name.trim().is_empty()
+                    && first.initial_stock_volume_mm3.is_finite(),
+                "ProjectSimReportJson missing backend.adapter_name or finite metrics"
+            );
         }
     }
     Ok(())
@@ -399,22 +367,17 @@ fn when_desktop_backplot_sim(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn then_desktop_backplot_has_sim_error(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .gui_gate_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 gui_gate_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.gui_gate_obs.as_ref());
     verify_desktop_backplot_has_sim_error(obs)
 }
 
 pub(crate) fn verify_desktop_backplot_has_sim_error(
     obs: &DesktopSafetyGateObs,
 ) -> Result<(), StepError> {
-    if obs.backplot_sim_error_count == 0 {
-        return Err(StepError::Assertion(
-            "expected >= 1 desktop backplot sim_error diagnostic, got 0".into(),
-        ));
-    }
+    ensure_step!(
+        obs.backplot_sim_error_count != 0,
+        "expected >= 1 desktop backplot sim_error diagnostic, got 0"
+    );
     Ok(())
 }
 
@@ -482,11 +445,7 @@ fn when_desktop_validate_invariants(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn then_desktop_validation_reports_travel_limit(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .gui_gate_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 gui_gate_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.gui_gate_obs.as_ref());
     verify_desktop_validation_reports_travel_limit(obs)
 }
 
@@ -497,12 +456,11 @@ pub(crate) fn verify_desktop_validation_reports_travel_limit(
         let low = m.to_ascii_lowercase();
         low.contains("travel") || low.contains("envelope") || low.contains("exceeds machine")
     });
-    if !has_travel {
-        return Err(StepError::Assertion(format!(
-            "expected machine travel limit diagnostic, got {:?}",
-            obs.validation_messages
-        )));
-    }
+    ensure_step!(
+        has_travel,
+        "expected machine travel limit diagnostic, got {:?}",
+        obs.validation_messages
+    );
     Ok(())
 }
 
@@ -563,22 +521,17 @@ fn when_desktop_batch_export_without_override(world: &mut BddWorld) -> Result<()
 }
 
 fn then_desktop_batch_export_blocked(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .gui_gate_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 gui_gate_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.gui_gate_obs.as_ref());
     verify_desktop_batch_export_blocked(obs)
 }
 
 pub(crate) fn verify_desktop_batch_export_blocked(
     obs: &DesktopSafetyGateObs,
 ) -> Result<(), StepError> {
-    if !obs.export_blocked {
-        return Err(StepError::Assertion(
-            "expected desktop Export All Setups to be blocked by critical simulation error".into(),
-        ));
-    }
+    ensure_step!(
+        obs.export_blocked,
+        "expected desktop Export All Setups to be blocked by critical simulation error"
+    );
     Ok(())
 }
 
@@ -621,22 +574,18 @@ fn when_desktop_batch_export_unverified_override(world: &mut BddWorld) -> Result
 }
 
 fn then_desktop_batch_export_emitted_with_warning(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .gui_gate_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 gui_gate_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.gui_gate_obs.as_ref());
     verify_desktop_batch_export_emitted_with_warning(obs)
 }
 
 pub(crate) fn verify_desktop_batch_export_emitted_with_warning(
     obs: &DesktopSafetyGateObs,
 ) -> Result<(), StepError> {
-    if !obs.export_unverified_warning_recorded || obs.exported_file_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected unverified warning recorded and >= 1 exported file, got warned={} files={}",
-            obs.export_unverified_warning_recorded, obs.exported_file_count
-        )));
-    }
+    ensure_step!(
+        obs.export_unverified_warning_recorded && obs.exported_file_count != 0,
+        "expected unverified warning recorded and >= 1 exported file, got warned={} files={}",
+        obs.export_unverified_warning_recorded,
+        obs.exported_file_count
+    );
     Ok(())
 }

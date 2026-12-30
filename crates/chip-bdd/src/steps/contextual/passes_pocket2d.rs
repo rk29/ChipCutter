@@ -233,10 +233,7 @@ fn apply_open_channel_strategy(
     let _ = outer_half_x;
 
     let (floor_binding, stock_hx, stock_hy) = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
         let floor_face = doc
             .faces
             .iter()
@@ -252,12 +249,8 @@ fn apply_open_channel_strategy(
                     "missing U-channel floor planar face at Z={floor_z}"
                 ))
             })?;
-        let binding = doc
-            .bind_face(floor_face.id)
-            .ok_or_else(|| StepError::Execution("bind U-channel floor face".to_string()))?;
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let binding = require_exec!(doc.bind_face(floor_face.id), "bind U-channel floor face");
+        let project = world.require_project()?;
         let resolved = project.setups[setup_idx]
             .resolve_immutable(doc, DisplayUnit::Millimeter)
             .map_err(|e| StepError::Execution(format!("resolve U-channel setup: {e}")))?;
@@ -789,21 +782,15 @@ fn active_tool_diameter_mm(world: &BddWorld) -> Result<f64, StepError> {
 
 fn active_tool_diameter_and_feed(world: &BddWorld) -> Result<(f64, f64), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| StepError::MissingState("active operation".to_string()))?;
-    let tool_id = op
-        .tool_id
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("active op tool_id".to_string()))?;
-    let tool = project
-        .tool(tool_id)
-        .ok_or_else(|| StepError::MissingState("active op tool".to_string()))?;
+    let project = world.require_project()?;
+    let op = require_state!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx))
+    );
+    let tool_id = require_state!(op.tool_id.as_ref(), "active op tool_id");
+    let tool = require_state!(project.tool(tool_id), "active op tool");
     let nominal_feed = tool
         .presets
         .first()
@@ -838,14 +825,11 @@ fn first_region_id(sk: &SketchLayer) -> Result<String, StepError> {
 }
 
 fn find_sketch_first_region_id(world: &BddWorld, sketch_id: &str) -> Result<String, StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let sk = project
-        .sketches
-        .iter()
-        .find(|s| s.id == sketch_id)
-        .ok_or_else(|| StepError::MissingState(format!("sketch '{sketch_id}'")))?;
+    let project = world.require_project()?;
+    let sk = require_state!(
+        project.sketches.iter().find(|s| s.id == sketch_id),
+        "sketch '{sketch_id}'"
+    );
     first_region_id(sk)
 }
 
@@ -853,14 +837,11 @@ fn find_sketch_all_region_selections(
     world: &BddWorld,
     sketch_id: &str,
 ) -> Result<Vec<GeometrySelectionItem>, StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let sk = project
-        .sketches
-        .iter()
-        .find(|s| s.id == sketch_id)
-        .ok_or_else(|| StepError::MissingState(format!("sketch '{sketch_id}'")))?;
+    let project = world.require_project()?;
+    let sk = require_state!(
+        project.sketches.iter().find(|s| s.id == sketch_id),
+        "sketch '{sketch_id}'"
+    );
     Ok(sk
         .regions
         .iter()

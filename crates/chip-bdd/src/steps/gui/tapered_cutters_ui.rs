@@ -67,16 +67,8 @@ fn dispatch_p49_gui(
     req: TaperedCuttersGuiRequest,
 ) -> Result<TaperedCuttersGuiOutcome, StepError> {
     world.require_gui("dispatch_p49_gui")?;
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace ctx".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.as_ref());
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     let out = world.driver.tapered_cutters_gui_execute(app, ctx, req)?;
     world.mark_driver_exercised();
     Ok(out)
@@ -123,10 +115,10 @@ pub fn verify_tool_library_taper_and_upper_dia(
     obs: &P49ToolLibraryTaperObs,
     expected_taper_deg: f64,
 ) -> Result<(), StepError> {
-    let tool = obs
-        .selected_tool
-        .as_ref()
-        .ok_or_else(|| StepError::Assertion("Tool Library had no selected tool".to_string()))?;
+    let tool = require_step!(
+        obs.selected_tool.as_ref(),
+        "Tool Library had no selected tool"
+    );
     let actual_taper = match tool.geometry {
         CutterGeometry::TaperedBallEndmill {
             taper_angle_deg, ..
@@ -138,21 +130,21 @@ pub fn verify_tool_library_taper_and_upper_dia(
             )));
         }
     };
-    if (actual_taper - expected_taper_deg).abs() > 0.1 {
-        return Err(StepError::Assertion(format!(
-            "Tool Library tapered ball angle {actual_taper:.3} deg does not match expected {expected_taper_deg:.3} deg"
-        )));
-    }
+    ensure_approx_eq!(
+        actual_taper,
+        expected_taper_deg,
+        0.1,
+        "Tool Library tapered ball angle {actual_taper:.3} deg does not match expected {expected_taper_deg:.3} deg"
+    );
     let has_upper_label = obs
         .rendered_texts
         .iter()
         .any(|t| t.contains("Upper Dia (Derived)"));
     let upper_val = obs.displayed_upper_diameter_mm.unwrap_or(0.0);
-    if !has_upper_label || !upper_val.is_finite() || upper_val <= tool.geometry.tip_diameter_mm() {
-        return Err(StepError::Assertion(format!(
-            "Tool Library inspector did not render valid derived upper cutting diameter (has_label={has_upper_label}, upper={upper_val:.4} mm)"
-        )));
-    }
+    ensure_step!(
+        has_upper_label && upper_val.is_finite() && upper_val > tool.geometry.tip_diameter_mm(),
+        "Tool Library inspector did not render valid derived upper cutting diameter (has_label={has_upper_label}, upper={upper_val:.4} mm)"
+    );
     Ok(())
 }
 
@@ -189,11 +181,7 @@ fn then_tool_library_displays_taper_and_upper_dia(
 ) -> Result<(), StepError> {
     let taper_deg = args.var_num("taper_deg")?;
     let (obs, selected_tool) = {
-        let obs = world
-            .tapered_cutters
-            .gui_tool_lib_taper
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("p49.gui_tool_lib_taper".to_string()))?;
+        let obs = require_state!(world.tapered_cutters.gui_tool_lib_taper.as_ref());
         (obs.clone(), obs.selected_tool.clone())
     };
     if let Some(tool) = selected_tool.as_ref() {
@@ -202,17 +190,17 @@ fn then_tool_library_displays_taper_and_upper_dia(
             "gui_tool_lib.profile_upper_dia_mm",
             format!("{:.4}", prof.upper_diameter_mm),
         );
-        if prof.cutter_kind != CutterKind::TaperedBallEndmill
-            || prof
-                .taper_half_angle_deg
-                .is_none_or(|a| (a - taper_deg).abs() > 0.1)
-            || prof.upper_diameter_mm <= prof.tip_diameter_mm.unwrap_or(0.0)
-        {
-            return Err(StepError::Assertion(format!(
-                "Tool Library canonical profile mismatch: kind={:?}, taper={:?}, upper={:.4}",
-                prof.cutter_kind, prof.taper_half_angle_deg, prof.upper_diameter_mm
-            )));
-        }
+        ensure_step!(
+            !(prof.cutter_kind != CutterKind::TaperedBallEndmill
+                || prof
+                    .taper_half_angle_deg
+                    .is_none_or(|a| (a - taper_deg).abs() > 0.1)
+                || prof.upper_diameter_mm <= prof.tip_diameter_mm.unwrap_or(0.0)),
+            "Tool Library canonical profile mismatch: kind={:?}, taper={:?}, upper={:.4}",
+            prof.cutter_kind,
+            prof.taper_half_angle_deg,
+            prof.upper_diameter_mm
+        );
     }
     verify_tool_library_taper_and_upper_dia(&obs, taper_deg)
 }
@@ -250,52 +238,41 @@ fn when_set_engraving_angle_in_tool_library(
 pub fn verify_2d_schematic_profile_parity(
     obs: &P49VisualProfileParityObs,
 ) -> Result<(), StepError> {
-    if obs.selected_tool.is_none() || obs.schematic_station_count < 2 {
-        return Err(StepError::Assertion(format!(
-            "2D cutter schematic missing stations (count={})",
-            obs.schematic_station_count
-        )));
-    }
-    if !obs.max_schematic_deviation_mm.is_finite() || obs.max_schematic_deviation_mm > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "2D cutter schematic deviated by {:.5} mm (max allowed 0.01 mm)",
-            obs.max_schematic_deviation_mm
-        )));
-    }
+    ensure_step!(
+        !obs.selected_tool.is_none() && obs.schematic_station_count >= 2,
+        "2D cutter schematic missing stations (count={})",
+        obs.schematic_station_count
+    );
+    ensure_step!(
+        obs.max_schematic_deviation_mm.is_finite() && obs.max_schematic_deviation_mm <= 0.01,
+        "2D cutter schematic deviated by {:.5} mm (max allowed 0.01 mm)",
+        obs.max_schematic_deviation_mm
+    );
     Ok(())
 }
 
 pub fn verify_3d_mesh_profile_parity(obs: &P49VisualProfileParityObs) -> Result<(), StepError> {
-    if obs.selected_tool.is_none() || obs.mesh_vertex_count == 0 || obs.mesh_triangle_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "3D viewport cutter mesh is empty (verts={}, tris={})",
-            obs.mesh_vertex_count, obs.mesh_triangle_count
-        )));
-    }
-    if !obs.max_mesh_deviation_mm.is_finite() || obs.max_mesh_deviation_mm > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "3D viewport cutter mesh deviated by {:.5} mm (max allowed 0.01 mm)",
-            obs.max_mesh_deviation_mm
-        )));
-    }
+    ensure_step!(
+        !obs.selected_tool.is_none() && obs.mesh_vertex_count != 0 && obs.mesh_triangle_count != 0,
+        "3D viewport cutter mesh is empty (verts={}, tris={})",
+        obs.mesh_vertex_count,
+        obs.mesh_triangle_count
+    );
+    ensure_step!(
+        obs.max_mesh_deviation_mm.is_finite() && obs.max_mesh_deviation_mm <= 0.01,
+        "3D viewport cutter mesh deviated by {:.5} mm (max allowed 0.01 mm)",
+        obs.max_mesh_deviation_mm
+    );
     Ok(())
 }
 
 fn then_2d_schematic_matches_profile_within_001mm(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .tapered_cutters
-        .gui_visual_parity
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.gui_visual_parity".to_string()))?;
+    let obs = require_state!(world.tapered_cutters.gui_visual_parity.as_ref());
     verify_2d_schematic_profile_parity(obs)
 }
 
 fn then_3d_mesh_matches_profile_within_001mm(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .tapered_cutters
-        .gui_visual_parity
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.gui_visual_parity".to_string()))?;
+    let obs = require_state!(world.tapered_cutters.gui_visual_parity.as_ref());
     verify_3d_mesh_profile_parity(obs)
 }
 
@@ -355,15 +332,10 @@ pub fn verify_backplot_tapered_ball_override(
     obs: &P49BackplotOverrideObs,
     expected_taper_deg: f64,
 ) -> Result<(), StepError> {
-    let tool = obs
-        .override_tool
-        .as_ref()
-        .or(obs.effective_tool.as_ref())
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "Backplot Inspector has no active tapered-ball override".to_string(),
-            )
-        })?;
+    let tool = require_step!(
+        obs.override_tool.as_ref().or(obs.effective_tool.as_ref()),
+        "Backplot Inspector has no active tapered-ball override"
+    );
     let actual_taper = match tool.geometry {
         CutterGeometry::TaperedBallEndmill {
             taper_angle_deg, ..
@@ -375,43 +347,41 @@ pub fn verify_backplot_tapered_ball_override(
             )));
         }
     };
-    if (actual_taper - expected_taper_deg).abs() > 0.1 {
-        return Err(StepError::Assertion(format!(
-            "Backplot Inspector tapered-ball override angle {actual_taper:.3} deg does not match expected {expected_taper_deg:.3} deg"
-        )));
-    }
+    ensure_approx_eq!(
+        actual_taper,
+        expected_taper_deg,
+        0.1,
+        "Backplot Inspector tapered-ball override angle {actual_taper:.3} deg does not match expected {expected_taper_deg:.3} deg"
+    );
     let has_taper_label = obs
         .rendered_texts
         .iter()
         .any(|t| t.contains("Taper (deg):") || t.contains("Tapered Ball"));
-    if !has_taper_label {
-        return Err(StepError::Assertion(
-            "Backplot Inspector rendered UI did not display Tapered Ball override controls"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        has_taper_label,
+        "Backplot Inspector rendered UI did not display Tapered Ball override controls"
+    );
     Ok(())
 }
 
 pub fn verify_backplot_inspector_stability(obs: &P49BackplotOverrideObs) -> Result<(), StepError> {
-    if obs.frames_checked < 8 {
-        return Err(StepError::Assertion(format!(
-            "Backplot Inspector stability checked only {} frames (expected >= 8)",
-            obs.frames_checked
-        )));
-    }
-    if obs.max_width_drift_px > 1.0 || obs.max_height_drift_px > 1.0 {
-        return Err(StepError::Assertion(format!(
-            "Backplot Inspector drifted beyond 1 px across {} frames: dw={:.2} px, dh={:.2} px",
-            obs.frames_checked, obs.max_width_drift_px, obs.max_height_drift_px
-        )));
-    }
-    if !obs.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "Backplot Inspector rendered forbidden exotic glyphs: {}",
-            obs.exotic_glyph_violations.join("; ")
-        )));
-    }
+    ensure_step!(
+        obs.frames_checked >= 8,
+        "Backplot Inspector stability checked only {} frames (expected >= 8)",
+        obs.frames_checked
+    );
+    ensure_step!(
+        obs.max_width_drift_px <= 1.0 && obs.max_height_drift_px <= 1.0,
+        "Backplot Inspector drifted beyond 1 px across {} frames: dw={:.2} px, dh={:.2} px",
+        obs.frames_checked,
+        obs.max_width_drift_px,
+        obs.max_height_drift_px
+    );
+    ensure_step!(
+        obs.exotic_glyph_violations.is_empty(),
+        "Backplot Inspector rendered forbidden exotic glyphs: {}",
+        obs.exotic_glyph_violations.join("; ")
+    );
     Ok(())
 }
 
@@ -421,11 +391,7 @@ fn then_backplot_displays_tapered_ball_override(
 ) -> Result<(), StepError> {
     let taper_deg = args.var_num("taper_deg")?;
     let (obs, tool_opt) = {
-        let obs = world
-            .tapered_cutters
-            .gui_backplot_override
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("p49.gui_backplot_override".to_string()))?;
+        let obs = require_state!(world.tapered_cutters.gui_backplot_override.as_ref());
         let t = obs
             .override_tool
             .as_ref()
@@ -439,25 +405,20 @@ fn then_backplot_displays_tapered_ball_override(
             "gui_backplot.profile_taper_deg",
             format!("{:?}", prof.taper_half_angle_deg),
         );
-        if prof.cutter_kind != CutterKind::TaperedBallEndmill
-            || prof
-                .taper_half_angle_deg
-                .is_none_or(|a| (a - taper_deg).abs() > 0.1)
-        {
-            return Err(StepError::Assertion(format!(
-                "Backplot override canonical profile mismatch: kind={:?}, taper={:?}",
-                prof.cutter_kind, prof.taper_half_angle_deg
-            )));
-        }
+        ensure_step!(
+            !(prof.cutter_kind != CutterKind::TaperedBallEndmill
+                || prof
+                    .taper_half_angle_deg
+                    .is_none_or(|a| (a - taper_deg).abs() > 0.1)),
+            "Backplot override canonical profile mismatch: kind={:?}, taper={:?}",
+            prof.cutter_kind,
+            prof.taper_half_angle_deg
+        );
     }
     verify_backplot_tapered_ball_override(&obs, taper_deg)
 }
 
 fn then_backplot_inspector_stays_within_1px_drift(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .tapered_cutters
-        .gui_backplot_override
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.gui_backplot_override".to_string()))?;
+    let obs = require_state!(world.tapered_cutters.gui_backplot_override.as_ref());
     verify_backplot_inspector_stability(obs)
 }

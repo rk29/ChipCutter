@@ -73,12 +73,12 @@ pub(super) fn when_import_second_part_model(world: &mut BddWorld) -> Result<(), 
 pub fn verify_second_part_effective_excluded(
     obs: &P50SecondPartImportObs,
 ) -> Result<(), StepError> {
-    if obs.effective_included != Some(false) {
-        return Err(StepError::Assertion(format!(
-            "expected effective setup part resolution for '{}' to be Some(false) (excluded), got {:?}",
-            obs.second_model_id, obs.effective_included
-        )));
-    }
+    ensure_step!(
+        obs.effective_included == Some(false),
+        "expected effective setup part resolution for '{}' to be Some(false) (excluded), got {:?}",
+        obs.second_model_id,
+        obs.effective_included
+    );
     Ok(())
 }
 
@@ -87,34 +87,26 @@ pub fn verify_second_part_effective_excluded(
 pub fn verify_second_part_placement_list_excluded(
     obs: &P50SecondPartImportObs,
 ) -> Result<(), StepError> {
-    if obs.placement_list_included != Some(false) {
-        return Err(StepError::Assertion(format!(
-            "expected setup part placement list for '{}' to show Some(false) (excluded), got {:?}",
-            obs.second_model_id, obs.placement_list_included
-        )));
-    }
+    ensure_step!(
+        obs.placement_list_included == Some(false),
+        "expected setup part placement list for '{}' to show Some(false) (excluded), got {:?}",
+        obs.second_model_id,
+        obs.placement_list_included
+    );
     Ok(())
 }
 
 pub(super) fn then_effective_resolution_marks_second_excluded(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let obs = world
-        .cross_surface_parity
-        .second_part_import
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.second_part_import".to_string()))?;
+    let obs = require_state!(world.cross_surface_parity.second_part_import.as_ref());
     verify_second_part_effective_excluded(obs)
 }
 
 pub(super) fn then_placement_list_shows_second_excluded(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let obs = world
-        .cross_surface_parity
-        .second_part_import
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.second_part_import".to_string()))?;
+    let obs = require_state!(world.cross_surface_parity.second_part_import.as_ref());
     verify_second_part_placement_list_excluded(obs)
 }
 
@@ -158,11 +150,10 @@ pub fn verify_added_tool_cutter_kind(
 ) -> Result<(), StepError> {
     let expected_label = expected.to_cutter_kind().label();
     let actual_label = tool.geometry.kind_label();
-    if actual_label != expected_label {
-        return Err(StepError::Assertion(format!(
-            "expected added project tool cutter kind '{expected_label}', got '{actual_label}'"
-        )));
-    }
+    ensure_step!(
+        actual_label == expected_label,
+        "expected added project tool cutter kind '{expected_label}', got '{actual_label}'"
+    );
     Ok(())
 }
 
@@ -171,11 +162,10 @@ pub fn verify_added_tool_cutter_kind(
 #[cfg(test)]
 pub fn verify_added_tool_diameter(tool: &Tool, expected_dia_mm: f64) -> Result<(), StepError> {
     let actual = tool.geometry.cutting_diameter_mm();
-    if !actual.is_finite() || (actual - expected_dia_mm).abs() > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "added tool diameter {actual:.4} mm deviates from expected {expected_dia_mm:.4} mm (> 0.01 mm)"
-        )));
-    }
+    ensure_step!(
+        actual.is_finite() && (actual - expected_dia_mm).abs() <= 0.01,
+        "added tool diameter {actual:.4} mm deviates from expected {expected_dia_mm:.4} mm (> 0.01 mm)"
+    );
     Ok(())
 }
 
@@ -204,11 +194,10 @@ pub fn verify_micro_bull_nose_corner_radius(
         }
     };
     let half = 0.5 * micro_dia_mm;
-    if !cr.is_finite() || cr <= 0.0 || cr >= half {
-        return Err(StepError::Assertion(format!(
-            "micro bull-nose corner radius {cr:.4} mm must be strictly in (0, {half:.4}) mm"
-        )));
-    }
+    ensure_step!(
+        cr.is_finite() && cr > 0.0 && cr < half,
+        "micro bull-nose corner radius {cr:.4} mm must be strictly in (0, {half:.4}) mm"
+    );
     Ok(())
 }
 
@@ -216,23 +205,23 @@ pub(super) fn then_added_tool_has_cutter_kind(
     world: &mut BddWorld,
     cutter: DefaultCutterKind,
 ) -> Result<(), StepError> {
-    let tid = world
-        .cross_surface_parity
-        .added_default_tool
-        .as_ref()
-        .map(|t| t.id.0.clone())
-        .ok_or_else(|| StepError::MissingState("p50.added_default_tool".into()))?;
+    let tid = require_state!(
+        world
+            .cross_surface_parity
+            .added_default_tool
+            .as_ref()
+            .map(|t| t.id.0.clone())
+    );
     let rep = world
         .query_with_driver(|drv, env| drv.query_tool_profile(env, &tid, &[]))?
         .map_err(|e| StepError::Assertion(format!("query_tool_profile('{tid}') failed: {e}")))?;
     world.record_observation("p50.tool_kind", rep.cutter_kind.label());
-    if rep.cutter_kind != cutter.to_cutter_kind() {
-        return Err(StepError::Assertion(format!(
-            "expected cutter kind '{}', got '{}'",
-            cutter.to_cutter_kind().label(),
-            rep.cutter_kind.label()
-        )));
-    }
+    ensure_step!(
+        rep.cutter_kind == cutter.to_cutter_kind(),
+        "expected cutter kind '{}', got '{}'",
+        cutter.to_cutter_kind().label(),
+        rep.cutter_kind.label()
+    );
     Ok(())
 }
 
@@ -241,33 +230,29 @@ pub(super) fn then_added_tool_has_diameter(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let dia = args.var_num("dia")?;
-    let tid = world
-        .cross_surface_parity
-        .added_default_tool
-        .as_ref()
-        .map(|t| t.id.0.clone())
-        .ok_or_else(|| StepError::MissingState("p50.added_default_tool".into()))?;
+    let tid = require_state!(
+        world
+            .cross_surface_parity
+            .added_default_tool
+            .as_ref()
+            .map(|t| t.id.0.clone())
+    );
     let rep = world
         .query_with_driver(|drv, env| drv.query_tool_profile(env, &tid, &[]))?
         .map_err(|e| StepError::Assertion(format!("query_tool_profile('{tid}') failed: {e}")))?;
     world.record_observation("p50.tool_dia_mm", format!("{:.4}", rep.cutting_diameter_mm));
-    if !rep.cutting_diameter_mm.is_finite() || (rep.cutting_diameter_mm - dia).abs() > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "added tool diameter {:.4} mm deviates from expected {dia:.4} mm (> 0.01 mm)",
-            rep.cutting_diameter_mm
-        )));
-    }
+    ensure_step!(
+        rep.cutting_diameter_mm.is_finite() && (rep.cutting_diameter_mm - dia).abs() <= 0.01,
+        "added tool diameter {:.4} mm deviates from expected {dia:.4} mm (> 0.01 mm)",
+        rep.cutting_diameter_mm
+    );
     Ok(())
 }
 
 pub(super) fn then_tool_validation_accepts_added_tool(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let tool = world
-        .cross_surface_parity
-        .added_default_tool
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.added_default_tool".to_string()))?;
+    let tool = require_state!(world.cross_surface_parity.added_default_tool.as_ref());
     verify_tool_validates_cleanly(tool)
 }
 
@@ -276,28 +261,27 @@ pub(super) fn then_added_micro_bull_nose_corner_radius_valid(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let micro_dia = args.var_num("micro_dia")?;
-    let tid = world
-        .cross_surface_parity
-        .added_default_tool
-        .as_ref()
-        .map(|t| t.id.0.clone())
-        .ok_or_else(|| StepError::MissingState("p50.added_default_tool".into()))?;
+    let tid = require_state!(
+        world
+            .cross_surface_parity
+            .added_default_tool
+            .as_ref()
+            .map(|t| t.id.0.clone())
+    );
     let rep = world
         .query_with_driver(|drv, env| drv.query_tool_profile(env, &tid, &[]))?
         .map_err(|e| StepError::Assertion(format!("query_tool_profile('{tid}') failed: {e}")))?;
-    let cr = rep.corner_radius_mm.ok_or_else(|| {
-        StepError::Assertion(format!(
-            "expected BullNoseEndmill corner_radius_mm, got {}",
-            rep.cutter_kind.label()
-        ))
-    })?;
+    let cr = require_step!(
+        rep.corner_radius_mm,
+        "expected BullNoseEndmill corner_radius_mm, got {}",
+        rep.cutter_kind.label()
+    );
     world.record_observation("p50.micro_bull_corner_r_mm", format!("{cr:.4}"));
-    if !cr.is_finite() || cr <= 0.0 || cr >= 0.5 * micro_dia {
-        return Err(StepError::Assertion(format!(
-            "micro bull-nose corner radius {cr:.4} mm must be strictly in (0, {:.4}) mm",
-            0.5 * micro_dia
-        )));
-    }
+    ensure_step!(
+        cr.is_finite() && cr > 0.0 && cr < 0.5 * micro_dia,
+        "micro bull-nose corner radius {cr:.4} mm must be strictly in (0, {:.4}) mm",
+        0.5 * micro_dia
+    );
     Ok(())
 }
 
@@ -362,10 +346,7 @@ pub(super) fn when_set_operation_stepover(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let stepover = args.var_num("stepover")?;
-    let strategy = world
-        .cross_surface_parity
-        .stepover_strategy
-        .ok_or_else(|| StepError::MissingState("p50.stepover_strategy".to_string()))?;
+    let strategy = require_state!(world.cross_surface_parity.stepover_strategy);
     let setup_idx = world.active_setup_idx;
     let outcome =
         world.dispatch_cross_surface_parity(CrossSurfaceParityRequest::SetOperationStepover {
@@ -398,16 +379,14 @@ pub fn verify_effective_stepover_persisted(
     expected_mm: f64,
     strategy: StepoverStrategyKind,
 ) -> Result<(), StepError> {
-    let actual = observed_mm.ok_or_else(|| {
-        StepError::Assertion(format!(
-            "{strategy:?} operation did not record an effective stepover value"
-        ))
-    })?;
-    if !actual.is_finite() || (actual - expected_mm).abs() > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "{strategy:?} effective stepover {actual:.4} mm does not match requested {expected_mm:.4} mm"
-        )));
-    }
+    let actual = require_step!(
+        observed_mm,
+        "{strategy:?} operation did not record an effective stepover value"
+    );
+    ensure_step!(
+        actual.is_finite() && (actual - expected_mm).abs() <= 0.01,
+        "{strategy:?} effective stepover {actual:.4} mm does not match requested {expected_mm:.4} mm"
+    );
     Ok(())
 }
 
@@ -465,17 +444,15 @@ pub fn verify_invalid_param_rejected(
     rej: &P50ParamRejectOutcome,
     expected_kind: InvalidCamParamKind,
 ) -> Result<(), StepError> {
-    if !rej.rejected {
-        return Err(StepError::Assertion(format!(
-            "invalid {expected_kind:?} parameter was unexpectedly accepted"
-        )));
-    }
-    if rej.kind != expected_kind {
-        return Err(StepError::Assertion(format!(
-            "expected rejection for {expected_kind:?}, got {:?}",
-            rej.kind
-        )));
-    }
+    ensure_step!(
+        rej.rejected,
+        "invalid {expected_kind:?} parameter was unexpectedly accepted"
+    );
+    ensure_step!(
+        rej.kind == expected_kind,
+        "expected rejection for {expected_kind:?}, got {:?}",
+        rej.kind
+    );
     let low = rej.error_message.to_ascii_lowercase();
     let matches_reason = match expected_kind {
         InvalidCamParamKind::StockAnchor => {
@@ -494,12 +471,11 @@ pub fn verify_invalid_param_rejected(
             low.contains("rpm") || low.contains("spindle") || low.contains("positive")
         }
     };
-    if !matches_reason {
-        return Err(StepError::Assertion(format!(
-            "rejection error for {expected_kind:?} did not identify the parse error: '{}'",
-            rej.error_message
-        )));
-    }
+    ensure_step!(
+        matches_reason,
+        "rejection error for {expected_kind:?} did not identify the parse error: '{}'",
+        rej.error_message
+    );
     Ok(())
 }
 
@@ -514,10 +490,6 @@ pub(super) fn then_param_validation_rejects_parse_error(
             "mismatched input_kind ({input_kind:?}) vs error_kind ({error_kind:?})"
         )));
     }
-    let rej = world
-        .cross_surface_parity
-        .invalid_param_reject
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.invalid_param_reject".to_string()))?;
+    let rej = require_state!(world.cross_surface_parity.invalid_param_reject.as_ref());
     verify_invalid_param_rejected(rej, error_kind)
 }

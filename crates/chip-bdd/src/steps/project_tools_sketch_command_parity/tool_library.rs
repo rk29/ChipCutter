@@ -134,10 +134,7 @@ pub fn register(reg: &mut StepRegistry) {
 }
 
 fn find_roughing_tool_id(project: &ProjectDocument) -> Result<String, StepError> {
-    let setup0 = project
-        .setups
-        .first()
-        .ok_or_else(|| StepError::MissingState("setup 0".to_string()))?;
+    let setup0 = require_state!(project.setups.first(), "setup 0");
     setup0
         .operations
         .iter()
@@ -159,13 +156,8 @@ fn find_roughing_tool_id(project: &ProjectDocument) -> Result<String, StepError>
 fn given_vcarve_sharing_larger_flat_as_clearing(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let (setup_id, shared_flat_id) = {
-        let proj = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let setup = proj
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+        let proj = world.require_project()?;
+        let setup = require_state!(proj.setups.get(setup_idx), "setup #{setup_idx}");
         let flat_id = find_roughing_tool_id(proj)?;
         (setup.id.clone(), flat_id)
     };
@@ -271,9 +263,7 @@ fn given_global_copy_has_flute_length(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let flute_len = args.var_num("flute_len")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     let tid = world
         .project_tools_sketch_commands
         .larger_flat_tool_id
@@ -299,11 +289,12 @@ fn given_global_copy_has_flute_length(
 
 fn given_vcarve_clearing_cutter_force_removed(world: &mut BddWorld) -> Result<(), StepError> {
     world.prefix_cache_eligible = false;
-    let clearing_tid = world
-        .project_tools_sketch_commands
-        .vcarve_clearing_tool_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("vcarve_clearing_tool_id".to_string()))?;
+    let clearing_tid = require_state!(
+        world
+            .project_tools_sketch_commands
+            .vcarve_clearing_tool_id
+            .clone()
+    );
     let _ = world.dispatch_project_tools_sketch_command(
         ProjectToolsSketchCommandRequest::ForceRemoveProjectTool {
             tool_id: clearing_tid,
@@ -340,11 +331,12 @@ fn when_update_larger_flat_diameter(
 ) -> Result<(), StepError> {
     sync_shared_op_cursors(world);
     let dia = args.var_num("dia")?;
-    let tid = world
-        .project_tools_sketch_commands
-        .larger_flat_tool_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("larger_flat_tool_id".to_string()))?;
+    let tid = require_state!(
+        world
+            .project_tools_sketch_commands
+            .larger_flat_tool_id
+            .clone()
+    );
     let _ = world.dispatch_project_tools_sketch_command(
         ProjectToolsSketchCommandRequest::UpdateProjectToolDiameter {
             tool_id: tid,
@@ -356,11 +348,12 @@ fn when_update_larger_flat_diameter(
 
 fn when_sync_embedded_cutters_from_global(world: &mut BddWorld) -> Result<(), StepError> {
     sync_shared_op_cursors(world);
-    let global_tool = world
-        .project_tools_sketch_commands
-        .global_tool_override
-        .clone()
-        .ok_or_else(|| StepError::MissingState("global_tool_override".to_string()))?;
+    let global_tool = require_state!(
+        world
+            .project_tools_sketch_commands
+            .global_tool_override
+            .clone()
+    );
     let _ = world.dispatch_project_tools_sketch_command(
         ProjectToolsSketchCommandRequest::SyncProjectToolsFromGlobal {
             global_tool: Box::new(global_tool),
@@ -372,11 +365,12 @@ fn when_sync_embedded_cutters_from_global(world: &mut BddWorld) -> Result<(), St
 
 fn when_force_remove_vcarve_clearing_cutter(world: &mut BddWorld) -> Result<(), StepError> {
     sync_shared_op_cursors(world);
-    let clearing_tid = world
-        .project_tools_sketch_commands
-        .vcarve_clearing_tool_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("vcarve_clearing_tool_id".to_string()))?;
+    let clearing_tid = require_state!(
+        world
+            .project_tools_sketch_commands
+            .vcarve_clearing_tool_id
+            .clone()
+    );
     let _ = world.dispatch_project_tools_sketch_command(
         ProjectToolsSketchCommandRequest::ForceRemoveProjectTool {
             tool_id: clearing_tid,
@@ -400,9 +394,7 @@ fn when_upsert_material_preset_on_roughing_cutter(
     let rpm = args.var_int("rpm")? as f64;
     let feed = args.var_num("feed")?;
     let (tool_id, preset_id) = {
-        let proj = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let proj = world.require_project()?;
         let tid = find_roughing_tool_id(proj)?;
         let pid = proj
             .setups
@@ -459,9 +451,7 @@ fn when_submit_invalid_tool_library_fault(
     fault: ToolLibraryFault,
 ) -> Result<(), StepError> {
     let primary_tool_id = {
-        let proj = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let proj = world.require_project()?;
         find_roughing_tool_id(proj)?
     };
     let clearing_tool_id = world
@@ -495,28 +485,18 @@ fn then_project_contains_added_cutter_dia(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected_dia = args.var_num("dia")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tid = world
-        .project_tools_sketch_commands
-        .added_tool_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("added_tool_id".to_string()))?;
+    let proj = world.require_project()?;
+    let tid = require_state!(world.project_tools_sketch_commands.added_tool_id.as_deref());
     verify_project_tool_diameter(proj, tid, expected_dia)
 }
 
 fn then_project_tool_library_sorted(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_project_tools_sorted(proj)
 }
 
 fn then_unrelated_facing_op_clean(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_facing_op_up_to_date(proj, 0)
 }
 
@@ -525,21 +505,18 @@ fn then_larger_flat_diameter_equals(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected_dia = args.var_num("dia")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tid = world
-        .project_tools_sketch_commands
-        .larger_flat_tool_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("larger_flat_tool_id".to_string()))?;
+    let proj = world.require_project()?;
+    let tid = require_state!(
+        world
+            .project_tools_sketch_commands
+            .larger_flat_tool_id
+            .as_deref()
+    );
     verify_project_tool_diameter(proj, tid, expected_dia)
 }
 
 fn then_vcarve_op_flagged_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_vcarve_op_dirty(proj, 0)
 }
 
@@ -548,57 +525,51 @@ fn then_larger_flat_flute_len_equals(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected_flute = args.var_num("flute_len")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tid = world
-        .project_tools_sketch_commands
-        .larger_flat_tool_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("larger_flat_tool_id".to_string()))?;
+    let proj = world.require_project()?;
+    let tid = require_state!(
+        world
+            .project_tools_sketch_commands
+            .larger_flat_tool_id
+            .as_deref()
+    );
     verify_project_tool_flute_length(proj, tid, expected_flute)
 }
 
 fn then_removed_clearing_cutter_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tid = world
-        .project_tools_sketch_commands
-        .vcarve_clearing_tool_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("vcarve_clearing_tool_id".to_string()))?;
+    let proj = world.require_project()?;
+    let tid = require_state!(
+        world
+            .project_tools_sketch_commands
+            .vcarve_clearing_tool_id
+            .as_deref()
+    );
     verify_tool_absent_from_project(proj, tid)
 }
 
 fn then_vcarve_has_no_clearing_cutter(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_vcarve_clearing_tool_is(proj, 0, None)
 }
 
 fn then_unused_ball_nose_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tid = world
-        .project_tools_sketch_commands
-        .unused_ball_tool_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("unused_ball_tool_id".to_string()))?;
+    let proj = world.require_project()?;
+    let tid = require_state!(
+        world
+            .project_tools_sketch_commands
+            .unused_ball_tool_id
+            .as_deref()
+    );
     verify_tool_absent_from_project(proj, tid)
 }
 
 fn then_project_retains_vcarve_clearing_cutter(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tid = world
-        .project_tools_sketch_commands
-        .vcarve_clearing_tool_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("vcarve_clearing_tool_id".to_string()))?;
+    let proj = world.require_project()?;
+    let tid = require_state!(
+        world
+            .project_tools_sketch_commands
+            .vcarve_clearing_tool_id
+            .as_deref()
+    );
     verify_tool_present_in_project(proj, tid)
 }
 
@@ -608,19 +579,19 @@ fn then_roughing_cutter_stores_preset(
 ) -> Result<(), StepError> {
     let expected_rpm = args.var_int("rpm")? as f64;
     let expected_feed = args.var_num("feed")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tid = world
-        .project_tools_sketch_commands
-        .larger_flat_tool_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("larger_flat_tool_id".to_string()))?;
-    let pid = world
-        .project_tools_sketch_commands
-        .upserted_preset_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("upserted_preset_id".to_string()))?;
+    let proj = world.require_project()?;
+    let tid = require_state!(
+        world
+            .project_tools_sketch_commands
+            .larger_flat_tool_id
+            .as_deref()
+    );
+    let pid = require_state!(
+        world
+            .project_tools_sketch_commands
+            .upserted_preset_id
+            .as_deref()
+    );
     verify_tool_preset_rpm_and_feed(proj, tid, pid, expected_rpm, expected_feed)
 }
 
@@ -628,32 +599,33 @@ fn then_tool_library_fault_rejected(
     world: &mut BddWorld,
     fault: ToolLibraryFault,
 ) -> Result<(), StepError> {
-    let obs = world
-        .project_tools_sketch_commands
-        .last_tool_library_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_tool_library_fault".to_string()))?;
+    let obs = require_state!(
+        world
+            .project_tools_sketch_commands
+            .last_tool_library_fault
+            .as_ref()
+    );
     verify_tool_library_fault_rejected(obs, fault)
 }
 
 fn then_tool_library_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .project_tools_sketch_commands
-        .last_tool_library_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_tool_library_fault".to_string()))?;
+    let obs = require_state!(
+        world
+            .project_tools_sketch_commands
+            .last_tool_library_fault
+            .as_ref()
+    );
     verify_tool_library_unchanged(obs)
 }
 
 fn then_vcarve_references_restored_clearing_cutter(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tid = world
-        .project_tools_sketch_commands
-        .vcarve_clearing_tool_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("vcarve_clearing_tool_id".to_string()))?;
+    let proj = world.require_project()?;
+    let tid = require_state!(
+        world
+            .project_tools_sketch_commands
+            .vcarve_clearing_tool_id
+            .as_deref()
+    );
     verify_vcarve_clearing_tool_is(proj, 0, Some(tid))
 }
 
@@ -669,11 +641,12 @@ pub fn verify_project_tool_diameter(
         .tool(&ToolId(tool_id.to_string()))
         .ok_or_else(|| StepError::Assertion(format!("tool '{tool_id}' missing from project")))?;
     let actual = tool.geometry.cutting_diameter_mm();
-    if (actual - expected_dia_mm).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "tool '{tool_id}' diameter {actual:.4} mm != expected {expected_dia_mm:.4} mm"
-        )));
-    }
+    ensure_approx_eq!(
+        actual,
+        expected_dia_mm,
+        TOL_MM,
+        "tool '{tool_id}' diameter {actual:.4} mm != expected {expected_dia_mm:.4} mm"
+    );
     Ok(())
 }
 
@@ -687,11 +660,12 @@ pub fn verify_project_tool_flute_length(
         .tool(&ToolId(tool_id.to_string()))
         .ok_or_else(|| StepError::Assertion(format!("tool '{tool_id}' missing from project")))?;
     let actual = tool.geometry.flute_length_mm();
-    if (actual - expected_flute_mm).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "tool '{tool_id}' flute length {actual:.4} mm != expected {expected_flute_mm:.4} mm"
-        )));
-    }
+    ensure_approx_eq!(
+        actual,
+        expected_flute_mm,
+        TOL_MM,
+        "tool '{tool_id}' flute length {actual:.4} mm != expected {expected_flute_mm:.4} mm"
+    );
     Ok(())
 }
 
@@ -700,12 +674,14 @@ pub fn verify_project_tools_sorted(project: &ProjectDocument) -> Result<(), Step
     for win in project.tools.windows(2) {
         let a = (&win[0].tool_number, &win[0].id);
         let b = (&win[1].tool_number, &win[1].id);
-        if a > b {
-            return Err(StepError::Assertion(format!(
-                "project tool library is out of deterministic sorted order: (T{}, '{}') precedes (T{}, '{}')",
-                win[0].tool_number, win[0].id.0, win[1].tool_number, win[1].id.0
-            )));
-        }
+        ensure_step!(
+            a <= b,
+            "project tool library is out of deterministic sorted order: (T{}, '{}') precedes (T{}, '{}')",
+            win[0].tool_number,
+            win[0].id.0,
+            win[1].tool_number,
+            win[1].id.0
+        );
     }
     Ok(())
 }
@@ -724,12 +700,12 @@ pub fn verify_facing_op_up_to_date(
                 .find(|o| o.kind == OperationKind::Facing)
         })
         .ok_or_else(|| StepError::Assertion(format!("facing op missing in setup #{setup_idx}")))?;
-    if !matches!(op.runtime_status, OperationStatus::Clean) {
-        return Err(StepError::Assertion(format!(
-            "unrelated facing op '{}' expected Clean (up to date), found {:?}",
-            op.id, op.runtime_status
-        )));
-    }
+    ensure_step!(
+        matches!(op.runtime_status, OperationStatus::Clean),
+        "unrelated facing op '{}' expected Clean (up to date), found {:?}",
+        op.id,
+        op.runtime_status
+    );
     Ok(())
 }
 
@@ -755,11 +731,10 @@ pub fn verify_tool_present_in_project(
     project: &ProjectDocument,
     tool_id: &str,
 ) -> Result<(), StepError> {
-    if project.tool(&ToolId(tool_id.to_string())).is_none() {
-        return Err(StepError::Assertion(format!(
-            "expected tool '{tool_id}' to remain in project tool library, but it is absent"
-        )));
-    }
+    ensure_step!(
+        !project.tool(&ToolId(tool_id.to_string())).is_none(),
+        "expected tool '{tool_id}' to remain in project tool library, but it is absent"
+    );
     Ok(())
 }
 
@@ -779,12 +754,11 @@ pub fn verify_vcarve_clearing_tool_is(
         })
         .ok_or_else(|| StepError::Assertion(format!("V-Carve op missing in setup #{setup_idx}")))?;
     let actual = op.clearing_tool_id().map(|t| t.0.as_str());
-    if actual != expected_clearing_id {
-        return Err(StepError::Assertion(format!(
-            "V-Carve '{}' clearing_tool_id {actual:?} != expected {expected_clearing_id:?}",
-            op.id
-        )));
-    }
+    ensure_step!(
+        actual == expected_clearing_id,
+        "V-Carve '{}' clearing_tool_id {actual:?} != expected {expected_clearing_id:?}",
+        op.id
+    );
     Ok(())
 }
 
@@ -799,21 +773,17 @@ pub fn verify_tool_preset_rpm_and_feed(
     let tool = project
         .tool(&ToolId(tool_id.to_string()))
         .ok_or_else(|| StepError::Assertion(format!("tool '{tool_id}' missing from project")))?;
-    let preset = tool
-        .presets
-        .iter()
-        .find(|p| p.id == preset_id)
-        .ok_or_else(|| {
-            StepError::Assertion(format!("preset '{preset_id}' missing on tool '{tool_id}'"))
-        })?;
-    if (preset.spindle_rpm - expected_rpm).abs() > 1.0
-        || (preset.cutting_feed_mm_min - expected_feed_mm_min).abs() > 1.0
-    {
-        return Err(StepError::Assertion(format!(
-            "preset '{preset_id}' on '{tool_id}' has ({:.1} RPM, {:.1} mm/min) != expected ({expected_rpm:.1} RPM, {expected_feed_mm_min:.1} mm/min)",
-            preset.spindle_rpm, preset.cutting_feed_mm_min
-        )));
-    }
+    let preset = require_step!(
+        tool.presets.iter().find(|p| p.id == preset_id),
+        "preset '{preset_id}' missing on tool '{tool_id}'"
+    );
+    ensure_step!(
+        (preset.spindle_rpm - expected_rpm).abs() <= 1.0
+            && (preset.cutting_feed_mm_min - expected_feed_mm_min).abs() <= 1.0,
+        "preset '{preset_id}' on '{tool_id}' has ({:.1} RPM, {:.1} mm/min) != expected ({expected_rpm:.1} RPM, {expected_feed_mm_min:.1} mm/min)",
+        preset.spindle_rpm,
+        preset.cutting_feed_mm_min
+    );
     Ok(())
 }
 
@@ -822,18 +792,16 @@ pub fn verify_tool_library_fault_rejected(
     obs: &P57ToolLibraryFaultObs,
     expected: ToolLibraryFault,
 ) -> Result<(), StepError> {
-    if obs.fault != expected {
-        return Err(StepError::Assertion(format!(
-            "recorded fault {:?} != expected {expected:?}",
-            obs.fault
-        )));
-    }
-    if !obs.rejected {
-        return Err(StepError::Assertion(format!(
-            "invalid {expected:?} tool library request was NOT rejected: {}",
-            obs.error_message
-        )));
-    }
+    ensure_step!(
+        obs.fault == expected,
+        "recorded fault {:?} != expected {expected:?}",
+        obs.fault
+    );
+    ensure_step!(
+        obs.rejected,
+        "invalid {expected:?} tool library request was NOT rejected: {}",
+        obs.error_message
+    );
     let lower = obs.error_message.to_ascii_lowercase();
     let ok = match expected {
         ToolLibraryFault::DuplicateCutterId => {
@@ -852,24 +820,22 @@ pub fn verify_tool_library_fault_rejected(
                 || lower.contains("no tool matched")
         }
     };
-    if !ok {
-        return Err(StepError::Assertion(format!(
-            "tool fault rejection message '{}' did not match expected {expected:?}",
-            obs.error_message
-        )));
-    }
+    ensure_step!(
+        ok,
+        "tool fault rejection message '{}' did not match expected {expected:?}",
+        obs.error_message
+    );
     Ok(())
 }
 
 /// Verifies `obs.before_tools == obs.after_tools` after a rejected tool library fault.
 pub fn verify_tool_library_unchanged(obs: &P57ToolLibraryFaultObs) -> Result<(), StepError> {
-    if obs.before_tools != obs.after_tools {
-        return Err(StepError::Assertion(format!(
-            "project tool library mutated after rejected {:?} fault ({} -> {} tools)",
-            obs.fault,
-            obs.before_tools.len(),
-            obs.after_tools.len()
-        )));
-    }
+    ensure_step!(
+        obs.before_tools == obs.after_tools,
+        "project tool library mutated after rejected {:?} fault ({} -> {} tools)",
+        obs.fault,
+        obs.before_tools.len(),
+        obs.after_tools.len()
+    );
     Ok(())
 }

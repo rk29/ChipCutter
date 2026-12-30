@@ -59,31 +59,29 @@ fn verify_facing_report_bounds_and_z(
     expected_z: f64,
     label: &str,
 ) -> Result<(), StepError> {
-    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "{label}: produced zero cutting passes"
-        )));
-    }
+    ensure_step!(
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+        "{label}: produced zero cutting passes"
+    );
     let min_z = rep.cutting_bounds_min_wcs[2];
-    if (min_z - expected_z).abs() > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "{label}: cut Z={min_z:.3} mm != expected top allowance Z={expected_z:.3} mm"
-        )));
-    }
+    ensure_approx_eq!(
+        min_z,
+        expected_z,
+        0.05,
+        "{label}: cut Z={min_z:.3} mm != expected top allowance Z={expected_z:.3} mm"
+    );
     let tol = 0.25;
-    if rep.cutting_bounds_min_wcs[0] < -max_allowed_hx - tol
-        || rep.cutting_bounds_max_wcs[0] > max_allowed_hx + tol
-        || rep.cutting_bounds_min_wcs[1] < -max_allowed_hy - tol
-        || rep.cutting_bounds_max_wcs[1] > max_allowed_hy + tol
-    {
-        return Err(StepError::Assertion(format!(
-            "{label}: cutting XY bounds [{:.2}..{:.2}] x [{:.2}..{:.2}] exceeded allowed ±{max_allowed_hx:.2} x ±{max_allowed_hy:.2}",
-            rep.cutting_bounds_min_wcs[0],
-            rep.cutting_bounds_max_wcs[0],
-            rep.cutting_bounds_min_wcs[1],
-            rep.cutting_bounds_max_wcs[1]
-        )));
-    }
+    ensure_step!(
+        rep.cutting_bounds_min_wcs[0] >= -max_allowed_hx - tol
+            && rep.cutting_bounds_max_wcs[0] <= max_allowed_hx + tol
+            && rep.cutting_bounds_min_wcs[1] >= -max_allowed_hy - tol
+            && rep.cutting_bounds_max_wcs[1] <= max_allowed_hy + tol,
+        "{label}: cutting XY bounds [{:.2}..{:.2}] x [{:.2}..{:.2}] exceeded allowed ±{max_allowed_hx:.2} x ±{max_allowed_hy:.2}",
+        rep.cutting_bounds_min_wcs[0],
+        rep.cutting_bounds_max_wcs[0],
+        rep.cutting_bounds_min_wcs[1],
+        rep.cutting_bounds_max_wcs[1]
+    );
     Ok(())
 }
 
@@ -103,24 +101,23 @@ fn then_facing_boundary_envelope_respected(
     let rep = query_toolpath_inspection_ok(world, setup_idx, 0, false)?;
     match case {
         FacingBoundaryCase::StockBoxToolOutside => {
-            if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-                return Err(StepError::Assertion(
-                    "StockBox facing produced zero cuts".to_string(),
-                ));
-            }
+            ensure_step!(
+                rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+                "StockBox facing produced zero cuts"
+            );
             let stock_z = rep.cutting_bounds_min_wcs[2];
-            if (stock_z - target_z).abs() > 0.05 {
-                return Err(StepError::Assertion(format!(
-                    "StockBox facing cut Z={stock_z:.3} != {target_z:.3}"
-                )));
-            }
+            ensure_approx_eq!(
+                stock_z,
+                target_z,
+                0.05,
+                "StockBox facing cut Z={stock_z:.3} != {target_z:.3}"
+            );
             let stock_hx = 0.5 * part_x + side_allow;
-            if rep.cutting_bounds_max_wcs[0] < stock_hx {
-                return Err(StepError::Assertion(format!(
-                    "StockBox ToolOutsideBoundary facing max X {:.2} did not extend beyond stock edge {stock_hx:.2}",
-                    rep.cutting_bounds_max_wcs[0]
-                )));
-            }
+            ensure_step!(
+                rep.cutting_bounds_max_wcs[0] >= stock_hx,
+                "StockBox ToolOutsideBoundary facing max X {:.2} did not extend beyond stock edge {stock_hx:.2}",
+                rep.cutting_bounds_max_wcs[0]
+            );
             Ok(())
         }
         FacingBoundaryCase::ModelSilhouetteToolCenter => verify_facing_report_bounds_and_z(
@@ -156,36 +153,30 @@ fn then_enclosed_pocket_uses_helical_entry(world: &mut BddWorld) -> Result<(), S
     let setup_idx = world.active_setup_idx;
 
     let rep = query_toolpath_inspection_ok(world, setup_idx, 0, false)?;
-    if !rep
-        .detected_entry_modes
-        .contains(&DetectedEntryMode::HelicalRamp)
-    {
-        return Err(StepError::Assertion(format!(
-            "enclosed pocket toolpath missing HelicalRamp entry mode, got {:?}",
-            rep.detected_entry_modes
-        )));
-    }
+    ensure_step!(
+        rep.detected_entry_modes
+            .contains(&DetectedEntryMode::HelicalRamp),
+        "enclosed pocket toolpath missing HelicalRamp entry mode, got {:?}",
+        rep.detected_entry_modes
+    );
     let lim_x = half_w - tool_r + 0.15;
     let lim_y = half_h - tool_r + 0.15;
-    if rep.cutting_bounds_min_wcs[0].abs() > lim_x
-        || rep.cutting_bounds_max_wcs[0].abs() > lim_x
-        || rep.cutting_bounds_min_wcs[1].abs() > lim_y
-        || rep.cutting_bounds_max_wcs[1].abs() > lim_y
-    {
-        return Err(StepError::Assertion(format!(
-            "enclosed pocket cuts [{:.2}..{:.2}]x[{:.2}..{:.2}] exceeded pocket wall clearance ±({lim_x:.2}, {lim_y:.2})",
-            rep.cutting_bounds_min_wcs[0],
-            rep.cutting_bounds_max_wcs[0],
-            rep.cutting_bounds_min_wcs[1],
-            rep.cutting_bounds_max_wcs[1]
-        )));
-    }
-    if !rep.summary.warnings.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "enclosed pocket helical entry emitted unexpected warnings: {:?}",
-            rep.summary.warnings
-        )));
-    }
+    ensure_step!(
+        rep.cutting_bounds_min_wcs[0].abs() <= lim_x
+            && rep.cutting_bounds_max_wcs[0].abs() <= lim_x
+            && rep.cutting_bounds_min_wcs[1].abs() <= lim_y
+            && rep.cutting_bounds_max_wcs[1].abs() <= lim_y,
+        "enclosed pocket cuts [{:.2}..{:.2}]x[{:.2}..{:.2}] exceeded pocket wall clearance ±({lim_x:.2}, {lim_y:.2})",
+        rep.cutting_bounds_min_wcs[0],
+        rep.cutting_bounds_max_wcs[0],
+        rep.cutting_bounds_min_wcs[1],
+        rep.cutting_bounds_max_wcs[1]
+    );
+    ensure_step!(
+        rep.summary.warnings.is_empty(),
+        "enclosed pocket helical entry emitted unexpected warnings: {:?}",
+        rep.summary.warnings
+    );
     Ok(())
 }
 
@@ -195,26 +186,22 @@ fn then_outside_boss_pocket_enters_from_open_air(world: &mut BddWorld) -> Result
     let (setup_idx, op_idx) = world.cursor.op_by_tag(OpTag::OutsideBoss)?;
     let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
 
-    if !rep
-        .detected_entry_modes
-        .contains(&DetectedEntryMode::OpenAir)
-    {
-        return Err(StepError::Assertion(format!(
-            "outside-boss clearing did not detect OpenAir entry mode, got {:?}",
-            rep.detected_entry_modes
-        )));
-    }
+    ensure_step!(
+        rep.detected_entry_modes
+            .contains(&DetectedEntryMode::OpenAir),
+        "outside-boss clearing did not detect OpenAir entry mode, got {:?}",
+        rep.detected_entry_modes
+    );
     let max_x = rep.summary.bounds_min_wcs[0]
         .abs()
         .max(rep.summary.bounds_max_wcs[0].abs());
     let max_y = rep.summary.bounds_min_wcs[1]
         .abs()
         .max(rep.summary.bounds_max_wcs[1].abs());
-    if max_x < stock_hx - 0.1 && max_y < stock_hy - 0.1 {
-        return Err(StepError::Assertion(format!(
-            "outside-boss entry bounds ±({max_x:.2}, {max_y:.2}) stayed inside raw stock ±({stock_hx:.2}, {stock_hy:.2})"
-        )));
-    }
+    ensure_step!(
+        !(max_x < stock_hx - 0.1 && max_y < stock_hy - 0.1),
+        "outside-boss entry bounds ±({max_x:.2}, {max_y:.2}) stayed inside raw stock ±({stock_hx:.2}, {stock_hy:.2})"
+    );
     Ok(())
 }
 
@@ -226,24 +213,21 @@ fn then_outside_boss_pocket_spares_boss(world: &mut BddWorld) -> Result<(), Step
     let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, true)?;
 
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count == 0 {
-        return Err(StepError::Assertion(
-            "outside-boss clearing produced zero cutting segments".to_string(),
-        ));
-    }
-    if rep.cutting_bounds_max_wcs[0] < boss_hx + tool_r - 0.5
-        || rep.cutting_bounds_min_wcs[0] > -(boss_hx + tool_r - 0.5)
-        || rep.cutting_bounds_max_wcs[1] < boss_hy + tool_r - 0.5
-        || rep.cutting_bounds_min_wcs[1] > -(boss_hy + tool_r - 0.5)
-    {
-        return Err(StepError::Assertion(format!(
-            "outside-boss clearing bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] did not clear around raised boss ±({boss_hx:.2}, {boss_hy:.2}) + r={tool_r:.2}",
-            rep.cutting_bounds_min_wcs[0],
-            rep.cutting_bounds_max_wcs[0],
-            rep.cutting_bounds_min_wcs[1],
-            rep.cutting_bounds_max_wcs[1]
-        )));
-    }
+    ensure_step!(
+        cut_count != 0,
+        "outside-boss clearing produced zero cutting segments"
+    );
+    ensure_step!(
+        rep.cutting_bounds_max_wcs[0] >= boss_hx + tool_r - 0.5
+            && rep.cutting_bounds_min_wcs[0] <= -(boss_hx + tool_r - 0.5)
+            && rep.cutting_bounds_max_wcs[1] >= boss_hy + tool_r - 0.5
+            && rep.cutting_bounds_min_wcs[1] <= -(boss_hy + tool_r - 0.5),
+        "outside-boss clearing bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] did not clear around raised boss ±({boss_hx:.2}, {boss_hy:.2}) + r={tool_r:.2}",
+        rep.cutting_bounds_min_wcs[0],
+        rep.cutting_bounds_max_wcs[0],
+        rep.cutting_bounds_min_wcs[1],
+        rep.cutting_bounds_max_wcs[1]
+    );
     Ok(())
 }
 
@@ -254,12 +238,11 @@ pub(crate) fn then_narrow_pocket_generation_fails(world: &mut BddWorld) -> Resul
             || lower.contains("narrow")
             || lower.contains("no collision-free interior offset")
     });
-    if !matched {
-        return Err(StepError::Assertion(format!(
-            "expected PocketTooNarrowForTool error, got: {:?}",
-            world.cam_2d.last_gen_errors
-        )));
-    }
+    ensure_step!(
+        matched,
+        "expected PocketTooNarrowForTool error, got: {:?}",
+        world.cam_2d.last_gen_errors
+    );
     Ok(())
 }
 
@@ -298,59 +281,45 @@ fn then_toolpath_retracts_vertically_over_rectangular_tabs(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let params = world.cursor.op_params_by_tag(OpTag::OuterContour)?.clone();
-    let tab_count = params
-        .tab_count
-        .ok_or_else(|| StepError::MissingState("OpContextParams.tab_count".to_string()))?;
-    let tab_height = params
-        .tab_height_mm
-        .ok_or_else(|| StepError::MissingState("OpContextParams.tab_height_mm".to_string()))?;
-    let part_bottom_z = params
-        .part_bottom_z_wcs
-        .ok_or_else(|| StepError::MissingState("OpContextParams.part_bottom_z_wcs".to_string()))?;
+    let tab_count = require_state!(params.tab_count, "OpContextParams.tab_count");
+    let tab_height = require_state!(params.tab_height_mm, "OpContextParams.tab_height_mm");
+    let part_bottom_z = require_state!(params.part_bottom_z_wcs);
     let setup_idx = world.active_setup_idx;
     let tool_r = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let tool_id = project.setups[setup_idx].operations[0]
-            .tool_id
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("rect tab tool_id".to_string()))?;
-        let tool = project
-            .tool(tool_id)
-            .ok_or_else(|| StepError::MissingState("rect tab tool".to_string()))?;
+        let project = world.require_project()?;
+        let tool_id = require_state!(project.setups[setup_idx].operations[0].tool_id.as_ref());
+        let tool = require_state!(project.tool(tool_id), "rect tab tool");
         0.5 * tool.geometry.cutting_diameter_mm()
     };
     let tab_top_z = part_bottom_z + tab_height;
 
     let rep = query_toolpath_inspection_ok(world, setup_idx, 0, false)?;
-    if rep.summary.tab_marker_count != tab_count as usize {
-        return Err(StepError::Assertion(format!(
-            "expected {tab_count} tab markers, got {}",
-            rep.summary.tab_marker_count
-        )));
-    }
-    if rep.summary.tab_markers_wcs.iter().any(|m| m.is_triangular) {
-        return Err(StepError::Assertion(
-            "rectangular tab markers were incorrectly marked triangular".to_string(),
-        ));
-    }
-    if rep.summary.tab_ramp_move_count < tab_count as usize
-        || rep.summary.plunge_move_count < tab_count as usize
-    {
-        return Err(StepError::Assertion(format!(
-            "rectangular tabs missing vertical lifts/bridges/plunges: tab_ramps={}, plunges={}, expected >= {tab_count}",
-            rep.summary.tab_ramp_move_count, rep.summary.plunge_move_count
-        )));
-    }
-    let min_bridge_z = rep.min_tab_bridge_z_wcs.ok_or_else(|| {
-        StepError::Assertion("missing min_tab_bridge_z_wcs for rectangular tabs".to_string())
-    })?;
-    if (min_bridge_z - tab_top_z).abs() > 0.1 {
-        return Err(StepError::Assertion(format!(
-            "rectangular tab bridge Z={min_bridge_z:.3} mm != expected tab_top_z={tab_top_z:.3} mm"
-        )));
-    }
+    ensure_step!(
+        rep.summary.tab_marker_count == tab_count as usize,
+        "expected {tab_count} tab markers, got {}",
+        rep.summary.tab_marker_count
+    );
+    ensure_step!(
+        !rep.summary.tab_markers_wcs.iter().any(|m| m.is_triangular),
+        "rectangular tab markers were incorrectly marked triangular"
+    );
+    ensure_step!(
+        rep.summary.tab_ramp_move_count >= tab_count as usize
+            && rep.summary.plunge_move_count >= tab_count as usize,
+        "rectangular tabs missing vertical lifts/bridges/plunges: tab_ramps={}, plunges={}, expected >= {tab_count}",
+        rep.summary.tab_ramp_move_count,
+        rep.summary.plunge_move_count
+    );
+    let min_bridge_z = require_step!(
+        rep.min_tab_bridge_z_wcs,
+        "missing min_tab_bridge_z_wcs for rectangular tabs"
+    );
+    ensure_approx_eq!(
+        min_bridge_z,
+        tab_top_z,
+        0.1,
+        "rectangular tab bridge Z={min_bridge_z:.3} mm != expected tab_top_z={tab_top_z:.3} mm"
+    );
     if let Some(err) = rep.tab_marker_vs_ramp_center_err_mm
         && err > tool_r + 2.5
     {
@@ -371,28 +340,25 @@ pub(crate) fn verify_rest_report_corners(
     rough_r: f64,
 ) -> Result<(), StepError> {
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count == 0 || rep.summary.cutting_distance_mm <= 0.0 {
-        return Err(StepError::Assertion(
-            "2D rest machining produced zero cutting passes".to_string(),
-        ));
-    }
+    ensure_step!(
+        cut_count != 0 && rep.summary.cutting_distance_mm > 0.0,
+        "2D rest machining produced zero cutting passes"
+    );
     let hx = 0.5 * pocket_w;
     let hy = 0.5 * pocket_h;
     let min_reach_x = (hx - rough_r * 1.8).max(1.0);
     let min_reach_y = (hy - rough_r * 1.8).max(1.0);
-    if rep.cutting_bounds_min_wcs[0] > -min_reach_x
-        || rep.cutting_bounds_max_wcs[0] < min_reach_x
-        || rep.cutting_bounds_min_wcs[1] > -min_reach_y
-        || rep.cutting_bounds_max_wcs[1] < min_reach_y
-    {
-        return Err(StepError::Assertion(format!(
-            "2D rest machining bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] did not reach all 4 corners ±({min_reach_x:.2}, {min_reach_y:.2})",
-            rep.cutting_bounds_min_wcs[0],
-            rep.cutting_bounds_max_wcs[0],
-            rep.cutting_bounds_min_wcs[1],
-            rep.cutting_bounds_max_wcs[1]
-        )));
-    }
+    ensure_step!(
+        rep.cutting_bounds_min_wcs[0] <= -min_reach_x
+            && rep.cutting_bounds_max_wcs[0] >= min_reach_x
+            && rep.cutting_bounds_min_wcs[1] <= -min_reach_y
+            && rep.cutting_bounds_max_wcs[1] >= min_reach_y,
+        "2D rest machining bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] did not reach all 4 corners ±({min_reach_x:.2}, {min_reach_y:.2})",
+        rep.cutting_bounds_min_wcs[0],
+        rep.cutting_bounds_max_wcs[0],
+        rep.cutting_bounds_min_wcs[1],
+        rep.cutting_bounds_max_wcs[1]
+    );
     Ok(())
 }
 
@@ -405,12 +371,12 @@ fn then_rest_machining_cuts_only_uncut_corners(world: &mut BddWorld) -> Result<(
     let rep_rough = query_toolpath_inspection_ok(world, setup_idx, 0, false)?;
     let rep_rest = query_toolpath_inspection_ok(world, setup_idx, 1, false)?;
     verify_rest_report_corners(&rep_rest, pocket_w, pocket_h, rough_r)?;
-    if rep_rest.summary.cutting_distance_mm >= rep_rough.summary.cutting_distance_mm {
-        return Err(StepError::Assertion(format!(
-            "2D rest cutting distance ({:.2} mm) was not reduced below full roughing distance ({:.2} mm)",
-            rep_rest.summary.cutting_distance_mm, rep_rough.summary.cutting_distance_mm
-        )));
-    }
+    ensure_step!(
+        rep_rest.summary.cutting_distance_mm < rep_rough.summary.cutting_distance_mm,
+        "2D rest cutting distance ({:.2} mm) was not reduced below full roughing distance ({:.2} mm)",
+        rep_rest.summary.cutting_distance_mm,
+        rep_rough.summary.cutting_distance_mm
+    );
     Ok(())
 }
 
@@ -431,25 +397,26 @@ mod tests {
         expected_z: f64,
         label: &str,
     ) -> Result<(), StepError> {
-        let (aabb, min_z) = cutting_xy_aabb(tp).ok_or_else(|| {
-            StepError::Assertion(format!("{label}: produced zero cutting passes"))
-        })?;
-        if (min_z - expected_z).abs() > 0.05 {
-            return Err(StepError::Assertion(format!(
-                "{label}: cut Z={min_z:.3} mm != expected top allowance Z={expected_z:.3} mm"
-            )));
-        }
+        let (aabb, min_z) =
+            require_step!(cutting_xy_aabb(tp), "{label}: produced zero cutting passes");
+        ensure_approx_eq!(
+            min_z,
+            expected_z,
+            0.05,
+            "{label}: cut Z={min_z:.3} mm != expected top allowance Z={expected_z:.3} mm"
+        );
         let tol = 0.25;
-        if aabb.min.x < -max_allowed_hx - tol
-            || aabb.max.x > max_allowed_hx + tol
-            || aabb.min.y < -max_allowed_hy - tol
-            || aabb.max.y > max_allowed_hy + tol
-        {
-            return Err(StepError::Assertion(format!(
-                "{label}: cutting XY bounds [{:.2}..{:.2}] x [{:.2}..{:.2}] exceeded allowed ±{max_allowed_hx:.2} x ±{max_allowed_hy:.2}",
-                aabb.min.x, aabb.max.x, aabb.min.y, aabb.max.y
-            )));
-        }
+        ensure_step!(
+            aabb.min.x >= -max_allowed_hx - tol
+                && aabb.max.x <= max_allowed_hx + tol
+                && aabb.min.y >= -max_allowed_hy - tol
+                && aabb.max.y <= max_allowed_hy + tol,
+            "{label}: cutting XY bounds [{:.2}..{:.2}] x [{:.2}..{:.2}] exceeded allowed ±{max_allowed_hx:.2} x ±{max_allowed_hy:.2}",
+            aabb.min.x,
+            aabb.max.x,
+            aabb.min.y,
+            aabb.max.y
+        );
         Ok(())
     }
 
@@ -483,26 +450,24 @@ mod tests {
             );
             if is_in_cut {
                 for pt in [seg.start_wcs, seg.sample_point(0.5), seg.end_wcs] {
-                    if pt.x.abs() > lim_x || pt.y.abs() > lim_y {
-                        return Err(StepError::Assertion(format!(
-                            "enclosed pocket cut ({:.2}, {:.2}) exceeded pocket wall clearance ±({lim_x:.2}, {lim_y:.2})",
-                            pt.x, pt.y
-                        )));
-                    }
+                    ensure_step!(
+                        pt.x.abs() <= lim_x && pt.y.abs() <= lim_y,
+                        "enclosed pocket cut ({:.2}, {:.2}) exceeded pocket wall clearance ±({lim_x:.2}, {lim_y:.2})",
+                        pt.x,
+                        pt.y
+                    );
                 }
             }
         }
-        if helical_ramps == 0 {
-            return Err(StepError::Assertion(
-                "enclosed pocket toolpath contained zero descending helical Ramp arcs".to_string(),
-            ));
-        }
-        if !tp.warnings.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "enclosed pocket helical entry emitted unexpected warnings: {:?}",
-                tp.warnings
-            )));
-        }
+        ensure_step!(
+            helical_ramps != 0,
+            "enclosed pocket toolpath contained zero descending helical Ramp arcs"
+        );
+        ensure_step!(
+            tp.warnings.is_empty(),
+            "enclosed pocket helical entry emitted unexpected warnings: {:?}",
+            tp.warnings
+        );
         Ok(())
     }
 
@@ -512,17 +477,15 @@ mod tests {
         tab_top_z_wcs: f64,
         tool_r: f64,
     ) -> Result<(), StepError> {
-        if tp.tab_markers_wcs.len() != expected_tab_count as usize {
-            return Err(StepError::Assertion(format!(
-                "expected {expected_tab_count} tab markers, got {}",
-                tp.tab_markers_wcs.len()
-            )));
-        }
-        if tp.tab_markers_wcs.iter().any(|m| m.is_triangular) {
-            return Err(StepError::Assertion(
-                "rectangular tab markers were incorrectly marked triangular".to_string(),
-            ));
-        }
+        ensure_step!(
+            tp.tab_markers_wcs.len() == expected_tab_count as usize,
+            "expected {expected_tab_count} tab markers, got {}",
+            tp.tab_markers_wcs.len()
+        );
+        ensure_step!(
+            !tp.tab_markers_wcs.iter().any(|m| m.is_triangular),
+            "rectangular tab markers were incorrectly marked triangular"
+        );
 
         let mut lifts: Vec<DVec2> = Vec::new();
         let mut bridges: Vec<DVec2> = Vec::new();
@@ -568,12 +531,12 @@ mod tests {
             let has_lift = lifts.iter().any(|p| p.distance(c) <= max_dist);
             let has_bridge = bridges.iter().any(|p| p.distance(c) <= tool_r + 2.0);
             let has_plunge = plunges.iter().any(|p| p.distance(c) <= max_dist);
-            if !has_lift || !has_bridge || !has_plunge {
-                return Err(StepError::Assertion(format!(
-                    "rectangular tab #{idx} at ({:.2}, {:.2}) missing vertical retract pattern (lift={has_lift}, bridge={has_bridge}, plunge={has_plunge})",
-                    c.x, c.y
-                )));
-            }
+            ensure_step!(
+                has_lift && has_bridge && has_plunge,
+                "rectangular tab #{idx} at ({:.2}, {:.2}) missing vertical retract pattern (lift={has_lift}, bridge={has_bridge}, plunge={has_plunge})",
+                c.x,
+                c.y
+            );
         }
         Ok(())
     }
@@ -606,12 +569,12 @@ mod tests {
             for t in [0.0, 0.5, 1.0] {
                 let p3 = seg.sample_point(t);
                 let p2 = DVec2::new(p3.x, p3.y);
-                if p2.x.abs() < core_hx && p2.y.abs() < core_hy {
-                    return Err(StepError::Assertion(format!(
-                        "rest machining cut inside already-cleared central core at ({:.2}, {:.2}) (core ±{core_hx:.2} x ±{core_hy:.2})",
-                        p2.x, p2.y
-                    )));
-                }
+                ensure_step!(
+                    !(p2.x.abs() < core_hx && p2.y.abs() < core_hy),
+                    "rest machining cut inside already-cleared central core at ({:.2}, {:.2}) (core ±{core_hx:.2} x ±{core_hy:.2})",
+                    p2.x,
+                    p2.y
+                );
                 for (ci, &corner) in corners.iter().enumerate() {
                     if p2.distance(corner) <= rough_r * 1.8 {
                         corner_hit[ci] = true;
@@ -620,16 +583,14 @@ mod tests {
             }
         }
 
-        if cut_segs == 0 {
-            return Err(StepError::Assertion(
-                "2D rest machining produced zero cutting passes".to_string(),
-            ));
-        }
-        if !corner_hit.iter().all(|&h| h) {
-            return Err(StepError::Assertion(format!(
-                "2D rest machining missed one or more uncut corners: {corner_hit:?}"
-            )));
-        }
+        ensure_step!(
+            cut_segs != 0,
+            "2D rest machining produced zero cutting passes"
+        );
+        ensure_step!(
+            corner_hit.iter().all(|&h| h),
+            "2D rest machining missed one or more uncut corners: {corner_hit:?}"
+        );
         Ok(())
     }
 }

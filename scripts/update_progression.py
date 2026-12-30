@@ -152,6 +152,8 @@ CANONICAL_DISTINCT_INT_VAR_STEP = (
 RE_IMPL_STEP_PARAM = re.compile(
     r"\bimpl\b(?:\s*<[^>]*>)?\s+(?:[A-Za-z_]\w*::)*StepParam\s+for\s+[A-Za-z_]\w*(?:\s*<[^>]*>)?\s*\{"
 )
+RE_DEFINE_STEP_PARAM = re.compile(r"\bdefine_step_param!\s*\{")
+RE_DEFINE_STEP_PARAM_ENUM = re.compile(r"\benum\s+([A-Za-z_]\w*)\s*\{")
 RE_CONST_STR = re.compile(
     r"\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*&\s*(?:'static\s+)?str\s*=\s*"
 )
@@ -1569,8 +1571,8 @@ def parse_rust_string_literal(src: str, pos: int) -> tuple[str, int] | None:
 
 
 def extract_step_params_from_rs(src: str) -> dict[str, list[str]]:
-    """Extract `impl StepParam for ...` `TYPE_NAME` -> `VARIANTS` mappings from a Rust source blob."""
-    if "StepParam" not in src:
+    """Extract `StepParam` `TYPE_NAME` -> `VARIANTS` mappings from `impl StepParam` and `define_step_param!` blocks."""
+    if "StepParam" not in src and "define_step_param!" not in src:
         return {}
     code = strip_cfg_test_blocks(strip_rust_comments_keep_strings(src))
     params: dict[str, list[str]] = {}
@@ -1617,6 +1619,43 @@ def extract_step_params_from_rs(src: str) -> dict[str, list[str]]:
 
         if type_name and variants:
             params[type_name] = variants
+
+    for m in RE_DEFINE_STEP_PARAM.finditer(code):
+        macro_open = m.end() - 1
+        macro_close = _find_matching_delim(code, macro_open, "{", "}")
+        if macro_close == -1:
+            continue
+        macro_body = code[macro_open + 1 : macro_close]
+        for em in RE_DEFINE_STEP_PARAM_ENUM.finditer(macro_body):
+            type_name = em.group(1)
+            enum_open = em.end() - 1
+            enum_close = _find_matching_delim(macro_body, enum_open, "{", "}")
+            if enum_close == -1:
+                continue
+            enum_body = macro_body[enum_open + 1 : enum_close]
+            variants = []
+            pos = 0
+            body_len = len(enum_body)
+            while pos < body_len:
+                arrow = enum_body.find("=>", pos)
+                if arrow == -1:
+                    break
+                pos = arrow + 2
+                while pos < body_len:
+                    while pos < body_len and (enum_body[pos].isspace() or enum_body[pos] == "|"):
+                        pos += 1
+                    if pos >= body_len or enum_body[pos] == ",":
+                        pos += 1
+                        break
+                    parsed_var = parse_rust_string_literal(enum_body, pos)
+                    if parsed_var is None:
+                        next_comma = enum_body.find(",", pos)
+                        pos = body_len if next_comma == -1 else next_comma + 1
+                        break
+                    val, pos = parsed_var
+                    variants.append(val)
+            if type_name and variants:
+                params[type_name] = variants
     return params
 
 

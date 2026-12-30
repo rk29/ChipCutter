@@ -19,11 +19,10 @@ pub fn verify_keepout_clearance_report(
     label: &str,
     rep: &ToolpathInspectionReport,
 ) -> Result<(), StepError> {
-    if rep.summary.segment_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected non-empty toolpath for keep-out clearance check"
-        )));
-    }
+    ensure_step!(
+        rep.summary.segment_count != 0,
+        "{label}: expected non-empty toolpath for keep-out clearance check"
+    );
     if let Some(clr) = rep.min_keepout_clearance_xy_mm
         && clr < 0.0
     {
@@ -40,23 +39,19 @@ pub fn verify_drill_skips_blocked_hole_report(
     total_holes: usize,
 ) -> Result<(), StepError> {
     let expected = total_holes.saturating_sub(1);
-    if rep.summary.pass_count != expected {
-        return Err(StepError::Assertion(format!(
-            "expected {expected} of {total_holes} holes drilled, got {}",
-            rep.summary.pass_count
-        )));
-    }
-    if !rep
-        .summary
-        .warnings
-        .iter()
-        .any(|w| w.contains("Skipped 1 hole(s) inside Avoid / Keep-Out region"))
-    {
-        return Err(StepError::Assertion(format!(
-            "expected structured hole skip warning, got {:?}",
-            rep.summary.warnings
-        )));
-    }
+    ensure_step!(
+        rep.summary.pass_count == expected,
+        "expected {expected} of {total_holes} holes drilled, got {}",
+        rep.summary.pass_count
+    );
+    ensure_step!(
+        rep.summary
+            .warnings
+            .iter()
+            .any(|w| w.contains("Skipped 1 hole(s) inside Avoid / Keep-Out region")),
+        "expected structured hole skip warning, got {:?}",
+        rep.summary.warnings
+    );
     Ok(())
 }
 
@@ -66,17 +61,15 @@ pub fn verify_unblocked_cuts_remain_report(
     rep: &ToolpathInspectionReport,
     min_passes: usize,
 ) -> Result<(), StepError> {
-    if rep.summary.segment_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "{label}: produced 0 toolpath segments on unblocked side"
-        )));
-    }
-    if min_passes > 0 && rep.summary.pass_count < min_passes {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected at least {min_passes} unblocked pass(es), got {}",
-            rep.summary.pass_count
-        )));
-    }
+    ensure_step!(
+        rep.summary.segment_count != 0,
+        "{label}: produced 0 toolpath segments on unblocked side"
+    );
+    ensure_step!(
+        !(min_passes > 0 && rep.summary.pass_count < min_passes),
+        "{label}: expected at least {min_passes} unblocked pass(es), got {}",
+        rep.summary.pass_count
+    );
     Ok(())
 }
 
@@ -90,11 +83,10 @@ pub fn verify_no_cuts_inside_keepout_rect(
     min_clearance_mm: f64,
 ) -> Result<(), StepError> {
     let hits = count_cutting_samples_within_rect_clearance(tp, rect, min_clearance_mm);
-    if hits > 0 {
-        return Err(StepError::Assertion(format!(
-            "{label}: found {hits} cutting segment(s) inside keep-out rect {rect:?} (clearance {min_clearance_mm:.3} mm)"
-        )));
-    }
+    ensure_step!(
+        hits == 0,
+        "{label}: found {hits} cutting segment(s) inside keep-out rect {rect:?} (clearance {min_clearance_mm:.3} mm)"
+    );
     Ok(())
 }
 
@@ -119,23 +111,22 @@ pub fn verify_rotary_axial_keepout_band(
         let x1 = seg.end_wcs.x;
         if matches!(seg.motion, SegmentMotion3D::Rapid) {
             if (x0 < -cross_x && x1 > cross_x) || (x0 > cross_x && x1 < -cross_x) {
-                if seg.start_wcs.z < safe_retract_z_min_mm || seg.end_wcs.z < safe_retract_z_min_mm
-                {
-                    return Err(StepError::Assertion(format!(
-                        "{label}: rapid across excluded band dropped below safe radial retract Z >= {safe_retract_z_min_mm:.2} (got {:.2} -> {:.2})",
-                        seg.start_wcs.z, seg.end_wcs.z
-                    )));
-                }
+                ensure_step!(
+                    seg.start_wcs.z >= safe_retract_z_min_mm
+                        && seg.end_wcs.z >= safe_retract_z_min_mm,
+                    "{label}: rapid across excluded band dropped below safe radial retract Z >= {safe_retract_z_min_mm:.2} (got {:.2} -> {:.2})",
+                    seg.start_wcs.z,
+                    seg.end_wcs.z
+                );
                 crossed_at_safe_z = true;
             }
         } else {
             let x_lo = x0.min(x1);
             let x_hi = x0.max(x1);
-            if !(x_hi <= -tol_x || x_lo >= tol_x) {
-                return Err(StepError::Assertion(format!(
-                    "{label}: cutting segment [{x0:.2}..{x1:.2}] intruded into excluded axial band (-{excluded_half_x_mm:.2}, +{excluded_half_x_mm:.2})"
-                )));
-            }
+            ensure_step!(
+                x_hi <= -tol_x || x_lo >= tol_x,
+                "{label}: cutting segment [{x0:.2}..{x1:.2}] intruded into excluded axial band (-{excluded_half_x_mm:.2}, +{excluded_half_x_mm:.2})"
+            );
             if x_hi <= -tol_x {
                 cut_left = true;
             }
@@ -144,16 +135,14 @@ pub fn verify_rotary_axial_keepout_band(
             }
         }
     }
-    if !(cut_left && cut_right) {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected cuts on both sides of keep-out band (left={cut_left}, right={cut_right})"
-        )));
-    }
-    if !crossed_at_safe_z {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected safe radial rapid retract across excluded band"
-        )));
-    }
+    ensure_step!(
+        cut_left && cut_right,
+        "{label}: expected cuts on both sides of keep-out band (left={cut_left}, right={cut_right})"
+    );
+    ensure_step!(
+        crossed_at_safe_z,
+        "{label}: expected safe radial rapid retract across excluded band"
+    );
     Ok(())
 }
 
@@ -171,22 +160,18 @@ mod tests {
         total_holes: usize,
     ) -> Result<(), StepError> {
         let expected = total_holes.saturating_sub(1);
-        if tp.stats.pass_count != expected {
-            return Err(StepError::Assertion(format!(
-                "expected {expected} of {total_holes} holes drilled, got {}",
-                tp.stats.pass_count
-            )));
-        }
-        if !tp
-            .warnings
-            .iter()
-            .any(|w| w.contains("Skipped 1 hole(s) inside Avoid / Keep-Out region"))
-        {
-            return Err(StepError::Assertion(format!(
-                "expected structured hole skip warning, got {:?}",
-                tp.warnings
-            )));
-        }
+        ensure_step!(
+            tp.stats.pass_count == expected,
+            "expected {expected} of {total_holes} holes drilled, got {}",
+            tp.stats.pass_count
+        );
+        ensure_step!(
+            tp.warnings
+                .iter()
+                .any(|w| w.contains("Skipped 1 hole(s) inside Avoid / Keep-Out region")),
+            "expected structured hole skip warning, got {:?}",
+            tp.warnings
+        );
         Ok(())
     }
 
@@ -195,17 +180,15 @@ mod tests {
         tp: &GeneratedToolpath,
         min_passes: usize,
     ) -> Result<(), StepError> {
-        if tp.segments_wcs.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "{label}: produced 0 toolpath segments on unblocked side"
-            )));
-        }
-        if min_passes > 0 && tp.stats.pass_count < min_passes {
-            return Err(StepError::Assertion(format!(
-                "{label}: expected at least {min_passes} unblocked pass(es), got {}",
-                tp.stats.pass_count
-            )));
-        }
+        ensure_step!(
+            !tp.segments_wcs.is_empty(),
+            "{label}: produced 0 toolpath segments on unblocked side"
+        );
+        ensure_step!(
+            !(min_passes > 0 && tp.stats.pass_count < min_passes),
+            "{label}: expected at least {min_passes} unblocked pass(es), got {}",
+            tp.stats.pass_count
+        );
         Ok(())
     }
 

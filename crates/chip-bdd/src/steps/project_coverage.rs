@@ -143,10 +143,10 @@ fn given_two_setup_rest_and_carryover_project(world: &mut BddWorld) -> Result<()
         },
     });
     sk.rebuild_regions(None);
-    let region_id =
-        sk.regions.first().map(|r| r.id.clone()).ok_or_else(|| {
-            StepError::Execution("carryover pocket sketch had 0 regions".to_string())
-        })?;
+    let region_id = require_exec!(
+        sk.regions.first().map(|r| r.id.clone()),
+        "carryover pocket sketch had 0 regions"
+    );
     project.sketches.push(sk);
 
     let sel = GeometrySelectionItem::SketchRegion {
@@ -207,11 +207,10 @@ fn given_two_setup_rest_and_carryover_project(world: &mut BddWorld) -> Result<()
         },
     });
     sk_rot.rebuild_regions(None);
-    let rot_region_id = sk_rot
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("indexed rotary sketch had 0 regions".to_string()))?;
+    let rot_region_id = require_exec!(
+        sk_rot.regions.first().map(|r| r.id.clone()),
+        "indexed rotary sketch had 0 regions"
+    );
     project.sketches.push(sk_rot);
     let rot_sel = GeometrySelectionItem::SketchRegion {
         sketch_id: "sk_rot_idx".to_string(),
@@ -244,13 +243,8 @@ fn given_two_setup_rest_and_carryover_project(world: &mut BddWorld) -> Result<()
 }
 
 fn when_start_background_generation_all_setups(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
 
     let res = world.driver.run_background_generation(
         &mut project,
@@ -289,10 +283,10 @@ fn when_start_background_generation_all_setups(world: &mut BddWorld) -> Result<(
             world.cad_revision,
             &world.toolpath_cache,
         );
-        let carry_with_parts = compute_setup_carryover_stock_with_parts(&carry_req, &part_cads)
-            .map_err(|e| {
-                StepError::Execution(format!("compute_setup_carryover_stock_with_parts: {e}"))
-            })?;
+        let carry_with_parts = require_exec_ok!(
+            compute_setup_carryover_stock_with_parts(&carry_req, &part_cads),
+            "compute_setup_carryover_stock_with_parts"
+        );
         if carry_with_parts.is_none() {
             return Err(StepError::Execution(
                 "expected Some carryover stock from compute_setup_carryover_stock_with_parts"
@@ -320,54 +314,50 @@ pub fn verify_background_carryover_and_rest_completed(
     cache: &chip_project::ToolpathCache,
     cad_revision: u64,
 ) -> Result<(), StepError> {
-    if !outcome.idle_at_end || outcome.queued_count < 3 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 3 queued ops and idle_at_end=true, got queued={}, idle={}",
-            outcome.queued_count, outcome.idle_at_end
-        )));
-    }
-    if project.setups.len() < 2 {
-        return Err(StepError::Assertion(
-            "expected at least 2 setups in carryover background project".to_string(),
-        ));
-    }
+    ensure_step!(
+        outcome.idle_at_end && outcome.queued_count >= 3,
+        "expected >= 3 queued ops and idle_at_end=true, got queued={}, idle={}",
+        outcome.queued_count,
+        outcome.idle_at_end
+    );
+    ensure_step!(
+        project.setups.len() >= 2,
+        "expected at least 2 setups in carryover background project"
+    );
     for (s_idx, setup) in project.setups.iter().enumerate() {
         for (o_idx, op) in setup.operations.iter().enumerate() {
-            if op.runtime_status != OperationStatus::Clean {
-                return Err(StepError::Assertion(format!(
-                    "setup #{s_idx} op '{}' status {:?} != Clean",
-                    op.id, op.runtime_status
-                )));
-            }
+            ensure_step!(
+                op.runtime_status == OperationStatus::Clean,
+                "setup #{s_idx} op '{}' status {:?} != Clean",
+                op.id,
+                op.runtime_status
+            );
             let Some((_, tp)) = cache.get_for_operation(project, s_idx, o_idx, cad_revision) else {
                 return Err(StepError::Assertion(format!(
                     "setup #{s_idx} op '{}' missing cached toolpath",
                     op.id
                 )));
             };
-            if tp.stats.linear_move_count + tp.stats.arc_move_count + tp.stats.drill_cycle_count
-                == 0
-            {
-                return Err(StepError::Assertion(format!(
-                    "setup #{s_idx} op '{}' generated 0 segments",
-                    op.id
-                )));
-            }
+            ensure_step!(
+                tp.stats.linear_move_count + tp.stats.arc_move_count + tp.stats.drill_cycle_count
+                    != 0,
+                "setup #{s_idx} op '{}' generated 0 segments",
+                op.id
+            );
         }
     }
     Ok(())
 }
 
 fn then_background_carryover_and_rest_completed(world: &mut BddWorld) -> Result<(), StepError> {
-    let outcome = world
-        .project_state
-        .p45_m3_extra
-        .bg_carryover_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("bg_carryover_outcome".to_string()))?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let outcome = require_state!(
+        world
+            .project_state
+            .p45_m3_extra
+            .bg_carryover_outcome
+            .as_ref()
+    );
+    let project = world.require_project()?;
     verify_background_carryover_and_rest_completed(
         outcome,
         project,
@@ -523,12 +513,11 @@ pub fn verify_single_fixture_or_asset_validation_diagnostic(
         .filter(|d| d.severity == expected_sev)
         .map(|d| d.message.to_ascii_lowercase())
         .collect();
-    if !matching.iter().any(|m| m.contains(needle)) {
-        return Err(StepError::Assertion(format!(
-            "validation missing expected {expected_sev:?} diagnostic for {fault:?} (needle '{needle}') in {:?}",
-            report.diagnostics
-        )));
-    }
+    ensure_step!(
+        matching.iter().any(|m| m.contains(needle)),
+        "validation missing expected {expected_sev:?} diagnostic for {fault:?} (needle '{needle}') in {:?}",
+        report.diagnostics
+    );
     Ok(())
 }
 
@@ -575,11 +564,7 @@ fn then_validation_reports_single_fixture_or_asset_diagnostic(
 ) -> Result<(), StepError> {
     let severity: ValidationSeverityKind = args.param("severity")?;
     let fault: FixtureAssetValidationFault = args.param("fault")?;
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_single_fixture_or_asset_validation_diagnostic(report, fault, severity)
 }
 
@@ -781,16 +766,8 @@ fn given_mesh_project_with_fixture_and_svg_asset(world: &mut BddWorld) -> Result
 }
 
 fn when_pack_and_unpack_mesh_fixture_svg_bundle(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?
-        .clone();
-    let src_dir = world
-        .project_state
-        .p45_m3_extra
-        .mesh_bundle_src_dir
-        .take()
-        .ok_or_else(|| StepError::MissingState("mesh_bundle_src_dir".to_string()))?;
+    let project = world.require_project()?.clone();
+    let src_dir = require_state!(world.project_state.p45_m3_extra.mesh_bundle_src_dir.take());
     let _src_guard = TempExtractGuard::new(src_dir.clone());
 
     let work_dir = create_private_temp_extract_dir("bdd_p45_mesh_bundle_out")
@@ -816,72 +793,52 @@ fn when_pack_and_unpack_mesh_fixture_svg_bundle(world: &mut BddWorld) -> Result<
 pub fn verify_mesh_fixture_svg_bundle_roundtrip(
     obs: &MeshFixtureBundleObservation,
 ) -> Result<(), StepError> {
-    let rt = obs
-        .roundtrip
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mesh_bundle_obs.roundtrip".to_string()))?;
-    if obs.portable_rel_path != "part_mesh.stl" || obs.placement_count_before < 1 {
-        return Err(StepError::Assertion(format!(
-            "unexpected portable_rel_path '{}' or placement_count {}",
-            obs.portable_rel_path, obs.placement_count_before
-        )));
-    }
-    let part = rt
-        .unpacked_project
-        .model_by_id(&obs.expected_model_id)
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "unpacked project missing mesh model '{}'",
-                obs.expected_model_id
-            ))
-        })?;
-    if part.transform != ModelTransform::y_up_to_z_up() {
-        return Err(StepError::Assertion(format!(
-            "unpacked mesh model transform {:?} != Y-up->Z-up",
-            part.transform
-        )));
-    }
-    let fix = rt
-        .unpacked_project
-        .model_by_id(&obs.expected_fixture_model_id)
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "unpacked project missing fixture model '{}'",
-                obs.expected_fixture_model_id
-            ))
-        })?;
-    if fix.role != ModelRole::Fixture {
-        return Err(StepError::Assertion(format!(
-            "unpacked fixture model '{}' role {:?} != Fixture",
-            fix.id, fix.role
-        )));
-    }
-    let sk = rt
-        .unpacked_project
-        .sketches
-        .iter()
-        .find(|s| s.id == obs.expected_svg_sketch_id)
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "unpacked project missing SVG sketch '{}'",
-                obs.expected_svg_sketch_id
-            ))
-        })?;
-    if sk.source_asset.is_none() {
-        return Err(StepError::Assertion(format!(
-            "unpacked SVG sketch '{}' lost its VectorSourceAsset metadata",
-            sk.id
-        )));
-    }
+    let rt = require_state!(obs.roundtrip.as_ref(), "mesh_bundle_obs.roundtrip");
+    ensure_step!(
+        obs.portable_rel_path == "part_mesh.stl" && obs.placement_count_before >= 1,
+        "unexpected portable_rel_path '{}' or placement_count {}",
+        obs.portable_rel_path,
+        obs.placement_count_before
+    );
+    let part = require_step!(
+        rt.unpacked_project.model_by_id(&obs.expected_model_id),
+        "unpacked project missing mesh model '{}'",
+        obs.expected_model_id
+    );
+    ensure_step!(
+        part.transform == ModelTransform::y_up_to_z_up(),
+        "unpacked mesh model transform {:?} != Y-up->Z-up",
+        part.transform
+    );
+    let fix = require_step!(
+        rt.unpacked_project
+            .model_by_id(&obs.expected_fixture_model_id),
+        "unpacked project missing fixture model '{}'",
+        obs.expected_fixture_model_id
+    );
+    ensure_step!(
+        fix.role == ModelRole::Fixture,
+        "unpacked fixture model '{}' role {:?} != Fixture",
+        fix.id,
+        fix.role
+    );
+    let sk = require_step!(
+        rt.unpacked_project
+            .sketches
+            .iter()
+            .find(|s| s.id == obs.expected_svg_sketch_id),
+        "unpacked project missing SVG sketch '{}'",
+        obs.expected_svg_sketch_id
+    );
+    ensure_step!(
+        !sk.source_asset.is_none(),
+        "unpacked SVG sketch '{}' lost its VectorSourceAsset metadata",
+        sk.id
+    );
     Ok(())
 }
 
 fn then_unpacked_mesh_fixture_svg_project_intact(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .project_state
-        .p45_m3_extra
-        .mesh_bundle_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mesh_bundle_obs".to_string()))?;
+    let obs = require_state!(world.project_state.p45_m3_extra.mesh_bundle_obs.as_ref());
     verify_mesh_fixture_svg_bundle_roundtrip(obs)
 }

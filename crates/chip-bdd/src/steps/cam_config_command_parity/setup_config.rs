@@ -315,18 +315,16 @@ pub fn verify_rel_cyl_radial(
     setup_idx: usize,
     expected_radial_mm: f64,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     match &setup.stock {
         StockConfig::RelativeCylinder { radial_offset, .. } => {
-            if (radial_offset.value_mm - expected_radial_mm).abs() > TOL_MM {
-                return Err(StepError::Assertion(format!(
-                    "RelativeCylinder radial_offset={:.4} mm != expected {expected_radial_mm:.4} mm",
-                    radial_offset.value_mm
-                )));
-            }
+            ensure_approx_eq!(
+                radial_offset.value_mm,
+                expected_radial_mm,
+                TOL_MM,
+                "RelativeCylinder radial_offset={:.4} mm != expected {expected_radial_mm:.4} mm",
+                radial_offset.value_mm
+            );
             Ok(())
         }
         other => Err(StepError::Assertion(format!(
@@ -341,18 +339,16 @@ pub fn verify_rel_cyl_axial(
     setup_idx: usize,
     expected_axial_mm: f64,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     match &setup.stock {
         StockConfig::RelativeCylinder { top_offset, .. } => {
-            if (top_offset.value_mm - expected_axial_mm).abs() > TOL_MM {
-                return Err(StepError::Assertion(format!(
-                    "RelativeCylinder top_offset={:.4} mm != expected {expected_axial_mm:.4} mm",
-                    top_offset.value_mm
-                )));
-            }
+            ensure_approx_eq!(
+                top_offset.value_mm,
+                expected_axial_mm,
+                TOL_MM,
+                "RelativeCylinder top_offset={:.4} mm != expected {expected_axial_mm:.4} mm",
+                top_offset.value_mm
+            );
             Ok(())
         }
         other => Err(StepError::Assertion(format!(
@@ -367,18 +363,16 @@ pub fn verify_rel_box_top_allowance(
     setup_idx: usize,
     expected_top_mm: f64,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     match &setup.stock {
         StockConfig::RelativeBox { top_offset_z, .. } => {
-            if (top_offset_z.value_mm - expected_top_mm).abs() > TOL_MM {
-                return Err(StepError::Assertion(format!(
-                    "RelativeBox top_offset_z={:.4} mm != expected {expected_top_mm:.4} mm",
-                    top_offset_z.value_mm
-                )));
-            }
+            ensure_approx_eq!(
+                top_offset_z.value_mm,
+                expected_top_mm,
+                TOL_MM,
+                "RelativeBox top_offset_z={:.4} mm != expected {expected_top_mm:.4} mm",
+                top_offset_z.value_mm
+            );
             Ok(())
         }
         other => Err(StepError::Assertion(format!(
@@ -393,10 +387,7 @@ pub fn verify_rel_box_side_allowances(
     setup_idx: usize,
     expected_margin_mm: f64,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     match &setup.stock {
         StockConfig::RelativeBox {
             side_pos_x,
@@ -411,11 +402,12 @@ pub fn verify_rel_box_side_allowances(
                 ("side_pos_y", side_pos_y.value_mm),
                 ("side_neg_y", side_neg_y.value_mm),
             ] {
-                if (val - expected_margin_mm).abs() > TOL_MM {
-                    return Err(StepError::Assertion(format!(
-                        "RelativeBox {name}={val:.4} mm != expected {expected_margin_mm:.4} mm"
-                    )));
-                }
+                ensure_approx_eq!(
+                    val,
+                    expected_margin_mm,
+                    TOL_MM,
+                    "RelativeBox {name}={val:.4} mm != expected {expected_margin_mm:.4} mm"
+                );
             }
             Ok(())
         }
@@ -430,16 +422,12 @@ pub fn verify_rotary_simultaneous(
     project: &ProjectDocument,
     setup_idx: usize,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
-    if setup.rotary.mode != RotaryDriveMode::Simultaneous4Axis {
-        return Err(StepError::Assertion(format!(
-            "expected Simultaneous4Axis rotary mode, found {:?}",
-            setup.rotary.mode
-        )));
-    }
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
+    ensure_step!(
+        setup.rotary.mode == RotaryDriveMode::Simultaneous4Axis,
+        "expected Simultaneous4Axis rotary mode, found {:?}",
+        setup.rotary.mode
+    );
     Ok(())
 }
 
@@ -449,16 +437,14 @@ pub fn verify_rotary_chuck_diameter(
     setup_idx: usize,
     expected_mm: f64,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     let actual = setup.rotary.chuck_diameter.value_mm;
-    if (actual - expected_mm).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "rotary chuck_diameter={actual:.4} mm != expected {expected_mm:.4} mm"
-        )));
-    }
+    ensure_approx_eq!(
+        actual,
+        expected_mm,
+        TOL_MM,
+        "rotary chuck_diameter={actual:.4} mm != expected {expected_mm:.4} mm"
+    );
     Ok(())
 }
 
@@ -468,16 +454,14 @@ pub fn verify_rotary_clearance_offset(
     setup_idx: usize,
     expected_mm: f64,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     let actual = setup.rotary.clearance_radial_offset.value_mm;
-    if (actual - expected_mm).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "rotary clearance_radial_offset={actual:.4} mm != expected {expected_mm:.4} mm"
-        )));
-    }
+    ensure_approx_eq!(
+        actual,
+        expected_mm,
+        TOL_MM,
+        "rotary clearance_radial_offset={actual:.4} mm != expected {expected_mm:.4} mm"
+    );
     Ok(())
 }
 
@@ -487,23 +471,23 @@ pub fn verify_setup_ops_dirty(
     setup_idx: usize,
     label: &str,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing {label} setup #{setup_idx}")))?;
-    if setup.operations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "{label} setup '{}' has zero operations",
-            setup.id
-        )));
-    }
+    let setup = require_step!(
+        project.setups.get(setup_idx),
+        "missing {label} setup #{setup_idx}"
+    );
+    ensure_step!(
+        !setup.operations.is_empty(),
+        "{label} setup '{}' has zero operations",
+        setup.id
+    );
     for op in &setup.operations {
-        if !matches!(op.runtime_status, OperationStatus::Dirty) {
-            return Err(StepError::Assertion(format!(
-                "{label} setup '{}' op '{}' expected Dirty, found {:?}",
-                setup.id, op.id, op.runtime_status
-            )));
-        }
+        ensure_step!(
+            matches!(op.runtime_status, OperationStatus::Dirty),
+            "{label} setup '{}' op '{}' expected Dirty, found {:?}",
+            setup.id,
+            op.id,
+            op.runtime_status
+        );
     }
     Ok(())
 }
@@ -514,16 +498,13 @@ pub fn verify_setup_post_profile(
     setup_idx: usize,
     expected_post: &str,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
-    if setup.post_profile != expected_post {
-        return Err(StepError::Assertion(format!(
-            "setup '{}' post_profile='{}' != expected '{expected_post}'",
-            setup.id, setup.post_profile
-        )));
-    }
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
+    ensure_step!(
+        setup.post_profile == expected_post,
+        "setup '{}' post_profile='{}' != expected '{expected_post}'",
+        setup.id,
+        setup.post_profile
+    );
     Ok(())
 }
 
@@ -532,18 +513,17 @@ pub fn verify_setup_fault_rejected(
     obs: &P55SetupFaultObs,
     expected_fault: SetupConfigFault,
 ) -> Result<(), StepError> {
-    if obs.fault != expected_fault {
-        return Err(StepError::Assertion(format!(
-            "recorded fault {:?} != expected {:?}",
-            obs.fault, expected_fault
-        )));
-    }
-    if !obs.rejected {
-        return Err(StepError::Assertion(format!(
-            "invalid {expected_fault:?} request was NOT rejected ({})",
-            obs.error_message
-        )));
-    }
+    ensure_step!(
+        obs.fault == expected_fault,
+        "recorded fault {:?} != expected {:?}",
+        obs.fault,
+        expected_fault
+    );
+    ensure_step!(
+        obs.rejected,
+        "invalid {expected_fault:?} request was NOT rejected ({})",
+        obs.error_message
+    );
     let lower = obs.error_message.to_ascii_lowercase();
     let ok = match expected_fault {
         SetupConfigFault::SelfCarryoverLink | SetupConfigFault::CyclicCarryoverLink => {
@@ -562,23 +542,22 @@ pub fn verify_setup_fault_rejected(
                 || lower.contains("stock_translate")
         }
     };
-    if !ok {
-        return Err(StepError::Assertion(format!(
-            "error '{}' did not describe expected fault {:?}",
-            obs.error_message, expected_fault
-        )));
-    }
+    ensure_step!(
+        ok,
+        "error '{}' did not describe expected fault {:?}",
+        obs.error_message,
+        expected_fault
+    );
     Ok(())
 }
 
 /// Verifies a rejected D1 setup request left `SetupConfigSnapshot` completely unchanged.
 pub fn verify_setup_config_unchanged(obs: &P55SetupFaultObs) -> Result<(), StepError> {
-    if obs.before != obs.after {
-        return Err(StepError::Assertion(format!(
-            "active setup config mutated after rejected {:?} request",
-            obs.fault
-        )));
-    }
+    ensure_step!(
+        obs.before == obs.after,
+        "active setup config mutated after rejected {:?} request",
+        obs.fault
+    );
     Ok(())
 }
 
@@ -586,25 +565,19 @@ pub fn verify_setup_config_unchanged(obs: &P55SetupFaultObs) -> Result<(), StepE
 
 fn then_stock_uses_rel_cyl_radial(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let radial = args.var_num("radial")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_rel_cyl_radial(proj, world.active_setup_idx, radial)
 }
 
 fn then_stock_uses_rel_cyl_axial(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let axial = args.var_num("axial")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_rel_cyl_axial(proj, world.active_setup_idx, axial)
 }
 
 fn then_stock_top_allowance_equals(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let top = args.var_num("top")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_rel_box_top_allowance(proj, world.active_setup_idx, top)
 }
 
@@ -613,16 +586,12 @@ fn then_stock_side_allowances_equal(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let margin = args.var_num("margin")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_rel_box_side_allowances(proj, world.active_setup_idx, margin)
 }
 
 fn then_rotary_drive_mode_simultaneous(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_rotary_simultaneous(proj, world.active_setup_idx)
 }
 
@@ -631,9 +600,7 @@ fn then_rotary_chuck_diameter_equals(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let chuck_dia = args.var_num("chuck_dia")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_rotary_chuck_diameter(proj, world.active_setup_idx, chuck_dia)
 }
 
@@ -642,35 +609,23 @@ fn then_rotary_radial_clearance_equals(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let clearance = args.var_num("clearance")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_rotary_clearance_offset(proj, world.active_setup_idx, clearance)
 }
 
 fn then_upstream_setup_ops_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_setup_ops_dirty(proj, 0, "upstream")
 }
 
 fn then_downstream_carryover_ops_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_setup_ops_dirty(proj, 1, "downstream carryover")
 }
 
 fn then_active_setup_displays_alternate_post(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let expected = world
-        .cam_config_commands
-        .expected_post_profile
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("expected_post_profile".to_string()))?;
+    let proj = world.require_project()?;
+    let expected = require_state!(world.cam_config_commands.expected_post_profile.as_deref());
     verify_setup_post_profile(proj, world.active_setup_idx, expected)
 }
 
@@ -678,19 +633,11 @@ fn then_setup_config_rejected_with_fault(
     world: &mut BddWorld,
     fault: SetupConfigFault,
 ) -> Result<(), StepError> {
-    let obs = world
-        .cam_config_commands
-        .setup_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p55.setup_fault".to_string()))?;
+    let obs = require_state!(world.cam_config_commands.setup_fault.as_ref());
     verify_setup_fault_rejected(obs, fault)
 }
 
 fn then_active_setup_config_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .cam_config_commands
-        .setup_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p55.setup_fault".to_string()))?;
+    let obs = require_state!(world.cam_config_commands.setup_fault.as_ref());
     verify_setup_config_unchanged(obs)
 }

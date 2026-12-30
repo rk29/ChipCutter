@@ -217,10 +217,7 @@ fn given_setup_stock_extending_overhang(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let overhang = args.var_num("overhang")?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let total_x = 20.0 + overhang;
 
     let mut setup = Setup::new("setup_p52_step", "Vertical Step Setup", WorkOffsetSlot::G54);
@@ -255,10 +252,7 @@ fn given_setup_stock_extending_overhang(
 
 fn given_pocket_selecting_vertical_planar_face(world: &mut BddWorld) -> Result<(), StepError> {
     let overhang = world.vars.get_f64("overhang").unwrap_or(10.0);
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let wall_fid: FaceId = doc
         .faces
         .iter()
@@ -273,9 +267,7 @@ fn given_pocket_selecting_vertical_planar_face(world: &mut BddWorld) -> Result<(
             StepError::Execution("vertical-step-block missing +X vertical face at X=20".to_string())
         })?
         .id;
-    let binding = doc
-        .bind_face(wall_fid)
-        .ok_or_else(|| StepError::Execution("bind vertical planar face failed".to_string()))?;
+    let binding = require_exec!(doc.bind_face(wall_fid), "bind vertical planar face failed");
 
     let tool = make_p52_flat_endmill("p52_vw_em6", 1, 6.0);
     let mut op = Operation::new(
@@ -303,10 +295,7 @@ fn given_pocket_selecting_vertical_planar_face(world: &mut BddWorld) -> Result<(
     let active_setup_idx = world.active_setup_idx;
     let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
-    let setup = project
-        .setups
-        .get_mut(active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup = require_state!(project.setups.get_mut(active_setup_idx), "active setup");
     setup.operations = vec![op];
     drop(project);
     world.cursor.active_op_idx = Some(0);
@@ -350,10 +339,7 @@ fn given_rounded_end_bar_step_model(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 pub(crate) fn given_setup_stock_enclosing_bar(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let sz = doc.aabb_mm.size();
 
     let mut setup = Setup::new("setup_p52_bar", "Rounded Bar Setup", WorkOffsetSlot::G54);
@@ -390,10 +376,7 @@ pub(crate) fn configure_convex_bar_end_pocket_op(
     world: &mut BddWorld,
     use_adaptive: bool,
 ) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let cyl_fid: FaceId = doc
         .faces
         .iter()
@@ -410,9 +393,7 @@ pub(crate) fn configure_convex_bar_end_pocket_op(
             StepError::Execution("rounded-end-bar missing convex cylindrical end face".to_string())
         })?
         .id;
-    let binding = doc
-        .bind_face(cyl_fid)
-        .ok_or_else(|| StepError::Execution("bind convex cylinder face failed".to_string()))?;
+    let binding = require_exec!(doc.bind_face(cyl_fid), "bind convex cylinder face failed");
 
     let tool = make_p52_flat_endmill("p52_bar_em6", 1, 6.0);
     let mut op = Operation::new("op_p52_bar_end", "Round Bar End", OperationKind::Pocket2D);
@@ -443,10 +424,7 @@ pub(crate) fn configure_convex_bar_end_pocket_op(
     let active_setup_idx = world.active_setup_idx;
     let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
-    let setup = project
-        .setups
-        .get_mut(active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup = require_state!(project.setups.get_mut(active_setup_idx), "active setup");
     setup.operations = vec![op];
     drop(project);
     world.cursor.active_op_idx = Some(0);
@@ -514,14 +492,8 @@ fn given_op_uses_vertical_wall_strategy(
     let active_setup_idx = world.active_setup_idx;
     let op_idx = world.cursor.active_op_idx.unwrap_or(0);
     let mut project = world.edit_project_doc()?;
-    let setup = project
-        .setups
-        .get_mut(active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    let op = setup
-        .operations
-        .get_mut(op_idx)
-        .ok_or_else(|| StepError::MissingState("active operation".to_string()))?;
+    let setup = require_state!(project.setups.get_mut(active_setup_idx), "active setup");
+    let op = require_state!(setup.operations.get_mut(op_idx), "active operation");
 
     if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
         p.strategy = match strategy {
@@ -548,10 +520,7 @@ fn given_open_cylindrical_notch_model(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn given_pocket_selecting_concave_notch_face(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.clone(), "cad_doc");
     let notch_fid: FaceId = doc
         .faces
         .iter()
@@ -568,19 +537,14 @@ fn given_pocket_selecting_concave_notch_face(world: &mut BddWorld) -> Result<(),
             StepError::Execution("open-cylindrical-notch missing concave cylindrical face".into())
         })?
         .id;
-    let binding = doc
-        .bind_face(notch_fid)
-        .ok_or_else(|| StepError::Execution("bind concave notch face failed".to_string()))?;
+    let binding = require_exec!(doc.bind_face(notch_fid), "bind concave notch face failed");
 
     let tool = make_p52_flat_endmill("p52_notch_em6", 1, 6.0);
     let active_setup_idx = world.active_setup_idx;
     let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
-    let setup = project
-        .setups
-        .get_mut(active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup = require_state!(project.setups.get_mut(active_setup_idx), "active setup");
     // Normalize box stock tightly around the notch block so the open notch mouth is flush with stock +X.
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27 {
@@ -669,10 +633,7 @@ fn given_sloped_chamfer_block_model(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn given_pocket_selecting_sloped_face(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let sloped_fid: FaceId = doc
         .faces
         .iter()
@@ -687,9 +648,7 @@ fn given_pocket_selecting_sloped_face(world: &mut BddWorld) -> Result<(), StepEr
             StepError::Execution("sloped-chamfer-block missing 45-degree sloped planar face".into())
         })?
         .id;
-    let binding = doc
-        .bind_face(sloped_fid)
-        .ok_or_else(|| StepError::Execution("bind sloped face failed".to_string()))?;
+    let binding = require_exec!(doc.bind_face(sloped_fid), "bind sloped face failed");
 
     let tool = make_p52_flat_endmill("p52_sloped_em6", 1, 6.0);
     let mut op = Operation::new(
@@ -705,10 +664,7 @@ fn given_pocket_selecting_sloped_face(world: &mut BddWorld) -> Result<(), StepEr
     let active_setup_idx = world.active_setup_idx;
     let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
-    let setup = project
-        .setups
-        .get_mut(active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup = require_state!(project.setups.get_mut(active_setup_idx), "active setup");
     setup.operations = vec![op];
     drop(project);
     world.cursor.active_op_idx = Some(0);
@@ -716,13 +672,8 @@ fn given_pocket_selecting_sloped_face(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn active_vertical_wall_op_idx(world: &BddWorld) -> Result<usize, StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup = project
-        .setups
-        .get(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let project = world.require_project()?;
+    let setup = require_state!(project.setups.get(world.active_setup_idx), "active setup");
     let op_id = world
         .mesh_features_vcarve
         .vertical_wall_op_id
@@ -739,18 +690,13 @@ fn active_vertical_wall_op_idx(world: &BddWorld) -> Result<usize, StepError> {
 fn then_vertical_pocket_enters_from_free_air(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let op_idx = active_vertical_wall_op_idx(world)?;
-    let stock_aabb = world
-        .mesh_features_vcarve
-        .vertical_wall_stock_aabb_wcs
-        .ok_or_else(|| StepError::MissingState("vertical_wall_stock_aabb_wcs".to_string()))?;
+    let stock_aabb = require_state!(world.mesh_features_vcarve.vertical_wall_stock_aabb_wcs);
     let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
-    if rep.summary.segment_count == 0
-        || rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0
-    {
-        return Err(StepError::Assertion(
-            "vertical-face open pocket produced zero cutting moves".to_string(),
-        ));
-    }
+    ensure_step!(
+        rep.summary.segment_count != 0
+            && rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+        "vertical-face open pocket produced zero cutting moves"
+    );
     let outside_stock = rep
         .detected_entry_modes
         .contains(&DetectedEntryMode::OpenAir)
@@ -759,12 +705,13 @@ fn then_vertical_pocket_enters_from_free_air(world: &mut BddWorld) -> Result<(),
         || rep.summary.bounds_max_wcs[0] > stock_aabb.max.x + 0.1
         || rep.summary.bounds_min_wcs[1] < stock_aabb.min.y - 0.1
         || rep.summary.bounds_max_wcs[1] > stock_aabb.max.y + 0.1;
-    if !outside_stock {
-        return Err(StepError::Assertion(format!(
-            "vertical-face open pocket did not enter from free air outside stock bounds {:?} (modes={:?}, stock_max_outside={:.2})",
-            stock_aabb, rep.detected_entry_modes, rep.stock_max_outside_xy_mm
-        )));
-    }
+    ensure_step!(
+        outside_stock,
+        "vertical-face open pocket did not enter from free air outside stock bounds {:?} (modes={:?}, stock_max_outside={:.2})",
+        stock_aabb,
+        rep.detected_entry_modes,
+        rep.stock_max_outside_xy_mm
+    );
     Ok(())
 }
 
@@ -777,11 +724,10 @@ fn then_stock_removes_overhang_margin(
     let removed_vol = probe_and_verify_p52_stock_probes(world, &probes)?;
     // Expected removed margin volume >= 50% of (overhang * 40 * 10) mm^3.
     let min_expected_vol = overhang * 40.0 * 10.0 * 0.5;
-    if removed_vol < min_expected_vol {
-        return Err(StepError::Assertion(format!(
-            "removed volume {removed_vol:.1} mm^3 is below expected overhang margin removal >= {min_expected_vol:.1} mm^3 (overhang={overhang:.2} mm)"
-        )));
-    }
+    ensure_step!(
+        removed_vol >= min_expected_vol,
+        "removed volume {removed_vol:.1} mm^3 is below expected overhang margin removal >= {min_expected_vol:.1} mm^3 (overhang={overhang:.2} mm)"
+    );
     Ok(())
 }
 

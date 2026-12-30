@@ -1002,20 +1002,14 @@ fn make_r2_preset(id: &str, rpm: f64) -> CuttingPreset {
 
 fn given_r2_manual_preset_exists(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world.edit_project_doc()?;
-    let tool = project
-        .tools
-        .first_mut()
-        .ok_or_else(|| StepError::MissingState("project tool".to_string()))?;
+    let tool = require_state!(project.tools.first_mut(), "project tool");
     tool.presets.push(make_r2_preset("al_manual_sfm", 12000.0));
     Ok(())
 }
 
 fn given_r2_derived_preset_exists(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world.edit_project_doc()?;
-    let tool = project
-        .tools
-        .first_mut()
-        .ok_or_else(|| StepError::MissingState("project tool".to_string()))?;
+    let tool = require_state!(project.tools.first_mut(), "project tool");
     tool.presets.push(make_r2_preset("al_derived_ovr", 11000.0));
     Ok(())
 }
@@ -1090,11 +1084,12 @@ fn given_r2_keepout_ko_box_1_exists(world: &mut BddWorld) -> Result<(), StepErro
 
 fn given_r2_facing_op_aggressive(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world.edit_project_doc()?;
-    let op = project
-        .setups
-        .first_mut()
-        .and_then(|s| s.operations.first_mut())
-        .ok_or_else(|| StepError::MissingState("facing operation".to_string()))?;
+    let op = require_state!(
+        project
+            .setups
+            .first_mut()
+            .and_then(|s| s.operations.first_mut())
+    );
     op.feed_overrides.spindle_rpm = Some(45_000.0);
     op.feed_overrides.cutting_feed_mm_min = Some(6_000.0);
     op.passes.max_stepdown = ParamLength::from_mm(10.0);
@@ -1103,11 +1098,12 @@ fn given_r2_facing_op_aggressive(world: &mut BddWorld) -> Result<(), StepError> 
 
 fn given_r2_facing_op_missing_tool(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world.edit_project_doc()?;
-    let op = project
-        .setups
-        .first_mut()
-        .and_then(|s| s.operations.first_mut())
-        .ok_or_else(|| StepError::MissingState("facing operation".to_string()))?;
+    let op = require_state!(
+        project
+            .setups
+            .first_mut()
+            .and_then(|s| s.operations.first_mut())
+    );
     op.tool_id = Some(ToolId("missing_tool_r2".to_string()));
     Ok(())
 }
@@ -1161,10 +1157,7 @@ fn when_setup_align_wcs_face(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Shared Dispatch Helper ───────────────────────────────────────────────────────────────────────
 
 fn dispatch_store(world: &mut BddWorld, action: CliCommandCoverageAction) -> Result<(), StepError> {
-    let mut project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.project_doc().cloned(), "project");
     let model_bytes = world
         .primary_model_bytes
         .as_ref()

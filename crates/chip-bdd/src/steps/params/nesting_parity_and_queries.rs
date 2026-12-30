@@ -3,7 +3,7 @@
 use chip_cam::OperationKind;
 use chip_tools::CutterKind;
 
-use crate::{registry::StepRegistry, template::StepParam};
+use crate::registry::StepRegistry;
 
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<GrainRotationMode>();
@@ -20,187 +20,66 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<StockCaliperFault>();
 }
 
-/// Grain-direction rotation constraint for 2D sheet nesting scenarios.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GrainRotationMode {
-    Locked,
-    GrainParallel,
-    Orthogonal,
-    AngleStep,
-}
-
-impl StepParam for GrainRotationMode {
-    const TYPE_NAME: &'static str = "GrainRotationMode";
-    const VARIANTS: &'static [&'static str] =
-        &["locked", "grain-parallel", "orthogonal", "angle-step"];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "locked" => Some(Self::Locked),
-            "grain-parallel" => Some(Self::GrainParallel),
-            "orthogonal" => Some(Self::Orthogonal),
-            "angle-step" => Some(Self::AngleStep),
-            _ => None,
-        }
+define_step_param! {
+    /// Grain-direction rotation constraint for 2D sheet nesting scenarios.
+    pub enum GrainRotationMode {
+        Locked => "locked",
+        GrainParallel => "grain-parallel",
+        Orthogonal => "orthogonal",
+        AngleStep => "angle-step",
     }
-}
 
-/// Setup Inspector part pattern mode exercised in GUI nesting/pattern scenarios.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PartPatternUiMode {
-    RectangularArray,
-    PolarArray,
-    Mirrored,
-}
-
-impl StepParam for PartPatternUiMode {
-    const TYPE_NAME: &'static str = "PartPatternUiMode";
-    const VARIANTS: &'static [&'static str] = &["rectangular-array", "polar-array", "mirrored"];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "rectangular-array" => Some(Self::RectangularArray),
-            "polar-array" => Some(Self::PolarArray),
-            "mirrored" => Some(Self::Mirrored),
-            _ => None,
-        }
+    /// Setup Inspector part pattern mode exercised in GUI nesting/pattern scenarios.
+    pub enum PartPatternUiMode {
+        RectangularArray => "rectangular-array",
+        PolarArray => "polar-array",
+        Mirrored => "mirrored",
     }
-}
 
-/// Desktop workspace theme variant for tabbed workspace UI checks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkspaceThemeKind {
-    Light,
-    Dark,
-}
-
-impl StepParam for WorkspaceThemeKind {
-    const TYPE_NAME: &'static str = "WorkspaceThemeKind";
-    const VARIANTS: &'static [&'static str] = &["light", "dark"];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "light" => Some(Self::Light),
-            "dark" => Some(Self::Dark),
-            _ => None,
-        }
+    /// Desktop workspace theme variant for tabbed workspace UI checks.
+    pub enum WorkspaceThemeKind {
+        Light => "light",
+        Dark => "dark",
     }
-}
 
-/// Single invalid rectangular part-pattern parameter fault.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PartPatternFault {
-    NonPositiveCount,
-    NegativeSpacing,
-}
-
-impl StepParam for PartPatternFault {
-    const TYPE_NAME: &'static str = "PartPatternFault";
-    const VARIANTS: &'static [&'static str] = &["non-positive-count", "negative-spacing"];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "non-positive-count" => Some(Self::NonPositiveCount),
-            "negative-spacing" => Some(Self::NegativeSpacing),
-            _ => None,
-        }
+    /// Single invalid rectangular part-pattern parameter fault.
+    pub enum PartPatternFault {
+        NonPositiveCount => "non-positive-count",
+        NegativeSpacing => "negative-spacing",
     }
-}
 
-/// Single invalid 2D sheet nesting parameter fault.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SheetNestFault {
-    NonPositiveSheetWidth,
-    NonPositiveSheetHeight,
-    NegativeToolClearance,
-    NegativeBorderMargin,
-}
-
-impl StepParam for SheetNestFault {
-    const TYPE_NAME: &'static str = "SheetNestFault";
-    const VARIANTS: &'static [&'static str] = &[
-        "non-positive-sheet-width",
-        "non-positive-sheet-height",
-        "negative-tool-clearance",
-        "negative-border-margin",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "non-positive-sheet-width" => Some(Self::NonPositiveSheetWidth),
-            "non-positive-sheet-height" => Some(Self::NonPositiveSheetHeight),
-            "negative-tool-clearance" => Some(Self::NegativeToolClearance),
-            "negative-border-margin" => Some(Self::NegativeBorderMargin),
-            _ => None,
-        }
+    /// Single invalid 2D sheet nesting parameter fault.
+    pub enum SheetNestFault {
+        NonPositiveSheetWidth => "non-positive-sheet-width",
+        NonPositiveSheetHeight => "non-positive-sheet-height",
+        NegativeToolClearance => "negative-tool-clearance",
+        NegativeBorderMargin => "negative-border-margin",
     }
-}
 
-/// Base stock simulation mode configured for upper holder-cone collision parity scenarios.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HolderBaseSimMode {
-    TopDown25d,
-    Volumetric3d,
-    RotaryCylindrical,
-}
-
-impl StepParam for HolderBaseSimMode {
-    const TYPE_NAME: &'static str = "HolderBaseSimMode";
-    const VARIANTS: &'static [&'static str] =
-        &["top-down-25d", "volumetric-3d", "rotary-cylindrical"];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "top-down-25d" => Some(Self::TopDown25d),
-            "volumetric-3d" => Some(Self::Volumetric3d),
-            "rotary-cylindrical" => Some(Self::RotaryCylindrical),
-            _ => None,
-        }
+    /// Base stock simulation mode configured for upper holder-cone collision parity scenarios.
+    pub enum HolderBaseSimMode {
+        TopDown25d => "top-down-25d",
+        Volumetric3d => "volumetric-3d",
+        RotaryCylindrical => "rotary-cylindrical",
     }
-}
 
-/// CPU/GPU stock simulation backend asserted in holder-collision parity scenarios.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HolderSimMode {
-    TopDown25d,
-    GpuTopDown25d,
-    Volumetric3d,
-    GpuVolumetric3d,
-    RotaryCylindrical,
-    GpuRotaryCylindrical,
-}
-
-impl StepParam for HolderSimMode {
-    const TYPE_NAME: &'static str = "HolderSimMode";
-    const VARIANTS: &'static [&'static str] = &[
-        "top-down-25d",
-        "gpu-top-down-25d",
-        "volumetric-3d",
-        "gpu-volumetric-3d",
-        "rotary-cylindrical",
-        "gpu-rotary-cylindrical",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "top-down-25d" => Some(Self::TopDown25d),
-            "gpu-top-down-25d" => Some(Self::GpuTopDown25d),
-            "volumetric-3d" => Some(Self::Volumetric3d),
-            "gpu-volumetric-3d" => Some(Self::GpuVolumetric3d),
-            "rotary-cylindrical" => Some(Self::RotaryCylindrical),
-            "gpu-rotary-cylindrical" => Some(Self::GpuRotaryCylindrical),
-            _ => None,
-        }
+    /// CPU/GPU stock simulation backend asserted in holder-collision parity scenarios.
+    pub enum HolderSimMode {
+        TopDown25d => "top-down-25d",
+        GpuTopDown25d => "gpu-top-down-25d",
+        Volumetric3d => "volumetric-3d",
+        GpuVolumetric3d => "gpu-volumetric-3d",
+        RotaryCylindrical => "rotary-cylindrical",
+        GpuRotaryCylindrical => "gpu-rotary-cylindrical",
     }
-}
 
-/// Specialty undercut / threading cutter kind verified in G-code header backplot round-trips.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpecialtyCutterKind {
-    ThreadMill,
-    LollipopCutter,
-    SlotMill,
-    DovetailCutter,
+    /// Specialty undercut / threading cutter kind verified in G-code header backplot round-trips.
+    pub enum SpecialtyCutterKind {
+        ThreadMill => "thread-mill",
+        LollipopCutter => "lollipop-cutter",
+        SlotMill => "slot-mill",
+        DovetailCutter => "dovetail-cutter",
+    }
 }
 
 impl SpecialtyCutterKind {
@@ -215,36 +94,17 @@ impl SpecialtyCutterKind {
     }
 }
 
-impl StepParam for SpecialtyCutterKind {
-    const TYPE_NAME: &'static str = "SpecialtyCutterKind";
-    const VARIANTS: &'static [&'static str] = &[
-        "thread-mill",
-        "lollipop-cutter",
-        "slot-mill",
-        "dovetail-cutter",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "thread-mill" => Some(Self::ThreadMill),
-            "lollipop-cutter" => Some(Self::LollipopCutter),
-            "slot-mill" => Some(Self::SlotMill),
-            "dovetail-cutter" => Some(Self::DovetailCutter),
-            _ => None,
-        }
+define_step_param! {
+    /// Default cutter kind created via canonical `CutterGeometry::default_for_kind` across all surfaces.
+    pub enum DefaultCutterKind {
+        ThreadMill => "thread-mill",
+        LollipopCutter => "lollipop-cutter",
+        SlotMill => "slot-mill",
+        DovetailCutter => "dovetail-cutter",
+        FaceMill => "face-mill",
+        TwistDrill => "twist-drill",
+        BullNose => "bull-nose",
     }
-}
-
-/// Default cutter kind created via canonical `CutterGeometry::default_for_kind` across all surfaces.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DefaultCutterKind {
-    ThreadMill,
-    LollipopCutter,
-    SlotMill,
-    DovetailCutter,
-    FaceMill,
-    TwistDrill,
-    BullNose,
 }
 
 impl DefaultCutterKind {
@@ -282,42 +142,17 @@ impl DefaultCutterKind {
     }
 }
 
-impl StepParam for DefaultCutterKind {
-    const TYPE_NAME: &'static str = "DefaultCutterKind";
-    const VARIANTS: &'static [&'static str] = &[
-        "thread-mill",
-        "lollipop-cutter",
-        "slot-mill",
-        "dovetail-cutter",
-        "face-mill",
-        "twist-drill",
-        "bull-nose",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "thread-mill" => Some(Self::ThreadMill),
-            "lollipop-cutter" => Some(Self::LollipopCutter),
-            "slot-mill" => Some(Self::SlotMill),
-            "dovetail-cutter" => Some(Self::DovetailCutter),
-            "face-mill" => Some(Self::FaceMill),
-            "twist-drill" => Some(Self::TwistDrill),
-            "bull-nose" => Some(Self::BullNose),
-            _ => None,
-        }
+define_step_param! {
+    /// Operation strategy verified for canonical `StrategyParams::set_stepover` persistence parity.
+    pub enum StepoverStrategyKind {
+        Adaptive2D => "2d-adaptive",
+        Contour2D => "2d-contour",
+        Pencil3D => "3d-pencil",
+        Rotary2Linear => "rotary-2-linear",
+        Rotary4AxisSim => "rotary-4-axis-sim",
+        SlotUndercut => "slot-undercut",
+        Dovetail => "dovetail",
     }
-}
-
-/// Operation strategy verified for canonical `StrategyParams::set_stepover` persistence parity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StepoverStrategyKind {
-    Adaptive2D,
-    Contour2D,
-    Pencil3D,
-    Rotary2Linear,
-    Rotary4AxisSim,
-    SlotUndercut,
-    Dovetail,
 }
 
 impl StepoverStrategyKind {
@@ -347,66 +182,20 @@ impl StepoverStrategyKind {
     }
 }
 
-impl StepParam for StepoverStrategyKind {
-    const TYPE_NAME: &'static str = "StepoverStrategyKind";
-    const VARIANTS: &'static [&'static str] = &[
-        "2d-adaptive",
-        "2d-contour",
-        "3d-pencil",
-        "rotary-2-linear",
-        "rotary-4-axis-sim",
-        "slot-undercut",
-        "dovetail",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "2d-adaptive" => Some(Self::Adaptive2D),
-            "2d-contour" => Some(Self::Contour2D),
-            "3d-pencil" => Some(Self::Pencil3D),
-            "rotary-2-linear" => Some(Self::Rotary2Linear),
-            "rotary-4-axis-sim" => Some(Self::Rotary4AxisSim),
-            "slot-undercut" => Some(Self::SlotUndercut),
-            "dovetail" => Some(Self::Dovetail),
-            _ => None,
-        }
+define_step_param! {
+    /// Single-fault invalid domain parameter kind verified for explicit parse-error rejection.
+    pub enum InvalidCamParamKind {
+        StockAnchor => "stock-anchor",
+        HeightExpression => "height-expression",
+        CutterKind => "cutter-kind",
+        NonPositiveRpm => "non-positive-rpm",
     }
-}
 
-/// Single-fault invalid domain parameter kind verified for explicit parse-error rejection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InvalidCamParamKind {
-    StockAnchor,
-    HeightExpression,
-    CutterKind,
-    NonPositiveRpm,
-}
-
-impl StepParam for InvalidCamParamKind {
-    const TYPE_NAME: &'static str = "InvalidCamParamKind";
-    const VARIANTS: &'static [&'static str] = &[
-        "stock-anchor",
-        "height-expression",
-        "cutter-kind",
-        "non-positive-rpm",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "stock-anchor" => Some(Self::StockAnchor),
-            "height-expression" => Some(Self::HeightExpression),
-            "cutter-kind" => Some(Self::CutterKind),
-            "non-positive-rpm" => Some(Self::NonPositiveRpm),
-            _ => None,
-        }
+    /// Single-fault invalid simulation metrology query class.
+    pub enum SimMetrologyFault {
+        UnsimulatedSetup => "unsimulated-setup",
+        OutOfRangeSetupIndex => "out-of-range-setup-index",
     }
-}
-
-/// Single-fault invalid simulation metrology query class.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SimMetrologyFault {
-    UnsimulatedSetup,
-    OutOfRangeSetupIndex,
 }
 
 impl SimMetrologyFault {
@@ -420,25 +209,13 @@ impl SimMetrologyFault {
     }
 }
 
-impl StepParam for SimMetrologyFault {
-    const TYPE_NAME: &'static str = "SimMetrologyFault";
-    const VARIANTS: &'static [&'static str] = &["unsimulated-setup", "out-of-range-setup-index"];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "unsimulated-setup" => Some(Self::UnsimulatedSetup),
-            "out-of-range-setup-index" => Some(Self::OutOfRangeSetupIndex),
-            _ => None,
-        }
+define_step_param! {
+    /// Single-fault invalid simulated-stock caliper query class.
+    pub enum StockCaliperFault {
+        UnsimulatedSetup => "unsimulated-setup",
+        ZeroLengthRay => "zero-length-ray",
+        OutOfRangeSetupIndex => "out-of-range-setup-index",
     }
-}
-
-/// Single-fault invalid simulated-stock caliper query class.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum StockCaliperFault {
-    UnsimulatedSetup,
-    ZeroLengthRay,
-    OutOfRangeSetupIndex,
 }
 
 impl StockCaliperFault {
@@ -449,24 +226,6 @@ impl StockCaliperFault {
             Self::UnsimulatedSetup => "unsimulated-setup",
             Self::ZeroLengthRay => "zero-length-ray",
             Self::OutOfRangeSetupIndex => "out-of-range-setup-index",
-        }
-    }
-}
-
-impl StepParam for StockCaliperFault {
-    const TYPE_NAME: &'static str = "StockCaliperFault";
-    const VARIANTS: &'static [&'static str] = &[
-        "unsimulated-setup",
-        "zero-length-ray",
-        "out-of-range-setup-index",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "unsimulated-setup" => Some(Self::UnsimulatedSetup),
-            "zero-length-ray" => Some(Self::ZeroLengthRay),
-            "out-of-range-setup-index" => Some(Self::OutOfRangeSetupIndex),
-            _ => None,
         }
     }
 }

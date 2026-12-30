@@ -211,13 +211,8 @@ pub(super) fn then_sim_reports_critical_target_gouge(
 // ── Clamp Strike vs Spoilboard Allowed Overcut ───────────────────────────────────────────────────
 
 fn when_configure_valid_rotary_cuts(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
+    let doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -249,14 +244,10 @@ fn when_configure_chuck_intruding_rotary_move(world: &mut BddWorld) -> Result<()
     let insp = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
         .map_err(|e| StepError::Execution(format!("inspect rotary setup failed: {e}")))?;
-    let rot = insp.rotary.ok_or_else(|| {
-        StepError::Execution("rotary config missing on setup inspection".to_string())
-    })?;
+    let rot = require_exec!(insp.rotary, "rotary config missing on setup inspection");
 
     let (ball_id, preset_id) = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let project = world.require_project()?;
         let ball_id = find_ball_endmill_id(project)?;
         let preset_id = project
             .tool(&ball_id)
@@ -306,13 +297,8 @@ pub(super) fn when_configure_clamp_strike_pass(world: &mut BddWorld) -> Result<(
     let setup_idx = world.cursor.active_setup_idx.unwrap_or(0);
     world.active_setup_idx = setup_idx;
 
-    let mut proj = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let mut proj = require_state!(world.take_project_doc(), "project");
+    let doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -322,10 +308,7 @@ pub(super) fn when_configure_clamp_strike_pass(world: &mut BddWorld) -> Result<(
         .tool(&tool_id)
         .and_then(|t| t.presets.first().map(|p| p.id.clone()));
 
-    let setup = proj
-        .setups
-        .get_mut(setup_idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+    let setup = require_state!(proj.setups.get_mut(setup_idx), "setup {setup_idx}");
     setup
         .fixtures
         .retain(|f| !matches!(f.kind, FixtureKind::Spoilboard { .. }));
@@ -364,23 +347,12 @@ fn when_configure_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErr
     let tool_id = resolve_or_embed_cutter(world, ContextCutterClass::FlatEndmill)?;
     let setup_idx = world.cursor.active_setup_idx.unwrap_or(0);
     world.active_setup_idx = setup_idx;
-    let shallow_overcut = world
-        .cursor
-        .sim_plan
-        .spoilboard_shallow_overcut_mm
-        .ok_or_else(|| {
-            StepError::MissingState("ContextSimPlan.spoilboard_shallow_overcut_mm".to_string())
-        })?;
+    let shallow_overcut = require_state!(world.cursor.sim_plan.spoilboard_shallow_overcut_mm);
     let features = world.cursor.require_model_features()?;
     let (lx, ly) = (features.size_mm.x, features.size_mm.y);
 
-    let mut proj = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let mut proj = require_state!(world.take_project_doc(), "project");
+    let doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -391,10 +363,7 @@ fn when_configure_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErr
         .and_then(|t| t.presets.first().map(|p| p.id.clone()));
 
     let setup_id = {
-        let setup = proj
-            .setups
-            .get_mut(setup_idx)
-            .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+        let setup = require_state!(proj.setups.get_mut(setup_idx), "setup {setup_idx}");
         setup
             .fixtures
             .retain(|f| matches!(f.kind, FixtureKind::Spoilboard { .. }));
@@ -551,12 +520,11 @@ pub fn verify_tridexel_preserves_overhanging_roof(
         }
     }
 
-    if verified_overhang_rays == 0 {
-        return Err(StepError::Assertion(format!(
-            "volumetric stock did not preserve an overhanging roof above the undercut cavity at any of {} wing sample points (cavity Z in [{undercut_bottom_z_wcs:.2}, {undercut_top_z_wcs:.2}])",
-            wing_sample_xy.len()
-        )));
-    }
+    ensure_step!(
+        verified_overhang_rays != 0,
+        "volumetric stock did not preserve an overhanging roof above the undercut cavity at any of {} wing sample points (cavity Z in [{undercut_bottom_z_wcs:.2}, {undercut_top_z_wcs:.2}])",
+        wing_sample_xy.len()
+    );
     Ok(())
 }
 
@@ -574,12 +542,11 @@ fn then_volumetric_sim_carves_undercut_cavity(world: &mut BddWorld) -> Result<()
     } else {
         10.0
     };
-    if metrics.removed_volume_mm3 <= min_vol {
-        return Err(StepError::Assertion(format!(
-            "volumetric simulation removed negligible undercut material ({:.2} mm³ <= {min_vol:.1} mm³)",
-            metrics.removed_volume_mm3
-        )));
-    }
+    ensure_step!(
+        metrics.removed_volume_mm3 > min_vol,
+        "volumetric simulation removed negligible undercut material ({:.2} mm³ <= {min_vol:.1} mm³)",
+        metrics.removed_volume_mm3
+    );
     Ok(())
 }
 
@@ -597,12 +564,11 @@ fn then_volumetric_sim_preserves_overhanging_roof(world: &mut BddWorld) -> Resul
         .map_err(|e| {
             StepError::Assertion(format!("volumetric query_simulation_metrics failed: {e}"))
         })?;
-    if metrics.stock_kind != "tri_dexel" {
-        return Err(StepError::Assertion(format!(
-            "volumetric simulation did not produce a TriDexel stock (got '{}')",
-            metrics.stock_kind
-        )));
-    }
+    ensure_step!(
+        metrics.stock_kind == "tri_dexel",
+        "volumetric simulation did not produce a TriDexel stock (got '{}')",
+        metrics.stock_kind
+    );
     let cavity_bottom = world.simulation.undercut_bottom_z_wcs;
     let cavity_top = cavity_bottom + world.simulation.undercut_slot_height_mm;
     let wing_y = 0.25
@@ -646,13 +612,12 @@ fn then_volumetric_sim_preserves_overhanging_roof(world: &mut BddWorld) -> Resul
         }
         probed.push(probe);
     }
-    if verified_overhang_rays == 0 {
-        return Err(StepError::Assertion(format!(
-            "volumetric stock did not preserve an overhanging roof above the undercut cavity at any of {} wing sample rays (cavity Z in [{cavity_bottom:.2}, {cavity_top:.2}]): {:?}",
-            probed.len(),
-            probed
-        )));
-    }
+    ensure_step!(
+        verified_overhang_rays != 0,
+        "volumetric stock did not preserve an overhanging roof above the undercut cavity at any of {} wing sample rays (cavity Z in [{cavity_bottom:.2}, {cavity_top:.2}]): {:?}",
+        probed.len(),
+        probed
+    );
     Ok(())
 }
 
@@ -664,26 +629,27 @@ fn then_valid_rotary_sim_removes_material_cleanly(world: &mut BddWorld) -> Resul
             "simulated rotary setup".to_string(),
         ));
     }
-    let metrics = world
-        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("query rotary simulation metrics failed: {e}"))
-        })?;
-    if metrics.stock_kind != "cylindrical" {
-        return Err(StepError::Assertion(
-            "4th-axis rotary simulation did not use rotary cylindrical stock".to_string(),
-        ));
-    }
-    if metrics.removed_volume_mm3 <= 10.0
-        || metrics.remaining_stock_volume_mm3 >= metrics.initial_stock_volume_mm3 - 10.0
-    {
-        return Err(StepError::Assertion(format!(
-            "valid rotary simulation removed negligible material: initial={:.1}, remaining={:.1}, removed={:.1} mm³",
-            metrics.initial_stock_volume_mm3,
-            metrics.remaining_stock_volume_mm3,
-            metrics.removed_volume_mm3
-        )));
-    }
+    let metrics = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_simulation_metrics(
+            env,
+            Some(0),
+            false,
+            false
+        ))?,
+        "query rotary simulation metrics failed"
+    );
+    ensure_step!(
+        metrics.stock_kind == "cylindrical",
+        "4th-axis rotary simulation did not use rotary cylindrical stock"
+    );
+    ensure_step!(
+        metrics.removed_volume_mm3 > 10.0
+            && metrics.remaining_stock_volume_mm3 < metrics.initial_stock_volume_mm3 - 10.0,
+        "valid rotary simulation removed negligible material: initial={:.1}, remaining={:.1}, removed={:.1} mm³",
+        metrics.initial_stock_volume_mm3,
+        metrics.remaining_stock_volume_mm3,
+        metrics.removed_volume_mm3
+    );
     verify_diagnostics_lack(&metrics.diagnostics, SimIssueKind::HolderCollision)
 }
 
@@ -698,11 +664,10 @@ pub(super) fn then_rotary_chuck_sim_reports_critical_collision(
     let metrics = world
         .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
         .map_err(|e| StepError::Assertion(format!("query rotary chuck metrics failed: {e}")))?;
-    if metrics.stock_kind != "cylindrical" {
-        return Err(StepError::Assertion(
-            "rotary chuck test did not use rotary cylindrical stock".to_string(),
-        ));
-    }
+    ensure_step!(
+        metrics.stock_kind == "cylindrical",
+        "rotary chuck test did not use rotary cylindrical stock"
+    );
     verify_diagnostics_have(
         &metrics.diagnostics,
         SimIssueKind::HolderCollision,
@@ -716,41 +681,37 @@ pub(super) fn then_rotary_chuck_sim_reports_critical_collision(
 /// Exposed publicly for negative unit tests.
 #[cfg(test)]
 pub fn verify_finite_simulation_metrology(sim: &SetupSimulationResult) -> Result<(), StepError> {
-    if !sim.initial_stock_volume_mm3.is_finite()
-        || !sim.remaining_stock_volume_mm3.is_finite()
-        || !sim.removed_volume_mm3.is_finite()
-    {
-        return Err(StepError::Assertion(
-            "simulation stock volume metrics contain non-finite values".to_string(),
-        ));
-    }
-    if sim.removed_volume_mm3 <= 10.0
-        || sim.remaining_stock_volume_mm3 <= 10.0
-        || sim.remaining_stock_volume_mm3 >= sim.initial_stock_volume_mm3
-    {
-        return Err(StepError::Assertion(format!(
-            "inconsistent stock volume metrology: initial={:.2}, remaining={:.2}, removed={:.2}",
-            sim.initial_stock_volume_mm3, sim.remaining_stock_volume_mm3, sim.removed_volume_mm3
-        )));
-    }
-    let rep = sim.error_report.as_ref().ok_or_else(|| {
-        StepError::Assertion("simulation result is missing StockErrorReport".to_string())
-    })?;
-    if rep.sample_count == 0 {
-        return Err(StepError::Assertion(
-            "StockErrorReport has zero surface samples".to_string(),
-        ));
-    }
-    if !rep.rms_error_mm.is_finite()
-        || !rep.mean_abs_error_mm.is_finite()
-        || !rep.max_excess_mm.is_finite()
-        || !rep.max_gouge_mm.is_finite()
-        || !(0.0..=100.0).contains(&rep.in_tolerance_surface_pct)
-    {
-        return Err(StepError::Assertion(format!(
-            "StockErrorReport contains invalid/non-finite deviation metrics: {rep:?}"
-        )));
-    }
+    ensure_step!(
+        sim.initial_stock_volume_mm3.is_finite()
+            && sim.remaining_stock_volume_mm3.is_finite()
+            && sim.removed_volume_mm3.is_finite(),
+        "simulation stock volume metrics contain non-finite values"
+    );
+    ensure_step!(
+        sim.removed_volume_mm3 > 10.0
+            && sim.remaining_stock_volume_mm3 > 10.0
+            && sim.remaining_stock_volume_mm3 < sim.initial_stock_volume_mm3,
+        "inconsistent stock volume metrology: initial={:.2}, remaining={:.2}, removed={:.2}",
+        sim.initial_stock_volume_mm3,
+        sim.remaining_stock_volume_mm3,
+        sim.removed_volume_mm3
+    );
+    let rep = require_step!(
+        sim.error_report.as_ref(),
+        "simulation result is missing StockErrorReport"
+    );
+    ensure_step!(
+        rep.sample_count != 0,
+        "StockErrorReport has zero surface samples"
+    );
+    ensure_step!(
+        rep.rms_error_mm.is_finite()
+            && rep.mean_abs_error_mm.is_finite()
+            && rep.max_excess_mm.is_finite()
+            && rep.max_gouge_mm.is_finite()
+            && (0.0..=100.0).contains(&rep.in_tolerance_surface_pct),
+        "StockErrorReport contains invalid/non-finite deviation metrics: {rep:?}"
+    );
     Ok(())
 }
 
@@ -762,16 +723,16 @@ pub fn verify_metrology_invariant(
     rep_before: &StockErrorReport,
     rep_after: &StockErrorReport,
 ) -> Result<(), StepError> {
-    if (vol_before - vol_after).abs() > 1e-9 {
-        return Err(StepError::Assertion(format!(
-            "remaining stock volume drifted after smooth visual preview: before={vol_before}, after={vol_after}"
-        )));
-    }
-    if rep_before != rep_after {
-        return Err(StepError::Assertion(format!(
-            "StockErrorReport changed after enabling smooth visual preview:\n  before={rep_before:?}\n  after={rep_after:?}"
-        )));
-    }
+    ensure_approx_eq!(
+        vol_before,
+        vol_after,
+        1e-9,
+        "remaining stock volume drifted after smooth visual preview: before={vol_before}, after={vol_after}"
+    );
+    ensure_step!(
+        rep_before == rep_after,
+        "StockErrorReport changed after enabling smooth visual preview:\n  before={rep_before:?}\n  after={rep_after:?}"
+    );
     Ok(())
 }
 
@@ -782,45 +743,39 @@ fn then_sim_reports_finite_metrology(world: &mut BddWorld) -> Result<(), StepErr
             drv.query_simulation_metrics(env, Some(setup_idx), false, false)
         })?
         .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
-    if !m.initial_stock_volume_mm3.is_finite()
-        || !m.remaining_stock_volume_mm3.is_finite()
-        || !m.removed_volume_mm3.is_finite()
-    {
-        return Err(StepError::Assertion(
-            "simulation stock volume metrics contain non-finite values".to_string(),
-        ));
-    }
-    if m.removed_volume_mm3 <= 10.0
-        || m.remaining_stock_volume_mm3 <= 10.0
-        || m.remaining_stock_volume_mm3 >= m.initial_stock_volume_mm3
-    {
-        return Err(StepError::Assertion(format!(
-            "inconsistent stock volume metrology: initial={:.2}, remaining={:.2}, removed={:.2}",
-            m.initial_stock_volume_mm3, m.remaining_stock_volume_mm3, m.removed_volume_mm3
-        )));
-    }
-    let rep = m.error_report.as_ref().ok_or_else(|| {
-        StepError::Assertion("simulation did not produce a StockErrorReport".to_string())
-    })?;
-    if rep.sample_count == 0
-        || !rep.rms_error_mm.is_finite()
-        || !rep.mean_abs_error_mm.is_finite()
-        || !rep.max_excess_mm.is_finite()
-        || !rep.max_gouge_mm.is_finite()
-        || !(0.0..=100.0).contains(&rep.in_tolerance_surface_pct)
-    {
-        return Err(StepError::Assertion(format!(
-            "StockErrorReport contains invalid/non-finite deviation metrics: {rep:?}"
-        )));
-    }
+    ensure_step!(
+        m.initial_stock_volume_mm3.is_finite()
+            && m.remaining_stock_volume_mm3.is_finite()
+            && m.removed_volume_mm3.is_finite(),
+        "simulation stock volume metrics contain non-finite values"
+    );
+    ensure_step!(
+        m.removed_volume_mm3 > 10.0
+            && m.remaining_stock_volume_mm3 > 10.0
+            && m.remaining_stock_volume_mm3 < m.initial_stock_volume_mm3,
+        "inconsistent stock volume metrology: initial={:.2}, remaining={:.2}, removed={:.2}",
+        m.initial_stock_volume_mm3,
+        m.remaining_stock_volume_mm3,
+        m.removed_volume_mm3
+    );
+    let rep = require_step!(
+        m.error_report.as_ref(),
+        "simulation did not produce a StockErrorReport"
+    );
+    ensure_step!(
+        rep.sample_count != 0
+            && rep.rms_error_mm.is_finite()
+            && rep.mean_abs_error_mm.is_finite()
+            && rep.max_excess_mm.is_finite()
+            && rep.max_gouge_mm.is_finite()
+            && (0.0..=100.0).contains(&rep.in_tolerance_surface_pct),
+        "StockErrorReport contains invalid/non-finite deviation metrics: {rep:?}"
+    );
     Ok(())
 }
 
 fn then_smooth_visual_preview_produces_mesh(world: &mut BddWorld) -> Result<(), StepError> {
-    let driver_sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let driver_sim = require_state!(world.driver_sim_results.first(), "driver_sim_results");
 
     if let Some(sim) = driver_sim.full_result.as_ref() {
         let raw_mesh = sim.extract_stock_mesh_with_options(
@@ -831,47 +786,40 @@ fn then_smooth_visual_preview_produces_mesh(world: &mut BddWorld) -> Result<(), 
             &sim.final_stock,
             SimMeshOptions::new(SimStockColorMode::ByOperation, true),
         );
-        if raw_mesh.vertices.is_empty() || raw_mesh.indices.is_empty() {
-            return Err(StepError::Assertion(
-                "raw visual preview produced an empty mesh".to_string(),
-            ));
-        }
-        if smooth_mesh.vertices.is_empty() || smooth_mesh.indices.is_empty() {
-            return Err(StepError::Assertion(
-                "smooth visual preview produced an empty mesh".to_string(),
-            ));
-        }
+        ensure_step!(
+            !raw_mesh.vertices.is_empty() && !raw_mesh.indices.is_empty(),
+            "raw visual preview produced an empty mesh"
+        );
+        ensure_step!(
+            !smooth_mesh.vertices.is_empty() && !smooth_mesh.indices.is_empty(),
+            "smooth visual preview produced an empty mesh"
+        );
         let max_idx = smooth_mesh.indices.iter().copied().max().unwrap_or(0) as usize;
-        if max_idx >= smooth_mesh.vertices.len() {
-            return Err(StepError::Assertion(format!(
-                "smooth visual preview mesh index {max_idx} out of bounds for {} vertices",
-                smooth_mesh.vertices.len()
-            )));
-        }
+        ensure_step!(
+            max_idx < smooth_mesh.vertices.len(),
+            "smooth visual preview mesh index {max_idx} out of bounds for {} vertices",
+            smooth_mesh.vertices.len()
+        );
         return Ok(());
     }
 
-    let preview = driver_sim.smooth_preview.as_ref().ok_or_else(|| {
-        StepError::Assertion("simulation result missing smooth_preview summary".to_string())
-    })?;
-    if preview.raw_vertex_count == 0 || preview.raw_triangle_count == 0 {
-        return Err(StepError::Assertion(
-            "raw visual preview produced an empty mesh".to_string(),
-        ));
-    }
-    if preview.smoothed_vertex_count == 0 || preview.smoothed_triangle_count == 0 {
-        return Err(StepError::Assertion(
-            "smooth visual preview produced an empty mesh".to_string(),
-        ));
-    }
+    let preview = require_step!(
+        driver_sim.smooth_preview.as_ref(),
+        "simulation result missing smooth_preview summary"
+    );
+    ensure_step!(
+        preview.raw_vertex_count != 0 && preview.raw_triangle_count != 0,
+        "raw visual preview produced an empty mesh"
+    );
+    ensure_step!(
+        preview.smoothed_vertex_count != 0 && preview.smoothed_triangle_count != 0,
+        "smooth visual preview produced an empty mesh"
+    );
     Ok(())
 }
 
 fn then_smooth_visual_preview_preserves_metrology(world: &mut BddWorld) -> Result<(), StepError> {
-    let driver_sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let driver_sim = require_state!(world.driver_sim_results.first(), "driver_sim_results");
 
     if let Some(sim) = driver_sim.full_result.as_ref() {
         let vol_before = sim.final_stock.compute_volume_mm3();
@@ -885,22 +833,24 @@ fn then_smooth_visual_preview_preserves_metrology(world: &mut BddWorld) -> Resul
         );
 
         let vol_after = sim.final_stock.compute_volume_mm3();
-        let rep_after = sim.compute_error_report_at_tolerance(0.05).ok_or_else(|| {
-            StepError::Assertion("missing post-preview StockErrorReport".to_string())
-        })?;
+        let rep_after = require_step!(
+            sim.compute_error_report_at_tolerance(0.05),
+            "missing post-preview StockErrorReport"
+        );
 
         return verify_metrology_invariant(vol_before, vol_after, &rep_before, &rep_after);
     }
 
-    let preview = driver_sim.smooth_preview.as_ref().ok_or_else(|| {
-        StepError::Assertion("simulation result missing smooth_preview summary".to_string())
-    })?;
-    if !preview.metrology_invariant || preview.volume_delta_mm3 > 1e-9 {
-        return Err(StepError::Assertion(format!(
-            "smooth visual preview violated metrology invariance: invariant={}, volume_delta={:.9}",
-            preview.metrology_invariant, preview.volume_delta_mm3
-        )));
-    }
+    let preview = require_step!(
+        driver_sim.smooth_preview.as_ref(),
+        "simulation result missing smooth_preview summary"
+    );
+    ensure_step!(
+        preview.metrology_invariant && preview.volume_delta_mm3 <= 1e-9,
+        "smooth visual preview violated metrology invariance: invariant={}, volume_delta={:.9}",
+        preview.metrology_invariant,
+        preview.volume_delta_mm3
+    );
     Ok(())
 }
 

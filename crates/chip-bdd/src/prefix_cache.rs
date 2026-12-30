@@ -36,46 +36,12 @@ use chip_sim::SetupSimulationResult;
 
 use crate::{
     context::WorldCursor,
-    driver::{
-        DriverGenerateSummary, DriverKind, DriverSimResult,
-        cam_config_commands_types::CamConfigCommandsState,
-        cross_surface_parity_types::CrossSurfaceParityState,
-        lifecycle_commands_types::LifecycleCommandsState,
-        measurement_queries_types::MeasurementQueriesState,
-        mesh_features_vcarve_types::MeshFeaturesVcarveState,
-        nesting_patterns_types::NestingPatternsState, part_placement_types::PartPlacementState,
-        project_tools_sketch_commands_types::ProjectToolsSketchCommandsState,
-        tapered_cutters_types::TaperedCuttersState,
-        workholding_placement_commands_types::WorkholdingPlacementCommandsState,
-    },
+    driver::{DriverGenerateSummary, DriverKind, DriverSimResult},
     gen_ctx::GenCtx,
     registry::{StepError, StepSpec},
-    steps::{
-        cad::CadState,
-        cam_2d::Cam2dState,
-        cam_3d::{Cam3dState, CamEdgeCoverageState},
-        cam_boundaries::CamBoundariesState,
-        cam_rotary::CamRotaryState,
-        cli_command_coverage::CliCommandCoverageState,
-        cli_full_parity::CliFullParityState,
-        cli_human_errors::CliHumanErrorsState,
-        fixture_plate::FixturePlateBddState,
-        global_tools_derived_presets::GlobalToolsDerivedPresetsState,
-        keepout_reach::KeepoutReachState,
-        materials::MaterialsState,
-        mcp_automation::McpAutomationState,
-        mcp_edge_coverage::McpEdgeCoverageState,
-        mcp_http_sessions::McpHttpSessionsState,
-        orientation_workholding::OrientationWorkholdingState,
-        post::PostState,
-        project::ProjectState,
-        setups::SetupsState,
-        simulation::SimulationState,
-        sketches::SketchesState,
-    },
     trace::ExecutionValueLog,
     vars::ScenarioVars,
-    world::{BddWorld, ReloadRebindState, StepIntegrityState, ViewportPerfState},
+    world::{BddWorld, PureDomainStates},
 };
 
 /// Default maximum cached prefix snapshots stored per backend bucket to bound peak memory.
@@ -245,41 +211,7 @@ pub struct PrefixSnapshot {
     pub sim_results: Vec<SetupSimulationResult>,
     pub driver_sim_results: Vec<DriverSimResult>,
     pub posted_files: Vec<PostOutputFile>,
-    pub step_integrity: Option<Box<StepIntegrityState>>,
-    pub reload_rebind: Option<Box<ReloadRebindState>>,
-    pub viewport_perf: Option<Box<ViewportPerfState>>,
-    pub cad_state: Box<CadState>,
-    pub cam_2d: Box<Cam2dState>,
-    pub sketches: Box<SketchesState>,
-    pub setups_state: Box<SetupsState>,
-    pub fixture_plate: Box<FixturePlateBddState>,
-    pub simulation: Box<SimulationState>,
-    pub post_state: Box<PostState>,
-    pub project_state: Box<ProjectState>,
-    pub materials: Box<MaterialsState>,
-    pub global_tools_derived_presets: Box<GlobalToolsDerivedPresetsState>,
-    pub orientation_workholding: Box<OrientationWorkholdingState>,
-    pub mcp_automation: Box<McpAutomationState>,
-    pub cam_3d: Box<Cam3dState>,
-    pub cam_boundaries: Box<CamBoundariesState>,
-    pub cam_rotary: Box<CamRotaryState>,
-    pub keepout_reach: Box<KeepoutReachState>,
-    pub cli_full_parity: Box<CliFullParityState>,
-    pub cli_human_errors: Box<CliHumanErrorsState>,
-    pub cli_command_coverage: Box<CliCommandCoverageState>,
-    pub mcp_http_sessions: Box<McpHttpSessionsState>,
-    pub mcp_edge_coverage: Box<McpEdgeCoverageState>,
-    pub cam_edge_coverage: Box<CamEdgeCoverageState>,
-    pub part_placement: Box<PartPlacementState>,
-    pub nesting_patterns: Box<NestingPatternsState>,
-    pub tapered_cutters: Box<TaperedCuttersState>,
-    pub cross_surface_parity: Box<CrossSurfaceParityState>,
-    pub mesh_features_vcarve: Box<MeshFeaturesVcarveState>,
-    pub lifecycle_commands: Box<LifecycleCommandsState>,
-    pub measurement_queries: Box<MeasurementQueriesState>,
-    pub cam_config_commands: Box<CamConfigCommandsState>,
-    pub workholding_placement_commands: Box<WorkholdingPlacementCommandsState>,
-    pub project_tools_sketch_commands: Box<ProjectToolsSketchCommandsState>,
+    pub domain: Box<PureDomainStates>,
     pub driver_state: Option<DriverPrefixState>,
 }
 
@@ -296,16 +228,7 @@ impl PrefixSnapshot {
         {
             return None;
         }
-        let cad_state = Box::new(world.cad_state.clone_pure_snapshot()?);
-        let cam_2d = Box::new(world.cam_2d.clone_pure_snapshot()?);
-        let sketches = Box::new(world.sketches.clone_pure_snapshot()?);
-        let simulation = Box::new(world.simulation.clone_pure_snapshot()?);
-        let post_state = Box::new(world.post_state.clone_pure_snapshot()?);
-        let project_state = Box::new(world.project_state.clone_pure_snapshot()?);
-        let global_tools_derived_presets =
-            Box::new(world.global_tools_derived_presets.clone_pure_snapshot()?);
-        let mcp_automation = Box::new(world.mcp_automation.clone_pure_snapshot()?);
-        let cli_human_errors = Box::new(world.cli_human_errors.clone_pure_snapshot()?);
+        let domain = world.domain.clone_pure_snapshot()?;
 
         Some(Box::new(Self {
             rng: world.rng.clone(),
@@ -324,41 +247,7 @@ impl PrefixSnapshot {
             sim_results: world.sim_results_slice().to_vec(),
             driver_sim_results: world.driver_sim_results.clone(),
             posted_files: world.posted_files.clone(),
-            step_integrity: world.step_integrity.clone().map(Box::new),
-            reload_rebind: world.reload_rebind.clone().map(Box::new),
-            viewport_perf: world.viewport_perf.clone().map(Box::new),
-            cad_state,
-            cam_2d,
-            sketches,
-            setups_state: Box::new(world.setups_state.clone()),
-            fixture_plate: Box::new(world.fixture_plate.clone()),
-            simulation,
-            post_state,
-            project_state,
-            materials: Box::new(world.materials.clone()),
-            global_tools_derived_presets,
-            orientation_workholding: Box::new(world.orientation_workholding.clone()),
-            mcp_automation,
-            cam_3d: Box::new(world.cam_3d.clone()),
-            cam_boundaries: Box::new(world.cam_boundaries.clone()),
-            cam_rotary: Box::new(world.cam_rotary.clone()),
-            keepout_reach: Box::new(world.keepout_reach.clone()),
-            cli_full_parity: Box::new(world.cli_full_parity.clone()),
-            cli_human_errors,
-            cli_command_coverage: Box::new(world.cli_command_coverage.clone()),
-            mcp_http_sessions: Box::new(world.mcp_http_sessions.clone()),
-            mcp_edge_coverage: Box::new(world.mcp_edge_coverage.clone()),
-            cam_edge_coverage: Box::new(world.cam_edge_coverage.clone()),
-            part_placement: Box::new(world.part_placement.clone()),
-            nesting_patterns: Box::new(world.nesting_patterns.clone()),
-            tapered_cutters: Box::new(world.tapered_cutters.clone()),
-            cross_surface_parity: Box::new(world.cross_surface_parity.clone()),
-            mesh_features_vcarve: Box::new(world.mesh_features_vcarve.clone()),
-            lifecycle_commands: Box::new(world.lifecycle_commands.clone()),
-            measurement_queries: Box::new(world.measurement_queries.clone()),
-            cam_config_commands: Box::new(world.cam_config_commands.clone()),
-            workholding_placement_commands: Box::new(world.workholding_placement_commands.clone()),
-            project_tools_sketch_commands: Box::new(world.project_tools_sketch_commands.clone()),
+            domain,
             driver_state: world.driver.snapshot_driver_state(),
         }))
     }
@@ -395,64 +284,11 @@ impl PrefixSnapshot {
         world.set_sim_results(self.sim_results.clone());
         world.driver_sim_results = self.driver_sim_results.clone();
         world.posted_files = self.posted_files.clone();
-        world.step_integrity = self.step_integrity.as_deref().cloned();
-        world.reload_rebind = self.reload_rebind.as_deref().cloned();
-        world.viewport_perf = self.viewport_perf.as_deref().cloned();
-        world.cad_state = self.cad_state.clone_pure_snapshot().ok_or_else(|| {
-            StepError::Execution("PrefixSnapshot cad_state became non-cloneable".to_string())
-        })?;
-        world.cam_2d = self.cam_2d.clone_pure_snapshot().ok_or_else(|| {
-            StepError::Execution("PrefixSnapshot cam_2d became non-cloneable".to_string())
-        })?;
-        world.sketches = self.sketches.clone_pure_snapshot().ok_or_else(|| {
-            StepError::Execution("PrefixSnapshot sketches became non-cloneable".to_string())
-        })?;
-        world.setups_state = (*self.setups_state).clone();
-        world.fixture_plate = (*self.fixture_plate).clone();
-        world.simulation = self.simulation.clone_pure_snapshot().ok_or_else(|| {
-            StepError::Execution("PrefixSnapshot simulation became non-cloneable".to_string())
-        })?;
-        world.post_state = self.post_state.clone_pure_snapshot().ok_or_else(|| {
-            StepError::Execution("PrefixSnapshot post_state became non-cloneable".to_string())
-        })?;
-        world.project_state = self.project_state.clone_pure_snapshot().ok_or_else(|| {
-            StepError::Execution("PrefixSnapshot project_state became non-cloneable".to_string())
-        })?;
-        world.materials = (*self.materials).clone();
-        world.global_tools_derived_presets = self
-            .global_tools_derived_presets
-            .clone_pure_snapshot()
+        self.domain
+            .copy_pure_snapshot_into(&mut world.domain)
             .ok_or_else(|| {
-                StepError::Execution(
-                    "PrefixSnapshot global_tools_derived_presets became non-cloneable".to_string(),
-                )
+                StepError::Execution("PrefixSnapshot domain state became non-cloneable".to_string())
             })?;
-        world.orientation_workholding = (*self.orientation_workholding).clone();
-        world.mcp_automation = self.mcp_automation.clone_pure_snapshot().ok_or_else(|| {
-            StepError::Execution("PrefixSnapshot mcp_automation became non-cloneable".to_string())
-        })?;
-        world.cam_3d = (*self.cam_3d).clone();
-        world.cam_boundaries = (*self.cam_boundaries).clone();
-        world.cam_rotary = (*self.cam_rotary).clone();
-        world.keepout_reach = (*self.keepout_reach).clone();
-        world.cli_full_parity = (*self.cli_full_parity).clone();
-        world.cli_human_errors = self.cli_human_errors.clone_pure_snapshot().ok_or_else(|| {
-            StepError::Execution("PrefixSnapshot cli_human_errors became non-cloneable".to_string())
-        })?;
-        world.cli_command_coverage = (*self.cli_command_coverage).clone();
-        world.mcp_http_sessions = (*self.mcp_http_sessions).clone();
-        world.mcp_edge_coverage = (*self.mcp_edge_coverage).clone();
-        world.cam_edge_coverage = (*self.cam_edge_coverage).clone();
-        world.part_placement = (*self.part_placement).clone();
-        world.nesting_patterns = (*self.nesting_patterns).clone();
-        world.tapered_cutters = (*self.tapered_cutters).clone();
-        world.cross_surface_parity = (*self.cross_surface_parity).clone();
-        world.mesh_features_vcarve = (*self.mesh_features_vcarve).clone();
-        world.lifecycle_commands = (*self.lifecycle_commands).clone();
-        world.measurement_queries = (*self.measurement_queries).clone();
-        world.cam_config_commands = (*self.cam_config_commands).clone();
-        world.workholding_placement_commands = (*self.workholding_placement_commands).clone();
-        world.project_tools_sketch_commands = (*self.project_tools_sketch_commands).clone();
 
         world.driver.restore_prefix_state(
             self.driver_state.as_ref(),
@@ -500,6 +336,29 @@ impl PrefixCacheStats {
         }
     }
 
+    /// Records one scenario's prefix-cache hit/reuse telemetry counters.
+    pub fn record_outcome(
+        &mut self,
+        given_len: usize,
+        reused_steps: usize,
+        executed_given_steps: usize,
+        bypassed_ineligible: bool,
+    ) {
+        self.scenarios_total += 1;
+        self.given_steps_total += given_len;
+        self.given_steps_reused += reused_steps;
+        self.given_steps_executed += executed_given_steps;
+        if reused_steps > 0 {
+            self.scenarios_with_hit += 1;
+            if reused_steps == given_len {
+                self.scenarios_full_given_hit += 1;
+            }
+        }
+        if bypassed_ineligible {
+            self.snapshots_bypassed_ineligible += 1;
+        }
+    }
+
     /// Accumulates another worker's [`PrefixCacheStats`] into `self`.
     pub fn merge(&mut self, other: &Self) {
         self.scenarios_total += other.scenarios_total;
@@ -537,100 +396,118 @@ pub fn compute_shared_prefixes(
         .collect()
 }
 
+const fn driver_bucket_idx(driver: DriverKind) -> usize {
+    match driver {
+        DriverKind::InProcess => 0,
+        DriverKind::Cli => 1,
+        DriverKind::Gui => 2,
+        DriverKind::Mcp => 3,
+    }
+}
+
+type RawPrefixKey = (u64, usize, u64, usize);
+
+struct CacheCore<B> {
+    buckets: [B; 4],
+    max_entries_per_backend: usize,
+    shared_prefixes: Option<Arc<HashSet<(u64, usize)>>>,
+}
+
+impl<B: Default> CacheCore<B> {
+    fn new(
+        max_entries_per_backend: usize,
+        shared_prefixes: Option<Arc<HashSet<(u64, usize)>>>,
+    ) -> Self {
+        Self {
+            buckets: Default::default(),
+            max_entries_per_backend: max_entries_per_backend.max(1),
+            shared_prefixes,
+        }
+    }
+
+    fn should_capture(&self, prefix_hash: u64, prefix_len: usize) -> bool {
+        self.shared_prefixes
+            .as_ref()
+            .is_none_or(|set| set.contains(&(prefix_hash, prefix_len)))
+    }
+
+    fn bucket(&self, driver: DriverKind) -> &B {
+        &self.buckets[driver_bucket_idx(driver)]
+    }
+
+    fn bucket_mut(&mut self, driver: DriverKind) -> &mut B {
+        &mut self.buckets[driver_bucket_idx(driver)]
+    }
+}
+
+macro_rules! impl_cache_core_constructors {
+    ($ty:ident) => {
+        impl Default for $ty {
+            fn default() -> Self {
+                Self::new(DEFAULT_MAX_ENTRIES_PER_BACKEND)
+            }
+        }
+
+        impl $ty {
+            /// Creates an empty per-backend cache with a bounded snapshot ceiling per backend.
+            #[must_use]
+            pub fn new(max_entries_per_backend: usize) -> Self {
+                Self {
+                    core: CacheCore::new(max_entries_per_backend, None),
+                }
+            }
+
+            /// Creates a cache backed by a precomputed shared-prefix index (`Arc<HashSet<...>>`) so
+            /// parallel workers avoid redundantly hashing the catalog.
+            #[must_use]
+            pub fn with_shared_prefixes(
+                shared_prefixes: Arc<HashSet<(u64, usize)>>,
+                max_entries_per_backend: usize,
+            ) -> Self {
+                Self {
+                    core: CacheCore::new(max_entries_per_backend, Some(shared_prefixes)),
+                }
+            }
+
+            /// Creates a suite-scoped cache pre-indexed with every `(prefix_hash, prefix_len)`
+            /// shared by at least two scenarios in `scenarios`.
+            #[must_use]
+            pub fn for_suite(scenarios: &[crate::registry::ScenarioSpec]) -> Self {
+                Self::with_shared_prefixes(
+                    Arc::new(compute_shared_prefixes(scenarios)),
+                    DEFAULT_MAX_ENTRIES_PER_BACKEND,
+                )
+            }
+
+            /// Returns `true` iff `(prefix_hash, prefix_len)` should be snapshotted.
+            #[must_use]
+            pub fn should_capture(&self, prefix_hash: u64, prefix_len: usize) -> bool {
+                self.core.should_capture(prefix_hash, prefix_len)
+            }
+        }
+    };
+}
+
 #[derive(Default)]
 struct BackendCacheBucket {
-    entries: HashMap<(u64, usize, u64, usize), Box<PrefixSnapshot>>,
+    entries: HashMap<RawPrefixKey, Box<PrefixSnapshot>>,
     stats: PrefixCacheStats,
 }
 
 /// Strictly per-backend isolated `PrefixSnapshot` cache (`in-process`, `cli`, `gui`, `mcp` never
 /// share snapshots across backends).
 pub struct PrefixCache {
-    in_process: BackendCacheBucket,
-    cli: BackendCacheBucket,
-    gui: BackendCacheBucket,
-    mcp: BackendCacheBucket,
-    max_entries_per_backend: usize,
-    /// Optional precomputed set of `(prefix_hash, prefix_len)` pairs shared by `>= 2` scenarios
-    /// in the active suite so single-use `Given` prefixes skip snapshot cloning entirely.
-    shared_prefixes: Option<Arc<HashSet<(u64, usize)>>>,
+    core: CacheCore<BackendCacheBucket>,
 }
 
-impl Default for PrefixCache {
-    fn default() -> Self {
-        Self::new(DEFAULT_MAX_ENTRIES_PER_BACKEND)
-    }
-}
+impl_cache_core_constructors!(PrefixCache);
 
 impl PrefixCache {
-    /// Creates an empty per-backend cache with a bounded snapshot ceiling per backend.
-    #[must_use]
-    pub fn new(max_entries_per_backend: usize) -> Self {
-        Self {
-            in_process: BackendCacheBucket::default(),
-            cli: BackendCacheBucket::default(),
-            gui: BackendCacheBucket::default(),
-            mcp: BackendCacheBucket::default(),
-            max_entries_per_backend: max_entries_per_backend.max(1),
-            shared_prefixes: None,
-        }
-    }
-
-    /// Creates a cache backed by a precomputed shared-prefix index (`Arc<HashSet<...>>`) so
-    /// parallel workers avoid redundantly hashing the catalog.
-    #[must_use]
-    pub fn with_shared_prefixes(
-        shared_prefixes: Arc<HashSet<(u64, usize)>>,
-        max_entries_per_backend: usize,
-    ) -> Self {
-        Self {
-            shared_prefixes: Some(shared_prefixes),
-            ..Self::new(max_entries_per_backend)
-        }
-    }
-
-    /// Creates a suite-scoped cache pre-indexed with every `(prefix_hash, prefix_len)` shared by
-    /// at least two scenarios in `scenarios` so single-use `Given` prefixes incur zero snapshot
-    /// capture overhead.
-    #[must_use]
-    pub fn for_suite(scenarios: &[crate::registry::ScenarioSpec]) -> Self {
-        Self::with_shared_prefixes(
-            Arc::new(compute_shared_prefixes(scenarios)),
-            DEFAULT_MAX_ENTRIES_PER_BACKEND,
-        )
-    }
-
-    /// Returns `true` iff `(prefix_hash, prefix_len)` should be snapshotted (always `true` when
-    /// no suite pre-index is attached; otherwise only for prefixes shared by `>= 2` scenarios).
-    #[must_use]
-    pub fn should_capture(&self, prefix_hash: u64, prefix_len: usize) -> bool {
-        self.shared_prefixes
-            .as_ref()
-            .is_none_or(|set| set.contains(&(prefix_hash, prefix_len)))
-    }
-
-    fn bucket(&self, driver: DriverKind) -> &BackendCacheBucket {
-        match driver {
-            DriverKind::InProcess => &self.in_process,
-            DriverKind::Cli => &self.cli,
-            DriverKind::Gui => &self.gui,
-            DriverKind::Mcp => &self.mcp,
-        }
-    }
-
-    fn bucket_mut(&mut self, driver: DriverKind) -> &mut BackendCacheBucket {
-        match driver {
-            DriverKind::InProcess => &mut self.in_process,
-            DriverKind::Cli => &mut self.cli,
-            DriverKind::Gui => &mut self.gui,
-            DriverKind::Mcp => &mut self.mcp,
-        }
-    }
-
     /// Looks up a snapshot strictly inside `key.driver_kind`'s isolated bucket.
     #[must_use]
     pub fn get(&self, key: &PrefixCacheKey) -> Option<&PrefixSnapshot> {
-        self.bucket(key.driver_kind)
+        self.core
+            .bucket(key.driver_kind)
             .entries
             .get(&(
                 key.prefix_hash,
@@ -644,8 +521,8 @@ impl PrefixCache {
     /// Inserts a pure-data snapshot into `key.driver_kind`'s isolated bucket (bounded by
     /// `max_entries_per_backend`).
     pub fn insert(&mut self, key: PrefixCacheKey, snapshot: Box<PrefixSnapshot>) {
-        let cap = self.max_entries_per_backend;
-        let bucket = self.bucket_mut(key.driver_kind);
+        let cap = self.core.max_entries_per_backend;
+        let bucket = self.core.bucket_mut(key.driver_kind);
         let raw_key = (
             key.prefix_hash,
             key.prefix_len,
@@ -693,36 +570,26 @@ impl PrefixCache {
         executed_given_steps: usize,
         bypassed_ineligible: bool,
     ) {
-        let stats = &mut self.bucket_mut(driver_kind).stats;
-        stats.scenarios_total += 1;
-        stats.given_steps_total += given_len;
-        stats.given_steps_reused += reused_steps;
-        stats.given_steps_executed += executed_given_steps;
-        if reused_steps > 0 {
-            stats.scenarios_with_hit += 1;
-            if reused_steps == given_len {
-                stats.scenarios_full_given_hit += 1;
-            }
-        }
-        if bypassed_ineligible {
-            stats.snapshots_bypassed_ineligible += 1;
-        }
+        self.core.bucket_mut(driver_kind).stats.record_outcome(
+            given_len,
+            reused_steps,
+            executed_given_steps,
+            bypassed_ineligible,
+        );
     }
 
     /// Returns accumulated [`PrefixCacheStats`] for `driver_kind`.
     #[must_use]
     pub fn stats(&self, driver_kind: DriverKind) -> PrefixCacheStats {
-        self.bucket(driver_kind).stats.clone()
+        self.core.bucket(driver_kind).stats.clone()
     }
 
     /// Returns the number of cached snapshots stored for `driver_kind`.
     #[must_use]
     pub fn len_for_driver(&self, driver_kind: DriverKind) -> usize {
-        self.bucket(driver_kind).entries.len()
+        self.core.bucket(driver_kind).entries.len()
     }
 }
-
-type RawPrefixKey = (u64, usize, u64, usize);
 
 #[derive(Default)]
 struct SharedBackendBucket {
@@ -736,81 +603,20 @@ struct SharedBackendBucket {
 /// all `restore_into_world(...)` cloning outside the lock. Per-backend buckets remain strictly
 /// isolated so `in-process`, `cli`, `gui`, and `mcp` never share cached state.
 pub struct SharedPrefixCache {
-    in_process: SharedBackendBucket,
-    cli: SharedBackendBucket,
-    gui: SharedBackendBucket,
-    mcp: SharedBackendBucket,
-    max_entries_per_backend: usize,
-    shared_prefixes: Option<Arc<HashSet<(u64, usize)>>>,
+    core: CacheCore<SharedBackendBucket>,
 }
 
-impl Default for SharedPrefixCache {
-    fn default() -> Self {
-        Self::new(DEFAULT_MAX_ENTRIES_PER_BACKEND)
-    }
-}
+impl_cache_core_constructors!(SharedPrefixCache);
 
 impl SharedPrefixCache {
-    /// Creates an empty thread-safe per-backend cache with a bounded snapshot ceiling per backend.
-    #[must_use]
-    pub fn new(max_entries_per_backend: usize) -> Self {
-        Self {
-            in_process: SharedBackendBucket::default(),
-            cli: SharedBackendBucket::default(),
-            gui: SharedBackendBucket::default(),
-            mcp: SharedBackendBucket::default(),
-            max_entries_per_backend: max_entries_per_backend.max(1),
-            shared_prefixes: None,
-        }
-    }
-
-    /// Creates a thread-safe cache backed by a precomputed shared-prefix index.
-    #[must_use]
-    pub fn with_shared_prefixes(
-        shared_prefixes: Arc<HashSet<(u64, usize)>>,
-        max_entries_per_backend: usize,
-    ) -> Self {
-        Self {
-            shared_prefixes: Some(shared_prefixes),
-            ..Self::new(max_entries_per_backend)
-        }
-    }
-
-    /// Creates a suite-scoped thread-safe cache pre-indexed with every shared `Given` prefix.
-    #[must_use]
-    pub fn for_suite(scenarios: &[crate::registry::ScenarioSpec]) -> Self {
-        Self::with_shared_prefixes(
-            Arc::new(compute_shared_prefixes(scenarios)),
-            DEFAULT_MAX_ENTRIES_PER_BACKEND,
-        )
-    }
-
-    /// Returns `true` iff `(prefix_hash, prefix_len)` should be snapshotted.
-    #[must_use]
-    pub fn should_capture(&self, prefix_hash: u64, prefix_len: usize) -> bool {
-        self.shared_prefixes
-            .as_ref()
-            .is_none_or(|set| set.contains(&(prefix_hash, prefix_len)))
-    }
-
-    fn bucket(&self, driver: DriverKind) -> &SharedBackendBucket {
-        match driver {
-            DriverKind::InProcess => &self.in_process,
-            DriverKind::Cli => &self.cli,
-            DriverKind::Gui => &self.gui,
-            DriverKind::Mcp => &self.mcp,
-        }
-    }
-
     /// Looks up a shared snapshot strictly inside `key.driver_kind`'s isolated bucket.
     #[must_use]
     pub fn get(&self, key: &PrefixCacheKey) -> Option<Arc<PrefixSnapshot>> {
-        let entries = self
+        self.core
             .bucket(key.driver_kind)
             .entries
             .read()
-            .unwrap_or_else(PoisonError::into_inner);
-        entries
+            .unwrap_or_else(PoisonError::into_inner)
             .get(&(
                 key.prefix_hash,
                 key.prefix_len,
@@ -823,7 +629,7 @@ impl SharedPrefixCache {
     /// Inserts a pure-data snapshot into `key.driver_kind`'s isolated bucket, strictly enforcing
     /// `max_entries_per_backend` under concurrent inserts.
     pub fn insert(&self, key: PrefixCacheKey, snapshot: Arc<PrefixSnapshot>) {
-        let bucket = self.bucket(key.driver_kind);
+        let bucket = self.core.bucket(key.driver_kind);
         let raw_key = (
             key.prefix_hash,
             key.prefix_len,
@@ -835,7 +641,8 @@ impl SharedPrefixCache {
                 .entries
                 .write()
                 .unwrap_or_else(PoisonError::into_inner);
-            if entries.contains_key(&raw_key) || entries.len() >= self.max_entries_per_backend {
+            if entries.contains_key(&raw_key) || entries.len() >= self.core.max_entries_per_backend
+            {
                 false
             } else {
                 entries.insert(raw_key, snapshot);
@@ -843,8 +650,11 @@ impl SharedPrefixCache {
             }
         };
         if inserted {
-            let mut stats = bucket.stats.lock().unwrap_or_else(PoisonError::into_inner);
-            stats.snapshots_stored += 1;
+            bucket
+                .stats
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .snapshots_stored += 1;
         }
     }
 
@@ -859,6 +669,7 @@ impl SharedPrefixCache {
         iteration: usize,
     ) -> Option<(PrefixCacheKey, Arc<PrefixSnapshot>)> {
         let entries = self
+            .core
             .bucket(driver_kind)
             .entries
             .read()
@@ -888,30 +699,24 @@ impl SharedPrefixCache {
         executed_given_steps: usize,
         bypassed_ineligible: bool,
     ) {
-        let mut stats = self
+        self.core
             .bucket(driver_kind)
             .stats
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        stats.scenarios_total += 1;
-        stats.given_steps_total += given_len;
-        stats.given_steps_reused += reused_steps;
-        stats.given_steps_executed += executed_given_steps;
-        if reused_steps > 0 {
-            stats.scenarios_with_hit += 1;
-            if reused_steps == given_len {
-                stats.scenarios_full_given_hit += 1;
-            }
-        }
-        if bypassed_ineligible {
-            stats.snapshots_bypassed_ineligible += 1;
-        }
+            .unwrap_or_else(PoisonError::into_inner)
+            .record_outcome(
+                given_len,
+                reused_steps,
+                executed_given_steps,
+                bypassed_ineligible,
+            );
     }
 
     /// Returns accumulated [`PrefixCacheStats`] for `driver_kind`.
     #[must_use]
     pub fn stats(&self, driver_kind: DriverKind) -> PrefixCacheStats {
-        self.bucket(driver_kind)
+        self.core
+            .bucket(driver_kind)
             .stats
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -921,7 +726,8 @@ impl SharedPrefixCache {
     /// Returns the number of cached snapshots stored for `driver_kind`.
     #[must_use]
     pub fn len_for_driver(&self, driver_kind: DriverKind) -> usize {
-        self.bucket(driver_kind)
+        self.core
+            .bucket(driver_kind)
             .entries
             .read()
             .unwrap_or_else(PoisonError::into_inner)

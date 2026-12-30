@@ -247,9 +247,7 @@ fn given_multimodel_one_setup(world: &mut BddWorld) -> Result<(), StepError> {
         .iter()
         .find(|f| matches!(f.surface, SurfaceKind::Plane { normal, .. } if normal.z > 0.9))
         .ok_or_else(|| StepError::Execution("part_a missing top planar face".into()))?;
-    let top_loop_a = top_face_a
-        .outer_loop
-        .ok_or_else(|| StepError::Execution("part_a top face missing outer loop".into()))?;
+    let top_loop_a = require_exec!(top_face_a.outer_loop, "part_a top face missing outer loop");
     let bind_a = doc_a
         .bind_loop_for_model(Some("part_a"), top_loop_a)
         .ok_or_else(|| StepError::Execution("bind part_a outer loop".into()))?;
@@ -305,11 +303,10 @@ pub fn verify_shared_stock_encloses_parts(
     bottom_pad_mm: f64,
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    if included_part_aabbs.is_empty() {
-        return Err(StepError::Assertion(
-            "expected at least one included part AABB".to_string(),
-        ));
-    }
+    ensure_step!(
+        !included_part_aabbs.is_empty(),
+        "expected at least one included part AABB"
+    );
     let mut union = Aabb3::EMPTY;
     for bb in included_part_aabbs {
         union = union.union(bb);
@@ -326,18 +323,17 @@ pub fn verify_shared_stock_encloses_parts(
     );
     let min_err = (stock_aabb_world.min - expected_min).abs().max_element();
     let max_err = (stock_aabb_world.max - expected_max).abs().max_element();
-    if min_err > tol_mm || max_err > tol_mm {
-        return Err(StepError::Assertion(format!(
-            "shared stock world AABB {:?}..{:?} differs from expected {:?}..{:?} (errs {:.4}/{:.4} mm > tol {:.4} mm)",
-            stock_aabb_world.min,
-            stock_aabb_world.max,
-            expected_min,
-            expected_max,
-            min_err,
-            max_err,
-            tol_mm
-        )));
-    }
+    ensure_step!(
+        min_err <= tol_mm && max_err <= tol_mm,
+        "shared stock world AABB {:?}..{:?} differs from expected {:?}..{:?} (errs {:.4}/{:.4} mm > tol {:.4} mm)",
+        stock_aabb_world.min,
+        stock_aabb_world.max,
+        expected_min,
+        expected_max,
+        min_err,
+        max_err,
+        tol_mm
+    );
     Ok(())
 }
 
@@ -473,9 +469,7 @@ fn given_two_parts_across_two_setups(world: &mut BddWorld) -> Result<(), StepErr
 fn when_exclude_second_part_from_setup1_include_in_setup2(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     // Setup 1: exclude part_b
     world.driver.set_setup_part_pose(
         &mut project,
@@ -509,13 +503,8 @@ fn when_exclude_second_part_from_setup1_include_in_setup2(
 }
 
 fn when_generate_toolpaths_for_all_setups(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -567,12 +556,14 @@ pub fn verify_setup_stock_encloses_only_included_part(
     )?;
     let overlaps_excluded_x =
         stock_world.max.x >= excluded_aabb.min.x && stock_world.min.x <= excluded_aabb.max.x;
-    if overlaps_excluded_x {
-        return Err(StepError::Assertion(format!(
-            "{setup_label} stock X [{:.2}, {:.2}] overlaps excluded part X [{:.2}, {:.2}]",
-            stock_world.min.x, stock_world.max.x, excluded_aabb.min.x, excluded_aabb.max.x
-        )));
-    }
+    ensure_step!(
+        !overlaps_excluded_x,
+        "{setup_label} stock X [{:.2}, {:.2}] overlaps excluded part X [{:.2}, {:.2}]",
+        stock_world.min.x,
+        stock_world.max.x,
+        excluded_aabb.min.x,
+        excluded_aabb.max.x
+    );
     Ok(())
 }
 
@@ -583,19 +574,23 @@ pub fn verify_setup_toolpath_machines_only_included_part(
     excluded_aabb: &Aabb3,
 ) -> Result<(), StepError> {
     let (tp_min, tp_max) = tp_xy_world;
-    if tp_max.x < included_aabb.min.x || tp_min.x > included_aabb.max.x {
-        return Err(StepError::Assertion(format!(
-            "{setup_label} toolpath X [{:.2}, {:.2}] does not machine included part X [{:.2}, {:.2}]",
-            tp_min.x, tp_max.x, included_aabb.min.x, included_aabb.max.x
-        )));
-    }
+    ensure_step!(
+        tp_max.x >= included_aabb.min.x && tp_min.x <= included_aabb.max.x,
+        "{setup_label} toolpath X [{:.2}, {:.2}] does not machine included part X [{:.2}, {:.2}]",
+        tp_min.x,
+        tp_max.x,
+        included_aabb.min.x,
+        included_aabb.max.x
+    );
     let tp_overlaps_excluded = tp_max.x >= excluded_aabb.min.x && tp_min.x <= excluded_aabb.max.x;
-    if tp_overlaps_excluded {
-        return Err(StepError::Assertion(format!(
-            "{setup_label} toolpath X [{:.2}, {:.2}] encroaches into excluded part X [{:.2}, {:.2}]",
-            tp_min.x, tp_max.x, excluded_aabb.min.x, excluded_aabb.max.x
-        )));
-    }
+    ensure_step!(
+        !tp_overlaps_excluded,
+        "{setup_label} toolpath X [{:.2}, {:.2}] encroaches into excluded part X [{:.2}, {:.2}]",
+        tp_min.x,
+        tp_max.x,
+        excluded_aabb.min.x,
+        excluded_aabb.max.x
+    );
     Ok(())
 }
 
@@ -651,11 +646,10 @@ fn then_setup1_toolpaths_machine_only_first_part(world: &mut BddWorld) -> Result
     let tp_rep = world
         .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, false))?
         .map_err(|e| StepError::Assertion(format!("inspect Setup 1 toolpath: {e}")))?;
-    if tp_rep.summary.segment_count == 0 {
-        return Err(StepError::Assertion(
-            "Setup 1 toolpath has no cutting segments".into(),
-        ));
-    }
+    ensure_step!(
+        tp_rep.summary.segment_count != 0,
+        "Setup 1 toolpath has no cutting segments"
+    );
     let tp_xy = cutting_bounds_wcs_to_world_xy(
         tp_rep.cutting_bounds_min_wcs,
         tp_rep.cutting_bounds_max_wcs,
@@ -676,11 +670,10 @@ fn then_setup2_encloses_and_machines_second_part(world: &mut BddWorld) -> Result
     let tp_rep = world
         .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 1, 0, false))?
         .map_err(|e| StepError::Assertion(format!("inspect Setup 2 toolpath: {e}")))?;
-    if tp_rep.summary.segment_count == 0 {
-        return Err(StepError::Assertion(
-            "Setup 2 toolpath has no cutting segments".into(),
-        ));
-    }
+    ensure_step!(
+        tp_rep.summary.segment_count != 0,
+        "Setup 2 toolpath has no cutting segments"
+    );
     let tp_xy = cutting_bounds_wcs_to_world_xy(
         tp_rep.cutting_bounds_min_wcs,
         tp_rep.cutting_bounds_max_wcs,
@@ -813,23 +806,19 @@ fn then_reloaded_multimodel_project_preserves_parts(
     args: &crate::template::StepArgs,
 ) -> Result<(), StepError> {
     let expected_count = args.usize("count")?;
-    let original = world
-        .setups_state
-        .multi_model
-        .original_persistence_project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("original_persistence_project".to_string()))?;
-    let reloaded = world
-        .project_state
-        .reloaded_project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reloaded_project".to_string()))?;
-    if reloaded.models.len() != expected_count {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_count} reloaded part models, got {}",
-            reloaded.models.len()
-        )));
-    }
+    let original = require_state!(
+        world
+            .setups_state
+            .multi_model
+            .original_persistence_project
+            .as_ref()
+    );
+    let reloaded = require_state!(world.project_state.reloaded_project.as_ref());
+    ensure_step!(
+        reloaded.models.len() == expected_count,
+        "expected {expected_count} reloaded part models, got {}",
+        reloaded.models.len()
+    );
     verify_project_roundtrip_deterministic(
         original,
         reloaded,
@@ -839,17 +828,14 @@ fn then_reloaded_multimodel_project_preserves_parts(
 }
 
 fn then_multimodel_saved_project_preserves_state(world: &mut BddWorld) -> Result<(), StepError> {
-    let original = world
-        .setups_state
-        .multi_model
-        .original_persistence_project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("original_persistence_project".to_string()))?;
-    let reloaded = world
-        .project_state
-        .reloaded_project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reloaded_project".to_string()))?;
+    let original = require_state!(
+        world
+            .setups_state
+            .multi_model
+            .original_persistence_project
+            .as_ref()
+    );
+    let reloaded = require_state!(world.project_state.reloaded_project.as_ref());
     verify_project_roundtrip_deterministic(
         original,
         reloaded,
@@ -865,58 +851,52 @@ pub fn verify_unpacked_chipz_multimodel_state(
     roundtrip: &DriverBundleRoundtripOutcome,
 ) -> Result<(), StepError> {
     let unpacked = &roundtrip.unpacked_project;
-    if unpacked.models.len() != original.models.len() {
-        return Err(StepError::Assertion(format!(
-            "unpacked bundle model count {} != original {}",
-            unpacked.models.len(),
-            original.models.len()
-        )));
-    }
+    ensure_step!(
+        unpacked.models.len() == original.models.len(),
+        "unpacked bundle model count {} != original {}",
+        unpacked.models.len(),
+        original.models.len()
+    );
     for (orig_m, unp_m) in original.models.iter().zip(unpacked.models.iter()) {
-        if orig_m.id != unp_m.id || orig_m.role != unp_m.role || orig_m.sha256 != unp_m.sha256 {
-            return Err(StepError::Assertion(format!(
-                "unpacked model mismatch: got {unp_m:?}, expected {orig_m:?}"
-            )));
-        }
+        ensure_step!(
+            orig_m.id == unp_m.id && orig_m.role == unp_m.role && orig_m.sha256 == unp_m.sha256,
+            "unpacked model mismatch: got {unp_m:?}, expected {orig_m:?}"
+        );
         let disk_path = chip_project::resolve_model_path(Some(&roundtrip.extract_dir), &unp_m.path);
-        if !disk_path.is_file() {
-            return Err(StepError::Assertion(format!(
-                "unpacked bundle missing concrete model file '{}' for '{}'",
-                disk_path.display(),
-                unp_m.id
-            )));
-        }
+        ensure_step!(
+            disk_path.is_file(),
+            "unpacked bundle missing concrete model file '{}' for '{}'",
+            disk_path.display(),
+            unp_m.id
+        );
     }
-    if unpacked.setups.len() != original.setups.len() {
-        return Err(StepError::Assertion(format!(
-            "unpacked setup count {} != original {}",
-            unpacked.setups.len(),
-            original.setups.len()
-        )));
-    }
+    ensure_step!(
+        unpacked.setups.len() == original.setups.len(),
+        "unpacked setup count {} != original {}",
+        unpacked.setups.len(),
+        original.setups.len()
+    );
     for (orig_s, unp_s) in original.setups.iter().zip(unpacked.setups.iter()) {
-        if orig_s.part_placements != unp_s.part_placements {
-            return Err(StepError::Assertion(format!(
-                "unpacked setup '{}' part_placements {:?} != original {:?}",
-                unp_s.id, unp_s.part_placements, orig_s.part_placements
-            )));
-        }
+        ensure_step!(
+            orig_s.part_placements == unp_s.part_placements,
+            "unpacked setup '{}' part_placements {:?} != original {:?}",
+            unp_s.id,
+            unp_s.part_placements,
+            orig_s.part_placements
+        );
     }
     Ok(())
 }
 
 fn then_unpacked_chipz_preserves_multimodel_state(world: &mut BddWorld) -> Result<(), StepError> {
-    let original = world
-        .setups_state
-        .multi_model
-        .original_persistence_project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("original_persistence_project".to_string()))?;
-    let roundtrip = world
-        .project_state
-        .bundle_roundtrip
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("bundle_roundtrip".to_string()))?;
+    let original = require_state!(
+        world
+            .setups_state
+            .multi_model
+            .original_persistence_project
+            .as_ref()
+    );
+    let roundtrip = require_state!(world.project_state.bundle_roundtrip.as_ref());
     verify_unpacked_chipz_multimodel_state(original, roundtrip)
 }
 
@@ -991,28 +971,19 @@ fn given_two_adjacent_parts_in_one_setup(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn given_op_encroaching_into_sibling_part(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc_a = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc_a = require_state!(world.cad_doc.as_ref());
     let top_face_a = doc_a
         .faces
         .iter()
         .find(|f| matches!(f.surface, SurfaceKind::Plane { normal, .. } if normal.z > 0.9))
         .ok_or_else(|| StepError::Execution("part_a missing top planar face".into()))?;
-    let top_loop_a = top_face_a
-        .outer_loop
-        .ok_or_else(|| StepError::Execution("part_a top face missing outer loop".into()))?;
+    let top_loop_a = require_exec!(top_face_a.outer_loop, "part_a top face missing outer loop");
     let bind_a = doc_a
         .bind_loop_for_model(Some("part_a"), top_loop_a)
         .ok_or_else(|| StepError::Execution("bind part_a outer loop".into()))?;
 
     let mut project = world.edit_project_doc()?;
-    let tool_id = project
-        .tools
-        .first()
-        .map(|t| t.id.clone())
-        .ok_or_else(|| StepError::MissingState("tool".to_string()))?;
+    let tool_id = require_state!(project.tools.first().map(|t| t.id.clone()), "tool");
 
     let mut op = Operation::new(
         "op_contour_encroach",
@@ -1043,11 +1014,10 @@ pub fn verify_target_part_gouge_identifies_part(
             d.severity == SimSeverity::CriticalError && d.kind == SimIssueKind::TargetModelGouge
         })
         .collect();
-    if gouges.is_empty() {
-        return Err(StepError::Assertion(
-            "expected at least one Critical TargetPartGouge diagnostic".to_string(),
-        ));
-    }
+    ensure_step!(
+        !gouges.is_empty(),
+        "expected at least one Critical TargetPartGouge diagnostic"
+    );
     let matched = gouges.iter().any(|d| {
         d.part_name
             .as_deref()
@@ -1063,10 +1033,7 @@ pub fn verify_target_part_gouge_identifies_part(
 }
 
 fn then_gouge_diagnostic_identifies_sibling_part(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let sim = require_state!(world.driver_sim_results.first(), "driver_sim_results");
     let expected = &world.setups_state.multi_model.expected_gouged_sibling_id;
     verify_target_part_gouge_identifies_part(&sim.diagnostics, expected)
 }
@@ -1176,9 +1143,7 @@ fn when_alter_relative_placement_in_setup2(world: &mut BddWorld) -> Result<(), S
         ],
     );
 
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     world.driver.set_setup_part_pose(
         &mut project,
         1,
@@ -1207,21 +1172,16 @@ pub fn verify_carryover_relative_placement_warning(
         lower.contains("carryover")
             && (lower.contains("relative") || lower.contains("placement") || lower.contains("pose"))
     });
-    if !matched {
-        return Err(StepError::Assertion(format!(
-            "expected carryover relative-placement validation warning; got warnings: {warnings:?}"
-        )));
-    }
+    ensure_step!(
+        matched,
+        "expected carryover relative-placement validation warning; got warnings: {warnings:?}"
+    );
     Ok(())
 }
 
 fn then_carryover_warning_explains_relative_placement_mismatch(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_carryover_relative_placement_warning(report)
 }

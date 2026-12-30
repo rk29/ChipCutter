@@ -92,21 +92,24 @@ fn given_setup_with_3d_part_model(world: &mut BddWorld) -> Result<(), StepError>
 }
 
 fn when_run_flip_jig_wizard(world: &mut BddWorld) -> Result<(), StepError> {
-    let flip_axis = world
-        .rng
-        .pick("flip_jig_axis", &FlipAxis::ALL)
-        .copied()
-        .ok_or_else(|| StepError::Execution("empty FlipAxis::ALL".to_string()))?;
-    let pin_count = world
-        .rng
-        .pick("flip_jig_pin_count", &FlipJigPinCount::ALL)
-        .copied()
-        .ok_or_else(|| StepError::Execution("empty FlipJigPinCount::ALL".to_string()))?;
-    let pin_dia = world
-        .rng
-        .pick("flip_jig_pin_dia_mm", &[4.0_f64, 6.0, 8.0])
-        .copied()
-        .ok_or_else(|| StepError::Execution("empty pin diameter choices".to_string()))?;
+    let flip_axis = require_exec!(
+        world.rng.pick("flip_jig_axis", &FlipAxis::ALL).copied(),
+        "empty FlipAxis::ALL"
+    );
+    let pin_count = require_exec!(
+        world
+            .rng
+            .pick("flip_jig_pin_count", &FlipJigPinCount::ALL)
+            .copied(),
+        "empty FlipJigPinCount::ALL"
+    );
+    let pin_dia = require_exec!(
+        world
+            .rng
+            .pick("flip_jig_pin_dia_mm", &[4.0_f64, 6.0, 8.0])
+            .copied(),
+        "empty pin diameter choices"
+    );
     let edge_margin = world.rng.f64_step("flip_jig_edge_margin_mm", 4.0, 8.0, 1.0);
     let poka_yoke = if world.rng.bool_choice("flip_jig_use_poka_yoke") {
         world.rng.f64_step("flip_jig_poka_yoke_mm", 2.0, 6.0, 1.0)
@@ -114,14 +117,8 @@ fn when_run_flip_jig_wizard(world: &mut BddWorld) -> Result<(), StepError> {
         0.0
     };
 
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -161,11 +158,7 @@ pub fn verify_pins_flip_invariant(
     flip_axis: FlipAxis,
     flip_centerline_mm: f64,
 ) -> Result<(), StepError> {
-    if pins.is_empty() {
-        return Err(StepError::Assertion(
-            "flip-jig pin list is empty".to_string(),
-        ));
-    }
+    ensure_step!(!pins.is_empty(), "flip-jig pin list is empty");
     for (idx, &p) in pins.iter().enumerate() {
         let mirrored = match flip_axis {
             FlipAxis::XAxis => DVec2::new(p.x, 2.0 * flip_centerline_mm - p.y),
@@ -175,12 +168,14 @@ pub fn verify_pins_flip_invariant(
             .iter()
             .map(|&q| (q - mirrored).length())
             .fold(f64::INFINITY, f64::min);
-        if min_dist > 1e-6 {
-            return Err(StepError::Assertion(format!(
-                "pin #{idx} at ({:.3}, {:.3}) mirrored to ({:.3}, {:.3}) has no symmetric mate (nearest={min_dist:.6} mm)",
-                p.x, p.y, mirrored.x, mirrored.y
-            )));
-        }
+        ensure_step!(
+            min_dist <= 1e-6,
+            "pin #{idx} at ({:.3}, {:.3}) mirrored to ({:.3}, {:.3}) has no symmetric mate (nearest={min_dist:.6} mm)",
+            p.x,
+            p.y,
+            mirrored.x,
+            mirrored.y
+        );
     }
     Ok(())
 }
@@ -198,16 +193,8 @@ fn then_flip_jig_pins_outside_part_and_flip_invariant(
         max_symmetry_error_mm,
         pin_sketch_entity_count,
     ) = {
-        let config = world
-            .setups_state
-            .flip_jig_config
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("flip_jig_config".to_string()))?;
-        let outcome = world
-            .setups_state
-            .flip_jig_outcome
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("flip_jig_outcome".to_string()))?;
+        let config = require_state!(world.setups_state.flip_jig_config.as_ref());
+        let outcome = require_state!(world.setups_state.flip_jig_outcome.as_ref());
         (
             config.pin_count.count(),
             config.edge_margin_mm,
@@ -220,37 +207,32 @@ fn then_flip_jig_pins_outside_part_and_flip_invariant(
         )
     };
 
-    if pin_centers.len() != expected_pin_count {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_pin_count} registration pins, got {}",
-            pin_centers.len()
-        )));
-    }
-    if min_part_clearance_mm < edge_margin_mm - 1e-2 {
-        return Err(StepError::Assertion(format!(
-            "pin part clearance {min_part_clearance_mm:.4} mm < requested edge_margin {edge_margin_mm:.4} mm"
-        )));
-    }
-    if max_symmetry_error_mm > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "plan reported symmetry error {max_symmetry_error_mm:.6} mm > 1e-6 mm"
-        )));
-    }
+    ensure_step!(
+        pin_centers.len() == expected_pin_count,
+        "expected {expected_pin_count} registration pins, got {}",
+        pin_centers.len()
+    );
+    ensure_step!(
+        min_part_clearance_mm >= edge_margin_mm - 1e-2,
+        "pin part clearance {min_part_clearance_mm:.4} mm < requested edge_margin {edge_margin_mm:.4} mm"
+    );
+    ensure_step!(
+        max_symmetry_error_mm <= 1e-6,
+        "plan reported symmetry error {max_symmetry_error_mm:.6} mm > 1e-6 mm"
+    );
     verify_pins_flip_invariant(&pin_centers, flip_axis, flip_centerline_mm)?;
-    if pin_sketch_entity_count != expected_pin_count {
-        return Err(StepError::Assertion(format!(
-            "pin sketch entity count {pin_sketch_entity_count} != expected {expected_pin_count}"
-        )));
-    }
+    ensure_step!(
+        pin_sketch_entity_count == expected_pin_count,
+        "pin sketch entity count {pin_sketch_entity_count} != expected {expected_pin_count}"
+    );
 
     let clr = world
         .query_with_driver(|drv, env| drv.query_setup_clearances(env, 1))?
         .map_err(|e| StepError::Assertion(format!("flip-jig Setup 2 clearances failed: {e}")))?;
-    let fj_ro = clr.flip_jig_dowel_readouts.first().ok_or_else(|| {
-        StepError::Assertion(
-            "SetupClearanceReport for Setup 2 missing flip_jig_dowel_readouts".into(),
-        )
-    })?;
+    let fj_ro = require_step!(
+        clr.flip_jig_dowel_readouts.first(),
+        "SetupClearanceReport for Setup 2 missing flip_jig_dowel_readouts"
+    );
     world.record_observation(
         "flip_jig.dowel_clearance_and_symmetry_mm",
         format!(
@@ -258,42 +240,29 @@ fn then_flip_jig_pins_outside_part_and_flip_invariant(
             fj_ro.pin_count, fj_ro.min_dowel_to_part_clearance_mm, fj_ro.symmetry_error_mm
         ),
     );
-    if fj_ro.pin_count != expected_pin_count {
-        return Err(StepError::Assertion(format!(
-            "clearance report reported {} dowel pins, expected {expected_pin_count}",
-            fj_ro.pin_count
-        )));
-    }
-    if fj_ro.min_dowel_to_part_clearance_mm < edge_margin_mm - 0.1 {
-        return Err(StepError::Assertion(format!(
-            "clearance report dowel-to-part clearance {:.3} mm < edge margin {edge_margin_mm:.3} mm",
-            fj_ro.min_dowel_to_part_clearance_mm
-        )));
-    }
-    if fj_ro.symmetry_error_mm > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "clearance report flip-jig dowel symmetry error {:.6} mm > 1e-3 mm",
-            fj_ro.symmetry_error_mm
-        )));
-    }
+    ensure_step!(
+        fj_ro.pin_count == expected_pin_count,
+        "clearance report reported {} dowel pins, expected {expected_pin_count}",
+        fj_ro.pin_count
+    );
+    ensure_step!(
+        fj_ro.min_dowel_to_part_clearance_mm >= edge_margin_mm - 0.1,
+        "clearance report dowel-to-part clearance {:.3} mm < edge margin {edge_margin_mm:.3} mm",
+        fj_ro.min_dowel_to_part_clearance_mm
+    );
+    ensure_step!(
+        fj_ro.symmetry_error_mm <= 1e-3,
+        "clearance report flip-jig dowel symmetry error {:.6} mm > 1e-3 mm",
+        fj_ro.symmetry_error_mm
+    );
     Ok(())
 }
 
 fn then_flip_jig_creates_paired_carryover_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup1_id, expected_pin_count, s2) = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let config = world
-            .setups_state
-            .flip_jig_config
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("flip_jig_config".to_string()))?;
-        let outcome = world
-            .setups_state
-            .flip_jig_outcome
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("flip_jig_outcome".to_string()))?;
+        let project = world.require_project()?;
+        let config = require_state!(world.setups_state.flip_jig_config.as_ref());
+        let outcome = require_state!(world.setups_state.flip_jig_outcome.as_ref());
         (
             project.setups[0].id.clone(),
             config.pin_count.count(),
@@ -301,12 +270,11 @@ fn then_flip_jig_creates_paired_carryover_setup(world: &mut BddWorld) -> Result<
         )
     };
 
-    if s2.carryover_from_setup_id.as_deref() != Some(setup1_id.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 carryover_from_setup_id {:?} != Some({setup1_id:?})",
-            s2.carryover_from_setup_id
-        )));
-    }
+    ensure_step!(
+        s2.carryover_from_setup_id.as_deref() == Some(setup1_id.as_str()),
+        "Setup 2 carryover_from_setup_id {:?} != Some({setup1_id:?})",
+        s2.carryover_from_setup_id
+    );
     match s2.wcs.orientation {
         WcsOrientationMode::ModelOrientation { flip_z: true, .. } => {}
         ref other => {
@@ -318,25 +286,27 @@ fn then_flip_jig_creates_paired_carryover_setup(world: &mut BddWorld) -> Result<
     let clr = world
         .query_with_driver(|drv, env| drv.query_setup_clearances(env, 1))?
         .map_err(|e| StepError::Assertion(format!("flip-jig Setup 2 clearances failed: {e}")))?;
-    let fj_ro = clr.flip_jig_dowel_readouts.first().ok_or_else(|| {
-        StepError::Assertion("Setup 2 clearance report missing flip_jig_dowel_readouts".into())
-    })?;
-    if fj_ro.pin_count != expected_pin_count {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 expected {expected_pin_count} dowel keep-out bodies, got {}",
-            fj_ro.pin_count
-        )));
-    }
+    let fj_ro = require_step!(
+        clr.flip_jig_dowel_readouts.first(),
+        "Setup 2 clearance report missing flip_jig_dowel_readouts"
+    );
+    ensure_step!(
+        fj_ro.pin_count == expected_pin_count,
+        "Setup 2 expected {expected_pin_count} dowel keep-out bodies, got {}",
+        fj_ro.pin_count
+    );
     Ok(())
 }
 
 fn when_run_soft_jaw_wizard(world: &mut BddWorld) -> Result<(), StepError> {
     let [lx, ly, _lz] = world.setups_state.part_size_xyz_mm;
-    let clamp_axis = world
-        .rng
-        .pick("softjaw_clamp_axis", &ViseClampAxis::ALL)
-        .copied()
-        .ok_or_else(|| StepError::Execution("empty ViseClampAxis::ALL".to_string()))?;
+    let clamp_axis = require_exec!(
+        world
+            .rng
+            .pick("softjaw_clamp_axis", &ViseClampAxis::ALL)
+            .copied(),
+        "empty ViseClampAxis::ALL"
+    );
     let jaw_width = lx.max(ly) + world.rng.f64_step("softjaw_extra_w_mm", 30.0, 50.0, 2.0);
     let jaw_depth = world.rng.f64_step("softjaw_depth_mm", 22.0, 30.0, 2.0);
     let jaw_height = world.rng.f64_step("softjaw_height_mm", 28.0, 40.0, 2.0);
@@ -347,14 +317,8 @@ fn when_run_soft_jaw_wizard(world: &mut BddWorld) -> Result<(), StepError> {
         .rng
         .f64_step("softjaw_corner_relief_mm", 1.0, 2.0, 0.5);
 
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -385,35 +349,29 @@ fn when_run_soft_jaw_wizard(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn then_soft_jaw_creates_machinable_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let outcome = world
-        .setups_state
-        .soft_jaw_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("soft_jaw_outcome".to_string()))?;
+    let outcome = require_state!(world.setups_state.soft_jaw_outcome.as_ref());
 
-    let sj_setup = outcome.machining_setup.as_ref().ok_or_else(|| {
-        StepError::Assertion("SoftJawPlan produced no machining_setup".to_string())
-    })?;
+    let sj_setup = require_step!(
+        outcome.machining_setup.as_ref(),
+        "SoftJawPlan produced no machining_setup"
+    );
     let sj_sketch = outcome
         .pocket_sketch
         .as_ref()
         .ok_or_else(|| StepError::Assertion("SoftJawPlan produced no pocket_sketch".to_string()))?;
 
-    if sj_setup.operations.is_empty() {
-        return Err(StepError::Assertion(
-            "soft-jaw machining setup contains zero operations".to_string(),
-        ));
-    }
-    if sj_sketch.entities.is_empty() {
-        return Err(StepError::Assertion(
-            "soft-jaw pocket sketch contains zero entities".to_string(),
-        ));
-    }
-    if !outcome.has_both_pockets {
-        return Err(StepError::Assertion(
-            "expected non-empty clamping pockets in both fixed and movable jaws".to_string(),
-        ));
-    }
+    ensure_step!(
+        !sj_setup.operations.is_empty(),
+        "soft-jaw machining setup contains zero operations"
+    );
+    ensure_step!(
+        !sj_sketch.entities.is_empty(),
+        "soft-jaw pocket sketch contains zero entities"
+    );
+    ensure_step!(
+        outcome.has_both_pockets,
+        "expected non-empty clamping pockets in both fixed and movable jaws"
+    );
     Ok(())
 }
 
@@ -425,26 +383,23 @@ pub fn verify_closed_binary_stl_mesh(
     stl_bytes: &[u8],
     expected_tri_count: usize,
 ) -> Result<(), StepError> {
-    if stl_bytes.len() < 84 {
-        return Err(StepError::Assertion(format!(
-            "{label} STL buffer too short ({} bytes < 84)",
-            stl_bytes.len()
-        )));
-    }
+    ensure_step!(
+        stl_bytes.len() >= 84,
+        "{label} STL buffer too short ({} bytes < 84)",
+        stl_bytes.len()
+    );
     let header_tris =
         u32::from_le_bytes([stl_bytes[80], stl_bytes[81], stl_bytes[82], stl_bytes[83]]) as usize;
-    if header_tris == 0 || header_tris != expected_tri_count {
-        return Err(StepError::Assertion(format!(
-            "{label} STL triangle count mismatch: header={header_tris}, expected={expected_tri_count}"
-        )));
-    }
+    ensure_step!(
+        header_tris != 0 && header_tris == expected_tri_count,
+        "{label} STL triangle count mismatch: header={header_tris}, expected={expected_tri_count}"
+    );
     let expected_len = 84 + header_tris * 50;
-    if stl_bytes.len() != expected_len {
-        return Err(StepError::Assertion(format!(
-            "{label} STL byte length {} != expected {expected_len}",
-            stl_bytes.len()
-        )));
-    }
+    ensure_step!(
+        stl_bytes.len() == expected_len,
+        "{label} STL byte length {} != expected {expected_len}",
+        stl_bytes.len()
+    );
 
     let read_f32 = |off: usize| -> f64 {
         f64::from(f32::from_le_bytes([
@@ -484,11 +439,10 @@ pub fn verify_closed_binary_stl_mesh(
             read_f32(base + 40),
             read_f32(base + 44),
         );
-        if !v0.is_finite() || !v1.is_finite() || !v2.is_finite() {
-            return Err(StepError::Assertion(format!(
-                "{label} STL triangle #{t} contains non-finite vertex"
-            )));
-        }
+        ensure_step!(
+            v0.is_finite() && v1.is_finite() && v2.is_finite(),
+            "{label} STL triangle #{t} contains non-finite vertex"
+        );
         signed_vol6 += v0.dot(v1.cross(v2));
 
         let q0 = quantize(v0);
@@ -509,26 +463,20 @@ pub fn verify_closed_binary_stl_mesh(
             open_edges += 1;
         }
     }
-    if open_edges > 0 {
-        return Err(StepError::Assertion(format!(
-            "{label} STL mesh is not closed: found {open_edges} unmatched directed half-edges"
-        )));
-    }
+    ensure_step!(
+        open_edges == 0,
+        "{label} STL mesh is not closed: found {open_edges} unmatched directed half-edges"
+    );
     let volume_mm3 = signed_vol6 / 6.0;
-    if volume_mm3 <= 1.0 {
-        return Err(StepError::Assertion(format!(
-            "{label} STL mesh enclosed volume is non-positive ({volume_mm3:.3} mm³)"
-        )));
-    }
+    ensure_step!(
+        volume_mm3 > 1.0,
+        "{label} STL mesh enclosed volume is non-positive ({volume_mm3:.3} mm³)"
+    );
     Ok(())
 }
 
 fn then_soft_jaw_stls_are_closed_meshes(world: &mut BddWorld) -> Result<(), StepError> {
-    let outcome = world
-        .setups_state
-        .soft_jaw_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("soft_jaw_outcome".to_string()))?;
+    let outcome = require_state!(world.setups_state.soft_jaw_outcome.as_ref());
 
     let fixed = outcome
         .fixed_jaw_stl

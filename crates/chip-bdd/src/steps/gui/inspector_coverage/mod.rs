@@ -58,16 +58,8 @@ pub(super) fn invoke_r3(
     world: &mut BddWorld,
     req: GuiInspectorCoverageRequest,
 ) -> Result<GuiInspectorCoverageOutcome, StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace ctx".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.clone());
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     let out = world.driver.drive_gui_r3(app, &ctx, req)?;
     world.mark_driver_exercised();
     Ok(out)

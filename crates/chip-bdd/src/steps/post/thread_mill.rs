@@ -72,24 +72,21 @@ pub fn verify_thread_mill_native_helical_post(
     tool_number: u32,
 ) -> Result<usize, StepError> {
     let (native_id, native_profile, native_files) = native_output;
-    if native_files.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "{native_id}: expected 1 output file, got {}",
-            native_files.len()
-        )));
-    }
+    ensure_step!(
+        native_files.len() == 1,
+        "{native_id}: expected 1 output file, got {}",
+        native_files.len()
+    );
     let native_nc = &native_files[0].content;
-    if !native_nc.contains("G3 ") || !native_nc.contains("G2 ") {
-        return Err(StepError::Assertion(format!(
-            "{native_id}: must emit both G3 (internal) and G2 (external) helical arcs"
-        )));
-    }
+    ensure_step!(
+        native_nc.contains("G3 ") && native_nc.contains("G2 "),
+        "{native_id}: must emit both G3 (internal) and G2 (external) helical arcs"
+    );
     let native_helical_count = count_helical_arc_lines(native_nc);
-    if native_helical_count < min_unsplit_arcs {
-        return Err(StepError::Assertion(format!(
-            "{native_id}: expected >= {min_unsplit_arcs} synchronized helical arcs, got {native_helical_count}"
-        )));
-    }
+    ensure_step!(
+        native_helical_count >= min_unsplit_arcs,
+        "{native_id}: expected >= {min_unsplit_arcs} synchronized helical arcs, got {native_helical_count}"
+    );
     if let Some(max_len) = native_profile.max_line_length
         && native_files[0].max_line_chars > max_len
     {
@@ -99,11 +96,10 @@ pub fn verify_thread_mill_native_helical_post(
         )));
     }
     let expected_t_h = format!("T{tool_number} M6\nG43 H{tool_number}");
-    if !native_nc.contains(&expected_t_h) {
-        return Err(StepError::Assertion(format!(
-            "{native_id}: missing tool change + length comp '{expected_t_h}'"
-        )));
-    }
+    ensure_step!(
+        native_nc.contains(&expected_t_h),
+        "{native_id}: missing tool change + length comp '{expected_t_h}'"
+    );
     Ok(native_helical_count)
 }
 
@@ -114,52 +110,45 @@ pub fn verify_thread_mill_arc_splitting_post(
     native_helical_count: usize,
     tool_number: u32,
 ) -> Result<(), StepError> {
-    if split_outputs.is_empty() {
-        return Err(StepError::Assertion(
-            "expected at least one arc-splitting thread milling output".to_string(),
-        ));
-    }
+    ensure_step!(
+        !split_outputs.is_empty(),
+        "expected at least one arc-splitting thread milling output"
+    );
     for (post_id, profile, files) in split_outputs {
-        if files.len() != 1 {
-            return Err(StepError::Assertion(format!(
-                "{post_id}: expected 1 output file, got {}",
-                files.len()
-            )));
-        }
+        ensure_step!(
+            files.len() == 1,
+            "{post_id}: expected 1 output file, got {}",
+            files.len()
+        );
         let nc = &files[0].content;
         if let Some(max_len) = profile.max_line_length {
-            if files[0].max_line_chars > max_len {
-                return Err(StepError::Assertion(format!(
-                    "{post_id}: max_line_chars {} exceeds limit {max_len}",
-                    files[0].max_line_chars
-                )));
-            }
+            ensure_step!(
+                files[0].max_line_chars <= max_len,
+                "{post_id}: max_line_chars {} exceeds limit {max_len}",
+                files[0].max_line_chars
+            );
             for line in nc.lines() {
-                if line.len() > max_len {
-                    return Err(StepError::Assertion(format!(
-                        "{post_id}: emitted line exceeds {max_len} chars: {line}"
-                    )));
-                }
+                ensure_step!(
+                    line.len() <= max_len,
+                    "{post_id}: emitted line exceeds {max_len} chars: {line}"
+                );
             }
         }
-        if !nc.contains("G3 ") || !nc.contains("G2 ") {
-            return Err(StepError::Assertion(format!(
-                "{post_id}: must emit both G3 and G2 helical arcs"
-            )));
-        }
+        ensure_step!(
+            nc.contains("G3 ") && nc.contains("G2 "),
+            "{post_id}: must emit both G3 and G2 helical arcs"
+        );
         let split_helical_count = count_helical_arc_lines(nc);
-        if split_helical_count <= native_helical_count {
-            return Err(StepError::Assertion(format!(
-                "{post_id}: arc-splitting profile must split 180° helical arcs into strictly more blocks than native ({split_helical_count} <= {native_helical_count})"
-            )));
-        }
+        ensure_step!(
+            split_helical_count > native_helical_count,
+            "{post_id}: arc-splitting profile must split 180° helical arcs into strictly more blocks than native ({split_helical_count} <= {native_helical_count})"
+        );
         if post_id == "grblhal_atc" {
             let expected_m6 = format!("T{tool_number} M6");
-            if !nc.contains(&expected_m6) {
-                return Err(StepError::Assertion(format!(
-                    "{post_id}: missing ATC tool change '{expected_m6}'"
-                )));
-            }
+            ensure_step!(
+                nc.contains(&expected_m6),
+                "{post_id}: missing ATC tool change '{expected_m6}'"
+            );
         }
     }
     Ok(())
@@ -431,14 +420,8 @@ fn when_post_thread_mill_for_mode(
 }
 
 fn when_post_thread_mill_arc_splitting(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::Execution("missing thread mill project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing thread mill CAD doc".to_string()))?;
+    let project = require_exec!(world.project_doc().cloned(), "missing thread mill project");
+    let doc = require_exec!(world.cad_doc.as_ref(), "missing thread mill CAD doc");
 
     let mut split_outputs = Vec::new();
     for post_id in ["grbl", "grblhal_atc"] {
@@ -470,14 +453,8 @@ fn when_post_thread_mill_arc_splitting(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn when_post_thread_mill_native_helical(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::Execution("missing thread mill project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing thread mill CAD doc".to_string()))?;
+    let project = require_exec!(world.project_doc().cloned(), "missing thread mill project");
+    let doc = require_exec!(world.cad_doc.as_ref(), "missing thread mill CAD doc");
 
     let linuxcnc = resolve_post_profile("linuxcnc", None)
         .map_err(|e| StepError::Execution(format!("resolve linuxcnc profile failed: {e}")))?;
@@ -501,27 +478,24 @@ fn when_post_thread_mill_native_helical(world: &mut BddWorld) -> Result<(), Step
 }
 
 fn then_verify_thread_mill_native_helical_posting(world: &mut BddWorld) -> Result<(), StepError> {
-    let tm = world
-        .post_state
-        .thread_tool
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing thread mill tool".to_string()))?;
-    let native = world
-        .post_state
-        .thread_posted_native
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing native helical post output".to_string()))?;
+    let tm = require_exec!(
+        world.post_state.thread_tool.as_ref(),
+        "missing thread mill tool"
+    );
+    let native = require_exec!(
+        world.post_state.thread_posted_native.as_ref(),
+        "missing native helical post output"
+    );
     let min_unsplit_arcs = 2 * world.post_state.thread_revs;
     let _ = verify_thread_mill_native_helical_post(native, min_unsplit_arcs, tm.tool_number)?;
     Ok(())
 }
 
 fn then_verify_thread_mill_arc_splitting_posting(world: &mut BddWorld) -> Result<(), StepError> {
-    let tm = world
-        .post_state
-        .thread_tool
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing thread mill tool".to_string()))?;
+    let tm = require_exec!(
+        world.post_state.thread_tool.as_ref(),
+        "missing thread mill tool"
+    );
     // Each unsplit 360-degree revolution emits 2 x 180-degree arcs across internal + external
     // threads (4 * revs baseline); 90-degree splitting must emit strictly more helical arc blocks.
     let unsplit_baseline = world

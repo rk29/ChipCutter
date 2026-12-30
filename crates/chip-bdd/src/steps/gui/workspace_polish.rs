@@ -133,11 +133,10 @@ fn step_gallery_frame(
         },
     );
     let win_id = egui::Id::unique(SAMPLE_GALLERY_WINDOW_ID);
-    let rect = ctx.memory(|m| m.area_rect(win_id)).ok_or_else(|| {
-        StepError::Assertion(format!(
-            "Sample Projects Gallery modal rect missing during step '{label}'"
-        ))
-    })?;
+    let rect = require_step!(
+        ctx.memory(|m| m.area_rect(win_id)),
+        "Sample Projects Gallery modal rect missing during step '{label}'"
+    );
     Ok(rect)
 }
 
@@ -173,13 +172,11 @@ fn given_open_desktop_workspace(world: &mut BddWorld) -> Result<(), StepError> {
         AppTheme::Dark
     };
     let (ctx, app) = world.open_desktop_session(Some(theme))?;
-    if app.is_mcp_server_running()
-        || app.status_bar_snapshot().mcp_state != StatusBarMcpPillState::Off
-    {
-        return Err(StepError::Assertion(
-            "fresh desktop workspace must launch with embedded MCP server stopped".to_string(),
-        ));
-    }
+    ensure_step!(
+        !app.is_mcp_server_running()
+            && app.status_bar_snapshot().mcp_state == StatusBarMcpPillState::Off,
+        "fresh desktop workspace must launch with embedded MCP server stopped"
+    );
     world.gui_state.app_ctx = Some(ctx);
     world.gui_state.app = Some(app);
     world.gui_state.workspace_polish = WorkspacePolishCapture {
@@ -199,10 +196,10 @@ fn given_viewport_camera_perturbed_away_from_default(
     let pan_dy = world.rng.f64_step("camera_pan_dy", 120.0, 260.0, 20.0) as f32;
     let zoom_factor = world.rng.f64_step("camera_zoom_factor", 2.5, 4.5, 0.5);
 
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+    let app = require_exec!(
+        world.gui_state.app.as_mut(),
+        "missing open desktop workspace app"
+    );
     let viewport = Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 800.0));
     if use_trackball {
         app.camera_mut().set_orbit_mode(OrbitMode::FreeTrackball);
@@ -237,11 +234,7 @@ fn when_open_project_or_sample_with_model_stock_and_fixtures(
             .rng
             .usize_range("camera_reset_sample_idx", 0, candidates.len() - 1)];
 
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
 
     if open_saved_file {
         // Save the built-in sample (with model, stock, and enabled fixtures) to a standalone `.chip.toml`
@@ -258,32 +251,33 @@ fn when_open_project_or_sample_with_model_stock_and_fixtures(
             .driver
             .export_catalog_sample_project_file(sample_id, &proj_path)?;
 
-        let app = world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+        let app = require_exec!(
+            world.gui_state.app.as_mut(),
+            "missing open desktop workspace app"
+        );
         app.open_project_headless(&proj_path)
             .map_err(|e| StepError::Execution(format!("open saved project file: {e}")))?;
     } else {
-        let app = world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+        let app = require_exec!(
+            world.gui_state.app.as_mut(),
+            "missing open desktop workspace app"
+        );
         app.load_catalog_sample_headless(&ctx, sample_id)
             .map_err(StepError::Execution)?;
     }
 
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-    let ws_bounds = app.compute_active_workspace_bounds_world().ok_or_else(|| {
-        StepError::Assertion("opened project/sample produced no valid workspace bounds".to_string())
-    })?;
-    let part_bounds = app
-        .effective_cad_doc_and_rev()
-        .map(|(doc, _)| doc.aabb_mm)
-        .ok_or_else(|| {
-            StepError::Assertion("opened project/sample did not load a 3D part model".to_string())
-        })?;
+    let app = require_exec!(
+        world.gui_state.app.as_mut(),
+        "missing open desktop workspace app"
+    );
+    let ws_bounds = require_step!(
+        app.compute_active_workspace_bounds_world(),
+        "opened project/sample produced no valid workspace bounds"
+    );
+    let part_bounds = require_step!(
+        app.effective_cad_doc_and_rev().map(|(doc, _)| doc.aabb_mm),
+        "opened project/sample did not load a 3D part model"
+    );
 
     world.gui_state.workspace_polish.loaded_workspace_bounds = Some(ws_bounds);
     world.gui_state.workspace_polish.loaded_part_bounds = Some(part_bounds);
@@ -291,15 +285,11 @@ fn when_open_project_or_sample_with_model_stock_and_fixtures(
 }
 
 fn when_open_sample_projects_gallery(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(
+        world.gui_state.app.as_mut(),
+        "missing open desktop workspace app"
+    );
     app.open_sample_gallery_modal();
 
     let mut settled = Rect::NOTHING;
@@ -327,15 +317,11 @@ fn when_update_sample_gallery_filter(
 }
 
 fn when_switch_sample_gallery_categories(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(
+        world.gui_state.app.as_mut(),
+        "missing open desktop workspace app"
+    );
 
     for cat in SampleCategory::ALL {
         app.sample_gallery_modal_state_mut().category = cat;
@@ -356,15 +342,11 @@ fn when_filter_sample_gallery_with_search_query(world: &mut BddWorld) -> Result<
         .rng
         .usize_range("gallery_search_idx", 0, queries.len() - 1)];
 
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(
+        world.gui_state.app.as_mut(),
+        "missing open desktop workspace app"
+    );
 
     for query in [picked_query, "zzzz_no_matching_sample"] {
         app.sample_gallery_modal_state_mut().category = SampleCategory::All;
@@ -381,15 +363,11 @@ fn when_filter_sample_gallery_with_search_query(world: &mut BddWorld) -> Result<
 }
 
 fn when_clear_sample_gallery_filter(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(
+        world.gui_state.app.as_mut(),
+        "missing open desktop workspace app"
+    );
 
     app.sample_gallery_modal_state_mut().category = SampleCategory::All;
     app.sample_gallery_modal_state_mut().search_query.clear();
@@ -408,24 +386,18 @@ fn when_clear_sample_gallery_filter(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn when_click_bottom_status_bar_mcp_control(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(
+        world.gui_state.app.as_mut(),
+        "missing open desktop workspace app"
+    );
 
     let (shapes_before, _) =
         step_status_bar_frame(&ctx, app, &mut world.gui_state.workspace_polish, Vec::new());
-    let pill_rect = find_text_rect_containing(&shapes_before, "MCP:").ok_or_else(|| {
-        StepError::Assertion(
-            "expected bottom status bar to render a clickable 'MCP:' automation control"
-                .to_string(),
-        )
-    })?;
+    let pill_rect = require_step!(
+        find_text_rect_containing(&shapes_before, "MCP:"),
+        "expected bottom status bar to render a clickable 'MCP:' automation control"
+    );
 
     let _ = step_status_bar_frame(
         &ctx,
@@ -456,157 +428,130 @@ fn when_click_bottom_status_bar_mcp_control(world: &mut BddWorld) -> Result<(), 
 }
 
 fn then_every_sample_card_has_preview_thumbnail(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(
+        world.gui_state.app.as_mut(),
+        "missing open desktop workspace app"
+    );
 
     let state = app.sample_gallery_modal_state_mut();
-    if state.thumbs.decoded_count() == 0 {
-        return Err(StepError::Assertion(
-            "expected visible Sample Projects Gallery cards to decode thumbnails lazily on render"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        state.thumbs.decoded_count() != 0,
+        "expected visible Sample Projects Gallery cards to decode thumbnails lazily on render"
+    );
 
     for spec in SAMPLE_CATALOG {
-        let tex = state.thumbs.ensure_decoded(&ctx, spec.id).ok_or_else(|| {
-            StepError::Assertion(format!(
-                "built-in sample '{}' failed to decode a non-empty preview thumbnail",
-                spec.id.cli_slug()
-            ))
-        })?;
+        let tex = require_step!(
+            state.thumbs.ensure_decoded(&ctx, spec.id),
+            "built-in sample '{}' failed to decode a non-empty preview thumbnail",
+            spec.id.cli_slug()
+        );
         let [w, h] = tex.size();
-        if w != SAMPLE_THUMB_WIDTH as usize || h != SAMPLE_THUMB_HEIGHT as usize {
-            return Err(StepError::Assertion(format!(
-                "sample '{}' thumbnail dimensions {w}x{h} != expected {}x{}",
-                spec.id.cli_slug(),
-                SAMPLE_THUMB_WIDTH,
-                SAMPLE_THUMB_HEIGHT
-            )));
-        }
+        ensure_step!(
+            w == SAMPLE_THUMB_WIDTH as usize && h == SAMPLE_THUMB_HEIGHT as usize,
+            "sample '{}' thumbnail dimensions {w}x{h} != expected {}x{}",
+            spec.id.cli_slug(),
+            SAMPLE_THUMB_WIDTH,
+            SAMPLE_THUMB_HEIGHT
+        );
     }
     Ok(())
 }
 
 fn then_sample_gallery_maintains_stable_dimensions(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = &world.gui_state.workspace_polish;
-    let base = cap.gallery_settled_rect.ok_or_else(|| {
-        StepError::Assertion("missing settled Sample Projects Gallery rect".to_string())
-    })?;
-    if cap.gallery_observed_rects.is_empty() {
-        return Err(StepError::Assertion(
-            "no post-filter Sample Projects Gallery rects were recorded".to_string(),
-        ));
-    }
+    let base = require_step!(
+        cap.gallery_settled_rect,
+        "missing settled Sample Projects Gallery rect"
+    );
+    ensure_step!(
+        !cap.gallery_observed_rects.is_empty(),
+        "no post-filter Sample Projects Gallery rects were recorded"
+    );
     for (label, rect) in &cap.gallery_observed_rects {
         let dw = (rect.width() - base.width()).abs();
         let dh = (rect.height() - base.height()).abs();
-        if dw > 1.0 || dh > 1.0 {
-            return Err(StepError::Assertion(format!(
-                "Sample Projects Gallery drifted during '{label}': dw={dw:.2} px, dh={dh:.2} px ({:.1}x{:.1} vs settled {:.1}x{:.1})",
-                rect.width(),
-                rect.height(),
-                base.width(),
-                base.height()
-            )));
-        }
+        ensure_step!(
+            dw <= 1.0 && dh <= 1.0,
+            "Sample Projects Gallery drifted during '{label}': dw={dw:.2} px, dh={dh:.2} px ({:.1}x{:.1} vs settled {:.1}x{:.1})",
+            rect.width(),
+            rect.height(),
+            base.width(),
+            base.height()
+        );
     }
     Ok(())
 }
 
 /// Pure read-only verifier proving a status bar click started the local automation server.
 pub fn verify_status_bar_started_local_server(rec: &StatusBarClickRecord) -> Result<(), StepError> {
-    if !rec.running_after {
-        return Err(StepError::Assertion(format!(
-            "status bar click in local mode must start MCP server (got {rec:?})"
-        )));
-    }
-    let port = rec.bound_port_after.ok_or_else(|| {
-        StepError::Assertion("started MCP server must expose a bound local port".to_string())
-    })?;
+    ensure_step!(
+        rec.running_after,
+        "status bar click in local mode must start MCP server (got {rec:?})"
+    );
+    let port = require_step!(
+        rec.bound_port_after,
+        "started MCP server must expose a bound local port"
+    );
     let expected_on = format!("MCP: 127.0.0.1:{port}");
-    if !matches!(
-        rec.mcp_state_after,
-        StatusBarMcpPillState::RunningLoopback { port: p, .. } if p == port
-    ) || rec.mcp_pill_label_after != expected_on
-        || !rec.rendered_mcp_text_after
-    {
-        return Err(StepError::Assertion(format!(
-            "started MCP server indicator mismatch (expected '{expected_on}'): {rec:?}"
-        )));
-    }
+    ensure_step!(
+        matches!(
+            rec.mcp_state_after,
+            StatusBarMcpPillState::RunningLoopback { port: p, .. } if p == port
+        ) && rec.mcp_pill_label_after == expected_on
+            && rec.rendered_mcp_text_after,
+        "started MCP server indicator mismatch (expected '{expected_on}'): {rec:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier proving a status bar click stopped the running automation server.
 pub fn verify_status_bar_stopped_server(rec: &StatusBarClickRecord) -> Result<(), StepError> {
-    if rec.running_after
-        || rec.mcp_state_after != StatusBarMcpPillState::Off
-        || rec.mcp_pill_label_after != "MCP: Off"
-        || !rec.rendered_mcp_text_after
-    {
-        return Err(StepError::Assertion(format!(
-            "status bar click on running server must stop it and show 'MCP: Off': {rec:?}"
-        )));
-    }
+    ensure_step!(
+        !rec.running_after
+            && rec.mcp_state_after == StatusBarMcpPillState::Off
+            && rec.mcp_pill_label_after == "MCP: Off"
+            && rec.rendered_mcp_text_after,
+        "status bar click on running server must stop it and show 'MCP: Off': {rec:?}"
+    );
     Ok(())
 }
 
 fn then_status_bar_displays_listening_local_indicator(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let rec = world
-        .gui_state
-        .workspace_polish
-        .status_bar_clicks
-        .last()
-        .ok_or_else(|| StepError::MissingState("status_bar_clicks".to_string()))?;
+    let rec = require_state!(world.gui_state.workspace_polish.status_bar_clicks.last());
     verify_status_bar_started_local_server(rec)
 }
 
 fn then_status_bar_displays_stopped_indicator(world: &mut BddWorld) -> Result<(), StepError> {
-    let rec = world
-        .gui_state
-        .workspace_polish
-        .status_bar_clicks
-        .last()
-        .ok_or_else(|| StepError::MissingState("status_bar_clicks".to_string()))?;
+    let rec = require_state!(world.gui_state.workspace_polish.status_bar_clicks.last());
     verify_status_bar_stopped_server(rec)
 }
 
 /// Pure read-only verifier proving bottom status bar height stays within `<= 1.0 px` drift across
 /// recorded frames (strictly read-only, zero project mutations).
 pub fn verify_status_bar_stable_height(heights: &[f32]) -> Result<(), StepError> {
-    if heights.len() < 3 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 3 rendered status bar frames, got {}",
-            heights.len()
-        )));
-    }
+    ensure_step!(
+        heights.len() >= 3,
+        "expected >= 3 rendered status bar frames, got {}",
+        heights.len()
+    );
     let base = heights[1];
-    if !base.is_finite() || (base - STATUS_BAR_HEIGHT).abs() > 2.0 {
-        return Err(StepError::Assertion(format!(
-            "bottom status bar baseline height {base:.2} px diverged from expected {STATUS_BAR_HEIGHT:.2} px"
-        )));
-    }
+    ensure_step!(
+        base.is_finite() && (base - STATUS_BAR_HEIGHT).abs() <= 2.0,
+        "bottom status bar baseline height {base:.2} px diverged from expected {STATUS_BAR_HEIGHT:.2} px"
+    );
     for (idx, &h) in heights.iter().enumerate().skip(1) {
-        if !h.is_finite() {
-            return Err(StepError::Assertion(format!(
-                "bottom status bar height non-finite on frame {idx}: {h}"
-            )));
-        }
+        ensure_step!(
+            h.is_finite(),
+            "bottom status bar height non-finite on frame {idx}: {h}"
+        );
         let dh = (h - base).abs();
-        if dh > 1.0 {
-            return Err(StepError::Assertion(format!(
-                "bottom status bar height drifted on frame {idx}: dh={dh:.2} px ({h:.2} vs {base:.2})"
-            )));
-        }
+        ensure_step!(
+            dh <= 1.0,
+            "bottom status bar height drifted on frame {idx}: dh={dh:.2} px ({h:.2} vs {base:.2})"
+        );
     }
     Ok(())
 }
@@ -616,55 +561,45 @@ fn then_bottom_status_bar_maintains_stable_height(world: &mut BddWorld) -> Resul
 }
 
 fn then_local_automation_server_remains_stopped(world: &mut BddWorld) -> Result<(), StepError> {
-    let app =
-        world.gui_state.app.as_ref().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-    let last = world
-        .gui_state
-        .workspace_polish
-        .status_bar_clicks
-        .last()
-        .ok_or_else(|| StepError::Assertion("missing status bar click observation".to_string()))?;
-    if app.is_mcp_server_running()
-        || last.running_after
-        || last.mcp_state_after != StatusBarMcpPillState::Off
-    {
-        return Err(StepError::Assertion(format!(
-            "automation server must remain stopped when network mode lacks an access token: {last:?}"
-        )));
-    }
+    let app = require_exec!(
+        world.gui_state.app.as_ref(),
+        "missing open desktop workspace app"
+    );
+    let last = require_step!(
+        world.gui_state.workspace_polish.status_bar_clicks.last(),
+        "missing status bar click observation"
+    );
+    ensure_step!(
+        !app.is_mcp_server_running()
+            && !last.running_after
+            && last.mcp_state_after == StatusBarMcpPillState::Off,
+        "automation server must remain stopped when network mode lacks an access token: {last:?}"
+    );
     Ok(())
 }
 
 fn then_workspace_opens_mcp_settings_panel(world: &mut BddWorld) -> Result<(), StepError> {
-    let app =
-        world.gui_state.app.as_ref().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-    if !app.is_settings_modal_open_on(SettingsSection::McpServer) {
-        return Err(StepError::Assertion(
-            "expected desktop workspace to open Application Settings directly to MCP Server section"
-                .to_string(),
-        ));
-    }
+    let app = require_exec!(
+        world.gui_state.app.as_ref(),
+        "missing open desktop workspace app"
+    );
+    ensure_step!(
+        app.is_settings_modal_open_on(SettingsSection::McpServer),
+        "expected desktop workspace to open Application Settings directly to MCP Server section"
+    );
     Ok(())
 }
 
 fn then_viewport_camera_resets_to_isometric_without_prior_state(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let app =
-        world.gui_state.app.as_ref().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+    let app = require_exec!(
+        world.gui_state.app.as_ref(),
+        "missing open desktop workspace app"
+    );
     let cap = &world.gui_state.workspace_polish;
-    let prior_target = cap
-        .prior_camera_target
-        .ok_or_else(|| StepError::MissingState("prior_camera_target".to_string()))?;
-    let prior_fwd = cap
-        .prior_camera_forward
-        .ok_or_else(|| StepError::MissingState("prior_camera_forward".to_string()))?;
+    let prior_target = require_state!(cap.prior_camera_target, "prior_camera_target");
+    let prior_fwd = require_state!(cap.prior_camera_forward, "prior_camera_forward");
 
     let mut expected = CadCamera {
         turntable_frame: app.camera().turntable_frame,
@@ -674,69 +609,55 @@ fn then_viewport_camera_resets_to_isometric_without_prior_state(
     let (_, exp_fwd, exp_right, exp_up) = expected.basis();
     let (_, cur_fwd, cur_right, cur_up) = app.camera().basis();
 
-    if (cur_fwd - exp_fwd).length() > 1e-6
-        || (cur_right - exp_right).length() > 1e-6
-        || (cur_up - exp_up).length() > 1e-6
-    {
-        return Err(StepError::Assertion(format!(
-            "viewport camera did not reset to StandardView::Isometric: got fwd={cur_fwd:?}, expected={exp_fwd:?}"
-        )));
-    }
-    if (cur_fwd - prior_fwd).length() < 0.05
-        && (app.camera().target_mm - prior_target).length() < 1.0
-    {
-        return Err(StepError::Assertion(
-            "viewport camera carried over prior perturbed orientation/target".to_string(),
-        ));
-    }
+    ensure_step!(
+        (cur_fwd - exp_fwd).length() <= 1e-6
+            && (cur_right - exp_right).length() <= 1e-6
+            && (cur_up - exp_up).length() <= 1e-6,
+        "viewport camera did not reset to StandardView::Isometric: got fwd={cur_fwd:?}, expected={exp_fwd:?}"
+    );
+    ensure_step!(
+        !((cur_fwd - prior_fwd).length() < 0.05
+            && (app.camera().target_mm - prior_target).length() < 1.0),
+        "viewport camera carried over prior perturbed orientation/target"
+    );
     Ok(())
 }
 
 fn then_viewport_camera_frames_model_stock_and_fixtures(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let app =
-        world.gui_state.app.as_ref().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+    let app = require_exec!(
+        world.gui_state.app.as_ref(),
+        "missing open desktop workspace app"
+    );
     let cap = &world.gui_state.workspace_polish;
-    let ws_bounds = cap
-        .loaded_workspace_bounds
-        .ok_or_else(|| StepError::MissingState("loaded_workspace_bounds".to_string()))?;
-    let part_bounds = cap
-        .loaded_part_bounds
-        .ok_or_else(|| StepError::MissingState("loaded_part_bounds".to_string()))?;
+    let ws_bounds = require_state!(cap.loaded_workspace_bounds, "loaded_workspace_bounds");
+    let part_bounds = require_state!(cap.loaded_part_bounds, "loaded_part_bounds");
 
-    if ws_bounds.size().length() <= part_bounds.size().length() + 1.0 {
-        return Err(StepError::Assertion(format!(
-            "expected workspace bounds ({ws_bounds:?}) to exceed part bounds ({part_bounds:?}) due to raw stock and enabled fixtures"
-        )));
-    }
-    if (app.camera().target_mm - ws_bounds.center()).length() > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "camera target {:?} is not centered on workspace bounds center {:?}",
-            app.camera().target_mm,
-            ws_bounds.center()
-        )));
-    }
+    ensure_step!(
+        ws_bounds.size().length() > part_bounds.size().length() + 1.0,
+        "expected workspace bounds ({ws_bounds:?}) to exceed part bounds ({part_bounds:?}) due to raw stock and enabled fixtures"
+    );
+    ensure_step!(
+        (app.camera().target_mm - ws_bounds.center()).length() <= 1e-6,
+        "camera target {:?} is not centered on workspace bounds center {:?}",
+        app.camera().target_mm,
+        ws_bounds.center()
+    );
 
     let viewport = Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 800.0));
     for x in [ws_bounds.min.x, ws_bounds.max.x] {
         for y in [ws_bounds.min.y, ws_bounds.max.y] {
             for z in [ws_bounds.min.z, ws_bounds.max.z] {
-                let pt = app
-                    .camera()
-                    .project_world_to_screen(DVec3::new(x, y, z), viewport)
-                    .ok_or_else(|| {
-                        StepError::Assertion(format!(
-                            "workspace corner ({x:.2}, {y:.2}, {z:.2}) projected behind camera"
-                        ))
-                    })?;
-                if !viewport.contains(pt) {
-                    return Err(StepError::Assertion(format!(
-                        "workspace corner ({x:.2}, {y:.2}, {z:.2}) projected outside viewport {viewport:?} at {pt:?}"
-                    )));
-                }
+                let pt = require_step!(
+                    app.camera()
+                        .project_world_to_screen(DVec3::new(x, y, z), viewport),
+                    "workspace corner ({x:.2}, {y:.2}, {z:.2}) projected behind camera"
+                );
+                ensure_step!(
+                    viewport.contains(pt),
+                    "workspace corner ({x:.2}, {y:.2}, {z:.2}) projected outside viewport {viewport:?} at {pt:?}"
+                );
             }
         }
     }

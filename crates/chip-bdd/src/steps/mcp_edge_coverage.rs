@@ -366,10 +366,7 @@ where
         Option<(&'a str, &'a [u8])>,
     ) -> McpEdgeWorkflowRequest<'a>,
 {
-    let project_clone = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project_clone = require_state!(world.project_doc().cloned(), "project");
     let owned_model = world
         .primary_model_bytes
         .as_ref()
@@ -845,41 +842,37 @@ fn when_sim_export_stock_stl(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Public Focused Pure Verifiers ────────────────────────────────────────────────────────────────
 
 pub fn verify_mcp_rotary_and_cylinder(cap: &McpRotarySetupPoseCapture) -> Result<(), StepError> {
-    if !cap.rotary_enabled || !cap.rotary_axis_updated || !cap.cylinder_stock_reported {
-        return Err(StepError::Assertion(format!(
-            "rotary/cylinder check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.rotary_enabled && cap.rotary_axis_updated && cap.cylinder_stock_reported,
+        "rotary/cylinder check failed: {cap:?}"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_wcs_datums(cap: &McpRotarySetupPoseCapture) -> Result<(), StepError> {
-    if cap.wcs_modes_applied < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 WCS modes applied, got {}",
-            cap.wcs_modes_applied
-        )));
-    }
+    ensure_step!(
+        cap.wcs_modes_applied >= 2,
+        "expected >= 2 WCS modes applied, got {}",
+        cap.wcs_modes_applied
+    );
     Ok(())
 }
 
 pub fn verify_mcp_rigid_poses(cap: &McpRotarySetupPoseCapture) -> Result<(), StepError> {
-    if !cap.model_pose_applied || !cap.part_pose_applied {
-        return Err(StepError::Assertion(format!(
-            "model/part pose check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.model_pose_applied && cap.part_pose_applied,
+        "model/part pose check failed: {cap:?}"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_invalid_rotary_axis_rejected(
     cap: &McpRotarySetupPoseCapture,
 ) -> Result<(), StepError> {
-    if !cap.invalid_rotary_axis_rejected {
-        return Err(StepError::Assertion(
-            "invalid rotary axis was not rejected by setup_set_rotary".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.invalid_rotary_axis_rejected,
+        "invalid rotary axis was not rejected by setup_set_rotary"
+    );
     Ok(())
 }
 
@@ -887,15 +880,13 @@ pub fn verify_mcp_single_fixture(
     kind: WorkholdingFixturePreset,
     entry: &McpFixtureCatalogEntry,
 ) -> Result<(), StepError> {
-    if entry.kind != kind
-        || entry.fixture_id.trim().is_empty()
-        || !entry.has_telemetry_or_plate_fields
-        || !entry.listed_in_workholding_list
-    {
-        return Err(StepError::Assertion(format!(
-            "fixture catalog entry failed verification for {kind:?}: {entry:?}"
-        )));
-    }
+    ensure_step!(
+        entry.kind == kind
+            && !entry.fixture_id.trim().is_empty()
+            && entry.has_telemetry_or_plate_fields
+            && entry.listed_in_workholding_list,
+        "fixture catalog entry failed verification for {kind:?}: {entry:?}"
+    );
     Ok(())
 }
 
@@ -903,36 +894,32 @@ pub fn verify_mcp_single_wizard(
     wizard: WorkholdingWizardKind,
     entry: &McpWizardOutcomeEntry,
 ) -> Result<(), StepError> {
-    if entry.wizard != wizard
-        || entry.setup_count_after < 2
-        || entry.created_setup_id.as_deref().unwrap_or("").is_empty()
-        || !entry.pin_or_pocket_verified
-        || !entry.exported_stl_files_exist
-    {
-        return Err(StepError::Assertion(format!(
-            "workholding wizard entry failed verification for {wizard:?}: {entry:?}"
-        )));
-    }
+    ensure_step!(
+        entry.wizard == wizard
+            && entry.setup_count_after >= 2
+            && !entry.created_setup_id.as_deref().unwrap_or("").is_empty()
+            && entry.pin_or_pocket_verified
+            && entry.exported_stl_files_exist,
+        "workholding wizard entry failed verification for {wizard:?}: {entry:?}"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_sketch_entities_authored(
     cap: &McpSketchAuthoringCapture,
 ) -> Result<(), StepError> {
-    if cap.authored_entity_kinds.len() < 8 || cap.inspected_entity_count < 8 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 8 authored sketch entities: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.authored_entity_kinds.len() >= 8 && cap.inspected_entity_count >= 8,
+        "expected >= 8 authored sketch entities: {cap:?}"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_sketch_regions_closed(cap: &McpSketchAuthoringCapture) -> Result<(), StepError> {
-    if cap.region_count_after_rebuild == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 1 closed sketch region: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.region_count_after_rebuild != 0,
+        "expected >= 1 closed sketch region: {cap:?}"
+    );
     Ok(())
 }
 
@@ -943,53 +930,48 @@ pub fn verify_mcp_sketch_primitives(cap: &McpSketchAuthoringCapture) -> Result<(
 }
 
 pub fn verify_mcp_sketch_circle_moved(cap: &McpSketchAuthoringCapture) -> Result<(), StepError> {
-    if cap.moved_entity_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected translated sketch entity count >= 1: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.moved_entity_count != 0,
+        "expected translated sketch entity count >= 1: {cap:?}"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_sketch_circle_construction(
     cap: &McpSketchAuthoringCapture,
 ) -> Result<(), StepError> {
-    if !cap.construction_toggled {
-        return Err(StepError::Assertion(format!(
-            "expected sketch entity construction mode enabled: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.construction_toggled,
+        "expected sketch entity construction mode enabled: {cap:?}"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_sketch_features_extracted(
     cap: &McpSketchAuthoringCapture,
 ) -> Result<(), StepError> {
-    if cap.extracted_feature_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 1 extracted sketch feature: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.extracted_feature_count != 0,
+        "expected >= 1 extracted sketch feature: {cap:?}"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_sketch_circle_removed(cap: &McpSketchAuthoringCapture) -> Result<(), StepError> {
-    if !cap.entity_removed {
-        return Err(StepError::Assertion(format!(
-            "expected removed sketch circle entity absent from inspection: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.entity_removed,
+        "expected removed sketch circle entity absent from inspection: {cap:?}"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_parametric_sketch_removed(
     cap: &McpSketchAuthoringCapture,
 ) -> Result<(), StepError> {
-    if !cap.sketch_removed {
-        return Err(StepError::Assertion(format!(
-            "expected removed parametric sketch absent from sketch listing: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.sketch_removed,
+        "expected removed parametric sketch absent from sketch listing: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1005,22 +987,20 @@ pub fn verify_mcp_sketch_edits(cap: &McpSketchAuthoringCapture) -> Result<(), St
 pub fn verify_mcp_specialty_cutters_added(
     cap: &McpProfilesLifecycleCapture,
 ) -> Result<(), StepError> {
-    if cap.added_cutter_kinds.len() < 5 || !cap.global_tool_added_and_inspected {
-        return Err(StepError::Assertion(format!(
-            "specialty cutter registration failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.added_cutter_kinds.len() >= 5 && cap.global_tool_added_and_inspected,
+        "specialty cutter registration failed: {cap:?}"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_project_cutter_edited(
     cap: &McpProfilesLifecycleCapture,
 ) -> Result<(), StepError> {
-    if !cap.tool_edited_duplicated_and_preset_added {
-        return Err(StepError::Assertion(format!(
-            "project cutter edit/preset verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.tool_edited_duplicated_and_preset_added,
+        "project cutter edit/preset verification failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1033,102 +1013,92 @@ pub fn verify_mcp_specialty_cutters(cap: &McpProfilesLifecycleCapture) -> Result
 pub fn verify_mcp_custom_machine_listed(
     cap: &McpProfilesLifecycleCapture,
 ) -> Result<(), StepError> {
-    if !cap.machine_listed {
-        return Err(StepError::Assertion(
-            "expected custom machine profile to be listed in machine catalog".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.machine_listed,
+        "expected custom machine profile to be listed in machine catalog"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_custom_machine_updated(
     cap: &McpProfilesLifecycleCapture,
 ) -> Result<(), StepError> {
-    if !cap.machine_updated {
-        return Err(StepError::Assertion(
-            "expected custom machine profile edit to report updated machine ID".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.machine_updated,
+        "expected custom machine profile edit to report updated machine ID"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_custom_machine_exported(
     cap: &McpProfilesLifecycleCapture,
 ) -> Result<(), StepError> {
-    if !cap.machine_exported_exists {
-        return Err(StepError::Assertion(
-            "expected exported custom machine profile file on disk".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.machine_exported_exists,
+        "expected exported custom machine profile file on disk"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_custom_machine_absent(
     cap: &McpProfilesLifecycleCapture,
 ) -> Result<(), StepError> {
-    if !cap.machine_absent {
-        return Err(StepError::Assertion(
-            "expected deleted custom machine profile to be absent from machine catalog".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.machine_absent,
+        "expected deleted custom machine profile to be absent from machine catalog"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_custom_post_listed(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
-    if !cap.post_listed {
-        return Err(StepError::Assertion(
-            "expected custom post profile to be listed in post catalog".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.post_listed,
+        "expected custom post profile to be listed in post catalog"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_custom_post_updated(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
-    if !cap.post_updated {
-        return Err(StepError::Assertion(
-            "expected custom post profile edit to report updated post ID".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.post_updated,
+        "expected custom post profile edit to report updated post ID"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_custom_post_exported(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
-    if !cap.post_exported_exists {
-        return Err(StepError::Assertion(
-            "expected exported custom post profile file on disk".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.post_exported_exists,
+        "expected exported custom post profile file on disk"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_custom_post_absent(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
-    if !cap.post_absent {
-        return Err(StepError::Assertion(
-            "expected deleted custom post profile to be absent from post catalog".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.post_absent,
+        "expected deleted custom post profile to be absent from post catalog"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_builtin_machine_edit_refused(
     cap: &McpProfilesLifecycleCapture,
 ) -> Result<(), StepError> {
-    if !cap.builtin_machine_edit_rejected {
-        return Err(StepError::Assertion(
-            "expected built-in machine profile edit to be refused".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.builtin_machine_edit_rejected,
+        "expected built-in machine profile edit to be refused"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_builtin_post_edit_refused(
     cap: &McpProfilesLifecycleCapture,
 ) -> Result<(), StepError> {
-    if !cap.builtin_post_edit_rejected {
-        return Err(StepError::Assertion(
-            "expected built-in post profile edit to be refused".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.builtin_post_edit_rejected,
+        "expected built-in post profile edit to be refused"
+    );
     Ok(())
 }
 
@@ -1136,21 +1106,19 @@ pub fn verify_mcp_builtin_post_edit_refused(
 pub fn verify_mcp_custom_machine_profile(
     cap: &McpProfilesLifecycleCapture,
 ) -> Result<(), StepError> {
-    if !cap.machine_clone_edit_export_import_ok {
-        return Err(StepError::Assertion(
-            "custom machine profile clone/edit/export/import failed".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.machine_clone_edit_export_import_ok,
+        "custom machine profile clone/edit/export/import failed"
+    );
     Ok(())
 }
 
 #[cfg(test)]
 pub fn verify_mcp_custom_post_profile(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
-    if !cap.post_clone_edit_export_import_ok {
-        return Err(StepError::Assertion(
-            "custom post profile clone/edit/export/import failed".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.post_clone_edit_export_import_ok,
+        "custom post profile clone/edit/export/import failed"
+    );
     Ok(())
 }
 
@@ -1170,59 +1138,52 @@ pub fn verify_mcp_single_backplot(
         McpBackplotStockKind::ExplicitBox | McpBackplotStockKind::CenteredBox => "box",
         McpBackplotStockKind::CylindricalBar => "cylinder",
     };
-    if r.stock_kind != stock
-        || !r.passed
-        || r.resolved_stock_kind != expected_kind
-        || r.resolved_tool_count == 0
-        || r.exported_stl_triangles == 0
-        || !r.exported_stl_exists
-        || !r.report_file_exists
-    {
-        return Err(StepError::Assertion(format!(
-            "backplot stock run failed (expected kind='{expected_kind}'): {r:?}"
-        )));
-    }
+    ensure_step!(
+        r.stock_kind == stock
+            && r.passed
+            && r.resolved_stock_kind == expected_kind
+            && r.resolved_tool_count != 0
+            && r.exported_stl_triangles != 0
+            && r.exported_stl_exists
+            && r.report_file_exists,
+        "backplot stock run failed (expected kind='{expected_kind}'): {r:?}"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_sim_ray_probes_smooth(
     cap: &McpExtendedSimProbesCapture,
 ) -> Result<(), StepError> {
-    if !cap.tridexel_ray_probe_non_empty
-        || !cap.heightmap_ray_probe_non_empty
-        || !cap.smooth_preview_reported
-    {
-        return Err(StepError::Assertion(format!(
-            "expected non-empty ray probes on both engines and smooth preview metrics: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.tridexel_ray_probe_non_empty
+            && cap.heightmap_ray_probe_non_empty
+            && cap.smooth_preview_reported,
+        "expected non-empty ray probes on both engines and smooth preview metrics: {cap:?}"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_sim_holding_tabs(cap: &McpExtendedSimProbesCapture) -> Result<(), StepError> {
-    if cap.verified_tab_count == 0 || !cap.tabs_passed {
-        return Err(StepError::Assertion(format!(
-            "holding-tab bridge verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.verified_tab_count != 0 && cap.tabs_passed,
+        "holding-tab bridge verification failed: {cap:?}"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_sim_export_stock_stl(cap: &McpExtendedSimProbesCapture) -> Result<(), StepError> {
-    if cap.exported_stl_triangles == 0 || !cap.exported_stl_exists || !cap.report_file_exists {
-        return Err(StepError::Assertion(format!(
-            "machined stock STL or report export failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.exported_stl_triangles != 0 && cap.exported_stl_exists && cap.report_file_exists,
+        "machined stock STL or report export failed: {cap:?}"
+    );
     Ok(())
 }
 
 pub fn verify_mcp_rejection_observed(rejected: bool, detail: &str) -> Result<(), StepError> {
-    if !rejected || detail.trim().is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected structured rejection error, got rejected={rejected} detail='{detail}'"
-        )));
-    }
+    ensure_step!(
+        rejected && !detail.trim().is_empty(),
+        "expected structured rejection error, got rejected={rejected} detail='{detail}'"
+    );
     Ok(())
 }
 
@@ -1238,38 +1199,34 @@ pub fn verify_mcp_rotary_stock_wcs_poses(cap: &McpRotarySetupPoseCapture) -> Res
 
 #[cfg(test)]
 pub fn verify_mcp_fixture_catalog(entries: &[McpFixtureCatalogEntry]) -> Result<(), StepError> {
-    if entries.len() < 6 {
-        return Err(StepError::Assertion(format!(
-            "expected all 6 standard fixture classes placed, got {}",
-            entries.len()
-        )));
-    }
+    ensure_step!(
+        entries.len() >= 6,
+        "expected all 6 standard fixture classes placed, got {}",
+        entries.len()
+    );
     for e in entries {
         verify_mcp_single_fixture(e.kind, e)?;
-        if !e.invalid_input_rejected {
-            return Err(StepError::Assertion(format!(
-                "fixture invalid input not rejected: {e:?}"
-            )));
-        }
+        ensure_step!(
+            e.invalid_input_rejected,
+            "fixture invalid input not rejected: {e:?}"
+        );
     }
     Ok(())
 }
 
 #[cfg(test)]
 pub fn verify_mcp_workholding_wizards(entries: &[McpWizardOutcomeEntry]) -> Result<(), StepError> {
-    if entries.len() < 3 {
-        return Err(StepError::Assertion(format!(
-            "expected all 3 workholding wizards executed, got {}",
-            entries.len()
-        )));
-    }
+    ensure_step!(
+        entries.len() >= 3,
+        "expected all 3 workholding wizards executed, got {}",
+        entries.len()
+    );
     for e in entries {
         verify_mcp_single_wizard(e.wizard, e)?;
-        if !e.invalid_wizard_rejected {
-            return Err(StepError::Assertion(format!(
-                "invalid wizard not rejected: {e:?}"
-            )));
-        }
+        ensure_step!(
+            e.invalid_wizard_rejected,
+            "invalid wizard not rejected: {e:?}"
+        );
     }
     Ok(())
 }
@@ -1277,23 +1234,21 @@ pub fn verify_mcp_workholding_wizards(entries: &[McpWizardOutcomeEntry]) -> Resu
 #[cfg(test)]
 pub fn verify_mcp_parametric_sketches(cap: &McpSketchAuthoringCapture) -> Result<(), StepError> {
     verify_mcp_sketch_primitives(cap)?;
-    if cap.moved_entity_count < 8 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 8 moved entities, got {}",
-            cap.moved_entity_count
-        )));
-    }
+    ensure_step!(
+        cap.moved_entity_count >= 8,
+        "expected >= 8 moved entities, got {}",
+        cap.moved_entity_count
+    );
     verify_mcp_sketch_edits(cap)
 }
 
 #[cfg(test)]
 pub fn verify_mcp_tools_machines_posts(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
     verify_mcp_specialty_cutters(cap)?;
-    if !cap.referenced_tool_removal_rejected {
-        return Err(StepError::Assertion(
-            "referenced tool removal was not rejected".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.referenced_tool_removal_rejected,
+        "referenced tool removal was not rejected"
+    );
     verify_mcp_custom_machine_profile(cap)?;
     verify_mcp_custom_post_profile(cap)?;
     verify_mcp_builtin_profile_edits_refused(cap)
@@ -1301,19 +1256,17 @@ pub fn verify_mcp_tools_machines_posts(cap: &McpProfilesLifecycleCapture) -> Res
 
 #[cfg(test)]
 pub fn verify_mcp_backplot_stock_kinds(runs: &[McpBackplotStockCapture]) -> Result<(), StepError> {
-    if runs.len() < 3 {
-        return Err(StepError::Assertion(format!(
-            "expected all 3 backplot stock shapes verified, got {}",
-            runs.len()
-        )));
-    }
+    ensure_step!(
+        runs.len() >= 3,
+        "expected all 3 backplot stock shapes verified, got {}",
+        runs.len()
+    );
     for r in runs {
         verify_mcp_single_backplot(r.stock_kind, r)?;
-        if !r.invalid_input_rejected {
-            return Err(StepError::Assertion(format!(
-                "invalid backplot input not rejected: {r:?}"
-            )));
-        }
+        ensure_step!(
+            r.invalid_input_rejected,
+            "invalid backplot input not rejected: {r:?}"
+        );
     }
     Ok(())
 }
@@ -1322,22 +1275,17 @@ pub fn verify_mcp_backplot_stock_kinds(runs: &[McpBackplotStockCapture]) -> Resu
 pub fn verify_mcp_extended_sim_probes(cap: &McpExtendedSimProbesCapture) -> Result<(), StepError> {
     verify_mcp_sim_ray_probes_smooth(cap)?;
     verify_mcp_sim_holding_tabs(cap)?;
-    if !cap.from_part_solid_passed || cap.rotary_u_zone_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "part-solid sim or rotary u-zone metrics missing: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.from_part_solid_passed && cap.rotary_u_zone_count != 0,
+        "part-solid sim or rotary u-zone metrics missing: {cap:?}"
+    );
     verify_mcp_sim_export_stock_stl(cap)
 }
 
 // ── Then Steps (strictly read-only) ──────────────────────────────────────────────────────────────
 
 fn then_rotary_and_cylinder_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_edge_coverage
-        .rotary_pose
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_remediation_r1.rotary_pose".to_string()))?;
+    let cap = require_state!(world.mcp_edge_coverage.rotary_pose.clone());
     world.record_observation(
         "rotary_cylinder",
         format!(
@@ -1349,21 +1297,13 @@ fn then_rotary_and_cylinder_verified(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 fn then_wcs_datums_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_edge_coverage
-        .rotary_pose
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_remediation_r1.rotary_pose".to_string()))?;
+    let cap = require_state!(world.mcp_edge_coverage.rotary_pose.clone());
     world.record_observation("wcs_modes_applied", cap.wcs_modes_applied.to_string());
     verify_mcp_wcs_datums(&cap)
 }
 
 fn then_rigid_poses_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_edge_coverage
-        .rotary_pose
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_remediation_r1.rotary_pose".to_string()))?;
+    let cap = require_state!(world.mcp_edge_coverage.rotary_pose.clone());
     world.record_observation(
         "rigid_poses",
         format!(
@@ -1375,11 +1315,7 @@ fn then_rigid_poses_verified(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn then_invalid_rotary_axis_rejected(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_edge_coverage
-        .rotary_pose
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_remediation_r1.rotary_pose".to_string()))?;
+    let cap = require_state!(world.mcp_edge_coverage.rotary_pose.clone());
     world.record_observation(
         "invalid_rotary_axis_rejected",
         cap.invalid_rotary_axis_rejected.to_string(),
@@ -1391,13 +1327,15 @@ fn then_single_fixture_verified(
     world: &mut BddWorld,
     kind: WorkholdingFixturePreset,
 ) -> Result<(), StepError> {
-    let entry = world
-        .mcp_edge_coverage
-        .placed_fixtures
-        .iter()
-        .find(|e| e.kind == kind)
-        .cloned()
-        .ok_or_else(|| StepError::Assertion(format!("missing fixture capture for {kind:?}")))?;
+    let entry = require_step!(
+        world
+            .mcp_edge_coverage
+            .placed_fixtures
+            .iter()
+            .find(|e| e.kind == kind)
+            .cloned(),
+        "missing fixture capture for {kind:?}"
+    );
     world.record_observation(
         "placed_fixture",
         format!("id={} tris={}", entry.fixture_id, entry.triangle_count),
@@ -1409,13 +1347,15 @@ fn then_single_wizard_verified(
     world: &mut BddWorld,
     wizard: WorkholdingWizardKind,
 ) -> Result<(), StepError> {
-    let entry = world
-        .mcp_edge_coverage
-        .wizard_runs
-        .iter()
-        .find(|e| e.wizard == wizard)
-        .cloned()
-        .ok_or_else(|| StepError::Assertion(format!("missing wizard capture for {wizard:?}")))?;
+    let entry = require_step!(
+        world
+            .mcp_edge_coverage
+            .wizard_runs
+            .iter()
+            .find(|e| e.wizard == wizard)
+            .cloned(),
+        "missing wizard capture for {wizard:?}"
+    );
     world.record_observation(
         "wizard_result",
         format!(
@@ -1572,13 +1512,15 @@ fn then_single_backplot_verified(
     world: &mut BddWorld,
     stock: McpBackplotStockKind,
 ) -> Result<(), StepError> {
-    let entry = world
-        .mcp_edge_coverage
-        .backplot_runs
-        .iter()
-        .find(|r| r.stock_kind == stock)
-        .cloned()
-        .ok_or_else(|| StepError::Assertion(format!("missing backplot run for {stock:?}")))?;
+    let entry = require_step!(
+        world
+            .mcp_edge_coverage
+            .backplot_runs
+            .iter()
+            .find(|r| r.stock_kind == stock)
+            .cloned(),
+        "missing backplot run for {stock:?}"
+    );
     world.record_observation(
         "backplot_run",
         format!(
@@ -1590,11 +1532,7 @@ fn then_single_backplot_verified(
 }
 
 fn then_sim_ray_probes_smooth_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_edge_coverage
-        .sim_probes
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_remediation_r1.sim_probes".to_string()))?;
+    let cap = require_state!(world.mcp_edge_coverage.sim_probes.clone());
     world.record_observation(
         "sim_ray_probes",
         format!(
@@ -1608,11 +1546,7 @@ fn then_sim_ray_probes_smooth_verified(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn then_sim_holding_tabs_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_edge_coverage
-        .sim_probes
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_remediation_r1.sim_probes".to_string()))?;
+    let cap = require_state!(world.mcp_edge_coverage.sim_probes.clone());
     world.record_observation(
         "sim_holding_tabs",
         format!("tabs={} passed={}", cap.verified_tab_count, cap.tabs_passed),
@@ -1621,11 +1555,7 @@ fn then_sim_holding_tabs_verified(world: &mut BddWorld) -> Result<(), StepError>
 }
 
 fn then_sim_export_stock_stl_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_edge_coverage
-        .sim_probes
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_remediation_r1.sim_probes".to_string()))?;
+    let cap = require_state!(world.mcp_edge_coverage.sim_probes.clone());
     world.record_observation(
         "sim_stock_stl",
         format!(
@@ -1637,11 +1567,7 @@ fn then_sim_export_stock_stl_verified(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn then_last_rejection_observed(world: &mut BddWorld) -> Result<(), StepError> {
-    let (rejected, detail) = world
-        .mcp_edge_coverage
-        .last_rejection
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_remediation_r1.last_rejection".to_string()))?;
+    let (rejected, detail) = require_state!(world.mcp_edge_coverage.last_rejection.clone());
     world.record_observation("mcp_rejection", format!("rejected={rejected}"));
     verify_mcp_rejection_observed(rejected, &detail)
 }

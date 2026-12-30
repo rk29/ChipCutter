@@ -163,11 +163,10 @@ fn when_resolve_setup_with_stock_mode(
             )
         }
         SetupStockModeChoice::RelativeCylinder => {
-            let cyl_axis = world
-                .rng
-                .pick("cyl_stock_axis", &StockAxis::ALL)
-                .copied()
-                .ok_or_else(|| StepError::Execution("empty StockAxis::ALL".to_string()))?;
+            let cyl_axis = require_exec!(
+                world.rng.pick("cyl_stock_axis", &StockAxis::ALL).copied(),
+                "empty StockAxis::ALL"
+            );
             let rel_cyl_rad = world.rng.f64_step("rel_cyl_rad_off_mm", 1.5, 6.0, 0.5);
             let rel_cyl_top = world.rng.f64_step("rel_cyl_top_off_mm", 1.0, 4.0, 0.5);
             let rel_cyl_bot = world.rng.f64_step("rel_cyl_bot_off_mm", 1.0, 4.0, 0.5);
@@ -193,11 +192,10 @@ fn when_resolve_setup_with_stock_mode(
             )
         }
         SetupStockModeChoice::FixedCylinder => {
-            let cyl_axis = world
-                .rng
-                .pick("cyl_stock_axis", &StockAxis::ALL)
-                .copied()
-                .ok_or_else(|| StepError::Execution("empty StockAxis::ALL".to_string()))?;
+            let cyl_axis = require_exec!(
+                world.rng.pick("cyl_stock_axis", &StockAxis::ALL).copied(),
+                "empty StockAxis::ALL"
+            );
             let (model_rad_on_axis, model_len_on_axis) = match cyl_axis {
                 StockAxis::Z => (0.5 * lx.hypot(ly), lz),
                 StockAxis::X => (0.5 * ly.hypot(lz), lx),
@@ -225,9 +223,7 @@ fn when_resolve_setup_with_stock_mode(
         }
     };
 
-    let saved_project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let saved_project = require_state!(world.take_project_doc(), "project");
     let mut proj_copy = saved_project.clone();
     proj_copy.setups[0].stock = cfg;
 
@@ -257,11 +253,10 @@ pub fn verify_resolved_stock_matches_expectation(
     let tol = 0.05;
     if let Some(exp_sz) = exp.expected_size_xyz {
         let act_sz = stock.aabb_wcs().size();
-        if (act_sz - exp_sz).abs().max_element() > tol {
-            return Err(StepError::Assertion(format!(
-                "{label} box size {act_sz:?} does not match expected {exp_sz:?} (tol={tol})"
-            )));
-        }
+        ensure_step!(
+            (act_sz - exp_sz).abs().max_element() <= tol,
+            "{label} box size {act_sz:?} does not match expected {exp_sz:?} (tol={tol})"
+        );
     }
     if let Some(exp_axis) = exp.expected_cylinder_axis {
         match *stock {
@@ -272,11 +267,10 @@ pub fn verify_resolved_stock_matches_expectation(
                 max_axial_mm,
                 ..
             } => {
-                if axis != exp_axis {
-                    return Err(StepError::Assertion(format!(
-                        "{label} cylinder axis {axis:?} != expected {exp_axis:?}"
-                    )));
-                }
+                ensure_step!(
+                    axis == exp_axis,
+                    "{label} cylinder axis {axis:?} != expected {exp_axis:?}"
+                );
                 if let Some(exp_r) = exp.expected_radius_mm
                     && (radius_mm - exp_r).abs() > tol
                 {
@@ -312,25 +306,25 @@ pub fn verify_setup_inspection_stock_matches_expectation(
     let tol = 0.05;
     if let Some(exp_sz) = exp.expected_size_xyz {
         let act_sz = DVec3::from_array(report.stock_size_mm);
-        if (act_sz - exp_sz).abs().max_element() > tol {
-            return Err(StepError::Assertion(format!(
-                "{label} box size {act_sz:?} does not match expected {exp_sz:?} (tol={tol})"
-            )));
-        }
+        ensure_step!(
+            (act_sz - exp_sz).abs().max_element() <= tol,
+            "{label} box size {act_sz:?} does not match expected {exp_sz:?} (tol={tol})"
+        );
     }
     if let Some(exp_axis) = exp.expected_cylinder_axis {
-        if !report.stock_kind.contains("cylinder") {
-            return Err(StepError::Assertion(format!(
-                "{label} resolved to '{}' instead of cylinder",
-                report.stock_kind
-            )));
-        }
-        let radius_mm = report.stock_cylinder_radius_mm.ok_or_else(|| {
-            StepError::Assertion(format!("{label} cylinder missing stock_cylinder_radius_mm"))
-        })?;
-        let act_len = report.stock_cylinder_length_mm.ok_or_else(|| {
-            StepError::Assertion(format!("{label} cylinder missing stock_cylinder_length_mm"))
-        })?;
+        ensure_step!(
+            report.stock_kind.contains("cylinder"),
+            "{label} resolved to '{}' instead of cylinder",
+            report.stock_kind
+        );
+        let radius_mm = require_step!(
+            report.stock_cylinder_radius_mm,
+            "{label} cylinder missing stock_cylinder_radius_mm"
+        );
+        let act_len = require_step!(
+            report.stock_cylinder_length_mm,
+            "{label} cylinder missing stock_cylinder_length_mm"
+        );
         if let Some(exp_r) = exp.expected_radius_mm
             && (radius_mm - exp_r).abs() > tol
         {
@@ -352,11 +346,10 @@ pub fn verify_setup_inspection_stock_matches_expectation(
             StockAxis::Z => DVec3::new(dia, dia, act_len),
         };
         let actual_box = DVec3::from_array(report.stock_size_mm);
-        if (actual_box - expected_box).abs().max_element() > tol {
-            return Err(StepError::Assertion(format!(
-                "{label} cylinder AABB {actual_box:?} does not match expected axis {exp_axis:?} ({expected_box:?})"
-            )));
-        }
+        ensure_step!(
+            (actual_box - expected_box).abs().max_element() <= tol,
+            "{label} cylinder AABB {actual_box:?} does not match expected axis {exp_axis:?} ({expected_box:?})"
+        );
     }
     Ok(())
 }
@@ -371,16 +364,14 @@ fn then_resolved_stock_mode_matches_bounds(
         SetupStockModeChoice::RelativeCylinder => "RelativeCylinder",
         SetupStockModeChoice::FixedCylinder => "FixedCylinder",
     };
-    let (label, report, exp) = world
-        .setups_state
-        .stock_mode_checks
-        .first()
-        .ok_or_else(|| StepError::MissingState(format!("resolved {expected_label} stock")))?;
-    if label != expected_label {
-        return Err(StepError::Assertion(format!(
-            "expected resolved stock mode '{expected_label}', got '{label}'"
-        )));
-    }
+    let (label, report, exp) = require_state!(
+        world.setups_state.stock_mode_checks.first(),
+        "resolved {expected_label} stock"
+    );
+    ensure_step!(
+        label == expected_label,
+        "expected resolved stock mode '{expected_label}', got '{label}'"
+    );
     verify_setup_inspection_stock_matches_expectation(label, report, exp)
 }
 
@@ -425,11 +416,7 @@ fn then_validation_reports_stock_error(
     world: &mut BddWorld,
     reason: StockValidationErrorKind,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_stock_validation_error(report, reason)
 }
 
@@ -461,11 +448,7 @@ fn when_configure_fixed_stock_smaller_than_part(world: &mut BddWorld) -> Result<
 fn then_validation_fails_with_undersized_stock_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_validation_report_has_error_matching(
         report,
         &["smaller than model", "stock"],
@@ -496,11 +479,7 @@ fn when_configure_fixed_stock_non_positive(world: &mut BddWorld) -> Result<(), S
 fn then_validation_fails_with_non_positive_stock_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_validation_report_has_error_matching(
         report,
         &["must be finite and > 0", "stock dimension"],
@@ -520,11 +499,7 @@ fn when_configure_carryover_self_reference(world: &mut BddWorld) -> Result<(), S
 fn then_validation_fails_with_carryover_self_ref_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_validation_report_has_error_matching(
         report,
         &["same setup", "self-reference", "carryover"],
@@ -544,11 +519,7 @@ fn when_configure_carryover_later_setup(world: &mut BddWorld) -> Result<(), Step
 fn then_validation_fails_with_carryover_later_ref_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_validation_report_has_error_matching(
         report,
         &["must precede", "carryover"],

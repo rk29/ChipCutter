@@ -163,11 +163,13 @@ fn given_stock_sim_routing_project_with_defaults(
 
 fn given_every_operation_in_setup_suppressed(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let op_count = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .map(|s| s.operations.len())
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+    let op_count = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .map(|s| s.operations.len()),
+        "setup #{setup_idx}"
+    );
     for op_idx in 0..op_count {
         world.execute_project_command(ProjectCommand::SetOperationSuppressed {
             setup_idx,
@@ -241,10 +243,7 @@ fn when_apply_invalid_sim_config(
     world: &mut BddWorld,
     fault: InvalidSimConfigFault,
 ) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
     let setup_idx = world.active_setup_idx;
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
@@ -293,41 +292,37 @@ pub fn verify_expected_sim_engine(
         UserSimEngine::Volumetric3d => "tri_dexel",
         UserSimEngine::Rotary4Axis => "cylindrical",
     };
-    if metrics.stock_kind != expected_stock_kind {
-        return Err(StepError::Assertion(format!(
-            "expected stock simulation engine `{expected:?}` (stock_kind `{expected_stock_kind}`), got `{}`",
-            metrics.stock_kind
-        )));
-    }
+    ensure_step!(
+        metrics.stock_kind == expected_stock_kind,
+        "expected stock simulation engine `{expected:?}` (stock_kind `{expected_stock_kind}`), got `{}`",
+        metrics.stock_kind
+    );
     Ok(())
 }
 
 /// Verifies remaining-stock volume, removed volume, and surface deviation metrology are finite.
 #[cfg(test)]
 pub fn verify_finite_sim_metrology(metrics: &SimulationMetricsReport) -> Result<(), StepError> {
-    if !metrics.remaining_stock_volume_mm3.is_finite() || metrics.remaining_stock_volume_mm3 < 0.0 {
-        return Err(StepError::Assertion(format!(
-            "remaining_stock_volume_mm3 must be finite and >= 0, got {}",
-            metrics.remaining_stock_volume_mm3
-        )));
-    }
-    if !metrics.removed_volume_mm3.is_finite() || metrics.removed_volume_mm3 < 0.0 {
-        return Err(StepError::Assertion(format!(
-            "removed_volume_mm3 must be finite and >= 0, got {}",
-            metrics.removed_volume_mm3
-        )));
-    }
-    let err = metrics.error_report.as_ref().ok_or_else(|| {
-        StepError::Assertion(
-            "simulation metrics missing surface deviation error_report".to_string(),
-        )
-    })?;
-    if !err.max_gouge_mm.is_finite() || !err.max_excess_mm.is_finite() {
-        return Err(StepError::Assertion(format!(
-            "non-finite surface deviation metrology: max_gouge_mm={}, max_excess_mm={}",
-            err.max_gouge_mm, err.max_excess_mm
-        )));
-    }
+    ensure_step!(
+        metrics.remaining_stock_volume_mm3.is_finite() && metrics.remaining_stock_volume_mm3 >= 0.0,
+        "remaining_stock_volume_mm3 must be finite and >= 0, got {}",
+        metrics.remaining_stock_volume_mm3
+    );
+    ensure_step!(
+        metrics.removed_volume_mm3.is_finite() && metrics.removed_volume_mm3 >= 0.0,
+        "removed_volume_mm3 must be finite and >= 0, got {}",
+        metrics.removed_volume_mm3
+    );
+    let err = require_step!(
+        metrics.error_report.as_ref(),
+        "simulation metrics missing surface deviation error_report"
+    );
+    ensure_step!(
+        err.max_gouge_mm.is_finite() && err.max_excess_mm.is_finite(),
+        "non-finite surface deviation metrology: max_gouge_mm={}, max_excess_mm={}",
+        err.max_gouge_mm,
+        err.max_excess_mm
+    );
     Ok(())
 }
 
@@ -335,12 +330,11 @@ pub fn verify_finite_sim_metrology(metrics: &SimulationMetricsReport) -> Result<
 pub fn verify_configured_sim_zero_critical(
     metrics: &SimulationMetricsReport,
 ) -> Result<(), StepError> {
-    if metrics.critical_error_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected 0 critical diagnostics, got {}",
-            metrics.critical_error_count
-        )));
-    }
+    ensure_step!(
+        metrics.critical_error_count == 0,
+        "expected 0 critical diagnostics, got {}",
+        metrics.critical_error_count
+    );
     Ok(())
 }
 
@@ -353,34 +347,30 @@ pub fn verify_sim_backend_and_resolution(
 ) -> Result<(), StepError> {
     match expected_backend {
         UserSimBackend::Cpu => {
-            if metrics.backend.is_gpu {
-                return Err(StepError::Assertion(format!(
-                    "expected CPU compute backend, got GPU backend `{}`",
-                    metrics.backend.backend_api
-                )));
-            }
+            ensure_step!(
+                !metrics.backend.is_gpu,
+                "expected CPU compute backend, got GPU backend `{}`",
+                metrics.backend.backend_api
+            );
         }
         UserSimBackend::Gpu => {
-            if !metrics.backend.is_gpu {
-                return Err(StepError::Assertion(format!(
-                    "expected GPU compute backend, got CPU backend `{}`",
-                    metrics.backend.backend_api
-                )));
-            }
+            ensure_step!(
+                metrics.backend.is_gpu,
+                "expected GPU compute backend, got CPU backend `{}`",
+                metrics.backend.backend_api
+            );
         }
         UserSimBackend::Auto => {
-            if metrics.backend.backend_api.trim().is_empty() {
-                return Err(StepError::Assertion(
-                    "simulation backend label was empty".to_string(),
-                ));
-            }
+            ensure_step!(
+                !metrics.backend.backend_api.trim().is_empty(),
+                "simulation backend label was empty"
+            );
         }
     }
-    if recorded_tier != Some(expected_tier) {
-        return Err(StepError::Assertion(format!(
-            "expected simulation resolution tier `{expected_tier:?}`, got `{recorded_tier:?}`"
-        )));
-    }
+    ensure_step!(
+        recorded_tier == Some(expected_tier),
+        "expected simulation resolution tier `{expected_tier:?}`, got `{recorded_tier:?}`"
+    );
     Ok(())
 }
 
@@ -388,22 +378,20 @@ pub fn verify_sim_backend_and_resolution(
 pub fn verify_positive_removal_and_zero_critical(
     metrics: &SimulationMetricsReport,
 ) -> Result<(), StepError> {
-    if !metrics.removed_volume_mm3.is_finite() || metrics.removed_volume_mm3 <= 0.0 {
-        return Err(StepError::Assertion(format!(
-            "expected positive removed material volume > 0 mm^3, got {}",
-            metrics.removed_volume_mm3
-        )));
-    }
+    ensure_step!(
+        metrics.removed_volume_mm3.is_finite() && metrics.removed_volume_mm3 > 0.0,
+        "expected positive removed material volume > 0 mm^3, got {}",
+        metrics.removed_volume_mm3
+    );
     verify_configured_sim_zero_critical(metrics)
 }
 
 /// Verifies the recorded number of simulation passes matches `expected` exactly.
 pub fn verify_recorded_sim_pass_count(actual: usize, expected: usize) -> Result<(), StepError> {
-    if actual != expected {
-        return Err(StepError::Assertion(format!(
-            "expected exactly {expected} recorded simulation pass(es), got {actual}"
-        )));
-    }
+    ensure_step!(
+        actual == expected,
+        "expected exactly {expected} recorded simulation pass(es), got {actual}"
+    );
     Ok(())
 }
 
@@ -413,33 +401,29 @@ pub fn verify_all_enabled_ops_positive_cutting_distance(
     expected_enabled_op_ids: &[String],
     summaries: &[ToolpathParitySnapshot],
 ) -> Result<(), StepError> {
-    if expected_enabled_op_ids.is_empty() {
-        return Err(StepError::Assertion(
-            "expected at least one enabled operation in setup".to_string(),
-        ));
-    }
-    if summaries.len() != expected_enabled_op_ids.len() {
-        return Err(StepError::Assertion(format!(
-            "expected {} generated toolpath summaries for enabled operations, got {}",
-            expected_enabled_op_ids.len(),
-            summaries.len()
-        )));
-    }
+    ensure_step!(
+        !expected_enabled_op_ids.is_empty(),
+        "expected at least one enabled operation in setup"
+    );
+    ensure_step!(
+        summaries.len() == expected_enabled_op_ids.len(),
+        "expected {} generated toolpath summaries for enabled operations, got {}",
+        expected_enabled_op_ids.len(),
+        summaries.len()
+    );
     for op_id in expected_enabled_op_ids {
-        let Some(snap) = summaries.iter().find(|s| &s.op_id == op_id) else {
-            return Err(StepError::Assertion(format!(
-                "enabled operation '{op_id}' missing generated toolpath summary"
-            )));
-        };
-        if snap.segment_count == 0
-            || !snap.cutting_distance_mm.is_finite()
-            || snap.cutting_distance_mm <= 0.0
-        {
-            return Err(StepError::Assertion(format!(
-                "enabled operation '{op_id}' has non-positive toolpath output (segments={}, cut_dist={:.3} mm)",
-                snap.segment_count, snap.cutting_distance_mm
-            )));
-        }
+        let snap = require_step!(
+            summaries.iter().find(|s| &s.op_id == op_id),
+            "enabled operation '{op_id}' missing generated toolpath summary"
+        );
+        ensure_step!(
+            snap.segment_count != 0
+                && snap.cutting_distance_mm.is_finite()
+                && snap.cutting_distance_mm > 0.0,
+            "enabled operation '{op_id}' has non-positive toolpath output (segments={}, cut_dist={:.3} mm)",
+            snap.segment_count,
+            snap.cutting_distance_mm
+        );
     }
     Ok(())
 }
@@ -450,45 +434,46 @@ pub fn verify_precondition_matches_direct_generation(
     pre: &[ToolpathParitySnapshot],
     direct: &[ToolpathParitySnapshot],
 ) -> Result<(), StepError> {
-    if pre.is_empty() || pre.len() != direct.len() {
-        return Err(StepError::Assertion(format!(
-            "precondition vs direct toolpath count mismatch: pre={}, direct={}",
-            pre.len(),
-            direct.len()
-        )));
-    }
+    ensure_step!(
+        !pre.is_empty() && pre.len() == direct.len(),
+        "precondition vs direct toolpath count mismatch: pre={}, direct={}",
+        pre.len(),
+        direct.len()
+    );
     for (a, b) in pre.iter().zip(direct.iter()) {
-        if a.op_id != b.op_id {
-            return Err(StepError::Assertion(format!(
-                "operation ID mismatch between precondition ('{}') and direct ('{}')",
-                a.op_id, b.op_id
-            )));
-        }
-        if a.segment_count != b.segment_count {
-            return Err(StepError::Assertion(format!(
-                "op '{}' segment_count mismatch: precondition={} vs direct={}",
-                a.op_id, a.segment_count, b.segment_count
-            )));
-        }
-        if (a.cutting_distance_mm - b.cutting_distance_mm).abs() > 1e-3 {
-            return Err(StepError::Assertion(format!(
-                "op '{}' cutting_distance_mm mismatch: precondition={:.4} vs direct={:.4}",
-                a.op_id, a.cutting_distance_mm, b.cutting_distance_mm
-            )));
-        }
+        ensure_step!(
+            a.op_id == b.op_id,
+            "operation ID mismatch between precondition ('{}') and direct ('{}')",
+            a.op_id,
+            b.op_id
+        );
+        ensure_step!(
+            a.segment_count == b.segment_count,
+            "op '{}' segment_count mismatch: precondition={} vs direct={}",
+            a.op_id,
+            a.segment_count,
+            b.segment_count
+        );
+        ensure_approx_eq!(
+            a.cutting_distance_mm,
+            b.cutting_distance_mm,
+            1e-3,
+            "op '{}' cutting_distance_mm mismatch: precondition={:.4} vs direct={:.4}",
+            a.op_id,
+            a.cutting_distance_mm,
+            b.cutting_distance_mm
+        );
         for axis in 0..3 {
-            if (a.bounds_min_wcs[axis] - b.bounds_min_wcs[axis]).abs() > 1e-3
-                || (a.bounds_max_wcs[axis] - b.bounds_max_wcs[axis]).abs() > 1e-3
-            {
-                return Err(StepError::Assertion(format!(
-                    "op '{}' cutting bounds mismatch on axis {axis}: pre=[{:.4}, {:.4}] vs direct=[{:.4}, {:.4}]",
-                    a.op_id,
-                    a.bounds_min_wcs[axis],
-                    a.bounds_max_wcs[axis],
-                    b.bounds_min_wcs[axis],
-                    b.bounds_max_wcs[axis]
-                )));
-            }
+            ensure_step!(
+                (a.bounds_min_wcs[axis] - b.bounds_min_wcs[axis]).abs() <= 1e-3
+                    && (a.bounds_max_wcs[axis] - b.bounds_max_wcs[axis]).abs() <= 1e-3,
+                "op '{}' cutting bounds mismatch on axis {axis}: pre=[{:.4}, {:.4}] vs direct=[{:.4}, {:.4}]",
+                a.op_id,
+                a.bounds_min_wcs[axis],
+                a.bounds_max_wcs[axis],
+                b.bounds_min_wcs[axis],
+                b.bounds_max_wcs[axis]
+            );
         }
     }
     Ok(())
@@ -498,14 +483,12 @@ pub fn verify_precondition_matches_direct_generation(
 pub fn verify_zero_generated_toolpaths(
     summary: Option<&DriverGenerateSummary>,
 ) -> Result<(), StepError> {
-    let summary =
-        summary.ok_or_else(|| StepError::MissingState("last_generate_outcome".to_string()))?;
-    if summary.generated_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected 0 generated toolpaths, got {}",
-            summary.generated_count
-        )));
-    }
+    let summary = require_state!(summary, "last_generate_outcome");
+    ensure_step!(
+        summary.generated_count == 0,
+        "expected 0 generated toolpaths, got {}",
+        summary.generated_count
+    );
     Ok(())
 }
 
@@ -513,14 +496,12 @@ pub fn verify_zero_generated_toolpaths(
 pub fn verify_zero_generation_errors(
     summary: Option<&DriverGenerateSummary>,
 ) -> Result<(), StepError> {
-    let summary =
-        summary.ok_or_else(|| StepError::MissingState("last_generate_outcome".to_string()))?;
-    if summary.error_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected 0 generation execution errors, got {}",
-            summary.error_count
-        )));
-    }
+    let summary = require_state!(summary, "last_generate_outcome");
+    ensure_step!(
+        summary.error_count == 0,
+        "expected 0 generation execution errors, got {}",
+        summary.error_count
+    );
     Ok(())
 }
 
@@ -536,18 +517,16 @@ pub fn verify_sim_config_rejected(
             expected.as_code()
         )));
     };
-    if code != expected.as_code() {
-        return Err(StepError::Assertion(format!(
-            "expected rejection error code `{}`, got `{code}` (message: {msg})",
-            expected.as_code()
-        )));
-    }
-    if msg.trim().is_empty() {
-        return Err(StepError::Assertion(format!(
-            "rejection for `{}` had an empty diagnostic message",
-            expected.as_code()
-        )));
-    }
+    ensure_step!(
+        code == expected.as_code(),
+        "expected rejection error code `{}`, got `{code}` (message: {msg})",
+        expected.as_code()
+    );
+    ensure_step!(
+        !msg.trim().is_empty(),
+        "rejection for `{}` had an empty diagnostic message",
+        expected.as_code()
+    );
     Ok(())
 }
 

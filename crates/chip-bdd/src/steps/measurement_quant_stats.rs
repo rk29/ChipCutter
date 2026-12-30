@@ -403,14 +403,9 @@ fn given_rotary_indexed_op_preserving_stubs(world: &mut BddWorld) -> Result<(), 
         _stub_len_x,
         _margin,
         _cut_z,
-    ] = features
-        .rotary_stub_bar_spec
-        .ok_or_else(|| StepError::MissingState("rotary_stub_bar_spec".into()))?;
+    ] = require_state!(features.rotary_stub_bar_spec, "rotary_stub_bar_spec");
     let half_flat = 0.5 * flat_size;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".into()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
 
     let find_face_binding = |pred: &dyn Fn(chip_math::DVec3) -> bool, label: &str| {
         let face = doc
@@ -480,14 +475,8 @@ fn given_rotary_indexed_op_preserving_stubs(world: &mut BddWorld) -> Result<(), 
 // ── When actions ─────────────────────────────────────────────────────────────────────────────────
 
 fn when_run_setup_sim_with_surface_finish(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".into()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -605,13 +594,11 @@ fn then_sim_rms_deviation_le(world: &mut BddWorld, args: &StepArgs) -> Result<()
 fn then_sim_in_tol_coverage_ge(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
-    let pct = rep
-        .error_report
-        .as_ref()
-        .ok_or_else(|| {
-            StepError::Assertion("missing error_report for in-tolerance coverage check".into())
-        })?
-        .in_tolerance_surface_pct;
+    let pct = require_step!(
+        rep.error_report.as_ref(),
+        "missing error_report for in-tolerance coverage check"
+    )
+    .in_tolerance_surface_pct;
     assert_quant_metric(
         world,
         "simulation.in_tolerance_surface_pct",
@@ -638,9 +625,10 @@ fn then_sim_cycle_time_gt(world: &mut BddWorld, args: &StepArgs) -> Result<(), S
 fn then_sim_median_vc_gt(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, true)?;
-    let sf = rep.surface_finish_report.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing surface_finish_report for median Vc check".into())
-    })?;
+    let sf = require_step!(
+        rep.surface_finish_report.as_ref(),
+        "missing surface_finish_report for median Vc check"
+    );
     assert_quant_metric(
         world,
         "simulation.median_vc_m_min",
@@ -654,9 +642,10 @@ fn then_sim_median_vc_gt(world: &mut BddWorld, args: &StepArgs) -> Result<(), St
 fn then_sim_center_rubbing_gt(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, true)?;
-    let sf = rep.surface_finish_report.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing surface_finish_report for center-tip rubbing check".into())
-    })?;
+    let sf = require_step!(
+        rep.surface_finish_report.as_ref(),
+        "missing surface_finish_report for center-tip rubbing check"
+    );
     assert_quant_metric(
         world,
         "simulation.rubbing_area_pct",
@@ -671,9 +660,10 @@ fn then_sim_finish_score_between(world: &mut BddWorld, args: &StepArgs) -> Resul
     let low = args.var_num("low")?;
     let high = args.var_num("high")?;
     let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, true)?;
-    let sf = rep.surface_finish_report.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing surface_finish_report for finish score check".into())
-    })?;
+    let sf = require_step!(
+        rep.surface_finish_report.as_ref(),
+        "missing surface_finish_report for finish score check"
+    );
     assert_quant_between(
         world,
         "simulation.estimated_finish_score",
@@ -687,9 +677,10 @@ fn then_sim_finish_score_between(world: &mut BddWorld, args: &StepArgs) -> Resul
 fn then_cumulative_removed_gt_single(world: &mut BddWorld) -> Result<(), StepError> {
     let single = query_sim_metrics_ok(world, Some(0), false, false)?;
     let cum_rep = query_sim_metrics_ok(world, None, true, false)?;
-    let multi = cum_rep.multi_setup.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing multi_setup summary in SimulationMetricsReport".into())
-    })?;
+    let multi = require_step!(
+        cum_rep.multi_setup.as_ref(),
+        "missing multi_setup summary in SimulationMetricsReport"
+    );
     assert_quant_metric(
         world,
         "simulation.cumulative_removed_volume_mm3",
@@ -703,12 +694,14 @@ fn then_cumulative_removed_gt_single(world: &mut BddWorld) -> Result<(), StepErr
 fn then_cumulative_max_gouge_le(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let cum_rep = query_sim_metrics_ok(world, None, true, false)?;
-    let multi = cum_rep.multi_setup.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing multi_setup summary for cumulative max gouge".into())
-    })?;
-    let gouge = multi.final_max_gouge_mm.ok_or_else(|| {
-        StepError::Assertion("missing final_max_gouge_mm in multi_setup summary".into())
-    })?;
+    let multi = require_step!(
+        cum_rep.multi_setup.as_ref(),
+        "missing multi_setup summary for cumulative max gouge"
+    );
+    let gouge = require_step!(
+        multi.final_max_gouge_mm,
+        "missing final_max_gouge_mm in multi_setup summary"
+    );
     assert_quant_metric(
         world,
         "simulation.cumulative_max_gouge_mm",
@@ -725,12 +718,14 @@ fn then_cumulative_in_tol_coverage_ge(
 ) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let cum_rep = query_sim_metrics_ok(world, None, true, false)?;
-    let multi = cum_rep.multi_setup.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing multi_setup summary for cumulative in-tol coverage".into())
-    })?;
-    let pct = multi.final_in_tolerance_surface_pct.ok_or_else(|| {
-        StepError::Assertion("missing final_in_tolerance_surface_pct in multi_setup summary".into())
-    })?;
+    let multi = require_step!(
+        cum_rep.multi_setup.as_ref(),
+        "missing multi_setup summary for cumulative in-tol coverage"
+    );
+    let pct = require_step!(
+        multi.final_in_tolerance_surface_pct,
+        "missing final_in_tolerance_surface_pct in multi_setup summary"
+    );
     assert_quant_metric(
         world,
         "simulation.cumulative_in_tolerance_surface_pct",
@@ -744,15 +739,12 @@ fn then_cumulative_in_tol_coverage_ge(
 fn then_sim_holding_stub_volume_gt(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
-    let stub_vol = rep
-        .error_report
-        .as_ref()
-        .and_then(|e| e.holding_stub_volume_mm3)
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "missing holding_stub_volume_mm3 in SimulationMetricsReport".into(),
-            )
-        })?;
+    let stub_vol = require_step!(
+        rep.error_report
+            .as_ref()
+            .and_then(|e| e.holding_stub_volume_mm3),
+        "missing holding_stub_volume_mm3 in SimulationMetricsReport"
+    );
     assert_quant_metric(
         world,
         "simulation.holding_stub_volume_mm3",
@@ -769,19 +761,17 @@ fn then_sim_metrology_query_rejected(
 ) -> Result<(), StepError> {
     let expected = fault.expected_error_code();
     let (actual, detail) = {
-        let err = world.measurement_queries.last_query_error.as_ref().ok_or_else(|| {
-            StepError::Assertion(format!(
-                "expected simulation metrology query rejection `{expected}`, but query succeeded"
-            ))
-        })?;
+        let err = require_step!(
+            world.measurement_queries.last_query_error.as_ref(),
+            "expected simulation metrology query rejection `{expected}`, but query succeeded"
+        );
         (err.error_code(), err.to_string())
     };
     world.record_observation("sim_metrology.error_code", actual);
-    if actual != expected {
-        return Err(StepError::Assertion(format!(
-            "expected simulation metrology error code `{expected}`, got `{actual}` ({detail})"
-        )));
-    }
+    ensure_step!(
+        actual == expected,
+        "expected simulation metrology error code `{expected}`, got `{actual}` ({detail})"
+    );
     Ok(())
 }
 

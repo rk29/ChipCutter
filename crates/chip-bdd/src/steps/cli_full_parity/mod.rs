@@ -561,11 +561,12 @@ fn given_secondary_setup_exists(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn given_primary_operation_suppressed(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world.edit_project_doc()?;
-    let op = project
-        .setups
-        .first_mut()
-        .and_then(|s| s.operations.first_mut())
-        .ok_or_else(|| StepError::MissingState("primary operation".to_string()))?;
+    let op = require_state!(
+        project
+            .setups
+            .first_mut()
+            .and_then(|s| s.operations.first_mut())
+    );
     op.suppressed = true;
     Ok(())
 }
@@ -579,10 +580,7 @@ fn given_second_operation_exists(world: &mut BddWorld) -> Result<(), StepError> 
         .and_then(|o| o.tool_id.clone());
     let mut op2 = Operation::new("op_second_cli", "Cloned Pocket", OperationKind::Pocket2D);
     op2.tool_id = tool_id;
-    let setup = project
-        .setups
-        .first_mut()
-        .ok_or_else(|| StepError::MissingState("primary setup".to_string()))?;
+    let setup = require_state!(project.setups.first_mut(), "primary setup");
     setup.operations.push(op2);
     Ok(())
 }
@@ -616,11 +614,7 @@ fn given_cutting_preset_exists(world: &mut BddWorld) -> Result<(), StepError> {
         .and_then(|s| s.operations.first())
         .and_then(|o| o.tool_id.clone())
         .ok_or_else(|| StepError::MissingState("primary operation tool_id".to_string()))?;
-    let tool = project
-        .tools
-        .iter_mut()
-        .find(|t| t.id == tool_id)
-        .ok_or_else(|| StepError::MissingState("project cutter".to_string()))?;
+    let tool = require_state!(project.tools.iter_mut().find(|t| t.id == tool_id));
     tool.presets.push(CuttingPreset {
         id: CLI_PRESET_ID.to_string(),
         name: "Alu 6061 Derive".to_string(),
@@ -662,10 +656,7 @@ fn given_custom_step_fixture_attached(world: &mut BddWorld) -> Result<(), StepEr
     let mut entry = ModelEntry::new("fixture_model_cli", "custom_fixture.step", &sha);
     entry.role = ModelRole::Fixture;
     project.models.push(entry);
-    let setup = project
-        .setups
-        .first_mut()
-        .ok_or_else(|| StepError::MissingState("primary setup".to_string()))?;
+    let setup = require_state!(project.setups.first_mut(), "primary setup");
     setup.fixtures.push(FixtureBody {
         id: CUSTOM_FIXTURE_ID.to_string(),
         name: "Custom Fixture Block".to_string(),
@@ -709,10 +700,7 @@ fn resolve_pocket_face_id(world: &BddWorld) -> Result<u32, StepError> {
             }
         }
     }
-    let cad = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let cad = require_state!(world.cad_doc.as_ref());
     cad.faces
         .iter()
         .find(|f| matches!(f.surface, SurfaceKind::Plane { normal, .. } if normal.z > 0.9))
@@ -721,27 +709,20 @@ fn resolve_pocket_face_id(world: &BddWorld) -> Result<u32, StepError> {
 }
 
 fn verify_machine_swap_reload_identical(world: &mut BddWorld) -> Result<(), StepError> {
-    let original = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let reloaded = world
-        .project_state
-        .reloaded_project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reloaded_project".to_string()))?;
+    let original = world.require_project()?;
+    let reloaded = require_state!(world.project_state.reloaded_project.as_ref());
     verify_project_roundtrip_deterministic(
         original,
         reloaded,
         &world.project_state.saved_toml,
         &world.project_state.resaved_toml,
     )?;
-    if reloaded.effective_machine_id() != original.effective_machine_id() {
-        return Err(StepError::Assertion(format!(
-            "reloaded machine '{}' != saved '{}'",
-            reloaded.effective_machine_id(),
-            original.effective_machine_id()
-        )));
-    }
+    ensure_step!(
+        reloaded.effective_machine_id() == original.effective_machine_id(),
+        "reloaded machine '{}' != saved '{}'",
+        reloaded.effective_machine_id(),
+        original.effective_machine_id()
+    );
     Ok(())
 }
 
@@ -753,10 +734,7 @@ where
         &'a std::collections::BTreeMap<String, Vec<u8>>,
     ) -> CliParityAction<'a>,
 {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
     let model_bytes = world
         .primary_model_bytes
         .as_ref()
@@ -833,10 +811,7 @@ fn when_cli_model_add(world: &mut BddWorld) -> Result<(), StepError> {
         &[],
         false,
     )?;
-    let project_clone = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project_clone = require_state!(world.project_doc().cloned(), "project");
     let owned_model = world
         .primary_model_bytes
         .as_ref()
@@ -1158,10 +1133,7 @@ fn when_cli_fixture_attach(world: &mut BddWorld) -> Result<(), StepError> {
         &[],
         false,
     )?;
-    let project_clone = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project_clone = require_state!(world.project_doc().cloned(), "project");
     let owned_model = world
         .primary_model_bytes
         .as_ref()
@@ -1288,11 +1260,7 @@ fn when_cli_measure_bores(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Then Step Handlers (strictly read-only, current-state) ───────────────────────────────────────
 
 fn then_machine_swap_persists(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut cap = world
-        .cli_full_parity
-        .project_setup
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.project_setup".to_string()))?;
+    let mut cap = require_state!(world.cli_full_parity.project_setup.clone());
     if let Some(reloaded) = world.project_state.reloaded_project.as_ref() {
         cap.reloaded_machine_matches = reloaded.effective_machine_id() == cap.expected_machine_id;
     }
@@ -1301,21 +1269,13 @@ fn then_machine_swap_persists(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn then_model_list_includes_secondary(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .project_setup
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.project_setup".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.project_setup.clone());
     world.record_observation("model_added_listed", cap.model_added_and_listed.to_string());
     verify_cli_model_added(&cap)
 }
 
 fn then_model_list_excludes_secondary(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .project_setup
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.project_setup".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.project_setup.clone());
     world.record_observation(
         "model_removed_cleanly",
         cap.model_removed_cleanly.to_string(),
@@ -1324,374 +1284,211 @@ fn then_model_list_excludes_secondary(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn then_setup_added_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .setup_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.setup_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.setup_crud.clone());
     world.record_observation("added_setup_id", cap.added_setup_id.clone());
     verify_cli_setup_added_present(&cap)
 }
 
 fn then_setup_uses_g55(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .setup_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.setup_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.setup_crud.clone());
     verify_cli_setup_uses_g55(&cap)
 }
 
 fn then_setup_fixed_box_stock(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .setup_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.setup_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.setup_crud.clone());
     verify_cli_setup_fixed_box(&cap)
 }
 
 fn then_setup_post_linuxcnc(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .setup_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.setup_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.setup_crud.clone());
     verify_cli_setup_post_linuxcnc(&cap)
 }
 
 fn then_setup_duplicated_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .setup_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.setup_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.setup_crud.clone());
     world.record_observation("duplicated_setup_id", cap.duplicated_setup_id.clone());
     verify_cli_setup_duplicated(&cap)
 }
 
 fn then_setup_removed_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .setup_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.setup_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.setup_crud.clone());
     verify_cli_setup_removed(&cap)
 }
 
 fn then_op_has_bound_selections(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .op_keepout
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.op_keepout".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.op_keepout.clone());
     verify_cli_op_bound_selections(&cap)
 }
 
 fn then_op_is_suppressed(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .op_keepout
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.op_keepout".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.op_keepout.clone());
     verify_cli_op_suppressed(&cap)
 }
 
 fn then_op_is_active(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .op_keepout
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.op_keepout".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.op_keepout.clone());
     verify_cli_op_active(&cap)
 }
 
 fn then_op_duplicated_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .op_keepout
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.op_keepout".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.op_keepout.clone());
     verify_cli_op_duplicated(&cap)
 }
 
 fn then_op_reordered_first(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .op_keepout
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.op_keepout".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.op_keepout.clone());
     verify_cli_op_reordered_first(&cap)
 }
 
 fn then_keepout_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .op_keepout
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.op_keepout".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.op_keepout.clone());
     world.record_observation("keepout_id", cap.keepout_id.clone());
     verify_cli_keepout_present(&cap)
 }
 
 fn then_keepout_edited(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .op_keepout
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.op_keepout".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.op_keepout.clone());
     verify_cli_keepout_edited(&cap)
 }
 
 fn then_keepout_linked(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .op_keepout
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.op_keepout".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.op_keepout.clone());
     verify_cli_keepout_linked(&cap)
 }
 
 fn then_keepout_avoid_all_fixtures(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .op_keepout
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.op_keepout".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.op_keepout.clone());
     verify_cli_keepout_avoid_all(&cap)
 }
 
 fn then_tools_remove_exits_nonzero(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .tools_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.tools_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.tools_crud.clone());
     verify_cli_tools_remove_exits_nonzero(&cap)
 }
 
 fn then_in_use_cutter_retained(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .tools_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.tools_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.tools_crud.clone());
     verify_cli_in_use_cutter_retained(&cap)
 }
 
 fn then_cutter_absent_after_force_remove(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .tools_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.tools_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.tools_crud.clone());
     verify_cli_cutter_absent_after_force_remove(&cap)
 }
 
 fn then_op_tool_reference_cleared(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .tools_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.tools_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.tools_crud.clone());
     verify_cli_op_tool_reference_cleared(&cap)
 }
 
 fn then_tools_edited_persists(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .tools_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.tools_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.tools_crud.clone());
     verify_cli_tools_edited(&cap)
 }
 
 fn then_tools_duplicated_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .tools_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.tools_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.tools_crud.clone());
     verify_cli_tools_duplicated(&cap)
 }
 
 fn then_unused_spare_cutter_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .tools_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.tools_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.tools_crud.clone());
     world.record_observation("unused_pruned_count", cap.unused_pruned_count.to_string());
     verify_cli_unused_spare_pruned(&cap)
 }
 
 fn then_preset_added_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .tools_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.tools_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.tools_crud.clone());
     verify_cli_preset_added(&cap)
 }
 
 fn then_preset_deleted_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .tools_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.tools_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.tools_crud.clone());
     verify_cli_preset_deleted(&cap)
 }
 
 fn then_tools_synced_from_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .tools_crud
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.tools_crud".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.tools_crud.clone());
     verify_cli_tools_synced(&cap)
 }
 
 fn then_posts_list_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .workholding_samples
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("cli_full_parity.workholding_samples".to_string())
-        })?;
+    let cap = require_state!(world.cli_full_parity.workholding_samples.clone());
     world.record_observation("post_catalog_count", cap.post_catalog_count.to_string());
     verify_cli_posts_list(&cap)
 }
 
 fn then_posts_inspect_grbl_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .workholding_samples
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("cli_full_parity.workholding_samples".to_string())
-        })?;
+    let cap = require_state!(world.cli_full_parity.workholding_samples.clone());
     verify_cli_posts_inspect_grbl(&cap)
 }
 
 fn then_sample_step_has_faces(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .workholding_samples
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("cli_full_parity.workholding_samples".to_string())
-        })?;
+    let cap = require_state!(world.cli_full_parity.workholding_samples.clone());
     world.record_observation("sample_step_faces", cap.sample_step_face_count.to_string());
     verify_cli_sample_step_faces(&cap)
 }
 
 fn then_sample_step_has_positive_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .workholding_samples
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("cli_full_parity.workholding_samples".to_string())
-        })?;
+    let cap = require_state!(world.cli_full_parity.workholding_samples.clone());
     verify_cli_sample_step_bounds(&cap)
 }
 
 fn then_fixture_attached_listed(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .workholding_samples
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("cli_full_parity.workholding_samples".to_string())
-        })?;
+    let cap = require_state!(world.cli_full_parity.workholding_samples.clone());
     world.record_observation("custom_fixture_id", cap.custom_fixture_id.clone());
     verify_cli_fixture_attached(&cap)
 }
 
 fn then_fixture_removed_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .workholding_samples
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("cli_full_parity.workholding_samples".to_string())
-        })?;
+    let cap = require_state!(world.cli_full_parity.workholding_samples.clone());
     verify_cli_fixture_removed(&cap)
 }
 
 fn then_verify_gcode_exits_zero(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .verify_gcode
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.verify_gcode".to_string()))?;
-    if !cap.valid_exit_zero {
-        return Err(StepError::Assertion(
-            "expected verify-gcode to exit 0".to_string(),
-        ));
-    }
+    let cap = require_state!(world.cli_full_parity.verify_gcode.clone());
+    ensure_step!(cap.valid_exit_zero, "expected verify-gcode to exit 0");
     Ok(())
 }
 
 fn then_verify_gcode_passing_report(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .verify_gcode
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.verify_gcode".to_string()))?;
-    if !cap.valid_report_written
-        || !cap.valid_report_passed
-        || !cap.tool_library_resolved
-        || !cap.target_comparison_ran
-    {
-        return Err(StepError::Assertion(format!(
-            "verify-gcode passing report check failed: {cap:?}"
-        )));
-    }
+    let cap = require_state!(world.cli_full_parity.verify_gcode.clone());
+    ensure_step!(
+        cap.valid_report_written
+            && cap.valid_report_passed
+            && cap.tool_library_resolved
+            && cap.target_comparison_ran,
+        "verify-gcode passing report check failed: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_gcode_stock_stl(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .verify_gcode
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.verify_gcode".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.verify_gcode.clone());
     world.record_observation(
         "verify_gcode_stl_tris",
         cap.stock_stl_triangle_count.to_string(),
     );
-    if !cap.stock_stl_exported || cap.stock_stl_triangle_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "verify-gcode stock STL invalid: exported={}, tris={}",
-            cap.stock_stl_exported, cap.stock_stl_triangle_count
-        )));
-    }
+    ensure_step!(
+        cap.stock_stl_exported && cap.stock_stl_triangle_count != 0,
+        "verify-gcode stock STL invalid: exported={}, tris={}",
+        cap.stock_stl_exported,
+        cap.stock_stl_triangle_count
+    );
     Ok(())
 }
 
 fn then_verify_gcode_exits_nonzero(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .verify_gcode
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.verify_gcode".to_string()))?;
-    if !cap.strict_crash_exit_nonzero && !cap.strict_warning_exit_nonzero {
-        return Err(StepError::Assertion(
-            "expected strict verify-gcode to exit non-zero".to_string(),
-        ));
-    }
+    let cap = require_state!(world.cli_full_parity.verify_gcode.clone());
+    ensure_step!(
+        !(!cap.strict_crash_exit_nonzero && !cap.strict_warning_exit_nonzero),
+        "expected strict verify-gcode to exit non-zero"
+    );
     Ok(())
 }
 
 fn then_verify_gcode_critical_crash(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .verify_gcode
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.verify_gcode".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.verify_gcode.clone());
     world.record_observation(
         "strict_crash_critical_count",
         cap.strict_crash_critical_count.to_string(),
@@ -1700,11 +1497,7 @@ fn then_verify_gcode_critical_crash(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn then_verify_gcode_inch_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .verify_gcode
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.verify_gcode".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.verify_gcode.clone());
     world.record_observation(
         "units_fallback_in",
         cap.units_fallback_inches_detected.to_string(),
@@ -1713,11 +1506,7 @@ fn then_verify_gcode_inch_verified(world: &mut BddWorld) -> Result<(), StepError
 }
 
 fn then_verify_gcode_abs_arc_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .verify_gcode
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.verify_gcode".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.verify_gcode.clone());
     world.record_observation(
         "arc_ijk_absolute_passed",
         cap.arc_ijk_absolute_passed.to_string(),
@@ -1726,29 +1515,19 @@ fn then_verify_gcode_abs_arc_verified(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn then_verify_gcode_strict_warning_diag(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .verify_gcode
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cli_full_parity.verify_gcode".to_string()))?;
+    let cap = require_state!(world.cli_full_parity.verify_gcode.clone());
     world.record_observation("strict_warning_count", cap.strict_warning_count.to_string());
-    if !cap.strict_warning_mode_active || cap.strict_warning_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected strict mode active with >= 1 warning, got strict={}, warnings={}",
-            cap.strict_warning_mode_active, cap.strict_warning_count
-        )));
-    }
+    ensure_step!(
+        cap.strict_warning_mode_active && cap.strict_warning_count != 0,
+        "expected strict mode active with >= 1 warning, got strict={}, warnings={}",
+        cap.strict_warning_mode_active,
+        cap.strict_warning_count
+    );
     verify_cli_verify_gcode_strict_warning(&cap)
 }
 
 fn then_validate_generate_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .validate_sim_measure
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("cli_full_parity.validate_sim_measure".to_string())
-        })?;
+    let cap = require_state!(world.cli_full_parity.validate_sim_measure.clone());
     world.record_observation(
         "validate_generate_passed",
         cap.validate_generate_passed.to_string(),
@@ -1757,30 +1536,18 @@ fn then_validate_generate_verified(world: &mut BddWorld) -> Result<(), StepError
 }
 
 fn then_sim_benchmark_passed_timing(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .validate_sim_measure
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("cli_full_parity.validate_sim_measure".to_string())
-        })?;
-    if !cap.sim_benchmark_passed || !cap.sim_benchmark_has_timing {
-        return Err(StepError::Assertion(format!(
-            "simulation benchmark did not pass with timing output: passed={}, timing={}",
-            cap.sim_benchmark_passed, cap.sim_benchmark_has_timing
-        )));
-    }
+    let cap = require_state!(world.cli_full_parity.validate_sim_measure.clone());
+    ensure_step!(
+        cap.sim_benchmark_passed && cap.sim_benchmark_has_timing,
+        "simulation benchmark did not pass with timing output: passed={}, timing={}",
+        cap.sim_benchmark_passed,
+        cap.sim_benchmark_has_timing
+    );
     Ok(())
 }
 
 fn then_sim_benchmark_stock_stl(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .validate_sim_measure
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("cli_full_parity.validate_sim_measure".to_string())
-        })?;
+    let cap = require_state!(world.cli_full_parity.validate_sim_measure.clone());
     world.record_observation(
         "sim_stock_stl_tris",
         cap.sim_stock_stl_triangle_count.to_string(),
@@ -1789,13 +1556,7 @@ fn then_sim_benchmark_stock_stl(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn then_measure_bores_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .cli_full_parity
-        .validate_sim_measure
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("cli_full_parity.validate_sim_measure".to_string())
-        })?;
+    let cap = require_state!(world.cli_full_parity.validate_sim_measure.clone());
     world.record_observation(
         "measured_bores_mm",
         format!(

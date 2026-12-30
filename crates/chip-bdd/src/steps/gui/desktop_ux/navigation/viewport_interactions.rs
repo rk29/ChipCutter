@@ -48,11 +48,7 @@ pub(super) fn given_workspace_with_solid_step_model_and_setup(
         .temp_guards
         .push(TempExtractGuard::new(tmp_dir));
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     app.import_step_headless(&step_path)
         .map_err(|e| StepError::Execution(format!("import_step_headless: {e}")))?;
     app.set_active_setup_idx(0);
@@ -100,11 +96,7 @@ pub(super) fn when_pick_lay_flat_face_and_align_edge(
     let vp_screen = egui::vec2(1280.0, 800.0);
     let vp_rect = Rect::from_min_size(Pos2::ZERO, vp_screen);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.set_active_setup_idx(0);
     app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
     app.set_setup_tab(SetupTab::Wcs);
@@ -122,9 +114,10 @@ pub(super) fn when_pick_lay_flat_face_and_align_edge(
     let wcs_shapes = pump_ui_frame(&ctx, insp_screen, ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::Inspector);
     });
-    let lay_flat_btn = find_text_rect(&wcs_shapes, "Lay Flat on Face...").ok_or_else(|| {
-        StepError::Assertion("Setup WCS tab missing 'Lay Flat on Face...' button".to_string())
-    })?;
+    let lay_flat_btn = require_step!(
+        find_text_rect(&wcs_shapes, "Lay Flat on Face..."),
+        "Setup WCS tab missing 'Lay Flat on Face...' button"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(
         &ctx,
@@ -138,9 +131,7 @@ pub(super) fn when_pick_lay_flat_face_and_align_edge(
 
     // Locate a planar side face (normal nearly horizontal, e.g. +X or +Y) on the loaded CAD doc.
     let (picked_face_normal_cad, face_pt_cad) = {
-        let (doc, _) = app
-            .effective_cad_doc_and_rev()
-            .ok_or_else(|| StepError::MissingState("loaded CAD document".to_string()))?;
+        let (doc, _) = require_state!(app.effective_cad_doc_and_rev(), "loaded CAD document");
         let side_face = doc
             .faces
             .iter()
@@ -195,9 +186,10 @@ pub(super) fn when_pick_lay_flat_face_and_align_edge(
     let wcs_shapes2 = pump_ui_frame(&ctx, insp_screen, ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::Inspector);
     });
-    let align_edge_btn = find_text_rect(&wcs_shapes2, "Align Edge -> +X...").ok_or_else(|| {
-        StepError::Assertion("Setup WCS tab missing 'Align Edge -> +X...' button".to_string())
-    })?;
+    let align_edge_btn = require_step!(
+        find_text_rect(&wcs_shapes2, "Align Edge -> +X..."),
+        "Setup WCS tab missing 'Align Edge -> +X...' button"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(
         &ctx,
@@ -215,9 +207,7 @@ pub(super) fn when_pick_lay_flat_face_and_align_edge(
     // Find a horizontal edge in the current posed model whose world direction is not already ±X.
     let pose_before_edge = app.project().setups[0].model_transform;
     let (edge_dir_cad, edge_mid_world) = {
-        let (doc, _) = app
-            .effective_cad_doc_and_rev()
-            .ok_or_else(|| StepError::MissingState("loaded CAD document".to_string()))?;
+        let (doc, _) = require_state!(app.effective_cad_doc_and_rev(), "loaded CAD document");
         let candidate = doc
             .edges
             .iter()
@@ -348,48 +338,42 @@ pub(super) fn when_pick_lay_flat_face_and_align_edge(
 
 /// Pure read-only verifier for interactive Lay Flat face alignment.
 pub fn verify_lay_flat_only(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
-    if !cap.lay_flat_mode_entered {
-        return Err(StepError::Assertion(
-            "clicking 'Lay Flat on Face...' did not enter PickSetupLayFlat mode".to_string(),
-        ));
-    }
-    if cap.lay_flat_face_aligned_dot < 0.999 {
-        return Err(StepError::Assertion(format!(
-            "Lay Flat did not align picked face normal with +Z (dot={:.6})",
-            cap.lay_flat_face_aligned_dot
-        )));
-    }
+    ensure_step!(
+        cap.lay_flat_mode_entered,
+        "clicking 'Lay Flat on Face...' did not enter PickSetupLayFlat mode"
+    );
+    ensure_step!(
+        cap.lay_flat_face_aligned_dot >= 0.999,
+        "Lay Flat did not align picked face normal with +Z (dot={:.6})",
+        cap.lay_flat_face_aligned_dot
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for interactive Align Edge alignment.
 pub fn verify_align_edge_axis(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
-    if !cap.align_edge_mode_entered {
-        return Err(StepError::Assertion(
-            "clicking 'Align Edge -> +X...' did not enter PickSetupAlignEdge mode".to_string(),
-        ));
-    }
-    if cap.align_edge_axis_dot < 0.999 {
-        return Err(StepError::Assertion(format!(
-            "Align Edge did not align picked edge with target +X axis (|dot|={:.6})",
-            cap.align_edge_axis_dot
-        )));
-    }
-    if !cap.stock_align_edge_mode_entered || !cap.stock_align_edge_rotated {
-        return Err(StepError::Assertion(format!(
-            "Stock Align Edge interactive pick did not enter mode or rotate stock: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.align_edge_mode_entered,
+        "clicking 'Align Edge -> +X...' did not enter PickSetupAlignEdge mode"
+    );
+    ensure_step!(
+        cap.align_edge_axis_dot >= 0.999,
+        "Align Edge did not align picked edge with target +X axis (|dot|={:.6})",
+        cap.align_edge_axis_dot
+    );
+    ensure_step!(
+        cap.stock_align_edge_mode_entered && cap.stock_align_edge_rotated,
+        "Stock Align Edge interactive pick did not enter mode or rotate stock: {cap:?}"
+    );
     Ok(())
 }
 
 pub fn verify_align_edge_preserves_z(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
-    if cap.align_edge_preserved_z_dot < 0.999 {
-        return Err(StepError::Assertion(format!(
-            "Align Edge broke prior Lay Flat Z orientation (dot={:.6})",
-            cap.align_edge_preserved_z_dot
-        )));
-    }
+    ensure_step!(
+        cap.align_edge_preserved_z_dot >= 0.999,
+        "Align Edge broke prior Lay Flat Z orientation (dot={:.6})",
+        cap.align_edge_preserved_z_dot
+    );
     Ok(())
 }
 
@@ -407,32 +391,17 @@ pub fn verify_face_edge_orient_capture(cap: &FaceEdgeOrientCapture) -> Result<()
 }
 
 pub(super) fn then_verify_lay_flat_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .face_edge_orient
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("face_edge_orient".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.face_edge_orient.as_ref());
     verify_lay_flat_only(cap)
 }
 
 pub(super) fn then_verify_align_edge_axis(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .face_edge_orient
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("face_edge_orient".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.face_edge_orient.as_ref());
     verify_align_edge_axis(cap)
 }
 
 pub(super) fn then_verify_align_edge_preserves_z(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .face_edge_orient
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("face_edge_orient".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.face_edge_orient.as_ref());
     verify_align_edge_preserves_z(cap)
 }
 
@@ -452,11 +421,7 @@ pub(super) fn when_place_toe_clamp_and_cylinder_keepout_in_viewport(
     let vp_screen = egui::vec2(1280.0, 800.0);
     let vp_rect = Rect::from_min_size(Pos2::ZERO, vp_screen);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.set_active_setup_idx(0);
     app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
     app.set_setup_tab(SetupTab::Fixtures);
@@ -484,10 +449,10 @@ pub(super) fn when_place_toe_clamp_and_cylinder_keepout_in_viewport(
     let fix_shapes = pump_ui_frame(&ctx, insp_screen, ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::Inspector);
     });
-    let clamp_btn =
-        find_text_rect_containing(&fix_shapes, "Place Clamp in Viewport").ok_or_else(|| {
-            StepError::Assertion("Fixtures tab missing 'Place Clamp in Viewport' button".into())
-        })?;
+    let clamp_btn = require_step!(
+        find_text_rect_containing(&fix_shapes, "Place Clamp in Viewport"),
+        "Fixtures tab missing 'Place Clamp in Viewport' button"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(
         &ctx,
@@ -534,10 +499,10 @@ pub(super) fn when_place_toe_clamp_and_cylinder_keepout_in_viewport(
     let fix_shapes2 = pump_ui_frame(&ctx, insp_screen, ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::Inspector);
     });
-    let pin_btn =
-        find_text_rect_containing(&fix_shapes2, "Place Pin in Viewport").ok_or_else(|| {
-            StepError::Assertion("Fixtures tab missing 'Place Pin in Viewport' button".into())
-        })?;
+    let pin_btn = require_step!(
+        find_text_rect_containing(&fix_shapes2, "Place Pin in Viewport"),
+        "Fixtures tab missing 'Place Pin in Viewport' button"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(
         &ctx,
@@ -586,23 +551,22 @@ pub(super) fn when_place_toe_clamp_and_cylinder_keepout_in_viewport(
 
 /// Pure read-only verifier for interactive toe-clamp viewport placement.
 pub fn verify_toe_clamp_placed_only(cap: &FixtureInteractivePlaceCapture) -> Result<(), StepError> {
-    if !cap.clamp_mode_entered {
-        return Err(StepError::Assertion(
-            "clicking 'Place Clamp in Viewport' did not enter ToeClamp placement mode".to_string(),
-        ));
-    }
-    let clamp_xy = cap.clamp_placed_xy.ok_or_else(|| {
-        StepError::Assertion("interactive viewport click did not place a ToeClamp".to_string())
-    })?;
+    ensure_step!(
+        cap.clamp_mode_entered,
+        "clicking 'Place Clamp in Viewport' did not enter ToeClamp placement mode"
+    );
+    let clamp_xy = require_step!(
+        cap.clamp_placed_xy,
+        "interactive viewport click did not place a ToeClamp"
+    );
     let clamp_err = ((clamp_xy[0] - cap.clamp_expected_xy[0]).powi(2)
         + (clamp_xy[1] - cap.clamp_expected_xy[1]).powi(2))
     .sqrt();
-    if clamp_err > 1.0 {
-        return Err(StepError::Assertion(format!(
-            "placed ToeClamp at {clamp_xy:?} diverged by {clamp_err:.2} mm from clicked {:?}",
-            cap.clamp_expected_xy
-        )));
-    }
+    ensure_step!(
+        clamp_err <= 1.0,
+        "placed ToeClamp at {clamp_xy:?} diverged by {clamp_err:.2} mm from clicked {:?}",
+        cap.clamp_expected_xy
+    );
     Ok(())
 }
 
@@ -610,26 +574,22 @@ pub fn verify_toe_clamp_placed_only(cap: &FixtureInteractivePlaceCapture) -> Res
 pub fn verify_cylinder_keepout_placed_only(
     cap: &FixtureInteractivePlaceCapture,
 ) -> Result<(), StepError> {
-    if !cap.pin_mode_entered {
-        return Err(StepError::Assertion(
-            "clicking 'Place Pin in Viewport' did not enter CylinderKeepOut placement mode"
-                .to_string(),
-        ));
-    }
-    let pin_xy = cap.pin_placed_xy.ok_or_else(|| {
-        StepError::Assertion(
-            "interactive viewport click did not place a CylinderKeepOut".to_string(),
-        )
-    })?;
+    ensure_step!(
+        cap.pin_mode_entered,
+        "clicking 'Place Pin in Viewport' did not enter CylinderKeepOut placement mode"
+    );
+    let pin_xy = require_step!(
+        cap.pin_placed_xy,
+        "interactive viewport click did not place a CylinderKeepOut"
+    );
     let pin_err = ((pin_xy[0] - cap.pin_expected_xy[0]).powi(2)
         + (pin_xy[1] - cap.pin_expected_xy[1]).powi(2))
     .sqrt();
-    if pin_err > 1.0 {
-        return Err(StepError::Assertion(format!(
-            "placed CylinderKeepOut at {pin_xy:?} diverged by {pin_err:.2} mm from clicked {:?}",
-            cap.pin_expected_xy
-        )));
-    }
+    ensure_step!(
+        pin_err <= 1.0,
+        "placed CylinderKeepOut at {pin_xy:?} diverged by {pin_err:.2} mm from clicked {:?}",
+        cap.pin_expected_xy
+    );
     Ok(())
 }
 
@@ -643,22 +603,12 @@ pub fn verify_fixture_interactive_place_capture(
 }
 
 pub(super) fn then_verify_toe_clamp_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .fixture_place
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fixture_place".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.fixture_place.as_ref());
     verify_toe_clamp_placed_only(cap)
 }
 
 pub(super) fn then_verify_cylinder_keepout_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .fixture_place
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fixture_place".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.fixture_place.as_ref());
     verify_cylinder_keepout_placed_only(cap)
 }
 
@@ -697,11 +647,7 @@ pub(super) fn when_draw_five_sketch_shapes_interactively(
         .map_or(0, |b| b.sketch_idx)
         .min(project_from_browser.sketches.len().saturating_sub(1));
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.install_headless_project_only(project_from_browser, None, 0);
     app.set_inspector_focus(InspectorFocus::Sketch { sketch_idx });
     app.set_sketch_snap_grid_mm(Some(5.0));
@@ -729,11 +675,10 @@ pub(super) fn when_draw_five_sketch_shapes_interactively(
             app.render_headless_single_pane(ui, WorkspacePane::Inspector);
         });
         let btn_label = format!("+ {}", tool.short_label());
-        let btn_rect = find_text_rect(&insp_shapes, &btn_label).ok_or_else(|| {
-            StepError::Assertion(format!(
-                "Sketch Inspector did not render '{btn_label}' interactive drawing tool button"
-            ))
-        })?;
+        let btn_rect = require_step!(
+            find_text_rect(&insp_shapes, &btn_label),
+            "Sketch Inspector did not render '{btn_label}' interactive drawing tool button"
+        );
         ft += 0.05;
         let _ = pump_ui_frame(
             &ctx,
@@ -742,13 +687,12 @@ pub(super) fn when_draw_five_sketch_shapes_interactively(
             click_primary(btn_rect.center()),
             |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
         );
-        if app.pick_mode() != (ViewportPickMode::SketchAuthor { sketch_idx, tool }) {
-            return Err(StepError::Assertion(format!(
-                "clicking '{}' did not activate SketchAuthor::{tool:?} (got {:?})",
-                tool.short_label(),
-                app.pick_mode()
-            )));
-        }
+        ensure_step!(
+            app.pick_mode() == (ViewportPickMode::SketchAuthor { sketch_idx, tool }),
+            "clicking '{}' did not activate SketchAuthor::{tool:?} (got {:?})",
+            tool.short_label(),
+            app.pick_mode()
+        );
 
         // Project start, hover midpoint, and end onto the 3D viewport and click!
         let px0 = app
@@ -872,12 +816,12 @@ pub fn verify_single_interactive_sketch_shape(
     cap: &InteractiveSketchDrawCapture,
     shape: InteractiveSketchShapeParam,
 ) -> Result<(), StepError> {
-    if cap.final_entity_count <= cap.initial_entity_count {
-        return Err(StepError::Assertion(format!(
-            "expected interactively drawn sketch entity, initial={}, final={}",
-            cap.initial_entity_count, cap.final_entity_count
-        )));
-    }
+    ensure_step!(
+        cap.final_entity_count > cap.initial_entity_count,
+        "expected interactively drawn sketch entity, initial={}, final={}",
+        cap.initial_entity_count,
+        cap.final_entity_count
+    );
     let ok = match shape {
         InteractiveSketchShapeParam::Rectangle => cap.has_valid_rectangle,
         InteractiveSketchShapeParam::Circle => cap.has_valid_circle,
@@ -885,17 +829,16 @@ pub fn verify_single_interactive_sketch_shape(
         InteractiveSketchShapeParam::Polygon => cap.has_valid_polygon,
         InteractiveSketchShapeParam::BoltCircle => cap.has_valid_bolt_circle,
     };
-    if !ok {
-        return Err(StepError::Assertion(format!(
-            "interactively drawn {shape:?} entity missing or invalid: {cap:?}"
-        )));
-    }
-    if cap.inspector_frames_audited < STABILITY_FRAMES {
-        return Err(StepError::Assertion(format!(
-            "Sketch Inspector audited only {} frames (expected >= {})",
-            cap.inspector_frames_audited, STABILITY_FRAMES
-        )));
-    }
+    ensure_step!(
+        ok,
+        "interactively drawn {shape:?} entity missing or invalid: {cap:?}"
+    );
+    ensure_step!(
+        cap.inspector_frames_audited >= STABILITY_FRAMES,
+        "Sketch Inspector audited only {} frames (expected >= {})",
+        cap.inspector_frames_audited,
+        STABILITY_FRAMES
+    );
     Ok(())
 }
 
@@ -904,12 +847,12 @@ pub fn verify_single_interactive_sketch_shape(
 pub fn verify_interactive_sketch_draw_capture(
     cap: &InteractiveSketchDrawCapture,
 ) -> Result<(), StepError> {
-    if cap.final_entity_count < cap.initial_entity_count + 5 {
-        return Err(StepError::Assertion(format!(
-            "expected at least 5 interactively drawn sketch entities, initial={}, final={}",
-            cap.initial_entity_count, cap.final_entity_count
-        )));
-    }
+    ensure_step!(
+        cap.final_entity_count >= cap.initial_entity_count + 5,
+        "expected at least 5 interactively drawn sketch entities, initial={}, final={}",
+        cap.initial_entity_count,
+        cap.final_entity_count
+    );
     for s in [
         InteractiveSketchShapeParam::Rectangle,
         InteractiveSketchShapeParam::Circle,
@@ -926,11 +869,6 @@ pub(super) fn then_verify_single_interactive_sketch_shape(
     world: &mut BddWorld,
     shape: InteractiveSketchShapeParam,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .sketch_draw
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sketch_draw".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.sketch_draw.as_ref());
     verify_single_interactive_sketch_shape(cap, shape)
 }

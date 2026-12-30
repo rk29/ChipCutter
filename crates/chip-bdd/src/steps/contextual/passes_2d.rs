@@ -119,21 +119,15 @@ fn ensure_centered_pure2d_stock(
 
 fn active_tool_diameter_mm(world: &BddWorld) -> Result<f64, StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| StepError::MissingState("active operation".to_string()))?;
-    let tool_id = op
-        .tool_id
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("active op tool_id".to_string()))?;
-    let tool = project
-        .tool(tool_id)
-        .ok_or_else(|| StepError::MissingState("active op tool".to_string()))?;
+    let project = world.require_project()?;
+    let op = require_state!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx))
+    );
+    let tool_id = require_state!(op.tool_id.as_ref(), "active op tool_id");
+    let tool = require_state!(project.tool(tool_id), "active op tool");
     Ok(tool.geometry.cutting_diameter_mm())
 }
 
@@ -166,11 +160,10 @@ fn apply_enclosed_helical_pocket(world: &mut BddWorld) -> Result<(), StepError> 
         entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, enc_w, enc_h)),
     });
     sk.rebuild_regions(None);
-    let reg_id = sk
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("missing enclosed pocket region".to_string()))?;
+    let reg_id = require_exec!(
+        sk.regions.first().map(|r| r.id.clone()),
+        "missing enclosed pocket region"
+    );
 
     {
         let mut project = world.edit_project_doc()?;
@@ -254,11 +247,10 @@ fn apply_outside_boss_to_stock(world: &mut BddWorld) -> Result<(), StepError> {
         entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, boss_w, boss_h)),
     });
     sk.rebuild_regions(None);
-    let reg_id = sk
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("missing boss region".to_string()))?;
+    let reg_id = require_exec!(
+        sk.regions.first().map(|r| r.id.clone()),
+        "missing boss region"
+    );
 
     let existing_tool = world
         .project_doc()
@@ -334,11 +326,10 @@ fn apply_undersized_narrow_pocket(world: &mut BddWorld) -> Result<(), StepError>
         entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, pocket_w, pocket_h)),
     });
     sk.rebuild_regions(None);
-    let reg_id = sk
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("missing narrow pocket region".to_string()))?;
+    let reg_id = require_exec!(
+        sk.regions.first().map(|r| r.id.clone()),
+        "missing narrow pocket region"
+    );
 
     {
         let mut project = world.edit_project_doc()?;
@@ -390,10 +381,10 @@ fn apply_wide_inside_out_pocket(world: &mut BddWorld) -> Result<(), StepError> {
         entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, enc_w, enc_h)),
     });
     sk.rebuild_regions(None);
-    let reg_id =
-        sk.regions.first().map(|r| r.id.clone()).ok_or_else(|| {
-            StepError::Execution("missing wide inside-out pocket region".to_string())
-        })?;
+    let reg_id = require_exec!(
+        sk.regions.first().map(|r| r.id.clone()),
+        "missing wide inside-out pocket region"
+    );
 
     {
         let mut project = world.edit_project_doc()?;
@@ -457,11 +448,10 @@ fn apply_sharp_corner_pocket(world: &mut BddWorld) -> Result<(), StepError> {
         entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, pw, ph)),
     });
     sk.rebuild_regions(None);
-    let reg_id = sk
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("missing rest pocket region".to_string()))?;
+    let reg_id = require_exec!(
+        sk.regions.first().map(|r| r.id.clone()),
+        "missing rest pocket region"
+    );
 
     {
         let mut project = world.edit_project_doc()?;
@@ -516,10 +506,7 @@ fn apply_outer_perimeter_profile(world: &mut BddWorld) -> Result<(), StepError> 
         if use_silhouettes {
             None
         } else {
-            let doc = world
-                .cad_doc
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+            let doc = require_state!(world.cad_doc.as_ref());
             let bottom_face = doc
                 .faces
                 .iter()
@@ -535,9 +522,10 @@ fn apply_outer_perimeter_profile(world: &mut BddWorld) -> Result<(), StepError> 
                         "could not find bottom planar face for contour tabs".to_string(),
                     )
                 })?;
-            let outer_loop_id = bottom_face.outer_loop.ok_or_else(|| {
-                StepError::Execution("bottom planar face has no outer_loop".to_string())
-            })?;
+            let outer_loop_id = require_exec!(
+                bottom_face.outer_loop,
+                "bottom planar face has no outer_loop"
+            );
             Some(doc.bind_loop(outer_loop_id).ok_or_else(|| {
                 StepError::Execution("failed to bind outer contour loop".to_string())
             })?)
@@ -557,14 +545,8 @@ fn apply_outer_perimeter_profile(world: &mut BddWorld) -> Result<(), StepError> 
             };
             setup.stock = crate::steps::common::relative_box_stock_z(xy_margin, 0.0, 0.0, lz);
         }
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let setup_ref = world
-            .project_doc()
-            .and_then(|p| p.setups.get(setup_idx))
-            .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
+        let setup_ref = require_state!(world.project_doc().and_then(|p| p.setups.get(setup_idx)));
         setup_ref
             .resolve_immutable(doc, DisplayUnit::Millimeter)
             .map_err(|e| StepError::Execution(format!("resolve contour tabs setup: {e}")))?
@@ -662,12 +644,8 @@ fn apply_automatic_seam_tabs(world: &mut BddWorld) -> Result<(), StepError> {
             )
         })
         .ok_or_else(|| StepError::Execution("missing bottom face for auto tabs".to_string()))?;
-    let outer_loop_id = bottom_face
-        .outer_loop
-        .ok_or_else(|| StepError::Execution("bottom face has no outer_loop".to_string()))?;
-    let loop_binding = doc
-        .bind_loop(outer_loop_id)
-        .ok_or_else(|| StepError::Execution("bind auto tabs outer loop".to_string()))?;
+    let outer_loop_id = require_exec!(bottom_face.outer_loop, "bottom face has no outer_loop");
+    let loop_binding = require_exec!(doc.bind_loop(outer_loop_id), "bind auto tabs outer loop");
 
     let tool = flat_endmill("ctx_auto_tabs_flat", 1, tool_d)
         .flute_length(20.0)
@@ -700,14 +678,8 @@ fn apply_automatic_seam_tabs(world: &mut BddWorld) -> Result<(), StepError> {
             let mut setup = active_setup_mut(world)?;
             setup.stock = crate::steps::common::relative_box_stock_z(tool_d + 4.0, 0.0, 0.0, lz);
         }
-        let doc_ref = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let setup_ref = world
-            .project_doc()
-            .and_then(|p| p.setups.get(setup_idx))
-            .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+        let doc_ref = require_state!(world.cad_doc.as_ref());
+        let setup_ref = require_state!(world.project_doc().and_then(|p| p.setups.get(setup_idx)));
         setup_ref
             .resolve_immutable(doc_ref, DisplayUnit::Millimeter)
             .map_err(|e| StepError::Execution(format!("resolve auto tabs setup: {e}")))?
@@ -857,19 +829,13 @@ fn apply_drilling_breakthrough(
         op.preset_id = pid;
         (d, angle)
     } else {
-        let proj = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let op_ref = proj
-            .setups
-            .get(setup_idx)
-            .and_then(|s| s.operations.get(op_idx))
-            .ok_or_else(|| StepError::MissingState("active drill op".to_string()))?;
-        let tool = op_ref
-            .tool_id
-            .as_ref()
-            .and_then(|id| proj.tool(id))
-            .ok_or_else(|| StepError::MissingState("drill tool".to_string()))?;
+        let proj = world.require_project()?;
+        let op_ref = require_state!(
+            proj.setups
+                .get(setup_idx)
+                .and_then(|s| s.operations.get(op_idx))
+        );
+        let tool = require_state!(op_ref.tool_id.as_ref().and_then(|id| proj.tool(id)));
         let angle = match tool.geometry {
             chip_tools::CutterGeometry::TwistDrill {
                 point_angle_deg, ..
@@ -914,19 +880,14 @@ fn apply_inner_arc_feed_and_chip_clear(world: &mut BddWorld) -> Result<(), StepE
         .map_or(8.0, |h| 2.0 * h.radius_mm);
 
     let (tool_d, base_cut_feed, base_ramp_feed) = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let op = project
-            .setups
-            .get(setup_idx)
-            .and_then(|s| s.operations.get(op_idx))
-            .ok_or_else(|| StepError::MissingState("active bore op".to_string()))?;
-        let tool = op
-            .tool_id
-            .as_ref()
-            .and_then(|id| project.tool(id))
-            .ok_or_else(|| StepError::MissingState("bore tool".to_string()))?;
+        let project = world.require_project()?;
+        let op = require_state!(
+            project
+                .setups
+                .get(setup_idx)
+                .and_then(|s| s.operations.get(op_idx))
+        );
+        let tool = require_state!(op.tool_id.as_ref().and_then(|id| project.tool(id)));
         let cut = tool
             .presets
             .first()
@@ -960,24 +921,17 @@ fn apply_inner_arc_feed_and_chip_clear(world: &mut BddWorld) -> Result<(), StepE
 fn apply_thread_centerline_feed_comp(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let features = world.cursor.require_model_features()?.clone();
-    let (major_d, minor_d, pitch) = features
-        .thread_spec_mm
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.thread_spec_mm".to_string()))?;
+    let (major_d, minor_d, pitch) = require_state!(features.thread_spec_mm);
 
     let (tool_d, edge_feed) = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let op = project
-            .setups
-            .get(setup_idx)
-            .and_then(|s| s.operations.get(op_idx))
-            .ok_or_else(|| StepError::MissingState("active thread op".to_string()))?;
-        let tool = op
-            .tool_id
-            .as_ref()
-            .and_then(|id| project.tool(id))
-            .ok_or_else(|| StepError::MissingState("thread tool".to_string()))?;
+        let project = world.require_project()?;
+        let op = require_state!(
+            project
+                .setups
+                .get(setup_idx)
+                .and_then(|s| s.operations.get(op_idx))
+        );
+        let tool = require_state!(op.tool_id.as_ref().and_then(|id| project.tool(id)));
         let feed = tool
             .presets
             .first()
@@ -1044,11 +998,10 @@ fn apply_two_stage_flat_vcarve(world: &mut BddWorld) -> Result<(), StepError> {
         entity: SketchEntity::new_polyline(contour.clone()),
     });
     sk.rebuild_regions(None);
-    let reg_id = sk
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("missing wide V-Carve region".to_string()))?;
+    let reg_id = require_exec!(
+        sk.regions.first().map(|r| r.id.clone()),
+        "missing wide V-Carve region"
+    );
 
     {
         let mut project = world.edit_project_doc()?;
@@ -1135,11 +1088,10 @@ fn apply_male_inlay_plug(world: &mut BddWorld) -> Result<(), StepError> {
         entity: SketchEntity::new_polyline(l_shape),
     });
     sk.rebuild_regions(None);
-    let reg_id = sk
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("missing inlay sketch region".to_string()))?;
+    let reg_id = require_exec!(
+        sk.regions.first().map(|r| r.id.clone()),
+        "missing inlay sketch region"
+    );
 
     {
         let mut project = world.edit_project_doc()?;
@@ -1219,9 +1171,10 @@ fn apply_acute_corner_vcarve(world: &mut BddWorld) -> Result<(), StepError> {
         entity: SketchEntity::new_polyline(contour),
     });
     sk.rebuild_regions(None);
-    let reg_id = sk.regions.first().map(|r| r.id.clone()).ok_or_else(|| {
-        StepError::Execution("acute triangle sketch produced zero closed regions".to_string())
-    })?;
+    let reg_id = require_exec!(
+        sk.regions.first().map(|r| r.id.clone()),
+        "acute triangle sketch produced zero closed regions"
+    );
 
     let vbit = chamfer_mill("ctx_acute_vbit", 1, outer_dia, angle_deg)
         .tip_diameter(0.1)

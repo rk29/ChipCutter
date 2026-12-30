@@ -17,7 +17,42 @@ use chip_sim::SetupSimulationResult;
 
 use crate::{
     context::WorldCursor,
-    driver::{BddDriver, DriverGenerateSummary, DriverKind, DriverSimResult},
+    driver::{
+        BddDriver, DriverGenerateSummary, DriverKind, DriverSimResult,
+        cam_config_commands_types::{
+            CamConfigCommandOutcome, CamConfigCommandRequest, CamConfigCommandsState,
+        },
+        cross_surface_parity_types::{
+            CrossSurfaceParityOutcome, CrossSurfaceParityRequest, CrossSurfaceParityState,
+        },
+        lifecycle_commands_types::{
+            LifecycleCommandOutcome, LifecycleCommandRequest, LifecycleCommandsState,
+        },
+        measurement_queries_types::MeasurementQueriesState,
+        mesh_features_vcarve_types::MeshFeaturesVcarveState,
+        models_persistence_commands_types::{
+            ModelsPersistenceCommandOutcome, ModelsPersistenceCommandRequest,
+            ModelsPersistenceCommandsState,
+        },
+        nesting_patterns_types::{
+            NestingPatternsOutcome, NestingPatternsRequest, NestingPatternsState,
+        },
+        part_placement_types::{PartPlacementOutcome, PartPlacementRequest, PartPlacementState},
+        project_tools_sketch_commands_types::{
+            ProjectToolsSketchCommandOutcome, ProjectToolsSketchCommandRequest,
+            ProjectToolsSketchCommandsState,
+        },
+        surface_command_parity_types::{
+            SurfaceCommandParityOutcome, SurfaceCommandParityRequest, SurfaceCommandParityState,
+        },
+        tapered_cutters_types::{
+            TaperedCuttersOutcome, TaperedCuttersRequest, TaperedCuttersState,
+        },
+        workholding_placement_commands_types::{
+            WorkholdingPlacementCommandOutcome, WorkholdingPlacementCommandRequest,
+            WorkholdingPlacementCommandsState,
+        },
+    },
     gen_ctx::GenCtx,
     registry::{StepError, StepKind},
     steps::{
@@ -100,6 +135,113 @@ pub struct ViewportPerfState {
     pub max_cpu_prep_ms: f64,
 }
 
+macro_rules! world_dispatch_project {
+    ($( $fn_name:ident => $drv_method:ident ($req:ty) -> $out:ty ),+ $(,)?) => {
+        $(
+            pub fn $fn_name(&mut self, req: $req) -> Result<$out, StepError> {
+                self.dispatch_with_project(|d, p, mf| d.$drv_method(p, mf, req))
+            }
+        )+
+    };
+}
+
+macro_rules! world_dispatch_full {
+    ($( $fn_name:ident ($allow_pending:expr) => $drv_method:ident ($req:ty) -> $out:ty ),+ $(,)?) => {
+        $(
+            pub fn $fn_name(&mut self, req: $req) -> Result<$out, StepError> {
+                self.dispatch_with_full_context($allow_pending, |d, p, mf, cad, rev, cache| {
+                    d.$drv_method(p, mf, cad, rev, cache, req)
+                })
+            }
+        )+
+    };
+}
+
+/// Declares [`PureDomainStates`] once (both pure-`Clone` fields and fallible
+/// `clone_pure_snapshot` fields) and generates `Default` plus
+/// [`PureDomainStates::clone_pure_snapshot`] so [`BddWorld`] and
+/// [`crate::prefix_cache::PrefixSnapshot`] share one authoritative field list.
+macro_rules! define_pure_domain_states {
+    (
+        clone: {
+            $( $cfield:ident : $cty:ty ),+ $(,)?
+        },
+        fallible: {
+            $( $ffield:ident : $fty:ty ),+ $(,)?
+        } $(,)?
+    ) => {
+        /// Pure-data per-domain scenario state slots mirrored between [`BddWorld`] and
+        /// [`crate::prefix_cache::PrefixSnapshot`].
+        #[derive(Default)]
+        pub struct PureDomainStates {
+            $( pub $cfield: $cty, )+
+            $( pub $ffield: $fty, )+
+        }
+
+        impl PureDomainStates {
+            /// Copies a pure-data clone of all domain state slots in-place into `dst`, returning
+            /// `None` if any fallible slot currently holds a non-cloneable live handle.
+            #[must_use]
+            pub fn copy_pure_snapshot_into(&self, dst: &mut Self) -> Option<()> {
+                $( dst.$cfield = self.$cfield.clone(); )+
+                $( dst.$ffield = self.$ffield.clone_pure_snapshot()?; )+
+                Some(())
+            }
+
+            /// Captures a boxed pure-data clone of all domain state slots, returning `None` if
+            /// any fallible slot currently holds a non-cloneable live handle.
+            #[must_use]
+            pub fn clone_pure_snapshot(&self) -> Option<Box<Self>> {
+                let mut out = Box::<Self>::default();
+                self.copy_pure_snapshot_into(&mut out)?;
+                Some(out)
+            }
+        }
+    };
+}
+
+define_pure_domain_states! {
+    clone: {
+        step_integrity: Option<StepIntegrityState>,
+        reload_rebind: Option<ReloadRebindState>,
+        viewport_perf: Option<ViewportPerfState>,
+        setups_state: SetupsState,
+        fixture_plate: FixturePlateBddState,
+        materials: MaterialsState,
+        orientation_workholding: OrientationWorkholdingState,
+        cam_3d: Cam3dState,
+        cam_boundaries: CamBoundariesState,
+        cam_rotary: CamRotaryState,
+        keepout_reach: KeepoutReachState,
+        cli_full_parity: CliFullParityState,
+        cli_command_coverage: CliCommandCoverageState,
+        mcp_http_sessions: McpHttpSessionsState,
+        mcp_edge_coverage: McpEdgeCoverageState,
+        cam_edge_coverage: CamEdgeCoverageState,
+        part_placement: PartPlacementState,
+        nesting_patterns: NestingPatternsState,
+        tapered_cutters: TaperedCuttersState,
+        cross_surface_parity: CrossSurfaceParityState,
+        mesh_features_vcarve: MeshFeaturesVcarveState,
+        lifecycle_commands: LifecycleCommandsState,
+        measurement_queries: MeasurementQueriesState,
+        cam_config_commands: CamConfigCommandsState,
+        workholding_placement_commands: WorkholdingPlacementCommandsState,
+        project_tools_sketch_commands: ProjectToolsSketchCommandsState,
+    },
+    fallible: {
+        cad_state: CadState,
+        cam_2d: Cam2dState,
+        sketches: SketchesState,
+        simulation: SimulationState,
+        post_state: PostState,
+        project_state: ProjectState,
+        global_tools_derived_presets: GlobalToolsDerivedPresetsState,
+        mcp_automation: McpAutomationState,
+        cli_human_errors: CliHumanErrorsState,
+    },
+}
+
 /// Mutable state passed through every step of a BDD scenario execution.
 pub struct BddWorld {
     pub rng: GenCtx,
@@ -130,50 +272,26 @@ pub struct BddWorld {
     sim_results: Vec<SetupSimulationResult>,
     pub driver_sim_results: Vec<DriverSimResult>,
     pub posted_files: Vec<PostOutputFile>,
-
-    pub step_integrity: Option<StepIntegrityState>,
-    pub reload_rebind: Option<ReloadRebindState>,
+    /// Pure-data per-domain scenario states (dereferenced transparently from `BddWorld`).
+    pub domain: Box<PureDomainStates>,
     pub browser_hover: Option<BrowserHoverState>,
-    pub viewport_perf: Option<ViewportPerfState>,
-    pub cad_state: CadState,
-    pub cam_2d: Cam2dState,
-    pub sketches: SketchesState,
-    pub setups_state: SetupsState,
-    pub fixture_plate: FixturePlateBddState,
-    pub simulation: SimulationState,
-    pub post_state: PostState,
-    pub project_state: ProjectState,
     pub gui_state: GuiState,
-    pub materials: MaterialsState,
-    pub global_tools_derived_presets: GlobalToolsDerivedPresetsState,
-    pub orientation_workholding: OrientationWorkholdingState,
-    pub mcp_automation: McpAutomationState,
-    pub cam_3d: Cam3dState,
-    pub cam_boundaries: CamBoundariesState,
-    pub cam_rotary: CamRotaryState,
-    pub keepout_reach: KeepoutReachState,
-    pub cli_full_parity: CliFullParityState,
-    pub cli_human_errors: CliHumanErrorsState,
-    pub cli_command_coverage: CliCommandCoverageState,
-    pub mcp_http_sessions: McpHttpSessionsState,
-    pub mcp_edge_coverage: McpEdgeCoverageState,
-    pub cam_edge_coverage: CamEdgeCoverageState,
-    pub part_placement: crate::driver::part_placement_types::PartPlacementState,
-    pub nesting_patterns: crate::driver::nesting_patterns_types::NestingPatternsState,
-    pub tapered_cutters: crate::driver::tapered_cutters_types::TaperedCuttersState,
-    pub cross_surface_parity: crate::driver::cross_surface_parity_types::CrossSurfaceParityState,
-    pub mesh_features_vcarve: crate::driver::mesh_features_vcarve_types::MeshFeaturesVcarveState,
-    pub lifecycle_commands: crate::driver::lifecycle_commands_types::LifecycleCommandsState,
-    pub measurement_queries: crate::driver::measurement_queries_types::MeasurementQueriesState,
-    pub cam_config_commands: crate::driver::cam_config_commands_types::CamConfigCommandsState,
-    pub workholding_placement_commands:
-        crate::driver::workholding_placement_commands_types::WorkholdingPlacementCommandsState,
-    pub project_tools_sketch_commands:
-        crate::driver::project_tools_sketch_commands_types::ProjectToolsSketchCommandsState,
-    pub models_persistence_commands:
-        crate::driver::models_persistence_commands_types::ModelsPersistenceCommandsState,
-    pub surface_command_parity:
-        crate::driver::surface_command_parity_types::SurfaceCommandParityState,
+    pub models_persistence_commands: ModelsPersistenceCommandsState,
+    pub surface_command_parity: SurfaceCommandParityState,
+}
+
+impl Deref for BddWorld {
+    type Target = PureDomainStates;
+
+    fn deref(&self) -> &Self::Target {
+        &self.domain
+    }
+}
+
+impl DerefMut for BddWorld {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.domain
+    }
 }
 
 impl BddWorld {
@@ -206,43 +324,9 @@ impl BddWorld {
             sim_results: Vec::new(),
             driver_sim_results: Vec::new(),
             posted_files: Vec::new(),
-            step_integrity: None,
-            reload_rebind: None,
+            domain: Box::default(),
             browser_hover: None,
-            viewport_perf: None,
-            cad_state: CadState::default(),
-            cam_2d: Cam2dState::default(),
-            sketches: SketchesState::default(),
-            setups_state: SetupsState::default(),
-            fixture_plate: FixturePlateBddState::default(),
-            simulation: SimulationState::default(),
-            post_state: PostState::default(),
-            project_state: ProjectState::default(),
             gui_state: GuiState::default(),
-            materials: MaterialsState::default(),
-            global_tools_derived_presets: GlobalToolsDerivedPresetsState::default(),
-            orientation_workholding: OrientationWorkholdingState::default(),
-            mcp_automation: McpAutomationState::default(),
-            cam_3d: Cam3dState::default(),
-            cam_boundaries: CamBoundariesState::default(),
-            cam_rotary: CamRotaryState::default(),
-            keepout_reach: KeepoutReachState::default(),
-            cli_full_parity: CliFullParityState::default(),
-            cli_human_errors: CliHumanErrorsState::default(),
-            cli_command_coverage: CliCommandCoverageState::default(),
-            mcp_http_sessions: McpHttpSessionsState::default(),
-            mcp_edge_coverage: McpEdgeCoverageState::default(),
-            cam_edge_coverage: CamEdgeCoverageState::default(),
-            part_placement: Default::default(),
-            nesting_patterns: Default::default(),
-            tapered_cutters: Default::default(),
-            cross_surface_parity: Default::default(),
-            mesh_features_vcarve: Default::default(),
-            lifecycle_commands: Default::default(),
-            measurement_queries: Default::default(),
-            cam_config_commands: Default::default(),
-            workholding_placement_commands: Default::default(),
-            project_tools_sketch_commands: Default::default(),
             models_persistence_commands: Default::default(),
             surface_command_parity: Default::default(),
         }
@@ -252,6 +336,20 @@ impl BddWorld {
     #[must_use]
     pub fn project_doc(&self) -> Option<&ProjectDocument> {
         self.session.as_ref().map(ProjectSession::doc)
+    }
+
+    /// Returns the active [`ProjectDocument`] or `StepError::MissingState("project")`.
+    pub fn require_project(&self) -> Result<&ProjectDocument, StepError> {
+        self.project_doc()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))
+    }
+
+    /// Takes `(ProjectDocument, UndoHistory)` or returns `StepError::MissingState("project")`.
+    pub(crate) fn require_project_parts(
+        &mut self,
+    ) -> Result<(ProjectDocument, UndoHistory), StepError> {
+        self.take_project_parts()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))
     }
 
     /// Returns a read-only reference to the active [`ProjectSession`], if installed.
@@ -409,125 +507,72 @@ impl BddWorld {
             .map_err(|e| StepError::Execution(format!("ProjectSession::execute failed: {e}")))
     }
 
-    /// Dispatches a Phase 46 core workflow command through `self.driver` with clean split borrows.
-    pub fn dispatch_part_placement(
+    fn dispatch_with_project<R>(
         &mut self,
-        req: crate::driver::part_placement_types::PartPlacementRequest,
-    ) -> Result<crate::driver::part_placement_types::PartPlacementOutcome, StepError> {
+        f: impl FnOnce(
+            &mut dyn BddDriver,
+            &mut ProjectDocument,
+            &BTreeMap<String, Vec<u8>>,
+        ) -> Result<R, StepError>,
+    ) -> Result<R, StepError> {
         let (mut project, history) = self
             .session
             .take()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?
             .into_parts();
-        let res = self
-            .driver
-            .part_placement_execute(&mut project, &self.model_files, req);
+        let res = f(self.driver.as_mut(), &mut project, &self.model_files);
         self.session = Some(ProjectSession::from_parts(project, history));
         self.driver_invoked = true;
         res
     }
 
-    /// Dispatches a Phase 47 core workflow command through `self.driver` with clean split borrows.
-    pub fn dispatch_nesting_patterns(
+    fn dispatch_with_full_context<R>(
         &mut self,
-        req: crate::driver::nesting_patterns_types::NestingPatternsRequest,
-    ) -> Result<crate::driver::nesting_patterns_types::NestingPatternsOutcome, StepError> {
-        let (mut project, history) = self
-            .session
-            .take()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?
-            .into_parts();
-        let res = self
-            .driver
-            .nesting_patterns_execute(&mut project, &self.model_files, req);
-        self.session = Some(ProjectSession::from_parts(project, history));
-        self.driver_invoked = true;
-        res
-    }
-
-    /// Dispatches a Phase 49 core workflow command through `self.driver` with clean split borrows.
-    pub fn dispatch_tapered_cutters(
-        &mut self,
-        req: crate::driver::tapered_cutters_types::TaperedCuttersRequest,
-    ) -> Result<crate::driver::tapered_cutters_types::TaperedCuttersOutcome, StepError> {
-        let (mut project, history) = self
-            .session
-            .take()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?
-            .into_parts();
-        let res = self
-            .driver
-            .tapered_cutters_execute(&mut project, &self.model_files, req);
-        self.session = Some(ProjectSession::from_parts(project, history));
-        self.driver_invoked = true;
-        res
-    }
-
-    /// Dispatches a Phase 50 core workflow command through `self.driver` with clean split borrows.
-    pub fn dispatch_cross_surface_parity(
-        &mut self,
-        req: crate::driver::cross_surface_parity_types::CrossSurfaceParityRequest,
-    ) -> Result<crate::driver::cross_surface_parity_types::CrossSurfaceParityOutcome, StepError>
-    {
-        let (mut project, history) = self
-            .session
-            .take()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?
-            .into_parts();
-        let res = self
-            .driver
-            .cross_surface_parity_execute(&mut project, &self.model_files, req);
-        self.session = Some(ProjectSession::from_parts(project, history));
-        self.driver_invoked = true;
-        res
-    }
-
-    /// Dispatches a Phase 53 lifecycle command through `self.driver` with clean split borrows.
-    pub fn dispatch_lifecycle_command(
-        &mut self,
-        req: crate::driver::lifecycle_commands_types::LifecycleCommandRequest,
-    ) -> Result<crate::driver::lifecycle_commands_types::LifecycleCommandOutcome, StepError> {
-        let (mut project, history) = self
-            .session
-            .take()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?
-            .into_parts();
-        let cad_doc = self.cad_doc.as_ref();
-        let res = self.driver.lifecycle_command_execute(
+        allow_pending: bool,
+        f: impl FnOnce(
+            &mut dyn BddDriver,
+            &mut ProjectDocument,
+            &BTreeMap<String, Vec<u8>>,
+            Option<&CadDocument>,
+            u64,
+            &mut ToolpathCache,
+        ) -> Result<R, StepError>,
+    ) -> Result<R, StepError> {
+        let (mut project, history) = match self.session.take() {
+            Some(sess) => sess.into_parts(),
+            None if allow_pending => (
+                ProjectDocument::new("Pending Project"),
+                UndoHistory::default(),
+            ),
+            None => return Err(StepError::MissingState("project".to_string())),
+        };
+        let res = f(
+            self.driver.as_mut(),
             &mut project,
             &self.model_files,
-            cad_doc,
+            self.cad_doc.as_ref(),
             self.cad_revision,
             &mut self.toolpath_cache,
-            req,
         );
         self.session = Some(ProjectSession::from_parts(project, history));
         self.driver_invoked = true;
         res
     }
 
-    /// Dispatches a Phase 55 Core CAM editing command through `self.driver` with clean split borrows.
-    pub fn dispatch_cam_config_command(
-        &mut self,
-        req: crate::driver::cam_config_commands_types::CamConfigCommandRequest,
-    ) -> Result<crate::driver::cam_config_commands_types::CamConfigCommandOutcome, StepError> {
-        let (mut project, history) = self
-            .session
-            .take()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?
-            .into_parts();
-        let cad_doc = self.cad_doc.as_ref();
-        let res = self.driver.cam_config_command_execute(
-            &mut project,
-            &self.model_files,
-            cad_doc,
-            self.cad_revision,
-            &mut self.toolpath_cache,
-            req,
-        );
-        self.session = Some(ProjectSession::from_parts(project, history));
-        self.driver_invoked = true;
-        res
+    world_dispatch_project! {
+        dispatch_part_placement => part_placement_execute(PartPlacementRequest) -> PartPlacementOutcome,
+        dispatch_nesting_patterns => nesting_patterns_execute(NestingPatternsRequest) -> NestingPatternsOutcome,
+        dispatch_tapered_cutters => tapered_cutters_execute(TaperedCuttersRequest) -> TaperedCuttersOutcome,
+        dispatch_cross_surface_parity => cross_surface_parity_execute(CrossSurfaceParityRequest) -> CrossSurfaceParityOutcome,
+    }
+
+    world_dispatch_full! {
+        dispatch_lifecycle_command(false) => lifecycle_command_execute(LifecycleCommandRequest) -> LifecycleCommandOutcome,
+        dispatch_cam_config_command(false) => cam_config_command_execute(CamConfigCommandRequest) -> CamConfigCommandOutcome,
+        dispatch_workholding_placement_command(false) => workholding_placement_command_execute(WorkholdingPlacementCommandRequest) -> WorkholdingPlacementCommandOutcome,
+        dispatch_project_tools_sketch_command(false) => project_tools_sketch_command_execute(ProjectToolsSketchCommandRequest) -> ProjectToolsSketchCommandOutcome,
+        dispatch_models_persistence_command(true) => models_persistence_command_execute(ModelsPersistenceCommandRequest) -> ModelsPersistenceCommandOutcome,
+        dispatch_surface_command_parity(true) => surface_command_parity_execute(SurfaceCommandParityRequest) -> SurfaceCommandParityOutcome,
     }
 
     /// Executes a typed [`ProjectCommand`] against `self.session` via
@@ -537,9 +582,7 @@ impl BddWorld {
         cmd: ProjectCommand,
     ) -> Result<CommandOutcome, StepError> {
         let (part_cads, custom_fonts) = {
-            let proj = self
-                .project_doc()
-                .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            let proj = self.require_project()?;
             (
                 crate::driver::load_part_cads_from_files(proj, &self.model_files)
                     .unwrap_or_default(),
@@ -560,125 +603,6 @@ impl BddWorld {
         session.execute_with_context(cmd, &qctx).map_err(|e| {
             StepError::Execution(format!("ProjectSession::execute_with_context failed: {e}"))
         })
-    }
-
-    /// Dispatches a Phase 56 Workholding / Placement command through `self.driver` with clean split borrows.
-    pub fn dispatch_workholding_placement_command(
-        &mut self,
-        req: crate::driver::workholding_placement_commands_types::WorkholdingPlacementCommandRequest,
-    ) -> Result<
-        crate::driver::workholding_placement_commands_types::WorkholdingPlacementCommandOutcome,
-        StepError,
-    > {
-        let (mut project, history) = self
-            .session
-            .take()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?
-            .into_parts();
-        let cad_doc = self.cad_doc.as_ref();
-        let res = self.driver.workholding_placement_command_execute(
-            &mut project,
-            &self.model_files,
-            cad_doc,
-            self.cad_revision,
-            &mut self.toolpath_cache,
-            req,
-        );
-        self.session = Some(ProjectSession::from_parts(project, history));
-        self.driver_invoked = true;
-        res
-    }
-
-    /// Dispatches a Project/Tool or 2D Sketch command parity request through `self.driver` with
-    /// clean split borrows.
-    pub fn dispatch_project_tools_sketch_command(
-        &mut self,
-        req: crate::driver::project_tools_sketch_commands_types::ProjectToolsSketchCommandRequest,
-    ) -> Result<
-        crate::driver::project_tools_sketch_commands_types::ProjectToolsSketchCommandOutcome,
-        StepError,
-    > {
-        let (mut project, history) = self
-            .session
-            .take()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?
-            .into_parts();
-        let cad_doc = self.cad_doc.as_ref();
-        let res = self.driver.project_tools_sketch_command_execute(
-            &mut project,
-            &self.model_files,
-            cad_doc,
-            self.cad_revision,
-            &mut self.toolpath_cache,
-            req,
-        );
-        self.session = Some(ProjectSession::from_parts(project, history));
-        self.driver_invoked = true;
-        res
-    }
-
-    /// Dispatches a CAD Model Management, Reload, Persistence (`D8`), or Filtered Generation
-    /// (`D9`) command parity request through `self.driver` with clean split borrows.
-    pub fn dispatch_models_persistence_command(
-        &mut self,
-        req: crate::driver::models_persistence_commands_types::ModelsPersistenceCommandRequest,
-    ) -> Result<
-        crate::driver::models_persistence_commands_types::ModelsPersistenceCommandOutcome,
-        StepError,
-    > {
-        let (mut project, history) = self
-            .session
-            .take()
-            .map(ProjectSession::into_parts)
-            .unwrap_or_else(|| {
-                (
-                    ProjectDocument::new("Pending Project"),
-                    chip_project::UndoHistory::default(),
-                )
-            });
-        let cad_doc = self.cad_doc.as_ref();
-        let res = self.driver.models_persistence_command_execute(
-            &mut project,
-            &self.model_files,
-            cad_doc,
-            self.cad_revision,
-            &mut self.toolpath_cache,
-            req,
-        );
-        self.session = Some(ProjectSession::from_parts(project, history));
-        self.driver_invoked = true;
-        res
-    }
-
-    /// Dispatches a typed command-completeness, automation parity, canonical DTO, desktop safety
-    /// gate, or machine setup library / load-time drift request through the active [`BddDriver`].
-    pub fn dispatch_surface_command_parity(
-        &mut self,
-        req: crate::driver::surface_command_parity_types::SurfaceCommandParityRequest,
-    ) -> Result<crate::driver::surface_command_parity_types::SurfaceCommandParityOutcome, StepError>
-    {
-        let (mut project, history) = self
-            .session
-            .take()
-            .map(ProjectSession::into_parts)
-            .unwrap_or_else(|| {
-                (
-                    ProjectDocument::new("Pending Project"),
-                    chip_project::UndoHistory::default(),
-                )
-            });
-        let cad_doc = self.cad_doc.as_ref();
-        let res = self.driver.surface_command_parity_execute(
-            &mut project,
-            &self.model_files,
-            cad_doc,
-            self.cad_revision,
-            &mut self.toolpath_cache,
-            req,
-        );
-        self.session = Some(ProjectSession::from_parts(project, history));
-        self.driver_invoked = true;
-        res
     }
 
     /// Marks that a real driver action was exercised during this scenario execution.

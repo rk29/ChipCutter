@@ -122,18 +122,12 @@ pub(super) fn given_3axis_setup_with_specialty_cutter(
 pub(super) fn given_compatible_specialty_op_generated(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cutter = world
-        .cross_surface_parity
-        .specialty_cutter
-        .ok_or_else(|| StepError::MissingState("p50.specialty_cutter".to_string()))?;
+    let cutter = require_state!(world.cross_surface_parity.specialty_cutter);
 
     {
         let active_setup_idx = world.active_setup_idx;
         let mut project = world.edit_project_doc()?;
-        let tool = project
-            .tool(&ToolId("p50_spec_tool".to_string()))
-            .cloned()
-            .ok_or_else(|| StepError::MissingState("p50_spec_tool".to_string()))?;
+        let tool = require_state!(project.tool(&ToolId("p50_spec_tool".to_string())).cloned());
         let dia = tool.geometry.cutting_diameter_mm();
         let setup_id = project.setups[active_setup_idx].id.clone();
 
@@ -157,9 +151,10 @@ pub(super) fn given_compatible_specialty_op_generated(
                     ),
                 });
                 sk.rebuild_regions(None);
-                let reg_id = sk.regions.first().map(|r| r.id.clone()).ok_or_else(|| {
-                    StepError::Execution("thread mill sketch region missing".into())
-                })?;
+                let reg_id = require_exec!(
+                    sk.regions.first().map(|r| r.id.clone()),
+                    "thread mill sketch region missing"
+                );
                 project.sketches.push(sk);
 
                 let pitch = match tool.geometry {
@@ -237,11 +232,10 @@ pub(super) fn given_compatible_specialty_op_generated(
                     )),
                 });
                 sk_clr.rebuild_regions(None);
-                let clr_reg = sk_clr
-                    .regions
-                    .first()
-                    .map(|r| r.id.clone())
-                    .ok_or_else(|| StepError::Execution("slot throat region missing".into()))?;
+                let clr_reg = require_exec!(
+                    sk_clr.regions.first().map(|r| r.id.clone()),
+                    "slot throat region missing"
+                );
                 project.sketches.push(sk_clr);
 
                 let mut clr_op =
@@ -334,11 +328,10 @@ pub(super) fn given_compatible_specialty_op_generated(
                     )),
                 });
                 sk_clr.rebuild_regions(None);
-                let clr_reg = sk_clr
-                    .regions
-                    .first()
-                    .map(|r| r.id.clone())
-                    .ok_or_else(|| StepError::Execution("dovetail throat region missing".into()))?;
+                let clr_reg = require_exec!(
+                    sk_clr.regions.first().map(|r| r.id.clone()),
+                    "dovetail throat region missing"
+                );
                 project.sketches.push(sk_clr);
 
                 let mut clr_op =
@@ -457,18 +450,18 @@ pub fn verify_backplot_cutter_kind(
     obs: &BackplotRunObservation,
     expected: SpecialtyCutterKind,
 ) -> Result<(), StepError> {
-    let detail = obs
-        .resolved_tool_details
-        .get(&1)
-        .or_else(|| obs.resolved_tool_details.values().next())
-        .ok_or_else(|| StepError::Assertion("backplot resolved zero tools".to_string()))?;
+    let detail = require_step!(
+        obs.resolved_tool_details
+            .get(&1)
+            .or_else(|| obs.resolved_tool_details.values().next()),
+        "backplot resolved zero tools"
+    );
     let expected_label = expected.to_cutter_kind().label();
-    if detail.kind != expected_label {
-        return Err(StepError::Assertion(format!(
-            "expected resolved backplot cutter kind '{expected_label}', got '{}'",
-            detail.kind
-        )));
-    }
+    ensure_step!(
+        detail.kind == expected_label,
+        "expected resolved backplot cutter kind '{expected_label}', got '{}'",
+        detail.kind
+    );
     Ok(())
 }
 
@@ -478,17 +471,17 @@ pub fn verify_backplot_cutter_diameter(
     obs: &BackplotRunObservation,
     expected_dia_mm: f64,
 ) -> Result<(), StepError> {
-    let detail = obs
-        .resolved_tool_details
-        .get(&1)
-        .or_else(|| obs.resolved_tool_details.values().next())
-        .ok_or_else(|| StepError::Assertion("backplot resolved zero tools".to_string()))?;
-    if !detail.diameter_mm.is_finite() || (detail.diameter_mm - expected_dia_mm).abs() > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "resolved backplot cutter diameter {:.4} mm deviates from expected {expected_dia_mm:.4} mm (> 0.01 mm)",
-            detail.diameter_mm
-        )));
-    }
+    let detail = require_step!(
+        obs.resolved_tool_details
+            .get(&1)
+            .or_else(|| obs.resolved_tool_details.values().next()),
+        "backplot resolved zero tools"
+    );
+    ensure_step!(
+        detail.diameter_mm.is_finite() && (detail.diameter_mm - expected_dia_mm).abs() <= 0.01,
+        "resolved backplot cutter diameter {:.4} mm deviates from expected {expected_dia_mm:.4} mm (> 0.01 mm)",
+        detail.diameter_mm
+    );
     Ok(())
 }
 
@@ -496,11 +489,7 @@ pub(super) fn then_backplot_cutter_has_kind(
     world: &mut BddWorld,
     cutter: SpecialtyCutterKind,
 ) -> Result<(), StepError> {
-    let obs = world
-        .cross_surface_parity
-        .posted_backplot_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.posted_backplot_obs".to_string()))?;
+    let obs = require_state!(world.cross_surface_parity.posted_backplot_obs.as_ref());
     verify_backplot_cutter_kind(obs, cutter)
 }
 
@@ -509,11 +498,7 @@ pub(super) fn then_backplot_cutter_has_diameter(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let dia = args.var_num("dia")?;
-    let obs = world
-        .cross_surface_parity
-        .posted_backplot_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.posted_backplot_obs".to_string()))?;
+    let obs = require_state!(world.cross_surface_parity.posted_backplot_obs.as_ref());
     verify_backplot_cutter_diameter(obs, dia)
 }
 
@@ -590,11 +575,10 @@ pub(super) fn given_inch_post_profile_with_generated_toolpaths(
             entity: SketchEntity::new_polyline(rect_ccw_polyline(-12.0, -10.0, 12.0, 10.0)),
         });
         sk.rebuild_regions(None);
-        let reg_id = sk
-            .regions
-            .first()
-            .map(|r| r.id.clone())
-            .ok_or_else(|| StepError::Execution("inch pocket sketch region missing".into()))?;
+        let reg_id = require_exec!(
+            sk.regions.first().map(|r| r.id.clone()),
+            "inch pocket sketch region missing"
+        );
         project.sketches.push(sk);
 
         let mut op = Operation::new("op_p50_inch_pkt", "Inch Pocket", OperationKind::Pocket2D);
@@ -634,16 +618,14 @@ pub fn verify_backplot_inch_stock_dims(
     let exp_y_mm = stock_y_in * MM_PER_INCH;
     let act_x = obs.stock_size_mm[0];
     let act_y = obs.stock_size_mm[1];
-    if !act_x.is_finite() || (act_x - exp_x_mm).abs() > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "backplot inch stock width {act_x:.4} mm deviates from expected {exp_x_mm:.4} mm ({stock_x_in:.4} in)"
-        )));
-    }
-    if !act_y.is_finite() || (act_y - exp_y_mm).abs() > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "backplot inch stock depth {act_y:.4} mm deviates from expected {exp_y_mm:.4} mm ({stock_y_in:.4} in)"
-        )));
-    }
+    ensure_step!(
+        act_x.is_finite() && (act_x - exp_x_mm).abs() <= 0.01,
+        "backplot inch stock width {act_x:.4} mm deviates from expected {exp_x_mm:.4} mm ({stock_x_in:.4} in)"
+    );
+    ensure_step!(
+        act_y.is_finite() && (act_y - exp_y_mm).abs() <= 0.01,
+        "backplot inch stock depth {act_y:.4} mm deviates from expected {exp_y_mm:.4} mm ({stock_y_in:.4} in)"
+    );
     Ok(())
 }
 
@@ -654,24 +636,22 @@ pub fn verify_backplot_inch_safe_z(
     expected_clearance_mm: f64,
     expected_retract_mm: f64,
 ) -> Result<(), StepError> {
-    let actual_clr = obs.header_safe_clearance_z_mm.ok_or_else(|| {
-        StepError::Assertion(
-            "backplot did not extract safe_clearance_z_mm from posted header".into(),
-        )
-    })?;
-    let actual_ret = obs.header_safe_retract_z_mm.ok_or_else(|| {
-        StepError::Assertion("backplot did not extract safe_retract_z_mm from posted header".into())
-    })?;
-    if !actual_clr.is_finite() || (actual_clr - expected_clearance_mm).abs() > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "backplot safe clearance Z {actual_clr:.4} mm deviates from expected {expected_clearance_mm:.4} mm"
-        )));
-    }
-    if !actual_ret.is_finite() || (actual_ret - expected_retract_mm).abs() > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "backplot safe retract Z {actual_ret:.4} mm deviates from expected {expected_retract_mm:.4} mm"
-        )));
-    }
+    let actual_clr = require_step!(
+        obs.header_safe_clearance_z_mm,
+        "backplot did not extract safe_clearance_z_mm from posted header"
+    );
+    let actual_ret = require_step!(
+        obs.header_safe_retract_z_mm,
+        "backplot did not extract safe_retract_z_mm from posted header"
+    );
+    ensure_step!(
+        actual_clr.is_finite() && (actual_clr - expected_clearance_mm).abs() <= 0.01,
+        "backplot safe clearance Z {actual_clr:.4} mm deviates from expected {expected_clearance_mm:.4} mm"
+    );
+    ensure_step!(
+        actual_ret.is_finite() && (actual_ret - expected_retract_mm).abs() <= 0.01,
+        "backplot safe retract Z {actual_ret:.4} mm deviates from expected {expected_retract_mm:.4} mm"
+    );
     Ok(())
 }
 
@@ -681,28 +661,14 @@ pub(super) fn then_backplot_extracts_inch_stock_dims(
 ) -> Result<(), StepError> {
     let stock_x_in = args.var_num("stock_x_in")?;
     let stock_y_in = args.var_num("stock_y_in")?;
-    let obs = world
-        .cross_surface_parity
-        .posted_backplot_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.posted_backplot_obs".to_string()))?;
+    let obs = require_state!(world.cross_surface_parity.posted_backplot_obs.as_ref());
     verify_backplot_inch_stock_dims(obs, stock_x_in, stock_y_in)
 }
 
 pub(super) fn then_backplot_extracts_inch_safe_z(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .cross_surface_parity
-        .posted_backplot_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.posted_backplot_obs".to_string()))?;
-    let exp_clr = world
-        .cross_surface_parity
-        .expected_safe_clearance_z_mm
-        .ok_or_else(|| StepError::MissingState("p50.expected_safe_clearance_z_mm".to_string()))?;
-    let exp_ret = world
-        .cross_surface_parity
-        .expected_safe_retract_z_mm
-        .ok_or_else(|| StepError::MissingState("p50.expected_safe_retract_z_mm".to_string()))?;
+    let obs = require_state!(world.cross_surface_parity.posted_backplot_obs.as_ref());
+    let exp_clr = require_state!(world.cross_surface_parity.expected_safe_clearance_z_mm);
+    let exp_ret = require_state!(world.cross_surface_parity.expected_safe_retract_z_mm);
     verify_backplot_inch_safe_z(obs, exp_clr, exp_ret)
 }
 
@@ -774,11 +740,10 @@ pub(super) fn given_2d_pocket_with_generated_toolpaths(
             entity: SketchEntity::new_polyline(rect_ccw_polyline(-12.0, -10.0, 12.0, 10.0)),
         });
         sk.rebuild_regions(None);
-        let reg_id = sk
-            .regions
-            .first()
-            .map(|r| r.id.clone())
-            .ok_or_else(|| StepError::Execution("datum pocket sketch region missing".into()))?;
+        let reg_id = require_exec!(
+            sk.regions.first().map(|r| r.id.clone()),
+            "datum pocket sketch region missing"
+        );
         project.sketches.push(sk);
 
         let mut op = Operation::new("op_p50_pin_pkt", "Datum Pocket", OperationKind::Pocket2D);
@@ -807,22 +772,19 @@ pub(super) fn given_2d_pocket_with_generated_toolpaths(
 /// Verifies posted G-code contains exactly 1 `"WCS Zero:"` header comment line (catching duplicate
 /// datum-pin WCS header emission). Exposed publicly for negative unit testing.
 pub fn verify_single_wcs_zero_header_line(files: &[PostOutputFile]) -> Result<(), StepError> {
-    let file = files
-        .first()
-        .ok_or_else(|| StepError::Assertion("no posted G-code file present".to_string()))?;
+    let file = require_step!(files.first(), "no posted G-code file present");
     let wcs_lines: Vec<&str> = file
         .content
         .lines()
         .filter(|l| l.contains(HEADER_KEY_WCS_ZERO))
         .collect();
-    if wcs_lines.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected exactly 1 '{}' header line, found {}: {:?}",
-            HEADER_KEY_WCS_ZERO,
-            wcs_lines.len(),
-            wcs_lines
-        )));
-    }
+    ensure_step!(
+        wcs_lines.len() == 1,
+        "expected exactly 1 '{}' header line, found {}: {:?}",
+        HEADER_KEY_WCS_ZERO,
+        wcs_lines.len(),
+        wcs_lines
+    );
     Ok(())
 }
 
@@ -832,15 +794,15 @@ pub fn verify_backplot_preserves_datum_pin_wcs(
     obs: &BackplotRunObservation,
     expected_pin_name: &str,
 ) -> Result<(), StepError> {
-    let hint = obs.header_wcs_origin_hint.as_deref().ok_or_else(|| {
-        StepError::Assertion("backplot did not preserve WCS Zero header description".to_string())
-    })?;
+    let hint = require_step!(
+        obs.header_wcs_origin_hint.as_deref(),
+        "backplot did not preserve WCS Zero header description"
+    );
     let low = hint.to_ascii_lowercase();
-    if !hint.contains(expected_pin_name) && !low.contains("pin") && !low.contains("datum") {
-        return Err(StepError::Assertion(format!(
-            "backplot WCS Zero header '{hint}' did not preserve datum pin '{expected_pin_name}'"
-        )));
-    }
+    ensure_step!(
+        !(!hint.contains(expected_pin_name) && !low.contains("pin") && !low.contains("datum")),
+        "backplot WCS Zero header '{hint}' did not preserve datum pin '{expected_pin_name}'"
+    );
     Ok(())
 }
 
@@ -853,11 +815,7 @@ pub(super) fn then_posted_header_has_single_wcs_zero_line(
 pub(super) fn then_backplot_preserves_datum_pin_wcs_zero(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let obs = world
-        .cross_surface_parity
-        .posted_backplot_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.posted_backplot_obs".to_string()))?;
+    let obs = require_state!(world.cross_surface_parity.posted_backplot_obs.as_ref());
     let pin_name = world
         .cross_surface_parity
         .expected_datum_pin_name

@@ -43,11 +43,7 @@ pub(super) fn given_workspace_with_toolpaths_sim_gcode_and_diags(
 ) -> Result<(), StepError> {
     world.require_gui("given_workspace_with_toolpaths_sim_gcode_and_diags")?;
     let ctx = require_app_and_ctx(world)?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let mut project = ProjectDocument::new("Bottom Panes Verification Job");
     let tool = make_tool(
@@ -168,11 +164,7 @@ pub(super) fn when_exercise_single_bottom_pane(
     let pane: BottomWorkspacePaneParam = args.param("pane")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let mut cap = BottomPanesCapture {
         sim_pane_rendered: false,
@@ -295,11 +287,7 @@ pub fn verify_single_bottom_pane_capture(
             cap.diagnostics_pane_rendered && cap.diagnostics_filtered_and_cleared
         }
     };
-    if !ok {
-        return Err(StepError::Assertion(format!(
-            "Bottom pane {pane:?} verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(ok, "Bottom pane {pane:?} verification failed: {cap:?}");
     Ok(())
 }
 
@@ -322,17 +310,11 @@ pub(super) fn then_verify_single_bottom_pane(
 ) -> Result<(), StepError> {
     let pane: BottomWorkspacePaneParam = args.param("pane")?;
     let expected: BottomWorkspacePaneParam = args.param("expected")?;
-    if pane != expected {
-        return Err(StepError::Assertion(format!(
-            "mismatched BottomWorkspacePaneParam: {pane:?} != {expected:?}"
-        )));
-    }
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .bottom_panes
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("bottom_panes".to_string()))?;
+    ensure_step!(
+        pane == expected,
+        "mismatched BottomWorkspacePaneParam: {pane:?} != {expected:?}"
+    );
+    let cap = require_state!(world.gui_state.workspace_gizmos.bottom_panes.as_ref());
     verify_single_bottom_pane_capture(cap, pane)
 }
 
@@ -354,11 +336,7 @@ pub(super) fn when_override_and_reverify_backplot(world: &mut BddWorld) -> Resul
         .gui_initial_project_dirty
         .unwrap_or(false);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let insp_texts = pump_panel_and_assert_ascii_glyphs(
         &ctx,
@@ -438,11 +416,7 @@ pub(super) fn when_exit_backplot_mode(world: &mut BddWorld) -> Result<(), StepEr
         .gui_initial_project_dirty
         .unwrap_or(false);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.exit_gcode_backplot_mode();
     let exited_to_cam_mode = app.workspace_mode() == WorkspaceMode::CamProject;
     let project_unmodified_after_exit =
@@ -462,21 +436,19 @@ pub(super) fn when_exit_backplot_mode(world: &mut BddWorld) -> Result<(), StepEr
 
 /// Pure read-only verifier for Backplot Inspector override & re-verification.
 pub fn verify_backplot_override_reverify(cap: &BackplotInspectorCapture) -> Result<(), StepError> {
-    if !cap.inspector_rendered || !cap.tool_and_stock_overridden || !cap.reverified_cleanly {
-        return Err(StepError::Assertion(format!(
-            "Backplot Inspector override/reverify check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.inspector_rendered && cap.tool_and_stock_overridden && cap.reverified_cleanly,
+        "Backplot Inspector override/reverify check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for exiting Backplot Mode without mutating the open project.
 pub fn verify_backplot_exit_unmodified(cap: &BackplotInspectorCapture) -> Result<(), StepError> {
-    if !cap.exited_to_cam_mode || !cap.project_unmodified_after_exit {
-        return Err(StepError::Assertion(format!(
-            "Backplot Mode exit check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.exited_to_cam_mode && cap.project_unmodified_after_exit,
+        "Backplot Mode exit check failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -490,22 +462,12 @@ pub fn verify_backplot_inspector_capture(cap: &BackplotInspectorCapture) -> Resu
 pub(super) fn then_verify_backplot_override_reverify(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .backplot_inspector
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("backplot_inspector".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.backplot_inspector.as_ref());
     verify_backplot_override_reverify(cap)
 }
 
 pub(super) fn then_verify_backplot_exit_unmodified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .backplot_inspector
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("backplot_inspector".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.backplot_inspector.as_ref());
     verify_backplot_exit_unmodified(cap)
 }
 
@@ -531,11 +493,7 @@ pub(super) fn when_open_help_and_palette_dialogs(world: &mut BddWorld) -> Result
     world.require_gui("when_open_help_and_palette_dialogs")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     app.close_all_modals();
     app.open_command_palette_modal();
@@ -586,11 +544,7 @@ pub(super) fn when_open_help_and_palette_dialogs(world: &mut BddWorld) -> Result
 pub(super) fn when_execute_palette_add_pocket(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("when_execute_palette_add_pocket")?;
     let ctx = require_app_and_ctx(world)?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let ops_before = app.project().setups[0].operations.len();
     app.run_palette_command(CommandId::AddOpPocket2D, &ctx);
@@ -612,11 +566,7 @@ pub(super) fn when_exercise_top_menus_and_dialog_shortcuts(
     world.require_gui("when_exercise_top_menus_and_dialog_shortcuts")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let top_texts = pump_panel_and_assert_ascii_glyphs(
         &ctx,
@@ -670,11 +620,7 @@ pub(super) fn when_invoke_ctrl_z(world: &mut BddWorld) -> Result<(), StepError> 
     world.require_gui("when_invoke_ctrl_z")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let cmd_mod = Modifiers {
         ctrl: true,
@@ -685,12 +631,7 @@ pub(super) fn when_invoke_ctrl_z(world: &mut BddWorld) -> Result<(), StepError> 
     let ops_after_undo = app.project().setups[0].operations.len();
 
     world.gui_state.workspace_gizmos.frame_time = ft;
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .shortcut_undo_redo
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("shortcut_undo_redo".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.shortcut_undo_redo.as_mut());
     cap.ops_after_undo = ops_after_undo;
     Ok(())
 }
@@ -699,11 +640,7 @@ pub(super) fn when_invoke_ctrl_y(world: &mut BddWorld) -> Result<(), StepError> 
     world.require_gui("when_invoke_ctrl_y")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let cmd_mod = Modifiers {
         ctrl: true,
@@ -714,12 +651,7 @@ pub(super) fn when_invoke_ctrl_y(world: &mut BddWorld) -> Result<(), StepError> 
     let ops_after_redo = app.project().setups[0].operations.len();
 
     world.gui_state.workspace_gizmos.frame_time = ft;
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .shortcut_undo_redo
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("shortcut_undo_redo".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.shortcut_undo_redo.as_mut());
     cap.ops_after_redo = ops_after_redo;
     Ok(())
 }
@@ -730,11 +662,7 @@ pub(super) fn given_command_palette_open_during_measure(
     world.require_gui("given_command_palette_open_during_measure")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let cmd_mod = Modifiers {
         ctrl: true,
@@ -749,11 +677,7 @@ pub(super) fn given_command_palette_open_during_measure(
 
 pub(super) fn given_measure_mode_no_open_modal(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_measure_mode_no_open_modal")?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.close_all_modals();
     app.set_pick_mode(ViewportPickMode::Measure);
     Ok(())
@@ -763,11 +687,7 @@ pub(super) fn when_press_escape_cancel_overlay(world: &mut BddWorld) -> Result<(
     world.require_gui("when_press_escape_cancel_overlay")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::Escape, Modifiers::NONE);
     world.gui_state.workspace_gizmos.frame_time = ft;
     Ok(())
@@ -780,9 +700,7 @@ pub fn verify_help_and_palette_stability(cap: &ShortcutsPaletteCapture) -> Resul
         ("shortcuts-cheatsheet", &cap.cheatsheet_stability),
         ("about", &cap.about_stability),
     ] {
-        let rep = opt.as_ref().ok_or_else(|| {
-            StepError::Assertion(format!("missing stability report for '{name}'"))
-        })?;
+        let rep = require_step!(opt.as_ref(), "missing stability report for '{name}'");
         verify_modal_stability_report(name, rep)?;
     }
     Ok(())
@@ -790,32 +708,29 @@ pub fn verify_help_and_palette_stability(cap: &ShortcutsPaletteCapture) -> Resul
 
 /// Pure read-only verifier for Command Palette operation execution.
 pub fn verify_palette_command_executed(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
-    if !cap.palette_command_executed {
-        return Err(StepError::Assertion(
-            "Command Palette Add 2D Pocket action did not increment operation count".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.palette_command_executed,
+        "Command Palette Add 2D Pocket action did not increment operation count"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for top menus & dialog shortcuts.
 /// Pure read-only verifier for File/Edit top menu rendering with zero exotic glyphs.
 pub fn verify_menus_rendered_cleanly(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
-    if !cap.top_menus_and_toolbar_rendered {
-        return Err(StepError::Assertion(format!(
-            "Top File/Edit menus render check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.top_menus_and_toolbar_rendered,
+        "Top File/Edit menus render check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for global Settings and Shortcuts Cheatsheet dialog shortcuts.
 pub fn verify_dialog_shortcuts_opened(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
-    if !cap.shortcuts_toggled_cleanly {
-        return Err(StepError::Assertion(format!(
-            "Global dialog shortcuts check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.shortcuts_toggled_cleanly,
+        "Global dialog shortcuts check failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -827,33 +742,29 @@ pub fn verify_menus_and_dialog_shortcuts(cap: &ShortcutsPaletteCapture) -> Resul
 
 /// Pure read-only verifier for standalone Ctrl+Z undo restoring pre-add baseline.
 pub fn verify_ctrl_z_restores_baseline(cap: &ShortcutUndoRedoCapture) -> Result<(), StepError> {
-    if cap.ops_after_add != cap.ops_before + 1 || cap.ops_after_undo != cap.ops_before {
-        return Err(StepError::Assertion(format!(
-            "Ctrl+Z did not restore pre-add operation count: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.ops_after_add == cap.ops_before + 1 && cap.ops_after_undo == cap.ops_before,
+        "Ctrl+Z did not restore pre-add operation count: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for standalone Ctrl+Y redo re-applying the undone operation.
 pub fn verify_ctrl_y_reapplies_op(cap: &ShortcutUndoRedoCapture) -> Result<(), StepError> {
-    if cap.ops_after_add != cap.ops_before + 1 || cap.ops_after_redo != cap.ops_after_add {
-        return Err(StepError::Assertion(format!(
-            "Ctrl+Y did not restore added operation count: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.ops_after_add == cap.ops_before + 1 && cap.ops_after_redo == cap.ops_after_add,
+        "Ctrl+Y did not restore added operation count: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Escape cancellation cascade (retained for unit tests).
 #[cfg(test)]
 pub fn verify_escape_cascade(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
-    if !cap.escape_cascade_clean {
-        return Err(StepError::Assertion(
-            "Escape cancellation cascade did not close palette first and reset Measure mode second"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.escape_cascade_clean,
+        "Escape cancellation cascade did not close palette first and reset Measure mode second"
+    );
     Ok(())
 }
 
@@ -869,108 +780,63 @@ pub fn verify_shortcuts_palette_capture(cap: &ShortcutsPaletteCapture) -> Result
 pub(super) fn then_verify_help_and_palette_stability(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .shortcuts_palette
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shortcuts_palette".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.shortcuts_palette.as_ref());
     verify_help_and_palette_stability(cap)
 }
 
 pub(super) fn then_verify_palette_command_executed(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .shortcuts_palette
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shortcuts_palette".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.shortcuts_palette.as_ref());
     verify_palette_command_executed(cap)
 }
 
 pub(super) fn then_verify_menus_rendered_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .shortcuts_palette
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shortcuts_palette".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.shortcuts_palette.as_ref());
     verify_menus_rendered_cleanly(cap)
 }
 
 pub(super) fn then_verify_dialog_shortcuts_opened(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .shortcuts_palette
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shortcuts_palette".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.shortcuts_palette.as_ref());
     verify_dialog_shortcuts_opened(cap)
 }
 
 pub(super) fn then_verify_ctrl_z_restores_baseline(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .shortcut_undo_redo
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shortcut_undo_redo".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.shortcut_undo_redo.as_ref());
     verify_ctrl_z_restores_baseline(cap)
 }
 
 pub(super) fn then_verify_ctrl_y_reapplies_op(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .shortcut_undo_redo
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shortcut_undo_redo".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.shortcut_undo_redo.as_ref());
     verify_ctrl_y_reapplies_op(cap)
 }
 
 pub(super) fn then_verify_command_palette_closed(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    if app.command_palette_modal_mut().open {
-        return Err(StepError::Assertion(
-            "expected Command Palette to be closed after pressing Escape".to_string(),
-        ));
-    }
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
+    ensure_step!(
+        !app.command_palette_modal_mut().open,
+        "expected Command Palette to be closed after pressing Escape"
+    );
     Ok(())
 }
 
 pub(super) fn then_verify_pick_mode_is_measure(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    if app.pick_mode() != ViewportPickMode::Measure {
-        return Err(StepError::Assertion(format!(
-            "expected active viewport pick mode Measure, got {:?}",
-            app.pick_mode()
-        )));
-    }
+    let app = require_state!(world.gui_state.app.as_ref(), "app");
+    ensure_step!(
+        app.pick_mode() == ViewportPickMode::Measure,
+        "expected active viewport pick mode Measure, got {:?}",
+        app.pick_mode()
+    );
     Ok(())
 }
 
 pub(super) fn then_verify_pick_mode_is_inspect_entity(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    if app.pick_mode() != ViewportPickMode::InspectEntity {
-        return Err(StepError::Assertion(format!(
-            "expected active viewport pick mode InspectEntity, got {:?}",
-            app.pick_mode()
-        )));
-    }
+    let app = require_state!(world.gui_state.app.as_ref(), "app");
+    ensure_step!(
+        app.pick_mode() == ViewportPickMode::InspectEntity,
+        "expected active viewport pick mode InspectEntity, got {:?}",
+        app.pick_mode()
+    );
     Ok(())
 }
 
@@ -979,11 +845,7 @@ pub(super) fn then_verify_pick_mode_is_inspect_entity(
 pub(super) fn when_open_welcome_and_launch_sample(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("when_open_welcome_and_launch_sample")?;
     let ctx = require_app_and_ctx(world)?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let out = world.driver.nesting_patterns_gui_execute(
         app,
         &ctx,
@@ -996,19 +858,17 @@ pub(super) fn when_open_welcome_and_launch_sample(world: &mut BddWorld) -> Resul
             "expected WelcomeLaunch outcome".to_string(),
         ));
     };
-    if obs.initial_tab_count != 0
-        || obs.post_launch_tab_count != 1
-        || !obs.no_floating_welcome_modal
-        || !obs.entered_workspace
-    {
-        return Err(StepError::Assertion(format!(
-            "Welcome screen first-tab transition failed: initial_tabs={} post_tabs={} no_modal={} entered_ws={}",
-            obs.initial_tab_count,
-            obs.post_launch_tab_count,
-            obs.no_floating_welcome_modal,
-            obs.entered_workspace
-        )));
-    }
+    ensure_step!(
+        obs.initial_tab_count == 0
+            && obs.post_launch_tab_count == 1
+            && obs.no_floating_welcome_modal
+            && obs.entered_workspace,
+        "Welcome screen first-tab transition failed: initial_tabs={} post_tabs={} no_modal={} entered_ws={}",
+        obs.initial_tab_count,
+        obs.post_launch_tab_count,
+        obs.no_floating_welcome_modal,
+        obs.entered_workspace
+    );
     world.gui_state.workspace_gizmos.welcome_modal = Some(WelcomeModalCapture {
         stability: obs.stability,
         sample_loaded_cleanly: obs.sample_loaded_cleanly,
@@ -1021,21 +881,14 @@ pub(super) fn when_open_welcome_and_launch_sample(world: &mut BddWorld) -> Resul
 /// Pure read-only verifier for (`welcome-modal`).
 pub fn verify_welcome_modal_capture(cap: &WelcomeModalCapture) -> Result<(), StepError> {
     verify_modal_stability_report("welcome-modal", &cap.stability)?;
-    if !cap.sample_loaded_cleanly || !cap.recent_project_tracked || !cap.camera_fitted_to_workspace
-    {
-        return Err(StepError::Assertion(format!(
-            "Welcome modal sample launch / recent tracking / camera fit failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.sample_loaded_cleanly && cap.recent_project_tracked && cap.camera_fitted_to_workspace,
+        "Welcome modal sample launch / recent tracking / camera fit failed: {cap:?}"
+    );
     Ok(())
 }
 
 pub(super) fn then_verify_welcome_modal(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .welcome_modal
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("welcome_modal".to_string()))?;
+    let cap = require_state!(world.gui_state.workspace_gizmos.welcome_modal.as_ref());
     verify_welcome_modal_capture(cap)
 }

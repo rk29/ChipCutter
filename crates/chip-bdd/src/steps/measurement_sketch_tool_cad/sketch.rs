@@ -210,19 +210,14 @@ fn given_pure_2d_gap_healed_dxf_sketch(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn given_2d_sketch_anchored_to_top_part_face(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let top_face = doc
         .faces
         .iter()
         .filter(|f| matches!(f.surface, SurfaceKind::Plane { normal, .. } if normal.z > 0.99))
         .max_by(|a, b| a.aabb_mm.max.z.total_cmp(&b.aabb_mm.max.z))
         .ok_or_else(|| StepError::Execution("missing top planar face on 3D part".to_string()))?;
-    let cad_bind = doc
-        .bind_face(top_face.id)
-        .ok_or_else(|| StepError::Execution("bind top planar face".to_string()))?;
+    let cad_bind = require_exec!(doc.bind_face(top_face.id), "bind top planar face");
     let face_binding = cad_binding_to_sketch_face(&cad_bind);
 
     let setup_idx = world.active_setup_idx;
@@ -384,11 +379,7 @@ fn then_inspected_sketch_bolt_circle_hole_count_is(
 ) -> Result<(), StepError> {
     let expected = args.var_int("expected")? as usize;
     let count = {
-        let rep = world
-            .measurement_queries
-            .last_sketch_inspection
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("p54.last_sketch_inspection".to_string()))?;
+        let rep = require_state!(world.measurement_queries.last_sketch_inspection.as_ref());
         rep.entities
             .iter()
             .find(|e| e.bolt_circle_radius_mm.is_some())
@@ -398,11 +389,10 @@ fn then_inspected_sketch_bolt_circle_hole_count_is(
         "sketch.bolt_circle_hole_count",
         format!("{count} (expected {expected})"),
     );
-    if count != expected {
-        return Err(StepError::Assertion(format!(
-            "inspected sketch bolt-circle hole count = {count}, expected {expected}"
-        )));
-    }
+    ensure_step!(
+        count == expected,
+        "inspected sketch bolt-circle hole count = {count}, expected {expected}"
+    );
     Ok(())
 }
 
@@ -412,14 +402,14 @@ fn then_inspected_sketch_bolt_circle_radius_between(
 ) -> Result<(), StepError> {
     let low = args.var_num("low")?;
     let high = args.var_num("high")?;
-    let radius = world
-        .measurement_queries
-        .last_sketch_inspection
-        .as_ref()
-        .and_then(|r| r.entities.iter().find_map(|e| e.bolt_circle_radius_mm))
-        .ok_or_else(|| {
-            StepError::Assertion("inspected sketch missing bolt_circle_radius_mm".to_string())
-        })?;
+    let radius = require_step!(
+        world
+            .measurement_queries
+            .last_sketch_inspection
+            .as_ref()
+            .and_then(|r| r.entities.iter().find_map(|e| e.bolt_circle_radius_mm)),
+        "inspected sketch missing bolt_circle_radius_mm"
+    );
     assert_quant_between(
         world,
         "sketch.bolt_circle_radius_mm",
@@ -457,14 +447,14 @@ fn then_inspected_sketch_text_cap_height_between(
 ) -> Result<(), StepError> {
     let low = args.var_num("low")?;
     let high = args.var_num("high")?;
-    let cap_h = world
-        .measurement_queries
-        .last_sketch_inspection
-        .as_ref()
-        .and_then(|r| r.entities.iter().find_map(|e| e.text_cap_height_mm))
-        .ok_or_else(|| {
-            StepError::Assertion("inspected sketch missing text_cap_height_mm".to_string())
-        })?;
+    let cap_h = require_step!(
+        world
+            .measurement_queries
+            .last_sketch_inspection
+            .as_ref()
+            .and_then(|r| r.entities.iter().find_map(|e| e.text_cap_height_mm)),
+        "inspected sketch missing text_cap_height_mm"
+    );
     assert_quant_between(world, "sketch.text_cap_height_mm", cap_h, low, high, "mm")
 }
 
@@ -472,11 +462,7 @@ fn then_inspected_sketch_reports_open_single_stroke_typography(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let (closed_regions, open_chains, is_single_stroke) = {
-        let rep = world
-            .measurement_queries
-            .last_sketch_inspection
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("p54.last_sketch_inspection".to_string()))?;
+        let rep = require_state!(world.measurement_queries.last_sketch_inspection.as_ref());
         let has_single = rep
             .entities
             .iter()
@@ -487,11 +473,10 @@ fn then_inspected_sketch_reports_open_single_stroke_typography(
         "sketch.single_stroke",
         format!("single_stroke={is_single_stroke}, open={open_chains}, closed={closed_regions}"),
     );
-    if !is_single_stroke || closed_regions != 0 || open_chains == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected open single-stroke typography (single_stroke={is_single_stroke}, open_chains={open_chains}, closed_regions={closed_regions})"
-        )));
-    }
+    ensure_step!(
+        is_single_stroke && closed_regions == 0 && open_chains != 0,
+        "expected open single-stroke typography (single_stroke={is_single_stroke}, open_chains={open_chains}, closed_regions={closed_regions})"
+    );
     Ok(())
 }
 
@@ -504,12 +489,10 @@ pub(super) fn then_inspected_sketch_reports_mirrored_text_orientation(
         .as_ref()
         .is_some_and(|r| r.entities.iter().any(|e| e.text_mirror_x == Some(true)));
     world.record_observation("sketch.text_mirror_x", mirrored.to_string());
-    if !mirrored {
-        return Err(StepError::Assertion(
-            "inspected sketch did not report mirrored text orientation (text_mirror_x=true)"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        mirrored,
+        "inspected sketch did not report mirrored text orientation (text_mirror_x=true)"
+    );
     Ok(())
 }
 
@@ -518,11 +501,7 @@ fn then_inspected_sketch_closed_region_count_ge(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let min = args.usize("min")?;
-    let actual = world
-        .measurement_queries
-        .last_sketch_inspection
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p54.last_sketch_inspection".to_string()))?
+    let actual = require_state!(world.measurement_queries.last_sketch_inspection.as_ref())
         .closed_region_count;
     assert_quant_metric(
         world,
@@ -539,11 +518,7 @@ fn then_inspected_sketch_inner_island_count_ge(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let min = args.usize("min")?;
-    let actual = world
-        .measurement_queries
-        .last_sketch_inspection
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p54.last_sketch_inspection".to_string()))?
+    let actual = require_state!(world.measurement_queries.last_sketch_inspection.as_ref())
         .total_inner_island_count;
     assert_quant_metric(
         world,
@@ -560,35 +535,30 @@ fn then_inspected_sketch_open_chain_count_is(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected = args.usize("expected")?;
-    let actual = world
-        .measurement_queries
-        .last_sketch_inspection
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p54.last_sketch_inspection".to_string()))?
-        .open_chain_count;
+    let actual =
+        require_state!(world.measurement_queries.last_sketch_inspection.as_ref()).open_chain_count;
     world.record_observation(
         "sketch.open_chain_count",
         format!("{actual} (expected {expected})"),
     );
-    if actual != expected {
-        return Err(StepError::Assertion(format!(
-            "inspected sketch open_chain_count = {actual}, expected {expected}"
-        )));
-    }
+    ensure_step!(
+        actual == expected,
+        "inspected sketch open_chain_count = {actual}, expected {expected}"
+    );
     Ok(())
 }
 
 fn then_inspected_sketch_reports_face_anchored_3d_plane(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let plane = world
-        .measurement_queries
-        .last_sketch_inspection
-        .as_ref()
-        .and_then(|r| r.resolved_plane_wcs)
-        .ok_or_else(|| {
-            StepError::Assertion("inspected sketch missing resolved_plane_wcs".to_string())
-        })?;
+    let plane = require_step!(
+        world
+            .measurement_queries
+            .last_sketch_inspection
+            .as_ref()
+            .and_then(|r| r.resolved_plane_wcs),
+        "inspected sketch missing resolved_plane_wcs"
+    );
     world.record_observation(
         "sketch.resolved_plane_wcs",
         format!(
@@ -596,12 +566,12 @@ fn then_inspected_sketch_reports_face_anchored_3d_plane(
             plane.is_face_anchored, plane.z_wcs, plane.normal_wcs
         ),
     );
-    if !plane.is_face_anchored || plane.normal_wcs[2] < 0.99 {
-        return Err(StepError::Assertion(format!(
-            "expected face-anchored +Z 3D sketch plane, got anchored={}, normal={:?}",
-            plane.is_face_anchored, plane.normal_wcs
-        )));
-    }
+    ensure_step!(
+        plane.is_face_anchored && plane.normal_wcs[2] >= 0.99,
+        "expected face-anchored +Z 3D sketch plane, got anchored={}, normal={:?}",
+        plane.is_face_anchored,
+        plane.normal_wcs
+    );
     Ok(())
 }
 
@@ -610,15 +580,15 @@ fn then_inspected_sketch_plane_z_matches_top_face(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let tol = args.var_num("tol")?;
-    let plane_z = world
-        .measurement_queries
-        .last_sketch_inspection
-        .as_ref()
-        .and_then(|r| r.resolved_plane_wcs)
-        .ok_or_else(|| {
-            StepError::Assertion("inspected sketch missing resolved_plane_wcs".to_string())
-        })?
-        .z_wcs;
+    let plane_z = require_step!(
+        world
+            .measurement_queries
+            .last_sketch_inspection
+            .as_ref()
+            .and_then(|r| r.resolved_plane_wcs),
+        "inspected sketch missing resolved_plane_wcs"
+    )
+    .z_wcs;
     let setup_idx = world.active_setup_idx;
     let setup_insp = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, setup_idx))?
@@ -640,15 +610,15 @@ fn then_measured_sketch_entity_distance_between(
 ) -> Result<(), StepError> {
     let low = args.var_num("low")?;
     let high = args.var_num("high")?;
-    let dist = world
-        .measurement_queries
-        .last_sketch_inspection
-        .as_ref()
-        .and_then(|r| r.pair_distance.as_ref())
-        .map(|p| p.center_distance_mm)
-        .ok_or_else(|| {
-            StepError::Assertion("inspected sketch missing pair_distance measurement".to_string())
-        })?;
+    let dist = require_step!(
+        world
+            .measurement_queries
+            .last_sketch_inspection
+            .as_ref()
+            .and_then(|r| r.pair_distance.as_ref())
+            .map(|p| p.center_distance_mm),
+        "inspected sketch missing pair_distance measurement"
+    );
     assert_quant_between(world, "sketch.pair_distance_mm", dist, low, high, "mm")
 }
 
@@ -656,22 +626,16 @@ pub(super) fn then_sketch_inspection_rejected_not_found(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let (code, detail) = {
-        let err = world
-            .measurement_queries
-            .last_query_error
-            .as_ref()
-            .ok_or_else(|| {
-                StepError::Assertion(
-                    "expected sketch-not-found rejection, but query succeeded".to_string(),
-                )
-            })?;
+        let err = require_step!(
+            world.measurement_queries.last_query_error.as_ref(),
+            "expected sketch-not-found rejection, but query succeeded"
+        );
         (err.error_code(), err.to_string())
     };
     world.record_observation("sketch.error_code", code);
-    if code != "sketch-not-found" {
-        return Err(StepError::Assertion(format!(
-            "expected sketch error code `sketch-not-found`, got `{code}` ({detail})"
-        )));
-    }
+    ensure_step!(
+        code == "sketch-not-found",
+        "expected sketch error code `sketch-not-found`, got `{code}` ({detail})"
+    );
     Ok(())
 }

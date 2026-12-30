@@ -275,10 +275,10 @@ fn given_mcp_configured_for_mode(
     world: &mut BddWorld,
     mode: AutomationServerMode,
 ) -> Result<(), StepError> {
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+    let app = require_exec!(
+        world.gui_state.app.as_mut(),
+        "missing open desktop workspace app"
+    );
     match mode {
         AutomationServerMode::Local => {
             app.configure_mcp_prefs_headless("127.0.0.1", 0, None);
@@ -298,15 +298,11 @@ fn given_mcp_configured_for_mode(
 }
 
 fn given_local_automation_server_is_running(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(
+        world.gui_state.app.as_mut(),
+        "missing open desktop workspace app"
+    );
     let auth_token = world.gui_state.mcp_agent_status.auth_token.clone();
 
     let mut cap = McpAgentStatusCapture {
@@ -329,14 +325,14 @@ fn given_local_automation_server_is_running(world: &mut BddWorld) -> Result<(), 
     } else {
         app.configure_mcp_prefs_headless("127.0.0.1", 0, None);
         let _ = step_status_bar_frame(&ctx, app, &mut cap);
-        if !app.toggle_mcp_server_from_status_bar(&ctx) {
-            return Err(StepError::Assertion(
-                "expected local embedded MCP server to start cleanly".to_string(),
-            ));
-        }
-        let bound = app.mcp_bound_addr().ok_or_else(|| {
-            StepError::Assertion("running MCP server missing bound addr".to_string())
-        })?;
+        ensure_step!(
+            app.toggle_mcp_server_from_status_bar(&ctx),
+            "expected local embedded MCP server to start cleanly"
+        );
+        let bound = require_step!(
+            app.mcp_bound_addr(),
+            "running MCP server missing bound addr"
+        );
         cap.bound_port = Some(bound.port());
     }
 
@@ -345,12 +341,11 @@ fn given_local_automation_server_is_running(world: &mut BddWorld) -> Result<(), 
     }
 
     let snap = app.status_bar_snapshot();
-    if snap.connected_agent_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "newly started server must report 0 connected agents, got {}",
-            snap.connected_agent_count
-        )));
-    }
+    ensure_step!(
+        snap.connected_agent_count == 0,
+        "newly started server must report 0 connected agents, got {}",
+        snap.connected_agent_count
+    );
 
     world.gui_state.mcp_agent_status = cap;
     Ok(())
@@ -359,15 +354,11 @@ fn given_local_automation_server_is_running(world: &mut BddWorld) -> Result<(), 
 fn given_local_automation_server_is_running_short_ttl(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(
+        world.gui_state.app.as_mut(),
+        "missing open desktop workspace app"
+    );
     let mut cap = McpAgentStatusCapture {
         frame_time: 1.0,
         ..Default::default()
@@ -390,20 +381,15 @@ fn given_local_automation_server_is_running_short_ttl(
 }
 
 fn when_connected_agent_session_idle_expires(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-    if app.status_bar_snapshot().connected_agent_count == 0 {
-        return Err(StepError::Assertion(
-            "expected at least 1 active connected agent before idle expiry wait".to_string(),
-        ));
-    }
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(
+        world.gui_state.app.as_mut(),
+        "missing open desktop workspace app"
+    );
+    ensure_step!(
+        app.status_bar_snapshot().connected_agent_count != 0,
+        "expected at least 1 active connected agent before idle expiry wait"
+    );
     std::thread::sleep(Duration::from_millis(200));
 
     let rendered = step_status_bar_frame(&ctx, app, &mut world.gui_state.mcp_agent_status);
@@ -419,32 +405,25 @@ fn when_connected_agent_session_idle_expires(world: &mut BddWorld) -> Result<(),
 
 /// Pure read-only verifier proving the local automation server stays running after disconnects.
 pub fn verify_local_automation_server_running(running: bool) -> Result<(), StepError> {
-    if !running {
-        return Err(StepError::Assertion(
-            "expected local automation server to remain running".to_string(),
-        ));
-    }
+    ensure_step!(
+        running,
+        "expected local automation server to remain running"
+    );
     Ok(())
 }
 
 fn then_local_automation_server_remains_running(world: &mut BddWorld) -> Result<(), StepError> {
-    let app =
-        world.gui_state.app.as_ref().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+    let app = require_exec!(
+        world.gui_state.app.as_ref(),
+        "missing open desktop workspace app"
+    );
     verify_local_automation_server_running(app.is_mcp_server_running())
 }
 
 fn then_access_token_never_exposed(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = &world.gui_state.mcp_agent_status;
-    let token = cap
-        .auth_token
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("auth_token".to_string()))?;
-    let snap = cap
-        .last_snapshot
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_snapshot".to_string()))?;
+    let token = require_state!(cap.auth_token.as_deref(), "auth_token");
+    let snap = require_state!(cap.last_snapshot.as_ref(), "last_snapshot");
     let sessions_dbg = world
         .gui_state
         .app
@@ -452,23 +431,20 @@ fn then_access_token_never_exposed(world: &mut BddWorld) -> Result<(), StepError
         .map(|app| format!("{:?}", app.mcp_telemetry_snapshot().sessions))
         .unwrap_or_default();
 
-    if !cap.unauthenticated_rejected_401 {
-        return Err(StepError::Assertion(
-            "network-bound server must reject unauthenticated initialize with HTTP 401".to_string(),
-        ));
-    }
-    if !matches!(
-        snap.mcp_state,
-        StatusBarMcpPillState::ConnectedAgents {
-            is_network_auth: true,
-            ..
-        }
-    ) || !snap.mcp_tooltip.contains("Bearer auth active")
-    {
-        return Err(StepError::Assertion(format!(
-            "expected authenticated network ConnectedAgents state with bearer-active details, got {snap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.unauthenticated_rejected_401,
+        "network-bound server must reject unauthenticated initialize with HTTP 401"
+    );
+    ensure_step!(
+        matches!(
+            snap.mcp_state,
+            StatusBarMcpPillState::ConnectedAgents {
+                is_network_auth: true,
+                ..
+            }
+        ) && snap.mcp_tooltip.contains("Bearer auth active"),
+        "expected authenticated network ConnectedAgents state with bearer-active details, got {snap:?}"
+    );
 
     // Strict zero-leakage check against full token and prefix/suffix slices.
     let prefix = &token[..token.len().min(12)];
@@ -478,18 +454,16 @@ fn then_access_token_never_exposed(world: &mut BddWorld) -> Result<(), StepError
         ("mcp_tooltip", snap.mcp_tooltip.as_str()),
         ("sessions_snapshot", sessions_dbg.as_str()),
     ] {
-        if text.contains(token) || text.contains(prefix) || text.contains(suffix) {
-            return Err(StepError::Assertion(format!(
-                "bearer access token leaked into {surface}!"
-            )));
-        }
+        ensure_step!(
+            !text.contains(token) && !text.contains(prefix) && !text.contains(suffix),
+            "bearer access token leaked into {surface}!"
+        );
     }
     for rendered in &cap.last_rendered_texts {
-        if rendered.contains(token) || rendered.contains(prefix) || rendered.contains(suffix) {
-            return Err(StepError::Assertion(
-                "bearer access token leaked into rendered status bar text!".to_string(),
-            ));
-        }
+        ensure_step!(
+            !rendered.contains(token) && !rendered.contains(prefix) && !rendered.contains(suffix),
+            "bearer access token leaked into rendered status bar text!"
+        );
     }
     Ok(())
 }
@@ -531,18 +505,12 @@ fn connect_additional_agents(world: &mut BddWorld, count: usize) -> Result<(), S
         0
     };
 
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-    let bound = app
-        .mcp_bound_addr()
-        .ok_or_else(|| StepError::Execution("MCP server is not running".to_string()))?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(
+        world.gui_state.app.as_mut(),
+        "missing open desktop workspace app"
+    );
+    let bound = require_exec!(app.mcp_bound_addr(), "MCP server is not running");
     let connect_addr = SocketAddr::from(([127, 0, 0, 1], bound.port()));
     let auth_token = world.gui_state.mcp_agent_status.auth_token.clone();
     let host_hdr = if auth_token.is_some() {
@@ -575,14 +543,11 @@ fn connect_additional_agents(world: &mut BddWorld, count: usize) -> Result<(), S
             raw_name,
             raw_ver,
         )?;
-        if st != 200 {
-            return Err(StepError::Assertion(format!(
-                "expected initialize HTTP 200 for '{expected_name}', got {st}"
-            )));
-        }
-        let sid = sid.ok_or_else(|| {
-            StepError::Assertion("initialize response missing Mcp-Session-Id header".to_string())
-        })?;
+        ensure_step!(
+            st == 200,
+            "expected initialize HTTP 200 for '{expected_name}', got {st}"
+        );
+        let sid = require_step!(sid, "initialize response missing Mcp-Session-Id header");
 
         let call_status = call_tool_with_ui_pump(
             app,
@@ -593,11 +558,10 @@ fn connect_additional_agents(world: &mut BddWorld, count: usize) -> Result<(), S
             &sid,
             "gui_get_session_state",
         )?;
-        if call_status != 200 {
-            return Err(StepError::Assertion(format!(
-                "expected tools/call HTTP 200 for '{expected_name}', got {call_status}"
-            )));
-        }
+        ensure_step!(
+            call_status == 200,
+            "expected tools/call HTTP 200 for '{expected_name}', got {call_status}"
+        );
 
         cap.active_session_id = Some(sid.clone());
         cap.active_sessions.push(TrackedAgentSession {
@@ -626,17 +590,16 @@ fn given_mcp_has_active_connections(
         connect_additional_agents(world, target_count - current)?;
     }
 
-    let app =
-        world.gui_state.app.as_ref().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+    let app = require_exec!(
+        world.gui_state.app.as_ref(),
+        "missing open desktop workspace app"
+    );
     let snap = app.status_bar_snapshot();
-    if snap.connected_agent_count != target_count {
-        return Err(StepError::Assertion(format!(
-            "expected server setup to have {target_count} active connection(s), got {}",
-            snap.connected_agent_count
-        )));
-    }
+    ensure_step!(
+        snap.connected_agent_count == target_count,
+        "expected server setup to have {target_count} active connection(s), got {}",
+        snap.connected_agent_count
+    );
     world.gui_state.mcp_agent_status.last_snapshot = Some(snap);
     Ok(())
 }
@@ -651,18 +614,12 @@ fn when_disconnect_connected_agents(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let count = args.usize("count")?;
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-    let bound = app
-        .mcp_bound_addr()
-        .ok_or_else(|| StepError::Execution("MCP server is not running".to_string()))?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(
+        world.gui_state.app.as_mut(),
+        "missing open desktop workspace app"
+    );
+    let bound = require_exec!(app.mcp_bound_addr(), "MCP server is not running");
     let connect_addr = SocketAddr::from(([127, 0, 0, 1], bound.port()));
     let auth_token = world.gui_state.mcp_agent_status.auth_token.clone();
     let host_hdr = if auth_token.is_some() {
@@ -681,20 +638,17 @@ fn when_disconnect_connected_agents(
     }
 
     for _ in 0..count {
-        let Some(sess) = cap.active_sessions.pop() else {
-            return Err(StepError::MissingState("active_sessions".to_string()));
-        };
+        let sess = require_state!(cap.active_sessions.pop(), "active_sessions");
         let mut headers: Vec<(&str, &str)> = vec![("Mcp-Session-Id", sess.session_id.as_str())];
         if let Some(a) = auth_val.as_deref() {
             headers.push(("Authorization", a));
         }
         let (st_del, _, _) = send_http_mcp(connect_addr, "DELETE", &host_hdr, &headers, "")?;
-        if st_del != 204 {
-            return Err(StepError::Assertion(format!(
-                "expected DELETE /mcp HTTP 204 disconnecting '{}', got {st_del}",
-                sess.sanitized_name
-            )));
-        }
+        ensure_step!(
+            st_del == 204,
+            "expected DELETE /mcp HTTP 204 disconnecting '{}', got {st_del}",
+            sess.sanitized_name
+        );
     }
     cap.active_session_id = cap.active_sessions.last().map(|s| s.session_id.clone());
 
@@ -717,21 +671,21 @@ pub fn verify_status_bar_active_connections(
     bound_port: u16,
     expected_single_agent_name: Option<&str>,
 ) -> Result<(), StepError> {
-    if snap.connected_agent_count != expected_count {
-        return Err(StepError::Assertion(format!(
-            "expected bottom status bar to display {expected_count} active connection(s), got {} (state={:?}, label='{}')",
-            snap.connected_agent_count, snap.mcp_state, snap.mcp_pill_label
-        )));
-    }
+    ensure_step!(
+        snap.connected_agent_count == expected_count,
+        "expected bottom status bar to display {expected_count} active connection(s), got {} (state={:?}, label='{}')",
+        snap.connected_agent_count,
+        snap.mcp_state,
+        snap.mcp_pill_label
+    );
 
     match expected_count {
         0 => {
-            if !snap.mcp_state.is_listening() || snap.mcp_state.is_connected() {
-                return Err(StepError::Assertion(format!(
-                    "expected listening MCP pill state for 0 active connections, got {:?}",
-                    snap.mcp_state
-                )));
-            }
+            ensure_step!(
+                snap.mcp_state.is_listening() && !snap.mcp_state.is_connected(),
+                "expected listening MCP pill state for 0 active connections, got {:?}",
+                snap.mcp_state
+            );
             let expected_label = match &snap.mcp_state {
                 StatusBarMcpPillState::RunningLoopback { port, .. } if *port == bound_port => {
                     format!("MCP: 127.0.0.1:{bound_port}")
@@ -745,19 +699,17 @@ pub fn verify_status_bar_active_connections(
                     )));
                 }
             };
-            if snap.mcp_pill_label != expected_label
-                || !snap.mcp_tooltip.contains("Connected agents: 0")
-            {
-                return Err(StepError::Assertion(format!(
-                    "expected 0-connection pill '{expected_label}' with 'Connected agents: 0' tooltip, got label='{}' tooltip={:?}",
-                    snap.mcp_pill_label, snap.mcp_tooltip
-                )));
-            }
-            if !rendered_texts.iter().any(|t| t == &expected_label) {
-                return Err(StepError::Assertion(format!(
-                    "rendered status bar texts did not display '{expected_label}': {rendered_texts:?}"
-                )));
-            }
+            ensure_step!(
+                snap.mcp_pill_label == expected_label
+                    && snap.mcp_tooltip.contains("Connected agents: 0"),
+                "expected 0-connection pill '{expected_label}' with 'Connected agents: 0' tooltip, got label='{}' tooltip={:?}",
+                snap.mcp_pill_label,
+                snap.mcp_tooltip
+            );
+            ensure_step!(
+                rendered_texts.iter().any(|t| t == &expected_label),
+                "rendered status bar texts did not display '{expected_label}': {rendered_texts:?}"
+            );
         }
         1 => {
             let (is_network_auth, primary_label) = match &snap.mcp_state {
@@ -783,29 +735,23 @@ pub fn verify_status_bar_active_connections(
             }
             let auth_suffix = if is_network_auth { " [Auth]" } else { "" };
             let expected_label = format!("MCP: {primary_label} ({bound_port}){auth_suffix}");
-            if snap.mcp_pill_label != expected_label
-                || !snap.mcp_pill_label.is_ascii()
-                || snap.mcp_pill_label.contains("Agents")
-            {
-                return Err(StepError::Assertion(format!(
-                    "expected singular ASCII pill '{expected_label}', got '{}'",
-                    snap.mcp_pill_label
-                )));
-            }
-            if !rendered_texts.iter().any(|t| t == &expected_label) {
-                return Err(StepError::Assertion(format!(
-                    "rendered status bar texts did not display singular pill '{expected_label}': {rendered_texts:?}"
-                )));
-            }
-            if !snap
-                .mcp_tooltip
-                .contains("Embedded MCP Server connected (1 active,")
-            {
-                return Err(StepError::Assertion(format!(
-                    "expected tooltip header for 1 active connection, got {:?}",
-                    snap.mcp_tooltip
-                )));
-            }
+            ensure_step!(
+                snap.mcp_pill_label == expected_label
+                    && snap.mcp_pill_label.is_ascii()
+                    && !snap.mcp_pill_label.contains("Agents"),
+                "expected singular ASCII pill '{expected_label}', got '{}'",
+                snap.mcp_pill_label
+            );
+            ensure_step!(
+                rendered_texts.iter().any(|t| t == &expected_label),
+                "rendered status bar texts did not display singular pill '{expected_label}': {rendered_texts:?}"
+            );
+            ensure_step!(
+                snap.mcp_tooltip
+                    .contains("Embedded MCP Server connected (1 active,"),
+                "expected tooltip header for 1 active connection, got {:?}",
+                snap.mcp_tooltip
+            );
         }
         plural_count => {
             let is_network_auth = match &snap.mcp_state {
@@ -823,24 +769,21 @@ pub fn verify_status_bar_active_connections(
             };
             let auth_suffix = if is_network_auth { " [Auth]" } else { "" };
             let expected_label = format!("MCP: {plural_count} Agents ({bound_port}){auth_suffix}");
-            if snap.mcp_pill_label != expected_label || !snap.mcp_pill_label.is_ascii() {
-                return Err(StepError::Assertion(format!(
-                    "expected plural ASCII pill '{expected_label}', got '{}'",
-                    snap.mcp_pill_label
-                )));
-            }
-            if !rendered_texts.iter().any(|t| t == &expected_label) {
-                return Err(StepError::Assertion(format!(
-                    "rendered status bar texts did not display plural pill '{expected_label}': {rendered_texts:?}"
-                )));
-            }
+            ensure_step!(
+                snap.mcp_pill_label == expected_label && snap.mcp_pill_label.is_ascii(),
+                "expected plural ASCII pill '{expected_label}', got '{}'",
+                snap.mcp_pill_label
+            );
+            ensure_step!(
+                rendered_texts.iter().any(|t| t == &expected_label),
+                "rendered status bar texts did not display plural pill '{expected_label}': {rendered_texts:?}"
+            );
             let expected_header = format!("Embedded MCP Server connected ({plural_count} active,");
-            if !snap.mcp_tooltip.contains(&expected_header) {
-                return Err(StepError::Assertion(format!(
-                    "expected tooltip header '{expected_header}', got {:?}",
-                    snap.mcp_tooltip
-                )));
-            }
+            ensure_step!(
+                snap.mcp_tooltip.contains(&expected_header),
+                "expected tooltip header '{expected_header}', got {:?}",
+                snap.mcp_tooltip
+            );
         }
     }
 
@@ -857,11 +800,10 @@ pub fn verify_status_bar_sanitized_and_stable(
     status_bar_heights: &[f32],
     auth_token: Option<&str>,
 ) -> Result<(), StepError> {
-    if sessions.is_empty() {
-        return Err(StepError::Assertion(
-            "connected-agent sanitization check requires >= 1 tracked session".to_string(),
-        ));
-    }
+    ensure_step!(
+        !sessions.is_empty(),
+        "connected-agent sanitization check requires >= 1 tracked session"
+    );
     let single_name = if sessions.len() == 1 {
         Some(sessions[0].sanitized_name.as_str())
     } else {
@@ -875,25 +817,21 @@ pub fn verify_status_bar_sanitized_and_stable(
         single_name,
     )?;
 
-    if !snap
-        .mcp_tooltip
-        .bytes()
-        .all(|b| b == b'\n' || (0x20..=0x7E).contains(&b))
-    {
-        return Err(StepError::Assertion(format!(
-            "connected-agent hover tooltip must contain printable ASCII only: {:?}",
-            snap.mcp_tooltip
-        )));
-    }
+    ensure_step!(
+        snap.mcp_tooltip
+            .bytes()
+            .all(|b| b == b'\n' || (0x20..=0x7E).contains(&b)),
+        "connected-agent hover tooltip must contain printable ASCII only: {:?}",
+        snap.mcp_tooltip
+    );
 
     for sess in sessions {
         let detail = format!("{} {}", sess.sanitized_name, sess.sanitized_version);
-        if !snap.mcp_tooltip.contains(&detail) {
-            return Err(StepError::Assertion(format!(
-                "connected-agent hover tooltip missing sanitized details '{detail}': {:?}",
-                snap.mcp_tooltip
-            )));
-        }
+        ensure_step!(
+            snap.mcp_tooltip.contains(&detail),
+            "connected-agent hover tooltip missing sanitized details '{detail}': {:?}",
+            snap.mcp_tooltip
+        );
     }
 
     if let Some(token) = auth_token {
@@ -903,32 +841,30 @@ pub fn verify_status_bar_sanitized_and_stable(
             ("mcp_pill_label", snap.mcp_pill_label.as_str()),
             ("mcp_tooltip", snap.mcp_tooltip.as_str()),
         ] {
-            if text.contains(token) || text.contains(prefix) || text.contains(suffix) {
-                return Err(StepError::Assertion(format!(
-                    "bearer access token leaked into {surface}!"
-                )));
-            }
+            ensure_step!(
+                !text.contains(token) && !text.contains(prefix) && !text.contains(suffix),
+                "bearer access token leaked into {surface}!"
+            );
         }
     }
 
-    if status_bar_heights.len() < 4 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 4 status bar frames recorded for stability check, got {}",
-            status_bar_heights.len()
-        )));
-    }
+    ensure_step!(
+        status_bar_heights.len() >= 4,
+        "expected >= 4 status bar frames recorded for stability check, got {}",
+        status_bar_heights.len()
+    );
     let base = status_bar_heights[1];
-    if (base - STATUS_BAR_HEIGHT).abs() > 1.0 {
-        return Err(StepError::Assertion(format!(
-            "baseline status bar height {base:.2} px diverged from {STATUS_BAR_HEIGHT:.2} px by more than 1.0 px"
-        )));
-    }
+    ensure_approx_eq!(
+        base,
+        STATUS_BAR_HEIGHT,
+        1.0,
+        "baseline status bar height {base:.2} px diverged from {STATUS_BAR_HEIGHT:.2} px by more than 1.0 px"
+    );
     for (idx, &h) in status_bar_heights.iter().enumerate().skip(1) {
-        if (h - STATUS_BAR_HEIGHT).abs() > 1.0 || (h - base).abs() > 1.0 {
-            return Err(StepError::Assertion(format!(
-                "status bar height drifted on frame {idx} ({h:.2} px vs base {base:.2} px / target {STATUS_BAR_HEIGHT:.2} px)"
-            )));
-        }
+        ensure_step!(
+            (h - STATUS_BAR_HEIGHT).abs() <= 1.0 && (h - base).abs() <= 1.0,
+            "status bar height drifted on frame {idx} ({h:.2} px vs base {base:.2} px / target {STATUS_BAR_HEIGHT:.2} px)"
+        );
     }
     Ok(())
 }
@@ -945,12 +881,11 @@ pub fn verify_status_bar_plural_multi_agent(
     status_bar_heights: &[f32],
     auth_token: Option<&str>,
 ) -> Result<(), StepError> {
-    if sessions.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "plural multi-agent check requires >= 2 tracked sessions, got {}",
-            sessions.len()
-        )));
-    }
+    ensure_step!(
+        sessions.len() >= 2,
+        "plural multi-agent check requires >= 2 tracked sessions, got {}",
+        sessions.len()
+    );
     verify_status_bar_sanitized_and_stable(
         snap,
         rendered_texts,
@@ -968,19 +903,15 @@ fn then_status_bar_displays_active_connections(
     let expected_count = args.usize("count")?;
 
     if world.gui_state.app.is_some() {
-        let ctx = world
-            .gui_state
-            .app_ctx
-            .clone()
-            .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-        let app = world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-        if !app.is_mcp_server_running() {
-            return Err(StepError::Assertion(format!(
-                "expected MCP server to be running when asserting {expected_count} active connection(s)"
-            )));
-        }
+        let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+        let app = require_exec!(
+            world.gui_state.app.as_mut(),
+            "missing open desktop workspace app"
+        );
+        ensure_step!(
+            app.is_mcp_server_running(),
+            "expected MCP server to be running when asserting {expected_count} active connection(s)"
+        );
         let port = app
             .mcp_bound_addr()
             .map(|a| a.port())
@@ -1025,13 +956,8 @@ fn then_status_bar_displays_active_connections(
         }
     }
 
-    let port = cap
-        .bound_port
-        .ok_or_else(|| StepError::MissingState("bound_port".to_string()))?;
-    let snap = cap
-        .last_snapshot
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_snapshot".to_string()))?;
+    let port = require_state!(cap.bound_port, "bound_port");
+    let snap = require_state!(cap.last_snapshot.as_ref(), "last_snapshot");
     let single_name = if expected_count == 1 && cap.active_sessions.len() == 1 {
         Some(cap.active_sessions[0].sanitized_name.as_str())
     } else {
@@ -1051,13 +977,8 @@ fn then_connected_agent_details_sanitized_and_stable(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let cap = &world.gui_state.mcp_agent_status;
-    let port = cap
-        .bound_port
-        .ok_or_else(|| StepError::MissingState("bound_port".to_string()))?;
-    let snap = cap
-        .last_snapshot
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_snapshot".to_string()))?;
+    let port = require_state!(cap.bound_port, "bound_port");
+    let snap = require_state!(cap.last_snapshot.as_ref(), "last_snapshot");
     verify_status_bar_sanitized_and_stable(
         snap,
         &cap.last_rendered_texts,

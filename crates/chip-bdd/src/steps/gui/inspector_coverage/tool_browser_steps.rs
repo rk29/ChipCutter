@@ -567,11 +567,7 @@ fn given_browser_fixture_duplicated(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn undo_browser_fixture_delete(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let before_undo = app.project().setups[0].fixtures.len();
     let undone = app.undo_headless();
     let after_undo = app.project().setups[0].fixtures.len();
@@ -697,15 +693,13 @@ pub fn verify_tool_library_custom_and_profiles(
     cap: &ToolLibraryProfilesCapture,
 ) -> Result<(), StepError> {
     verify_modal_stability_report("tool_library_profiles", &cap.modal_stability)?;
-    if !cap.custom_cutter_created
-        || cap.profiles_switched_count < 10
-        || !cap.unit_and_spindle_dir_toggled
-        || !cap.thread_mill_sync_clicked
-    {
-        return Err(StepError::Assertion(format!(
-            "Tool Library custom/profiles verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.custom_cutter_created
+            && cap.profiles_switched_count >= 10
+            && cap.unit_and_spindle_dir_toggled
+            && cap.thread_mill_sync_clicked,
+        "Tool Library custom/profiles verification failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -714,11 +708,10 @@ pub fn verify_tool_library_undercut_templates(
     cap: &ToolLibraryProfilesCapture,
 ) -> Result<(), StepError> {
     verify_modal_stability_report("tool_library_undercuts", &cap.modal_stability)?;
-    if cap.undercut_templates_created < 3 {
-        return Err(StepError::Assertion(format!(
-            "Tool Library undercut starter templates verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.undercut_templates_created >= 3,
+        "Tool Library undercut starter templates verification failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -754,12 +747,7 @@ fn then_verify_tool_library_modal_stability(world: &mut BddWorld) -> Result<(), 
     {
         return verify_modal_stability_report("tool_library_guard", &cap.modal_stability);
     }
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .tool_library
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tool_library_modal_stability".to_string()))?;
+    let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
     verify_modal_stability_report("tool-library", &cap.stability)
 }
 
@@ -776,16 +764,14 @@ fn then_verify_tool_library_scope_activated(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let scope: ToolLibraryScopeChoice = args.param("scope")?;
-    if !world
-        .gui_state
-        .inspector_coverage
-        .tool_library_scopes_switched
-        .contains(&scope)
-    {
-        return Err(StepError::Assertion(format!(
-            "Tool Library scope filter {scope:?} was not activated"
-        )));
-    }
+    ensure_step!(
+        world
+            .gui_state
+            .inspector_coverage
+            .tool_library_scopes_switched
+            .contains(&scope),
+        "Tool Library scope filter {scope:?} was not activated"
+    );
     Ok(())
 }
 
@@ -793,11 +779,10 @@ fn then_verify_tool_library_scope_activated(
 pub fn verify_tool_library_no_matching_tools(
     cap: &ToolLibraryFiltersAndGuardCapture,
 ) -> Result<(), StepError> {
-    if !cap.no_matching_tools_displayed {
-        return Err(StepError::Assertion(format!(
-            "expected No matching tools display: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.no_matching_tools_displayed,
+        "expected No matching tools display: {cap:?}"
+    );
     Ok(())
 }
 
@@ -805,11 +790,10 @@ pub fn verify_tool_library_no_matching_tools(
 pub fn verify_tool_library_search_query_empty(
     cap: &ToolLibraryFiltersAndGuardCapture,
 ) -> Result<(), StepError> {
-    if !cap.search_query_currently_empty {
-        return Err(StepError::Assertion(format!(
-            "expected empty Tool Library search query: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.search_query_currently_empty,
+        "expected empty Tool Library search query: {cap:?}"
+    );
     Ok(())
 }
 
@@ -817,11 +801,10 @@ pub fn verify_tool_library_search_query_empty(
 pub fn verify_tool_library_machine_scope_switched(
     cap: &ToolLibraryFiltersAndGuardCapture,
 ) -> Result<(), StepError> {
-    if !cap.machine_scope_switched {
-        return Err(StepError::Assertion(format!(
-            "expected Tool Library active machine switch: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.machine_scope_switched,
+        "expected Tool Library active machine switch: {cap:?}"
+    );
     Ok(())
 }
 
@@ -829,12 +812,12 @@ pub fn verify_tool_library_machine_scope_switched(
 pub fn verify_tool_library_global_count_increased(
     cap: &ToolLibraryFiltersAndGuardCapture,
 ) -> Result<(), StepError> {
-    if cap.global_tool_count_after != cap.global_tool_count_before + 1 {
-        return Err(StepError::Assertion(format!(
-            "expected global tool count +1 ({} -> {}): {cap:?}",
-            cap.global_tool_count_before, cap.global_tool_count_after
-        )));
-    }
+    ensure_step!(
+        cap.global_tool_count_after == cap.global_tool_count_before + 1,
+        "expected global tool count +1 ({} -> {}): {cap:?}",
+        cap.global_tool_count_before,
+        cap.global_tool_count_after
+    );
     Ok(())
 }
 
@@ -842,12 +825,12 @@ pub fn verify_tool_library_global_count_increased(
 pub fn verify_tool_library_presets_gained(
     cap: &ToolLibraryFiltersAndGuardCapture,
 ) -> Result<(), StepError> {
-    if cap.preset_count_after < cap.preset_count_before + 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 material presets added ({} -> {}): {cap:?}",
-            cap.preset_count_before, cap.preset_count_after
-        )));
-    }
+    ensure_step!(
+        cap.preset_count_after >= cap.preset_count_before + 2,
+        "expected >= 2 material presets added ({} -> {}): {cap:?}",
+        cap.preset_count_before,
+        cap.preset_count_after
+    );
     Ok(())
 }
 
@@ -855,11 +838,10 @@ pub fn verify_tool_library_presets_gained(
 pub fn verify_tool_library_preset_mist_and_optimal_load(
     cap: &ToolLibraryFiltersAndGuardCapture,
 ) -> Result<(), StepError> {
-    if !cap.preset_mist_and_optimal_load_enabled {
-        return Err(StepError::Assertion(format!(
-            "expected Mist coolant & Optimal Load enabled: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.preset_mist_and_optimal_load_enabled,
+        "expected Mist coolant & Optimal Load enabled: {cap:?}"
+    );
     Ok(())
 }
 
@@ -867,12 +849,12 @@ pub fn verify_tool_library_preset_mist_and_optimal_load(
 pub fn verify_tool_library_preset_count_decreased(
     cap: &ToolLibraryFiltersAndGuardCapture,
 ) -> Result<(), StepError> {
-    if cap.preset_count_after + 1 != cap.preset_count_before {
-        return Err(StepError::Assertion(format!(
-            "expected preset count -1 ({} -> {}): {cap:?}",
-            cap.preset_count_before, cap.preset_count_after
-        )));
-    }
+    ensure_step!(
+        cap.preset_count_after + 1 == cap.preset_count_before,
+        "expected preset count -1 ({} -> {}): {cap:?}",
+        cap.preset_count_before,
+        cap.preset_count_after
+    );
     Ok(())
 }
 
@@ -880,11 +862,10 @@ pub fn verify_tool_library_preset_count_decreased(
 pub fn verify_tool_library_in_use_confirm_prompt(
     cap: &ToolLibraryFiltersAndGuardCapture,
 ) -> Result<(), StepError> {
-    if !cap.in_use_confirm_prompt_displayed {
-        return Err(StepError::Assertion(format!(
-            "expected in-use cutter confirmation prompt: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.in_use_confirm_prompt_displayed,
+        "expected in-use cutter confirmation prompt: {cap:?}"
+    );
     Ok(())
 }
 
@@ -892,11 +873,10 @@ pub fn verify_tool_library_in_use_confirm_prompt(
 pub fn verify_tool_library_in_use_remains_global(
     cap: &ToolLibraryFiltersAndGuardCapture,
 ) -> Result<(), StepError> {
-    if !cap.target_tool_in_global_library {
-        return Err(StepError::Assertion(format!(
-            "expected in-use custom cutter to remain in global library: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.target_tool_in_global_library,
+        "expected in-use custom cutter to remain in global library: {cap:?}"
+    );
     Ok(())
 }
 
@@ -904,11 +884,10 @@ pub fn verify_tool_library_in_use_remains_global(
 pub fn verify_tool_library_in_use_absent_global(
     cap: &ToolLibraryFiltersAndGuardCapture,
 ) -> Result<(), StepError> {
-    if cap.target_tool_in_global_library {
-        return Err(StepError::Assertion(format!(
-            "expected in-use custom cutter to be absent from global library: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        !cap.target_tool_in_global_library,
+        "expected in-use custom cutter to be absent from global library: {cap:?}"
+    );
     Ok(())
 }
 
@@ -916,11 +895,10 @@ pub fn verify_tool_library_in_use_absent_global(
 pub fn verify_tool_library_embedded_copy_retained(
     cap: &ToolLibraryFiltersAndGuardCapture,
 ) -> Result<(), StepError> {
-    if !cap.target_tool_in_project_library {
-        return Err(StepError::Assertion(format!(
-            "expected embedded project copy of custom cutter to be retained: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.target_tool_in_project_library,
+        "expected embedded project copy of custom cutter to be retained: {cap:?}"
+    );
     Ok(())
 }
 
@@ -930,18 +908,16 @@ pub fn verify_tool_library_filters_and_guard(
     cap: &ToolLibraryFiltersAndGuardCapture,
 ) -> Result<(), StepError> {
     verify_modal_stability_report("tool_library_guard", &cap.modal_stability)?;
-    if !cap.search_and_clear_filter_worked
-        || !cap.machine_scope_switched
-        || !cap.builtin_cloned_and_duplicated
-        || !cap.presets_generated_edited_and_deleted
-        || !cap.synced_into_project
-        || !cap.in_use_delete_guard_cancel_and_confirm_worked
-        || cap.scopes_exercised.len() < 3
-    {
-        return Err(StepError::Assertion(format!(
-            "Tool Library filters/guard composite verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.search_and_clear_filter_worked
+            && cap.machine_scope_switched
+            && cap.builtin_cloned_and_duplicated
+            && cap.presets_generated_edited_and_deleted
+            && cap.synced_into_project
+            && cap.in_use_delete_guard_cancel_and_confirm_worked
+            && cap.scopes_exercised.len() >= 3,
+        "Tool Library filters/guard composite verification failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1028,11 +1004,10 @@ pub fn verify_browser_non_setup_category(
         BrowserNodeMenuCategoryParam::KeepOut => cap.keepout_suppressed_applied_duplicated_deleted,
         BrowserNodeMenuCategoryParam::Tools => cap.tools_edited_and_unused_pruned,
     };
-    if !ok || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Project Browser {category:?} context menu verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        ok && cap.frames_audited >= 2,
+        "Project Browser {category:?} context menu verification failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1049,12 +1024,11 @@ pub fn verify_browser_non_setup_menus(cap: &BrowserNonSetupMenusCapture) -> Resu
     ] {
         verify_browser_non_setup_category(cap, cat)?;
     }
-    if cap.frames_audited < 10 {
-        return Err(StepError::Assertion(format!(
-            "Project Browser non-setup frames_audited too low: {}",
-            cap.frames_audited
-        )));
-    }
+    ensure_step!(
+        cap.frames_audited >= 10,
+        "Project Browser non-setup frames_audited too low: {}",
+        cap.frames_audited
+    );
     Ok(())
 }
 
@@ -1068,32 +1042,30 @@ fn then_verify_browser_non_setup_category(
 
 fn then_verify_browser_non_setup_count_decreased(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = browser_non_setup_cap(world)?;
-    if cap.count_after + 1 != cap.count_before || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected Project Browser item count -1 ({} -> {}): {cap:?}",
-            cap.count_before, cap.count_after
-        )));
-    }
+    ensure_step!(
+        cap.count_after + 1 == cap.count_before && cap.frames_audited >= 2,
+        "expected Project Browser item count -1 ({} -> {}): {cap:?}",
+        cap.count_before,
+        cap.count_after
+    );
     Ok(())
 }
 
 fn then_verify_browser_sketch_visible(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = browser_non_setup_cap(world)?;
-    if !cap.sketch_currently_visible || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected LayoutSketchA currently visible: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.sketch_currently_visible && cap.frames_audited >= 2,
+        "expected LayoutSketchA currently visible: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_browser_keepout_unsuppressed(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = browser_non_setup_cap(world)?;
-    if cap.keepout_currently_suppressed || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected ClampKeepOutA currently unsuppressed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        !cap.keepout_currently_suppressed && cap.frames_audited >= 2,
+        "expected ClampKeepOutA currently unsuppressed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1114,11 +1086,10 @@ pub fn verify_browser_setup_category(
         }
         BrowserSetupMenuCategoryParam::Fixture => cap.fixture_suppress_dup_reorder_delete_worked,
     };
-    if !ok || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Project Browser {category:?} context menu verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        ok && cap.frames_audited >= 2,
+        "Project Browser {category:?} context menu verification failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1126,11 +1097,10 @@ pub fn verify_browser_setup_category(
 pub fn verify_browser_fixture_delete_undo(
     cap: &BrowserSetupOpsFixtureMenusCapture,
 ) -> Result<(), StepError> {
-    if !cap.fixture_suppress_dup_reorder_delete_worked || !cap.undo_restored_browser_mutation {
-        return Err(StepError::Assertion(format!(
-            "Project Browser fixture deletion Undo verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.fixture_suppress_dup_reorder_delete_worked && cap.undo_restored_browser_mutation,
+        "Project Browser fixture deletion Undo verification failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1147,12 +1117,11 @@ pub fn verify_browser_setup_ops_fixture_menus(
         verify_browser_setup_category(cap, cat)?;
     }
     verify_browser_fixture_delete_undo(cap)?;
-    if cap.frames_audited < 10 {
-        return Err(StepError::Assertion(format!(
-            "Project Browser setup/op/fixture frames_audited too low: {}",
-            cap.frames_audited
-        )));
-    }
+    ensure_step!(
+        cap.frames_audited >= 10,
+        "Project Browser setup/op/fixture frames_audited too low: {}",
+        cap.frames_audited
+    );
     Ok(())
 }
 
@@ -1166,32 +1135,30 @@ fn then_verify_browser_setup_category(
 
 fn then_verify_browser_setup_count_decreased(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = browser_setup_cap(world)?;
-    if cap.count_after + 1 != cap.count_before || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected Project Browser setup-hierarchy count -1 ({} -> {}): {cap:?}",
-            cap.count_before, cap.count_after
-        )));
-    }
+    ensure_step!(
+        cap.count_after + 1 == cap.count_before && cap.frames_audited >= 2,
+        "expected Project Browser setup-hierarchy count -1 ({} -> {}): {cap:?}",
+        cap.count_before,
+        cap.count_after
+    );
     Ok(())
 }
 
 fn then_verify_browser_op_unsuppressed(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = browser_setup_cap(world)?;
-    if cap.operation_currently_suppressed || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected FaceOpAlpha currently unsuppressed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        !cap.operation_currently_suppressed && cap.frames_audited >= 2,
+        "expected FaceOpAlpha currently unsuppressed: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_browser_fixture_enabled(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = browser_setup_cap(world)?;
-    if !cap.fixture_currently_enabled || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected ToeClampAlpha currently enabled: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.fixture_currently_enabled && cap.frames_audited >= 2,
+        "expected ToeClampAlpha currently enabled: {cap:?}"
+    );
     Ok(())
 }
 

@@ -161,17 +161,8 @@ fn run_p46_gui(
     req: PartPlacementGuiRequest,
 ) -> Result<PartPlacementGuiOutcome, StepError> {
     world.require_gui("p46_gui")?;
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("gui_state.app_ctx".into()))?
-        .clone();
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("gui_state.app".into()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.as_ref(), "gui_state.app_ctx").clone();
+    let app = require_state!(world.gui_state.app.as_mut(), "gui_state.app");
     let out = world.driver.part_placement_gui_execute(app, &ctx, req)?;
     world.mark_driver_exercised();
     Ok(out)
@@ -217,13 +208,12 @@ pub(crate) fn verify_gizmo_mode_state(
     else {
         return Err(StepError::MissingState("gui_gizmo_mode_outcome".into()));
     };
-    if *enabled != expect_enabled
-        || (expect_enabled && (*is_translate != expect_translate || *is_rotate != expect_rotate))
-    {
-        return Err(StepError::Assertion(format!(
-            "gizmo current state mismatch: got enabled={enabled} translate={is_translate} rotate={is_rotate}, expected enabled={expect_enabled} translate={expect_translate} rotate={expect_rotate}"
-        )));
-    }
+    ensure_step!(
+        *enabled == expect_enabled
+            && !(expect_enabled
+                && (*is_translate != expect_translate || *is_rotate != expect_rotate)),
+        "gizmo current state mismatch: got enabled={enabled} translate={is_translate} rotate={is_rotate}, expected enabled={expect_enabled} translate={expect_translate} rotate={expect_rotate}"
+    );
     Ok(())
 }
 
@@ -235,14 +225,11 @@ pub(crate) fn verify_gizmo_toggle_and_escape(
     let Some((t, r)) = activated else {
         return Err(StepError::MissingState("gui_activated_outcome".into()));
     };
-    let Some(e) = dismissed else {
-        return Err(StepError::MissingState("gui_dismissed_outcome".into()));
-    };
-    if !t || !r || !e {
-        return Err(StepError::Assertion(format!(
-            "gizmo shortcut sequence failed: translate={t}, rotate={r}, escape_dismissed={e}"
-        )));
-    }
+    let e = require_state!(dismissed, "gui_dismissed_outcome");
+    ensure_step!(
+        t && r && e,
+        "gizmo shortcut sequence failed: translate={t}, rotate={r}, escape_dismissed={e}"
+    );
     Ok(())
 }
 
@@ -319,43 +306,37 @@ pub(crate) fn verify_single_snapped_drag(
     else {
         return Err(StepError::MissingState("gui_drag_outcome".into()));
     };
-    if *handle != expected_handle {
-        return Err(StepError::Assertion(format!(
-            "dragged handle mismatch: expected {expected_handle:?}, got {handle:?}"
-        )));
-    }
+    ensure_step!(
+        *handle == expected_handle,
+        "dragged handle mismatch: expected {expected_handle:?}, got {handle:?}"
+    );
     match expected_handle {
         GizmoDragHandleParam::AxialX => {
             let dx = post[0] - pre[0];
-            if dx.abs() < snap_step_mm - GUI_TOL || !is_snapped_multiple(dx, snap_step_mm) {
-                return Err(StepError::Assertion(format!(
-                    "axial X drag did not move by snapped increment ({snap_step_mm} mm): pre={pre:?}, post={post:?}"
-                )));
-            }
+            ensure_step!(
+                dx.abs() >= snap_step_mm - GUI_TOL && is_snapped_multiple(dx, snap_step_mm),
+                "axial X drag did not move by snapped increment ({snap_step_mm} mm): pre={pre:?}, post={post:?}"
+            );
         }
         GizmoDragHandleParam::PlanarXz => {
             let dx = post[0] - pre[0];
             let dz = post[2] - pre[2];
-            if dz.abs() < snap_step_mm - GUI_TOL
-                || !is_snapped_multiple(dx, snap_step_mm)
-                || !is_snapped_multiple(dz, snap_step_mm)
-            {
-                return Err(StepError::Assertion(format!(
-                    "planar XZ drag did not move by snapped increment on XZ: pre={pre:?}, post={post:?}"
-                )));
-            }
+            ensure_step!(
+                dz.abs() >= snap_step_mm - GUI_TOL
+                    && is_snapped_multiple(dx, snap_step_mm)
+                    && is_snapped_multiple(dz, snap_step_mm),
+                "planar XZ drag did not move by snapped increment on XZ: pre={pre:?}, post={post:?}"
+            );
         }
         GizmoDragHandleParam::PlanarYz => {
             let dy = post[1] - pre[1];
             let dz = post[2] - pre[2];
-            if dy.abs() < snap_step_mm - GUI_TOL
-                || !is_snapped_multiple(dy, snap_step_mm)
-                || !is_snapped_multiple(dz, snap_step_mm)
-            {
-                return Err(StepError::Assertion(format!(
-                    "planar YZ drag did not move by snapped increment on YZ: pre={pre:?}, post={post:?}"
-                )));
-            }
+            ensure_step!(
+                dy.abs() >= snap_step_mm - GUI_TOL
+                    && is_snapped_multiple(dy, snap_step_mm)
+                    && is_snapped_multiple(dz, snap_step_mm),
+                "planar YZ drag did not move by snapped increment on YZ: pre={pre:?}, post={post:?}"
+            );
         }
     }
     Ok(())
@@ -378,36 +359,30 @@ pub(crate) fn verify_snapped_drag_only(
         return Err(StepError::MissingState("gui_drag_outcome".into()));
     };
     let dx_axial = axial[0] - pre[0];
-    if dx_axial.abs() < snap_step_mm - GUI_TOL || !is_snapped_multiple(dx_axial, snap_step_mm) {
-        return Err(StepError::Assertion(format!(
-            "axial X drag did not move by snapped increment ({snap_step_mm} mm): pre={pre:?}, axial={axial:?}"
-        )));
-    }
+    ensure_step!(
+        dx_axial.abs() >= snap_step_mm - GUI_TOL && is_snapped_multiple(dx_axial, snap_step_mm),
+        "axial X drag did not move by snapped increment ({snap_step_mm} mm): pre={pre:?}, axial={axial:?}"
+    );
     let dx_xz = xz[0] - pre[0];
     let dz_xz = xz[2] - pre[2];
-    if dz_xz.abs() < snap_step_mm - GUI_TOL
-        || !is_snapped_multiple(dx_xz, snap_step_mm)
-        || !is_snapped_multiple(dz_xz, snap_step_mm)
-    {
-        return Err(StepError::Assertion(format!(
-            "planar XZ drag did not move by snapped increment on XZ: pre={pre:?}, xz={xz:?}"
-        )));
-    }
+    ensure_step!(
+        dz_xz.abs() >= snap_step_mm - GUI_TOL
+            && is_snapped_multiple(dx_xz, snap_step_mm)
+            && is_snapped_multiple(dz_xz, snap_step_mm),
+        "planar XZ drag did not move by snapped increment on XZ: pre={pre:?}, xz={xz:?}"
+    );
     let dy_yz = yz[1] - pre[1];
     let dz_yz = yz[2] - pre[2];
-    if dy_yz.abs() < snap_step_mm - GUI_TOL
-        || !is_snapped_multiple(dy_yz, snap_step_mm)
-        || !is_snapped_multiple(dz_yz, snap_step_mm)
-    {
-        return Err(StepError::Assertion(format!(
-            "planar YZ drag did not move by snapped increment on YZ: pre={pre:?}, yz={yz:?}"
-        )));
-    }
-    if !*axial_undo_restored || !*planar_xz_undo_restored {
-        return Err(StepError::Assertion(format!(
-            "atomic single-step undo failed on prior gizmo drags: axial={axial_undo_restored}, xz={planar_xz_undo_restored}"
-        )));
-    }
+    ensure_step!(
+        dy_yz.abs() >= snap_step_mm - GUI_TOL
+            && is_snapped_multiple(dy_yz, snap_step_mm)
+            && is_snapped_multiple(dz_yz, snap_step_mm),
+        "planar YZ drag did not move by snapped increment on YZ: pre={pre:?}, yz={yz:?}"
+    );
+    ensure_step!(
+        *axial_undo_restored && *planar_xz_undo_restored,
+        "atomic single-step undo failed on prior gizmo drags: axial={axial_undo_restored}, xz={planar_xz_undo_restored}"
+    );
     Ok(())
 }
 
@@ -435,11 +410,12 @@ pub(crate) fn verify_snapped_drag_undo_only(
         ));
     };
     for k in 0..3 {
-        if (restored[k] - pre[k]).abs() > GUI_TOL {
-            return Err(StepError::Assertion(format!(
-                "undo did not restore axis {k}: pre={pre:?}, restored={restored:?}"
-            )));
-        }
+        ensure_approx_eq!(
+            restored[k],
+            pre[k],
+            GUI_TOL,
+            "undo did not restore axis {k}: pre={pre:?}, restored={restored:?}"
+        );
     }
     Ok(())
 }
@@ -495,17 +471,16 @@ pub(crate) fn verify_pivot_only(
     else {
         return Err(StepError::MissingState("gui_pivot_outcome".into()));
     };
-    if (pivot_part_center[2] - pivot_bottom_center[2]).abs() < 1.0 {
-        return Err(StepError::Assertion(format!(
-            "PartCenter Z ({:.2}) should differ from BottomCenter Z ({:.2})",
-            pivot_part_center[2], pivot_bottom_center[2]
-        )));
-    }
-    if pivot_wcs_origin.iter().any(|v| v.abs() > 1e-6) {
-        return Err(StepError::Assertion(format!(
-            "WcsOrigin pivot should be [0,0,0], got {pivot_wcs_origin:?}"
-        )));
-    }
+    ensure_step!(
+        (pivot_part_center[2] - pivot_bottom_center[2]).abs() >= 1.0,
+        "PartCenter Z ({:.2}) should differ from BottomCenter Z ({:.2})",
+        pivot_part_center[2],
+        pivot_bottom_center[2]
+    );
+    ensure_step!(
+        !pivot_wcs_origin.iter().any(|v| v.abs() > 1e-6),
+        "WcsOrigin pivot should be [0,0,0], got {pivot_wcs_origin:?}"
+    );
     Ok(())
 }
 
@@ -519,12 +494,11 @@ pub(crate) fn verify_grid_only(
     else {
         return Err(StepError::MissingState("gui_grid_outcome".into()));
     };
-    if *grid_row_count < 2 || grid_part_bounds.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected wrapped 2D grid (>= 2 rows, >= 2 parts), got rows={grid_row_count}, parts={}",
-            grid_part_bounds.len()
-        )));
-    }
+    ensure_step!(
+        *grid_row_count >= 2 && grid_part_bounds.len() >= 2,
+        "expected wrapped 2D grid (>= 2 rows, >= 2 parts), got rows={grid_row_count}, parts={}",
+        grid_part_bounds.len()
+    );
     let min_y = grid_part_bounds
         .iter()
         .map(|p| 0.5 * (p.min_mm[1] + p.max_mm[1]))
@@ -533,12 +507,11 @@ pub(crate) fn verify_grid_only(
         .iter()
         .map(|p| 0.5 * (p.min_mm[1] + p.max_mm[1]))
         .fold(f64::NEG_INFINITY, f64::max);
-    if (max_y - min_y) <= 1.0 {
-        return Err(StepError::Assertion(format!(
-            "2D grid must span multiple Y rows, got Y center span {:.3} mm",
-            max_y - min_y
-        )));
-    }
+    ensure_step!(
+        (max_y - min_y) > 1.0,
+        "2D grid must span multiple Y rows, got Y center span {:.3} mm",
+        max_y - min_y
+    );
     Ok(())
 }
 
@@ -585,34 +558,30 @@ pub(crate) fn verify_gizmo_viewport_capture(
     else {
         return Err(StepError::MissingState("gui_viewport_capture".into()));
     };
-    if *png_len == 0 || *width == 0 || *height == 0 {
-        return Err(StepError::Assertion("empty viewport PNG".into()));
-    }
-    if *non_bg_pixels < 100 || *unique_colors < 3 || *delta_vs_baseline_pixels == 0 {
-        return Err(StepError::Assertion(format!(
-            "viewport render appears blank or missing Translate gizmo delta: non_bg={non_bg_pixels}, colors={unique_colors}, delta={delta_vs_baseline_pixels}"
-        )));
-    }
-    if *rotate_delta_vs_baseline_pixels == 0 || *rotate_vs_translate_delta_pixels == 0 {
-        return Err(StepError::Assertion(format!(
-            "Rotate gizmo rings missing or identical to Translate capture: rot_vs_base={rotate_delta_vs_baseline_pixels}, rot_vs_trans={rotate_vs_translate_delta_pixels}"
-        )));
-    }
-    if *occluded_center_gizmo_pixels < 10 {
-        return Err(StepError::Assertion(format!(
-            "3D gizmo not visible through occluding solid part center: occluded_center_gizmo_pixels={occluded_center_gizmo_pixels}"
-        )));
-    }
-    if !*inspector_gizmo_controls_unclipped {
-        return Err(StepError::Assertion(
-            "3D gizmo controls clipped or missing in Setup Inspector".into(),
-        ));
-    }
-    if !*hud_readout_present || !*hud_rendered_texts_matched {
-        return Err(StepError::Assertion(format!(
-            "expected live gizmo drag HUD readout rendered in viewport overlay: present={hud_readout_present}, rendered={hud_rendered_texts_matched}"
-        )));
-    }
+    ensure_step!(
+        *png_len != 0 && *width != 0 && *height != 0,
+        "empty viewport PNG"
+    );
+    ensure_step!(
+        *non_bg_pixels >= 100 && *unique_colors >= 3 && *delta_vs_baseline_pixels != 0,
+        "viewport render appears blank or missing Translate gizmo delta: non_bg={non_bg_pixels}, colors={unique_colors}, delta={delta_vs_baseline_pixels}"
+    );
+    ensure_step!(
+        *rotate_delta_vs_baseline_pixels != 0 && *rotate_vs_translate_delta_pixels != 0,
+        "Rotate gizmo rings missing or identical to Translate capture: rot_vs_base={rotate_delta_vs_baseline_pixels}, rot_vs_trans={rotate_vs_translate_delta_pixels}"
+    );
+    ensure_step!(
+        *occluded_center_gizmo_pixels >= 10,
+        "3D gizmo not visible through occluding solid part center: occluded_center_gizmo_pixels={occluded_center_gizmo_pixels}"
+    );
+    ensure_step!(
+        *inspector_gizmo_controls_unclipped,
+        "3D gizmo controls clipped or missing in Setup Inspector"
+    );
+    ensure_step!(
+        *hud_readout_present && *hud_rendered_texts_matched,
+        "expected live gizmo drag HUD readout rendered in viewport overlay: present={hud_readout_present}, rendered={hud_rendered_texts_matched}"
+    );
     Ok(())
 }
 
@@ -634,11 +603,7 @@ fn when_open_and_adjust_vector_import_modal(
 ) -> Result<(), StepError> {
     let scale = args.var_num("scale")?;
     world.part_placement.gui_import_scale = scale;
-    let vector_path = world
-        .part_placement
-        .vector_file_path
-        .clone()
-        .ok_or_else(|| StepError::MissingState("vector_file_path".into()))?;
+    let vector_path = require_state!(world.part_placement.vector_file_path.clone());
     let out = run_p46_gui(
         world,
         PartPlacementGuiRequest::VectorImportPreview {
@@ -687,34 +652,29 @@ pub(crate) fn verify_vector_import_preview(
     else {
         return Err(StepError::MissingState("gui_import_preview".into()));
     };
-    if !*preview_group_bounds_rendered {
-        return Err(StepError::Assertion(
-            "VectorImportModal did not render updated 'Group Bounds:' preview text".into(),
-        ));
-    }
-    if (scaled_dims_mm.0 - base_dims_mm.0 * scale).abs() > GUI_TOL
-        || (scaled_dims_mm.1 - base_dims_mm.1 * scale).abs() > GUI_TOL
-    {
-        return Err(StepError::Assertion(format!(
-            "preview dims {:?} != base {:?} * {scale}",
-            scaled_dims_mm, base_dims_mm
-        )));
-    }
-    if centered_bbox_center[0].abs() > GUI_TOL || centered_bbox_center[1].abs() > GUI_TOL {
-        return Err(StepError::Assertion(format!(
-            "expected centered preview at (0,0), got {centered_bbox_center:?}"
-        )));
-    }
-    if *committed_sketch_count == 0
-        || (committed_bbox_dims_mm.0 - scaled_dims_mm.0).abs() > GUI_TOL
-        || (committed_bbox_dims_mm.1 - scaled_dims_mm.1).abs() > GUI_TOL
-        || committed_bbox_center[0].abs() > GUI_TOL
-        || committed_bbox_center[1].abs() > GUI_TOL
-    {
-        return Err(StepError::Assertion(format!(
-            "committed sketch did not match preview: count={committed_sketch_count}, dims={committed_bbox_dims_mm:?}, center={committed_bbox_center:?}"
-        )));
-    }
+    ensure_step!(
+        *preview_group_bounds_rendered,
+        "VectorImportModal did not render updated 'Group Bounds:' preview text"
+    );
+    ensure_step!(
+        (scaled_dims_mm.0 - base_dims_mm.0 * scale).abs() <= GUI_TOL
+            && (scaled_dims_mm.1 - base_dims_mm.1 * scale).abs() <= GUI_TOL,
+        "preview dims {:?} != base {:?} * {scale}",
+        scaled_dims_mm,
+        base_dims_mm
+    );
+    ensure_step!(
+        centered_bbox_center[0].abs() <= GUI_TOL && centered_bbox_center[1].abs() <= GUI_TOL,
+        "expected centered preview at (0,0), got {centered_bbox_center:?}"
+    );
+    ensure_step!(
+        *committed_sketch_count != 0
+            && (committed_bbox_dims_mm.0 - scaled_dims_mm.0).abs() <= GUI_TOL
+            && (committed_bbox_dims_mm.1 - scaled_dims_mm.1).abs() <= GUI_TOL
+            && committed_bbox_center[0].abs() <= GUI_TOL
+            && committed_bbox_center[1].abs() <= GUI_TOL,
+        "committed sketch did not match preview: count={committed_sketch_count}, dims={committed_bbox_dims_mm:?}, center={committed_bbox_center:?}"
+    );
     Ok(())
 }
 
@@ -756,16 +716,14 @@ pub(crate) fn verify_sketch_centered_at_origin(
     else {
         return Err(StepError::MissingState("gui_sketch_center".into()));
     };
-    if !*layer_bounds_rendered {
-        return Err(StepError::Assertion(
-            "Sketch Inspector expanded card did not render 'Layer Bounds:'".into(),
-        ));
-    }
-    if bbox_center[0].abs() >= 0.05 || bbox_center[1].abs() >= 0.05 {
-        return Err(StepError::Assertion(format!(
-            "expected centered sketch layer at (0,0), got {bbox_center:?}"
-        )));
-    }
+    ensure_step!(
+        *layer_bounds_rendered,
+        "Sketch Inspector expanded card did not render 'Layer Bounds:'"
+    );
+    ensure_step!(
+        bbox_center[0].abs() < 0.05 && bbox_center[1].abs() < 0.05,
+        "expected centered sketch layer at (0,0), got {bbox_center:?}"
+    );
     Ok(())
 }
 
@@ -807,16 +765,14 @@ pub(crate) fn verify_sketch_inspector_bbox_updated(
     else {
         return Err(StepError::MissingState("gui_sketch_transform".into()));
     };
-    if !*layer_bounds_rendered {
-        return Err(StepError::Assertion(
-            "Sketch Inspector expanded card did not render 'Layer Bounds:'".into(),
-        ));
-    }
-    if pre_bbox_min == post_bbox_min && pre_bbox_max == post_bbox_max {
-        return Err(StepError::Assertion(
-            "sketch bounding box did not change after group transform".into(),
-        ));
-    }
+    ensure_step!(
+        *layer_bounds_rendered,
+        "Sketch Inspector expanded card did not render 'Layer Bounds:'"
+    );
+    ensure_step!(
+        !(pre_bbox_min == post_bbox_min && pre_bbox_max == post_bbox_max),
+        "sketch bounding box did not change after group transform"
+    );
     Ok(())
 }
 
@@ -829,11 +785,10 @@ pub(crate) fn verify_sketch_dependent_ops_dirty(
     else {
         return Err(StepError::MissingState("gui_sketch_transform".into()));
     };
-    if !*dependent_op_dirty {
-        return Err(StepError::Assertion(
-            "expected dependent CAM operation marked dirty after sketch layer transform".into(),
-        ));
-    }
+    ensure_step!(
+        *dependent_op_dirty,
+        "expected dependent CAM operation marked dirty after sketch layer transform"
+    );
     Ok(())
 }
 
@@ -851,16 +806,14 @@ pub(crate) fn verify_sketch_inspector_transform_only(
     else {
         return Err(StepError::MissingState("gui_sketch_transform".into()));
     };
-    if !*center_origin_verified {
-        return Err(StepError::Assertion(
-            "Sketch Inspector 'Center at Origin' button did not center sketch layer".into(),
-        ));
-    }
-    if !*redo_restored_post_bbox {
-        return Err(StepError::Assertion(
-            "Sketch Inspector redo did not restore post-transform sketch bounding box".into(),
-        ));
-    }
+    ensure_step!(
+        *center_origin_verified,
+        "Sketch Inspector 'Center at Origin' button did not center sketch layer"
+    );
+    ensure_step!(
+        *redo_restored_post_bbox,
+        "Sketch Inspector redo did not restore post-transform sketch bounding box"
+    );
     Ok(())
 }
 
@@ -885,13 +838,11 @@ pub(crate) fn verify_sketch_inspector_undo_only(
         return Err(StepError::MissingState("undo_restored sketch bbox".into()));
     };
     for k in 0..2 {
-        if (u_min[k] - pre_bbox_min[k]).abs() > GUI_TOL
-            || (u_max[k] - pre_bbox_max[k]).abs() > GUI_TOL
-        {
-            return Err(StepError::Assertion(format!(
-                "undo did not restore sketch bbox: pre=({pre_bbox_min:?},{pre_bbox_max:?}), undo=({u_min:?},{u_max:?})"
-            )));
-        }
+        ensure_step!(
+            (u_min[k] - pre_bbox_min[k]).abs() <= GUI_TOL
+                && (u_max[k] - pre_bbox_max[k]).abs() <= GUI_TOL,
+            "undo did not restore sketch bbox: pre=({pre_bbox_min:?},{pre_bbox_max:?}), undo=({u_min:?},{u_max:?})"
+        );
     }
     Ok(())
 }
@@ -941,19 +892,17 @@ pub(crate) fn verify_vector_import_dialog_stability(
     else {
         return Err(StepError::MissingState("gui_stability".into()));
     };
-    if import_modal_stability.max_width_drift_px > 1.0
-        || import_modal_stability.max_height_drift_px > 1.0
-    {
-        return Err(StepError::Assertion(format!(
-            "2D import modal drifted: dw={:.2}, dh={:.2}",
-            import_modal_stability.max_width_drift_px, import_modal_stability.max_height_drift_px
-        )));
-    }
-    if !exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "exotic glyph violations: {exotic_glyph_violations:?}"
-        )));
-    }
+    ensure_step!(
+        import_modal_stability.max_width_drift_px <= 1.0
+            && import_modal_stability.max_height_drift_px <= 1.0,
+        "2D import modal drifted: dw={:.2}, dh={:.2}",
+        import_modal_stability.max_width_drift_px,
+        import_modal_stability.max_height_drift_px
+    );
+    ensure_step!(
+        exotic_glyph_violations.is_empty(),
+        "exotic glyph violations: {exotic_glyph_violations:?}"
+    );
     Ok(())
 }
 
@@ -968,20 +917,17 @@ pub(crate) fn verify_sketch_inspector_stability(
     else {
         return Err(StepError::MissingState("gui_stability".into()));
     };
-    if sketch_inspector_texts.is_empty()
-        || !sketch_inspector_texts
-            .iter()
-            .any(|t| t.contains("Layer Bounds:"))
-    {
-        return Err(StepError::Assertion(
-            "Sketch Inspector stability check did not render expanded 'Layer Bounds:' card".into(),
-        ));
-    }
-    if !exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "exotic glyph violations: {exotic_glyph_violations:?}"
-        )));
-    }
+    ensure_step!(
+        !sketch_inspector_texts.is_empty()
+            && sketch_inspector_texts
+                .iter()
+                .any(|t| t.contains("Layer Bounds:")),
+        "Sketch Inspector stability check did not render expanded 'Layer Bounds:' card"
+    );
+    ensure_step!(
+        exotic_glyph_violations.is_empty(),
+        "exotic glyph violations: {exotic_glyph_violations:?}"
+    );
     Ok(())
 }
 

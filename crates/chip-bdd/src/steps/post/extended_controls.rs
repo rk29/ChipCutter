@@ -216,32 +216,28 @@ fn given_setup_uses_rotary_post_profile_with_unwind(
 /// Verifies built-in `carvera` 3-axis G-code emits valid headers, `T# M6`, `<= 80`-char lines,
 /// safe `G28` + `M2` park/end, and zero `G53` machine-coordinate retracts.
 pub fn verify_carvera_3axis_gcode(files: &[PostOutputFile]) -> Result<(), StepError> {
-    if files.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "carvera 3-axis post expected 1 file, got {}",
-            files.len()
-        )));
-    }
+    ensure_step!(
+        files.len() == 1,
+        "carvera 3-axis post expected 1 file, got {}",
+        files.len()
+    );
     let f = &files[0];
-    if f.max_line_chars > 80 {
-        return Err(StepError::Assertion(format!(
-            "carvera 3-axis line length {} exceeds 80 chars",
-            f.max_line_chars
-        )));
-    }
+    ensure_step!(
+        f.max_line_chars <= 80,
+        "carvera 3-axis line length {} exceeds 80 chars",
+        f.max_line_chars
+    );
     let nc = &f.content;
     for required in ["G90 G94 G17 G21", "G54", "M6", "G28", "M2"] {
-        if !nc.contains(required) {
-            return Err(StepError::Assertion(format!(
-                "carvera 3-axis G-code missing required token '{required}'"
-            )));
-        }
+        ensure_step!(
+            nc.contains(required),
+            "carvera 3-axis G-code missing required token '{required}'"
+        );
     }
-    if nc.contains("G53") {
-        return Err(StepError::Assertion(
-            "carvera 3-axis G-code must not emit G53 machine-coordinate retracts".to_string(),
-        ));
-    }
+    ensure_step!(
+        !nc.contains("G53"),
+        "carvera 3-axis G-code must not emit G53 machine-coordinate retracts"
+    );
     Ok(())
 }
 
@@ -252,39 +248,35 @@ pub fn verify_carvera_4axis_unwind_mode_gcode(
     files: &[PostOutputFile],
     mode: RotaryUnwindChoice,
 ) -> Result<(), StepError> {
-    if files.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "carvera_4axis expected 1 posted file for {mode:?}, got {}",
-            files.len()
-        )));
-    }
+    ensure_step!(
+        files.len() == 1,
+        "carvera_4axis expected 1 posted file for {mode:?}, got {}",
+        files.len()
+    );
     let f4 = &files[0];
-    if f4.max_line_chars > 80 {
-        return Err(StepError::Assertion(format!(
-            "carvera_4axis line length {} exceeds 80 chars",
-            f4.max_line_chars
-        )));
-    }
+    ensure_step!(
+        f4.max_line_chars <= 80,
+        "carvera_4axis line length {} exceeds 80 chars",
+        f4.max_line_chars
+    );
     let nc = &f4.content;
-    if nc.contains("G53") {
-        return Err(StepError::Assertion(
-            "carvera_4axis must not emit G53".to_string(),
-        ));
-    }
-    let g93_pos = nc.find("G93").ok_or_else(|| {
-        StepError::Assertion("carvera_4axis missing G93 inverse-time feed".to_string())
-    })?;
-    let g94_pos = nc.rfind("G94").ok_or_else(|| {
-        StepError::Assertion("carvera_4axis missing G94 feed-per-minute restore".to_string())
-    })?;
-    let g28_pos = nc.rfind("G28").ok_or_else(|| {
-        StepError::Assertion("carvera_4axis missing G28 safe park retract".to_string())
-    })?;
-    if !(g93_pos < g94_pos && g94_pos < g28_pos) {
-        return Err(StepError::Assertion(format!(
-            "carvera_4axis must restore G94 after G93 and before G28 retract (g93={g93_pos}, g94={g94_pos}, g28={g28_pos})"
-        )));
-    }
+    ensure_step!(!nc.contains("G53"), "carvera_4axis must not emit G53");
+    let g93_pos = require_step!(
+        nc.find("G93"),
+        "carvera_4axis missing G93 inverse-time feed"
+    );
+    let g94_pos = require_step!(
+        nc.rfind("G94"),
+        "carvera_4axis missing G94 feed-per-minute restore"
+    );
+    let g28_pos = require_step!(
+        nc.rfind("G28"),
+        "carvera_4axis missing G28 safe park retract"
+    );
+    ensure_step!(
+        g93_pos < g94_pos && g94_pos < g28_pos,
+        "carvera_4axis must restore G94 after G93 and before G28 retract (g93={g93_pos}, g94={g94_pos}, g28={g28_pos})"
+    );
 
     let mut a_angles = Vec::new();
     for raw in nc.lines() {
@@ -303,33 +295,29 @@ pub fn verify_carvera_4axis_unwind_mode_gcode(
 
     match mode {
         RotaryUnwindChoice::Continuous => {
-            if a_angles.is_empty() {
-                return Err(StepError::Assertion(
-                    "continuous carvera_4axis emitted zero rotary A moves".to_string(),
-                ));
-            }
+            ensure_step!(
+                !a_angles.is_empty(),
+                "continuous carvera_4axis emitted zero rotary A moves"
+            );
         }
         RotaryUnwindChoice::Modulo0To360 => {
-            if a_angles.len() < 3 {
-                return Err(StepError::Assertion(format!(
-                    "modulo-0-to-360 carvera_4axis expected >= 3 rotary A moves, got {}",
-                    a_angles.len()
-                )));
-            }
+            ensure_step!(
+                a_angles.len() >= 3,
+                "modulo-0-to-360 carvera_4axis expected >= 3 rotary A moves, got {}",
+                a_angles.len()
+            );
             for &(a_val, raw) in &a_angles {
-                if !(-1e-6..360.0 + 1e-6).contains(&a_val) {
-                    return Err(StepError::Assertion(format!(
-                        "modulo-0-to-360 carvera_4axis emitted out-of-range angle A{a_val:.3} on `{raw}`"
-                    )));
-                }
+                ensure_step!(
+                    (-1e-6..360.0 + 1e-6).contains(&a_val),
+                    "modulo-0-to-360 carvera_4axis emitted out-of-range angle A{a_val:.3} on `{raw}`"
+                );
             }
         }
         RotaryUnwindChoice::WrapShortestPath => {
-            if a_angles.is_empty() {
-                return Err(StepError::Assertion(
-                    "wrap-shortest-path carvera_4axis emitted zero rotary A moves".to_string(),
-                ));
-            }
+            ensure_step!(
+                !a_angles.is_empty(),
+                "wrap-shortest-path carvera_4axis emitted zero rotary A moves"
+            );
         }
     }
     Ok(())
@@ -364,11 +352,12 @@ fn then_posted_carvera_4axis_satisfies_unwind_mode(
 
 fn given_wear_comp_vertical_arc_contour_ops(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let setup_id = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .map(|s| s.id.clone())
+    );
 
     let flat_dry = flat_endmill("ctx_p10_flat_dry", 3, 6.0)
         .coolant(CoolantMode::Disabled)
@@ -486,9 +475,7 @@ fn given_coolant_and_canned_cycle_drilling_ops(world: &mut BddWorld) -> Result<(
         .build();
 
     let hole_sels = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let project = world.require_project()?;
         project.setups[setup_idx].operations[op_idx]
             .selections
             .clone()
@@ -558,14 +545,8 @@ fn given_coolant_and_canned_cycle_drilling_ops(world: &mut BddWorld) -> Result<(
 }
 
 fn when_post_extended_controls_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -604,13 +585,8 @@ fn when_post_extended_controls_profile(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn when_attempt_post_unsupported_extended_wcs(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let project = world.require_project()?;
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -642,45 +618,41 @@ fn when_attempt_post_unsupported_extended_wcs(world: &mut BddWorld) -> Result<()
 
 /// Verifies posted G-code contains cutter comp (`G41`, `G42`, `G40`).
 pub fn verify_post_emits_cutter_comp(files: &[PostOutputFile]) -> Result<(), StepError> {
-    if files.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected 1 posted controls file, got {}",
-            files.len()
-        )));
-    }
+    ensure_step!(
+        files.len() == 1,
+        "expected 1 posted controls file, got {}",
+        files.len()
+    );
     let nc = &files[0].content;
     for (needle, label) in [
         ("G41", "cutter comp left G41"),
         ("G42", "cutter comp right G42"),
         ("G40", "cutter comp cancel G40"),
     ] {
-        if !nc.contains(needle) {
-            return Err(StepError::Assertion(format!(
-                "posted controls G-code missing {label} ('{needle}')"
-            )));
-        }
+        ensure_step!(
+            nc.contains(needle),
+            "posted controls G-code missing {label} ('{needle}')"
+        );
     }
     Ok(())
 }
 
 /// Verifies posted G-code contains vertical-plane arcs (`G18`, `G19`).
 pub fn verify_post_emits_vertical_arcs(files: &[PostOutputFile]) -> Result<(), StepError> {
-    if files.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected 1 posted controls file, got {}",
-            files.len()
-        )));
-    }
+    ensure_step!(
+        files.len() == 1,
+        "expected 1 posted controls file, got {}",
+        files.len()
+    );
     let nc = &files[0].content;
     for (needle, label) in [
         ("G18", "XZ vertical-plane arc G18"),
         ("G19", "YZ vertical-plane arc G19"),
     ] {
-        if !nc.contains(needle) {
-            return Err(StepError::Assertion(format!(
-                "posted controls G-code missing {label} ('{needle}')"
-            )));
-        }
+        ensure_step!(
+            nc.contains(needle),
+            "posted controls G-code missing {label} ('{needle}')"
+        );
     }
     Ok(())
 }
@@ -697,35 +669,32 @@ pub fn verify_post_emits_cutter_comp_and_vertical_arcs(
 
 /// Verifies posted G-code contains coolant (`M8`, `M7`, `M9`).
 pub fn verify_post_emits_coolant(files: &[PostOutputFile]) -> Result<(), StepError> {
-    if files.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected 1 posted controls file, got {}",
-            files.len()
-        )));
-    }
+    ensure_step!(
+        files.len() == 1,
+        "expected 1 posted controls file, got {}",
+        files.len()
+    );
     let nc = &files[0].content;
     for (needle, label) in [
         ("M8", "flood coolant M8"),
         ("M7", "mist coolant M7"),
         ("M9", "coolant off M9"),
     ] {
-        if !nc.contains(needle) {
-            return Err(StepError::Assertion(format!(
-                "posted controls G-code missing {label} ('{needle}')"
-            )));
-        }
+        ensure_step!(
+            nc.contains(needle),
+            "posted controls G-code missing {label} ('{needle}')"
+        );
     }
     Ok(())
 }
 
 /// Verifies posted G-code contains canned drill cycles with dwell (`G81`, `G82` + `P0.5`, `G73`, `G80`).
 pub fn verify_post_emits_canned_cycles(files: &[PostOutputFile]) -> Result<(), StepError> {
-    if files.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected 1 posted controls file, got {}",
-            files.len()
-        )));
-    }
+    ensure_step!(
+        files.len() == 1,
+        "expected 1 posted controls file, got {}",
+        files.len()
+    );
     let nc = &files[0].content;
     for (needle, label) in [
         ("G81", "simple drill cycle G81"),
@@ -733,18 +702,16 @@ pub fn verify_post_emits_canned_cycles(files: &[PostOutputFile]) -> Result<(), S
         ("G73", "chip-break cycle G73"),
         ("G80", "canned cycle cancel G80"),
     ] {
-        if !nc.contains(needle) {
-            return Err(StepError::Assertion(format!(
-                "posted controls G-code missing {label} ('{needle}')"
-            )));
-        }
+        ensure_step!(
+            nc.contains(needle),
+            "posted controls G-code missing {label} ('{needle}')"
+        );
     }
     let has_g82_dwell = nc.lines().any(|l| l.contains("G82") && l.contains(" P0.5"));
-    if !has_g82_dwell {
-        return Err(StepError::Assertion(
-            "G82 spot drill block missing expected P0.5 dwell parameter".to_string(),
-        ));
-    }
+    ensure_step!(
+        has_g82_dwell,
+        "G82 spot drill block missing expected P0.5 dwell parameter"
+    );
     Ok(())
 }
 
@@ -760,37 +727,33 @@ pub fn verify_post_emits_coolant_and_canned_cycles(
 
 /// Verifies posted G-code contains sequential `N10`/`N20` line numbers.
 pub fn verify_post_emits_line_numbers(files: &[PostOutputFile]) -> Result<(), StepError> {
-    if files.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected 1 posted controls file, got {}",
-            files.len()
-        )));
-    }
+    ensure_step!(
+        files.len() == 1,
+        "expected 1 posted controls file, got {}",
+        files.len()
+    );
     let nc = &files[0].content;
     for (needle, label) in [("N10 ", "line number N10"), ("N20 ", "line number N20")] {
-        if !nc.contains(needle) {
-            return Err(StepError::Assertion(format!(
-                "posted controls G-code missing {label} ('{needle}')"
-            )));
-        }
+        ensure_step!(
+            nc.contains(needle),
+            "posted controls G-code missing {label} ('{needle}')"
+        );
     }
     Ok(())
 }
 
 /// Verifies posted G-code contains `G64 P` path blending tolerance.
 pub fn verify_post_emits_path_blending(files: &[PostOutputFile]) -> Result<(), StepError> {
-    if files.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected 1 posted controls file, got {}",
-            files.len()
-        )));
-    }
+    ensure_step!(
+        files.len() == 1,
+        "expected 1 posted controls file, got {}",
+        files.len()
+    );
     let nc = &files[0].content;
-    if !nc.contains("G64 P") {
-        return Err(StepError::Assertion(
-            "posted controls G-code missing path blending G64 P ('G64 P')".to_string(),
-        ));
-    }
+    ensure_step!(
+        nc.contains("G64 P"),
+        "posted controls G-code missing path blending G64 P ('G64 P')"
+    );
     Ok(())
 }
 
@@ -813,17 +776,15 @@ pub fn verify_post_emits_all_controls(files: &[PostOutputFile]) -> Result<(), St
 
 /// Verifies posting a setup with an unsupported extended work offset (`G59.1`) failed clearly.
 pub fn verify_extended_wcs_rejected(err: Option<&str>) -> Result<(), StepError> {
-    let msg = err.ok_or_else(|| {
-        StepError::Assertion(
-            "posting with unsupported extended WCS G59.1 succeeded but must fail".to_string(),
-        )
-    })?;
+    let msg = require_step!(
+        err,
+        "posting with unsupported extended WCS G59.1 succeeded but must fail"
+    );
     let low = msg.to_ascii_lowercase();
-    if !low.contains("extended") && !low.contains("g59.1") {
-        return Err(StepError::Assertion(format!(
-            "extended WCS rejection error lacks clear explanation: '{msg}'"
-        )));
-    }
+    ensure_step!(
+        !(!low.contains("extended") && !low.contains("g59.1")),
+        "extended WCS rejection error lacks clear explanation: '{msg}'"
+    );
     Ok(())
 }
 
@@ -870,16 +831,8 @@ fn when_export_and_reimport_custom_profile(
 }
 
 fn export_and_reimport_machine_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    let builtin = world
-        .post_state
-        .builtin_machine
-        .clone()
-        .ok_or_else(|| StepError::MissingState("builtin_machine".to_string()))?;
-    let src_cfg_dir = world
-        .post_state
-        .machine_guard_cfg_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("machine_guard_cfg_dir".to_string()))?;
+    let builtin = require_state!(world.post_state.builtin_machine.clone(), "builtin_machine");
+    let src_cfg_dir = require_state!(world.post_state.machine_guard_cfg_dir.clone());
     let custom_id = world.post_state.machine_guard_custom_id.clone();
     let custom_name = world.post_state.machine_guard_custom_name.clone();
     let expected_x = world.post_state.machine_guard_expected_x_travel_mm;
@@ -892,11 +845,10 @@ fn export_and_reimport_machine_profile(world: &mut BddWorld) -> Result<(), StepE
         &custom_name,
         expected_x,
     )?;
-    let exported_src = cloned_opt.ok_or_else(|| {
-        StepError::Assertion(format!(
-            "custom machine '{custom_id}' missing before export"
-        ))
-    })?;
+    let exported_src = require_step!(
+        cloned_opt,
+        "custom machine '{custom_id}' missing before export"
+    );
 
     let xfer_dir = create_private_temp_extract_dir("bdd_machine_xfer")
         .map_err(|e| StepError::Execution(format!("create machine transfer dir: {e}")))?;
@@ -924,16 +876,14 @@ fn export_and_reimport_machine_profile(world: &mut BddWorld) -> Result<(), StepE
         )?
         .map_err(|e| StepError::Execution(format!("import machine failed: {e}")))?;
 
-    let reimported = world
-        .driver
-        .list_machine_profiles(&dest_cfg_dir)?
-        .into_iter()
-        .find(|m| m.id == custom_id)
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "re-imported custom machine '{custom_id}' not found in destination config dir"
-            ))
-        })?;
+    let reimported = require_step!(
+        world
+            .driver
+            .list_machine_profiles(&dest_cfg_dir)?
+            .into_iter()
+            .find(|m| m.id == custom_id),
+        "re-imported custom machine '{custom_id}' not found in destination config dir"
+    );
     world.mark_driver_exercised();
 
     world
@@ -947,16 +897,8 @@ fn export_and_reimport_machine_profile(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn export_and_reimport_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    let builtin = world
-        .post_state
-        .builtin_post_profile
-        .clone()
-        .ok_or_else(|| StepError::MissingState("builtin_post_profile".to_string()))?;
-    let src_cfg_dir = world
-        .post_state
-        .post_guard_cfg_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("post_guard_cfg_dir".to_string()))?;
+    let builtin = require_state!(world.post_state.builtin_post_profile.clone());
+    let src_cfg_dir = require_state!(world.post_state.post_guard_cfg_dir.clone());
     let custom_id = world.post_state.post_guard_custom_id.clone();
     let custom_name = world.post_state.post_guard_custom_name.clone();
     let custom_decimals = world.post_state.post_guard_expected_decimals;
@@ -969,9 +911,10 @@ fn export_and_reimport_post_profile(world: &mut BddWorld) -> Result<(), StepErro
         &custom_name,
         custom_decimals,
     )?;
-    let exported_src = cloned_opt.ok_or_else(|| {
-        StepError::Assertion(format!("custom post '{custom_id}' missing before export"))
-    })?;
+    let exported_src = require_step!(
+        cloned_opt,
+        "custom post '{custom_id}' missing before export"
+    );
 
     let xfer_dir = create_private_temp_extract_dir("bdd_post_xfer")
         .map_err(|e| StepError::Execution(format!("create post transfer dir: {e}")))?;
@@ -999,16 +942,14 @@ fn export_and_reimport_post_profile(world: &mut BddWorld) -> Result<(), StepErro
         )?
         .map_err(|e| StepError::Execution(format!("import post failed: {e}")))?;
 
-    let reimported = world
-        .driver
-        .list_post_profiles(&dest_cfg_dir)?
-        .into_iter()
-        .find(|p| p.id == custom_id)
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "re-imported custom post '{custom_id}' not found in destination config dir"
-            ))
-        })?;
+    let reimported = require_step!(
+        world
+            .driver
+            .list_post_profiles(&dest_cfg_dir)?
+            .into_iter()
+            .find(|p| p.id == custom_id),
+        "re-imported custom post '{custom_id}' not found in destination config dir"
+    );
     world.mark_driver_exercised();
 
     world
@@ -1106,24 +1047,22 @@ pub fn verify_reimported_machine_profile_matches(
     exported_machine: &MachineDefinition,
     reimported_machine: &MachineDefinition,
 ) -> Result<(), StepError> {
-    if reimported_machine.is_builtin {
-        return Err(StepError::Assertion(
-            "re-imported custom machine must not be marked is_builtin".to_string(),
-        ));
-    }
-    if exported_machine.id != reimported_machine.id
-        || exported_machine.name != reimported_machine.name
-        || (exported_machine.travel_mm.x_mm - reimported_machine.travel_mm.x_mm).abs() > 1e-6
-        || (exported_machine.travel_mm.y_mm - reimported_machine.travel_mm.y_mm).abs() > 1e-6
-        || (exported_machine.travel_mm.z_mm - reimported_machine.travel_mm.z_mm).abs() > 1e-6
-        || (exported_machine.spindle.max_rpm - reimported_machine.spindle.max_rpm).abs() > 1e-6
-        || exported_machine.tools.len() != reimported_machine.tools.len()
-    {
-        return Err(StepError::Assertion(format!(
-            "re-imported machine '{}' diverged from exported settings",
-            reimported_machine.id
-        )));
-    }
+    ensure_step!(
+        !reimported_machine.is_builtin,
+        "re-imported custom machine must not be marked is_builtin"
+    );
+    ensure_step!(
+        exported_machine.id == reimported_machine.id
+            && exported_machine.name == reimported_machine.name
+            && (exported_machine.travel_mm.x_mm - reimported_machine.travel_mm.x_mm).abs() <= 1e-6
+            && (exported_machine.travel_mm.y_mm - reimported_machine.travel_mm.y_mm).abs() <= 1e-6
+            && (exported_machine.travel_mm.z_mm - reimported_machine.travel_mm.z_mm).abs() <= 1e-6
+            && (exported_machine.spindle.max_rpm - reimported_machine.spindle.max_rpm).abs()
+                <= 1e-6
+            && exported_machine.tools.len() == reimported_machine.tools.len(),
+        "re-imported machine '{}' diverged from exported settings",
+        reimported_machine.id
+    );
     Ok(())
 }
 
@@ -1132,25 +1071,22 @@ pub fn verify_reimported_post_profile_matches(
     exported_post: &PostProfile,
     reimported_post: &PostProfile,
 ) -> Result<(), StepError> {
-    if reimported_post.is_builtin {
-        return Err(StepError::Assertion(
-            "re-imported custom post profile must not be marked is_builtin".to_string(),
-        ));
-    }
-    if exported_post.id != reimported_post.id
-        || exported_post.name != reimported_post.name
-        || exported_post.coord_decimals != reimported_post.coord_decimals
-        || exported_post.units != reimported_post.units
-        || exported_post.extension != reimported_post.extension
-        || exported_post.tool_change_mode != reimported_post.tool_change_mode
-        || exported_post.program_header != reimported_post.program_header
-        || exported_post.program_footer != reimported_post.program_footer
-    {
-        return Err(StepError::Assertion(format!(
-            "re-imported post profile '{}' diverged from exported settings",
-            reimported_post.id
-        )));
-    }
+    ensure_step!(
+        !reimported_post.is_builtin,
+        "re-imported custom post profile must not be marked is_builtin"
+    );
+    ensure_step!(
+        exported_post.id == reimported_post.id
+            && exported_post.name == reimported_post.name
+            && exported_post.coord_decimals == reimported_post.coord_decimals
+            && exported_post.units == reimported_post.units
+            && exported_post.extension == reimported_post.extension
+            && exported_post.tool_change_mode == reimported_post.tool_change_mode
+            && exported_post.program_header == reimported_post.program_header
+            && exported_post.program_footer == reimported_post.program_footer,
+        "re-imported post profile '{}' diverged from exported settings",
+        reimported_post.id
+    );
     Ok(())
 }
 
@@ -1180,41 +1116,37 @@ pub fn verify_machine_limit_violation_report(
     };
     match violation {
         MachineLimitViolation::SpindleRpmExceedsMax => {
-            if !has_warn("spindle speed") {
-                return Err(StepError::Assertion(format!(
-                    "machine limit validation missing spindle speed limit warning: {:?}",
-                    report.diagnostics
-                )));
-            }
+            ensure_step!(
+                has_warn("spindle speed"),
+                "machine limit validation missing spindle speed limit warning: {:?}",
+                report.diagnostics
+            );
         }
         MachineLimitViolation::FeedrateExceedsMax => {
             for (needle, label) in [
                 ("cutting feedrate", "XY cutting feedrate limit"),
                 ("plunge feedrate", "Z plunge feedrate limit"),
             ] {
-                if !has_warn(needle) {
-                    return Err(StepError::Assertion(format!(
-                        "machine limit validation missing expected warning for {label}: {:?}",
-                        report.diagnostics
-                    )));
-                }
+                ensure_step!(
+                    has_warn(needle),
+                    "machine limit validation missing expected warning for {label}: {:?}",
+                    report.diagnostics
+                );
             }
         }
         MachineLimitViolation::RotaryOpOn3AxisMachine => {
-            if !has_warn("4th-axis rotary") {
-                return Err(StepError::Assertion(format!(
-                    "machine limit validation missing 4th-axis rotary capability warning: {:?}",
-                    report.diagnostics
-                )));
-            }
+            ensure_step!(
+                has_warn("4th-axis rotary"),
+                "machine limit validation missing 4th-axis rotary capability warning: {:?}",
+                report.diagnostics
+            );
         }
         MachineLimitViolation::ZeroRotaryClearance => {
-            if report.error_count() == 0 {
-                return Err(StepError::Assertion(format!(
-                    "expected hard validation error for zero rotary clearance, got {:?}",
-                    report.diagnostics
-                )));
-            }
+            ensure_step!(
+                report.error_count() != 0,
+                "expected hard validation error for zero rotary clearance, got {:?}",
+                report.diagnostics
+            );
         }
     }
     Ok(())
@@ -1238,25 +1170,13 @@ fn then_reimported_profile_matches_exported(
     let ext = &world.post_state.extended;
     match kind {
         ProfileKind::Machine => {
-            let exp_m = ext
-                .exported_machine
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("exported_machine".to_string()))?;
-            let re_m = ext
-                .reimported_machine
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("reimported_machine".to_string()))?;
+            let exp_m = require_state!(ext.exported_machine.as_ref(), "exported_machine");
+            let re_m = require_state!(ext.reimported_machine.as_ref(), "reimported_machine");
             verify_reimported_machine_profile_matches(exp_m, re_m)
         }
         ProfileKind::PostProcessor => {
-            let exp_p = ext
-                .exported_post
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("exported_post".to_string()))?;
-            let re_p = ext
-                .reimported_post
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("reimported_post".to_string()))?;
+            let exp_p = require_state!(ext.exported_post.as_ref(), "exported_post");
+            let re_p = require_state!(ext.reimported_post.as_ref(), "reimported_post");
             verify_reimported_post_profile_matches(exp_p, re_p)
         }
     }
@@ -1266,10 +1186,6 @@ fn then_verify_machine_limit_violation_report(
     world: &mut BddWorld,
     violation: MachineLimitViolation,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_machine_limit_violation_report(report, violation)
 }

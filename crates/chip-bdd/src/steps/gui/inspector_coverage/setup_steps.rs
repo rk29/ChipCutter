@@ -407,11 +407,7 @@ fn given_pure2d_stock_workspace(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn undo_setup2_carryover(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let undone = app.undo_headless();
     let cleared = app.project().setups[1].carryover_from_setup_id.is_none();
     if let Some(last) = world.gui_state.inspector_coverage.stock_steps.last_mut() {
@@ -846,39 +842,33 @@ pub fn verify_single_raw_stock_mode(
     cap: &SetupStockStepCapture,
     mode: RawStockModeChoice,
 ) -> Result<(), StepError> {
-    if cap.mode != Some(mode) || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "raw stock mode {mode:?} capture mismatch or low frames: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.mode == Some(mode) && cap.frames_audited >= 2,
+        "raw stock mode {mode:?} capture mismatch or low frames: {cap:?}"
+    );
     match mode {
         RawStockModeChoice::FixedBox => {
-            if cap.fixed_box_x_alignments_switched < 3
-                || cap.fixed_box_y_alignments_switched < 3
-                || cap.fixed_box_z_alignments_switched < 3
-                || !cap.fixed_box_allowances_rendered
-            {
-                return Err(StepError::Assertion(format!(
-                    "fixed-box per-axis alignments incomplete: {cap:?}"
-                )));
-            }
+            ensure_step!(
+                cap.fixed_box_x_alignments_switched >= 3
+                    && cap.fixed_box_y_alignments_switched >= 3
+                    && cap.fixed_box_z_alignments_switched >= 3
+                    && cap.fixed_box_allowances_rendered,
+                "fixed-box per-axis alignments incomplete: {cap:?}"
+            );
         }
         RawStockModeChoice::RelativeCylinder | RawStockModeChoice::FixedCylinder => {
-            if !cap.cylinder_mode_active || cap.cylinder_axes_switched < 2 {
-                return Err(StepError::Assertion(format!(
-                    "{mode:?} cylinder axis/mode check failed: {cap:?}"
-                )));
-            }
+            ensure_step!(
+                cap.cylinder_mode_active && cap.cylinder_axes_switched >= 2,
+                "{mode:?} cylinder axis/mode check failed: {cap:?}"
+            );
         }
         RawStockModeChoice::RelativeBox => {
-            if !cap.asymmetric_xy_toggled
-                || !cap.saw_rounding_toggled
-                || !cap.stock_orientation_cleared_shift
-            {
-                return Err(StepError::Assertion(format!(
-                    "relative-box margin/rounding/orientation check failed: {cap:?}"
-                )));
-            }
+            ensure_step!(
+                cap.asymmetric_xy_toggled
+                    && cap.saw_rounding_toggled
+                    && cap.stock_orientation_cleared_shift,
+                "relative-box margin/rounding/orientation check failed: {cap:?}"
+            );
         }
     }
     Ok(())
@@ -886,41 +876,37 @@ pub fn verify_single_raw_stock_mode(
 
 /// Pure read-only verifier for Setup 2 stock carryover link.
 pub fn verify_setup2_carryover_linked(cap: &SetupStockStepCapture) -> Result<(), StepError> {
-    if !cap.carryover_linked_to_setup1 || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 carryover link check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.carryover_linked_to_setup1 && cap.frames_audited >= 2,
+        "Setup 2 carryover link check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Setup 2 dirty-upstream carryover warning.
 pub fn verify_setup2_dirty_warning(cap: &SetupStockStepCapture) -> Result<(), StepError> {
-    if !cap.carryover_dirty_warning_visible || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 dirty-upstream warning check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.carryover_dirty_warning_visible && cap.frames_audited >= 2,
+        "Setup 2 dirty-upstream warning check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Pure-2D stock Sheet Thickness & Pure-2D Anchor controls.
 pub fn verify_pure2d_stock_controls(cap: &SetupStockStepCapture) -> Result<(), StepError> {
-    if !cap.pure_2d_stock_rendered || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Pure-2D stock controls check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.pure_2d_stock_rendered && cap.frames_audited >= 2,
+        "Pure-2D stock controls check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for standalone Undo of Setup 2 stock carryover.
 pub fn verify_stock_carryover_undo(cap: &SetupStockStepCapture) -> Result<(), StepError> {
-    if !cap.carryover_enabled_on_setup2 || !cap.undo_restored_stock {
-        return Err(StepError::Assertion(format!(
-            "stock carryover Undo verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.carryover_enabled_on_setup2 && cap.undo_restored_stock,
+        "stock carryover Undo verification failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -939,24 +925,22 @@ pub fn verify_setup_stock_steps(steps: &[SetupStockStepCapture]) -> Result<(), S
             .ok_or_else(|| StepError::Assertion(format!("missing {mode:?} stock observation")))?;
         verify_single_raw_stock_mode(s, mode)?;
     }
-    let rel = steps
-        .iter()
-        .find(|s| s.mode == Some(RawStockModeChoice::RelativeBox))
-        .ok_or_else(|| {
-            StepError::Assertion("missing relative-box stock observation".to_string())
-        })?;
-    if !rel.carryover_enabled_on_setup2 || !rel.pure_2d_stock_rendered {
-        return Err(StepError::Assertion(format!(
-            "stock carryover / Pure-2D verification failed: {rel:?}"
-        )));
-    }
+    let rel = require_step!(
+        steps
+            .iter()
+            .find(|s| s.mode == Some(RawStockModeChoice::RelativeBox)),
+        "missing relative-box stock observation"
+    );
+    ensure_step!(
+        rel.carryover_enabled_on_setup2 && rel.pure_2d_stock_rendered,
+        "stock carryover / Pure-2D verification failed: {rel:?}"
+    );
     verify_stock_carryover_undo(rel)?;
     let total_frames: usize = steps.iter().map(|s| s.frames_audited).sum();
-    if total_frames < 10 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 10 audited Stock tab frames, got {total_frames}"
-        )));
-    }
+    ensure_step!(
+        total_frames >= 10,
+        "expected >= 10 audited Stock tab frames, got {total_frames}"
+    );
     Ok(())
 }
 
@@ -1006,14 +990,12 @@ fn wcs_orient_cap(world: &BddWorld) -> Result<&SetupWcsOrientationCapture, StepE
 pub fn verify_wcs_target_bodies_reset(
     orient: &SetupWcsOrientationCapture,
 ) -> Result<(), StepError> {
-    if !orient.target_bodies_filtered_and_reset
-        || !orient.undo_recorded
-        || orient.frames_audited < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "WCS target bodies reset check failed: {orient:?}"
-        )));
-    }
+    ensure_step!(
+        orient.target_bodies_filtered_and_reset
+            && orient.undo_recorded
+            && orient.frames_audited >= 2,
+        "WCS target bodies reset check failed: {orient:?}"
+    );
     Ok(())
 }
 
@@ -1021,11 +1003,10 @@ pub fn verify_wcs_target_bodies_reset(
 pub fn verify_wcs_legacy_pose_migrated(
     orient: &SetupWcsOrientationCapture,
 ) -> Result<(), StepError> {
-    if !orient.legacy_pose_migrated || !orient.undo_recorded || orient.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "WCS legacy pose migration check failed: {orient:?}"
-        )));
-    }
+    ensure_step!(
+        orient.legacy_pose_migrated && orient.undo_recorded && orient.frames_audited >= 2,
+        "WCS legacy pose migration check failed: {orient:?}"
+    );
     Ok(())
 }
 
@@ -1033,34 +1014,32 @@ pub fn verify_wcs_legacy_pose_migrated(
 pub fn verify_wcs_legacy_pose_cleared(
     orient: &SetupWcsOrientationCapture,
 ) -> Result<(), StepError> {
-    if !orient.legacy_pose_cleared_on_secondary
-        || !orient.undo_recorded
-        || orient.frames_audited < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "WCS legacy pose clear check failed: {orient:?}"
-        )));
-    }
+    ensure_step!(
+        orient.legacy_pose_cleared_on_secondary
+            && orient.undo_recorded
+            && orient.frames_audited >= 2,
+        "WCS legacy pose clear check failed: {orient:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for applying quick model pose presets.
 pub fn verify_wcs_quick_pose_presets(orient: &SetupWcsOrientationCapture) -> Result<(), StepError> {
-    if orient.model_pose_presets_applied < 5 || !orient.undo_recorded || orient.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "WCS quick pose presets check failed: {orient:?}"
-        )));
-    }
+    ensure_step!(
+        orient.model_pose_presets_applied >= 5
+            && orient.undo_recorded
+            && orient.frames_audited >= 2,
+        "WCS quick pose presets check failed: {orient:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for WCS work offset slot becoming G55.
 pub fn verify_wcs_slot_is_g55(orient: &SetupWcsOrientationCapture) -> Result<(), StepError> {
-    if !orient.wcs_slot_changed || !orient.undo_recorded || orient.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "WCS slot G55 check failed: {orient:?}"
-        )));
-    }
+    ensure_step!(
+        orient.wcs_slot_changed && orient.undo_recorded && orient.frames_audited >= 2,
+        "WCS slot G55 check failed: {orient:?}"
+    );
     Ok(())
 }
 
@@ -1068,21 +1047,19 @@ pub fn verify_wcs_slot_is_g55(orient: &SetupWcsOrientationCapture) -> Result<(),
 pub fn verify_wcs_model_xyz_flips_and_clocking(
     orient: &SetupWcsOrientationCapture,
 ) -> Result<(), StepError> {
-    if !orient.model_xyz_flipped_and_clocked || !orient.undo_recorded || orient.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "WCS Model XYZ flips/clocking check failed: {orient:?}"
-        )));
-    }
+    ensure_step!(
+        orient.model_xyz_flipped_and_clocked && orient.undo_recorded && orient.frames_audited >= 2,
+        "WCS Model XYZ flips/clocking check failed: {orient:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Select Z & X Axes orientation mode.
 pub fn verify_wcs_select_zx_mode(orient: &SetupWcsOrientationCapture) -> Result<(), StepError> {
-    if !orient.select_zx_mode_configured || orient.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "WCS Select Z & X Axes verification failed: {orient:?}"
-        )));
-    }
+    ensure_step!(
+        orient.select_zx_mode_configured && orient.frames_audited >= 2,
+        "WCS Select Z & X Axes verification failed: {orient:?}"
+    );
     Ok(())
 }
 
@@ -1090,46 +1067,43 @@ pub fn verify_wcs_select_zx_mode(orient: &SetupWcsOrientationCapture) -> Result<
 pub fn verify_wcs_select_zx_ref_cleared(
     orient: &SetupWcsOrientationCapture,
 ) -> Result<(), StepError> {
-    if !orient.select_zx_x_ref_cleared || orient.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "WCS Select Z & X reference clear check failed: {orient:?}"
-        )));
-    }
+    ensure_step!(
+        orient.select_zx_x_ref_cleared && orient.frames_audited >= 2,
+        "WCS Select Z & X reference clear check failed: {orient:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Select XY Plane orientation mode active.
 pub fn verify_wcs_select_xy_active(orient: &SetupWcsOrientationCapture) -> Result<(), StepError> {
-    if !orient.select_xy_plane_configured
-        || !orient.select_xy_plane_active
-        || orient.frames_audited < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "WCS Select XY Plane active check failed: {orient:?}"
-        )));
-    }
+    ensure_step!(
+        orient.select_xy_plane_configured
+            && orient.select_xy_plane_active
+            && orient.frames_audited >= 2,
+        "WCS Select XY Plane active check failed: {orient:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Setup WCS Fine Z Rotation set to 15 degrees.
 pub fn verify_wcs_fine_rot_is_15(orient: &SetupWcsOrientationCapture) -> Result<(), StepError> {
-    if (orient.fine_z_rot_deg - 15.0).abs() > 1e-3 || orient.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected Fine Z Rotation = 15 deg, got {:.3}: {orient:?}",
-            orient.fine_z_rot_deg
-        )));
-    }
+    ensure_step!(
+        (orient.fine_z_rot_deg - 15.0).abs() <= 1e-3 && orient.frames_audited >= 2,
+        "expected Fine Z Rotation = 15 deg, got {:.3}: {orient:?}",
+        orient.fine_z_rot_deg
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Setup WCS Fine Z Rotation reset to 0 degrees.
 pub fn verify_wcs_fine_rot_is_0(orient: &SetupWcsOrientationCapture) -> Result<(), StepError> {
-    if !orient.fine_z_rot_reset || orient.fine_z_rot_deg.abs() > 1e-3 || orient.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected Fine Z Rotation reset to 0 deg, got {:.3}: {orient:?}",
-            orient.fine_z_rot_deg
-        )));
-    }
+    ensure_step!(
+        orient.fine_z_rot_reset
+            && orient.fine_z_rot_deg.abs() <= 1e-3
+            && orient.frames_audited >= 2,
+        "expected Fine Z Rotation reset to 0 deg, got {:.3}: {orient:?}",
+        orient.fine_z_rot_deg
+    );
     Ok(())
 }
 
@@ -1138,16 +1112,14 @@ pub fn verify_single_wcs_origin_source(
     obs: &SetupWcsOriginStepCapture,
     source: WcsOriginSourceChoice,
 ) -> Result<(), StepError> {
-    if obs.source != source || !obs.mode_matched || !obs.subcontrols_applied {
-        return Err(StepError::Assertion(format!(
-            "WCS origin {source:?} verification failed: {obs:?}"
-        )));
-    }
-    if source == WcsOriginSourceChoice::FixtureDatumPin && !obs.probed_pin_callout_rendered {
-        return Err(StepError::Assertion(
-            "Fixture Datum Pin origin did not render probed-pin datum callout".to_string(),
-        ));
-    }
+    ensure_step!(
+        obs.source == source && obs.mode_matched && obs.subcontrols_applied,
+        "WCS origin {source:?} verification failed: {obs:?}"
+    );
+    ensure_step!(
+        !(source == WcsOriginSourceChoice::FixtureDatumPin && !obs.probed_pin_callout_rendered),
+        "Fixture Datum Pin origin did not render probed-pin datum callout"
+    );
     Ok(())
 }
 
@@ -1164,31 +1136,27 @@ pub fn verify_setup_wcs_capture(
     verify_wcs_slot_is_g55(orient)?;
     verify_wcs_model_xyz_flips_and_clocking(orient)?;
     verify_wcs_select_zx_mode(orient)?;
-    if !orient.select_xy_plane_configured || !orient.fine_z_rot_reset {
-        return Err(StepError::Assertion(format!(
-            "WCS Select XY / Fine Z Rotation check failed: {orient:?}"
-        )));
-    }
+    ensure_step!(
+        orient.select_xy_plane_configured && orient.fine_z_rot_reset,
+        "WCS Select XY / Fine Z Rotation check failed: {orient:?}"
+    );
     for req_src in [
         WcsOriginSourceChoice::StockBox,
         WcsOriginSourceChoice::ModelBox,
         WcsOriginSourceChoice::CadFeature,
         WcsOriginSourceChoice::FixtureDatumPin,
     ] {
-        let obs = origins
-            .iter()
-            .find(|o| o.source == req_src)
-            .ok_or_else(|| {
-                StepError::Assertion(format!("missing WCS origin observation for {req_src:?}"))
-            })?;
+        let obs = require_step!(
+            origins.iter().find(|o| o.source == req_src),
+            "missing WCS origin observation for {req_src:?}"
+        );
         verify_single_wcs_origin_source(obs, req_src)?;
     }
-    if orient.frames_audited < 10 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 10 audited WCS frames, got {}",
-            orient.frames_audited
-        )));
-    }
+    ensure_step!(
+        orient.frames_audited >= 10,
+        "expected >= 10 audited WCS frames, got {}",
+        orient.frames_audited
+    );
     Ok(())
 }
 
@@ -1242,17 +1210,11 @@ fn then_verify_single_wcs_origin_source(
 ) -> Result<(), StepError> {
     let source: WcsOriginSourceChoice = args.param("source")?;
     let expected: WcsOriginSourceChoice = args.param("expected")?;
-    if source != expected {
-        return Err(StepError::Assertion(format!(
-            "mismatched WcsOriginSourceChoice: {source:?} != {expected:?}"
-        )));
-    }
-    let obs = world
-        .gui_state
-        .inspector_coverage
-        .wcs_origin_steps
-        .last()
-        .ok_or_else(|| StepError::MissingState("wcs_origin_steps".to_string()))?;
+    ensure_step!(
+        source == expected,
+        "mismatched WcsOriginSourceChoice: {source:?} != {expected:?}"
+    );
+    let obs = require_state!(world.gui_state.inspector_coverage.wcs_origin_steps.last());
     verify_single_wcs_origin_source(obs, source)
 }
 
@@ -1281,11 +1243,10 @@ pub fn verify_fixture_catalog_family(
         WorkholdingFixtureKind::RotaryModule => cap.rotary_module_configured_with_readout,
         WorkholdingFixtureKind::ImportedModel => cap.imported_model_fixture_rendered,
     };
-    if !ok || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Setup Fixtures {fixture:?} verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        ok && cap.frames_audited >= 2,
+        "Setup Fixtures {fixture:?} verification failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1293,11 +1254,10 @@ pub fn verify_fixture_catalog_family(
 pub fn verify_fixture_visibility_toggled(
     cap: &SetupFixturesCatalogCapture,
 ) -> Result<(), StepError> {
-    if !cap.visibility_toggled || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "fixture visibility toggle check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.visibility_toggled && cap.frames_audited >= 2,
+        "fixture visibility toggle check failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1305,53 +1265,50 @@ pub fn verify_fixture_visibility_toggled(
 pub fn verify_fixture_rapid_avoid_toggled(
     cap: &SetupFixturesCatalogCapture,
 ) -> Result<(), StepError> {
-    if !cap.rapid_avoid_toggled || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "rapid fixture auto-avoidance toggle check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.rapid_avoid_toggled && cap.frames_audited >= 2,
+        "rapid fixture auto-avoidance toggle check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for setup fixture count increasing by 1.
 pub fn verify_fixture_count_increased(cap: &SetupFixturesCatalogCapture) -> Result<(), StepError> {
-    if cap.fixture_count_after != cap.fixture_count_before + 1 || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected fixture count +1 ({} -> {}): {cap:?}",
-            cap.fixture_count_before, cap.fixture_count_after
-        )));
-    }
+    ensure_step!(
+        cap.fixture_count_after == cap.fixture_count_before + 1 && cap.frames_audited >= 2,
+        "expected fixture count +1 ({} -> {}): {cap:?}",
+        cap.fixture_count_before,
+        cap.fixture_count_after
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for setup fixture count decreasing by 1.
 pub fn verify_fixture_count_decreased(cap: &SetupFixturesCatalogCapture) -> Result<(), StepError> {
-    if cap.fixture_count_after + 1 != cap.fixture_count_before || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected fixture count -1 ({} -> {}): {cap:?}",
-            cap.fixture_count_before, cap.fixture_count_after
-        )));
-    }
+    ensure_step!(
+        cap.fixture_count_after + 1 == cap.fixture_count_before && cap.frames_audited >= 2,
+        "expected fixture count -1 ({} -> {}): {cap:?}",
+        cap.fixture_count_before,
+        cap.fixture_count_after
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Setup Rotary alignment buttons.
 pub fn verify_setup_rotary_alignment(cap: &SetupFixturesCatalogCapture) -> Result<(), StepError> {
-    if !cap.rotary_alignment_executed || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Setup Rotary alignment verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.rotary_alignment_executed && cap.frames_audited >= 2,
+        "Setup Rotary alignment verification failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Setup Heights tab controls.
 pub fn verify_setup_heights_controls(cap: &SetupFixturesCatalogCapture) -> Result<(), StepError> {
-    if !cap.heights_controls_rendered || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Setup Heights controls verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.heights_controls_rendered && cap.frames_audited >= 2,
+        "Setup Heights controls verification failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1369,15 +1326,13 @@ pub fn verify_setup_fixtures_catalog(cap: &SetupFixturesCatalogCapture) -> Resul
     ] {
         verify_fixture_catalog_family(cap, fam)?;
     }
-    if !cap.visibility_and_rapid_avoid_toggled
-        || !cap.duplicate_toggle_and_delete_worked
-        || !cap.rotary_and_heights_tabs_exercised
-        || cap.frames_audited < 10
-    {
-        return Err(StepError::Assertion(format!(
-            "Setup Fixtures composite verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.visibility_and_rapid_avoid_toggled
+            && cap.duplicate_toggle_and_delete_worked
+            && cap.rotary_and_heights_tabs_exercised
+            && cap.frames_audited >= 10,
+        "Setup Fixtures composite verification failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1387,11 +1342,10 @@ fn then_verify_fixture_catalog_family(
 ) -> Result<(), StepError> {
     let fixture: WorkholdingFixtureKind = args.param("fixture")?;
     let expected: WorkholdingFixtureKind = args.param("expected")?;
-    if fixture != expected {
-        return Err(StepError::Assertion(format!(
-            "mismatched WorkholdingFixtureKind: {fixture:?} != {expected:?}"
-        )));
-    }
+    ensure_step!(
+        fixture == expected,
+        "mismatched WorkholdingFixtureKind: {fixture:?} != {expected:?}"
+    );
     verify_fixture_catalog_family(fixtures_catalog_cap(world)?, fixture)
 }
 
@@ -1430,21 +1384,19 @@ fn fixture_plate_cap(world: &BddWorld) -> Result<&SetupFixturePlateCapture, Step
 
 /// Pure read-only verifier for modular fixture plate addition and presets.
 pub fn verify_fixture_plate_presets(cap: &SetupFixturePlateCapture) -> Result<(), StepError> {
-    if !cap.plate_added_via_menu || cap.presets_switched_count < 3 || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Modular fixture plate presets verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.plate_added_via_menu && cap.presets_switched_count >= 3 && cap.frames_audited >= 2,
+        "Modular fixture plate presets verification failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for modular fixture plate hole pattern & Top Z Ref.
 pub fn verify_fixture_plate_grid_and_zref(cap: &SetupFixturePlateCapture) -> Result<(), StepError> {
-    if !cap.hole_pattern_and_zref_switched || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Modular fixture plate hole pattern/Z-ref verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.hole_pattern_and_zref_switched && cap.frames_audited >= 2,
+        "Modular fixture plate hole pattern/Z-ref verification failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1453,12 +1405,11 @@ pub fn verify_fixture_plate_pin_count(
     cap: &SetupFixturePlateCapture,
     expected: usize,
 ) -> Result<(), StepError> {
-    if cap.current_pin_count != expected || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected {expected} locating pins on modular plate, got {}: {cap:?}",
-            cap.current_pin_count
-        )));
-    }
+    ensure_step!(
+        cap.current_pin_count == expected && cap.frames_audited >= 2,
+        "expected {expected} locating pins on modular plate, got {}: {cap:?}",
+        cap.current_pin_count
+    );
     Ok(())
 }
 
@@ -1466,11 +1417,10 @@ pub fn verify_fixture_plate_pin_count(
 pub fn verify_fixture_plate_pin2_ref_datum(
     cap: &SetupFixturePlateCapture,
 ) -> Result<(), StepError> {
-    if !cap.ref_datum_pin_switched || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Pin 2 reference datum check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.ref_datum_pin_switched && cap.frames_audited >= 2,
+        "Pin 2 reference datum check failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1478,11 +1428,10 @@ pub fn verify_fixture_plate_pin2_ref_datum(
 pub fn verify_fixture_plate_slot_error_absent(
     cap: &SetupFixturePlateCapture,
 ) -> Result<(), StepError> {
-    if !cap.slot_error_currently_absent || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "fixture plate slot error absence check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.slot_error_currently_absent && cap.frames_audited >= 2,
+        "fixture plate slot error absence check failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1491,12 +1440,11 @@ pub fn verify_fixture_plate_clamp_count(
     cap: &SetupFixturePlateCapture,
     expected: usize,
 ) -> Result<(), StepError> {
-    if cap.current_clamp_count != expected || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected {expected} bolt-down clamps on modular plate, got {}: {cap:?}",
-            cap.current_clamp_count
-        )));
-    }
+    ensure_step!(
+        cap.current_clamp_count == expected && cap.frames_audited >= 2,
+        "expected {expected} bolt-down clamps on modular plate, got {}: {cap:?}",
+        cap.current_clamp_count
+    );
     Ok(())
 }
 
@@ -1504,11 +1452,10 @@ pub fn verify_fixture_plate_clamp_count(
 pub fn verify_fixture_plate_clamp_yaw_and_snap(
     cap: &SetupFixturePlateCapture,
 ) -> Result<(), StepError> {
-    if !cap.clamp_snapped_and_rotated || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "clamp yaw rotation & grid snap check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.clamp_snapped_and_rotated && cap.frames_audited >= 2,
+        "clamp yaw rotation & grid snap check failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1517,20 +1464,18 @@ pub fn verify_fixture_plate_clamp_yaw_and_snap(
 pub fn verify_setup_fixture_plate(cap: &SetupFixturePlateCapture) -> Result<(), StepError> {
     verify_fixture_plate_presets(cap)?;
     verify_fixture_plate_grid_and_zref(cap)?;
-    if cap.pins_added_count < 2
-        || !cap.ref_datum_pin_switched
-        || !cap.slot_error_banner_rendered
-        || !cap.pin_snapped_to_valid_hole
-        || !cap.pin_deleted
-        || cap.clamps_added_count < 2
-        || !cap.clamp_snapped_and_rotated
-        || !cap.clamp_deleted
-        || cap.frames_audited < 10
-    {
-        return Err(StepError::Assertion(format!(
-            "Modular fixture plate composite verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.pins_added_count >= 2
+            && cap.ref_datum_pin_switched
+            && cap.slot_error_banner_rendered
+            && cap.pin_snapped_to_valid_hole
+            && cap.pin_deleted
+            && cap.clamps_added_count >= 2
+            && cap.clamp_snapped_and_rotated
+            && cap.clamp_deleted
+            && cap.frames_audited >= 10,
+        "Modular fixture plate composite verification failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -1581,112 +1526,100 @@ fn multi_part_cap(world: &BddWorld) -> Result<&SetupMultiPartCapture, StepError>
 
 /// Pure read-only verifier for Excluded badge rendered in multi-part Setup Inspector.
 pub fn verify_multipart_excluded_badge(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
-    if cap.initial_part_count < 2 || !cap.excluded_badge_rendered || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Multi-part Excluded badge check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.initial_part_count >= 2 && cap.excluded_badge_rendered && cap.frames_audited >= 2,
+        "Multi-part Excluded badge check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for beta_cover currently excluded in setup.
 pub fn verify_multipart_beta_excluded(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
-    if cap.initial_part_count < 2 || !cap.beta_currently_excluded || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Multi-part beta_cover excluded check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.initial_part_count >= 2 && cap.beta_currently_excluded && cap.frames_audited >= 2,
+        "Multi-part beta_cover excluded check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for all setup part models currently included.
 pub fn verify_multipart_all_included(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
-    if cap.initial_part_count < 2 || !cap.all_parts_currently_included || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Multi-part all-included check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.initial_part_count >= 2 && cap.all_parts_currently_included && cap.frames_audited >= 2,
+        "Multi-part all-included check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for XY part arrangement separation.
 pub fn verify_multipart_arranged_xy(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
-    if cap.initial_part_count < 2 || !cap.arranged_parts_in_xy || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Multi-part XY arrange check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.initial_part_count >= 2 && cap.arranged_parts_in_xy && cap.frames_audited >= 2,
+        "Multi-part XY arrange check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for placement gizmo currently enabled in translate mode.
 pub fn verify_multipart_gizmo_translate(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
-    if !cap.gizmo_currently_enabled || !cap.gizmo_mode_is_translate || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Multi-part translate gizmo check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.gizmo_currently_enabled && cap.gizmo_mode_is_translate && cap.frames_audited >= 2,
+        "Multi-part translate gizmo check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for placement gizmo currently enabled in rotate mode.
 pub fn verify_multipart_gizmo_rotate(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
-    if !cap.gizmo_currently_enabled || !cap.gizmo_mode_is_rotate || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Multi-part rotate gizmo check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.gizmo_currently_enabled && cap.gizmo_mode_is_rotate && cap.frames_audited >= 2,
+        "Multi-part rotate gizmo check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for placement gizmo currently inactive.
 pub fn verify_multipart_gizmo_inactive(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
-    if cap.gizmo_currently_enabled || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Multi-part inactive gizmo check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        !cap.gizmo_currently_enabled && cap.frames_audited >= 2,
+        "Multi-part inactive gizmo check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for applying 4 per-part orientation presets.
 pub fn verify_multipart_presets_applied(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
-    if cap.initial_part_count < 2
-        || cap.part_orientation_presets_applied < 4
-        || cap.frames_audited < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "Multi-part orientation presets check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.initial_part_count >= 2
+            && cap.part_orientation_presets_applied >= 4
+            && cap.frames_audited >= 2,
+        "Multi-part orientation presets check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Reset Part Placement restoring identity transform.
 pub fn verify_multipart_placement_identity(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
-    if cap.initial_part_count < 2 || !cap.part_placement_reset || cap.frames_audited < 2 {
-        return Err(StepError::Assertion(format!(
-            "Multi-part identity placement check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.initial_part_count >= 2 && cap.part_placement_reset && cap.frames_audited >= 2,
+        "Multi-part identity placement check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only composite verifier retained for unit tests.
 #[cfg(test)]
 pub fn verify_setup_multipart_placements(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
-    if cap.initial_part_count < 2
-        || !cap.excluded_and_reincluded_part
-        || !cap.arranged_parts_in_xy
-        || cap.gizmo_modes_cycled < 3
-        || cap.part_orientation_presets_applied < 4
-        || !cap.part_placement_reset
-        || cap.frames_audited < 10
-    {
-        return Err(StepError::Assertion(format!(
-            "Multi-part placements composite verification failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.initial_part_count >= 2
+            && cap.excluded_and_reincluded_part
+            && cap.arranged_parts_in_xy
+            && cap.gizmo_modes_cycled >= 3
+            && cap.part_orientation_presets_applied >= 4
+            && cap.part_placement_reset
+            && cap.frames_audited >= 10,
+        "Multi-part placements composite verification failed: {cap:?}"
+    );
     Ok(())
 }
 

@@ -169,15 +169,9 @@ fn then_measurement_tool_reports_metric(
 pub(super) fn when_reload_revised_step_with_removed_bore(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = world
-        .reload_rebind
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reload_rebind".to_string()))?
-        .clone();
+    let st = require_state!(world.reload_rebind.as_ref(), "reload_rebind").clone();
 
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
 
     let snapshot = project
         .setups
@@ -231,12 +225,11 @@ pub fn verify_operation_needs_reselection(
     op: &Operation,
     report: &CadReloadReport,
 ) -> Result<(), StepError> {
-    if report.needs_repick_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected reload report needs_repick_count >= 1, got 0 ({:?})",
-            report.operation_outcomes
-        )));
-    }
+    ensure_step!(
+        report.needs_repick_count != 0,
+        "expected reload report needs_repick_count >= 1, got 0 ({:?})",
+        report.operation_outcomes
+    );
     let has_repick_outcome = report.operation_outcomes.iter().any(|o| {
         matches!(
             o,
@@ -244,12 +237,12 @@ pub fn verify_operation_needs_reselection(
             if op_id == &op.id && !reason.trim().is_empty()
         )
     });
-    if !has_repick_outcome {
-        return Err(StepError::Assertion(format!(
-            "reload report missing NeedsRepick outcome with reason for '{}': {:?}",
-            op.id, report.operation_outcomes
-        )));
-    }
+    ensure_step!(
+        has_repick_outcome,
+        "reload report missing NeedsRepick outcome with reason for '{}': {:?}",
+        op.id,
+        report.operation_outcomes
+    );
     match &op.runtime_status {
         OperationStatus::NeedsRepick { message } if !message.trim().is_empty() => Ok(()),
         other => Err(StepError::Assertion(format!(
@@ -264,74 +257,64 @@ pub fn verify_operation_parameters_preserved(
     op: &Operation,
     snap: &OperationParamSnapshot,
 ) -> Result<(), StepError> {
-    if op.kind != snap.kind {
-        return Err(StepError::Assertion(format!(
-            "operation kind changed from {:?} to {:?}",
-            snap.kind, op.kind
-        )));
-    }
-    if op.tool_id != snap.tool_id {
-        return Err(StepError::Assertion(format!(
-            "operation tool_id changed from {:?} to {:?}",
-            snap.tool_id, op.tool_id
-        )));
-    }
-    if op.preset_id != snap.preset_id {
-        return Err(StepError::Assertion(format!(
-            "operation preset_id changed from {:?} to {:?}",
-            snap.preset_id, op.preset_id
-        )));
-    }
-    if op.feed_overrides != snap.feed_overrides
-        || op.heights != snap.heights
-        || op.passes != snap.passes
-        || op.linking != snap.linking
-        || op.strategy != snap.strategy
-    {
-        return Err(StepError::Assertion(format!(
-            "operation '{}' machining parameters were modified during missing-feature reload",
-            op.id
-        )));
-    }
+    ensure_step!(
+        op.kind == snap.kind,
+        "operation kind changed from {:?} to {:?}",
+        snap.kind,
+        op.kind
+    );
+    ensure_step!(
+        op.tool_id == snap.tool_id,
+        "operation tool_id changed from {:?} to {:?}",
+        snap.tool_id,
+        op.tool_id
+    );
+    ensure_step!(
+        op.preset_id == snap.preset_id,
+        "operation preset_id changed from {:?} to {:?}",
+        snap.preset_id,
+        op.preset_id
+    );
+    ensure_step!(
+        op.feed_overrides == snap.feed_overrides
+            && op.heights == snap.heights
+            && op.passes == snap.passes
+            && op.linking == snap.linking
+            && op.strategy == snap.strategy,
+        "operation '{}' machining parameters were modified during missing-feature reload",
+        op.id
+    );
     Ok(())
 }
 
 pub(super) fn then_hole_op_flagged_needs_reselection(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let st = world
-        .reload_rebind
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reload_rebind".to_string()))?;
-    let report = st
-        .reload_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reload_report".to_string()))?;
-    let op = project
-        .setups
-        .first()
-        .and_then(|s| s.operations.iter().find(|o| o.id == st.op_id))
-        .ok_or_else(|| StepError::MissingState(format!("operation '{}'", st.op_id)))?;
+    let project = world.require_project()?;
+    let st = require_state!(world.reload_rebind.as_ref(), "reload_rebind");
+    let report = require_state!(st.reload_report.as_ref(), "reload_report");
+    let op = require_state!(
+        project
+            .setups
+            .first()
+            .and_then(|s| s.operations.iter().find(|o| o.id == st.op_id)),
+        "operation '{}'",
+        st.op_id
+    );
     verify_operation_needs_reselection(op, report)
 }
 
 fn then_hole_op_preserves_machining_parameters(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let snap = world
-        .cad_state
-        .missing_feature_snapshot
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("missing_feature_snapshot".to_string()))?;
-    let op = project
-        .setups
-        .first()
-        .and_then(|s| s.operations.iter().find(|o| o.id == snap.op_id))
-        .ok_or_else(|| StepError::MissingState(format!("operation '{}'", snap.op_id)))?;
+    let project = world.require_project()?;
+    let snap = require_state!(world.cad_state.missing_feature_snapshot.as_ref());
+    let op = require_state!(
+        project
+            .setups
+            .first()
+            .and_then(|s| s.operations.iter().find(|o| o.id == snap.op_id)),
+        "operation '{}'",
+        snap.op_id
+    );
     verify_operation_parameters_preserved(op, snap)
 }
 
@@ -352,19 +335,19 @@ fn given_invalid_step_fixture_on_disk(
             Ok(())
         }
         InvalidStepFixture::MalformedStepFile => {
-            let choice = world
-                .rng
-                .pick(
-                    "step_error_variant",
-                    &[
-                        StepErrorKindChoice::MalformedSyntax,
-                        StepErrorKindChoice::GeometryLessHeaderOnly,
-                    ],
-                )
-                .copied()
-                .ok_or_else(|| {
-                    StepError::Execution("failed to pick STEP error variant".to_string())
-                })?;
+            let choice = require_exec!(
+                world
+                    .rng
+                    .pick(
+                        "step_error_variant",
+                        &[
+                            StepErrorKindChoice::MalformedSyntax,
+                            StepErrorKindChoice::GeometryLessHeaderOnly,
+                        ],
+                    )
+                    .copied(),
+                "failed to pick STEP error variant"
+            );
 
             let payload: &[u8] = match choice {
                 StepErrorKindChoice::MalformedSyntax => {
@@ -406,18 +389,14 @@ fn when_measure_target_cad_geometry(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn when_attempt_import_step_file(world: &mut BddWorld) -> Result<(), StepError> {
-    let path = world
-        .cad_state
-        .step_error
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_state.step_error".to_string()))?
+    let path = require_state!(world.cad_state.step_error.as_ref(), "cad_state.step_error")
         .temp_file
         .path
         .clone();
 
     let res = world.driver.attempt_import_step_file(&path)?;
     world.mark_driver_exercised();
-    if let Some(st) = world.cad_state.step_error.as_mut() {
+    if let Some(st) = world.domain.cad_state.step_error.as_mut() {
         match res {
             Ok(doc) => {
                 world.cad_doc = Some(doc);
@@ -436,31 +415,27 @@ pub fn verify_step_import_error_class(
     class: StepImportErrorClass,
     err: Option<&CadError>,
 ) -> Result<(), StepError> {
-    let err = err.ok_or_else(|| {
-        StepError::Assertion(format!(
-            "expected STEP import to fail with {class:?}, but it succeeded"
-        ))
-    })?;
+    let err = require_step!(
+        err,
+        "expected STEP import to fail with {class:?}, but it succeeded"
+    );
     let msg = err.to_string();
-    if msg.trim().is_empty() {
-        return Err(StepError::Assertion(
-            "STEP load error returned an empty diagnostic message".to_string(),
-        ));
-    }
+    ensure_step!(
+        !msg.trim().is_empty(),
+        "STEP load error returned an empty diagnostic message"
+    );
     match class {
         StepImportErrorClass::EmptyInput => {
-            if !matches!(err, CadError::EmptyInput) {
-                return Err(StepError::Assertion(format!(
-                    "expected CadError::EmptyInput, got {err:?}"
-                )));
-            }
+            ensure_step!(
+                matches!(err, CadError::EmptyInput),
+                "expected CadError::EmptyInput, got {err:?}"
+            );
         }
         StepImportErrorClass::StepParseError => {
-            if !matches!(err, CadError::StepParse(_) | CadError::NoGeometry) {
-                return Err(StepError::Assertion(format!(
-                    "expected CadError::StepParse or CadError::NoGeometry, got {err:?}"
-                )));
-            }
+            ensure_step!(
+                matches!(err, CadError::StepParse(_) | CadError::NoGeometry),
+                "expected CadError::StepParse or CadError::NoGeometry, got {err:?}"
+            );
         }
     }
     Ok(())
@@ -607,11 +582,7 @@ pub(super) fn when_import_triangle_mesh_inch_override(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let (file_name, bytes) = {
-        let st = world
-            .cad_state
-            .mesh_import
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_state.mesh_import".to_string()))?;
+        let st = require_state!(world.cad_state.mesh_import.as_ref());
         (st.file_name.clone(), st.raw_bytes.clone())
     };
     let doc = world
@@ -636,29 +607,29 @@ pub fn verify_mesh_inch_conversion_bounds(
     expected_size_mm: DVec3,
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    let mesh = doc.meshes.first().ok_or_else(|| {
-        StepError::Assertion("imported CadDocument contains no triangle mesh body".to_string())
-    })?;
-    if mesh.applied_unit != MeshUnitKind::Inch {
-        return Err(StepError::Assertion(format!(
-            "expected applied_unit == Inch, got {:?}",
-            mesh.applied_unit
-        )));
-    }
-    if !doc.aabb_mm.is_valid() {
-        return Err(StepError::Assertion(
-            "imported triangle mesh has invalid bounding box".to_string(),
-        ));
-    }
+    let mesh = require_step!(
+        doc.meshes.first(),
+        "imported CadDocument contains no triangle mesh body"
+    );
+    ensure_step!(
+        mesh.applied_unit == MeshUnitKind::Inch,
+        "expected applied_unit == Inch, got {:?}",
+        mesh.applied_unit
+    );
+    ensure_step!(
+        doc.aabb_mm.is_valid(),
+        "imported triangle mesh has invalid bounding box"
+    );
     let sz = doc.aabb_mm.size();
     let min_err = doc.aabb_mm.min.length();
     let size_err = (sz - expected_size_mm).abs();
-    if min_err > tol_mm || size_err.x > tol_mm || size_err.y > tol_mm || size_err.z > tol_mm {
-        return Err(StepError::Assertion(format!(
-            "imported mesh bounds min={:?} size={:?} mm differ from expected [0,0,0] size={:?} mm (tol={tol_mm})",
-            doc.aabb_mm.min, sz, expected_size_mm
-        )));
-    }
+    ensure_step!(
+        min_err <= tol_mm && size_err.x <= tol_mm && size_err.y <= tol_mm && size_err.z <= tol_mm,
+        "imported mesh bounds min={:?} size={:?} mm differ from expected [0,0,0] size={:?} mm (tol={tol_mm})",
+        doc.aabb_mm.min,
+        sz,
+        expected_size_mm
+    );
     Ok(())
 }
 
@@ -670,28 +641,26 @@ fn then_mesh_bounds_match_converted_mm(
     let rep = world
         .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
         .map_err(|e| StepError::Assertion(format!("mesh query_cad_inspection failed: {e}")))?;
-    let ms = rep.mesh_summary.as_ref().ok_or_else(|| {
-        StepError::Assertion("imported CadDocument contains no triangle mesh body".to_string())
-    })?;
-    if !ms.applied_unit.to_ascii_lowercase().contains("inch") {
-        return Err(StepError::Assertion(format!(
-            "expected applied_unit == Inch, got '{}'",
-            ms.applied_unit
-        )));
-    }
+    let ms = require_step!(
+        rep.mesh_summary.as_ref(),
+        "imported CadDocument contains no triangle mesh body"
+    );
+    ensure_step!(
+        ms.applied_unit.to_ascii_lowercase().contains("inch"),
+        "expected applied_unit == Inch, got '{}'",
+        ms.applied_unit
+    );
     let min_v = DVec3::from_array(rep.aabb_min_mm);
     let sz = DVec3::from_array(rep.size_mm);
     let min_err = min_v.length();
     let size_err = (sz - expected).abs();
-    if min_err > CAD_BOUND_TOL_MM
-        || size_err.x > CAD_BOUND_TOL_MM
-        || size_err.y > CAD_BOUND_TOL_MM
-        || size_err.z > CAD_BOUND_TOL_MM
-    {
-        return Err(StepError::Assertion(format!(
-            "imported mesh bounds min={min_v:?} size={sz:?} mm differ from expected [0,0,0] size={expected:?} mm (tol={CAD_BOUND_TOL_MM})"
-        )));
-    }
+    ensure_step!(
+        min_err <= CAD_BOUND_TOL_MM
+            && size_err.x <= CAD_BOUND_TOL_MM
+            && size_err.y <= CAD_BOUND_TOL_MM
+            && size_err.z <= CAD_BOUND_TOL_MM,
+        "imported mesh bounds min={min_v:?} size={sz:?} mm differ from expected [0,0,0] size={expected:?} mm (tol={CAD_BOUND_TOL_MM})"
+    );
     world.record_observation(
         "inch_override_mesh_bounds_mm",
         format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
@@ -725,16 +694,12 @@ fn given_mesh_archive_fault_on_disk(
 
 fn when_attempt_import_mesh_archive(world: &mut BddWorld) -> Result<(), StepError> {
     let (file_name, bytes) = {
-        let st = world
-            .cad_state
-            .mesh_import
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_state.mesh_import".to_string()))?;
+        let st = require_state!(world.cad_state.mesh_import.as_ref());
         (st.file_name.clone(), st.raw_bytes.clone())
     };
     let res = world.driver.import_mesh(&file_name, &bytes, None)?;
     world.mark_driver_exercised();
-    if let Some(st) = world.cad_state.mesh_import.as_mut() {
+    if let Some(st) = world.domain.cad_state.mesh_import.as_mut() {
         match res {
             Ok(doc) => {
                 world.cad_doc = Some(doc);
@@ -753,27 +718,24 @@ pub fn verify_mesh_archive_error_kind(
     kind: MeshArchiveErrorKind,
     err: Option<&CadError>,
 ) -> Result<(), StepError> {
-    let err = err.ok_or_else(|| {
-        StepError::Assertion(format!(
-            "expected malformed/unsafe triangle mesh import to fail with {kind:?}, but it succeeded"
-        ))
-    })?;
-    if err.to_string().trim().is_empty() {
-        return Err(StepError::Assertion(
-            "mesh rejection error returned an empty message".to_string(),
-        ));
-    }
+    let err = require_step!(
+        err,
+        "expected malformed/unsafe triangle mesh import to fail with {kind:?}, but it succeeded"
+    );
+    ensure_step!(
+        !err.to_string().trim().is_empty(),
+        "mesh rejection error returned an empty message"
+    );
     let valid = match kind {
         MeshArchiveErrorKind::UnsafeArchivePathError => {
             matches!(err, CadError::UnsafeArchivePath { .. })
         }
         MeshArchiveErrorKind::ArchiveParseError => matches!(err, CadError::MeshParse { .. }),
     };
-    if !valid {
-        return Err(StepError::Assertion(format!(
-            "expected {kind:?} for invalid triangle mesh archive, got {err:?}"
-        )));
-    }
+    ensure_step!(
+        valid,
+        "expected {kind:?} for invalid triangle mesh archive, got {err:?}"
+    );
     Ok(())
 }
 
@@ -877,11 +839,7 @@ fn when_load_model_with_transform(world: &mut BddWorld, args: &StepArgs) -> Resu
         mirror_x: false,
     };
 
-    let path = world
-        .cad_state
-        .model_transform
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_state.model_transform".to_string()))?
+    let path = require_state!(world.cad_state.model_transform.as_ref())
         .temp_file
         .path
         .clone();
@@ -907,7 +865,7 @@ fn when_load_model_with_transform(world: &mut BddWorld, args: &StepArgs) -> Resu
         world.set_primary_model_bytes(file_name, raw_bytes);
     }
     world.cad_doc = Some(doc);
-    if let Some(st) = world.cad_state.model_transform.as_mut() {
+    if let Some(st) = world.domain.cad_state.model_transform.as_mut() {
         st.applied_transform = Some(xf);
     }
     Ok(())
@@ -933,25 +891,25 @@ pub fn verify_transformed_aabb_matches(
     expected: Aabb3,
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    if !actual.is_valid() {
-        return Err(StepError::Assertion(
-            "transformed model produced an invalid bounding box".to_string(),
-        ));
-    }
+    ensure_step!(
+        actual.is_valid(),
+        "transformed model produced an invalid bounding box"
+    );
     let min_err = (actual.min - expected.min).abs();
     let max_err = (actual.max - expected.max).abs();
-    if min_err.x > tol_mm
-        || min_err.y > tol_mm
-        || min_err.z > tol_mm
-        || max_err.x > tol_mm
-        || max_err.y > tol_mm
-        || max_err.z > tol_mm
-    {
-        return Err(StepError::Assertion(format!(
-            "transformed part bounds min={:?} max={:?} differ from expected min={:?} max={:?} (tol={tol_mm})",
-            actual.min, actual.max, expected.min, expected.max
-        )));
-    }
+    ensure_step!(
+        min_err.x <= tol_mm
+            && min_err.y <= tol_mm
+            && min_err.z <= tol_mm
+            && max_err.x <= tol_mm
+            && max_err.y <= tol_mm
+            && max_err.z <= tol_mm,
+        "transformed part bounds min={:?} max={:?} differ from expected min={:?} max={:?} (tol={tol_mm})",
+        actual.min,
+        actual.max,
+        expected.min,
+        expected.max
+    );
     Ok(())
 }
 
@@ -963,30 +921,22 @@ fn then_model_bounds_reflect_transform(
     let expected_tx = args.var_num("tx")?;
     let expected_ty = args.var_num("ty")?;
     let (size_mm, xf) = {
-        let st = world
-            .cad_state
-            .model_transform
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_state.model_transform".to_string()))?;
-        let xf = st
-            .applied_transform
-            .ok_or_else(|| StepError::MissingState("applied_transform".to_string()))?;
+        let st = require_state!(world.cad_state.model_transform.as_ref());
+        let xf = require_state!(st.applied_transform, "applied_transform");
         (st.size_mm, xf)
     };
-    if (xf.scale[0] - expected_scale).abs() > 1e-4
-        || (xf.translate_mm[0] - expected_tx).abs() > 1e-4
-        || (xf.translate_mm[1] - expected_ty).abs() > 1e-4
-    {
-        return Err(StepError::Assertion(format!(
-            "applied transform scale/translation {:?}/{:?} did not match requested ({expected_scale}, {expected_tx}, {expected_ty})",
-            xf.scale, xf.translate_mm
-        )));
-    }
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
-        .map_err(|e| {
-            StepError::Assertion(format!("transformed query_cad_inspection failed: {e}"))
-        })?;
+    ensure_step!(
+        (xf.scale[0] - expected_scale).abs() <= 1e-4
+            && (xf.translate_mm[0] - expected_tx).abs() <= 1e-4
+            && (xf.translate_mm[1] - expected_ty).abs() <= 1e-4,
+        "applied transform scale/translation {:?}/{:?} did not match requested ({expected_scale}, {expected_tx}, {expected_ty})",
+        xf.scale,
+        xf.translate_mm
+    );
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?,
+        "transformed query_cad_inspection failed"
+    );
     let actual = Aabb3::new(
         DVec3::from_array(rep.aabb_min_mm),
         DVec3::from_array(rep.aabb_max_mm),
@@ -1008,21 +958,16 @@ pub fn verify_source_file_unchanged(
         ))
     })?;
     let disk_sha = compute_sha256_hex(&disk_bytes);
-    if disk_sha != expected_sha256 || disk_bytes != expected_bytes {
-        return Err(StepError::Assertion(format!(
-            "source CAD file '{}' was modified on disk (expected sha256={expected_sha256}, got {disk_sha})",
-            path.display()
-        )));
-    }
+    ensure_step!(
+        disk_sha == expected_sha256 && disk_bytes == expected_bytes,
+        "source CAD file '{}' was modified on disk (expected sha256={expected_sha256}, got {disk_sha})",
+        path.display()
+    );
     Ok(())
 }
 
 fn then_source_cad_file_unchanged_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cad_state
-        .model_transform
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_state.model_transform".to_string()))?;
+    let st = require_state!(world.cad_state.model_transform.as_ref());
     verify_source_file_unchanged(&st.temp_file.path, &st.original_sha256, &st.original_bytes)
 }
 
@@ -1054,18 +999,14 @@ fn when_attempt_non_positive_scale(
         mirror_x: false,
     };
 
-    let path = world
-        .cad_state
-        .model_transform
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_state.model_transform".to_string()))?
+    let path = require_state!(world.cad_state.model_transform.as_ref())
         .temp_file
         .path
         .clone();
 
     let res = world.driver.transform_model(&path, &bad_xf)?;
     world.mark_driver_exercised();
-    if let Some(st) = world.cad_state.model_transform.as_mut() {
+    if let Some(st) = world.domain.cad_state.model_transform.as_mut() {
         st.applied_transform = Some(bad_xf);
         match res {
             Ok(doc) => {
@@ -1082,12 +1023,10 @@ fn when_attempt_non_positive_scale(
 
 /// Verifies non-positive model scale rejection returned `CadError::InvalidTransform`.
 pub fn verify_non_positive_scale_rejected(err: Option<&CadError>) -> Result<(), StepError> {
-    let err = err.ok_or_else(|| {
-        StepError::Assertion(
-            "expected non-positive scale transform to fail validation, but it succeeded"
-                .to_string(),
-        )
-    })?;
+    let err = require_step!(
+        err,
+        "expected non-positive scale transform to fail validation, but it succeeded"
+    );
     match err {
         CadError::InvalidTransform(msg) if !msg.trim().is_empty() => Ok(()),
         other => Err(StepError::Assertion(format!(
@@ -1181,16 +1120,8 @@ fn given_imported_step_with_parallel_bores(world: &mut BddWorld) -> Result<(), S
 }
 
 fn when_measure_single_bore(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let bore1_face = world
-        .cad_state
-        .measurement
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_state.measurement".to_string()))?
-        .bore1_face;
+    let doc = require_state!(world.cad_doc.as_ref());
+    let bore1_face = require_state!(world.cad_state.measurement.as_ref()).bore1_face;
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -1222,11 +1153,10 @@ pub fn verify_single_bore_diameter(
             let primary_err = primary_value_mm
                 .map(|v| (v - expected_dia_mm).abs())
                 .unwrap_or(f64::INFINITY);
-            if err > tol_mm || primary_err > tol_mm {
-                return Err(StepError::Assertion(format!(
-                    "measured bore diameter {diameter_mm:.5} mm (primary {primary_value_mm:?}) differs from expected {expected_dia_mm:.5} mm (tol={tol_mm})"
-                )));
-            }
+            ensure_step!(
+                err <= tol_mm && primary_err <= tol_mm,
+                "measured bore diameter {diameter_mm:.5} mm (primary {primary_value_mm:?}) differs from expected {expected_dia_mm:.5} mm (tol={tol_mm})"
+            );
             Ok(())
         }
         other => Err(StepError::Assertion(format!(
@@ -1236,29 +1166,15 @@ pub fn verify_single_bore_diameter(
 }
 
 fn then_reported_bore_diameter_matches(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cad_state
-        .measurement
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_state.measurement".to_string()))?;
-    let res = st
-        .single_result
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("measurement.single_result".to_string()))?;
+    let st = require_state!(world.cad_state.measurement.as_ref());
+    let res = require_state!(st.single_result.as_ref(), "measurement.single_result");
     verify_single_bore_diameter(res, st.bore1_diameter_mm, CAD_MEASURE_TOL_MM)
 }
 
 fn when_measure_pair_of_parallel_bores(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let (bore1_face, bore2_face) = {
-        let st = world
-            .cad_state
-            .measurement
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_state.measurement".to_string()))?;
+        let st = require_state!(world.cad_state.measurement.as_ref());
         (st.bore1_face, st.bore2_face)
     };
     let model_bytes = world.primary_model_bytes.clone();
@@ -1295,33 +1211,28 @@ pub fn verify_parallel_bore_spacing(
             parallel_axes,
             ..
         } => {
-            if !*parallel_axes {
-                return Err(StepError::Assertion(
-                    "expected parallel_axes == true for parallel bores".to_string(),
-                ));
-            }
-            let perp = perpendicular_pitch_mm.ok_or_else(|| {
-                StepError::Assertion(
-                    "expected perpendicular_pitch_mm to be Some for parallel bores".to_string(),
-                )
-            })?;
-            let wall = min_wall_thickness_mm.ok_or_else(|| {
-                StepError::Assertion(
-                    "expected min_wall_thickness_mm to be Some for parallel bores".to_string(),
-                )
-            })?;
+            ensure_step!(
+                *parallel_axes,
+                "expected parallel_axes == true for parallel bores"
+            );
+            let perp = require_step!(
+                perpendicular_pitch_mm,
+                "expected perpendicular_pitch_mm to be Some for parallel bores"
+            );
+            let wall = require_step!(
+                min_wall_thickness_mm,
+                "expected min_wall_thickness_mm to be Some for parallel bores"
+            );
             let expected_wall = expected_spacing_mm - 0.5 * expected_d1_mm - 0.5 * expected_d2_mm;
 
-            if (*center_distance_xy_mm - expected_spacing_mm).abs() > tol_mm
-                || (perp - expected_spacing_mm).abs() > tol_mm
-                || (*diameter1_mm - expected_d1_mm).abs() > tol_mm
-                || (*diameter2_mm - expected_d2_mm).abs() > tol_mm
-                || (wall - expected_wall).abs() > tol_mm
-            {
-                return Err(StepError::Assertion(format!(
-                    "measured bore pair xy={center_distance_xy_mm:.5} perp={perp:.5} d1={diameter1_mm:.5} d2={diameter2_mm:.5} wall={wall:.5} differs from expected spacing={expected_spacing_mm:.5} d1={expected_d1_mm:.5} d2={expected_d2_mm:.5} wall={expected_wall:.5} (tol={tol_mm})"
-                )));
-            }
+            ensure_step!(
+                (*center_distance_xy_mm - expected_spacing_mm).abs() <= tol_mm
+                    && (perp - expected_spacing_mm).abs() <= tol_mm
+                    && (*diameter1_mm - expected_d1_mm).abs() <= tol_mm
+                    && (*diameter2_mm - expected_d2_mm).abs() <= tol_mm
+                    && (wall - expected_wall).abs() <= tol_mm,
+                "measured bore pair xy={center_distance_xy_mm:.5} perp={perp:.5} d1={diameter1_mm:.5} d2={diameter2_mm:.5} wall={wall:.5} differs from expected spacing={expected_spacing_mm:.5} d1={expected_d1_mm:.5} d2={expected_d2_mm:.5} wall={expected_wall:.5} (tol={tol_mm})"
+            );
             Ok(())
         }
         other => Err(StepError::Assertion(format!(
@@ -1331,15 +1242,8 @@ pub fn verify_parallel_bore_spacing(
 }
 
 fn then_reported_center_spacing_matches(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cad_state
-        .measurement
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_state.measurement".to_string()))?;
-    let res = st
-        .pair_result
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("measurement.pair_result".to_string()))?;
+    let st = require_state!(world.cad_state.measurement.as_ref());
+    let res = require_state!(st.pair_result.as_ref(), "measurement.pair_result");
     verify_parallel_bore_spacing(
         res,
         st.expected_spacing_mm,

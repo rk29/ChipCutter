@@ -83,35 +83,31 @@ fn then_edge_chamfer_clear_of_adjacent_floor(world: &mut BddWorld) -> Result<(),
     let expected_hy = exp.boss_half_y + expected_rad_off;
 
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count == 0 {
-        return Err(StepError::Assertion(
-            "edge chamfer produced zero cutting segments".to_string(),
-        ));
-    }
+    ensure_step!(
+        cut_count != 0,
+        "edge chamfer produced zero cutting segments"
+    );
     let min_z = rep.cutting_bounds_min_wcs[2];
     let max_z = rep.cutting_bounds_max_wcs[2];
-    if (min_z - expected_tip_z).abs() > 0.03 || (max_z - expected_tip_z).abs() > 0.03 {
-        return Err(StepError::Assertion(format!(
-            "chamfer cut Z=[{min_z:.4}..{max_z:.4}] mm != expected tip Z={expected_tip_z:.4} mm"
-        )));
-    }
-    if min_z <= exp.lower_floor_z_wcs + 0.05 {
-        return Err(StepError::Assertion(format!(
-            "chamfer cut Z={min_z:.4} mm collided with or failed to clear lower floor Z={:.4} mm",
-            exp.lower_floor_z_wcs
-        )));
-    }
+    ensure_step!(
+        (min_z - expected_tip_z).abs() <= 0.03 && (max_z - expected_tip_z).abs() <= 0.03,
+        "chamfer cut Z=[{min_z:.4}..{max_z:.4}] mm != expected tip Z={expected_tip_z:.4} mm"
+    );
+    ensure_step!(
+        min_z > exp.lower_floor_z_wcs + 0.05,
+        "chamfer cut Z={min_z:.4} mm collided with or failed to clear lower floor Z={:.4} mm",
+        exp.lower_floor_z_wcs
+    );
     let max_abs_x = rep.cutting_bounds_min_wcs[0]
         .abs()
         .max(rep.cutting_bounds_max_wcs[0].abs());
     let max_abs_y = rep.cutting_bounds_min_wcs[1]
         .abs()
         .max(rep.cutting_bounds_max_wcs[1].abs());
-    if (max_abs_x - expected_hx).abs() > 0.15 || (max_abs_y - expected_hy).abs() > 0.15 {
-        return Err(StepError::Assertion(format!(
-            "chamfer radial offset bounds ({max_abs_x:.3}, {max_abs_y:.3}) != expected ({expected_hx:.3}, {expected_hy:.3})"
-        )));
-    }
+    ensure_step!(
+        (max_abs_x - expected_hx).abs() <= 0.15 && (max_abs_y - expected_hy).abs() <= 0.15,
+        "chamfer radial offset bounds ({max_abs_x:.3}, {max_abs_y:.3}) != expected ({expected_hx:.3}, {expected_hy:.3})"
+    );
     world.record_observation(
         "chamfer.tip_z_and_bounds",
         format!("z={min_z:.3} hx={max_abs_x:.3} hy={max_abs_y:.3}"),
@@ -128,18 +124,16 @@ fn then_curve_trace_follows_open_strokes_at_depth(world: &mut BddWorld) -> Resul
 
     let expected_z = -depth_mm;
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count == 0 {
-        return Err(StepError::Assertion(
-            "curve trace engraving produced zero cutting moves".to_string(),
-        ));
-    }
+    ensure_step!(
+        cut_count != 0,
+        "curve trace engraving produced zero cutting moves"
+    );
     let min_z = rep.cutting_bounds_min_wcs[2];
     let max_z = rep.cutting_bounds_max_wcs[2];
-    if (min_z - expected_z).abs() > 0.02 || (max_z - expected_z).abs() > 0.02 {
-        return Err(StepError::Assertion(format!(
-            "curve trace cut Z=[{min_z:.4}..{max_z:.4}] mm != expected {expected_z:.4} mm"
-        )));
-    }
+    ensure_step!(
+        (min_z - expected_z).abs() <= 0.02 && (max_z - expected_z).abs() <= 0.02,
+        "curve trace cut Z=[{min_z:.4}..{max_z:.4}] mm != expected {expected_z:.4} mm"
+    );
 
     let mut stroke_aabb = Aabb2::EMPTY;
     for s in &strokes {
@@ -148,33 +142,30 @@ fn then_curve_trace_follows_open_strokes_at_depth(world: &mut BddWorld) -> Resul
             stroke_aabb.extend_point(seg.end());
         }
     }
-    if stroke_aabb.is_valid()
-        && ((rep.cutting_bounds_min_wcs[0] - stroke_aabb.min.x).abs() > 0.1
-            || (rep.cutting_bounds_max_wcs[0] - stroke_aabb.max.x).abs() > 0.1
-            || (rep.cutting_bounds_min_wcs[1] - stroke_aabb.min.y).abs() > 0.1
-            || (rep.cutting_bounds_max_wcs[1] - stroke_aabb.max.y).abs() > 0.1)
-    {
-        return Err(StepError::Assertion(format!(
-            "curve trace XY bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] deviated from stroke bounds [{:.2}..{:.2}]x[{:.2}..{:.2}]",
-            rep.cutting_bounds_min_wcs[0],
-            rep.cutting_bounds_max_wcs[0],
-            rep.cutting_bounds_min_wcs[1],
-            rep.cutting_bounds_max_wcs[1],
-            stroke_aabb.min.x,
-            stroke_aabb.max.x,
-            stroke_aabb.min.y,
-            stroke_aabb.max.y
-        )));
-    }
+    ensure_step!(
+        !(stroke_aabb.is_valid()
+            && ((rep.cutting_bounds_min_wcs[0] - stroke_aabb.min.x).abs() > 0.1
+                || (rep.cutting_bounds_max_wcs[0] - stroke_aabb.max.x).abs() > 0.1
+                || (rep.cutting_bounds_min_wcs[1] - stroke_aabb.min.y).abs() > 0.1
+                || (rep.cutting_bounds_max_wcs[1] - stroke_aabb.max.y).abs() > 0.1)),
+        "curve trace XY bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] deviated from stroke bounds [{:.2}..{:.2}]x[{:.2}..{:.2}]",
+        rep.cutting_bounds_min_wcs[0],
+        rep.cutting_bounds_max_wcs[0],
+        rep.cutting_bounds_min_wcs[1],
+        rep.cutting_bounds_max_wcs[1],
+        stroke_aabb.min.x,
+        stroke_aabb.max.x,
+        stroke_aabb.min.y,
+        stroke_aabb.max.y
+    );
 
     let retract_z = rep.rapid_bounds_max_wcs[2];
-    if rep.summary.rapid_move_count < strokes.len() || retract_z < retract_z_wcs - 0.1 {
-        return Err(StepError::Assertion(format!(
-            "expected >= {} rapid retracts reaching Z={retract_z_wcs:.1} mm, got rapids={} max_rapid_z={retract_z:.2}",
-            strokes.len(),
-            rep.summary.rapid_move_count
-        )));
-    }
+    ensure_step!(
+        rep.summary.rapid_move_count >= strokes.len() && retract_z >= retract_z_wcs - 0.1,
+        "expected >= {} rapid retracts reaching Z={retract_z_wcs:.1} mm, got rapids={} max_rapid_z={retract_z:.2}",
+        strokes.len(),
+        rep.summary.rapid_move_count
+    );
     world.record_observation(
         "curve_trace.z_and_rapids",
         format!(
@@ -197,47 +188,42 @@ fn then_vcarve_clearing_endmill_clears_interior_inset(
     let setup_idx = world.active_setup_idx;
 
     {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let project = world.require_project()?;
         let op = &project.setups[setup_idx].operations[0];
         let configured_clear_id = match op.resolved_strategy() {
             StrategyParams::VCarve(p) => p.clearing_tool_id.as_ref().map(|t| t.0.clone()),
             _ => None,
         };
-        if configured_clear_id.as_deref() != Some(clear_tool_id.as_str()) {
-            return Err(StepError::Assertion(format!(
-                "Stage 1 clearing tool_id {configured_clear_id:?} != expected '{clear_tool_id}'"
-            )));
-        }
+        ensure_step!(
+            configured_clear_id.as_deref() == Some(clear_tool_id.as_str()),
+            "Stage 1 clearing tool_id {configured_clear_id:?} != expected '{clear_tool_id}'"
+        );
     }
 
     let rep = query_toolpath_inspection_ok(world, setup_idx, 0, false)?;
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count == 0 {
-        return Err(StepError::Assertion(
-            "two-stage V-Carve produced zero cutting passes".to_string(),
-        ));
-    }
+    ensure_step!(
+        cut_count != 0,
+        "two-stage V-Carve produced zero cutting passes"
+    );
     let min_z = rep.cutting_bounds_min_wcs[2];
-    if (min_z - (-flat_depth)).abs() > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "V-Carve flat depth Z={min_z:.3} mm != expected -{flat_depth:.3} mm"
-        )));
-    }
-    if rep.cutting_bounds_min_wcs[0] < -half_w - 0.25
-        || rep.cutting_bounds_max_wcs[0] > half_w + 0.25
-        || rep.cutting_bounds_min_wcs[1] < -half_h - 0.25
-        || rep.cutting_bounds_max_wcs[1] > half_h + 0.25
-    {
-        return Err(StepError::Assertion(format!(
-            "V-Carve cuts [{:.2}..{:.2}]x[{:.2}..{:.2}] exceeded outline ±({half_w:.2}, {half_h:.2})",
-            rep.cutting_bounds_min_wcs[0],
-            rep.cutting_bounds_max_wcs[0],
-            rep.cutting_bounds_min_wcs[1],
-            rep.cutting_bounds_max_wcs[1]
-        )));
-    }
+    ensure_approx_eq!(
+        min_z,
+        -flat_depth,
+        0.05,
+        "V-Carve flat depth Z={min_z:.3} mm != expected -{flat_depth:.3} mm"
+    );
+    ensure_step!(
+        rep.cutting_bounds_min_wcs[0] >= -half_w - 0.25
+            && rep.cutting_bounds_max_wcs[0] <= half_w + 0.25
+            && rep.cutting_bounds_min_wcs[1] >= -half_h - 0.25
+            && rep.cutting_bounds_max_wcs[1] <= half_h + 0.25,
+        "V-Carve cuts [{:.2}..{:.2}]x[{:.2}..{:.2}] exceeded outline ±({half_w:.2}, {half_h:.2})",
+        rep.cutting_bounds_min_wcs[0],
+        rep.cutting_bounds_max_wcs[0],
+        rep.cutting_bounds_min_wcs[1],
+        rep.cutting_bounds_max_wcs[1]
+    );
     Ok(())
 }
 
@@ -249,76 +235,65 @@ fn then_vcarve_vbit_finishes_bevels_inside_outline(world: &mut BddWorld) -> Resu
     let rep = query_toolpath_inspection_ok(world, setup_idx, 0, false)?;
 
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count == 0 {
-        return Err(StepError::Assertion(
-            "Stage 2 V-bit produced zero finishing passes".to_string(),
-        ));
-    }
+    ensure_step!(
+        cut_count != 0,
+        "Stage 2 V-bit produced zero finishing passes"
+    );
     let min_z = rep.cutting_bounds_min_wcs[2];
-    if min_z < -flat_depth - 0.05 {
-        return Err(StepError::Assertion(format!(
-            "Stage 2 V-bit cut Z={min_z:.3} mm exceeded flat depth -{flat_depth:.3} mm"
-        )));
-    }
-    if (min_z - (-flat_depth)).abs() > 0.15 {
-        return Err(StepError::Assertion(format!(
-            "Stage 2 V-bit min Z={min_z:.3} mm did not reach flat depth -{flat_depth:.3} mm"
-        )));
-    }
-    if rep.cutting_bounds_min_wcs[0].abs() > half_w + 0.25
-        || rep.cutting_bounds_max_wcs[0].abs() > half_w + 0.25
-        || rep.cutting_bounds_min_wcs[1].abs() > half_h + 0.25
-        || rep.cutting_bounds_max_wcs[1].abs() > half_h + 0.25
-    {
-        return Err(StepError::Assertion(format!(
-            "Stage 2 V-bit bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] extended outside outline ±({half_w:.2}, {half_h:.2})",
-            rep.cutting_bounds_min_wcs[0],
-            rep.cutting_bounds_max_wcs[0],
-            rep.cutting_bounds_min_wcs[1],
-            rep.cutting_bounds_max_wcs[1]
-        )));
-    }
+    ensure_step!(
+        min_z >= -flat_depth - 0.05,
+        "Stage 2 V-bit cut Z={min_z:.3} mm exceeded flat depth -{flat_depth:.3} mm"
+    );
+    ensure_approx_eq!(
+        min_z,
+        -flat_depth,
+        0.15,
+        "Stage 2 V-bit min Z={min_z:.3} mm did not reach flat depth -{flat_depth:.3} mm"
+    );
+    ensure_step!(
+        rep.cutting_bounds_min_wcs[0].abs() <= half_w + 0.25
+            && rep.cutting_bounds_max_wcs[0].abs() <= half_w + 0.25
+            && rep.cutting_bounds_min_wcs[1].abs() <= half_h + 0.25
+            && rep.cutting_bounds_max_wcs[1].abs() <= half_h + 0.25,
+        "Stage 2 V-bit bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] extended outside outline ±({half_w:.2}, {half_h:.2})",
+        rep.cutting_bounds_min_wcs[0],
+        rep.cutting_bounds_max_wcs[0],
+        rep.cutting_bounds_min_wcs[1],
+        rep.cutting_bounds_max_wcs[1]
+    );
     Ok(())
 }
 
 fn then_inlay_plug_carves_bordered_pocket_to_depth(world: &mut BddWorld) -> Result<(), StepError> {
-    let art = world
-        .cam_2d
-        .inlay_artwork_aabb
-        .ok_or_else(|| StepError::MissingState("inlay_artwork_aabb".to_string()))?;
+    let art = require_state!(world.cam_2d.inlay_artwork_aabb, "inlay_artwork_aabb");
     let expected_depth = world.cam_2d.inlay_start_depth_mm + world.cam_2d.inlay_glue_gap_mm;
     let setup_idx = world.active_setup_idx;
     let rep = query_toolpath_inspection_ok(world, setup_idx, 0, false)?;
 
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count == 0 {
-        return Err(StepError::Assertion(
-            "V-Inlay male plug produced zero cuts".to_string(),
-        ));
-    }
+    ensure_step!(cut_count != 0, "V-Inlay male plug produced zero cuts");
     let min_z = rep.cutting_bounds_min_wcs[2];
-    if (min_z - (-expected_depth)).abs() > 0.1 {
-        return Err(StepError::Assertion(format!(
-            "V-Inlay male plug depth Z={min_z:.3} mm != expected combined -(start_depth+glue_gap) = -{expected_depth:.3} mm"
-        )));
-    }
-    if rep.cutting_bounds_min_wcs[0] >= art.min.x - 0.5
-        || rep.cutting_bounds_max_wcs[0] <= art.max.x + 0.5
-        || rep.cutting_bounds_min_wcs[1] >= art.min.y - 0.5
-        || rep.cutting_bounds_max_wcs[1] <= art.max.y + 0.5
-    {
-        return Err(StepError::Assertion(format!(
-            "V-Inlay male plug XY bounds [{:.2}..{:.2}] x [{:.2}..{:.2}] did not form a bordered pocket outside artwork [{:.2}..{:.2}] x [{:.2}..{:.2}]",
-            rep.cutting_bounds_min_wcs[0],
-            rep.cutting_bounds_max_wcs[0],
-            rep.cutting_bounds_min_wcs[1],
-            rep.cutting_bounds_max_wcs[1],
-            art.min.x,
-            art.max.x,
-            art.min.y,
-            art.max.y
-        )));
-    }
+    ensure_approx_eq!(
+        min_z,
+        -expected_depth,
+        0.1,
+        "V-Inlay male plug depth Z={min_z:.3} mm != expected combined -(start_depth+glue_gap) = -{expected_depth:.3} mm"
+    );
+    ensure_step!(
+        rep.cutting_bounds_min_wcs[0] < art.min.x - 0.5
+            && rep.cutting_bounds_max_wcs[0] > art.max.x + 0.5
+            && rep.cutting_bounds_min_wcs[1] < art.min.y - 0.5
+            && rep.cutting_bounds_max_wcs[1] > art.max.y + 0.5,
+        "V-Inlay male plug XY bounds [{:.2}..{:.2}] x [{:.2}..{:.2}] did not form a bordered pocket outside artwork [{:.2}..{:.2}] x [{:.2}..{:.2}]",
+        rep.cutting_bounds_min_wcs[0],
+        rep.cutting_bounds_max_wcs[0],
+        rep.cutting_bounds_min_wcs[1],
+        rep.cutting_bounds_max_wcs[1],
+        art.min.x,
+        art.max.x,
+        art.min.y,
+        art.max.y
+    );
     Ok(())
 }
 
@@ -328,28 +303,26 @@ fn then_inlay_plug_matches_mirrored_eroded_outline(world: &mut BddWorld) -> Resu
     let rep = query_toolpath_inspection_ok(world, setup_idx, 0, false)?;
 
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count == 0 || rep.summary.cutting_distance_mm <= 0.0 {
-        return Err(StepError::Assertion(
-            "V-Inlay male plug produced zero cutting passes".to_string(),
-        ));
-    }
+    ensure_step!(
+        cut_count != 0 && rep.summary.cutting_distance_mm > 0.0,
+        "V-Inlay male plug produced zero cutting passes"
+    );
     let covers_unmirrored = unmirrored_probe.x >= rep.cutting_bounds_min_wcs[0] - 0.6
         && unmirrored_probe.x <= rep.cutting_bounds_max_wcs[0] + 0.6
         && unmirrored_probe.y >= rep.cutting_bounds_min_wcs[1] - 0.6
         && unmirrored_probe.y <= rep.cutting_bounds_max_wcs[1] + 0.6
         && rep.cutting_bounds_min_wcs[2] < -1.0;
-    if !covers_unmirrored {
-        return Err(StepError::Assertion(format!(
-            "V-Inlay male plug bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] (min_z={:.2}) did not carve unmirrored-only probe ({:.2}, {:.2})",
-            rep.cutting_bounds_min_wcs[0],
-            rep.cutting_bounds_max_wcs[0],
-            rep.cutting_bounds_min_wcs[1],
-            rep.cutting_bounds_max_wcs[1],
-            rep.cutting_bounds_min_wcs[2],
-            unmirrored_probe.x,
-            unmirrored_probe.y
-        )));
-    }
+    ensure_step!(
+        covers_unmirrored,
+        "V-Inlay male plug bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] (min_z={:.2}) did not carve unmirrored-only probe ({:.2}, {:.2})",
+        rep.cutting_bounds_min_wcs[0],
+        rep.cutting_bounds_max_wcs[0],
+        rep.cutting_bounds_min_wcs[1],
+        rep.cutting_bounds_max_wcs[1],
+        rep.cutting_bounds_min_wcs[2],
+        unmirrored_probe.x,
+        unmirrored_probe.y
+    );
     Ok(())
 }
 
@@ -380,32 +353,31 @@ mod tests {
             }
             cut_count += 1;
             for pt in [seg.start_wcs, seg.sample_point(0.5), seg.end_wcs] {
-                if (pt.z - expected_tip_z).abs() > 0.03 {
-                    return Err(StepError::Assertion(format!(
-                        "chamfer cut Z={:.4} mm != expected tip Z={expected_tip_z:.4} mm",
-                        pt.z
-                    )));
-                }
-                if pt.z <= exp.lower_floor_z_wcs + 0.05 {
-                    return Err(StepError::Assertion(format!(
-                        "chamfer cut Z={:.4} mm collided with or failed to clear lower floor Z={:.4} mm",
-                        pt.z, exp.lower_floor_z_wcs
-                    )));
-                }
+                ensure_approx_eq!(
+                    pt.z,
+                    expected_tip_z,
+                    0.03,
+                    "chamfer cut Z={:.4} mm != expected tip Z={expected_tip_z:.4} mm",
+                    pt.z
+                );
+                ensure_step!(
+                    pt.z > exp.lower_floor_z_wcs + 0.05,
+                    "chamfer cut Z={:.4} mm collided with or failed to clear lower floor Z={:.4} mm",
+                    pt.z,
+                    exp.lower_floor_z_wcs
+                );
                 max_abs_x = max_abs_x.max(pt.x.abs());
                 max_abs_y = max_abs_y.max(pt.y.abs());
             }
         }
-        if cut_count == 0 {
-            return Err(StepError::Assertion(
-                "edge chamfer produced zero cutting segments".to_string(),
-            ));
-        }
-        if (max_abs_x - expected_hx).abs() > 0.15 || (max_abs_y - expected_hy).abs() > 0.15 {
-            return Err(StepError::Assertion(format!(
-                "chamfer radial offset bounds ({max_abs_x:.3}, {max_abs_y:.3}) != expected ({expected_hx:.3}, {expected_hy:.3})"
-            )));
-        }
+        ensure_step!(
+            cut_count != 0,
+            "edge chamfer produced zero cutting segments"
+        );
+        ensure_step!(
+            (max_abs_x - expected_hx).abs() <= 0.15 && (max_abs_y - expected_hy).abs() <= 0.15,
+            "chamfer radial offset bounds ({max_abs_x:.3}, {max_abs_y:.3}) != expected ({expected_hx:.3}, {expected_hy:.3})"
+        );
         Ok(())
     }
 
@@ -429,12 +401,13 @@ mod tests {
                     cut_count += 1;
                     for t in [0.0, 0.5, 1.0] {
                         let pt = seg.sample_point(t);
-                        if (pt.z - expected_z).abs() > 0.02 {
-                            return Err(StepError::Assertion(format!(
-                                "curve trace cut Z={:.4} mm != expected {expected_z:.4} mm",
-                                pt.z
-                            )));
-                        }
+                        ensure_approx_eq!(
+                            pt.z,
+                            expected_z,
+                            0.02,
+                            "curve trace cut Z={:.4} mm != expected {expected_z:.4} mm",
+                            pt.z
+                        );
                         let p2 = DVec2::new(pt.x, pt.y);
                         let mut best_dist = f64::INFINITY;
                         let mut best_idx = None;
@@ -446,12 +419,12 @@ mod tests {
                                 best_idx = Some(si);
                             }
                         }
-                        if best_dist > 0.05 {
-                            return Err(StepError::Assertion(format!(
-                                "curve trace cut point ({:.2}, {:.2}) deviated {best_dist:.3} mm from all strokes",
-                                p2.x, p2.y
-                            )));
-                        }
+                        ensure_step!(
+                            best_dist <= 0.05,
+                            "curve trace cut point ({:.2}, {:.2}) deviated {best_dist:.3} mm from all strokes",
+                            p2.x,
+                            p2.y
+                        );
                         if let Some(idx) = best_idx {
                             stroke_hit[idx] = true;
                         }
@@ -467,23 +440,20 @@ mod tests {
             }
         }
 
-        if cut_count == 0 {
-            return Err(StepError::Assertion(
-                "curve trace engraving produced zero cutting moves".to_string(),
-            ));
-        }
-        if !stroke_hit.iter().all(|&h| h) {
-            return Err(StepError::Assertion(format!(
-                "curve trace missed one or more strokes: {stroke_hit:?}"
-            )));
-        }
-        if retracts_after_cut < strokes.len() {
-            return Err(StepError::Assertion(format!(
-                "expected at least {} retracts to Z={retract_z_wcs:.1} mm for {} disconnected strokes, found {retracts_after_cut}",
-                strokes.len(),
-                strokes.len()
-            )));
-        }
+        ensure_step!(
+            cut_count != 0,
+            "curve trace engraving produced zero cutting moves"
+        );
+        ensure_step!(
+            stroke_hit.iter().all(|&h| h),
+            "curve trace missed one or more strokes: {stroke_hit:?}"
+        );
+        ensure_step!(
+            retracts_after_cut >= strokes.len(),
+            "expected at least {} retracts to Z={retract_z_wcs:.1} mm for {} disconnected strokes, found {retracts_after_cut}",
+            strokes.len(),
+            strokes.len()
+        );
         Ok(())
     }
 
@@ -508,24 +478,27 @@ mod tests {
                 let depth = (-p3.z).max(0.0);
                 let groove_r = r_tip + depth * tan_theta;
 
-                if p2.distance(mirrored_solid_probe) < (groove_r - 0.1).max(0.5) {
-                    return Err(StepError::Assertion(format!(
-                        "V-Inlay cut at ({:.2}, {:.2}, z={:.2}, r={groove_r:.2}) gouged the mirrored plug plateau probe ({:.2}, {:.2})",
-                        p2.x, p2.y, p3.z, mirrored_solid_probe.x, mirrored_solid_probe.y
-                    )));
-                }
+                ensure_step!(
+                    p2.distance(mirrored_solid_probe) >= (groove_r - 0.1).max(0.5),
+                    "V-Inlay cut at ({:.2}, {:.2}, z={:.2}, r={groove_r:.2}) gouged the mirrored plug plateau probe ({:.2}, {:.2})",
+                    p2.x,
+                    p2.y,
+                    p3.z,
+                    mirrored_solid_probe.x,
+                    mirrored_solid_probe.y
+                );
                 if p2.distance(unmirrored_only_probe) <= groove_r + 0.6 && depth > 1.0 {
                     carved_unmirrored_side = true;
                 }
             }
         }
 
-        if !carved_unmirrored_side {
-            return Err(StepError::Assertion(format!(
-                "V-Inlay male plug did not carve the unmirrored-only probe ({:.2}, {:.2}) — artwork may not have been horizontally mirrored",
-                unmirrored_only_probe.x, unmirrored_only_probe.y
-            )));
-        }
+        ensure_step!(
+            carved_unmirrored_side,
+            "V-Inlay male plug did not carve the unmirrored-only probe ({:.2}, {:.2}) — artwork may not have been horizontally mirrored",
+            unmirrored_only_probe.x,
+            unmirrored_only_probe.y
+        );
         Ok(())
     }
 }

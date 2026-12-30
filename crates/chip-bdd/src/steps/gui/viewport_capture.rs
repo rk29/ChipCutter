@@ -72,16 +72,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
 // ── Given / When Steps (100% routed through BddDriver) ───────────────────────────────────────────
 
 fn prepare_scene(world: &mut BddWorld, scene: ViewportCaptureScene) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace ctx".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.clone());
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     world.driver.gui_viewport_prepare_scene(app, &ctx, scene)?;
     world.mark_driver_exercised();
     Ok(())
@@ -120,16 +112,8 @@ fn when_capture_shaded_viewport_snapshot(
     world: &mut BddWorld,
     scene: ViewportCaptureScene,
 ) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace ctx".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.clone());
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     let audit = world.driver.gui_viewport_capture_scene(app, &ctx, scene)?;
     world.mark_driver_exercised();
     world.gui_state.viewport_capture.audit = Some(audit);
@@ -145,46 +129,44 @@ pub fn verify_render_stats_non_blank_and_distinct(
     label: &str,
     require_baseline_delta: bool,
 ) -> Result<(), StepError> {
-    if stats.width < 64
-        || stats.height < 64
-        || stats.decoded_width != stats.width
-        || stats.decoded_height != stats.height
-        || stats.png_byte_len < 64
-        || stats.total_pixels == 0
-    {
-        return Err(StepError::Assertion(format!(
-            "{label}: invalid decoded PNG dimensions/size (req={}x{}, decoded={}x{}, png_bytes={})",
-            stats.width,
-            stats.height,
-            stats.decoded_width,
-            stats.decoded_height,
-            stats.png_byte_len
-        )));
-    }
+    ensure_step!(
+        stats.width >= 64
+            && stats.height >= 64
+            && stats.decoded_width == stats.width
+            && stats.decoded_height == stats.height
+            && stats.png_byte_len >= 64
+            && stats.total_pixels != 0,
+        "{label}: invalid decoded PNG dimensions/size (req={}x{}, decoded={}x{}, png_bytes={})",
+        stats.width,
+        stats.height,
+        stats.decoded_width,
+        stats.decoded_height,
+        stats.png_byte_len
+    );
     let fg_ratio = stats.non_background_pixels as f64 / stats.total_pixels as f64;
-    if fg_ratio < MIN_FOREGROUND_PIXEL_RATIO {
-        return Err(StepError::Assertion(format!(
-            "{label}: rendered frame appears blank/uniform (foreground ratio {:.4} < {:.4}, non_bg={}/{})",
-            fg_ratio, MIN_FOREGROUND_PIXEL_RATIO, stats.non_background_pixels, stats.total_pixels
-        )));
-    }
-    if stats.distinct_quantized_colors < MIN_DISTINCT_QUANTIZED_COLORS {
-        return Err(StepError::Assertion(format!(
-            "{label}: rendered frame lacks shaded color diversity ({} distinct quantized colors < {})",
-            stats.distinct_quantized_colors, MIN_DISTINCT_QUANTIZED_COLORS
-        )));
-    }
-    if require_baseline_delta
-        && (stats.diff_pixels_vs_baseline < MIN_DIFF_PIXELS_VS_BASELINE
-            || stats.mean_abs_rgb_delta_vs_baseline <= 0.05)
-    {
-        return Err(StepError::Assertion(format!(
-            "{label}: rendered frame did not differ measurably from baseline (diff_px={} < {}, mean_rgb_delta={:.4})",
-            stats.diff_pixels_vs_baseline,
-            MIN_DIFF_PIXELS_VS_BASELINE,
-            stats.mean_abs_rgb_delta_vs_baseline
-        )));
-    }
+    ensure_step!(
+        fg_ratio >= MIN_FOREGROUND_PIXEL_RATIO,
+        "{label}: rendered frame appears blank/uniform (foreground ratio {:.4} < {:.4}, non_bg={}/{})",
+        fg_ratio,
+        MIN_FOREGROUND_PIXEL_RATIO,
+        stats.non_background_pixels,
+        stats.total_pixels
+    );
+    ensure_step!(
+        stats.distinct_quantized_colors >= MIN_DISTINCT_QUANTIZED_COLORS,
+        "{label}: rendered frame lacks shaded color diversity ({} distinct quantized colors < {})",
+        stats.distinct_quantized_colors,
+        MIN_DISTINCT_QUANTIZED_COLORS
+    );
+    ensure_step!(
+        !(require_baseline_delta
+            && (stats.diff_pixels_vs_baseline < MIN_DIFF_PIXELS_VS_BASELINE
+                || stats.mean_abs_rgb_delta_vs_baseline <= 0.05)),
+        "{label}: rendered frame did not differ measurably from baseline (diff_px={} < {}, mean_rgb_delta={:.4})",
+        stats.diff_pixels_vs_baseline,
+        MIN_DIFF_PIXELS_VS_BASELINE,
+        stats.mean_abs_rgb_delta_vs_baseline
+    );
     Ok(())
 }
 
@@ -192,19 +174,19 @@ pub fn verify_render_stats_non_blank_and_distinct(
 pub fn verify_part_stock_fixtures_capture(
     audit: &GuiViewportCaptureAudit,
 ) -> Result<(), StepError> {
-    if audit.scene != ViewportCaptureScene::PartStockAndFixtures {
-        return Err(StepError::Assertion(format!(
-            "expected PartStockAndFixtures scene audit, got {:?}",
-            audit.scene
-        )));
-    }
+    ensure_step!(
+        audit.scene == ViewportCaptureScene::PartStockAndFixtures,
+        "expected PartStockAndFixtures scene audit, got {:?}",
+        audit.scene
+    );
     verify_render_stats_non_blank_and_distinct(&audit.primary, "part-stock-and-fixtures", true)?;
-    if !audit.has_stock_visual || audit.fixture_count == 0 || audit.fixture_triangle_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected stock visual and non-empty fixture geometry: stock={} fixtures={} tris={}",
-            audit.has_stock_visual, audit.fixture_count, audit.fixture_triangle_count
-        )));
-    }
+    ensure_step!(
+        audit.has_stock_visual && audit.fixture_count != 0 && audit.fixture_triangle_count != 0,
+        "expected stock visual and non-empty fixture geometry: stock={} fixtures={} tris={}",
+        audit.has_stock_visual,
+        audit.fixture_count,
+        audit.fixture_triangle_count
+    );
     Ok(())
 }
 
@@ -212,24 +194,23 @@ pub fn verify_part_stock_fixtures_capture(
 pub fn verify_toolpaths_cutter_sim_capture(
     audit: &GuiViewportCaptureAudit,
 ) -> Result<(), StepError> {
-    if audit.scene != ViewportCaptureScene::ToolpathsCutterAndSimulatedStock {
-        return Err(StepError::Assertion(format!(
-            "expected ToolpathsCutterAndSimulatedStock scene audit, got {:?}",
-            audit.scene
-        )));
-    }
+    ensure_step!(
+        audit.scene == ViewportCaptureScene::ToolpathsCutterAndSimulatedStock,
+        "expected ToolpathsCutterAndSimulatedStock scene audit, got {:?}",
+        audit.scene
+    );
     verify_render_stats_non_blank_and_distinct(
         &audit.primary,
         "toolpaths-cutter-and-simulated-stock",
         true,
     )?;
-    if audit.toolpath_entry_count == 0 || !audit.has_sim_stock_source || !audit.has_sim_cutter_mesh
-    {
-        return Err(StepError::Assertion(format!(
-            "expected toolpaths, simulated stock, and 3D cutter mesh: toolpaths={} sim_stock={} cutter={}",
-            audit.toolpath_entry_count, audit.has_sim_stock_source, audit.has_sim_cutter_mesh
-        )));
-    }
+    ensure_step!(
+        audit.toolpath_entry_count != 0 && audit.has_sim_stock_source && audit.has_sim_cutter_mesh,
+        "expected toolpaths, simulated stock, and 3D cutter mesh: toolpaths={} sim_stock={} cutter={}",
+        audit.toolpath_entry_count,
+        audit.has_sim_stock_source,
+        audit.has_sim_cutter_mesh
+    );
     Ok(())
 }
 
@@ -237,12 +218,11 @@ pub fn verify_toolpaths_cutter_sim_capture(
 pub fn verify_boundaries_keepouts_reach_measure_capture(
     audit: &GuiViewportCaptureAudit,
 ) -> Result<(), StepError> {
-    if audit.scene != ViewportCaptureScene::BoundariesKeepoutsReachAndMeasure {
-        return Err(StepError::Assertion(format!(
-            "expected BoundariesKeepoutsReachAndMeasure scene audit, got {:?}",
-            audit.scene
-        )));
-    }
+    ensure_step!(
+        audit.scene == ViewportCaptureScene::BoundariesKeepoutsReachAndMeasure,
+        "expected BoundariesKeepoutsReachAndMeasure scene audit, got {:?}",
+        audit.scene
+    );
     verify_render_stats_non_blank_and_distinct(
         &audit.primary,
         "boundaries-keepouts-reach-and-measure",
@@ -251,21 +231,19 @@ pub fn verify_boundaries_keepouts_reach_measure_capture(
     if let Some(sec) = &audit.secondary {
         verify_render_stats_non_blank_and_distinct(sec, "z-planes-secondary", true)?;
     }
-    if !audit.has_boundary_preview
-        || !audit.has_keepout_regions
-        || !audit.has_reach_analysis
-        || !audit.has_measure_state
-        || !audit.has_tab_marker
-    {
-        return Err(StepError::Assertion(format!(
-            "missing machining overlay state: boundary={} keepouts={} reach={} measure={} tab={}",
-            audit.has_boundary_preview,
-            audit.has_keepout_regions,
-            audit.has_reach_analysis,
-            audit.has_measure_state,
-            audit.has_tab_marker
-        )));
-    }
+    ensure_step!(
+        audit.has_boundary_preview
+            && audit.has_keepout_regions
+            && audit.has_reach_analysis
+            && audit.has_measure_state
+            && audit.has_tab_marker,
+        "missing machining overlay state: boundary={} keepouts={} reach={} measure={} tab={}",
+        audit.has_boundary_preview,
+        audit.has_keepout_regions,
+        audit.has_reach_analysis,
+        audit.has_measure_state,
+        audit.has_tab_marker
+    );
     Ok(())
 }
 
@@ -273,32 +251,32 @@ pub fn verify_boundaries_keepouts_reach_measure_capture(
 pub fn verify_transform_wcs_rotary_sketch_capture(
     audit: &GuiViewportCaptureAudit,
 ) -> Result<(), StepError> {
-    if audit.scene != ViewportCaptureScene::TransformWcsRotaryAndSketchGuides {
-        return Err(StepError::Assertion(format!(
-            "expected TransformWcsRotaryAndSketchGuides scene audit, got {:?}",
-            audit.scene
-        )));
-    }
+    ensure_step!(
+        audit.scene == ViewportCaptureScene::TransformWcsRotaryAndSketchGuides,
+        "expected TransformWcsRotaryAndSketchGuides scene audit, got {:?}",
+        audit.scene
+    );
     verify_render_stats_non_blank_and_distinct(
         &audit.primary,
         "transform-wcs-rotary-and-sketch-guides (translate)",
         true,
     )?;
-    let sec = audit.secondary.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing secondary Rotate-gizmo viewport capture".to_string())
-    })?;
+    let sec = require_step!(
+        audit.secondary.as_ref(),
+        "missing secondary Rotate-gizmo viewport capture"
+    );
     verify_render_stats_non_blank_and_distinct(
         sec,
         "transform-wcs-rotary-and-sketch-guides (rotate)",
         true,
     )?;
-    if !audit.has_part_transform_gizmo || !audit.has_rotary_gizmo || audit.sketch_visual_count == 0
-    {
-        return Err(StepError::Assertion(format!(
-            "missing interactive guide state: part_gizmo={} rotary={} sketches={}",
-            audit.has_part_transform_gizmo, audit.has_rotary_gizmo, audit.sketch_visual_count
-        )));
-    }
+    ensure_step!(
+        audit.has_part_transform_gizmo && audit.has_rotary_gizmo && audit.sketch_visual_count != 0,
+        "missing interactive guide state: part_gizmo={} rotary={} sketches={}",
+        audit.has_part_transform_gizmo,
+        audit.has_rotary_gizmo,
+        audit.sketch_visual_count
+    );
     Ok(())
 }
 
@@ -307,47 +285,27 @@ pub fn verify_transform_wcs_rotary_sketch_capture(
 fn then_snapshot_renders_part_stock_triad_and_fixtures(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let audit = world
-        .gui_state
-        .viewport_capture
-        .audit
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("viewport_capture.audit".to_string()))?;
+    let audit = require_state!(world.gui_state.viewport_capture.audit.as_ref());
     verify_part_stock_fixtures_capture(audit)
 }
 
 fn then_snapshot_renders_toolpaths_cutter_and_sim_stock(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let audit = world
-        .gui_state
-        .viewport_capture
-        .audit
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("viewport_capture.audit".to_string()))?;
+    let audit = require_state!(world.gui_state.viewport_capture.audit.as_ref());
     verify_toolpaths_cutter_sim_capture(audit)
 }
 
 fn then_snapshot_renders_boundaries_keepouts_reach_measure(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let audit = world
-        .gui_state
-        .viewport_capture
-        .audit
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("viewport_capture.audit".to_string()))?;
+    let audit = require_state!(world.gui_state.viewport_capture.audit.as_ref());
     verify_boundaries_keepouts_reach_measure_capture(audit)
 }
 
 fn then_snapshot_renders_transform_wcs_rotary_and_sketch(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let audit = world
-        .gui_state
-        .viewport_capture
-        .audit
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("viewport_capture.audit".to_string()))?;
+    let audit = require_state!(world.gui_state.viewport_capture.audit.as_ref());
     verify_transform_wcs_rotary_sketch_capture(audit)
 }

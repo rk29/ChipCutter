@@ -49,19 +49,17 @@ pub fn verify_indexed_open_pocket_cross_axis_report(
     stock_half_y: f64,
     tool_r: f64,
 ) -> Result<(), StepError> {
-    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-        return Err(StepError::Assertion(
-            "indexed open pocket produced zero cutting segments".to_string(),
-        ));
-    }
+    ensure_step!(
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+        "indexed open pocket produced zero cutting segments"
+    );
     let min_y = rep.cutting_bounds_min_wcs[1];
     let max_y = rep.cutting_bounds_max_wcs[1];
     let req_cross_y = stock_half_y + tool_r - 0.15;
-    if min_y > -req_cross_y || max_y < req_cross_y {
-        return Err(StepError::Assertion(format!(
-            "indexed open pocket cross-axis Y span [{min_y:.2}, {max_y:.2}] did not clear bar corners ±{req_cross_y:.2} (stock_half_y={stock_half_y:.2}, tool_r={tool_r:.2})"
-        )));
-    }
+    ensure_step!(
+        min_y <= -req_cross_y && max_y >= req_cross_y,
+        "indexed open pocket cross-axis Y span [{min_y:.2}, {max_y:.2}] did not clear bar corners ±{req_cross_y:.2} (stock_half_y={stock_half_y:.2}, tool_r={tool_r:.2})"
+    );
     Ok(())
 }
 
@@ -73,24 +71,21 @@ pub fn verify_indexed_open_pocket_axial_bounds_report(
     tool_r: f64,
     open_overhang: f64,
 ) -> Result<(), StepError> {
-    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-        return Err(StepError::Assertion(
-            "indexed open pocket produced zero cutting segments".to_string(),
-        ));
-    }
+    ensure_step!(
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+        "indexed open pocket produced zero cutting segments"
+    );
     let min_x = rep.cutting_bounds_min_wcs[0];
     let max_x = rep.cutting_bounds_max_wcs[0];
     let max_allowed_x = part_half_x + open_overhang + 0.5;
-    if min_x < -max_allowed_x || max_x > max_allowed_x {
-        return Err(StepError::Assertion(format!(
-            "indexed open pocket axial X span [{min_x:.2}, {max_x:.2}] spilled past feature span ±{max_allowed_x:.2} into axial holding stubs"
-        )));
-    }
-    if min_x > -(part_half_x - tool_r - 0.5) || max_x < (part_half_x - tool_r - 0.5) {
-        return Err(StepError::Assertion(format!(
-            "indexed open pocket axial X span [{min_x:.2}, {max_x:.2}] failed to cover central feature ±{part_half_x:.2}"
-        )));
-    }
+    ensure_step!(
+        min_x >= -max_allowed_x && max_x <= max_allowed_x,
+        "indexed open pocket axial X span [{min_x:.2}, {max_x:.2}] spilled past feature span ±{max_allowed_x:.2} into axial holding stubs"
+    );
+    ensure_step!(
+        min_x <= -(part_half_x - tool_r - 0.5) && max_x >= (part_half_x - tool_r - 0.5),
+        "indexed open pocket axial X span [{min_x:.2}, {max_x:.2}] failed to cover central feature ±{part_half_x:.2}"
+    );
     Ok(())
 }
 
@@ -99,33 +94,27 @@ pub fn verify_indexed_open_pocket_axial_bounds_report(
 pub fn verify_rotary_chuck_and_tailstock_guards_report(
     rep: &ToolpathInspectionReport,
 ) -> Result<(), StepError> {
-    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-        return Err(StepError::Assertion(
-            "rotary toolpath contains zero cutting segments to verify against chuck/tailstock guards"
-                .to_string(),
-        ));
-    }
-    let chuck_clr = rep.min_chuck_clearance_mm.ok_or_else(|| {
-        StepError::Assertion(
-            "expected ToolpathInspectionReport.min_chuck_clearance_mm to be Some".to_string(),
-        )
-    })?;
-    let tail_clr = rep.min_tailstock_clearance_mm.ok_or_else(|| {
-        StepError::Assertion(
-            "expected ToolpathInspectionReport.min_tailstock_clearance_mm to be Some".to_string(),
-        )
-    })?;
+    ensure_step!(
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+        "rotary toolpath contains zero cutting segments to verify against chuck/tailstock guards"
+    );
+    let chuck_clr = require_step!(
+        rep.min_chuck_clearance_mm,
+        "expected ToolpathInspectionReport.min_chuck_clearance_mm to be Some"
+    );
+    let tail_clr = require_step!(
+        rep.min_tailstock_clearance_mm,
+        "expected ToolpathInspectionReport.min_tailstock_clearance_mm to be Some"
+    );
     let tol = 0.05;
-    if chuck_clr < -tol {
-        return Err(StepError::Assertion(format!(
-            "rotary cutting move violated chuck keep-out clearance: min_chuck_clearance_mm={chuck_clr:.3} mm"
-        )));
-    }
-    if tail_clr < -tol {
-        return Err(StepError::Assertion(format!(
-            "rotary cutting move violated tailstock keep-out clearance: min_tailstock_clearance_mm={tail_clr:.3} mm"
-        )));
-    }
+    ensure_step!(
+        chuck_clr >= -tol,
+        "rotary cutting move violated chuck keep-out clearance: min_chuck_clearance_mm={chuck_clr:.3} mm"
+    );
+    ensure_step!(
+        tail_clr >= -tol,
+        "rotary cutting move violated tailstock keep-out clearance: min_tailstock_clearance_mm={tail_clr:.3} mm"
+    );
     Ok(())
 }
 
@@ -154,11 +143,10 @@ fn collect_indexed_open_pocket_cut_bounds(
         }
     }
 
-    if cut_count == 0 {
-        return Err(StepError::Assertion(
-            "indexed open pocket produced zero cutting segments".to_string(),
-        ));
-    }
+    ensure_step!(
+        cut_count != 0,
+        "indexed open pocket produced zero cutting segments"
+    );
     Ok((min_x, max_x, min_y, max_y))
 }
 
@@ -170,11 +158,10 @@ pub fn verify_indexed_open_pocket_cross_axis(
 ) -> Result<(), StepError> {
     let (_, _, min_y, max_y) = collect_indexed_open_pocket_cut_bounds(tp)?;
     let req_cross_y = stock_half_y + tool_r - 0.15;
-    if min_y > -req_cross_y || max_y < req_cross_y {
-        return Err(StepError::Assertion(format!(
-            "indexed open pocket cross-axis Y span [{min_y:.2}, {max_y:.2}] did not clear bar corners ±{req_cross_y:.2} (stock_half_y={stock_half_y:.2}, tool_r={tool_r:.2})"
-        )));
-    }
+    ensure_step!(
+        min_y <= -req_cross_y && max_y >= req_cross_y,
+        "indexed open pocket cross-axis Y span [{min_y:.2}, {max_y:.2}] did not clear bar corners ±{req_cross_y:.2} (stock_half_y={stock_half_y:.2}, tool_r={tool_r:.2})"
+    );
     Ok(())
 }
 
@@ -187,16 +174,14 @@ pub fn verify_indexed_open_pocket_axial_bounds(
 ) -> Result<(), StepError> {
     let (min_x, max_x, _, _) = collect_indexed_open_pocket_cut_bounds(tp)?;
     let max_allowed_x = part_half_x + open_overhang + 0.5;
-    if min_x < -max_allowed_x || max_x > max_allowed_x {
-        return Err(StepError::Assertion(format!(
-            "indexed open pocket axial X span [{min_x:.2}, {max_x:.2}] spilled past feature span ±{max_allowed_x:.2} into axial holding stubs"
-        )));
-    }
-    if min_x > -(part_half_x - tool_r - 0.5) || max_x < (part_half_x - tool_r - 0.5) {
-        return Err(StepError::Assertion(format!(
-            "indexed open pocket axial X span [{min_x:.2}, {max_x:.2}] failed to cover central feature ±{part_half_x:.2}"
-        )));
-    }
+    ensure_step!(
+        min_x >= -max_allowed_x && max_x <= max_allowed_x,
+        "indexed open pocket axial X span [{min_x:.2}, {max_x:.2}] spilled past feature span ±{max_allowed_x:.2} into axial holding stubs"
+    );
+    ensure_step!(
+        min_x <= -(part_half_x - tool_r - 0.5) && max_x >= (part_half_x - tool_r - 0.5),
+        "indexed open pocket axial X span [{min_x:.2}, {max_x:.2}] failed to cover central feature ±{part_half_x:.2}"
+    );
     Ok(())
 }
 
@@ -221,12 +206,10 @@ pub fn verify_rotary_chuck_and_tailstock_guards(
     tool_d: f64,
 ) -> Result<(), StepError> {
     let chuck_u = rotary_chuck_guard_u(rot, tool_d);
-    let tailstock_u = rotary_tailstock_guard_u(rot, tool_d).ok_or_else(|| {
-        StepError::Assertion(
-            "expected active rotary tailstock keep-out guard, but tailstock_tip_u_mm was None"
-                .to_string(),
-        )
-    })?;
+    let tailstock_u = require_step!(
+        rotary_tailstock_guard_u(rot, tool_d),
+        "expected active rotary tailstock keep-out guard, but tailstock_tip_u_mm was None"
+    );
 
     let mut cut_count = 0usize;
     let tol = 0.05;
@@ -242,36 +225,30 @@ pub fn verify_rotary_chuck_and_tailstock_guards(
                 RotaryAxisKind::ZAxis => pt.z,
             };
             if rot.chuck_end_positive {
-                if u > chuck_u + tol {
-                    return Err(StepError::Assertion(format!(
-                        "segment #{idx} at U={u:.3} mm violated +U chuck guard {chuck_u:.3} mm"
-                    )));
-                }
-                if u < tailstock_u - tol {
-                    return Err(StepError::Assertion(format!(
-                        "segment #{idx} at U={u:.3} mm violated -U tailstock guard {tailstock_u:.3} mm"
-                    )));
-                }
+                ensure_step!(
+                    u <= chuck_u + tol,
+                    "segment #{idx} at U={u:.3} mm violated +U chuck guard {chuck_u:.3} mm"
+                );
+                ensure_step!(
+                    u >= tailstock_u - tol,
+                    "segment #{idx} at U={u:.3} mm violated -U tailstock guard {tailstock_u:.3} mm"
+                );
             } else {
-                if u < chuck_u - tol {
-                    return Err(StepError::Assertion(format!(
-                        "segment #{idx} at U={u:.3} mm violated -U chuck guard {chuck_u:.3} mm"
-                    )));
-                }
-                if u > tailstock_u + tol {
-                    return Err(StepError::Assertion(format!(
-                        "segment #{idx} at U={u:.3} mm violated +U tailstock guard {tailstock_u:.3} mm"
-                    )));
-                }
+                ensure_step!(
+                    u >= chuck_u - tol,
+                    "segment #{idx} at U={u:.3} mm violated -U chuck guard {chuck_u:.3} mm"
+                );
+                ensure_step!(
+                    u <= tailstock_u + tol,
+                    "segment #{idx} at U={u:.3} mm violated +U tailstock guard {tailstock_u:.3} mm"
+                );
             }
         }
     }
-    if cut_count == 0 {
-        return Err(StepError::Assertion(
-            "rotary toolpath contains zero cutting segments to verify against chuck/tailstock guards"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        cut_count != 0,
+        "rotary toolpath contains zero cutting segments to verify against chuck/tailstock guards"
+    );
     Ok(())
 }
 
@@ -282,44 +259,39 @@ pub fn verify_rotary_holding_stub_probes(
     full_stock_top_z: f64,
     machined_flat_z: f64,
 ) -> Result<(), StepError> {
-    if probes.len() < 5 {
-        return Err(StepError::Assertion(format!(
-            "expected at least 5 rotary holding-stub stock probes, got {}",
-            probes.len()
-        )));
-    }
+    ensure_step!(
+        probes.len() >= 5,
+        "expected at least 5 rotary holding-stub stock probes, got {}",
+        probes.len()
+    );
     for (idx, label) in [
         (0usize, "-X chuck-side stub"),
         (1usize, "+X tailstock-side stub"),
     ] {
-        let top_z = probe_max_z(&probes[idx]).ok_or_else(|| {
-            StepError::Assertion(format!(
-                "{label} ray probe missed stock completely (holding stub was cut away)"
-            ))
-        })?;
-        if top_z < full_stock_top_z - 0.30 {
-            return Err(StepError::Assertion(format!(
-                "{label} was cut down to Z={top_z:.3} mm (expected preserved stock height >= {:.3} mm)",
-                full_stock_top_z - 0.30
-            )));
-        }
+        let top_z = require_step!(
+            probe_max_z(&probes[idx]),
+            "{label} ray probe missed stock completely (holding stub was cut away)"
+        );
+        ensure_step!(
+            top_z >= full_stock_top_z - 0.30,
+            "{label} was cut down to Z={top_z:.3} mm (expected preserved stock height >= {:.3} mm)",
+            full_stock_top_z - 0.30
+        );
     }
     for (idx, label) in [
         (2usize, "central flat"),
         (3usize, "-Y cross-axis bar corner"),
         (4usize, "+Y cross-axis bar corner"),
     ] {
-        let top_z = probe_max_z(&probes[idx]).ok_or_else(|| {
-            StepError::Assertion(format!(
-                "{label} ray probe missed solid bar stock completely"
-            ))
-        })?;
-        if top_z > machined_flat_z + 0.35 {
-            return Err(StepError::Assertion(format!(
-                "{label} remained uncut at Z={top_z:.3} mm (expected milled flat <= {:.3} mm)",
-                machined_flat_z + 0.35
-            )));
-        }
+        let top_z = require_step!(
+            probe_max_z(&probes[idx]),
+            "{label} ray probe missed solid bar stock completely"
+        );
+        ensure_step!(
+            top_z <= machined_flat_z + 0.35,
+            "{label} remained uncut at Z={top_z:.3} mm (expected milled flat <= {:.3} mm)",
+            machined_flat_z + 0.35
+        );
     }
     Ok(())
 }
@@ -327,19 +299,14 @@ pub fn verify_rotary_holding_stub_probes(
 fn then_indexed_open_pocket_clears_cross_axis(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.op_by_tag(OpTag::IndexedOpenFlatStubs)?;
     let p = world.cursor.op_params_by_tag(OpTag::IndexedOpenFlatStubs)?;
-    let stock_half = p
-        .stock_half_xy_mm
-        .ok_or_else(|| StepError::MissingState("indexed-open-flat stock_half_xy_mm".to_string()))?;
-    let tool_r = p
-        .tool_radius_mm
-        .ok_or_else(|| StepError::MissingState("indexed-open-flat tool_radius_mm".to_string()))?;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "indexed open pocket cross-axis inspect failed: {e}"
-            ))
-        })?;
+    let stock_half = require_state!(p.stock_half_xy_mm, "indexed-open-flat stock_half_xy_mm");
+    let tool_r = require_state!(p.tool_radius_mm, "indexed-open-flat tool_radius_mm");
+    let rep = require_ok!(
+        world.query_with_driver(
+            |drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, false)
+        )?,
+        "indexed open pocket cross-axis inspect failed"
+    );
     world.record_observation(
         "indexed_open_pocket.cut_y_span_mm",
         format!(
@@ -353,20 +320,15 @@ fn then_indexed_open_pocket_clears_cross_axis(world: &mut BddWorld) -> Result<()
 fn then_indexed_open_pocket_stays_within_axial_span(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.op_by_tag(OpTag::IndexedOpenFlatStubs)?;
     let p = world.cursor.op_params_by_tag(OpTag::IndexedOpenFlatStubs)?;
-    let size = p.region_size_xy_mm.ok_or_else(|| {
-        StepError::MissingState("indexed-open-flat region_size_xy_mm".to_string())
-    })?;
-    let tool_r = p
-        .tool_radius_mm
-        .ok_or_else(|| StepError::MissingState("indexed-open-flat tool_radius_mm".to_string()))?;
-    let overhang = p.open_edge_overhang_mm.ok_or_else(|| {
-        StepError::MissingState("indexed-open-flat open_edge_overhang_mm".to_string())
-    })?;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("indexed open pocket axial inspect failed: {e}"))
-        })?;
+    let size = require_state!(p.region_size_xy_mm, "indexed-open-flat region_size_xy_mm");
+    let tool_r = require_state!(p.tool_radius_mm, "indexed-open-flat tool_radius_mm");
+    let overhang = require_state!(p.open_edge_overhang_mm);
+    let rep = require_ok!(
+        world.query_with_driver(
+            |drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, false)
+        )?,
+        "indexed open pocket axial inspect failed"
+    );
     world.record_observation(
         "indexed_open_pocket.cut_x_span_mm",
         format!(
@@ -405,9 +367,7 @@ fn then_simulated_rotary_stock_preserves_holding_stubs(
         stub_len_x,
         cross_margin_y,
         _top_cut_depth_z,
-    ] = features
-        .rotary_stub_bar_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.rotary_stub_bar_spec".to_string()))?;
+    ] = require_state!(features.rotary_stub_bar_spec);
     let stock_half_y = 0.5 * part_w_y + cross_margin_y;
     let full_stock_top_z = stock_half_y;
     let machined_flat_z = 0.5 * part_h_z;

@@ -169,31 +169,17 @@ fn given_step_with_parallel_and_coaxial_bores(world: &mut BddWorld) -> Result<()
 }
 
 pub(crate) fn when_measure_extended_pair_targets(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?
-        .clone();
+    let doc = require_state!(world.cad_doc.as_ref()).clone();
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
     let st = &world.cad_state.p45_m3;
-    let v1_edge = st
-        .ext_pair_v1_edge
-        .ok_or_else(|| StepError::MissingState("ext_pair_v1_edge".to_string()))?;
-    let v2_edge = st
-        .ext_pair_v2_edge
-        .ok_or_else(|| StepError::MissingState("ext_pair_v2_edge".to_string()))?;
-    let plane_face = st
-        .ext_pair_plane_face
-        .ok_or_else(|| StepError::MissingState("ext_pair_plane_face".to_string()))?;
-    let coax1 = st
-        .ext_pair_coax1
-        .ok_or_else(|| StepError::MissingState("ext_pair_coax1".to_string()))?;
-    let coax2 = st
-        .ext_pair_coax2
-        .ok_or_else(|| StepError::MissingState("ext_pair_coax2".to_string()))?;
+    let v1_edge = require_state!(st.ext_pair_v1_edge, "ext_pair_v1_edge");
+    let v2_edge = require_state!(st.ext_pair_v2_edge, "ext_pair_v2_edge");
+    let plane_face = require_state!(st.ext_pair_plane_face, "ext_pair_plane_face");
+    let coax1 = require_state!(st.ext_pair_coax1, "ext_pair_coax1");
+    let coax2 = require_state!(st.ext_pair_coax2, "ext_pair_coax2");
 
     let out = world.driver.measure_extended_pair_targets(
         &doc,
@@ -221,11 +207,12 @@ pub fn verify_extended_pair_metric(
     match metric {
         ExtendedCadMeasureMetric::VertexToVertexDistance => match out.vertex_to_vertex {
             MeasurementResult::PointToPoint { distance_3d_mm, .. } => {
-                if (distance_3d_mm - expected_val_mm).abs() > tol_mm {
-                    return Err(StepError::Assertion(format!(
-                        "vertex-to-vertex distance {distance_3d_mm:.4} mm != expected {expected_val_mm:.4} mm"
-                    )));
-                }
+                ensure_approx_eq!(
+                    distance_3d_mm,
+                    expected_val_mm,
+                    tol_mm,
+                    "vertex-to-vertex distance {distance_3d_mm:.4} mm != expected {expected_val_mm:.4} mm"
+                );
                 Ok(())
             }
             ref other => Err(StepError::Assertion(format!(
@@ -236,11 +223,12 @@ pub fn verify_extended_pair_metric(
             MeasurementResult::PointToPlane {
                 abs_distance_mm, ..
             } => {
-                if (abs_distance_mm - expected_val_mm).abs() > tol_mm {
-                    return Err(StepError::Assertion(format!(
-                        "point-to-plane distance {abs_distance_mm:.4} mm != expected {expected_val_mm:.4} mm"
-                    )));
-                }
+                ensure_approx_eq!(
+                    abs_distance_mm,
+                    expected_val_mm,
+                    tol_mm,
+                    "point-to-plane distance {abs_distance_mm:.4} mm != expected {expected_val_mm:.4} mm"
+                );
                 Ok(())
             }
             ref other => Err(StepError::Assertion(format!(
@@ -254,16 +242,16 @@ pub fn verify_extended_pair_metric(
                 min_wall_thickness_mm: Some(wall),
                 ..
             } => {
-                if !parallel_axes || pitch > tol_mm {
-                    return Err(StepError::Assertion(format!(
-                        "coaxial bores not aligned: parallel_axes={parallel_axes}, pitch={pitch:.5} mm"
-                    )));
-                }
-                if (wall - expected_val_mm).abs() > tol_mm {
-                    return Err(StepError::Assertion(format!(
-                        "coaxial radial step wall {wall:.4} mm != expected {expected_val_mm:.4} mm"
-                    )));
-                }
+                ensure_step!(
+                    parallel_axes && pitch <= tol_mm,
+                    "coaxial bores not aligned: parallel_axes={parallel_axes}, pitch={pitch:.5} mm"
+                );
+                ensure_approx_eq!(
+                    wall,
+                    expected_val_mm,
+                    tol_mm,
+                    "coaxial radial step wall {wall:.4} mm != expected {expected_val_mm:.4} mm"
+                );
                 Ok(())
             }
             ref other => Err(StepError::Assertion(format!(
@@ -278,10 +266,7 @@ fn then_extended_measurement_reports_metric(
     metric: ExtendedCadMeasureMetric,
 ) -> Result<(), StepError> {
     let st = &world.cad_state.p45_m3;
-    let out = st
-        .ext_pair_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("ext_pair_outcome".to_string()))?;
+    let out = require_state!(st.ext_pair_outcome.as_ref(), "ext_pair_outcome");
     let expected = match metric {
         ExtendedCadMeasureMetric::VertexToVertexDistance => st.ext_pair_expected_v2v_mm,
         ExtendedCadMeasureMetric::PointToPlaneDistance => st.ext_pair_expected_p2p_mm,
@@ -294,40 +279,31 @@ fn then_extended_measurement_reports_metric(
 pub fn verify_copyable_measurement_readout(
     out: &DriverExtendedPairMeasureOutcome,
 ) -> Result<(), StepError> {
-    if !out.copy_text_v2v_mm.contains("Dist=") || !out.copy_text_v2v_mm.contains("mm") {
-        return Err(StepError::Assertion(format!(
-            "vertex-to-vertex copyable readout malformed: '{}'",
-            out.copy_text_v2v_mm
-        )));
-    }
-    if !out.copy_text_p2p_mm.contains("PerpDist=") || !out.copy_text_p2p_mm.contains("mm") {
-        return Err(StepError::Assertion(format!(
-            "point-to-plane copyable readout malformed: '{}'",
-            out.copy_text_p2p_mm
-        )));
-    }
-    if !out.copy_text_coax_mm.contains("PitchXY=") || !out.copy_text_coax_mm.contains("Wall=") {
-        return Err(StepError::Assertion(format!(
-            "coaxial bore copyable readout malformed: '{}'",
-            out.copy_text_coax_mm
-        )));
-    }
-    if !out.copy_text_v2v_in.contains("Dist=") || !out.copy_text_v2v_in.contains("in") {
-        return Err(StepError::Assertion(format!(
-            "inch copyable readout malformed: '{}'",
-            out.copy_text_v2v_in
-        )));
-    }
+    ensure_step!(
+        out.copy_text_v2v_mm.contains("Dist=") && out.copy_text_v2v_mm.contains("mm"),
+        "vertex-to-vertex copyable readout malformed: '{}'",
+        out.copy_text_v2v_mm
+    );
+    ensure_step!(
+        out.copy_text_p2p_mm.contains("PerpDist=") && out.copy_text_p2p_mm.contains("mm"),
+        "point-to-plane copyable readout malformed: '{}'",
+        out.copy_text_p2p_mm
+    );
+    ensure_step!(
+        out.copy_text_coax_mm.contains("PitchXY=") && out.copy_text_coax_mm.contains("Wall="),
+        "coaxial bore copyable readout malformed: '{}'",
+        out.copy_text_coax_mm
+    );
+    ensure_step!(
+        out.copy_text_v2v_in.contains("Dist=") && out.copy_text_v2v_in.contains("in"),
+        "inch copyable readout malformed: '{}'",
+        out.copy_text_v2v_in
+    );
     Ok(())
 }
 
 fn then_measurement_produces_copyable_readout(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = world
-        .cad_state
-        .p45_m3
-        .ext_pair_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("ext_pair_outcome".to_string()))?;
+    let out = require_state!(world.cad_state.p45_m3.ext_pair_outcome.as_ref());
     verify_copyable_measurement_readout(out)
 }
 
@@ -337,11 +313,7 @@ fn when_apply_model_transform_action(
     world: &mut BddWorld,
     action: ModelTransformAction,
 ) -> Result<(), StepError> {
-    let model_path = world
-        .cad_state
-        .model_transform
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_state.model_transform".to_string()))?
+    let model_path = require_state!(world.cad_state.model_transform.as_ref())
         .temp_file
         .path
         .clone();
@@ -369,22 +341,20 @@ fn when_apply_model_transform_action(
 /// planar normals) on a transformed or mirrored [`CadDocument`].
 #[cfg(test)]
 pub fn verify_mirrored_outward_orientation(doc: &CadDocument) -> Result<(), StepError> {
-    if doc.render_mesh.pick_triangles.is_empty() {
-        return Err(StepError::Assertion(
-            "mirrored model has zero triangles".to_string(),
-        ));
-    }
+    ensure_step!(
+        !doc.render_mesh.pick_triangles.is_empty(),
+        "mirrored model has zero triangles"
+    );
     let signed_vol: f64 = doc
         .render_mesh
         .pick_triangles
         .iter()
         .map(|t| t.v0_mm.dot(t.v1_mm.cross(t.v2_mm)) / 6.0)
         .sum();
-    if signed_vol <= 1.0 {
-        return Err(StepError::Assertion(format!(
-            "mirrored model has non-positive signed volume ({signed_vol:.3} mm^3); winding is inverted!"
-        )));
-    }
+    ensure_step!(
+        signed_vol > 1.0,
+        "mirrored model has non-positive signed volume ({signed_vol:.3} mm^3); winding is inverted!"
+    );
     for face in &doc.faces {
         if let SurfaceKind::Plane { normal, .. } = face.surface {
             let tri = doc
@@ -396,12 +366,11 @@ pub fn verify_mirrored_outward_orientation(doc: &CadDocument) -> Result<(), Step
                 let tn = (t.v1_mm - t.v0_mm)
                     .cross(t.v2_mm - t.v0_mm)
                     .normalize_or_zero();
-                if tn.dot(normal) < 0.95 {
-                    return Err(StepError::Assertion(format!(
-                        "mirrored face {:?} plane normal {normal:?} disagrees with triangle normal {tn:?}",
-                        face.id
-                    )));
-                }
+                ensure_step!(
+                    tn.dot(normal) >= 0.95,
+                    "mirrored face {:?} plane normal {normal:?} disagrees with triangle normal {tn:?}",
+                    face.id
+                );
             }
         }
     }
@@ -424,12 +393,13 @@ pub fn verify_single_model_transform_action(
         }
         ModelTransformAction::MirrorAcrossYzPlane => {
             verify_mesh_bounds_size(doc, [lx, ly, lz], tol_mm, "mirrored YZ model")?;
-            if (doc.aabb_mm.min.x + lx).abs() > tol_mm || doc.aabb_mm.max.x.abs() > tol_mm {
-                return Err(StepError::Assertion(format!(
-                    "mirrored X bounds [{:.3}, {:.3}] != expected [{:.3}, 0.000]",
-                    doc.aabb_mm.min.x, doc.aabb_mm.max.x, -lx
-                )));
-            }
+            ensure_step!(
+                (doc.aabb_mm.min.x + lx).abs() <= tol_mm && doc.aabb_mm.max.x.abs() <= tol_mm,
+                "mirrored X bounds [{:.3}, {:.3}] != expected [{:.3}, 0.000]",
+                doc.aabb_mm.min.x,
+                doc.aabb_mm.max.x,
+                -lx
+            );
             verify_mirrored_outward_orientation(doc)
         }
     }
@@ -446,13 +416,14 @@ pub fn verify_yup_and_mirrored_bounds(
     let [lx, ly, lz] = orig_size;
     verify_mesh_bounds_size(yup_doc, [lx, lz, ly], tol_mm, "Y-up -> Z-up model")?;
     verify_mesh_bounds_size(mirrored_doc, [lx, ly, lz], tol_mm, "mirrored YZ model")?;
-    if (mirrored_doc.aabb_mm.min.x + lx).abs() > tol_mm || mirrored_doc.aabb_mm.max.x.abs() > tol_mm
-    {
-        return Err(StepError::Assertion(format!(
-            "mirrored X bounds [{:.3}, {:.3}] != expected [{:.3}, 0.000]",
-            mirrored_doc.aabb_mm.min.x, mirrored_doc.aabb_mm.max.x, -lx
-        )));
-    }
+    ensure_step!(
+        (mirrored_doc.aabb_mm.min.x + lx).abs() <= tol_mm
+            && mirrored_doc.aabb_mm.max.x.abs() <= tol_mm,
+        "mirrored X bounds [{:.3}, {:.3}] != expected [{:.3}, 0.000]",
+        mirrored_doc.aabb_mm.min.x,
+        mirrored_doc.aabb_mm.max.x,
+        -lx
+    );
     Ok(())
 }
 
@@ -461,11 +432,7 @@ fn then_single_model_transform_verified(
     action: ModelTransformAction,
 ) -> Result<(), StepError> {
     let (orig_size, doc) = {
-        let mt = world
-            .cad_state
-            .model_transform
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_state.model_transform".to_string()))?;
+        let mt = require_state!(world.cad_state.model_transform.as_ref());
         let st = &world.cad_state.p45_m3;
         let doc = match action {
             ModelTransformAction::ConvertYUpToZUp => st
@@ -512,34 +479,35 @@ fn then_single_model_transform_verified(
         "model_transform.all_normals_outward",
         rep.all_face_normals_outward.to_string(),
     );
-    if (sz[0] - expected[0]).abs() > CAD_BOUND_TOL_MM
-        || (sz[1] - expected[1]).abs() > CAD_BOUND_TOL_MM
-        || (sz[2] - expected[2]).abs() > CAD_BOUND_TOL_MM
-    {
-        return Err(StepError::Assertion(format!(
-            "{action:?} bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm",
-            sz[0], sz[1], sz[2], expected[0], expected[1], expected[2]
-        )));
-    }
-    if matches!(action, ModelTransformAction::MirrorAcrossYzPlane)
-        && ((rep.aabb_min_mm[0] + lx).abs() > CAD_BOUND_TOL_MM
-            || rep.aabb_max_mm[0].abs() > CAD_BOUND_TOL_MM)
-    {
-        return Err(StepError::Assertion(format!(
-            "mirrored X bounds [{:.3}, {:.3}] != expected [{:.3}, 0.000]",
-            rep.aabb_min_mm[0], rep.aabb_max_mm[0], -lx
-        )));
-    }
-    if !rep.all_face_normals_outward
-        || rep
-            .mesh_summary
-            .as_ref()
-            .is_some_and(|ms| ms.signed_volume_mm3 <= 1.0)
-    {
-        return Err(StepError::Assertion(format!(
-            "{action:?} transformed model reported inverted face normals"
-        )));
-    }
+    ensure_step!(
+        (sz[0] - expected[0]).abs() <= CAD_BOUND_TOL_MM
+            && (sz[1] - expected[1]).abs() <= CAD_BOUND_TOL_MM
+            && (sz[2] - expected[2]).abs() <= CAD_BOUND_TOL_MM,
+        "{action:?} bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm",
+        sz[0],
+        sz[1],
+        sz[2],
+        expected[0],
+        expected[1],
+        expected[2]
+    );
+    ensure_step!(
+        !(matches!(action, ModelTransformAction::MirrorAcrossYzPlane)
+            && ((rep.aabb_min_mm[0] + lx).abs() > CAD_BOUND_TOL_MM
+                || rep.aabb_max_mm[0].abs() > CAD_BOUND_TOL_MM)),
+        "mirrored X bounds [{:.3}, {:.3}] != expected [{:.3}, 0.000]",
+        rep.aabb_min_mm[0],
+        rep.aabb_max_mm[0],
+        -lx
+    );
+    ensure_step!(
+        !(!rep.all_face_normals_outward
+            || rep
+                .mesh_summary
+                .as_ref()
+                .is_some_and(|ms| ms.signed_volume_mm3 <= 1.0)),
+        "{action:?} transformed model reported inverted face normals"
+    );
     Ok(())
 }
 
@@ -774,10 +742,7 @@ pub(crate) fn when_reload_revised_step_removed_edge_loop(
     let st = &world.cad_state.p45_m3;
     let size = st.reload_warn_plate_size;
     let v1_bytes = st.reload_warn_v1_bytes.clone();
-    let mut project = st
-        .reload_warn_base_project
-        .clone()
-        .ok_or_else(|| StepError::MissingState("reload_warn_base_project".to_string()))?;
+    let mut project = require_state!(st.reload_warn_base_project.clone());
 
     let step_v2 =
         build_parametric_plate_step("reload_removed_loop_v2.step", size, 0.0, &[], &[], true)?;
@@ -804,10 +769,7 @@ pub(crate) fn when_reload_revised_step_ambiguous_face_rematch(
     let pilot_r = st.reload_warn_pilot_r;
     let cb_depth = st.reload_warn_cb_depth;
     let v1_bytes = st.reload_warn_v1_bytes.clone();
-    let mut project = st
-        .reload_warn_base_project
-        .clone()
-        .ok_or_else(|| StepError::MissingState("reload_warn_base_project".to_string()))?;
+    let mut project = require_state!(st.reload_warn_base_project.clone());
 
     let dx = (cb_r + 3.0).min(0.22 * lx);
     let step_v2 = build_parametric_plate_step(
@@ -841,11 +803,10 @@ pub fn verify_reload_warning_change(
     report: &CadReloadReport,
     project: &ProjectDocument,
 ) -> Result<(), StepError> {
-    if report.needs_repick_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "{change:?} reload must report needs_repick_count >= 1"
-        )));
-    }
+    ensure_step!(
+        report.needs_repick_count != 0,
+        "{change:?} reload must report needs_repick_count >= 1"
+    );
     match change {
         ReloadWarningChange::RemovedEdgeLoop => {
             let loop_op = project
@@ -907,24 +868,13 @@ fn then_reload_warning_change_verified(
     let st = &world.cad_state.p45_m3;
     match change {
         ReloadWarningChange::RemovedEdgeLoop => {
-            let rep = st
-                .reload_missing_loop_report
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("reload_missing_loop_report".to_string()))?;
-            let proj = st.reload_missing_loop_project.as_ref().ok_or_else(|| {
-                StepError::MissingState("reload_missing_loop_project".to_string())
-            })?;
+            let rep = require_state!(st.reload_missing_loop_report.as_ref());
+            let proj = require_state!(st.reload_missing_loop_project.as_ref());
             verify_reload_warning_change(change, rep, proj)
         }
         ReloadWarningChange::AmbiguousFaceRematch => {
-            let rep = st
-                .reload_ambig_face_report
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("reload_ambig_face_report".to_string()))?;
-            let proj = st
-                .reload_ambig_face_project
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("reload_ambig_face_project".to_string()))?;
+            let rep = require_state!(st.reload_ambig_face_report.as_ref());
+            let proj = require_state!(st.reload_ambig_face_project.as_ref());
             verify_reload_warning_change(change, rep, proj)
         }
     }

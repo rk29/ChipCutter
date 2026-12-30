@@ -158,13 +158,8 @@ fn execute_stock_simulation(
     let effective_resolution = sim_config.resolution.or(sim_plan.preferred_resolution);
 
     if sim_config.all_setups || sim_plan.multi_setup {
-        let mut project = world
-            .take_project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let cad_doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let mut project = require_state!(world.take_project_doc(), "project");
+        let cad_doc = require_state!(world.cad_doc.as_ref());
         let model_bytes = world.primary_model_bytes.clone();
         let model_ref = model_bytes
             .as_ref()
@@ -211,14 +206,8 @@ fn execute_stock_simulation(
             .is_some();
 
     let mut sim = {
-        let project = world
-            .project_doc()
-            .cloned()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let cad_doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let project = require_state!(world.project_doc().cloned(), "project");
+        let cad_doc = require_state!(world.cad_doc.as_ref());
         let model_bytes = world.primary_model_bytes.clone();
         let model_ref = model_bytes
             .as_ref()
@@ -297,11 +286,10 @@ pub fn verify_uncut_tab_bridges_in_stock(
     expected_tab_height_mm: f64,
     tool_radius_mm: f64,
 ) -> Result<(), StepError> {
-    if tp.tab_markers_wcs.is_empty() {
-        return Err(StepError::Assertion(
-            "no holding tab markers present on toolpath".to_string(),
-        ));
-    }
+    ensure_step!(
+        !tp.tab_markers_wcs.is_empty(),
+        "no holding tab markers present on toolpath"
+    );
 
     let min_bridge_z = part_bottom_z_wcs + (expected_tab_height_mm * 0.45).max(0.35);
 
@@ -342,30 +330,26 @@ pub fn verify_uncut_tab_bridges_in_stock(
             .sample_stock_z(kerf_pt.x, kerf_pt.y)
             .unwrap_or(part_bottom_z_wcs);
 
-        if bridge_z < min_bridge_z {
-            return Err(StepError::Assertion(format!(
-                "tab #{idx} at ({:.2}, {:.2}) lacks uncut bridge material: kerf Z={bridge_z:.3} mm < min_bridge_z={min_bridge_z:.3} mm (adjacent cut kerf Z={away_z:.3} mm)",
-                kerf_pt.x, kerf_pt.y
-            )));
-        }
-        if bridge_z <= away_z + 0.35 {
-            return Err(StepError::Assertion(format!(
-                "tab #{idx} at ({:.2}, {:.2}) bridge Z={bridge_z:.3} mm is not raised above surrounding cut kerf Z={away_z:.3} mm",
-                kerf_pt.x, kerf_pt.y
-            )));
-        }
+        ensure_step!(
+            bridge_z >= min_bridge_z,
+            "tab #{idx} at ({:.2}, {:.2}) lacks uncut bridge material: kerf Z={bridge_z:.3} mm < min_bridge_z={min_bridge_z:.3} mm (adjacent cut kerf Z={away_z:.3} mm)",
+            kerf_pt.x,
+            kerf_pt.y
+        );
+        ensure_step!(
+            bridge_z > away_z + 0.35,
+            "tab #{idx} at ({:.2}, {:.2}) bridge Z={bridge_z:.3} mm is not raised above surrounding cut kerf Z={away_z:.3} mm",
+            kerf_pt.x,
+            kerf_pt.y
+        );
     }
     Ok(())
 }
 
 fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), StepError> {
     let params = world.cursor.op_params_by_tag(OpTag::OuterContour)?;
-    let part_bottom_z_wcs = params
-        .part_bottom_z_wcs
-        .ok_or_else(|| StepError::MissingState("OpContextParams.part_bottom_z_wcs".to_string()))?;
-    let tab_height_mm = params
-        .tab_height_mm
-        .ok_or_else(|| StepError::MissingState("OpContextParams.tab_height_mm".to_string()))?;
+    let part_bottom_z_wcs = require_state!(params.part_bottom_z_wcs);
+    let tab_height_mm = require_state!(params.tab_height_mm, "OpContextParams.tab_height_mm");
     let setup_idx = world.active_setup_idx;
 
     let rep = world
@@ -378,17 +362,14 @@ fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), Ste
             "expected StockCaliperReport::VerifyTabs".to_string(),
         ));
     };
-    if tv.total_tabs == 0 {
-        return Err(StepError::Assertion(
-            "tab verification reported 0 tabs".to_string(),
-        ));
-    }
-    if !tv.passed || tv.failed_tabs > 0 {
-        return Err(StepError::Assertion(format!(
-            "tab verification failed ({}/{} intact): {:?}",
-            tv.intact_tabs, tv.total_tabs, tv.checks
-        )));
-    }
+    ensure_step!(tv.total_tabs != 0, "tab verification reported 0 tabs");
+    ensure_step!(
+        tv.passed && tv.failed_tabs == 0,
+        "tab verification failed ({}/{} intact): {:?}",
+        tv.intact_tabs,
+        tv.total_tabs,
+        tv.checks
+    );
 
     // For roughing + finishing outer contour operations with triangular holding tabs (S2),
     // verify via ToolpathInspectionReport that TabRamp lifts reach `tab_top_z` and align with
@@ -409,31 +390,30 @@ fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), Ste
         });
     if let Some(expected_radial_passes) = check_triangular_radial_tabs {
         let tab_top_z = part_bottom_z_wcs + tab_height_mm;
-        let tp_rep = world
-            .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
-            .map_err(|e| {
-                StepError::Assertion(format!("triangular tab toolpath inspection failed: {e}"))
-            })?;
-        if tp_rep.summary.tab_marker_count == 0 {
-            return Err(StepError::Assertion(
-                "contour toolpath has zero holding tab markers".to_string(),
-            ));
-        }
+        let tp_rep = require_ok!(
+            world.query_with_driver(
+                |drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false)
+            )?,
+            "triangular tab toolpath inspection failed"
+        );
+        ensure_step!(
+            tp_rep.summary.tab_marker_count != 0,
+            "contour toolpath has zero holding tab markers"
+        );
         let min_expected_ramps = expected_radial_passes * tp_rep.summary.tab_marker_count;
-        if tp_rep.summary.tab_ramp_move_count < min_expected_ramps {
-            return Err(StepError::Assertion(format!(
-                "expected at least {min_expected_ramps} TabRamp moves across {expected_radial_passes} radial passes, got {}",
-                tp_rep.summary.tab_ramp_move_count
-            )));
-        }
-        let min_z = tp_rep.min_tab_bridge_z_wcs.ok_or_else(|| {
-            StepError::Assertion("toolpath inspection reported no min_tab_bridge_z_wcs".to_string())
-        })?;
-        if min_z < tab_top_z - 0.15 {
-            return Err(StepError::Assertion(format!(
-                "radial pass tab bridge Z={min_z:.3} mm fell below tab_top_z={tab_top_z:.3} mm"
-            )));
-        }
+        ensure_step!(
+            tp_rep.summary.tab_ramp_move_count >= min_expected_ramps,
+            "expected at least {min_expected_ramps} TabRamp moves across {expected_radial_passes} radial passes, got {}",
+            tp_rep.summary.tab_ramp_move_count
+        );
+        let min_z = require_step!(
+            tp_rep.min_tab_bridge_z_wcs,
+            "toolpath inspection reported no min_tab_bridge_z_wcs"
+        );
+        ensure_step!(
+            min_z >= tab_top_z - 0.15,
+            "radial pass tab bridge Z={min_z:.3} mm fell below tab_top_z={tab_top_z:.3} mm"
+        );
     }
 
     Ok(())
@@ -456,31 +436,25 @@ fn verify_error_report_gouge_within_tolerance(
     report: Option<&chip_stock::StockErrorReport>,
     configured_gouge_tolerance_mm: f64,
 ) -> Result<(), StepError> {
-    let report = report.ok_or_else(|| {
-        StepError::Assertion("simulation result has no StockErrorReport for 3D target".to_string())
-    })?;
-    if !report.max_gouge_mm.is_finite() {
-        return Err(StepError::Assertion(
-            "simulated max_gouge_mm is non-finite".to_string(),
-        ));
-    }
-    if report.max_gouge_mm > configured_gouge_tolerance_mm {
-        return Err(StepError::Assertion(format!(
-            "simulated max gouge {:.4} mm exceeds configured gouge tolerance {:.4} mm",
-            report.max_gouge_mm, configured_gouge_tolerance_mm
-        )));
-    }
+    let report = require_step!(
+        report,
+        "simulation result has no StockErrorReport for 3D target"
+    );
+    ensure_step!(
+        report.max_gouge_mm.is_finite(),
+        "simulated max_gouge_mm is non-finite"
+    );
+    ensure_step!(
+        report.max_gouge_mm <= configured_gouge_tolerance_mm,
+        "simulated max gouge {:.4} mm exceeds configured gouge tolerance {:.4} mm",
+        report.max_gouge_mm,
+        configured_gouge_tolerance_mm
+    );
     Ok(())
 }
 
 fn then_max_simulated_gouge_within_tolerance(world: &mut BddWorld) -> Result<(), StepError> {
-    let gouge_tol = world
-        .cursor
-        .sim_plan
-        .gouge_tolerance_override_mm
-        .ok_or_else(|| {
-            StepError::MissingState("ContextSimPlan.gouge_tolerance_override_mm".to_string())
-        })?;
+    let gouge_tol = require_state!(world.cursor.sim_plan.gouge_tolerance_override_mm);
     let setup_idx = world.active_setup_idx;
     let metrics = world
         .query_with_driver(|drv, env| {
@@ -529,11 +503,10 @@ pub fn verify_zero_fixture_collisions_in_results(
     }
     for (idx, sim) in sims.iter().enumerate() {
         let count = sim.diagnostic_counts().fixture_collision;
-        if count > 0 {
-            return Err(StepError::Assertion(format!(
-                "{label} result[{idx}] reported {count} fixture collision diagnostic(s)"
-            )));
-        }
+        ensure_step!(
+            count == 0,
+            "{label} result[{idx}] reported {count} fixture collision diagnostic(s)"
+        );
     }
     Ok(())
 }
@@ -550,11 +523,10 @@ pub fn verify_zero_rapid_into_stock_in_results(
     }
     for (idx, sim) in sims.iter().enumerate() {
         let count = sim.diagnostic_counts().rapid_into_stock;
-        if count > 0 {
-            return Err(StepError::Assertion(format!(
-                "{label} result[{idx}] reported {count} rapid-into-stock diagnostic(s)"
-            )));
-        }
+        ensure_step!(
+            count == 0,
+            "{label} result[{idx}] reported {count} rapid-into-stock diagnostic(s)"
+        );
     }
     Ok(())
 }
@@ -621,12 +593,8 @@ fn then_stock_sim_reports_zero(world: &mut BddWorld, args: &StepArgs) -> Result<
         SimCleanOutcome::RapidIntoStockCrashes => {
             let reports = query_simulated_setups_metrics(world)?;
             for (idx, m) in reports.iter().enumerate() {
-                if m.issue_counts.rapid_into_stock > 0 {
-                    return Err(StepError::Assertion(format!(
-                        "{scope_label} result[{idx}] reported {} rapid-into-stock diagnostic(s)",
-                        m.issue_counts.rapid_into_stock
-                    )));
-                }
+                ensure_step!(m.issue_counts.rapid_into_stock == 0, "{scope_label} result[{idx}] reported {} rapid-into-stock diagnostic(s)",
+                        m.issue_counts.rapid_into_stock);
             }
             Ok(())
         }
@@ -647,12 +615,11 @@ fn then_stock_sim_reports_zero(world: &mut BddWorld, args: &StepArgs) -> Result<
 fn then_stock_sim_zero_fixture_collisions(world: &mut BddWorld) -> Result<(), StepError> {
     let reports = query_simulated_setups_metrics(world)?;
     for (idx, m) in reports.iter().enumerate() {
-        if m.issue_counts.fixture_collision > 0 {
-            return Err(StepError::Assertion(format!(
-                "stock simulation result[{idx}] reported {} fixture collision diagnostic(s)",
-                m.issue_counts.fixture_collision
-            )));
-        }
+        ensure_step!(
+            m.issue_counts.fixture_collision == 0,
+            "stock simulation result[{idx}] reported {} fixture collision diagnostic(s)",
+            m.issue_counts.fixture_collision
+        );
     }
     Ok(())
 }

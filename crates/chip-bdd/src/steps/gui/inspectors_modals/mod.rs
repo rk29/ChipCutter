@@ -755,11 +755,7 @@ fn import_dome_mesh_into_app(
 // ── Undo hooks registered explicitly by each editable scenario ───────────────────────────────────
 
 fn undo_passes_25d(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.undo();
     if let Some(cap) = world.gui_state.inspectors_modals.passes_25d.as_mut()
         && let Some(op) = app
@@ -775,29 +771,20 @@ fn undo_passes_25d(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn then_undo_restores_passes_25d(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .passes_25d
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("passes_25d".to_string()))?;
-    if (cap.stepdown_after_undo_mm - cap.stepdown_before_mm).abs() > 1e-6
-        || cap.status_after_undo != OperationStatus::Clean
-    {
-        return Err(StepError::Assertion(format!(
-            "Undo did not restore 2.5D operation state: before={:.3} Clean, after_undo={:.3} {:?}",
-            cap.stepdown_before_mm, cap.stepdown_after_undo_mm, cap.status_after_undo
-        )));
-    }
+    let cap = require_state!(world.gui_state.inspectors_modals.passes_25d.as_ref());
+    ensure_step!(
+        (cap.stepdown_after_undo_mm - cap.stepdown_before_mm).abs() <= 1e-6
+            && cap.status_after_undo == OperationStatus::Clean,
+        "Undo did not restore 2.5D operation state: before={:.3} Clean, after_undo={:.3} {:?}",
+        cap.stepdown_before_mm,
+        cap.stepdown_after_undo_mm,
+        cap.status_after_undo
+    );
     Ok(())
 }
 
 fn undo_passes_3d_rotary(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.undo();
     if let Some(cap) = world.gui_state.inspectors_modals.passes_3d_rotary.as_mut()
         && let Some(op) = app
@@ -813,18 +800,15 @@ fn undo_passes_3d_rotary(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn then_undo_restores_passes_3d_rotary(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .passes_3d_rotary
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("passes_3d_rotary".to_string()))?;
-    if (cap.stepover_after_undo_mm - cap.stepover_before_mm).abs() > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "Undo did not restore 3D/rotary stepover: before={:.3}, after_undo={:.3}",
-            cap.stepover_before_mm, cap.stepover_after_undo_mm
-        )));
-    }
+    let cap = require_state!(world.gui_state.inspectors_modals.passes_3d_rotary.as_ref());
+    ensure_approx_eq!(
+        cap.stepover_after_undo_mm,
+        cap.stepover_before_mm,
+        1e-6,
+        "Undo did not restore 3D/rotary stepover: before={:.3}, after_undo={:.3}",
+        cap.stepover_before_mm,
+        cap.stepover_after_undo_mm
+    );
     Ok(())
 }
 
@@ -863,10 +847,7 @@ fn given_workspace_project_25d_and_specialty(world: &mut BddWorld) -> Result<(),
         (OperationKind::Deburr3D, "3D Edge Deburr", Some("m6_ball_6")),
     ];
 
-    let setup = project
-        .setups
-        .first_mut()
-        .ok_or_else(|| StepError::Execution("missing default setup".to_string()))?;
+    let setup = require_exec!(project.setups.first_mut(), "missing default setup");
     for (idx, &(kind, name, specific_tool)) in kinds.iter().enumerate() {
         let mut op = Operation::new(format!("op_25d_{idx}"), name, kind);
         op.tool_id = specific_tool
@@ -884,11 +865,7 @@ fn given_workspace_project_25d_and_specialty(world: &mut BddWorld) -> Result<(),
         setup.operations.push(op);
     }
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.install_headless_project_only(project, None, 0);
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
@@ -902,11 +879,7 @@ fn when_browse_passes_25d_and_specialty(world: &mut BddWorld) -> Result<(), Step
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let op_count = app
         .project()
         .setups
@@ -934,11 +907,10 @@ fn when_browse_passes_25d_and_specialty(world: &mut BddWorld) -> Result<(), Step
             3,
             |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
         )?;
-        if texts.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "OperationInspector Passes tab for {kind:?} rendered no text"
-            )));
-        }
+        ensure_step!(
+            !texts.is_empty(),
+            "OperationInspector Passes tab for {kind:?} rendered no text"
+        );
         rendered_kinds.push(kind);
     }
 
@@ -961,11 +933,7 @@ fn when_edit_25d_operation_stepdown(world: &mut BddWorld) -> Result<(), StepErro
     let new_stepdown = world.rng.f64_step("p44m6_25d_stepdown_mm", 1.25, 3.5, 0.25);
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let edited_op_idx = 1usize;
     let edited_op_id = app.project().setups[0].operations[edited_op_idx].id.clone();
     let stepdown_before_mm = app.project().setups[0].operations[edited_op_idx]
@@ -1038,28 +1006,25 @@ pub fn verify_passes_25d_rendered(cap: &Passes25dCapture) -> Result<(), StepErro
         OperationKind::Deburr3D,
     ];
     for req in required {
-        if !cap.rendered_kinds.contains(&req) {
-            return Err(StepError::Assertion(format!(
-                "missing 2.5D/specialty pass tab coverage for {req:?}"
-            )));
-        }
+        ensure_step!(
+            cap.rendered_kinds.contains(&req),
+            "missing 2.5D/specialty pass tab coverage for {req:?}"
+        );
     }
     Ok(())
 }
 
 /// Pure read-only verifier for 2.5D stepdown edit & Dirty status transition.
 pub fn verify_passes_25d_stepdown_edit(cap: &Passes25dCapture) -> Result<(), StepError> {
-    if (cap.stepdown_after_edit_mm - cap.stepdown_before_mm).abs() < 1e-6 {
-        return Err(StepError::Assertion(
-            "editing pass stepdown did not mutate operation parameter".to_string(),
-        ));
-    }
-    if cap.status_after_edit != OperationStatus::Dirty {
-        return Err(StepError::Assertion(format!(
-            "editing pass stepdown must mark operation Dirty, got {:?}",
-            cap.status_after_edit
-        )));
-    }
+    ensure_step!(
+        (cap.stepdown_after_edit_mm - cap.stepdown_before_mm).abs() >= 1e-6,
+        "editing pass stepdown did not mutate operation parameter"
+    );
+    ensure_step!(
+        cap.status_after_edit == OperationStatus::Dirty,
+        "editing pass stepdown must mark operation Dirty, got {:?}",
+        cap.status_after_edit
+    );
     Ok(())
 }
 
@@ -1071,22 +1036,12 @@ pub fn verify_passes_25d_capture(cap: &Passes25dCapture) -> Result<(), StepError
 }
 
 fn then_verify_passes_25d_rendered(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .passes_25d
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("passes_25d".to_string()))?;
+    let cap = require_state!(world.gui_state.inspectors_modals.passes_25d.as_ref());
     verify_passes_25d_rendered(cap)
 }
 
 fn then_verify_passes_25d_stepdown_edit(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .passes_25d
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("passes_25d".to_string()))?;
+    let cap = require_state!(world.gui_state.inspectors_modals.passes_25d.as_ref());
     verify_passes_25d_stepdown_edit(cap)
 }
 
@@ -1096,11 +1051,7 @@ fn given_workspace_project_3d_and_rotary(world: &mut BddWorld) -> Result<(), Ste
     world.require_gui("given_workspace_project_3d_and_rotary")?;
     let _ctx = require_app_and_ctx(world)?;
     let suffix = world.rng.u32_range("p44m6_3d_suffix", 100, 999);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let doc = import_dome_mesh_into_app(app, "3d_rotary")?;
 
     let mut project = app.project().clone();
@@ -1108,10 +1059,7 @@ fn given_workspace_project_3d_and_rotary(world: &mut BddWorld) -> Result<(), Ste
     let tool_ids = build_rich_specialty_tools(&mut project);
     let flat_id = tool_ids.first().cloned();
 
-    let setup = project
-        .setups
-        .first_mut()
-        .ok_or_else(|| StepError::Execution("missing setup".to_string()))?;
+    let setup = require_exec!(project.setups.first_mut(), "missing setup");
     setup.rotary = RotaryConfig {
         mode: RotaryDriveMode::Simultaneous4Axis,
         axis: RotaryAxisKind::XAxis,
@@ -1186,11 +1134,7 @@ fn when_browse_passes_3d_and_rotary(world: &mut BddWorld) -> Result<(), StepErro
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let op_count = app
         .project()
         .setups
@@ -1218,11 +1162,10 @@ fn when_browse_passes_3d_and_rotary(world: &mut BddWorld) -> Result<(), StepErro
             3,
             |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
         )?;
-        if texts.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "OperationInspector Passes tab for {kind:?} rendered no text"
-            )));
-        }
+        ensure_step!(
+            !texts.is_empty(),
+            "OperationInspector Passes tab for {kind:?} rendered no text"
+        );
         rendered_kinds.push(kind);
     }
 
@@ -1242,11 +1185,7 @@ fn when_edit_3d_parallel_stepover(world: &mut BddWorld) -> Result<(), StepError>
     let _ctx = require_app_and_ctx(world)?;
     let new_stepover = world.rng.f64_step("p44m6_3d_stepover_mm", 0.35, 1.4, 0.15);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let edited_op_idx = 2usize;
     let stepover_before_mm =
         match app.project().setups[0].operations[edited_op_idx].resolved_strategy() {
@@ -1300,22 +1239,20 @@ pub fn verify_passes_3d_rendered(cap: &Passes3dRotaryCapture) -> Result<(), Step
         OperationKind::Rotary4AxisSim,
     ];
     for req in required {
-        if !cap.rendered_kinds.contains(&req) {
-            return Err(StepError::Assertion(format!(
-                "missing 3D/rotary pass tab coverage for {req:?}"
-            )));
-        }
+        ensure_step!(
+            cap.rendered_kinds.contains(&req),
+            "missing 3D/rotary pass tab coverage for {req:?}"
+        );
     }
     Ok(())
 }
 
 /// Pure read-only verifier for 3D Parallel stepover edit.
 pub fn verify_passes_3d_stepover_edit(cap: &Passes3dRotaryCapture) -> Result<(), StepError> {
-    if (cap.stepover_after_edit_mm - cap.stepover_before_mm).abs() < 1e-6 {
-        return Err(StepError::Assertion(
-            "editing 3D pass stepover did not update parameter".to_string(),
-        ));
-    }
+    ensure_step!(
+        (cap.stepover_after_edit_mm - cap.stepover_before_mm).abs() >= 1e-6,
+        "editing 3D pass stepover did not update parameter"
+    );
     Ok(())
 }
 
@@ -1327,22 +1264,12 @@ pub fn verify_passes_3d_rotary_capture(cap: &Passes3dRotaryCapture) -> Result<()
 }
 
 fn then_verify_passes_3d_rendered(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .passes_3d_rotary
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("passes_3d_rotary".to_string()))?;
+    let cap = require_state!(world.gui_state.inspectors_modals.passes_3d_rotary.as_ref());
     verify_passes_3d_rendered(cap)
 }
 
 fn then_verify_passes_3d_stepover_edit(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .passes_3d_rotary
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("passes_3d_rotary".to_string()))?;
+    let cap = require_state!(world.gui_state.inspectors_modals.passes_3d_rotary.as_ref());
     verify_passes_3d_stepover_edit(cap)
 }
 
@@ -1418,11 +1345,7 @@ fn given_workspace_project_with_machinability_hazard(
         after_setup_report: None,
     });
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.install_headless_project_only(project, None, 0);
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
@@ -1436,11 +1359,7 @@ fn when_browse_shared_op_tabs(world: &mut BddWorld) -> Result<(), StepError> {
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.set_active_setup_idx(0);
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
@@ -1465,11 +1384,10 @@ fn when_browse_shared_op_tabs(world: &mut BddWorld) -> Result<(), StepError> {
             3,
             |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
         )?;
-        if texts.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "OperationInspector tab {tab:?} rendered empty"
-            )));
-        }
+        ensure_step!(
+            !texts.is_empty(),
+            "OperationInspector tab {tab:?} rendered empty"
+        );
         rendered_tabs.push(tab);
     }
 
@@ -1497,11 +1415,7 @@ fn when_apply_advisor_fix_in_op_inspector(world: &mut BddWorld) -> Result<(), St
         .and_then(|s| s.initial_report.as_ref())
         .is_some_and(|r| r.severity >= chip_cam::MachinabilitySeverity::Warning);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.set_active_setup_idx(0);
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
@@ -1569,6 +1483,7 @@ fn when_apply_advisor_fix_in_op_inspector(world: &mut BddWorld) -> Result<(), St
         .first()
         .and_then(|s| s.operations.first());
     let initial_sev = world
+        .domain
         .cam_3d
         .advisor
         .as_ref()
@@ -1576,6 +1491,7 @@ fn when_apply_advisor_fix_in_op_inspector(world: &mut BddWorld) -> Result<(), St
         .map(|r| r.severity);
     let hazard_cleared_after_fix = op_report_after.is_some_and(|after| {
         let initial_findings = world
+            .domain
             .cam_3d
             .advisor
             .as_ref()
@@ -1608,33 +1524,28 @@ pub fn verify_shared_op_tabs_rendered(cap: &OpSharedAdvisorCapture) -> Result<()
         OperationTab::Passes,
         OperationTab::Linking,
     ] {
-        if !cap.rendered_tabs.contains(&req) {
-            return Err(StepError::Assertion(format!(
-                "missing OperationInspector shared tab {req:?}"
-            )));
-        }
+        ensure_step!(
+            cap.rendered_tabs.contains(&req),
+            "missing OperationInspector shared tab {req:?}"
+        );
     }
     Ok(())
 }
 
 /// Pure read-only verifier for Machinability Advisor one-click fix.
 pub fn verify_advisor_fix_applied(cap: &OpSharedAdvisorCapture) -> Result<(), StepError> {
-    if !cap.advisor_had_hazard_before {
-        return Err(StepError::Assertion(
-            "expected Machinability Advisor to detect a hazard before one-click fix".to_string(),
-        ));
-    }
-    if !cap.advisor_button_found || !cap.fix_applied_via_ui || !cap.undo_recorded_for_fix {
-        return Err(StepError::Assertion(format!(
-            "Machinability Advisor one-click fix button did not apply via UI: {cap:?}"
-        )));
-    }
-    if !cap.hazard_cleared_after_fix {
-        return Err(StepError::Assertion(
-            "applying Machinability Advisor one-click fix did not clear or reduce the cutting hazard"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.advisor_had_hazard_before,
+        "expected Machinability Advisor to detect a hazard before one-click fix"
+    );
+    ensure_step!(
+        cap.advisor_button_found && cap.fix_applied_via_ui && cap.undo_recorded_for_fix,
+        "Machinability Advisor one-click fix button did not apply via UI: {cap:?}"
+    );
+    ensure_step!(
+        cap.hazard_cleared_after_fix,
+        "applying Machinability Advisor one-click fix did not clear or reduce the cutting hazard"
+    );
     Ok(())
 }
 
@@ -1646,22 +1557,12 @@ pub fn verify_op_shared_advisor_capture(cap: &OpSharedAdvisorCapture) -> Result<
 }
 
 fn then_verify_shared_op_tabs_rendered(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .op_shared_advisor
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("op_shared_advisor".to_string()))?;
+    let cap = require_state!(world.gui_state.inspectors_modals.op_shared_advisor.as_ref());
     verify_shared_op_tabs_rendered(cap)
 }
 
 fn then_verify_advisor_fix_applied(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .op_shared_advisor
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("op_shared_advisor".to_string()))?;
+    let cap = require_state!(world.gui_state.inspectors_modals.op_shared_advisor.as_ref());
     verify_advisor_fix_applied(cap)
 }
 
@@ -1670,11 +1571,7 @@ fn then_verify_advisor_fix_applied(world: &mut BddWorld) -> Result<(), StepError
 fn given_workspace_project_for_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_workspace_project_for_setup_all_tabs")?;
     let _ctx = require_app_and_ctx(world)?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let _doc = import_dome_mesh_into_app(app, "setup_all_tabs")?;
 
     let primary_id = app
@@ -1733,11 +1630,7 @@ fn when_edit_setup_inspector_tab(
     let shift_x = world.rng.f64_step("p44m6_part_shift_x_mm", 5.0, 20.0, 5.0);
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.set_active_setup_idx(0);
     app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
 
@@ -1757,11 +1650,10 @@ fn when_edit_setup_inspector_tab(
         3,
         |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
     )?;
-    if texts.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "SetupInspector tab {ui_tab:?} rendered no text"
-        )));
-    }
+    ensure_step!(
+        !texts.is_empty(),
+        "SetupInspector tab {ui_tab:?} rendered no text"
+    );
 
     let mut cap = SetupAllTabsCapture {
         rendered_tabs: vec![ui_tab],
@@ -1835,11 +1727,13 @@ fn when_edit_setup_inspector_tab(
                 && app.project().setups[0].rotary.axis == RotaryAxisKind::YAxis;
         }
         SetupInspectorTabParam::PartPlacement => {
-            let model_id = app.project().setups[0]
-                .part_placements
-                .first()
-                .map(|p| p.model_id.clone())
-                .ok_or_else(|| StepError::Execution("missing part placement".to_string()))?;
+            let model_id = require_exec!(
+                app.project().setups[0]
+                    .part_placements
+                    .first()
+                    .map(|p| p.model_id.clone()),
+                "missing part placement"
+            );
             let mut new_pose = SetupModelTransform::IDENTITY;
             new_pose.translate_mm = [shift_x, 0.0, 0.0];
             let _ = app
@@ -1885,16 +1779,11 @@ pub fn verify_setup_inspector_tab_capture(
             (SetupTab::Wcs, cap.part_placement_updated, "part-placement")
         }
     };
-    if !cap.rendered_tabs.contains(&req_tab) {
-        return Err(StepError::Assertion(format!(
-            "missing SetupInspector tab {req_tab:?} for {label}"
-        )));
-    }
-    if !ok {
-        return Err(StepError::Assertion(format!(
-            "Setup Inspector {label} edit did not persist: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.rendered_tabs.contains(&req_tab),
+        "missing SetupInspector tab {req_tab:?} for {label}"
+    );
+    ensure_step!(ok, "Setup Inspector {label} edit did not persist: {cap:?}");
     Ok(())
 }
 
@@ -1919,16 +1808,10 @@ fn then_verify_setup_inspector_tab(
 ) -> Result<(), StepError> {
     let tab: SetupInspectorTabParam = args.param("tab")?;
     let expected: SetupInspectorTabParam = args.param("expected")?;
-    if tab != expected {
-        return Err(StepError::Assertion(format!(
-            "mismatched SetupInspectorTabParam: {tab:?} != {expected:?}"
-        )));
-    }
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .setup_all_tabs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("setup_all_tabs".to_string()))?;
+    ensure_step!(
+        tab == expected,
+        "mismatched SetupInspectorTabParam: {tab:?} != {expected:?}"
+    );
+    let cap = require_state!(world.gui_state.inspectors_modals.setup_all_tabs.as_ref());
     verify_setup_inspector_tab_capture(cap, tab)
 }

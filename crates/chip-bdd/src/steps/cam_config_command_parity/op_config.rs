@@ -167,13 +167,8 @@ pub fn register(reg: &mut StepRegistry) {
 
 fn locate_rough_and_rest(world: &mut BddWorld) -> Result<(usize, usize), StepError> {
     let setup_idx = world.active_setup_idx;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup = proj
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+    let proj = world.require_project()?;
+    let setup = require_state!(proj.setups.get(setup_idx), "setup #{setup_idx}");
     let rough_idx = world
         .cam_config_commands
         .rough_op_idx
@@ -441,9 +436,7 @@ fn when_update_roughing_pocket_stepdown(
 fn when_assign_compatible_alternate_cutter(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, rough_idx) = locate_rough_and_rest(world)?;
     let (existing_tool_ids, machine_id) = {
-        let proj = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let proj = world.require_project()?;
         let ids: Vec<ToolId> = proj.tools.iter().map(|t| t.id.clone()).collect();
         (ids, proj.machine_id.clone())
     };
@@ -614,18 +607,21 @@ pub fn verify_op_stepdown(
     op_idx: usize,
     expected_mm: f64,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| StepError::Assertion(format!("missing op ({setup_idx},{op_idx})")))?;
+    let op = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx)),
+        "missing op ({setup_idx},{op_idx})"
+    );
     let actual = op.passes.max_stepdown.value_mm;
-    if (actual - expected_mm).abs() > TOL {
-        return Err(StepError::Assertion(format!(
-            "op '{}' max_stepdown={actual:.4} mm != expected {expected_mm:.4} mm",
-            op.id
-        )));
-    }
+    ensure_approx_eq!(
+        actual,
+        expected_mm,
+        TOL,
+        "op '{}' max_stepdown={actual:.4} mm != expected {expected_mm:.4} mm",
+        op.id
+    );
     Ok(())
 }
 
@@ -636,23 +632,25 @@ pub fn verify_op_uses_embedded_tool(
     op_idx: usize,
     expected_tool_id: &ToolId,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| StepError::Assertion(format!("missing op ({setup_idx},{op_idx})")))?;
-    if op.tool_id.as_ref() != Some(expected_tool_id) {
-        return Err(StepError::Assertion(format!(
-            "op '{}' tool_id={:?} != expected {}",
-            op.id, op.tool_id, expected_tool_id.0
-        )));
-    }
-    if project.tool(expected_tool_id).is_none() {
-        return Err(StepError::Assertion(format!(
-            "assigned cutter '{}' is not embedded in project.tools",
-            expected_tool_id.0
-        )));
-    }
+    let op = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx)),
+        "missing op ({setup_idx},{op_idx})"
+    );
+    ensure_step!(
+        op.tool_id.as_ref() == Some(expected_tool_id),
+        "op '{}' tool_id={:?} != expected {}",
+        op.id,
+        op.tool_id,
+        expected_tool_id.0
+    );
+    ensure_step!(
+        !project.tool(expected_tool_id).is_none(),
+        "assigned cutter '{}' is not embedded in project.tools",
+        expected_tool_id.0
+    );
     Ok(())
 }
 
@@ -663,28 +661,25 @@ pub fn verify_op_preset_matches_material(
     setup_idx: usize,
     op_idx: usize,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| StepError::Assertion(format!("missing op ({setup_idx},{op_idx})")))?;
-    let tid = op
-        .tool_id
-        .as_ref()
-        .ok_or_else(|| StepError::Assertion(format!("op '{}' has no tool_id", op.id)))?;
-    let tool = project
-        .tool(tid)
-        .ok_or_else(|| StepError::Assertion(format!("tool '{}' missing from project", tid.0)))?;
+    let op = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx)),
+        "missing op ({setup_idx},{op_idx})"
+    );
+    let tid = require_step!(op.tool_id.as_ref(), "op '{}' has no tool_id", op.id);
+    let tool = require_step!(project.tool(tid), "tool '{}' missing from project", tid.0);
     let material = project.effective_workpiece_material();
     let expected = match_best_preset_for_material(tool, &material)
         .map(|p| p.id.clone())
         .unwrap_or_else(|| AUTO_MATERIAL_PRESET_ID.to_string());
-    if op.preset_id.as_deref() != Some(expected.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "op '{}' preset_id={:?} != expected material preset '{expected}'",
-            op.id, op.preset_id
-        )));
-    }
+    ensure_step!(
+        op.preset_id.as_deref() == Some(expected.as_str()),
+        "op '{}' preset_id={:?} != expected material preset '{expected}'",
+        op.id,
+        op.preset_id
+    );
     Ok(())
 }
 
@@ -695,23 +690,25 @@ pub fn verify_op_holds_sketch_selection(
     op_idx: usize,
     expected_sketch_id: &str,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| StepError::Assertion(format!("missing op ({setup_idx},{op_idx})")))?;
+    let op = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx)),
+        "missing op ({setup_idx},{op_idx})"
+    );
     let has_expected = op.selections.iter().any(|item| match item {
         GeometrySelectionItem::SketchLayerAll { sketch_id, .. }
         | GeometrySelectionItem::SketchRegion { sketch_id, .. }
         | GeometrySelectionItem::SketchEntity { sketch_id, .. } => sketch_id == expected_sketch_id,
         _ => false,
     });
-    if !has_expected || op.selections.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "op '{}' selections={:?} did not replace with sketch '{expected_sketch_id}'",
-            op.id, op.selections
-        )));
-    }
+    ensure_step!(
+        has_expected && op.selections.len() == 1,
+        "op '{}' selections={:?} did not replace with sketch '{expected_sketch_id}'",
+        op.id,
+        op.selections
+    );
     Ok(())
 }
 
@@ -724,41 +721,43 @@ pub fn verify_manual_holding_tab(
     expected_count: usize,
     expected_pos: f64,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| StepError::Assertion(format!("missing op ({setup_idx},{op_idx})")))?;
+    let op = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx)),
+        "missing op ({setup_idx},{op_idx})"
+    );
     let Some(StrategyParams::Contour2D(c)) = &op.strategy else {
         return Err(StepError::Assertion(format!(
             "op '{}' is not Contour2D",
             op.id
         )));
     };
-    if !c.tabs.enabled || !matches!(c.tabs.placement, TabPlacementMode::Manual) {
-        return Err(StepError::Assertion(format!(
-            "op '{}' tabs not enabled in Manual mode (enabled={}, placement={:?})",
-            op.id, c.tabs.enabled, c.tabs.placement
-        )));
-    }
-    if c.tabs.manual_anchors.len() != expected_count {
-        return Err(StepError::Assertion(format!(
-            "op '{}' has {} manual tab(s), expected {expected_count}",
-            op.id,
-            c.tabs.manual_anchors.len()
-        )));
-    }
+    ensure_step!(
+        c.tabs.enabled && matches!(c.tabs.placement, TabPlacementMode::Manual),
+        "op '{}' tabs not enabled in Manual mode (enabled={}, placement={:?})",
+        op.id,
+        c.tabs.enabled,
+        c.tabs.placement
+    );
+    ensure_step!(
+        c.tabs.manual_anchors.len() == expected_count,
+        "op '{}' has {} manual tab(s), expected {expected_count}",
+        op.id,
+        c.tabs.manual_anchors.len()
+    );
     let matches_pos = c
         .tabs
         .manual_anchors
         .iter()
         .any(|a| (a.s_norm - expected_pos).abs() <= TOL);
-    if !matches_pos {
-        return Err(StepError::Assertion(format!(
-            "op '{}' manual tabs {:?} missing expected s_norm={expected_pos:.4}",
-            op.id, c.tabs.manual_anchors
-        )));
-    }
+    ensure_step!(
+        matches_pos,
+        "op '{}' manual tabs {:?} missing expected s_norm={expected_pos:.4}",
+        op.id,
+        c.tabs.manual_anchors
+    );
     Ok(())
 }
 
@@ -771,19 +770,17 @@ pub fn verify_active_op_received_advisor_fix(
     before: &OperationConfigSnapshot,
     applied_count: usize,
 ) -> Result<(), StepError> {
-    if applied_count == 0 {
-        return Err(StepError::Assertion(
-            "expected >= 1 safe machinability advisor fix applied, got 0".to_string(),
-        ));
-    }
+    ensure_step!(
+        applied_count != 0,
+        "expected >= 1 safe machinability advisor fix applied, got 0"
+    );
     let after =
         OperationConfigSnapshot::from_operation(&project.setups[setup_idx].operations[op_idx]);
-    if after == *before {
-        return Err(StepError::Assertion(format!(
-            "active operation '{}' parameters did not change after advisor fix",
-            after.id
-        )));
-    }
+    ensure_step!(
+        after != *before,
+        "active operation '{}' parameters did not change after advisor fix",
+        after.id
+    );
     Ok(())
 }
 
@@ -794,24 +791,24 @@ pub fn verify_suppressed_op_unchanged(
     op_idx: usize,
     before: &OperationConfigSnapshot,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| StepError::Assertion(format!("missing op ({setup_idx},{op_idx})")))?;
-    if !op.suppressed {
-        return Err(StepError::Assertion(format!(
-            "expected op '{}' to remain suppressed",
-            op.id
-        )));
-    }
+    let op = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx)),
+        "missing op ({setup_idx},{op_idx})"
+    );
+    ensure_step!(
+        op.suppressed,
+        "expected op '{}' to remain suppressed",
+        op.id
+    );
     let after = OperationConfigSnapshot::from_operation(op);
-    if after != *before {
-        return Err(StepError::Assertion(format!(
-            "suppressed op '{}' cutting parameters were mutated by advisor fix",
-            op.id
-        )));
-    }
+    ensure_step!(
+        after == *before,
+        "suppressed op '{}' cutting parameters were mutated by advisor fix",
+        op.id
+    );
     Ok(())
 }
 
@@ -823,29 +820,18 @@ pub fn verify_embedded_cutter_stores_concrete_preset(
     op_idx: usize,
     saved_preset_id: &str,
 ) -> Result<(), StepError> {
-    if saved_preset_id.trim().is_empty() || is_auto_material_preset_id(Some(saved_preset_id)) {
-        return Err(StepError::Assertion(format!(
-            "saved preset ID '{saved_preset_id}' is not a concrete preset"
-        )));
-    }
+    ensure_step!(
+        !saved_preset_id.trim().is_empty() && !is_auto_material_preset_id(Some(saved_preset_id)),
+        "saved preset ID '{saved_preset_id}' is not a concrete preset"
+    );
     let op = &project.setups[setup_idx].operations[op_idx];
-    let tid = op
-        .tool_id
-        .as_ref()
-        .ok_or_else(|| StepError::Assertion("op missing tool_id".to_string()))?;
-    let tool = project
-        .tool(tid)
-        .ok_or_else(|| StepError::Assertion(format!("embedded tool '{}' missing", tid.0)))?;
-    let preset = tool
-        .presets
-        .iter()
-        .find(|p| p.id == saved_preset_id)
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "embedded tool '{}' does not contain preset '{saved_preset_id}'",
-                tid.0
-            ))
-        })?;
+    let tid = require_step!(op.tool_id.as_ref(), "op missing tool_id");
+    let tool = require_step!(project.tool(tid), "embedded tool '{}' missing", tid.0);
+    let preset = require_step!(
+        tool.presets.iter().find(|p| p.id == saved_preset_id),
+        "embedded tool '{}' does not contain preset '{saved_preset_id}'",
+        tid.0
+    );
     let material = project.effective_workpiece_material();
     let mat_match = preset.material_id.as_deref() == Some(material.id.as_str())
         || preset
@@ -856,12 +842,14 @@ pub fn verify_embedded_cutter_stores_concrete_preset(
             .name
             .to_ascii_lowercase()
             .contains(&preset.material.to_ascii_lowercase());
-    if !mat_match {
-        return Err(StepError::Assertion(format!(
-            "saved preset '{}' (material='{}', material_id={:?}) does not match workpiece material '{}'",
-            preset.id, preset.material, preset.material_id, material.name
-        )));
-    }
+    ensure_step!(
+        mat_match,
+        "saved preset '{}' (material='{}', material_id={:?}) does not match workpiece material '{}'",
+        preset.id,
+        preset.material,
+        preset.material_id,
+        material.name
+    );
     Ok(())
 }
 
@@ -873,14 +861,13 @@ pub fn verify_op_selects_saved_preset(
     saved_preset_id: &str,
 ) -> Result<(), StepError> {
     let op = &project.setups[setup_idx].operations[op_idx];
-    if op.preset_id.as_deref() != Some(saved_preset_id)
-        || is_auto_material_preset_id(Some(saved_preset_id))
-    {
-        return Err(StepError::Assertion(format!(
-            "op '{}' preset_id={:?} != expected concrete '{saved_preset_id}'",
-            op.id, op.preset_id
-        )));
-    }
+    ensure_step!(
+        op.preset_id.as_deref() == Some(saved_preset_id)
+            && !is_auto_material_preset_id(Some(saved_preset_id)),
+        "op '{}' preset_id={:?} != expected concrete '{saved_preset_id}'",
+        op.id,
+        op.preset_id
+    );
     Ok(())
 }
 
@@ -891,15 +878,14 @@ pub fn verify_op_feed_overrides_cleared(
     op_idx: usize,
 ) -> Result<(), StepError> {
     let op = &project.setups[setup_idx].operations[op_idx];
-    if op.feed_overrides.spindle_rpm.is_some()
-        || op.feed_overrides.cutting_feed_mm_min.is_some()
-        || op.feed_overrides.plunge_feed_mm_min.is_some()
-    {
-        return Err(StepError::Assertion(format!(
-            "op '{}' feed_overrides were not cleared: {:?}",
-            op.id, op.feed_overrides
-        )));
-    }
+    ensure_step!(
+        !op.feed_overrides.spindle_rpm.is_some()
+            && !op.feed_overrides.cutting_feed_mm_min.is_some()
+            && !op.feed_overrides.plunge_feed_mm_min.is_some(),
+        "op '{}' feed_overrides were not cleared: {:?}",
+        op.id,
+        op.feed_overrides
+    );
     Ok(())
 }
 
@@ -908,18 +894,17 @@ pub fn verify_op_fault_rejected(
     obs: &P55OpFaultObs,
     expected_fault: OpConfigFault,
 ) -> Result<(), StepError> {
-    if obs.fault != expected_fault {
-        return Err(StepError::Assertion(format!(
-            "recorded fault {:?} != expected {:?}",
-            obs.fault, expected_fault
-        )));
-    }
-    if !obs.rejected {
-        return Err(StepError::Assertion(format!(
-            "invalid {expected_fault:?} request was NOT rejected ({})",
-            obs.error_message
-        )));
-    }
+    ensure_step!(
+        obs.fault == expected_fault,
+        "recorded fault {:?} != expected {:?}",
+        obs.fault,
+        expected_fault
+    );
+    ensure_step!(
+        obs.rejected,
+        "invalid {expected_fault:?} request was NOT rejected ({})",
+        obs.error_message
+    );
     let lower = obs.error_message.to_ascii_lowercase();
     let ok = match expected_fault {
         OpConfigFault::IncompatibleCutterKind => {
@@ -945,23 +930,24 @@ pub fn verify_op_fault_rejected(
             lower.contains("empty") || lower.contains("blank") || lower.contains("name")
         }
     };
-    if !ok {
-        return Err(StepError::Assertion(format!(
-            "error '{}' did not describe expected fault {:?}",
-            obs.error_message, expected_fault
-        )));
-    }
+    ensure_step!(
+        ok,
+        "error '{}' did not describe expected fault {:?}",
+        obs.error_message,
+        expected_fault
+    );
     Ok(())
 }
 
 /// Verifies a rejected D2 operation config request left the active op and op count unchanged.
 pub fn verify_op_config_unchanged(obs: &P55OpFaultObs) -> Result<(), StepError> {
-    if obs.before_op != obs.after_op || obs.before_op_count != obs.after_op_count {
-        return Err(StepError::Assertion(format!(
-            "operation state mutated after rejected {:?} request (ops {} -> {})",
-            obs.fault, obs.before_op_count, obs.after_op_count
-        )));
-    }
+    ensure_step!(
+        obs.before_op == obs.after_op && obs.before_op_count == obs.after_op_count,
+        "operation state mutated after rejected {:?} request (ops {} -> {})",
+        obs.fault,
+        obs.before_op_count,
+        obs.after_op_count
+    );
     Ok(())
 }
 
@@ -972,9 +958,7 @@ fn then_roughing_pocket_stepdown_equals(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let stepdown = args.var_num("stepdown")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_op_stepdown(
         proj,
         world.active_setup_idx,
@@ -984,9 +968,7 @@ fn then_roughing_pocket_stepdown_equals(
 }
 
 fn then_roughing_pocket_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     super::keepout::verify_op_dirty(
         proj,
         world.active_setup_idx,
@@ -996,9 +978,7 @@ fn then_roughing_pocket_out_of_date(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn then_unrelated_facing_remains_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     super::keepout::verify_op_dirty(
         proj,
         world.active_setup_idx,
@@ -1008,14 +988,8 @@ fn then_unrelated_facing_remains_out_of_date(world: &mut BddWorld) -> Result<(),
 }
 
 fn then_roughing_uses_assigned_embedded_cutter(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tid = world
-        .cam_config_commands
-        .assigned_tool_id
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("assigned_tool_id".to_string()))?;
+    let proj = world.require_project()?;
+    let tid = require_state!(world.cam_config_commands.assigned_tool_id.as_ref());
     verify_op_uses_embedded_tool(
         proj,
         world.active_setup_idx,
@@ -1025,9 +999,7 @@ fn then_roughing_uses_assigned_embedded_cutter(world: &mut BddWorld) -> Result<(
 }
 
 fn then_roughing_preset_matches_material(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_op_preset_matches_material(
         proj,
         world.active_setup_idx,
@@ -1036,14 +1008,13 @@ fn then_roughing_preset_matches_material(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn then_roughing_holds_updated_selection(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let sk = world
-        .cam_config_commands
-        .alternate_pocket_sketch_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("alternate_pocket_sketch_id".to_string()))?;
+    let proj = world.require_project()?;
+    let sk = require_state!(
+        world
+            .cam_config_commands
+            .alternate_pocket_sketch_id
+            .as_deref()
+    );
     verify_op_holds_sketch_selection(
         proj,
         world.active_setup_idx,
@@ -1055,9 +1026,7 @@ fn then_roughing_holds_updated_selection(world: &mut BddWorld) -> Result<(), Ste
 fn then_contour_has_manual_tab_at(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let count = args.usize("count")?;
     let pos = args.var_num("pos")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_manual_holding_tab(
         proj,
         world.active_setup_idx,
@@ -1068,9 +1037,7 @@ fn then_contour_has_manual_tab_at(world: &mut BddWorld, args: &StepArgs) -> Resu
 }
 
 fn then_contour_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     super::keepout::verify_op_dirty(
         proj,
         world.active_setup_idx,
@@ -1080,14 +1047,8 @@ fn then_contour_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn then_active_roughing_received_fix(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let before = world
-        .cam_config_commands
-        .active_rough_before_fix
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("active_rough_before_fix".to_string()))?;
+    let proj = world.require_project()?;
+    let before = require_state!(world.cam_config_commands.active_rough_before_fix.as_ref());
     let count = world.cam_config_commands.advisor_applied_count.unwrap_or(0);
     verify_active_op_received_advisor_fix(
         proj,
@@ -1099,9 +1060,7 @@ fn then_active_roughing_received_fix(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 fn then_active_roughing_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     super::keepout::verify_op_dirty(
         proj,
         world.active_setup_idx,
@@ -1111,14 +1070,13 @@ fn then_active_roughing_out_of_date(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn then_suppressed_contour_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let before = world
-        .cam_config_commands
-        .suppressed_contour_before_fix
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("suppressed_contour_before_fix".to_string()))?;
+    let proj = world.require_project()?;
+    let before = require_state!(
+        world
+            .cam_config_commands
+            .suppressed_contour_before_fix
+            .as_ref()
+    );
     verify_suppressed_op_unchanged(
         proj,
         world.active_setup_idx,
@@ -1128,14 +1086,8 @@ fn then_suppressed_contour_unchanged(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 fn then_cutter_stores_concrete_preset(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let pid = world
-        .cam_config_commands
-        .derived_preset_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("derived_preset_id".to_string()))?;
+    let proj = world.require_project()?;
+    let pid = require_state!(world.cam_config_commands.derived_preset_id.as_deref());
     verify_embedded_cutter_stores_concrete_preset(
         proj,
         world.active_setup_idx,
@@ -1145,14 +1097,8 @@ fn then_cutter_stores_concrete_preset(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn then_op_selects_saved_concrete_preset(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let pid = world
-        .cam_config_commands
-        .derived_preset_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("derived_preset_id".to_string()))?;
+    let proj = world.require_project()?;
+    let pid = require_state!(world.cam_config_commands.derived_preset_id.as_deref());
     verify_op_selects_saved_preset(
         proj,
         world.active_setup_idx,
@@ -1162,9 +1108,7 @@ fn then_op_selects_saved_concrete_preset(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn then_op_feed_overrides_cleared(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_op_feed_overrides_cleared(
         proj,
         world.active_setup_idx,
@@ -1173,9 +1117,7 @@ fn then_op_feed_overrides_cleared(world: &mut BddWorld) -> Result<(), StepError>
 }
 
 fn then_active_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     super::keepout::verify_op_dirty(
         proj,
         world.active_setup_idx,
@@ -1188,28 +1130,18 @@ fn then_op_config_rejected_with_fault(
     world: &mut BddWorld,
     fault: OpConfigFault,
 ) -> Result<(), StepError> {
-    let obs = world
-        .cam_config_commands
-        .op_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p55.op_fault".to_string()))?;
+    let obs = require_state!(world.cam_config_commands.op_fault.as_ref(), "p55.op_fault");
     verify_op_fault_rejected(obs, fault)
 }
 
 fn then_active_op_config_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .cam_config_commands
-        .op_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p55.op_fault".to_string()))?;
+    let obs = require_state!(world.cam_config_commands.op_fault.as_ref(), "p55.op_fault");
     verify_op_config_unchanged(obs)
 }
 
 fn then_op_stepdown_equals(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let stepdown = args.var_num("stepdown")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_op_stepdown(
         proj,
         world.active_setup_idx,

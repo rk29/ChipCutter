@@ -299,9 +299,7 @@ fn part_xy_size_mm(world: &BddWorld) -> (f64, f64) {
 }
 
 fn load_world_part_cads(world: &BddWorld) -> Result<BTreeMap<String, CadDocument>, StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     if !world.model_files.is_empty()
         && let Ok(map) = load_part_cads_from_files(project, &world.model_files)
         && !map.is_empty()
@@ -477,16 +475,12 @@ fn then_upstream_part_mirrored_shift(
 ) -> Result<(), StepError> {
     let shift_x = args.var_num("shift_x")?;
     let shift_y = args.var_num("shift_y")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_part_mirrored_shift(project, 0, shift_x, shift_y)
 }
 
 fn then_mirrored_part_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     let part_cads = load_world_part_cads(world)?;
     verify_mirrored_part_bounds(
         project,
@@ -500,9 +494,7 @@ fn then_mirrored_part_bounds_match(world: &mut BddWorld) -> Result<(), StepError
 fn then_upstream_model_pose_equals(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let pose_x = args.var_num("pose_x")?;
     let pose_y = args.var_num("pose_y")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_setup_model_pose_xy(project, 0, pose_x, pose_y)
 }
 
@@ -511,40 +503,30 @@ fn then_arranged_parts_non_overlapping_gap(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let min_gap = args.var_num("part_gap")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     let part_cads = load_world_part_cads(world)?;
     verify_arranged_parts_gap(project, world.active_setup_idx, &part_cads, min_gap)
 }
 
 fn then_all_parts_share_min_y(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     let part_cads = load_world_part_cads(world)?;
     verify_parts_share_min_y(project, world.active_setup_idx, &part_cads)
 }
 
 fn then_4_mirrored_quadrant_instances(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_4_mirrored_quadrant_instances(project, world.active_setup_idx)
 }
 
 fn then_active_setup_pattern_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = args.usize("count")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_setup_pattern_count(project, world.active_setup_idx, expected)
 }
 
 fn then_no_sheet_nesting_summary(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_sheet_nest_summary_presence(project, world.active_setup_idx, false)
 }
 
@@ -553,9 +535,7 @@ fn then_nested_placements_inside_sheet(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let copy_count = args.var_int("copy_count")? as usize;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     let part_cads = load_world_part_cads(world)?;
     let sheet_w = world
         .workholding_placement_commands
@@ -576,9 +556,7 @@ fn then_nested_placements_inside_sheet(
 }
 
 fn then_has_sheet_nesting_summary(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_sheet_nest_summary_presence(project, world.active_setup_idx, true)
 }
 
@@ -586,20 +564,22 @@ fn then_placement_fault_rejected(
     world: &mut BddWorld,
     expected: PlacementFault,
 ) -> Result<(), StepError> {
-    let obs = world
-        .workholding_placement_commands
-        .last_placement_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_placement_fault".to_string()))?;
+    let obs = require_state!(
+        world
+            .workholding_placement_commands
+            .last_placement_fault
+            .as_ref()
+    );
     verify_placement_fault_rejected(obs, expected)
 }
 
 fn then_active_setup_placements_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .workholding_placement_commands
-        .last_placement_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_placement_fault".to_string()))?;
+    let obs = require_state!(
+        world
+            .workholding_placement_commands
+            .last_placement_fault
+            .as_ref()
+    );
     verify_placements_unchanged(obs)
 }
 
@@ -608,9 +588,7 @@ fn then_active_setup_placement_count(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected = args.usize("count")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_setup_placement_count(project, world.active_setup_idx, expected)
 }
 
@@ -622,24 +600,24 @@ pub fn verify_part_mirrored_shift(
     expected_x: f64,
     expected_y: f64,
 ) -> Result<(), StepError> {
-    let pl = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.part_placements.first())
-        .ok_or_else(|| StepError::Assertion("missing part placement".to_string()))?;
-    if !pl.mirror_x {
-        return Err(StepError::Assertion(format!(
-            "part placement '{}' expected mirror_x=true, got false",
-            pl.model_id
-        )));
-    }
+    let pl = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.part_placements.first()),
+        "missing part placement"
+    );
+    ensure_step!(
+        pl.mirror_x,
+        "part placement '{}' expected mirror_x=true, got false",
+        pl.model_id
+    );
     let tx = pl.transform.translate_mm[0];
     let ty = pl.transform.translate_mm[1];
-    if (tx - expected_x).abs() > TOL_MM || (ty - expected_y).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "part placement translation ({tx:.4}, {ty:.4}) != expected ({expected_x:.4}, {expected_y:.4})"
-        )));
-    }
+    ensure_step!(
+        (tx - expected_x).abs() <= TOL_MM && (ty - expected_y).abs() <= TOL_MM,
+        "part placement translation ({tx:.4}, {ty:.4}) != expected ({expected_x:.4}, {expected_y:.4})"
+    );
     Ok(())
 }
 
@@ -650,38 +628,37 @@ pub fn verify_mirrored_part_bounds(
     observed_min: Option<[f64; 3]>,
     observed_max: Option<[f64; 3]>,
 ) -> Result<(), StepError> {
-    let pl = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.part_placements.first())
-        .ok_or_else(|| StepError::Assertion("missing part placement".to_string()))?;
-    if !pl.mirror_x {
-        return Err(StepError::Assertion(
-            "expected mirrored placement when verifying mirrored bounds".to_string(),
-        ));
-    }
-    let doc = part_cads
-        .get(&pl.model_id)
-        .ok_or_else(|| StepError::Assertion(format!("missing CAD doc '{}'", pl.model_id)))?;
+    let pl = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.part_placements.first()),
+        "missing part placement"
+    );
+    ensure_step!(
+        pl.mirror_x,
+        "expected mirrored placement when verifying mirrored bounds"
+    );
+    let doc = require_step!(
+        part_cads.get(&pl.model_id),
+        "missing CAD doc '{}'",
+        pl.model_id
+    );
     let expected_bb = pl.posed_aabb_for_doc(doc, &[]);
-    if !expected_bb.is_valid() {
-        return Err(StepError::Assertion(
-            "computed mirrored AABB is invalid".to_string(),
-        ));
-    }
-    let obs_min = observed_min
-        .ok_or_else(|| StepError::Assertion("missing observed mirrored AABB min".to_string()))?;
-    let obs_max = observed_max
-        .ok_or_else(|| StepError::Assertion("missing observed mirrored AABB max".to_string()))?;
+    ensure_step!(expected_bb.is_valid(), "computed mirrored AABB is invalid");
+    let obs_min = require_step!(observed_min, "missing observed mirrored AABB min");
+    let obs_max = require_step!(observed_max, "missing observed mirrored AABB max");
     for axis in 0..3 {
         let exp_lo = [expected_bb.min.x, expected_bb.min.y, expected_bb.min.z][axis];
         let exp_hi = [expected_bb.max.x, expected_bb.max.y, expected_bb.max.z][axis];
-        if (obs_min[axis] - exp_lo).abs() > TOL_MM || (obs_max[axis] - exp_hi).abs() > TOL_MM {
-            return Err(StepError::Assertion(format!(
-                "mirrored AABB mismatch on axis {axis}: observed [{:.4}, {:.4}] != expected [{:.4}, {:.4}]",
-                obs_min[axis], obs_max[axis], exp_lo, exp_hi
-            )));
-        }
+        ensure_step!(
+            (obs_min[axis] - exp_lo).abs() <= TOL_MM && (obs_max[axis] - exp_hi).abs() <= TOL_MM,
+            "mirrored AABB mismatch on axis {axis}: observed [{:.4}, {:.4}] != expected [{:.4}, {:.4}]",
+            obs_min[axis],
+            obs_max[axis],
+            exp_lo,
+            exp_hi
+        );
     }
     Ok(())
 }
@@ -692,17 +669,13 @@ pub fn verify_setup_model_pose_xy(
     expected_x: f64,
     expected_y: f64,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     let [tx, ty, _] = setup.model_transform.translate_mm;
-    if (tx - expected_x).abs() > TOL_MM || (ty - expected_y).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "setup '{}' model_transform translation ({tx:.4}, {ty:.4}) != expected ({expected_x:.4}, {expected_y:.4})",
-            setup.id
-        )));
-    }
+    ensure_step!(
+        (tx - expected_x).abs() <= TOL_MM && (ty - expected_y).abs() <= TOL_MM,
+        "setup '{}' model_transform translation ({tx:.4}, {ty:.4}) != expected ({expected_x:.4}, {expected_y:.4})",
+        setup.id
+    );
     Ok(())
 }
 
@@ -714,16 +687,17 @@ fn collect_included_aabbs(
     let placements = project.effective_setup_part_placements(setup_idx, part_cads);
     let mut out = Vec::new();
     for pl in placements.iter().filter(|p| p.included) {
-        let doc = part_cads
-            .get(&pl.model_id)
-            .ok_or_else(|| StepError::Assertion(format!("missing CAD doc '{}'", pl.model_id)))?;
+        let doc = require_step!(
+            part_cads.get(&pl.model_id),
+            "missing CAD doc '{}'",
+            pl.model_id
+        );
         let bb = pl.posed_aabb_for_doc(doc, &[]);
-        if !bb.is_valid() {
-            return Err(StepError::Assertion(format!(
-                "invalid posed AABB for part '{}'",
-                pl.model_id
-            )));
-        }
+        ensure_step!(
+            bb.is_valid(),
+            "invalid posed AABB for part '{}'",
+            pl.model_id
+        );
         out.push(bb);
     }
     Ok(out)
@@ -736,22 +710,20 @@ pub fn verify_arranged_parts_gap(
     min_gap_mm: f64,
 ) -> Result<(), StepError> {
     let aabbs = collect_included_aabbs(project, setup_idx, part_cads)?;
-    if aabbs.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 arranged parts, found {}",
-            aabbs.len()
-        )));
-    }
+    ensure_step!(
+        aabbs.len() >= 2,
+        "expected >= 2 arranged parts, found {}",
+        aabbs.len()
+    );
     for i in 0..aabbs.len() {
         for j in (i + 1)..aabbs.len() {
             let gap_x = (aabbs[i].min.x - aabbs[j].max.x).max(aabbs[j].min.x - aabbs[i].max.x);
             let gap_y = (aabbs[i].min.y - aabbs[j].max.y).max(aabbs[j].min.y - aabbs[i].max.y);
             let sep = gap_x.max(gap_y);
-            if sep + 0.05 < min_gap_mm {
-                return Err(StepError::Assertion(format!(
-                    "arranged parts {i} and {j} separated by {sep:.4} mm < required {min_gap_mm:.4} mm"
-                )));
-            }
+            ensure_step!(
+                sep + 0.05 >= min_gap_mm,
+                "arranged parts {i} and {j} separated by {sep:.4} mm < required {min_gap_mm:.4} mm"
+            );
         }
     }
     Ok(())
@@ -763,20 +735,20 @@ pub fn verify_parts_share_min_y(
     part_cads: &BTreeMap<String, CadDocument>,
 ) -> Result<(), StepError> {
     let aabbs = collect_included_aabbs(project, setup_idx, part_cads)?;
-    if aabbs.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 aligned parts, found {}",
-            aabbs.len()
-        )));
-    }
+    ensure_step!(
+        aabbs.len() >= 2,
+        "expected >= 2 aligned parts, found {}",
+        aabbs.len()
+    );
     let ref_y = aabbs[0].min.y;
     for (idx, bb) in aabbs.iter().enumerate().skip(1) {
-        if (bb.min.y - ref_y).abs() > 0.05 {
-            return Err(StepError::Assertion(format!(
-                "part #{idx} min_y={:.4} mm != reference min_y={ref_y:.4} mm",
-                bb.min.y
-            )));
-        }
+        ensure_approx_eq!(
+            bb.min.y,
+            ref_y,
+            0.05,
+            "part #{idx} min_y={:.4} mm != reference min_y={ref_y:.4} mm",
+            bb.min.y
+        );
     }
     Ok(())
 }
@@ -785,29 +757,24 @@ pub fn verify_4_mirrored_quadrant_instances(
     project: &ProjectDocument,
     setup_idx: usize,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     let included: Vec<_> = setup
         .part_placements
         .iter()
         .filter(|p| p.included)
         .collect();
-    if included.len() != 4 {
-        return Err(StepError::Assertion(format!(
-            "expected 4 included mirrored quadrant instances, found {}",
-            included.len()
-        )));
-    }
+    ensure_step!(
+        included.len() == 4,
+        "expected 4 included mirrored quadrant instances, found {}",
+        included.len()
+    );
     let orientations: HashSet<(bool, bool)> =
         included.iter().map(|p| (p.mirror_x, p.mirror_y)).collect();
     for expected in [(false, false), (true, false), (false, true), (true, true)] {
-        if !orientations.contains(&expected) {
-            return Err(StepError::Assertion(format!(
-                "missing mirrored quadrant orientation {expected:?}; got {orientations:?}"
-            )));
-        }
+        ensure_step!(
+            orientations.contains(&expected),
+            "missing mirrored quadrant orientation {expected:?}; got {orientations:?}"
+        );
     }
     Ok(())
 }
@@ -817,17 +784,13 @@ pub fn verify_setup_pattern_count(
     setup_idx: usize,
     expected: usize,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
-    if setup.part_patterns.len() != expected {
-        return Err(StepError::Assertion(format!(
-            "setup '{}' has {} part pattern(s), expected {expected}",
-            setup.id,
-            setup.part_patterns.len()
-        )));
-    }
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
+    ensure_step!(
+        setup.part_patterns.len() == expected,
+        "setup '{}' has {} part pattern(s), expected {expected}",
+        setup.id,
+        setup.part_patterns.len()
+    );
     Ok(())
 }
 
@@ -836,17 +799,13 @@ pub fn verify_sheet_nest_summary_presence(
     setup_idx: usize,
     expected_present: bool,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     let actual = setup.sheet_nest.is_some();
-    if actual != expected_present {
-        return Err(StepError::Assertion(format!(
-            "setup '{}' sheet_nest present={actual}, expected {expected_present}",
-            setup.id
-        )));
-    }
+    ensure_step!(
+        actual == expected_present,
+        "setup '{}' sheet_nest present={actual}, expected {expected_present}",
+        setup.id
+    );
     Ok(())
 }
 
@@ -859,23 +818,23 @@ pub fn verify_nested_placements_inside_sheet(
     sheet_height_mm: f64,
 ) -> Result<(), StepError> {
     let aabbs = collect_included_aabbs(project, setup_idx, part_cads)?;
-    if aabbs.len() != expected_copies {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_copies} nested part placement(s), found {}",
-            aabbs.len()
-        )));
-    }
+    ensure_step!(
+        aabbs.len() == expected_copies,
+        "expected {expected_copies} nested part placement(s), found {}",
+        aabbs.len()
+    );
     for (idx, bb) in aabbs.iter().enumerate() {
-        if bb.min.x < -0.1
-            || bb.min.y < -0.1
-            || bb.max.x > sheet_width_mm + 0.1
-            || bb.max.y > sheet_height_mm + 0.1
-        {
-            return Err(StepError::Assertion(format!(
-                "nested placement #{idx} bounds [{:.2}, {:.2}]..[{:.2}, {:.2}] exceed sheet [0, 0]..[{sheet_width_mm:.2}, {sheet_height_mm:.2}]",
-                bb.min.x, bb.min.y, bb.max.x, bb.max.y
-            )));
-        }
+        ensure_step!(
+            bb.min.x >= -0.1
+                && bb.min.y >= -0.1
+                && bb.max.x <= sheet_width_mm + 0.1
+                && bb.max.y <= sheet_height_mm + 0.1,
+            "nested placement #{idx} bounds [{:.2}, {:.2}]..[{:.2}, {:.2}] exceed sheet [0, 0]..[{sheet_width_mm:.2}, {sheet_height_mm:.2}]",
+            bb.min.x,
+            bb.min.y,
+            bb.max.x,
+            bb.max.y
+        );
     }
     Ok(())
 }
@@ -884,11 +843,10 @@ pub fn verify_placement_fault_rejected(
     obs: &P56PlacementFaultObs,
     expected: PlacementFault,
 ) -> Result<(), StepError> {
-    if !obs.rejected {
-        return Err(StepError::Assertion(format!(
-            "expected placement fault {expected:?} to be rejected, but it succeeded"
-        )));
-    }
+    ensure_step!(
+        obs.rejected,
+        "expected placement fault {expected:?} to be rejected, but it succeeded"
+    );
     let msg = obs.error_message.to_ascii_lowercase();
     let matched = match expected {
         PlacementFault::NonFinitePartPose => {
@@ -911,23 +869,21 @@ pub fn verify_placement_fault_rejected(
                 || msg.contains("nest")
         }
     };
-    if !matched {
-        return Err(StepError::Assertion(format!(
-            "placement fault {expected:?} error message did not match expected reason: '{}'",
-            obs.error_message
-        )));
-    }
+    ensure_step!(
+        matched,
+        "placement fault {expected:?} error message did not match expected reason: '{}'",
+        obs.error_message
+    );
     Ok(())
 }
 
 pub fn verify_placements_unchanged(obs: &P56PlacementFaultObs) -> Result<(), StepError> {
-    if obs.before != obs.after {
-        return Err(StepError::Assertion(format!(
-            "rejected placement request mutated part placements (before {} != after {})",
-            obs.before.len(),
-            obs.after.len()
-        )));
-    }
+    ensure_step!(
+        obs.before == obs.after,
+        "rejected placement request mutated part placements (before {} != after {})",
+        obs.before.len(),
+        obs.after.len()
+    );
     Ok(())
 }
 
@@ -936,20 +892,16 @@ pub fn verify_setup_placement_count(
     setup_idx: usize,
     expected: usize,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     let count = if setup.part_placements.is_empty() {
         project.models.iter().filter(|m| m.role.is_part()).count()
     } else {
         setup.part_placements.iter().filter(|p| p.included).count()
     };
-    if count != expected {
-        return Err(StepError::Assertion(format!(
-            "setup '{}' has {count} included part placement(s), expected {expected}",
-            setup.id
-        )));
-    }
+    ensure_step!(
+        count == expected,
+        "setup '{}' has {count} included part placement(s), expected {expected}",
+        setup.id
+    );
     Ok(())
 }

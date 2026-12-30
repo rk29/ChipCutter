@@ -129,65 +129,52 @@ pub fn verify_gpu_cpu_sim_parity(
     gpu: &DriverSimResult,
     label: &str,
 ) -> Result<(), StepError> {
-    if !gpu.backend_is_gpu {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected GPU compute backend (backend_is_gpu=true), but simulation fell back to CPU"
-        )));
-    }
-    if !cpu.remaining_stock_volume_mm3.is_finite() || !gpu.remaining_stock_volume_mm3.is_finite() {
-        return Err(StepError::Assertion(format!(
-            "{label}: non-finite remaining stock volume (cpu={}, gpu={})",
-            cpu.remaining_stock_volume_mm3, gpu.remaining_stock_volume_mm3
-        )));
-    }
+    ensure_step!(
+        gpu.backend_is_gpu,
+        "{label}: expected GPU compute backend (backend_is_gpu=true), but simulation fell back to CPU"
+    );
+    ensure_step!(
+        cpu.remaining_stock_volume_mm3.is_finite() && gpu.remaining_stock_volume_mm3.is_finite(),
+        "{label}: non-finite remaining stock volume (cpu={}, gpu={})",
+        cpu.remaining_stock_volume_mm3,
+        gpu.remaining_stock_volume_mm3
+    );
     let rem_tol = (cpu.remaining_stock_volume_mm3.abs() * 0.03).max(150.0);
     let rem_diff = (cpu.remaining_stock_volume_mm3 - gpu.remaining_stock_volume_mm3).abs();
-    if rem_diff > rem_tol {
-        return Err(StepError::Assertion(format!(
-            "{label}: GPU remaining stock volume ({:.2} mm³) diverged from CPU ({:.2} mm³) by {rem_diff:.2} mm³ > tol {rem_tol:.2} mm³",
-            gpu.remaining_stock_volume_mm3, cpu.remaining_stock_volume_mm3
-        )));
-    }
+    ensure_step!(
+        rem_diff <= rem_tol,
+        "{label}: GPU remaining stock volume ({:.2} mm³) diverged from CPU ({:.2} mm³) by {rem_diff:.2} mm³ > tol {rem_tol:.2} mm³",
+        gpu.remaining_stock_volume_mm3,
+        cpu.remaining_stock_volume_mm3
+    );
     let rmv_tol = (cpu.removed_volume_mm3.abs() * 0.05).max(150.0);
     let rmv_diff = (cpu.removed_volume_mm3 - gpu.removed_volume_mm3).abs();
-    if rmv_diff > rmv_tol {
-        return Err(StepError::Assertion(format!(
-            "{label}: GPU removed volume ({:.2} mm³) diverged from CPU ({:.2} mm³) by {rmv_diff:.2} mm³ > tol {rmv_tol:.2} mm³",
-            gpu.removed_volume_mm3, cpu.removed_volume_mm3
-        )));
-    }
-    if cpu.critical_error_count != gpu.critical_error_count {
-        return Err(StepError::Assertion(format!(
-            "{label}: GPU critical error count ({}) differs from CPU ({})",
-            gpu.critical_error_count, cpu.critical_error_count
-        )));
-    }
+    ensure_step!(
+        rmv_diff <= rmv_tol,
+        "{label}: GPU removed volume ({:.2} mm³) diverged from CPU ({:.2} mm³) by {rmv_diff:.2} mm³ > tol {rmv_tol:.2} mm³",
+        gpu.removed_volume_mm3,
+        cpu.removed_volume_mm3
+    );
+    ensure_step!(
+        cpu.critical_error_count == gpu.critical_error_count,
+        "{label}: GPU critical error count ({}) differs from CPU ({})",
+        gpu.critical_error_count,
+        cpu.critical_error_count
+    );
     Ok(())
 }
 
 fn then_gpu_volumetric_matches_cpu_parity(world: &mut BddWorld) -> Result<(), StepError> {
     let st = &world.simulation.p44_m4;
-    let cpu_vol = st
-        .cpu_volumetric_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cpu_volumetric_sim".to_string()))?;
-    let gpu_vol = st
-        .gpu_volumetric_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("gpu_volumetric_sim".to_string()))?;
+    let cpu_vol = require_state!(st.cpu_volumetric_sim.as_ref(), "cpu_volumetric_sim");
+    let gpu_vol = require_state!(st.gpu_volumetric_sim.as_ref(), "gpu_volumetric_sim");
     verify_gpu_cpu_sim_parity(cpu_vol, gpu_vol, "volumetric-3d")
 }
 
 fn then_gpu_rotary_matches_cpu_parity(world: &mut BddWorld) -> Result<(), StepError> {
     let st = &world.simulation.p44_m4;
-    let cpu_rot = st
-        .cpu_rotary_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cpu_rotary_sim".to_string()))?;
-    let gpu_rot = st
-        .gpu_rotary_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("gpu_rotary_sim".to_string()))?;
+    let cpu_rot = require_state!(st.cpu_rotary_sim.as_ref(), "cpu_rotary_sim");
+    let gpu_rot = require_state!(st.gpu_rotary_sim.as_ref(), "gpu_rotary_sim");
     verify_gpu_cpu_sim_parity(cpu_rot, gpu_rot, "rotary-4-axis")
 }
 
@@ -199,15 +186,8 @@ fn when_scrub_simulation_timeline(
 ) -> Result<(), StepError> {
     world.simulation.p44_m4.requested_scrub_points.push(point);
 
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?
-        .clone();
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?
-        .clone();
+    let project = world.require_project()?.clone();
+    let cad_doc = require_state!(world.cad_doc.as_ref()).clone();
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -251,29 +231,26 @@ fn when_scrub_simulation_timeline(
                 TimelineScrubPoint::End => "end",
                 TimelineScrubPoint::CrashTimestamp => unreachable!(),
             };
-            let sample = step_report
-                .samples
-                .iter()
-                .find(|s| s.label == expected_label)
-                .ok_or_else(|| {
-                    StepError::Assertion(format!(
-                        "scrub to `{expected_label}` returned no matching checkpoint sample"
-                    ))
-                })?;
-            if !sample.time_sec.is_finite() || !sample.remaining_volume_mm3.is_finite() {
-                return Err(StepError::Assertion(format!(
-                    "scrub to `{expected_label}` returned non-finite checkpoint (t={}, vol={})",
-                    sample.time_sec, sample.remaining_volume_mm3
-                )));
-            }
+            let sample = require_step!(
+                step_report
+                    .samples
+                    .iter()
+                    .find(|s| s.label == expected_label),
+                "scrub to `{expected_label}` returned no matching checkpoint sample"
+            );
+            ensure_step!(
+                sample.time_sec.is_finite() && sample.remaining_volume_mm3.is_finite(),
+                "scrub to `{expected_label}` returned non-finite checkpoint (t={}, vol={})",
+                sample.time_sec,
+                sample.remaining_volume_mm3
+            );
             (sample.time_sec, sample.remaining_volume_mm3)
         }
         TimelineScrubPoint::CrashTimestamp => {
-            let sample = step_report.crash_sample.as_ref().ok_or_else(|| {
-                StepError::Assertion(
-                    "scrub to `crash-timestamp` returned no crash checkpoint sample".to_string(),
-                )
-            })?;
+            let sample = require_step!(
+                step_report.crash_sample.as_ref(),
+                "scrub to `crash-timestamp` returned no crash checkpoint sample"
+            );
             (sample.time_sec, sample.remaining_volume_mm3)
         }
     };
@@ -306,30 +283,26 @@ pub fn verify_scrub_invocations_recorded(
     requested: &[TimelineScrubPoint],
     invocations: &[(TimelineScrubPoint, f64, f64)],
 ) -> Result<(), StepError> {
-    if requested.is_empty() {
-        return Err(StepError::Assertion(
-            "expected at least one timeline scrub invocation, got 0".to_string(),
-        ));
-    }
-    if invocations.len() != requested.len() {
-        return Err(StepError::Assertion(format!(
-            "timeline scrub step mismatch: {} point(s) requested ({requested:?}) but only {} actually executed ({invocations:?})",
-            requested.len(),
-            invocations.len()
-        )));
-    }
+    ensure_step!(
+        !requested.is_empty(),
+        "expected at least one timeline scrub invocation, got 0"
+    );
+    ensure_step!(
+        invocations.len() == requested.len(),
+        "timeline scrub step mismatch: {} point(s) requested ({requested:?}) but only {} actually executed ({invocations:?})",
+        requested.len(),
+        invocations.len()
+    );
     for (idx, (&req_pt, &(inv_pt, t, vol))) in requested.iter().zip(invocations.iter()).enumerate()
     {
-        if req_pt != inv_pt {
-            return Err(StepError::Assertion(format!(
-                "scrub invocation #{idx} mismatch: requested {req_pt:?}, executed {inv_pt:?}"
-            )));
-        }
-        if !t.is_finite() || t < 0.0 || !vol.is_finite() || vol < 0.0 {
-            return Err(StepError::Assertion(format!(
-                "scrub invocation #{idx} ({inv_pt:?}) recorded invalid checkpoint (t={t}, vol={vol})"
-            )));
-        }
+        ensure_step!(
+            req_pt == inv_pt,
+            "scrub invocation #{idx} mismatch: requested {req_pt:?}, executed {inv_pt:?}"
+        );
+        ensure_step!(
+            t.is_finite() && t >= 0.0 && vol.is_finite() && vol >= 0.0,
+            "scrub invocation #{idx} ({inv_pt:?}) recorded invalid checkpoint (t={t}, vol={vol})"
+        );
     }
     Ok(())
 }
@@ -341,75 +314,76 @@ pub fn verify_scrub_invocations_recorded(
 pub fn verify_timeline_scrub_monotonic_and_crash(
     report: &DriverTimelineScrubReport,
 ) -> Result<(), StepError> {
-    if report.total_time_sec <= 0.0 || !report.total_time_sec.is_finite() {
-        return Err(StepError::Assertion(format!(
-            "timeline total_time_sec must be > 0, got {}",
-            report.total_time_sec
-        )));
-    }
-    let mid = report
-        .samples
-        .iter()
-        .find(|s| s.label == "midpoint")
-        .ok_or_else(|| StepError::Assertion("missing midpoint scrub sample".to_string()))?;
-    let end = report
-        .samples
-        .iter()
-        .find(|s| s.label == "end")
-        .ok_or_else(|| StepError::Assertion("missing end scrub sample".to_string()))?;
+    ensure_step!(
+        report.total_time_sec > 0.0 && report.total_time_sec.is_finite(),
+        "timeline total_time_sec must be > 0, got {}",
+        report.total_time_sec
+    );
+    let mid = require_step!(
+        report.samples.iter().find(|s| s.label == "midpoint"),
+        "missing midpoint scrub sample"
+    );
+    let end = require_step!(
+        report.samples.iter().find(|s| s.label == "end"),
+        "missing end scrub sample"
+    );
 
     let tol_mm3 = 5.0;
-    if mid.remaining_volume_mm3 > report.initial_volume_mm3 + tol_mm3 {
-        return Err(StepError::Assertion(format!(
-            "non-monotonic timeline scrub: midpoint volume ({:.2} mm³) > initial ({:.2} mm³)",
-            mid.remaining_volume_mm3, report.initial_volume_mm3
-        )));
-    }
-    if end.remaining_volume_mm3 > mid.remaining_volume_mm3 + tol_mm3 {
-        return Err(StepError::Assertion(format!(
-            "non-monotonic timeline scrub: end volume ({:.2} mm³) > midpoint ({:.2} mm³)",
-            end.remaining_volume_mm3, mid.remaining_volume_mm3
-        )));
-    }
-    if report.initial_volume_mm3 - end.remaining_volume_mm3 <= 10.0 {
-        return Err(StepError::Assertion(format!(
-            "expected material removal across multi-op timeline, got initial={:.2} mm³ -> end={:.2} mm³",
-            report.initial_volume_mm3, end.remaining_volume_mm3
-        )));
-    }
-    if (end.remaining_volume_mm3 - report.final_volume_mm3).abs() > 25.0 {
-        return Err(StepError::Assertion(format!(
-            "scrubbing to end ({:.2} mm³) did not match final stock volume ({:.2} mm³)",
-            end.remaining_volume_mm3, report.final_volume_mm3
-        )));
-    }
+    ensure_step!(
+        mid.remaining_volume_mm3 <= report.initial_volume_mm3 + tol_mm3,
+        "non-monotonic timeline scrub: midpoint volume ({:.2} mm³) > initial ({:.2} mm³)",
+        mid.remaining_volume_mm3,
+        report.initial_volume_mm3
+    );
+    ensure_step!(
+        end.remaining_volume_mm3 <= mid.remaining_volume_mm3 + tol_mm3,
+        "non-monotonic timeline scrub: end volume ({:.2} mm³) > midpoint ({:.2} mm³)",
+        end.remaining_volume_mm3,
+        mid.remaining_volume_mm3
+    );
+    ensure_step!(
+        report.initial_volume_mm3 - end.remaining_volume_mm3 > 10.0,
+        "expected material removal across multi-op timeline, got initial={:.2} mm³ -> end={:.2} mm³",
+        report.initial_volume_mm3,
+        end.remaining_volume_mm3
+    );
+    ensure_approx_eq!(
+        end.remaining_volume_mm3,
+        report.final_volume_mm3,
+        25.0,
+        "scrubbing to end ({:.2} mm³) did not match final stock volume ({:.2} mm³)",
+        end.remaining_volume_mm3,
+        report.final_volume_mm3
+    );
 
-    let crash_diag = report.crash_diagnostic.as_ref().ok_or_else(|| {
-        StepError::Assertion(
-            "crash-timestamp timeline scrub found zero crash diagnostics".to_string(),
-        )
-    })?;
-    if crash_diag.severity != SimSeverity::CriticalError {
-        return Err(StepError::Assertion(format!(
-            "expected CriticalError diagnostic at crash-timestamp, got {:?} ({:?})",
-            crash_diag.severity, crash_diag.kind
-        )));
-    }
-    let crash_sample = report.crash_sample.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing crash_sample checkpoint restore".to_string())
-    })?;
-    if (crash_sample.time_sec - crash_diag.timeline_time_sec).abs() > 0.25 {
-        return Err(StepError::Assertion(format!(
-            "crash scrub sample time ({:.3} s) differs from diagnostic timestamp ({:.3} s)",
-            crash_sample.time_sec, crash_diag.timeline_time_sec
-        )));
-    }
-    if crash_sample.remaining_volume_mm3 > report.initial_volume_mm3 + tol_mm3 {
-        return Err(StepError::Assertion(format!(
-            "crash checkpoint volume ({:.2} mm³) exceeds initial stock volume ({:.2} mm³)",
-            crash_sample.remaining_volume_mm3, report.initial_volume_mm3
-        )));
-    }
+    let crash_diag = require_step!(
+        report.crash_diagnostic.as_ref(),
+        "crash-timestamp timeline scrub found zero crash diagnostics"
+    );
+    ensure_step!(
+        crash_diag.severity == SimSeverity::CriticalError,
+        "expected CriticalError diagnostic at crash-timestamp, got {:?} ({:?})",
+        crash_diag.severity,
+        crash_diag.kind
+    );
+    let crash_sample = require_step!(
+        report.crash_sample.as_ref(),
+        "missing crash_sample checkpoint restore"
+    );
+    ensure_approx_eq!(
+        crash_sample.time_sec,
+        crash_diag.timeline_time_sec,
+        0.25,
+        "crash scrub sample time ({:.3} s) differs from diagnostic timestamp ({:.3} s)",
+        crash_sample.time_sec,
+        crash_diag.timeline_time_sec
+    );
+    ensure_step!(
+        crash_sample.remaining_volume_mm3 <= report.initial_volume_mm3 + tol_mm3,
+        "crash checkpoint volume ({:.2} mm³) exceeds initial stock volume ({:.2} mm³)",
+        crash_sample.remaining_volume_mm3,
+        report.initial_volume_mm3
+    );
     Ok(())
 }
 
@@ -419,85 +393,86 @@ pub fn verify_single_timeline_scrub_point(
     report: &DriverTimelineScrubReport,
     point: TimelineScrubPoint,
 ) -> Result<(), StepError> {
-    if report.total_time_sec <= 0.0 || !report.total_time_sec.is_finite() {
-        return Err(StepError::Assertion(format!(
-            "timeline total_time_sec must be > 0, got {}",
-            report.total_time_sec
-        )));
-    }
+    ensure_step!(
+        report.total_time_sec > 0.0 && report.total_time_sec.is_finite(),
+        "timeline total_time_sec must be > 0, got {}",
+        report.total_time_sec
+    );
     let tol_mm3 = 5.0;
     match point {
         TimelineScrubPoint::Midpoint => {
-            let mid = report
-                .samples
-                .iter()
-                .find(|s| s.label == "midpoint")
-                .ok_or_else(|| StepError::Assertion("missing midpoint scrub sample".to_string()))?;
-            if mid.remaining_volume_mm3 > report.initial_volume_mm3 + tol_mm3 {
-                return Err(StepError::Assertion(format!(
-                    "non-monotonic timeline scrub: midpoint volume ({:.2} mm³) > initial ({:.2} mm³)",
-                    mid.remaining_volume_mm3, report.initial_volume_mm3
-                )));
-            }
-            if mid.remaining_volume_mm3 + tol_mm3 < report.final_volume_mm3 {
-                return Err(StepError::Assertion(format!(
-                    "non-monotonic timeline scrub: midpoint volume ({:.2} mm³) < final ({:.2} mm³)",
-                    mid.remaining_volume_mm3, report.final_volume_mm3
-                )));
-            }
-            if report.initial_volume_mm3 - report.final_volume_mm3 <= 10.0 {
-                return Err(StepError::Assertion(format!(
-                    "expected material removal across multi-op timeline, got initial={:.2} mm³ -> final={:.2} mm³",
-                    report.initial_volume_mm3, report.final_volume_mm3
-                )));
-            }
+            let mid = require_step!(
+                report.samples.iter().find(|s| s.label == "midpoint"),
+                "missing midpoint scrub sample"
+            );
+            ensure_step!(
+                mid.remaining_volume_mm3 <= report.initial_volume_mm3 + tol_mm3,
+                "non-monotonic timeline scrub: midpoint volume ({:.2} mm³) > initial ({:.2} mm³)",
+                mid.remaining_volume_mm3,
+                report.initial_volume_mm3
+            );
+            ensure_step!(
+                mid.remaining_volume_mm3 + tol_mm3 >= report.final_volume_mm3,
+                "non-monotonic timeline scrub: midpoint volume ({:.2} mm³) < final ({:.2} mm³)",
+                mid.remaining_volume_mm3,
+                report.final_volume_mm3
+            );
+            ensure_step!(
+                report.initial_volume_mm3 - report.final_volume_mm3 > 10.0,
+                "expected material removal across multi-op timeline, got initial={:.2} mm³ -> final={:.2} mm³",
+                report.initial_volume_mm3,
+                report.final_volume_mm3
+            );
         }
         TimelineScrubPoint::End => {
-            let end = report
-                .samples
-                .iter()
-                .find(|s| s.label == "end")
-                .ok_or_else(|| StepError::Assertion("missing end scrub sample".to_string()))?;
-            if report.initial_volume_mm3 - end.remaining_volume_mm3 <= 10.0 {
-                return Err(StepError::Assertion(format!(
-                    "expected material removal by timeline end, got initial={:.2} mm³ -> end={:.2} mm³",
-                    report.initial_volume_mm3, end.remaining_volume_mm3
-                )));
-            }
-            if (end.remaining_volume_mm3 - report.final_volume_mm3).abs() > 25.0 {
-                return Err(StepError::Assertion(format!(
-                    "scrubbing to end ({:.2} mm³) did not match final stock volume ({:.2} mm³)",
-                    end.remaining_volume_mm3, report.final_volume_mm3
-                )));
-            }
+            let end = require_step!(
+                report.samples.iter().find(|s| s.label == "end"),
+                "missing end scrub sample"
+            );
+            ensure_step!(
+                report.initial_volume_mm3 - end.remaining_volume_mm3 > 10.0,
+                "expected material removal by timeline end, got initial={:.2} mm³ -> end={:.2} mm³",
+                report.initial_volume_mm3,
+                end.remaining_volume_mm3
+            );
+            ensure_approx_eq!(
+                end.remaining_volume_mm3,
+                report.final_volume_mm3,
+                25.0,
+                "scrubbing to end ({:.2} mm³) did not match final stock volume ({:.2} mm³)",
+                end.remaining_volume_mm3,
+                report.final_volume_mm3
+            );
         }
         TimelineScrubPoint::CrashTimestamp => {
-            let crash_diag = report.crash_diagnostic.as_ref().ok_or_else(|| {
-                StepError::Assertion(
-                    "crash-timestamp timeline scrub found zero crash diagnostics".to_string(),
-                )
-            })?;
-            if crash_diag.severity != SimSeverity::CriticalError {
-                return Err(StepError::Assertion(format!(
-                    "expected CriticalError diagnostic at crash-timestamp, got {:?} ({:?})",
-                    crash_diag.severity, crash_diag.kind
-                )));
-            }
-            let crash_sample = report.crash_sample.as_ref().ok_or_else(|| {
-                StepError::Assertion("missing crash_sample checkpoint restore".to_string())
-            })?;
-            if (crash_sample.time_sec - crash_diag.timeline_time_sec).abs() > 0.25 {
-                return Err(StepError::Assertion(format!(
-                    "crash scrub sample time ({:.3} s) differs from diagnostic timestamp ({:.3} s)",
-                    crash_sample.time_sec, crash_diag.timeline_time_sec
-                )));
-            }
-            if crash_sample.remaining_volume_mm3 > report.initial_volume_mm3 + tol_mm3 {
-                return Err(StepError::Assertion(format!(
-                    "crash checkpoint volume ({:.2} mm³) exceeds initial stock volume ({:.2} mm³)",
-                    crash_sample.remaining_volume_mm3, report.initial_volume_mm3
-                )));
-            }
+            let crash_diag = require_step!(
+                report.crash_diagnostic.as_ref(),
+                "crash-timestamp timeline scrub found zero crash diagnostics"
+            );
+            ensure_step!(
+                crash_diag.severity == SimSeverity::CriticalError,
+                "expected CriticalError diagnostic at crash-timestamp, got {:?} ({:?})",
+                crash_diag.severity,
+                crash_diag.kind
+            );
+            let crash_sample = require_step!(
+                report.crash_sample.as_ref(),
+                "missing crash_sample checkpoint restore"
+            );
+            ensure_approx_eq!(
+                crash_sample.time_sec,
+                crash_diag.timeline_time_sec,
+                0.25,
+                "crash scrub sample time ({:.3} s) differs from diagnostic timestamp ({:.3} s)",
+                crash_sample.time_sec,
+                crash_diag.timeline_time_sec
+            );
+            ensure_step!(
+                crash_sample.remaining_volume_mm3 <= report.initial_volume_mm3 + tol_mm3,
+                "crash checkpoint volume ({:.2} mm³) exceeds initial stock volume ({:.2} mm³)",
+                crash_sample.remaining_volume_mm3,
+                report.initial_volume_mm3
+            );
         }
     }
     Ok(())
@@ -511,12 +486,7 @@ fn then_single_timeline_scrub_point_verified(
         &world.simulation.p44_m4.requested_scrub_points,
         &world.simulation.p44_m4.scrub_invocations,
     )?;
-    let report = world
-        .simulation
-        .p44_m4
-        .scrub_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("scrub_report".to_string()))?;
+    let report = require_state!(world.simulation.p44_m4.scrub_report.as_ref());
     verify_single_timeline_scrub_point(report, point)
 }
 
@@ -549,10 +519,7 @@ pub fn verify_heightmap_undercut_warning(sim: &DriverSimResult) -> Result<(), St
 pub(super) fn then_volumetric_reports_critical_shank_collision(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let sim = require_state!(world.driver_sim_results.first(), "driver_sim_results");
     verify_critical_shank_collision(sim)
 }
 
@@ -581,11 +548,13 @@ fn given_single_shaped_cutter_operation(
     let half_x = 0.5 * features.size_mm.x;
     let half_y = 0.5 * features.size_mm.y;
 
-    let setup_id = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+    let setup_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .map(|s| s.id.clone()),
+        "setup {setup_idx}"
+    );
 
     let mut sketches_to_add: Vec<SketchLayer> = Vec::new();
     let op = match cutter {
@@ -671,10 +640,7 @@ fn given_single_shaped_cutter_operation(
         ShapedCutterProfile::ChamferMill => {
             let chamf_id = resolve_or_embed_cutter(world, ContextCutterClass::ChamferMill)?;
             let boss_face_sel = {
-                let doc = world
-                    .cad_doc
-                    .as_ref()
-                    .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+                let doc = require_state!(world.cad_doc.as_ref());
                 let face = doc
                     .faces
                     .iter()
@@ -688,9 +654,8 @@ fn given_single_shaped_cutter_operation(
                     .ok_or_else(|| {
                         StepError::Execution("missing stepped-boss top planar face".to_string())
                     })?;
-                let binding = doc.bind_face(face.id).ok_or_else(|| {
-                    StepError::Execution("bind stepped-boss top face failed".to_string())
-                })?;
+                let binding =
+                    require_exec!(doc.bind_face(face.id), "bind stepped-boss top face failed");
                 GeometrySelectionItem::PlanarFace { binding }
             };
             let mut op = Operation::new(
@@ -777,14 +742,10 @@ fn given_single_shaped_cutter_operation(
                 ),
             });
             sk_tm.rebuild_regions(None);
-            let tm_reg_id = sk_tm
-                .regions
-                .first()
-                .ok_or_else(|| {
-                    StepError::Execution("thread circle sketch has no region".to_string())
-                })?
-                .id
-                .clone();
+            let tm_reg_id =
+                require_exec!(sk_tm.regions.first(), "thread circle sketch has no region")
+                    .id
+                    .clone();
             sketches_to_add.push(sk_tm);
 
             let mut op = Operation::new(
@@ -813,10 +774,7 @@ fn given_single_shaped_cutter_operation(
 
     let mut project = world.edit_project_doc()?;
     project.sketches.extend(sketches_to_add);
-    let setup = project
-        .setups
-        .get_mut(setup_idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+    let setup = require_state!(project.setups.get_mut(setup_idx), "setup {setup_idx}");
     setup.operations.push(op);
     let new_op_idx = setup.operations.len().saturating_sub(1);
     drop(project);
@@ -826,18 +784,8 @@ fn given_single_shaped_cutter_operation(
 }
 
 fn then_gpu_heightfield_25d_matches_cpu_parity(world: &mut BddWorld) -> Result<(), StepError> {
-    let cpu = world
-        .simulation
-        .p44_m4
-        .last_heightmap_setup_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_heightmap_setup_sim".to_string()))?;
-    let gpu = world
-        .simulation
-        .p44_m4
-        .gpu_heightfield_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("gpu_heightfield_sim".to_string()))?;
+    let cpu = require_state!(world.simulation.p44_m4.last_heightmap_setup_sim.as_ref());
+    let gpu = require_state!(world.simulation.p44_m4.gpu_heightfield_sim.as_ref());
     verify_gpu_cpu_sim_parity(cpu, gpu, "gpu-top-down-25d")
 }
 
@@ -848,34 +796,30 @@ pub fn verify_gpu_shaped_cutters_parity(
     gpu: &DriverSimResult,
     generated_op_count: usize,
 ) -> Result<(), StepError> {
-    if generated_op_count < 6 {
-        return Err(StepError::Assertion(format!(
-            "expected all 6 shaped-cutter operations to generate toolpaths, got {generated_op_count}"
-        )));
-    }
+    ensure_step!(
+        generated_op_count >= 6,
+        "expected all 6 shaped-cutter operations to generate toolpaths, got {generated_op_count}"
+    );
     verify_gpu_cpu_sim_parity(cpu, gpu, "shaped-cutters-volumetric-3d")?;
-    if gpu.removed_volume_mm3 <= 10.0 {
-        return Err(StepError::Assertion(format!(
-            "shaped-cutter GPU volumetric simulation removed negligible material ({:.2} mm³)",
-            gpu.removed_volume_mm3
-        )));
-    }
+    ensure_step!(
+        gpu.removed_volume_mm3 > 10.0,
+        "shaped-cutter GPU volumetric simulation removed negligible material ({:.2} mm³)",
+        gpu.removed_volume_mm3
+    );
     if let (Some(c_err), Some(g_err)) = (cpu.error_report.as_ref(), gpu.error_report.as_ref()) {
-        if !g_err.rms_error_mm.is_finite()
-            || !g_err.max_gouge_mm.is_finite()
-            || !g_err.max_excess_mm.is_finite()
-        {
-            return Err(StepError::Assertion(format!(
-                "shaped-cutter GPU metrology report contains non-finite values: {g_err:?}"
-            )));
-        }
+        ensure_step!(
+            g_err.rms_error_mm.is_finite()
+                && g_err.max_gouge_mm.is_finite()
+                && g_err.max_excess_mm.is_finite(),
+            "shaped-cutter GPU metrology report contains non-finite values: {g_err:?}"
+        );
         let rms_diff = (c_err.rms_error_mm - g_err.rms_error_mm).abs();
-        if rms_diff > 0.35 {
-            return Err(StepError::Assertion(format!(
-                "shaped-cutter GPU RMS error ({:.4} mm) diverged from CPU ({:.4} mm) by {rms_diff:.4} mm > 0.35 mm",
-                g_err.rms_error_mm, c_err.rms_error_mm
-            )));
-        }
+        ensure_step!(
+            rms_diff <= 0.35,
+            "shaped-cutter GPU RMS error ({:.4} mm) diverged from CPU ({:.4} mm) by {rms_diff:.4} mm > 0.35 mm",
+            g_err.rms_error_mm,
+            c_err.rms_error_mm
+        );
     }
     Ok(())
 }
@@ -887,35 +831,31 @@ pub fn verify_gpu_single_shaped_cutter_parity(
     generated_op_count: usize,
     cutter: ShapedCutterProfile,
 ) -> Result<(), StepError> {
-    if generated_op_count < 1 {
-        return Err(StepError::Assertion(format!(
-            "expected shaped-cutter `{cutter:?}` operation to generate a non-empty toolpath, got 0"
-        )));
-    }
+    ensure_step!(
+        generated_op_count >= 1,
+        "expected shaped-cutter `{cutter:?}` operation to generate a non-empty toolpath, got 0"
+    );
     let label = format!("shaped-cutter-{cutter:?}-volumetric-3d");
     verify_gpu_cpu_sim_parity(cpu, gpu, &label)?;
-    if gpu.removed_volume_mm3 <= 0.1 {
-        return Err(StepError::Assertion(format!(
-            "{label}: GPU volumetric simulation removed negligible material ({:.3} mm³)",
-            gpu.removed_volume_mm3
-        )));
-    }
+    ensure_step!(
+        gpu.removed_volume_mm3 > 0.1,
+        "{label}: GPU volumetric simulation removed negligible material ({:.3} mm³)",
+        gpu.removed_volume_mm3
+    );
     if let (Some(c_err), Some(g_err)) = (cpu.error_report.as_ref(), gpu.error_report.as_ref()) {
-        if !g_err.rms_error_mm.is_finite()
-            || !g_err.max_gouge_mm.is_finite()
-            || !g_err.max_excess_mm.is_finite()
-        {
-            return Err(StepError::Assertion(format!(
-                "{label}: GPU metrology report contains non-finite values: {g_err:?}"
-            )));
-        }
+        ensure_step!(
+            g_err.rms_error_mm.is_finite()
+                && g_err.max_gouge_mm.is_finite()
+                && g_err.max_excess_mm.is_finite(),
+            "{label}: GPU metrology report contains non-finite values: {g_err:?}"
+        );
         let rms_diff = (c_err.rms_error_mm - g_err.rms_error_mm).abs();
-        if rms_diff > 0.35 {
-            return Err(StepError::Assertion(format!(
-                "{label}: GPU RMS error ({:.4} mm) diverged from CPU ({:.4} mm) by {rms_diff:.4} mm > 0.35 mm",
-                g_err.rms_error_mm, c_err.rms_error_mm
-            )));
-        }
+        ensure_step!(
+            rms_diff <= 0.35,
+            "{label}: GPU RMS error ({:.4} mm) diverged from CPU ({:.4} mm) by {rms_diff:.4} mm > 0.35 mm",
+            g_err.rms_error_mm,
+            c_err.rms_error_mm
+        );
     }
     Ok(())
 }
@@ -926,8 +866,7 @@ fn then_gpu_volumetric_matches_cpu_for_single_shaped_cutter(
 ) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let op_count = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?
+        .require_project()?
         .setups
         .get(setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?
@@ -943,14 +882,8 @@ fn then_gpu_volumetric_matches_cpu_for_single_shaped_cutter(
         }
     }
     let st = &world.simulation.p44_m4;
-    let cpu_vol = st
-        .cpu_volumetric_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cpu_volumetric_sim".to_string()))?;
-    let gpu_vol = st
-        .gpu_volumetric_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("gpu_volumetric_sim".to_string()))?;
+    let cpu_vol = require_state!(st.cpu_volumetric_sim.as_ref(), "cpu_volumetric_sim");
+    let gpu_vol = require_state!(st.gpu_volumetric_sim.as_ref(), "gpu_volumetric_sim");
     verify_gpu_single_shaped_cutter_parity(cpu_vol, gpu_vol, generated_non_empty, cutter)
 }
 
@@ -961,31 +894,26 @@ pub fn verify_single_resolution_tier(
     tier: SimResolutionTier,
 ) -> Result<(), StepError> {
     let expected_res = tier.to_sim_resolution();
-    let sim = runs
-        .iter()
-        .find(|(r, _)| *r == expected_res)
-        .map(|(_, s)| s)
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "missing volumetric simulation result for resolution tier {tier:?} ({expected_res:?})"
-            ))
-        })?;
-    if sim.critical_error_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "resolution tier `{tier:?}` reported {} critical error(s)",
-            sim.critical_error_count
-        )));
-    }
-    if !sim.remaining_stock_volume_mm3.is_finite()
-        || !sim.removed_volume_mm3.is_finite()
-        || sim.remaining_stock_volume_mm3 <= 0.0
-        || sim.removed_volume_mm3 <= 10.0
-    {
-        return Err(StepError::Assertion(format!(
-            "resolution tier `{tier:?}` reported invalid volumes (rem={}, rmv={})",
-            sim.remaining_stock_volume_mm3, sim.removed_volume_mm3
-        )));
-    }
+    let sim = require_step!(
+        runs.iter()
+            .find(|(r, _)| *r == expected_res)
+            .map(|(_, s)| s),
+        "missing volumetric simulation result for resolution tier {tier:?} ({expected_res:?})"
+    );
+    ensure_step!(
+        sim.critical_error_count == 0,
+        "resolution tier `{tier:?}` reported {} critical error(s)",
+        sim.critical_error_count
+    );
+    ensure_step!(
+        sim.remaining_stock_volume_mm3.is_finite()
+            && sim.removed_volume_mm3.is_finite()
+            && sim.remaining_stock_volume_mm3 > 0.0
+            && sim.removed_volume_mm3 > 10.0,
+        "resolution tier `{tier:?}` reported invalid volumes (rem={}, rmv={})",
+        sim.remaining_stock_volume_mm3,
+        sim.removed_volume_mm3
+    );
     Ok(())
 }
 
@@ -1010,41 +938,39 @@ pub fn verify_resolution_tier_consistency(
     let fine = find_tier(SimResolution::Ultra)?;
 
     for (label, sim) in [("fast", fast), ("standard", std_sim), ("fine", fine)] {
-        if sim.critical_error_count != 0 {
-            return Err(StepError::Assertion(format!(
-                "resolution tier `{label}` reported {} critical error(s)",
-                sim.critical_error_count
-            )));
-        }
-        if !sim.remaining_stock_volume_mm3.is_finite()
-            || !sim.removed_volume_mm3.is_finite()
-            || sim.remaining_stock_volume_mm3 <= 0.0
-            || sim.removed_volume_mm3 <= 10.0
-        {
-            return Err(StepError::Assertion(format!(
-                "resolution tier `{label}` reported invalid volumes (rem={}, rmv={})",
-                sim.remaining_stock_volume_mm3, sim.removed_volume_mm3
-            )));
-        }
+        ensure_step!(
+            sim.critical_error_count == 0,
+            "resolution tier `{label}` reported {} critical error(s)",
+            sim.critical_error_count
+        );
+        ensure_step!(
+            sim.remaining_stock_volume_mm3.is_finite()
+                && sim.removed_volume_mm3.is_finite()
+                && sim.remaining_stock_volume_mm3 > 0.0
+                && sim.removed_volume_mm3 > 10.0,
+            "resolution tier `{label}` reported invalid volumes (rem={}, rmv={})",
+            sim.remaining_stock_volume_mm3,
+            sim.removed_volume_mm3
+        );
     }
 
     let rem_tol = (fine.remaining_stock_volume_mm3.abs() * 0.03).max(200.0);
     let rmv_tol = (fine.removed_volume_mm3.abs() * 0.08).max(200.0);
     for (label, sim) in [("fast", fast), ("standard", std_sim)] {
         let rem_diff = (sim.remaining_stock_volume_mm3 - fine.remaining_stock_volume_mm3).abs();
-        if rem_diff > rem_tol {
-            return Err(StepError::Assertion(format!(
-                "resolution tier `{label}` remaining volume ({:.2} mm³) diverged from fine ({:.2} mm³) by {rem_diff:.2} mm³ > tol {rem_tol:.2} mm³",
-                sim.remaining_stock_volume_mm3, fine.remaining_stock_volume_mm3
-            )));
-        }
+        ensure_step!(
+            rem_diff <= rem_tol,
+            "resolution tier `{label}` remaining volume ({:.2} mm³) diverged from fine ({:.2} mm³) by {rem_diff:.2} mm³ > tol {rem_tol:.2} mm³",
+            sim.remaining_stock_volume_mm3,
+            fine.remaining_stock_volume_mm3
+        );
         let rmv_diff = (sim.removed_volume_mm3 - fine.removed_volume_mm3).abs();
-        if rmv_diff > rmv_tol {
-            return Err(StepError::Assertion(format!(
-                "resolution tier `{label}` removed volume ({:.2} mm³) diverged from fine ({:.2} mm³) by {rmv_diff:.2} mm³ > tol {rmv_tol:.2} mm³",
-                sim.removed_volume_mm3, fine.removed_volume_mm3
-            )));
-        }
+        ensure_step!(
+            rmv_diff <= rmv_tol,
+            "resolution tier `{label}` removed volume ({:.2} mm³) diverged from fine ({:.2} mm³) by {rmv_diff:.2} mm³ > tol {rmv_tol:.2} mm³",
+            sim.removed_volume_mm3,
+            fine.removed_volume_mm3
+        );
     }
     Ok(())
 }

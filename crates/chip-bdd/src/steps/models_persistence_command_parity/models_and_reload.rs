@@ -156,10 +156,7 @@ fn build_aux_block_step(file_name: &str) -> Result<Vec<u8>, StepError> {
 }
 
 fn build_compatible_revised_step(world: &BddWorld) -> Result<(String, Vec<u8>), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let sz = doc.aabb_mm.size();
     let file_name = "p58_compatible_v2.step".to_string();
     let (step, _) = build_block_step_and_doc_named(&file_name, sz.x, sz.y, sz.z + 0.5)?;
@@ -176,10 +173,7 @@ fn build_incompatible_revised_step() -> (String, Vec<u8>) {
 }
 
 fn top_planar_face_selection(world: &BddWorld) -> Result<GeometrySelectionItem, StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let top_face = doc
         .faces
         .iter()
@@ -299,10 +293,7 @@ fn given_aux_model_referenced_by_placement_fixture_and_pattern(
     project
         .models
         .push(ModelEntry::new(&aux_id, &aux_file, &aux_sha));
-    let setup = project
-        .setups
-        .first_mut()
-        .ok_or_else(|| StepError::MissingState("setup 0".to_string()))?;
+    let setup = require_state!(project.setups.first_mut(), "setup 0");
     setup.part_placements.push(SetupPartPlacement {
         model_id: aux_id.clone(),
         body_index: Some(0),
@@ -345,11 +336,7 @@ fn given_pocket_op_selecting_pocket_face(world: &mut BddWorld) -> Result<(), Ste
 
 fn given_aux_model_removed_for_undo(world: &mut BddWorld) -> Result<(), StepError> {
     world.prefix_cache_eligible = false;
-    let aux_id = world
-        .models_persistence_commands
-        .auxiliary_model_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("auxiliary_model_id".to_string()))?;
+    let aux_id = require_state!(world.models_persistence_commands.auxiliary_model_id.clone());
     let _ = world.dispatch_models_persistence_command(
         ModelsPersistenceCommandRequest::RemoveModel { model_id: aux_id },
     )?;
@@ -387,11 +374,7 @@ fn when_add_new_aux_part_model(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_remove_aux_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let aux_id = world
-        .models_persistence_commands
-        .auxiliary_model_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("auxiliary_model_id".to_string()))?;
+    let aux_id = require_state!(world.models_persistence_commands.auxiliary_model_id.clone());
     match world.dispatch_models_persistence_command(
         ModelsPersistenceCommandRequest::RemoveModel {
             model_id: aux_id.clone(),
@@ -435,11 +418,12 @@ fn when_update_primary_model_metadata_fixture_inch(world: &mut BddWorld) -> Resu
 }
 
 fn when_submit_noop_model_metadata_update(world: &mut BddWorld) -> Result<(), StepError> {
-    let (cur_role, cur_unit) = world
-        .project_doc()
-        .and_then(|p| p.models.first())
-        .map(|m| (m.role, m.unit_override))
-        .ok_or_else(|| StepError::MissingState("primary model".to_string()))?;
+    let (cur_role, cur_unit) = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.models.first())
+            .map(|m| (m.role, m.unit_override))
+    );
     let out = world.dispatch_models_persistence_command(
         ModelsPersistenceCommandRequest::UpdatePrimaryModelMetadata {
             role: Some(cur_role),
@@ -481,11 +465,12 @@ fn when_reload_primary_compatible(world: &mut BddWorld) -> Result<(), StepError>
 }
 
 fn when_reload_primary_incompatible_strict(world: &mut BddWorld) -> Result<(), StepError> {
-    let orig_sha = world
-        .project_doc()
-        .and_then(|p| p.models.first())
-        .map(|m| m.sha256.clone())
-        .ok_or_else(|| StepError::MissingState("primary model sha256".to_string()))?;
+    let orig_sha = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.models.first())
+            .map(|m| m.sha256.clone())
+    );
     world.models_persistence_commands.original_primary_sha256 = Some(orig_sha);
     let (file_name, step_bytes) = build_incompatible_revised_step();
     match world.dispatch_models_persistence_command(
@@ -551,23 +536,20 @@ pub fn verify_two_part_models_distinct_ids(project: &ProjectDocument) -> Result<
         .iter()
         .filter(|m| m.role == ModelRole::Part)
         .collect();
-    if parts.len() != 2 {
-        return Err(StepError::Assertion(format!(
-            "expected exactly 2 part models, found {}",
-            parts.len()
-        )));
-    }
-    if parts[0].id.trim().is_empty() || parts[1].id.trim().is_empty() {
-        return Err(StepError::Assertion(
-            "part model identifiers must be non-empty".to_string(),
-        ));
-    }
-    if parts[0].id == parts[1].id {
-        return Err(StepError::Assertion(format!(
-            "part models share duplicate identifier '{}'",
-            parts[0].id
-        )));
-    }
+    ensure_step!(
+        parts.len() == 2,
+        "expected exactly 2 part models, found {}",
+        parts.len()
+    );
+    ensure_step!(
+        !parts[0].id.trim().is_empty() && !parts[1].id.trim().is_empty(),
+        "part model identifiers must be non-empty"
+    );
+    ensure_step!(
+        parts[0].id != parts[1].id,
+        "part models share duplicate identifier '{}'",
+        parts[0].id
+    );
     Ok(())
 }
 
@@ -581,30 +563,28 @@ pub fn verify_first_setup_facing_dirty(project: &ProjectDocument) -> Result<(), 
                 .find(|o| o.kind == OperationKind::Facing)
         })
         .ok_or_else(|| StepError::MissingState("first setup facing operation".to_string()))?;
-    if op.runtime_status != OperationStatus::Dirty {
-        return Err(StepError::Assertion(format!(
-            "expected first setup facing op '{}' to be Dirty, got {:?}",
-            op.id, op.runtime_status
-        )));
-    }
+    ensure_step!(
+        op.runtime_status == OperationStatus::Dirty,
+        "expected first setup facing op '{}' to be Dirty, got {:?}",
+        op.id,
+        op.runtime_status
+    );
     Ok(())
 }
 
 pub fn verify_model_absent(project: &ProjectDocument, model_id: &str) -> Result<(), StepError> {
-    if project.models.iter().any(|m| m.id == model_id) {
-        return Err(StepError::Assertion(format!(
-            "expected model '{model_id}' to be absent from project models"
-        )));
-    }
+    ensure_step!(
+        !project.models.iter().any(|m| m.id == model_id),
+        "expected model '{model_id}' to be absent from project models"
+    );
     Ok(())
 }
 
 pub fn verify_model_present(project: &ProjectDocument, model_id: &str) -> Result<(), StepError> {
-    if !project.models.iter().any(|m| m.id == model_id) {
-        return Err(StepError::Assertion(format!(
-            "expected model '{model_id}' to be present in project models"
-        )));
-    }
+    ensure_step!(
+        project.models.iter().any(|m| m.id == model_id),
+        "expected model '{model_id}' to be present in project models"
+    );
     Ok(())
 }
 
@@ -613,12 +593,11 @@ pub fn verify_no_part_placements_referencing(
     model_id: &str,
 ) -> Result<(), StepError> {
     for setup in &project.setups {
-        if setup.part_placements.iter().any(|p| p.model_id == model_id) {
-            return Err(StepError::Assertion(format!(
-                "setup '{}' still retains a part placement referencing removed model '{model_id}'",
-                setup.id
-            )));
-        }
+        ensure_step!(
+            !setup.part_placements.iter().any(|p| p.model_id == model_id),
+            "setup '{}' still retains a part placement referencing removed model '{model_id}'",
+            setup.id
+        );
     }
     Ok(())
 }
@@ -628,14 +607,10 @@ pub fn verify_no_imported_fixtures_referencing(
     model_id: &str,
 ) -> Result<(), StepError> {
     for setup in &project.setups {
-        if setup.fixtures.iter().any(|f| {
+        ensure_step!(!setup.fixtures.iter().any(|f| {
             matches!(&f.kind, FixtureKind::ImportedModel { model_id: mid, .. } if mid == model_id)
-        }) {
-            return Err(StepError::Assertion(format!(
-                "setup '{}' still retains an ImportedModel fixture referencing removed model '{model_id}'",
-                setup.id
-            )));
-        }
+        }), "setup '{}' still retains an ImportedModel fixture referencing removed model '{model_id}'",
+                setup.id);
     }
     Ok(())
 }
@@ -645,16 +620,14 @@ pub fn verify_no_part_patterns_referencing(
     model_id: &str,
 ) -> Result<(), StepError> {
     for setup in &project.setups {
-        if setup
-            .part_patterns
-            .iter()
-            .any(|p| p.source().model_id == model_id)
-        {
-            return Err(StepError::Assertion(format!(
-                "setup '{}' still retains a part pattern referencing removed model '{model_id}'",
-                setup.id
-            )));
-        }
+        ensure_step!(
+            !(setup
+                .part_patterns
+                .iter()
+                .any(|p| p.source().model_id == model_id)),
+            "setup '{}' still retains a part pattern referencing removed model '{model_id}'",
+            setup.id
+        );
     }
     Ok(())
 }
@@ -664,16 +637,12 @@ pub fn verify_primary_model_translation_xy(
     expected_x: f64,
     expected_y: f64,
 ) -> Result<(), StepError> {
-    let m = project
-        .models
-        .first()
-        .ok_or_else(|| StepError::MissingState("primary model".to_string()))?;
+    let m = require_state!(project.models.first(), "primary model");
     let [tx, ty, _] = m.transform.translate_mm;
-    if (tx - expected_x).abs() > 1e-3 || (ty - expected_y).abs() > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "expected primary model translation ({expected_x:.3}, {expected_y:.3}), got ({tx:.3}, {ty:.3})"
-        )));
-    }
+    ensure_step!(
+        (tx - expected_x).abs() <= 1e-3 && (ty - expected_y).abs() <= 1e-3,
+        "expected primary model translation ({expected_x:.3}, {expected_y:.3}), got ({tx:.3}, {ty:.3})"
+    );
     Ok(())
 }
 
@@ -681,20 +650,17 @@ pub fn verify_primary_model_role(
     project: &ProjectDocument,
     expected: ModelRoleParam,
 ) -> Result<(), StepError> {
-    let m = project
-        .models
-        .first()
-        .ok_or_else(|| StepError::MissingState("primary model".to_string()))?;
+    let m = require_state!(project.models.first(), "primary model");
     let want = match expected {
         ModelRoleParam::Part => ModelRole::Part,
         ModelRoleParam::Fixture => ModelRole::Fixture,
     };
-    if m.role != want {
-        return Err(StepError::Assertion(format!(
-            "expected primary model role {:?}, got {:?}",
-            want, m.role
-        )));
-    }
+    ensure_step!(
+        m.role == want,
+        "expected primary model role {:?}, got {:?}",
+        want,
+        m.role
+    );
     Ok(())
 }
 
@@ -702,16 +668,13 @@ pub fn verify_primary_model_unit_override(
     project: &ProjectDocument,
     expected: Option<MeshUnitKind>,
 ) -> Result<(), StepError> {
-    let m = project
-        .models
-        .first()
-        .ok_or_else(|| StepError::MissingState("primary model".to_string()))?;
-    if m.unit_override != expected {
-        return Err(StepError::Assertion(format!(
-            "expected primary model unit_override {:?}, got {:?}",
-            expected, m.unit_override
-        )));
-    }
+    let m = require_state!(project.models.first(), "primary model");
+    ensure_step!(
+        m.unit_override == expected,
+        "expected primary model unit_override {:?}, got {:?}",
+        expected,
+        m.unit_override
+    );
     Ok(())
 }
 
@@ -719,16 +682,12 @@ pub fn verify_primary_model_checksum(
     project: &ProjectDocument,
     expected_sha256: &str,
 ) -> Result<(), StepError> {
-    let m = project
-        .models
-        .first()
-        .ok_or_else(|| StepError::MissingState("primary model".to_string()))?;
-    if m.sha256 != expected_sha256 {
-        return Err(StepError::Assertion(format!(
-            "expected primary model sha256 '{expected_sha256}', got '{}'",
-            m.sha256
-        )));
-    }
+    let m = require_state!(project.models.first(), "primary model");
+    ensure_step!(
+        m.sha256 == expected_sha256,
+        "expected primary model sha256 '{expected_sha256}', got '{}'",
+        m.sha256
+    );
     Ok(())
 }
 
@@ -736,11 +695,10 @@ pub fn verify_pocket_op_valid_face_bindings(
     project: &ProjectDocument,
     needs_repick_count: usize,
 ) -> Result<(), StepError> {
-    if needs_repick_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected 0 needs_repick bindings after compatible reload, got {needs_repick_count}"
-        )));
-    }
+    ensure_step!(
+        needs_repick_count == 0,
+        "expected 0 needs_repick bindings after compatible reload, got {needs_repick_count}"
+    );
     let op = project
         .setups
         .first()
@@ -750,17 +708,15 @@ pub fn verify_pocket_op_valid_face_bindings(
                 .find(|o| o.kind == OperationKind::Pocket2D)
         })
         .ok_or_else(|| StepError::MissingState("pocket operation".to_string()))?;
-    if op.selections.is_empty() {
-        return Err(StepError::Assertion(
-            "pocket operation lost its face selections on reload".to_string(),
-        ));
-    }
-    if matches!(op.runtime_status, OperationStatus::NeedsRepick { .. }) {
-        return Err(StepError::Assertion(format!(
-            "pocket operation '{}' entered NeedsRepick after compatible reload",
-            op.id
-        )));
-    }
+    ensure_step!(
+        !op.selections.is_empty(),
+        "pocket operation lost its face selections on reload"
+    );
+    ensure_step!(
+        !matches!(op.runtime_status, OperationStatus::NeedsRepick { .. }),
+        "pocket operation '{}' entered NeedsRepick after compatible reload",
+        op.id
+    );
     Ok(())
 }
 
@@ -774,12 +730,12 @@ pub fn verify_pocket_op_clean(project: &ProjectDocument) -> Result<(), StepError
                 .find(|o| o.kind == OperationKind::Pocket2D)
         })
         .ok_or_else(|| StepError::MissingState("pocket operation".to_string()))?;
-    if op.runtime_status != OperationStatus::Clean {
-        return Err(StepError::Assertion(format!(
-            "expected pocket operation '{}' to remain Clean, got {:?}",
-            op.id, op.runtime_status
-        )));
-    }
+    ensure_step!(
+        op.runtime_status == OperationStatus::Clean,
+        "expected pocket operation '{}' to remain Clean, got {:?}",
+        op.id,
+        op.runtime_status
+    );
     Ok(())
 }
 
@@ -787,34 +743,27 @@ pub fn verify_model_reload_fault_rejected(
     obs: &P58ModelReloadFaultObs,
     expected_fault: ModelReloadFault,
 ) -> Result<(), StepError> {
-    if obs.fault != expected_fault {
-        return Err(StepError::Assertion(format!(
-            "expected fault {:?}, recorded {:?}",
-            expected_fault, obs.fault
-        )));
-    }
-    if !obs.rejected {
-        return Err(StepError::Assertion(format!(
-            "fault {:?} was not rejected",
-            expected_fault
-        )));
-    }
-    if obs.error_message.trim().is_empty() {
-        return Err(StepError::Assertion(format!(
-            "fault {:?} produced an empty error message",
-            expected_fault
-        )));
-    }
+    ensure_step!(
+        obs.fault == expected_fault,
+        "expected fault {:?}, recorded {:?}",
+        expected_fault,
+        obs.fault
+    );
+    ensure_step!(obs.rejected, "fault {:?} was not rejected", expected_fault);
+    ensure_step!(
+        !obs.error_message.trim().is_empty(),
+        "fault {:?} produced an empty error message",
+        expected_fault
+    );
     Ok(())
 }
 
 pub fn verify_models_snapshot_unchanged(obs: &P58ModelReloadFaultObs) -> Result<(), StepError> {
-    if obs.before != obs.after {
-        return Err(StepError::Assertion(format!(
-            "models mutated despite rejected {:?} request",
-            obs.fault
-        )));
-    }
+    ensure_step!(
+        obs.before == obs.after,
+        "models mutated despite rejected {:?} request",
+        obs.fault
+    );
     Ok(())
 }
 
@@ -827,11 +776,10 @@ pub fn verify_restored_imported_fixture(
             matches!(&f.kind, FixtureKind::ImportedModel { model_id: mid, .. } if mid == model_id)
         })
     });
-    if !found {
-        return Err(StepError::Assertion(format!(
-            "expected restored ImportedModel fixture referencing '{model_id}'"
-        )));
-    }
+    ensure_step!(
+        found,
+        "expected restored ImportedModel fixture referencing '{model_id}'"
+    );
     Ok(())
 }
 
@@ -839,84 +787,72 @@ pub fn verify_restored_placement_and_pattern(
     project: &ProjectDocument,
     model_id: &str,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .first()
-        .ok_or_else(|| StepError::MissingState("setup 0".to_string()))?;
+    let setup = require_state!(project.setups.first(), "setup 0");
     let has_placement = setup.part_placements.iter().any(|p| p.model_id == model_id);
     let has_pattern = setup
         .part_patterns
         .iter()
         .any(|p| p.source().model_id == model_id);
-    if !has_placement || !has_pattern {
-        return Err(StepError::Assertion(format!(
-            "expected restored placement ({has_placement}) and pattern ({has_pattern}) for '{model_id}'"
-        )));
-    }
+    ensure_step!(
+        has_placement && has_pattern,
+        "expected restored placement ({has_placement}) and pattern ({has_pattern}) for '{model_id}'"
+    );
     Ok(())
 }
 
 // ── Then Step Bindings ───────────────────────────────────────────────────────────────────────────
 
 fn then_two_part_models_distinct_ids(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_two_part_models_distinct_ids(project)
 }
 
 fn then_first_setup_facing_dirty(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_first_setup_facing_dirty(project)
 }
 
 fn then_aux_model_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let aux_id = world
-        .models_persistence_commands
-        .auxiliary_model_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("auxiliary_model_id".to_string()))?;
+    let project = world.require_project()?;
+    let aux_id = require_state!(
+        world
+            .models_persistence_commands
+            .auxiliary_model_id
+            .as_deref()
+    );
     verify_model_absent(project, aux_id)
 }
 
 fn then_no_part_placements_for_removed_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let aux_id = world
-        .models_persistence_commands
-        .auxiliary_model_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("auxiliary_model_id".to_string()))?;
+    let project = world.require_project()?;
+    let aux_id = require_state!(
+        world
+            .models_persistence_commands
+            .auxiliary_model_id
+            .as_deref()
+    );
     verify_no_part_placements_referencing(project, aux_id)
 }
 
 fn then_no_imported_fixtures_for_removed_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let aux_id = world
-        .models_persistence_commands
-        .auxiliary_model_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("auxiliary_model_id".to_string()))?;
+    let project = world.require_project()?;
+    let aux_id = require_state!(
+        world
+            .models_persistence_commands
+            .auxiliary_model_id
+            .as_deref()
+    );
     verify_no_imported_fixtures_referencing(project, aux_id)
 }
 
 fn then_no_part_patterns_for_removed_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let aux_id = world
-        .models_persistence_commands
-        .auxiliary_model_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("auxiliary_model_id".to_string()))?;
+    let project = world.require_project()?;
+    let aux_id = require_state!(
+        world
+            .models_persistence_commands
+            .auxiliary_model_id
+            .as_deref()
+    );
     verify_no_part_patterns_referencing(project, aux_id)
 }
 
@@ -926,43 +862,34 @@ fn then_primary_model_translation_equals(
 ) -> Result<(), StepError> {
     let sx = args.var_num("shift_x")?;
     let sy = args.var_num("shift_y")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_primary_model_translation_xy(project, sx, sy)
 }
 
 fn then_primary_model_role_equals(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let role = args.param::<ModelRoleParam>("role")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_primary_model_role(project, role)
 }
 
 fn then_primary_model_unit_override_inch(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_primary_model_unit_override(project, Some(MeshUnitKind::Inch))
 }
 
 fn then_primary_checksum_matches_revised(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let expected = world
-        .models_persistence_commands
-        .expected_reload_sha256
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("expected_reload_sha256".to_string()))?;
+    let project = world.require_project()?;
+    let expected = require_state!(
+        world
+            .models_persistence_commands
+            .expected_reload_sha256
+            .as_deref()
+    );
     verify_primary_model_checksum(project, expected)
 }
 
 fn then_pocket_op_retains_valid_face_bindings(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     let needs_repick = world
         .models_persistence_commands
         .last_reload_needs_repick
@@ -975,76 +902,72 @@ fn then_model_reload_fault_rejected(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let fault = args.param::<ModelReloadFault>("fault")?;
-    let obs = world
-        .models_persistence_commands
-        .last_model_reload_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_model_reload_fault".to_string()))?;
+    let obs = require_state!(
+        world
+            .models_persistence_commands
+            .last_model_reload_fault
+            .as_ref()
+    );
     verify_model_reload_fault_rejected(obs, fault)
 }
 
 fn then_primary_checksum_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let orig = world
-        .models_persistence_commands
-        .original_primary_sha256
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("original_primary_sha256".to_string()))?;
+    let project = world.require_project()?;
+    let orig = require_state!(
+        world
+            .models_persistence_commands
+            .original_primary_sha256
+            .as_deref()
+    );
     verify_primary_model_checksum(project, orig)
 }
 
 fn then_pocket_op_remains_clean(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_pocket_op_clean(project)
 }
 
 fn then_models_and_transforms_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .models_persistence_commands
-        .last_model_reload_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_model_reload_fault".to_string()))?;
+    let obs = require_state!(
+        world
+            .models_persistence_commands
+            .last_model_reload_fault
+            .as_ref()
+    );
     verify_models_snapshot_unchanged(obs)
 }
 
 fn then_aux_model_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let aux_id = world
-        .models_persistence_commands
-        .auxiliary_model_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("auxiliary_model_id".to_string()))?;
+    let project = world.require_project()?;
+    let aux_id = require_state!(
+        world
+            .models_persistence_commands
+            .auxiliary_model_id
+            .as_deref()
+    );
     verify_model_present(project, aux_id)
 }
 
 fn then_setup_contains_restored_imported_fixture(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let aux_id = world
-        .models_persistence_commands
-        .auxiliary_model_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("auxiliary_model_id".to_string()))?;
+    let project = world.require_project()?;
+    let aux_id = require_state!(
+        world
+            .models_persistence_commands
+            .auxiliary_model_id
+            .as_deref()
+    );
     verify_restored_imported_fixture(project, aux_id)
 }
 
 fn then_setup_contains_restored_placement_and_pattern(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let aux_id = world
-        .models_persistence_commands
-        .auxiliary_model_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("auxiliary_model_id".to_string()))?;
+    let project = world.require_project()?;
+    let aux_id = require_state!(
+        world
+            .models_persistence_commands
+            .auxiliary_model_id
+            .as_deref()
+    );
     verify_restored_placement_and_pattern(project, aux_id)
 }

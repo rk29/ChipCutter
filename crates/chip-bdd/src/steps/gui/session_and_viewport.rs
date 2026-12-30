@@ -189,50 +189,42 @@ fn given_open_clean_project_in_app(world: &mut BddWorld) -> Result<(), StepError
 
 fn given_open_project_has_unsaved_edits(world: &mut BddWorld) -> Result<(), StepError> {
     when_edit_open_project_in_app(world)?;
-    let cap = world
-        .gui_state
-        .session_guard
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.session_guard.as_mut(),
+        "missing session_guard capture"
+    );
     cap.intercept_after_second_edit = cap.intercept_after_edit;
     Ok(())
 }
 
 fn when_edit_open_project_in_app(world: &mut BddWorld) -> Result<(), StepError> {
     let (edit_count, suffix) = {
-        let cap = world
-            .gui_state
-            .session_guard
-            .as_ref()
-            .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
+        let cap = require_exec!(
+            world.gui_state.session_guard.as_ref(),
+            "missing session_guard capture"
+        );
         (cap.edit_count, cap.suffix)
     };
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing headless app".to_string()))?;
+    let app = require_exec!(world.gui_state.app.as_mut(), "missing headless app");
 
     if edit_count == 0 {
         app.record_project_rename_edit("Rename Project", format!("Modified Part {suffix}"));
         let dirty = app.has_unsaved_changes();
         let intercept = app.should_prompt_on_close();
-        let cap = world
-            .gui_state
-            .session_guard
-            .as_mut()
-            .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
+        let cap = require_exec!(
+            world.gui_state.session_guard.as_mut(),
+            "missing session_guard capture"
+        );
         cap.dirty_after_edit = dirty;
         cap.intercept_after_edit = intercept;
         cap.edit_count = 1;
     } else {
         app.record_project_rename_edit("Second Edit", format!("Modified Again {suffix}"));
         let intercept = app.should_prompt_on_close();
-        let cap = world
-            .gui_state
-            .session_guard
-            .as_mut()
-            .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
+        let cap = require_exec!(
+            world.gui_state.session_guard.as_mut(),
+            "missing session_guard capture"
+        );
         cap.intercept_after_second_edit = intercept;
         cap.edit_count += 1;
     }
@@ -240,40 +232,26 @@ fn when_edit_open_project_in_app(world: &mut BddWorld) -> Result<(), StepError> 
 }
 
 fn when_request_close_desktop_app(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing headless app".to_string()))?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(world.gui_state.app.as_mut(), "missing headless app");
 
     app.trigger_app_close(&ctx);
     let modal_open = app.is_unsaved_close_modal_open();
-    let cap = world
-        .gui_state
-        .session_guard
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.session_guard.as_mut(),
+        "missing session_guard capture"
+    );
     cap.modal_open_after_close_req = modal_open;
     Ok(())
 }
 
 fn when_save_open_project_in_app(world: &mut BddWorld) -> Result<(), StepError> {
-    let suffix = world
-        .gui_state
-        .session_guard
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?
-        .suffix;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing headless app".to_string()))?;
+    let suffix = require_exec!(
+        world.gui_state.session_guard.as_ref(),
+        "missing session_guard capture"
+    )
+    .suffix;
+    let app = require_exec!(world.gui_state.app.as_mut(), "missing headless app");
 
     let tmp = create_private_temp_extract_dir("chipcutter_bdd_unsaved_guard")
         .map_err(|e| StepError::Execution(format!("temp dir creation failed: {e}")))?;
@@ -283,79 +261,66 @@ fn when_save_open_project_in_app(world: &mut BddWorld) -> Result<(), StepError> 
     let intercept_after_save = app.should_prompt_on_close();
     let _ = std::fs::remove_dir_all(&tmp);
 
-    let cap = world
-        .gui_state
-        .session_guard
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.session_guard.as_mut(),
+        "missing session_guard capture"
+    );
     cap.dirty_after_save = dirty_after_save;
     cap.intercept_after_save = intercept_after_save;
     Ok(())
 }
 
 fn when_confirm_discard_on_close(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing headless app".to_string()))?;
+    let app = require_exec!(world.gui_state.app.as_mut(), "missing headless app");
 
     app.confirm_discard_on_close();
     let intercept_after_discard = app.should_prompt_on_close();
 
-    let cap = world
-        .gui_state
-        .session_guard
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.session_guard.as_mut(),
+        "missing session_guard capture"
+    );
     cap.intercept_after_discard_confirm = intercept_after_discard;
     Ok(())
 }
 
 fn then_unsaved_edits_trigger_close_prompt(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .session_guard
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
-    if cap.clean_initially_dirty || cap.clean_initially_intercept {
-        return Err(StepError::Assertion(format!(
-            "fresh project must be clean and not intercept close: {cap:?}"
-        )));
-    }
-    if !cap.dirty_after_edit || !cap.intercept_after_edit || !cap.modal_open_after_close_req {
-        return Err(StepError::Assertion(format!(
-            "unsaved edit must mark project dirty and open close confirmation prompt: {cap:?}"
-        )));
-    }
+    let cap = require_exec!(
+        world.gui_state.session_guard.as_ref(),
+        "missing session_guard capture"
+    );
+    ensure_step!(
+        !cap.clean_initially_dirty && !cap.clean_initially_intercept,
+        "fresh project must be clean and not intercept close: {cap:?}"
+    );
+    ensure_step!(
+        cap.dirty_after_edit && cap.intercept_after_edit && cap.modal_open_after_close_req,
+        "unsaved edit must mark project dirty and open close confirmation prompt: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_saving_clears_close_prompt(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .session_guard
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
-    if cap.dirty_after_save || cap.intercept_after_save {
-        return Err(StepError::Assertion(format!(
-            "saving project must clear dirty state and close guard: {cap:?}"
-        )));
-    }
+    let cap = require_exec!(
+        world.gui_state.session_guard.as_ref(),
+        "missing session_guard capture"
+    );
+    ensure_step!(
+        !cap.dirty_after_save && !cap.intercept_after_save,
+        "saving project must clear dirty state and close guard: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_confirming_discard_allows_closing(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .session_guard
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
-    if !cap.intercept_after_second_edit || cap.intercept_after_discard_confirm {
-        return Err(StepError::Assertion(format!(
-            "confirming discard must clear close guard after subsequent edit: {cap:?}"
-        )));
-    }
+    let cap = require_exec!(
+        world.gui_state.session_guard.as_ref(),
+        "missing session_guard capture"
+    );
+    ensure_step!(
+        cap.intercept_after_second_edit && !cap.intercept_after_discard_confirm,
+        "confirming discard must clear close guard after subsequent edit: {cap:?}"
+    );
     Ok(())
 }
 
@@ -392,9 +357,7 @@ fn given_saved_project_with_missing_step(world: &mut BddWorld) -> Result<(), Ste
             )
         })
         .ok_or_else(|| StepError::Execution("missing internal bore face in v1 STEP".to_string()))?;
-    let binding = v1_doc
-        .bind_face(bore_face.id)
-        .ok_or_else(|| StepError::Execution("failed to bind bore face".to_string()))?;
+    let binding = require_exec!(v1_doc.bind_face(bore_face.id), "failed to bind bore face");
 
     let v2_step = build_parametric_plate_step(
         &format!("recovered_part_{suffix}.step"),
@@ -451,21 +414,12 @@ fn given_saved_project_with_missing_step(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn when_open_missing_model_project(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    let cap = world
-        .gui_state
-        .missing_model
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing missing_model state".to_string()))?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(world.gui_state.app.as_mut(), "missing app");
+    let cap = require_exec!(
+        world.gui_state.missing_model.as_mut(),
+        "missing missing_model state"
+    );
 
     app.open_project_file(&cap.toml_path, ctx.clone());
     if !app.wait_for_model_load_settled(&ctx, Duration::from_secs(15)) {
@@ -480,21 +434,12 @@ fn when_open_missing_model_project(world: &mut BddWorld) -> Result<(), StepError
 }
 
 fn when_load_replacement_step_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    let cap = world
-        .gui_state
-        .missing_model
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing missing_model state".to_string()))?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(world.gui_state.app.as_mut(), "missing app");
+    let cap = require_exec!(
+        world.gui_state.missing_model.as_mut(),
+        "missing missing_model state"
+    );
 
     app.replace_step_model_with_rebind(cap.recovered_step_path.clone(), ctx.clone());
     let settled = app.wait_for_model_load_settled(&ctx, Duration::from_secs(15));
@@ -523,30 +468,20 @@ fn when_load_replacement_step_model(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn then_no_active_cad_model_loaded(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    if app.effective_cad_doc_and_rev().is_some() {
-        return Err(StepError::Assertion(
-            "expected no active CAD model loaded when referenced STEP file is missing".to_string(),
-        ));
-    }
+    let app = require_exec!(world.gui_state.app.as_ref(), "missing app");
+    ensure_step!(
+        !app.effective_cad_doc_and_rev().is_some(),
+        "expected no active CAD model loaded when referenced STEP file is missing"
+    );
     Ok(())
 }
 
 fn then_missing_part_entry_retained(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    if app.project().primary_part_model().is_none() {
-        return Err(StepError::Assertion(
-            "missing STEP project must retain the primary part entry for recovery".to_string(),
-        ));
-    }
+    let app = require_exec!(world.gui_state.app.as_ref(), "missing app");
+    ensure_step!(
+        !app.project().primary_part_model().is_none(),
+        "missing STEP project must retain the primary part entry for recovery"
+    );
     if let Some(cap) = world.gui_state.missing_model.as_ref() {
         let _ = std::fs::remove_dir_all(&cap.temp_dir);
     }
@@ -554,55 +489,46 @@ fn then_missing_part_entry_retained(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn then_primary_part_model_path_updated(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    let cap = world
-        .gui_state
-        .missing_model
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing missing_model capture".to_string()))?;
+    let app = require_exec!(world.gui_state.app.as_ref(), "missing app");
+    let cap = require_exec!(
+        world.gui_state.missing_model.as_ref(),
+        "missing missing_model capture"
+    );
     let current_source = app
         .effective_cad_doc_and_rev()
         .map(|(doc, _)| doc.source_name.as_str());
     let current_path = app.project().primary_part_model().map(|m| m.path.as_str());
-    if current_source != Some(cap.recovered_filename.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "expected recovered source '{}', got {:?}",
-            cap.recovered_filename, current_source
-        )));
-    }
-    if current_path != Some(cap.recovered_filename.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "expected updated model entry path '{}', got {:?}",
-            cap.recovered_filename, current_path
-        )));
-    }
+    ensure_step!(
+        current_source == Some(cap.recovered_filename.as_str()),
+        "expected recovered source '{}', got {:?}",
+        cap.recovered_filename,
+        current_source
+    );
+    ensure_step!(
+        current_path == Some(cap.recovered_filename.as_str()),
+        "expected updated model entry path '{}', got {:?}",
+        cap.recovered_filename,
+        current_path
+    );
     Ok(())
 }
 
 fn then_operations_rebound_without_needs_repick(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    let op = app
-        .project()
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .ok_or_else(|| StepError::Execution("missing rebound operation".to_string()))?;
-    if op.selections.is_empty() || matches!(op.runtime_status, OperationStatus::NeedsRepick { .. })
-    {
-        return Err(StepError::Assertion(format!(
-            "existing operation must rebind cleanly on recovery (not NeedsRepick): status={:?}, selections={}",
-            op.runtime_status,
-            op.selections.len()
-        )));
-    }
+    let app = require_exec!(world.gui_state.app.as_ref(), "missing app");
+    let op = require_exec!(
+        app.project()
+            .setups
+            .first()
+            .and_then(|s| s.operations.first()),
+        "missing rebound operation"
+    );
+    ensure_step!(
+        !op.selections.is_empty()
+            && !matches!(op.runtime_status, OperationStatus::NeedsRepick { .. }),
+        "existing operation must rebind cleanly on recovery (not NeedsRepick): status={:?}, selections={}",
+        op.runtime_status,
+        op.selections.len()
+    );
     Ok(())
 }
 
@@ -670,21 +596,12 @@ fn given_measured_depth_applied_to_bottom_height(world: &mut BddWorld) -> Result
 }
 
 fn when_activate_viewport_measure_tool(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    let cap = world
-        .gui_state
-        .vp_measure
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing vp_measure state".to_string()))?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(world.gui_state.app.as_mut(), "missing app");
+    let cap = require_exec!(
+        world.gui_state.vp_measure.as_mut(),
+        "missing vp_measure state"
+    );
 
     app.run_palette_command(CommandId::ToggleMeasureTool, &ctx);
     cap.mode_after_palette = app.pick_mode();
@@ -696,16 +613,11 @@ fn when_activate_viewport_measure_tool(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn when_pick_two_parallel_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    let cap = world
-        .gui_state
-        .vp_measure
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing vp_measure state".to_string()))?;
+    let app = require_exec!(world.gui_state.app.as_mut(), "missing app");
+    let cap = require_exec!(
+        world.gui_state.vp_measure.as_mut(),
+        "missing vp_measure state"
+    );
 
     let top_plane = MeasureSnapTarget::BRepPlanarFace {
         face_id: FaceId(1),
@@ -736,16 +648,11 @@ fn when_pick_two_parallel_planar_faces(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn when_apply_measured_depth_to_bottom_height(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    let cap = world
-        .gui_state
-        .vp_measure
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing vp_measure state".to_string()))?;
+    let app = require_exec!(world.gui_state.app.as_mut(), "missing app");
+    let cap = require_exec!(
+        world.gui_state.vp_measure.as_mut(),
+        "missing vp_measure state"
+    );
 
     if let Some(suggested_z) = cap.suggested_bottom_z {
         app.apply_measured_bottom_z(suggested_z);
@@ -763,16 +670,11 @@ fn when_apply_measured_depth_to_bottom_height(world: &mut BddWorld) -> Result<()
 }
 
 pub(super) fn when_undo_measured_bottom_height(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    let cap = world
-        .gui_state
-        .vp_measure
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing vp_measure state".to_string()))?;
+    let app = require_exec!(world.gui_state.app.as_mut(), "missing app");
+    let cap = require_exec!(
+        world.gui_state.vp_measure.as_mut(),
+        "missing vp_measure state"
+    );
 
     app.undo();
     if let Some(op) = app
@@ -787,67 +689,40 @@ pub(super) fn when_undo_measured_bottom_height(world: &mut BddWorld) -> Result<(
 }
 
 fn when_clear_active_viewport_measurement(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let app = require_exec!(world.gui_state.app.as_mut(), "missing app");
     app.measure_state_mut().clear_measurement();
     Ok(())
 }
 
 fn when_press_escape_during_viewport_measurement(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(world.gui_state.app.as_mut(), "missing app");
     run_shortcut_frame(app, &ctx, egui::Key::Escape);
     Ok(())
 }
 
 fn when_press_measurement_shortcut_m(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
+    let app = require_exec!(world.gui_state.app.as_mut(), "missing app");
     run_shortcut_frame(app, &ctx, egui::Key::M);
     Ok(())
 }
 
 fn then_measure_tool_reports_exact_gap(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .vp_measure
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing vp_measure capture".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    if !cap.initial_focus_matches_op {
-        return Err(StepError::Assertion(
-            "newly added operation must be focused in inspector".to_string(),
-        ));
-    }
-    if app.pick_mode() != ViewportPickMode::Measure || !cap.banner_contains_measure {
-        return Err(StepError::Assertion(format!(
-            "ToggleMeasureTool must activate Measure mode with banner: pick_mode={:?}",
-            app.pick_mode()
-        )));
-    }
+    let cap = require_exec!(
+        world.gui_state.vp_measure.as_ref(),
+        "missing vp_measure capture"
+    );
+    let app = require_exec!(world.gui_state.app.as_ref(), "missing app");
+    ensure_step!(
+        cap.initial_focus_matches_op,
+        "newly added operation must be focused in inspector"
+    );
+    ensure_step!(
+        app.pick_mode() == ViewportPickMode::Measure && cap.banner_contains_measure,
+        "ToggleMeasureTool must activate Measure mode with banner: pick_mode={:?}",
+        app.pick_mode()
+    );
     match &app.measure_state().result {
         Some(MeasurementResult::ParallelPlanes {
             perpendicular_gap_mm,
@@ -861,121 +736,92 @@ fn then_measure_tool_reports_exact_gap(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn then_measure_tool_suggests_floor_bottom(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .vp_measure
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing vp_measure capture".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.vp_measure.as_ref(),
+        "missing vp_measure capture"
+    );
+    let app = require_exec!(world.gui_state.app.as_ref(), "missing app");
     let suggested = app.measure_state().suggested_bottom_z_wcs();
-    if suggested.is_none_or(|z| (z - cap.floor_z_mm).abs() > 1e-9) {
-        return Err(StepError::Assertion(format!(
-            "expected suggested bottom Z {:.4} mm, got {suggested:?}",
-            cap.floor_z_mm
-        )));
-    }
+    ensure_step!(
+        !suggested.is_none_or(|z| (z - cap.floor_z_mm).abs() > 1e-9),
+        "expected suggested bottom Z {:.4} mm, got {suggested:?}",
+        cap.floor_z_mm
+    );
     Ok(())
 }
 
 fn then_apply_updates_op_bottom_height(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .vp_measure
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing vp_measure capture".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    let op = app
-        .project()
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .ok_or_else(|| StepError::Execution("missing focused op".to_string()))?;
-    if op.heights.bottom.reference != HeightReference::WcsOrigin
-        || (op.heights.bottom.offset.value_mm - cap.floor_z_mm).abs() > 1e-9
-    {
-        return Err(StepError::Assertion(format!(
-            "applying measured bottom Z must set WcsOrigin at {:.4} mm, got ref={:?}, offset={:.4}",
-            cap.floor_z_mm, op.heights.bottom.reference, op.heights.bottom.offset.value_mm
-        )));
-    }
+    let cap = require_exec!(
+        world.gui_state.vp_measure.as_ref(),
+        "missing vp_measure capture"
+    );
+    let app = require_exec!(world.gui_state.app.as_ref(), "missing app");
+    let op = require_exec!(
+        app.project()
+            .setups
+            .first()
+            .and_then(|s| s.operations.first()),
+        "missing focused op"
+    );
+    ensure_step!(
+        op.heights.bottom.reference == HeightReference::WcsOrigin
+            && (op.heights.bottom.offset.value_mm - cap.floor_z_mm).abs() <= 1e-9,
+        "applying measured bottom Z must set WcsOrigin at {:.4} mm, got ref={:?}, offset={:.4}",
+        cap.floor_z_mm,
+        op.heights.bottom.reference,
+        op.heights.bottom.offset.value_mm
+    );
     Ok(())
 }
 
 fn then_undo_restores_op_bottom_height_reference(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    let op = app
-        .project()
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .ok_or_else(|| StepError::Execution("missing focused op".to_string()))?;
-    if op.heights.bottom.reference != HeightReference::FromSelection {
-        return Err(StepError::Assertion(format!(
-            "Undo must restore prior bottom height reference FromSelection, got {:?}",
-            op.heights.bottom.reference
-        )));
-    }
+    let app = require_exec!(world.gui_state.app.as_ref(), "missing app");
+    let op = require_exec!(
+        app.project()
+            .setups
+            .first()
+            .and_then(|s| s.operations.first()),
+        "missing focused op"
+    );
+    ensure_step!(
+        op.heights.bottom.reference == HeightReference::FromSelection,
+        "Undo must restore prior bottom height reference FromSelection, got {:?}",
+        op.heights.bottom.reference
+    );
     Ok(())
 }
 
 fn then_viewport_measurement_anchors_and_result_empty(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let app = require_exec!(world.gui_state.app.as_ref(), "missing app");
     let ms = app.measure_state();
-    if ms.anchor1.is_some() || ms.anchor2.is_some() || ms.result.is_some() {
-        return Err(StepError::Assertion(format!(
-            "clearing viewport measurement must leave anchors and result empty: a1={} a2={} res={}",
-            ms.anchor1.is_some(),
-            ms.anchor2.is_some(),
-            ms.result.is_some()
-        )));
-    }
+    ensure_step!(
+        !ms.anchor1.is_some() && !ms.anchor2.is_some() && !ms.result.is_some(),
+        "clearing viewport measurement must leave anchors and result empty: a1={} a2={} res={}",
+        ms.anchor1.is_some(),
+        ms.anchor2.is_some(),
+        ms.result.is_some()
+    );
     Ok(())
 }
 
 fn then_viewport_pick_mode_is_inspect_entity(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    if app.pick_mode() != ViewportPickMode::InspectEntity {
-        return Err(StepError::Assertion(format!(
-            "expected current viewport pick mode InspectEntity, got {:?}",
-            app.pick_mode()
-        )));
-    }
+    let app = require_exec!(world.gui_state.app.as_ref(), "missing app");
+    ensure_step!(
+        app.pick_mode() == ViewportPickMode::InspectEntity,
+        "expected current viewport pick mode InspectEntity, got {:?}",
+        app.pick_mode()
+    );
     Ok(())
 }
 
 fn then_viewport_pick_mode_is_measure(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    if app.pick_mode() != ViewportPickMode::Measure {
-        return Err(StepError::Assertion(format!(
-            "expected current viewport pick mode Measure, got {:?}",
-            app.pick_mode()
-        )));
-    }
+    let app = require_exec!(world.gui_state.app.as_ref(), "missing app");
+    ensure_step!(
+        app.pick_mode() == ViewportPickMode::Measure,
+        "expected current viewport pick mode Measure, got {:?}",
+        app.pick_mode()
+    );
     Ok(())
 }

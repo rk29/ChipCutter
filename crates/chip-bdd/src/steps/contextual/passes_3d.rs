@@ -161,9 +161,7 @@ fn apply_positive_gouge_tolerance(world: &mut BddWorld) -> Result<(), StepError>
 fn apply_shelf_wall_clearance(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, _op_idx) = world.cursor.require_op_coords()?;
     let features = world.cursor.require_model_features()?.clone();
-    let [wall_w, shelf_h, wall_h] = features
-        .stepped_wall_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_wall_spec".to_string()))?;
+    let [wall_w, shelf_h, wall_h] = require_state!(features.stepped_wall_spec);
 
     let cutter_d = world.rng.f64_step("s3_chamfer_d_mm", 6.0, 8.0, 2.0);
     let chamfer_w = world.rng.f64_step("s3_chamfer_w_mm", 0.4, 0.7, 0.1);
@@ -171,17 +169,9 @@ fn apply_shelf_wall_clearance(world: &mut BddWorld) -> Result<(), StepError> {
     let wall_clear = world.rng.f64_step("s3_wall_clearance_mm", 0.10, 0.20, 0.05);
 
     let (wall_x_wcs, wall_top_z_wcs, shelf_z_wcs, edge_id, edge_binding, body_id) = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let setup = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
+        let project = world.require_project()?;
+        let setup = require_state!(project.setups.get(setup_idx), "active setup");
         let resolved = setup
             .resolve_immutable(doc, DisplayUnit::Millimeter)
             .map_err(|e| StepError::Execution(format!("resolve stepped deburr setup: {e}")))?;
@@ -217,11 +207,10 @@ fn apply_shelf_wall_clearance(world: &mut BddWorld) -> Result<(), StepError> {
         let edge_binding = doc
             .bind_edge(target_edge.id)
             .ok_or_else(|| StepError::Execution("failed to bind stepped shelf edge".to_string()))?;
-        let body_id = doc
-            .bodies
-            .first()
-            .map(|b| b.id)
-            .ok_or_else(|| StepError::Execution("missing CAD body for deburr".to_string()))?;
+        let body_id = require_exec!(
+            doc.bodies.first().map(|b| b.id),
+            "missing CAD body for deburr"
+        );
         (
             wall_pt.x,
             wall_pt.z,
@@ -294,11 +283,12 @@ fn apply_open_ended_undercut(world: &mut BddWorld) -> Result<(), StepError> {
 
     // Initialize shared centered box stock on the first open-ended undercut op in this setup.
     let (half_x, setup_id) = if let Some(ref st) = world.cam_3d.undercut_open_air {
-        let sid = world
-            .project_doc()
-            .and_then(|p| p.setups.get(setup_idx))
-            .map(|s| s.id.clone())
-            .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+        let sid = require_state!(
+            world
+                .project_doc()
+                .and_then(|p| p.setups.get(setup_idx))
+                .map(|s| s.id.clone())
+        );
         (st.stock_half_x_mm, sid)
     } else {
         let lx = world.rng.f64_step("s4_stock_x_mm", 80.0, 110.0, 10.0);
@@ -553,11 +543,12 @@ fn apply_corner_and_concave_arc_pocket(world: &mut BddWorld) -> Result<(), StepE
     let min_frac = world.rng.f64_step("s10_min_feed_frac", 0.35, 0.50, 0.05);
     let fillet_r = (2.6 * tool_r).max(tool_r + 2.5);
 
-    let setup_id = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .map(|s| s.id.clone())
+    );
 
     let mill = flat_endmill("ctx_s10_mill", 1, tool_d)
         .flute_length(18.0)
@@ -656,13 +647,13 @@ fn apply_aggressive_low_power_cut(world: &mut BddWorld) -> Result<(), StepError>
         .into_iter()
         .filter(|m| m.spindle.power_watts.is_some_and(|w| w <= 350.0))
         .collect();
-    let machine = world
-        .rng
-        .pick("s11_low_power_machine", &low_power_machines)
-        .cloned()
-        .ok_or_else(|| {
-            StepError::Execution("no built-in low-power machine profile found".to_string())
-        })?;
+    let machine = require_exec!(
+        world
+            .rng
+            .pick("s11_low_power_machine", &low_power_machines)
+            .cloned(),
+        "no built-in low-power machine profile found"
+    );
     let material_id = world
         .rng
         .pick(
@@ -733,9 +724,7 @@ fn apply_aggressive_low_power_cut(world: &mut BddWorld) -> Result<(), StepError>
 fn apply_coarse_only_no_flats_adaptive_3d(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let features = world.cursor.require_model_features()?.clone();
-    let [_r_base, _r_mid, _r_top, shelf_h, slope_h] = features
-        .stepped_dome_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_dome_spec".to_string()))?;
+    let [_r_base, _r_mid, _r_top, shelf_h, slope_h] = require_state!(features.stepped_dome_spec);
 
     let top_extra = 0.5;
     let axial_stl = 0.20;
@@ -778,9 +767,7 @@ fn apply_coarse_only_no_flats_adaptive_3d(world: &mut BddWorld) -> Result<(), St
 fn apply_fine_stepup_and_detect_flats_adaptive_3d(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let features = world.cursor.require_model_features()?.clone();
-    let [_r_base, _r_mid, _r_top, shelf_h, slope_h] = features
-        .stepped_dome_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_dome_spec".to_string()))?;
+    let [_r_base, _r_mid, _r_top, shelf_h, slope_h] = require_state!(features.stepped_dome_spec);
 
     let top_extra = 0.5;
     let axial_stl = 0.20;
@@ -975,9 +962,7 @@ fn apply_analytical_previous_tool_rest_adaptive_3d(world: &mut BddWorld) -> Resu
 fn apply_uniform_stepdown_no_flats_waterline(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let features = world.cursor.require_model_features()?.clone();
-    let [_r_base, _r_mid, _r_top, shelf_h, slope_h] = features
-        .stepped_dome_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_dome_spec".to_string()))?;
+    let [_r_base, _r_mid, _r_top, shelf_h, slope_h] = require_state!(features.stepped_dome_spec);
 
     // Choose max_step in [4.2, 4.6] mm so uniform levels (-max_step, -2*max_step, -span)
     // stay >= 0.9 mm away from the flat shelf at z_shelf_wcs = -slope_h (in [-7.5, -6.5]).
@@ -1018,9 +1003,7 @@ fn apply_uniform_stepdown_no_flats_waterline(world: &mut BddWorld) -> Result<(),
 fn apply_adaptive_cusp_and_detect_flats_waterline(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let features = world.cursor.require_model_features()?.clone();
-    let [_r_base, _r_mid, _r_top, shelf_h, slope_h] = features
-        .stepped_dome_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_dome_spec".to_string()))?;
+    let [_r_base, _r_mid, _r_top, shelf_h, slope_h] = require_state!(features.stepped_dome_spec);
 
     let max_step = world
         .cursor
@@ -1160,9 +1143,7 @@ fn apply_uniform_uneven_stepdown_waterline(world: &mut BddWorld) -> Result<(), S
 fn apply_steep_walls_only_waterline(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let features = world.cursor.require_model_features()?.clone();
-    let [_r_base, _r_mid, _r_top, _shelf_h, slope_h] = features
-        .stepped_dome_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_dome_spec".to_string()))?;
+    let [_r_base, _r_mid, _r_top, _shelf_h, slope_h] = require_state!(features.stepped_dome_spec);
 
     let min_slope = world.rng.f64_step("wl_s3_min_slope_deg", 55.0, 65.0, 5.0);
     let max_step = 1.0;
@@ -1199,9 +1180,7 @@ fn apply_steep_walls_only_waterline(world: &mut BddWorld) -> Result<(), StepErro
 fn apply_excluded_slope_band_waterline(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let features = world.cursor.require_model_features()?.clone();
-    let [_r_base, _r_mid, _r_top, _shelf_h, slope_h] = features
-        .stepped_dome_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_dome_spec".to_string()))?;
+    let [_r_base, _r_mid, _r_top, _shelf_h, slope_h] = require_state!(features.stepped_dome_spec);
 
     // Slice strictly on the steep vertical skirt below the shelf with a shallow [1°, 6..10°]
     // slope band so 100% of mesh geometry in range is excluded and EmptyToolpath is triggered.
@@ -1247,9 +1226,7 @@ fn apply_by_level_climb_waterline(world: &mut BddWorld) -> Result<(), StepError>
         _boss_hy,
         _base_h,
         boss_h,
-    ] = features
-        .dual_boss_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.dual_boss_spec".to_string()))?;
+    ] = require_state!(features.dual_boss_spec, "ModelFeatures.dual_boss_spec");
 
     let z_bottom_wcs = -(boss_h - 0.5);
     let max_step = world.rng.f64_step("wl_s4_max_step_mm", 2.0, 2.5, 0.5);
@@ -1295,9 +1272,7 @@ fn apply_by_depth_region_conventional_waterline(world: &mut BddWorld) -> Result<
         _boss_hy,
         _base_h,
         boss_h,
-    ] = features
-        .dual_boss_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.dual_boss_spec".to_string()))?;
+    ] = require_state!(features.dual_boss_spec, "ModelFeatures.dual_boss_spec");
 
     let z_bottom_wcs = -(boss_h - 0.5);
     let max_step = world
@@ -1340,22 +1315,12 @@ fn apply_by_depth_region_conventional_waterline(world: &mut BddWorld) -> Result<
 fn apply_waterline_ramped_with_stock_allowance(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let features = world.cursor.require_model_features()?.clone();
-    let radius = features
-        .outer_radius_mm
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.outer_radius_mm".to_string()))?;
+    let radius = require_state!(features.outer_radius_mm, "ModelFeatures.outer_radius_mm");
 
     let model_top_z_wcs = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let setup = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+        let project = world.require_project()?;
+        let doc = require_state!(world.cad_doc.as_ref());
+        let setup = require_state!(project.setups.get(setup_idx), "setup {setup_idx}");
         setup
             .resolve_immutable(doc, DisplayUnit::Millimeter)
             .map_err(|e| StepError::Execution(format!("resolve waterline ramp setup: {e}")))?

@@ -189,38 +189,33 @@ fn given_stepped_radial_top_ceiling_single_mode(world: &mut BddWorld) -> Result<
 
 fn then_stepped_ceiling_reduces_passes(world: &mut BddWorld) -> Result<(), StepError> {
     let (label, full_setup_idx, low_setup_idx) = {
-        let st = world
-            .cam_rotary
-            .stepped_ceiling
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("stepped_ceiling".to_string()))?;
+        let st = require_state!(world.cam_rotary.stepped_ceiling.as_ref(), "stepped_ceiling");
         (st.label.clone(), st.full_setup_idx, st.low_setup_idx)
     };
-    let rep_full = world
-        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, full_setup_idx, 0, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("inspect stepped ceiling op_full failed: {e}"))
-        })?;
+    let rep_full = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_toolpath_inspection(
+            env,
+            full_setup_idx,
+            0,
+            false
+        ))?,
+        "inspect stepped ceiling op_full failed"
+    );
     let rep_low = world
         .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, low_setup_idx, 0, false))?
         .map_err(|e| StepError::Assertion(format!("inspect stepped ceiling op_low failed: {e}")))?;
     let pass_full = rep_full.summary.pass_count;
     let pass_low = rep_low.summary.pass_count;
-    if pass_full == 0 || pass_low == 0 || pass_low >= pass_full {
-        return Err(StepError::Assertion(format!(
-            "{label}: lowered radial top did not reduce passes ({pass_low} vs {pass_full})"
-        )));
-    }
+    ensure_step!(
+        pass_full != 0 && pass_low != 0 && pass_low < pass_full,
+        "{label}: lowered radial top did not reduce passes ({pass_low} vs {pass_full})"
+    );
     Ok(())
 }
 
 fn then_stepped_ceiling_within_gouge_tol(world: &mut BddWorld) -> Result<(), StepError> {
     let (label, low_setup_idx) = {
-        let st = world
-            .cam_rotary
-            .stepped_ceiling
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("stepped_ceiling".to_string()))?;
+        let st = require_state!(world.cam_rotary.stepped_ceiling.as_ref(), "stepped_ceiling");
         (st.label.clone(), st.low_setup_idx)
     };
     let metrics = world
@@ -228,27 +223,25 @@ fn then_stepped_ceiling_within_gouge_tol(world: &mut BddWorld) -> Result<(), Ste
             drv.query_simulation_metrics(env, Some(low_setup_idx), false, false)
         })?
         .map_err(|e| StepError::Assertion(format!("{label}: query_simulation_metrics: {e}")))?;
-    if metrics.critical_error_count > 0 {
-        return Err(StepError::Assertion(format!(
-            "{label}: reported {} critical simulation error(s)",
-            metrics.critical_error_count
-        )));
-    }
-    let err_rep = metrics
-        .error_report
-        .as_ref()
-        .ok_or_else(|| StepError::Assertion(format!("{label}: missing StockErrorReport")))?;
+    ensure_step!(
+        metrics.critical_error_count == 0,
+        "{label}: reported {} critical simulation error(s)",
+        metrics.critical_error_count
+    );
+    let err_rep = require_step!(
+        metrics.error_report.as_ref(),
+        "{label}: missing StockErrorReport"
+    );
     let max_allowed = if metrics.stock_kind == "tri_dexel" {
         0.12
     } else {
         0.015
     };
-    if err_rep.max_gouge_mm > max_allowed {
-        return Err(StepError::Assertion(format!(
-            "{label}: max_gouge {:.4} mm exceeded {max_allowed:.4} mm",
-            err_rep.max_gouge_mm
-        )));
-    }
+    ensure_step!(
+        err_rep.max_gouge_mm <= max_allowed,
+        "{label}: max_gouge {:.4} mm exceeded {max_allowed:.4} mm",
+        err_rep.max_gouge_mm
+    );
     Ok(())
 }
 
@@ -285,9 +278,7 @@ fn given_rotary_pocket_intruding_chuck(
     let cut_depth = world.rng.f64_step("cut_depth_mm", 1.5, 2.5, 0.5);
 
     let (setup_id, chuck_pos) = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let project = world.require_project()?;
         let s = &project.setups[setup_idx];
         (s.id.clone(), s.rotary.chuck_end_positive)
     };
@@ -333,12 +324,11 @@ fn given_rotary_pocket_intruding_chuck(
 /// Exposed publicly for negative unit testing.
 #[cfg(test)]
 pub fn verify_wrap_over_360_warning(tp: &GeneratedToolpath) -> Result<(), StepError> {
-    if !tp.warnings.iter().any(|w| w.contains("360°")) {
-        return Err(StepError::Assertion(format!(
-            "expected full-circumference (360°) overlap warning, got: {:?}",
-            tp.warnings
-        )));
-    }
+    ensure_step!(
+        tp.warnings.iter().any(|w| w.contains("360°")),
+        "expected full-circumference (360°) overlap warning, got: {:?}",
+        tp.warnings
+    );
     Ok(())
 }
 
@@ -346,19 +336,19 @@ pub(crate) fn then_wrap_over_360_warns(world: &mut BddWorld) -> Result<(), StepE
     let summary = world
         .query_with_driver(|drv, env| drv.query_toolpath_summary(env, 0, Some(0)))?
         .map_err(|e| StepError::Assertion(format!("wrap 360 toolpath summary failed: {e}")))?;
-    let op_sum = summary.operations.first().ok_or_else(|| {
-        StepError::Assertion("wrap 360 toolpath summary returned 0 operations".to_string())
-    })?;
+    let op_sum = require_step!(
+        summary.operations.first(),
+        "wrap 360 toolpath summary returned 0 operations"
+    );
     let has_warn = op_sum.warnings.iter().any(|w| {
         let l = w.to_ascii_lowercase();
         (l.contains("360") || l.contains("circumference")) && l.contains("overlap")
     });
-    if !has_warn {
-        return Err(StepError::Assertion(format!(
-            "expected full-circumference (360°) overlap warning, got: {:?}",
-            op_sum.warnings
-        )));
-    }
+    ensure_step!(
+        has_warn,
+        "expected full-circumference (360°) overlap warning, got: {:?}",
+        op_sum.warnings
+    );
     Ok(())
 }
 
@@ -412,11 +402,7 @@ fn query_rotary_cusp_zone_metrics(
 
 fn then_rotary_cusp_finishing_ok(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_4ax_idx, setup_2lin_idx, gouge_tol_mm) = {
-        let st = world
-            .cam_rotary
-            .rotary_cusp_quality
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("rotary_cusp_quality".to_string()))?;
+        let st = require_state!(world.cam_rotary.rotary_cusp_quality.as_ref());
         (st.setup_4ax_idx, st.setup_2lin_idx, st.gouge_tol_mm)
     };
     let m4 = query_rotary_cusp_zone_metrics(
@@ -468,25 +454,15 @@ fn then_rotary_cusp_finishing_ok(world: &mut BddWorld) -> Result<(), StepError> 
 // ── Rotary stock simulation per-op metrology & monotonic tolerance sweep ─────────────────────────
 
 fn when_eval_rotary_metrology_tolerances(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .rotary_metrology
-        .take()
-        .ok_or_else(|| StepError::MissingState("rotary_metrology".to_string()))?;
+    let mut st = require_state!(world.cam_rotary.rotary_metrology.take(), "rotary_metrology");
 
     let full_opt = world.sim_result_at(0);
     if let Some(full) = full_opt {
         st.tight_report = full.compute_error_report_at_tolerance(st.tight_tol_mm);
         st.loose_report = full.compute_error_report_at_tolerance(st.loose_tol_mm);
     } else {
-        let project = world
-            .project_doc()
-            .cloned()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let cad_doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let project = require_state!(world.project_doc().cloned(), "project");
+        let cad_doc = require_state!(world.cad_doc.as_ref());
         let model_bytes = world.primary_model_bytes.clone();
         let model_ref = model_bytes
             .as_ref()
@@ -530,52 +506,43 @@ fn when_eval_rotary_metrology_tolerances(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn then_rotary_metrology_finite_per_op(world: &mut BddWorld) -> Result<(), StepError> {
-    let op_name = world
-        .cam_rotary
-        .rotary_metrology
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_metrology".to_string()))?
+    let op_name = require_state!(world.cam_rotary.rotary_metrology.as_ref())
         .op_name
         .clone();
     let metrics = world
         .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
         .map_err(|e| StepError::Assertion(format!("rotary metrology query failed: {e}")))?;
-    let rep = metrics
-        .error_report
-        .as_ref()
-        .ok_or_else(|| StepError::Assertion("missing rotary error_report".to_string()))?;
+    let rep = require_step!(metrics.error_report.as_ref(), "missing rotary error_report");
 
-    if rep.target_volume_mm3 <= 10_000.0
-        || rep.sample_count <= 1_000
-        || !rep.rms_error_mm.is_finite()
-        || rep.rms_error_mm < 0.0
-        || rep.total_error_volume_mm3 <= 0.0
-    {
-        return Err(StepError::Assertion(format!(
-            "invalid rotary metrology summary: target_vol={:.1}, samples={}, rms={:.4}, err_vol={:.1}",
-            rep.target_volume_mm3, rep.sample_count, rep.rms_error_mm, rep.total_error_volume_mm3
-        )));
-    }
-    if rep.per_operation.len() != 1 || rep.per_operation[0].op_name != op_name {
-        return Err(StepError::Assertion(format!(
-            "expected 1 per-operation entry named '{op_name}', got {:?}",
-            rep.per_operation
-        )));
-    }
+    ensure_step!(
+        rep.target_volume_mm3 > 10_000.0
+            && rep.sample_count > 1_000
+            && rep.rms_error_mm.is_finite()
+            && rep.rms_error_mm >= 0.0
+            && rep.total_error_volume_mm3 > 0.0,
+        "invalid rotary metrology summary: target_vol={:.1}, samples={}, rms={:.4}, err_vol={:.1}",
+        rep.target_volume_mm3,
+        rep.sample_count,
+        rep.rms_error_mm,
+        rep.total_error_volume_mm3
+    );
+    ensure_step!(
+        rep.per_operation.len() == 1 && rep.per_operation[0].op_name == op_name,
+        "expected 1 per-operation entry named '{op_name}', got {:?}",
+        rep.per_operation
+    );
     Ok(())
 }
 
 fn then_rotary_metrology_monotonic_coverage(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .rotary_metrology
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_metrology".to_string()))?;
-    let tight = st.tight_report.as_ref().ok_or_else(|| {
-        StepError::Assertion("tight tolerance recompute returned None".to_string())
-    })?;
-    let loose = st.loose_report.as_ref().ok_or_else(|| {
-        StepError::Assertion("loose tolerance recompute returned None".to_string())
-    })?;
+    let st = require_state!(world.cam_rotary.rotary_metrology.as_ref());
+    let tight = require_step!(
+        st.tight_report.as_ref(),
+        "tight tolerance recompute returned None"
+    );
+    let loose = require_step!(
+        st.loose_report.as_ref(),
+        "loose tolerance recompute returned None"
+    );
     verify_monotonic_tolerance_coverage(tight, loose)
 }

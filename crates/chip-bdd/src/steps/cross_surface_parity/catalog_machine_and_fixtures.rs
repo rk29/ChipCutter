@@ -53,52 +53,41 @@ pub(super) fn when_query_sample_catalog_slugs(world: &mut BddWorld) -> Result<()
 /// Verifies every gallery sample resolves to a unique canonical catalog entry with zero slug drift.
 /// Exposed publicly for negative unit testing.
 pub fn verify_sample_catalog_zero_slug_drift(obs: &P50SampleCatalogObs) -> Result<(), StepError> {
-    if obs.gallery_count == 0 {
-        return Err(StepError::Assertion(
-            "sample gallery reported zero entries".to_string(),
-        ));
-    }
-    if obs.unique_canonical_slugs != obs.gallery_count {
-        return Err(StepError::Assertion(format!(
-            "gallery has {} entries but only {} unique canonical slugs",
-            obs.gallery_count, obs.unique_canonical_slugs
-        )));
-    }
-    if !obs.all_aliases_resolved {
-        return Err(StepError::Assertion(format!(
-            "one or more legacy sample aliases failed resolution: {:?}",
-            obs.drift_errors
-        )));
-    }
-    if !obs.drift_errors.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "sample catalog slug drift detected ({}): {}",
-            obs.drift_errors.len(),
-            obs.drift_errors.join("; ")
-        )));
-    }
+    ensure_step!(
+        obs.gallery_count != 0,
+        "sample gallery reported zero entries"
+    );
+    ensure_step!(
+        obs.unique_canonical_slugs == obs.gallery_count,
+        "gallery has {} entries but only {} unique canonical slugs",
+        obs.gallery_count,
+        obs.unique_canonical_slugs
+    );
+    ensure_step!(
+        obs.all_aliases_resolved,
+        "one or more legacy sample aliases failed resolution: {:?}",
+        obs.drift_errors
+    );
+    ensure_step!(
+        obs.drift_errors.is_empty(),
+        "sample catalog slug drift detected ({}): {}",
+        obs.drift_errors.len(),
+        obs.drift_errors.join("; ")
+    );
     Ok(())
 }
 
 pub(super) fn then_gallery_samples_resolve_with_zero_drift(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let obs = world
-        .cross_surface_parity
-        .sample_catalog_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.sample_catalog_obs".to_string()))?;
+    let obs = require_state!(world.cross_surface_parity.sample_catalog_obs.as_ref());
     verify_sample_catalog_zero_slug_drift(obs)
 }
 
 pub(super) fn given_setup_exceeding_machine_travel_and_rpm(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let machine = world
-        .post_state
-        .travel_target_machine
-        .clone()
-        .ok_or_else(|| StepError::MissingState("travel_target_machine".to_string()))?;
+    let machine = require_state!(world.post_state.travel_target_machine.clone());
     attach_pure_2d_project(world, "P50 Machine Limits Parity");
 
     let overspeed_rpm = machine.spindle.max_rpm + 4_000.0;
@@ -184,17 +173,14 @@ pub(super) fn given_toolpaths_generated_and_posted(world: &mut BddWorld) -> Resu
 pub(super) fn when_run_backplot_against_same_machine(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let posted = world
-        .posted_files
-        .first()
-        .ok_or_else(|| StepError::MissingState("posted G-code file".to_string()))?
-        .clone();
-    let machine_id = world
-        .post_state
-        .travel_target_machine
-        .as_ref()
-        .map(|m| m.id.clone())
-        .ok_or_else(|| StepError::MissingState("travel_target_machine".to_string()))?;
+    let posted = require_state!(world.posted_files.first(), "posted G-code file").clone();
+    let machine_id = require_state!(
+        world
+            .post_state
+            .travel_target_machine
+            .as_ref()
+            .map(|m| m.id.clone())
+    );
     let empty_overrides = BTreeMap::new();
     let obs = world
         .driver
@@ -247,12 +233,11 @@ pub fn verify_project_validation_travel_and_rpm_warnings(
             .filter(|d| d.severity == DiagnosticSeverity::Warning)
             .map(|d| d.message.as_str()),
     );
-    if !has_travel || !has_rpm {
-        return Err(StepError::Assertion(format!(
-            "project validation missing machine limit warnings (has_travel={has_travel}, has_rpm={has_rpm}; diagnostics: {:?})",
-            report.diagnostics
-        )));
-    }
+    ensure_step!(
+        has_travel && has_rpm,
+        "project validation missing machine limit warnings (has_travel={has_travel}, has_rpm={has_rpm}; diagnostics: {:?})",
+        report.diagnostics
+    );
     Ok(())
 }
 
@@ -263,12 +248,11 @@ pub fn verify_backplot_travel_and_rpm_warnings(
 ) -> Result<(), StepError> {
     let (has_travel, has_rpm) =
         has_travel_and_rpm_messages(obs.machine_warnings.iter().map(String::as_str));
-    if !has_travel || !has_rpm {
-        return Err(StepError::Assertion(format!(
-            "standalone backplot missing machine limit warnings (has_travel={has_travel}, has_rpm={has_rpm}; warnings: {:?})",
-            obs.machine_warnings
-        )));
-    }
+    ensure_step!(
+        has_travel && has_rpm,
+        "standalone backplot missing machine limit warnings (has_travel={has_travel}, has_rpm={has_rpm}; warnings: {:?})",
+        obs.machine_warnings
+    );
     Ok(())
 }
 
@@ -287,11 +271,7 @@ pub(super) fn then_project_validation_reports_travel_and_rpm_warnings(
 pub(super) fn then_backplot_reports_matching_travel_and_rpm_warnings(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let obs = world
-        .cross_surface_parity
-        .posted_backplot_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.posted_backplot_obs".to_string()))?;
+    let obs = require_state!(world.cross_surface_parity.posted_backplot_obs.as_ref());
     verify_backplot_travel_and_rpm_warnings(obs)
 }
 
@@ -329,24 +309,24 @@ pub(super) fn when_duplicate_block123_fixture(world: &mut BddWorld) -> Result<()
 /// Verifies the setup contains exactly 2 `SetupBlock123` fixtures. Exposed publicly for negative tests.
 #[cfg(test)]
 pub fn verify_two_block123_fixtures(obs: &P50Block123DupObs) -> Result<(), StepError> {
-    if obs.block123_count != 2 {
-        return Err(StepError::Assertion(format!(
-            "expected exactly 2 setup-blocks-1-2-3 fixtures, found {}",
-            obs.block123_count
-        )));
-    }
+    ensure_step!(
+        obs.block123_count == 2,
+        "expected exactly 2 setup-blocks-1-2-3 fixtures, found {}",
+        obs.block123_count
+    );
     Ok(())
 }
 
 /// Verifies the duplicated 1-2-3 setup block is offset along X clear of the original by `>= 10 mm`.
 /// Exposed publicly for negative unit testing.
 pub fn verify_block123_duplicate_offset_clear(obs: &P50Block123DupObs) -> Result<(), StepError> {
-    if !obs.delta_x_mm.is_finite() || obs.delta_x_mm < 10.0 {
-        return Err(StepError::Assertion(format!(
-            "duplicated 1-2-3 setup block X offset delta {:.3} mm is less than 10.0 mm (orig={:.3}, dup={:.3})",
-            obs.delta_x_mm, obs.original_offset_x_mm, obs.duplicate_offset_x_mm
-        )));
-    }
+    ensure_step!(
+        obs.delta_x_mm.is_finite() && obs.delta_x_mm >= 10.0,
+        "duplicated 1-2-3 setup block X offset delta {:.3} mm is less than 10.0 mm (orig={:.3}, dup={:.3})",
+        obs.delta_x_mm,
+        obs.original_offset_x_mm,
+        obs.duplicate_offset_x_mm
+    );
     Ok(())
 }
 
@@ -361,12 +341,11 @@ pub(super) fn then_setup_contains_two_block123_fixtures(
         "p50.block123_count",
         clr.block123_readouts.len().to_string(),
     );
-    if clr.block123_readouts.len() != 2 {
-        return Err(StepError::Assertion(format!(
-            "expected exactly 2 setup-blocks-1-2-3 fixtures, found {}",
-            clr.block123_readouts.len()
-        )));
-    }
+    ensure_step!(
+        clr.block123_readouts.len() == 2,
+        "expected exactly 2 setup-blocks-1-2-3 fixtures, found {}",
+        clr.block123_readouts.len()
+    );
     Ok(())
 }
 
@@ -377,19 +356,14 @@ pub(super) fn then_duplicated_block123_offset_clear_by_10mm(
     let clr = world
         .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
         .map_err(|e| StepError::Assertion(format!("query_setup_clearances failed: {e}")))?;
-    let obs = world
-        .cross_surface_parity
-        .block123_dup_obs
-        .clone()
-        .ok_or_else(|| StepError::MissingState("p50.block123_dup_obs".into()))?;
+    let obs = require_state!(world.cross_surface_parity.block123_dup_obs.clone());
     let fix_gap = clr.min_fixture_to_fixture_gap_mm.unwrap_or(0.0);
     world.record_observation("p50.block123_fixture_gap_mm", format!("{fix_gap:.3}"));
-    if clr.block123_readouts.len() != 2 || fix_gap < 9.9 {
-        return Err(StepError::Assertion(format!(
-            "duplicated 1-2-3 block fixture gap {fix_gap:.3} mm < 10.0 mm (count={})",
-            clr.block123_readouts.len()
-        )));
-    }
+    ensure_step!(
+        clr.block123_readouts.len() == 2 && fix_gap >= 9.9,
+        "duplicated 1-2-3 block fixture gap {fix_gap:.3} mm < 10.0 mm (count={})",
+        clr.block123_readouts.len()
+    );
     verify_block123_duplicate_offset_clear(&obs)
 }
 
@@ -455,22 +429,17 @@ pub fn verify_validation_clamp_overhang_error(
             low.contains("nose_overhang") || (low.contains("clamp") && low.contains("strap_length"))
         }
     });
-    if !found {
-        return Err(StepError::Assertion(format!(
-            "expected project validation to report a fixture-clamp-overhang-out-of-range setup error, got: {:?}",
-            report.diagnostics
-        )));
-    }
+    ensure_step!(
+        found,
+        "expected project validation to report a fixture-clamp-overhang-out-of-range setup error, got: {:?}",
+        report.diagnostics
+    );
     Ok(())
 }
 
 pub(super) fn then_validation_reports_clamp_overhang_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_validation_clamp_overhang_error(report)
 }

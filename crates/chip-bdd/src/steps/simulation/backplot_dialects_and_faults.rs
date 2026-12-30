@@ -269,77 +269,67 @@ pub fn verify_single_backplot_dialect_feature(
     expected_tools: &[u32],
     min_sections: usize,
 ) -> Result<(), StepError> {
-    if !obs.parse_diagnostics.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected zero parse diagnostics for dialect feature {feature:?}, got {:?}",
-            obs.parse_diagnostics
-        )));
-    }
+    ensure_step!(
+        obs.parse_diagnostics.is_empty(),
+        "expected zero parse diagnostics for dialect feature {feature:?}, got {:?}",
+        obs.parse_diagnostics
+    );
     match feature {
         BackplotDialectFeature::VerticalPlaneArcs => {
-            if obs.total_segments < 8 {
-                return Err(StepError::Assertion(format!(
-                    "vertical-plane-arcs expected >= 8 segments across G18/G19 arcs, got {}",
-                    obs.total_segments
-                )));
-            }
+            ensure_step!(
+                obs.total_segments >= 8,
+                "vertical-plane-arcs expected >= 8 segments across G18/G19 arcs, got {}",
+                obs.total_segments
+            );
         }
         BackplotDialectFeature::AbsoluteArcCenters => {
-            let expected = expected_arc_sweep_mm.ok_or_else(|| {
-                StepError::MissingState(
-                    "expected_arc_sweep_mm for absolute-arc-centers".to_string(),
-                )
-            })?;
-            if (obs.cutting_distance_mm - expected).abs() > 1.5 {
-                return Err(StepError::Assertion(format!(
-                    "G90.1 absolute-arc-centers cutting distance {:.3} mm differs from expected {:.3} mm",
-                    obs.cutting_distance_mm, expected
-                )));
-            }
+            let expected = require_state!(expected_arc_sweep_mm);
+            ensure_approx_eq!(
+                obs.cutting_distance_mm,
+                expected,
+                1.5,
+                "G90.1 absolute-arc-centers cutting distance {:.3} mm differs from expected {:.3} mm",
+                obs.cutting_distance_mm,
+                expected
+            );
         }
         BackplotDialectFeature::CannedCyclesWithToolChanges => {
             for &t in expected_tools {
-                if !obs.tool_numbers_used.contains(&t) {
-                    return Err(StepError::Assertion(format!(
-                        "canned-cycles-with-tool-changes missing tool T{t} in {:?}",
-                        obs.tool_numbers_used
-                    )));
-                }
+                ensure_step!(
+                    obs.tool_numbers_used.contains(&t),
+                    "canned-cycles-with-tool-changes missing tool T{t} in {:?}",
+                    obs.tool_numbers_used
+                );
             }
-            if obs.section_count < min_sections {
-                return Err(StepError::Assertion(format!(
-                    "canned-cycles-with-tool-changes expected >= {min_sections} tool sections, got {}",
-                    obs.section_count
-                )));
-            }
-            if obs.total_segments < 12 {
-                return Err(StepError::Assertion(format!(
-                    "canned-cycles-with-tool-changes expected >= 12 segments, got {}",
-                    obs.total_segments
-                )));
-            }
+            ensure_step!(
+                obs.section_count >= min_sections,
+                "canned-cycles-with-tool-changes expected >= {min_sections} tool sections, got {}",
+                obs.section_count
+            );
+            ensure_step!(
+                obs.total_segments >= 12,
+                "canned-cycles-with-tool-changes expected >= 12 segments, got {}",
+                obs.total_segments
+            );
         }
         BackplotDialectFeature::HeaderStockToolHints => {
-            if obs.stock_source != BackplotStockSource::HeaderComment {
-                return Err(StepError::Assertion(format!(
-                    "header-stock-tool-hints expected stock_source=HeaderComment, got {:?}",
-                    obs.stock_source
-                )));
-            }
+            ensure_step!(
+                obs.stock_source == BackplotStockSource::HeaderComment,
+                "header-stock-tool-hints expected stock_source=HeaderComment, got {:?}",
+                obs.stock_source
+            );
             for &t in expected_tools {
-                if !obs.header_tool_numbers.contains(&t) {
-                    return Err(StepError::Assertion(format!(
-                        "header-stock-tool-hints missing header tool T{t}; got {:?}",
-                        obs.header_tool_numbers
-                    )));
-                }
+                ensure_step!(
+                    obs.header_tool_numbers.contains(&t),
+                    "header-stock-tool-hints missing header tool T{t}; got {:?}",
+                    obs.header_tool_numbers
+                );
             }
-            if obs.section_count < min_sections {
-                return Err(StepError::Assertion(format!(
-                    "header-stock-tool-hints expected >= {min_sections} sections, got {}",
-                    obs.section_count
-                )));
-            }
+            ensure_step!(
+                obs.section_count >= min_sections,
+                "header-stock-tool-hints expected >= {min_sections} sections, got {}",
+                obs.section_count
+            );
         }
     }
     Ok(())
@@ -349,12 +339,7 @@ fn then_dialect_feature_verified(
     world: &mut BddWorld,
     feature: BackplotDialectFeature,
 ) -> Result<(), StepError> {
-    let obs = world
-        .simulation
-        .backplot
-        .single_observation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
+    let obs = require_state!(world.simulation.backplot.single_observation.as_ref());
     verify_single_backplot_dialect_feature(
         obs,
         feature,
@@ -371,44 +356,38 @@ pub fn verify_extended_backplot_dialects(
     expected_tools: &[u32],
     min_sections: usize,
 ) -> Result<(), StepError> {
-    if obs.stock_source != BackplotStockSource::HeaderComment {
-        return Err(StepError::Assertion(format!(
-            "expected stock resolved from HeaderComment, got {:?}",
-            obs.stock_source
-        )));
-    }
+    ensure_step!(
+        obs.stock_source == BackplotStockSource::HeaderComment,
+        "expected stock resolved from HeaderComment, got {:?}",
+        obs.stock_source
+    );
     for &t in expected_tools {
-        if !obs.header_tool_numbers.contains(&t) {
-            return Err(StepError::Assertion(format!(
-                "expected tool T{t} resolved from HeaderComment; header_tool_numbers={:?}",
-                obs.header_tool_numbers
-            )));
-        }
-        if !obs.tool_numbers_used.contains(&t) {
-            return Err(StepError::Assertion(format!(
-                "expected tool T{t} in tool_numbers_used; got {:?}",
-                obs.tool_numbers_used
-            )));
-        }
+        ensure_step!(
+            obs.header_tool_numbers.contains(&t),
+            "expected tool T{t} resolved from HeaderComment; header_tool_numbers={:?}",
+            obs.header_tool_numbers
+        );
+        ensure_step!(
+            obs.tool_numbers_used.contains(&t),
+            "expected tool T{t} in tool_numbers_used; got {:?}",
+            obs.tool_numbers_used
+        );
     }
-    if obs.section_count < min_sections {
-        return Err(StepError::Assertion(format!(
-            "expected at least {min_sections} tool sections across M6 switches, got {}",
-            obs.section_count
-        )));
-    }
-    if obs.total_segments < 20 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 20 simulated segments across arcs/canned cycles/multi-tool changes, got {}",
-            obs.total_segments
-        )));
-    }
-    if !obs.parse_diagnostics.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected zero parse diagnostics for valid extended dialect program, got {:?}",
-            obs.parse_diagnostics
-        )));
-    }
+    ensure_step!(
+        obs.section_count >= min_sections,
+        "expected at least {min_sections} tool sections across M6 switches, got {}",
+        obs.section_count
+    );
+    ensure_step!(
+        obs.total_segments >= 20,
+        "expected >= 20 simulated segments across arcs/canned cycles/multi-tool changes, got {}",
+        obs.total_segments
+    );
+    ensure_step!(
+        obs.parse_diagnostics.is_empty(),
+        "expected zero parse diagnostics for valid extended dialect program, got {:?}",
+        obs.parse_diagnostics
+    );
     Ok(())
 }
 
@@ -477,12 +456,7 @@ fn then_syntax_fault_reported_on_line(
 ) -> Result<(), StepError> {
     let fault: BackplotSyntaxFault = args.param("fault")?;
     let line = args.usize("line")?;
-    let obs = world
-        .simulation
-        .backplot
-        .single_observation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
+    let obs = require_state!(world.simulation.backplot.single_observation.as_ref());
     let (kind, severity) = syntax_fault_spec(fault);
     verify_single_backplot_parse_diagnostic(obs, line, kind, severity)
 }
@@ -583,12 +557,7 @@ fn then_modal_safety_fault_reported_on_line(
 ) -> Result<(), StepError> {
     let fault: BackplotModalSafetyFault = args.param("fault")?;
     let line = args.usize("line")?;
-    let obs = world
-        .simulation
-        .backplot
-        .single_observation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
+    let obs = require_state!(world.simulation.backplot.single_observation.as_ref());
     let (kind, severity) = modal_safety_fault_spec(fault);
     verify_single_backplot_parse_diagnostic(obs, line, kind, severity)
 }
@@ -601,26 +570,24 @@ pub fn verify_single_backplot_parse_diagnostic(
     expected_kind: ParseDiagnosticKind,
     expected_severity: ParseSeverity,
 ) -> Result<(), StepError> {
-    if expected_severity == ParseSeverity::Error && obs.passed {
-        return Err(StepError::Assertion(format!(
-            "error-severity parse diagnostic {expected_kind:?} on line {expected_line} must not report passed=true"
-        )));
-    }
+    ensure_step!(
+        !(expected_severity == ParseSeverity::Error && obs.passed),
+        "error-severity parse diagnostic {expected_kind:?} on line {expected_line} must not report passed=true"
+    );
     let matched = obs.parse_diagnostics.iter().any(|d| {
         d.line == expected_line
             && d.kind == expected_kind
             && d.severity == expected_severity
             && !d.message.trim().is_empty()
     });
-    if !matched {
-        return Err(StepError::Assertion(format!(
-            "missing expected parse diagnostic ({expected_line}, {expected_kind:?}, {expected_severity:?}); got {:?}",
-            obs.parse_diagnostics
-                .iter()
-                .map(|d| (d.line, d.kind, d.severity))
-                .collect::<Vec<_>>()
-        )));
-    }
+    ensure_step!(
+        matched,
+        "missing expected parse diagnostic ({expected_line}, {expected_kind:?}, {expected_severity:?}); got {:?}",
+        obs.parse_diagnostics
+            .iter()
+            .map(|d| (d.line, d.kind, d.severity))
+            .collect::<Vec<_>>()
+    );
     Ok(())
 }
 
@@ -630,31 +597,28 @@ pub fn verify_extended_backplot_fault_diagnostics(
     obs: &BackplotRunObservation,
     expected: &[(usize, ParseDiagnosticKind)],
 ) -> Result<(), StepError> {
-    if expected.is_empty() {
-        return Err(StepError::Assertion(
-            "expected fault list must not be empty".to_string(),
-        ));
-    }
-    if obs.passed {
-        return Err(StepError::Assertion(
-            "faulty G-code program must not report passed=true".to_string(),
-        ));
-    }
+    ensure_step!(
+        !expected.is_empty(),
+        "expected fault list must not be empty"
+    );
+    ensure_step!(
+        !obs.passed,
+        "faulty G-code program must not report passed=true"
+    );
     for &(line, kind) in expected {
         let matched = obs
             .parse_diagnostics
             .iter()
             .any(|d| d.line == line && d.kind == kind && !d.message.trim().is_empty());
-        if !matched {
-            return Err(StepError::Assertion(format!(
-                "missing expected parse diagnostic {:?} on line {line}; got {:?}",
-                kind,
-                obs.parse_diagnostics
-                    .iter()
-                    .map(|d| (d.line, d.kind, d.severity))
-                    .collect::<Vec<_>>()
-            )));
-        }
+        ensure_step!(
+            matched,
+            "missing expected parse diagnostic {:?} on line {line}; got {:?}",
+            kind,
+            obs.parse_diagnostics
+                .iter()
+                .map(|d| (d.line, d.kind, d.severity))
+                .collect::<Vec<_>>()
+        );
     }
     Ok(())
 }
@@ -675,12 +639,7 @@ pub(crate) fn given_gcode_oversized_file_on_disk(world: &mut BddWorld) -> Result
 }
 
 pub(crate) fn when_attempt_open_invalid_gcode_file(world: &mut BddWorld) -> Result<(), StepError> {
-    let path = world
-        .simulation
-        .backplot
-        .oversized_gcode_file
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("oversized G-code temp file".to_string()))?
+    let path = require_state!(world.simulation.backplot.oversized_gcode_file.as_ref())
         .path
         .clone();
 
@@ -692,21 +651,18 @@ pub(crate) fn when_attempt_open_invalid_gcode_file(world: &mut BddWorld) -> Resu
 
 /// Verifies that opening an oversized G-code file was rejected with a clear safety-limit error.
 pub fn verify_oversized_gcode_rejected(open_err: Option<&str>) -> Result<(), StepError> {
-    let err = open_err.ok_or_else(|| {
-        StepError::Assertion(
-            "expected oversized G-code file to be rejected, but open succeeded".to_string(),
-        )
-    })?;
+    let err = require_step!(
+        open_err,
+        "expected oversized G-code file to be rejected, but open succeeded"
+    );
     let lower = err.to_ascii_lowercase();
-    if !(lower.contains("limit")
-        || lower.contains("exceed")
-        || lower.contains("input_bytes")
-        || lower.contains("too large"))
-    {
-        return Err(StepError::Assertion(format!(
-            "oversized G-code rejection error is not clear: '{err}'"
-        )));
-    }
+    ensure_step!(
+        lower.contains("limit")
+            || lower.contains("exceed")
+            || lower.contains("input_bytes")
+            || lower.contains("too large"),
+        "oversized G-code rejection error is not clear: '{err}'"
+    );
     Ok(())
 }
 
@@ -779,39 +735,30 @@ pub fn verify_r_mode_minor_major_arc_sweep(
     expected_cut_mm: f64,
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    if !obs.parse_diagnostics.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "valid minor/major R-mode arcs produced unexpected parse diagnostics: {:?}",
-            obs.parse_diagnostics
-        )));
-    }
-    if obs.total_segments < 6 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 6 segments for minor/major R-mode arc program, got {}",
-            obs.total_segments
-        )));
-    }
-    if (obs.cutting_distance_mm - expected_cut_mm).abs() > tol_mm {
-        return Err(StepError::Assertion(format!(
-            "R-mode minor/major arc cutting distance {:.3} mm differs from analytical sweep {:.3} mm (tol {tol_mm} mm)",
-            obs.cutting_distance_mm, expected_cut_mm
-        )));
-    }
+    ensure_step!(
+        obs.parse_diagnostics.is_empty(),
+        "valid minor/major R-mode arcs produced unexpected parse diagnostics: {:?}",
+        obs.parse_diagnostics
+    );
+    ensure_step!(
+        obs.total_segments >= 6,
+        "expected >= 6 segments for minor/major R-mode arc program, got {}",
+        obs.total_segments
+    );
+    ensure_approx_eq!(
+        obs.cutting_distance_mm,
+        expected_cut_mm,
+        tol_mm,
+        "R-mode minor/major arc cutting distance {:.3} mm differs from analytical sweep {:.3} mm (tol {tol_mm} mm)",
+        obs.cutting_distance_mm,
+        expected_cut_mm
+    );
     Ok(())
 }
 
 fn then_minor_and_major_r_arcs_swept_accurately(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .simulation
-        .backplot
-        .single_observation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
-    let expected = world
-        .simulation
-        .backplot
-        .expected_arc_sweep_mm
-        .ok_or_else(|| StepError::MissingState("expected_arc_sweep_mm".to_string()))?;
+    let obs = require_state!(world.simulation.backplot.single_observation.as_ref());
+    let expected = require_state!(world.simulation.backplot.expected_arc_sweep_mm);
     verify_r_mode_minor_major_arc_sweep(obs, expected, 1.5)
 }
 
@@ -865,55 +812,44 @@ pub fn verify_invalid_r_arc_diagnostics(
     full_circle_line: usize,
     expected_lines: &[usize],
 ) -> Result<(), StepError> {
-    if obs.passed {
-        return Err(StepError::Assertion(
-            "invalid R-mode arc program must not report passed=true".to_string(),
-        ));
-    }
+    ensure_step!(
+        !obs.passed,
+        "invalid R-mode arc program must not report passed=true"
+    );
     let has_chord = obs.parse_diagnostics.iter().any(|d| {
         d.line == oversized_chord_line
             && d.kind == ParseDiagnosticKind::MalformedArc
             && d.message.to_ascii_lowercase().contains("chord")
     });
-    if !has_chord {
-        return Err(StepError::Assertion(format!(
-            "missing oversized-chord MalformedArc diagnostic on line {oversized_chord_line}; got {:?}",
-            obs.parse_diagnostics
-        )));
-    }
+    ensure_step!(
+        has_chord,
+        "missing oversized-chord MalformedArc diagnostic on line {oversized_chord_line}; got {:?}",
+        obs.parse_diagnostics
+    );
     let has_full = obs.parse_diagnostics.iter().any(|d| {
         d.line == full_circle_line
             && d.kind == ParseDiagnosticKind::MalformedArc
             && (d.message.to_ascii_lowercase().contains("full") || d.message.contains("360"))
     });
-    if !has_full {
-        return Err(StepError::Assertion(format!(
-            "missing full-circle R-mode MalformedArc diagnostic on line {full_circle_line}; got {:?}",
-            obs.parse_diagnostics
-        )));
-    }
+    ensure_step!(
+        has_full,
+        "missing full-circle R-mode MalformedArc diagnostic on line {full_circle_line}; got {:?}",
+        obs.parse_diagnostics
+    );
     for &line in expected_lines {
-        if !obs
-            .parse_diagnostics
-            .iter()
-            .any(|d| d.line == line && d.kind == ParseDiagnosticKind::MalformedArc)
-        {
-            return Err(StepError::Assertion(format!(
-                "missing MalformedArc diagnostic on line {line}; got {:?}",
-                obs.parse_diagnostics
-            )));
-        }
+        ensure_step!(
+            obs.parse_diagnostics
+                .iter()
+                .any(|d| d.line == line && d.kind == ParseDiagnosticKind::MalformedArc),
+            "missing MalformedArc diagnostic on line {line}; got {:?}",
+            obs.parse_diagnostics
+        );
     }
     Ok(())
 }
 
 fn then_invalid_r_arc_diagnostics_reported(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .simulation
-        .backplot
-        .single_observation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
+    let obs = require_state!(world.simulation.backplot.single_observation.as_ref());
     verify_invalid_r_arc_diagnostics(
         obs,
         6,
@@ -968,33 +904,25 @@ pub fn verify_incremental_g91_positioning(
     expected_cut_mm: f64,
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    if !obs.parse_diagnostics.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "valid G91 incremental program produced unexpected parse diagnostics: {:?}",
-            obs.parse_diagnostics
-        )));
-    }
-    if (obs.cutting_distance_mm - expected_cut_mm).abs() > tol_mm {
-        return Err(StepError::Assertion(format!(
-            "G91 incremental cutting distance {:.3} mm differs from expected {:.3} mm (tol {tol_mm} mm)",
-            obs.cutting_distance_mm, expected_cut_mm
-        )));
-    }
+    ensure_step!(
+        obs.parse_diagnostics.is_empty(),
+        "valid G91 incremental program produced unexpected parse diagnostics: {:?}",
+        obs.parse_diagnostics
+    );
+    ensure_approx_eq!(
+        obs.cutting_distance_mm,
+        expected_cut_mm,
+        tol_mm,
+        "G91 incremental cutting distance {:.3} mm differs from expected {:.3} mm (tol {tol_mm} mm)",
+        obs.cutting_distance_mm,
+        expected_cut_mm
+    );
     Ok(())
 }
 
 fn then_incremental_g91_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .simulation
-        .backplot
-        .single_observation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
-    let expected = world
-        .simulation
-        .backplot
-        .expected_inc_rotary_cut_mm
-        .ok_or_else(|| StepError::MissingState("expected_inc_rotary_cut_mm".to_string()))?;
+    let obs = require_state!(world.simulation.backplot.single_observation.as_ref());
+    let expected = require_state!(world.simulation.backplot.expected_inc_rotary_cut_mm);
     verify_incremental_g91_positioning(obs, expected, 1.0)
 }
 
@@ -1045,45 +973,32 @@ pub fn verify_incremental_and_g93_rotary(
     min_expected_cut_mm: f64,
     min_expected_time_sec: f64,
 ) -> Result<(), StepError> {
-    if obs.detected_rotary_axis != Some('A') {
-        return Err(StepError::Assertion(format!(
-            "expected detected_rotary_axis == Some('A'), got {:?}",
-            obs.detected_rotary_axis
-        )));
-    }
-    if !obs.parse_diagnostics.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "valid G91/G93 rotary program produced unexpected parse diagnostics: {:?}",
-            obs.parse_diagnostics
-        )));
-    }
-    if !obs.total_time_sec.is_finite() || obs.total_time_sec < min_expected_time_sec {
-        return Err(StepError::Assertion(format!(
-            "G93 inverse-time rotary cycle time {:.3} s must be finite and >= {min_expected_time_sec:.2} s",
-            obs.total_time_sec
-        )));
-    }
-    if obs.cutting_distance_mm < min_expected_cut_mm - 0.5 {
-        return Err(StepError::Assertion(format!(
-            "G91/G93 cutting distance {:.3} mm below expected >= {min_expected_cut_mm:.3} mm",
-            obs.cutting_distance_mm
-        )));
-    }
+    ensure_step!(
+        obs.detected_rotary_axis == Some('A'),
+        "expected detected_rotary_axis == Some('A'), got {:?}",
+        obs.detected_rotary_axis
+    );
+    ensure_step!(
+        obs.parse_diagnostics.is_empty(),
+        "valid G91/G93 rotary program produced unexpected parse diagnostics: {:?}",
+        obs.parse_diagnostics
+    );
+    ensure_step!(
+        obs.total_time_sec.is_finite() && obs.total_time_sec >= min_expected_time_sec,
+        "G93 inverse-time rotary cycle time {:.3} s must be finite and >= {min_expected_time_sec:.2} s",
+        obs.total_time_sec
+    );
+    ensure_step!(
+        obs.cutting_distance_mm >= min_expected_cut_mm - 0.5,
+        "G91/G93 cutting distance {:.3} mm below expected >= {min_expected_cut_mm:.3} mm",
+        obs.cutting_distance_mm
+    );
     Ok(())
 }
 
 fn then_inverse_time_g93_rotary_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .simulation
-        .backplot
-        .single_observation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
-    let min_cut = world
-        .simulation
-        .backplot
-        .expected_inc_rotary_cut_mm
-        .ok_or_else(|| StepError::MissingState("expected_inc_rotary_cut_mm".to_string()))?;
+    let obs = require_state!(world.simulation.backplot.single_observation.as_ref());
+    let min_cut = require_state!(world.simulation.backplot.expected_inc_rotary_cut_mm);
     // F12.0 in G93 alone contributes 60/12 = 5.0 sec.
     verify_incremental_and_g93_rotary(obs, min_cut, 4.5)
 }
@@ -1197,44 +1112,43 @@ pub fn verify_fusion_inch_headers(
     expected_fusion_stock_mm: [f64; 3],
     expected_fusion_tools_mm: &[(u32, f64)],
 ) -> Result<(), StepError> {
-    if fusion_obs.initial_units != UnitsFallback::Inches {
-        return Err(StepError::Assertion(format!(
-            "Fusion inch header program expected Inches, got {:?}",
-            fusion_obs.initial_units
-        )));
-    }
-    if fusion_obs.stock_source != BackplotStockSource::HeaderComment
-        || fusion_obs.stock_kind != "box"
-    {
-        return Err(StepError::Assertion(format!(
-            "Fusion inch stock expected HeaderComment/box, got {:?}/{}",
-            fusion_obs.stock_source, fusion_obs.stock_kind
-        )));
-    }
+    ensure_step!(
+        fusion_obs.initial_units == UnitsFallback::Inches,
+        "Fusion inch header program expected Inches, got {:?}",
+        fusion_obs.initial_units
+    );
+    ensure_step!(
+        fusion_obs.stock_source == BackplotStockSource::HeaderComment
+            && fusion_obs.stock_kind == "box",
+        "Fusion inch stock expected HeaderComment/box, got {:?}/{}",
+        fusion_obs.stock_source,
+        fusion_obs.stock_kind
+    );
     for (idx, (&actual, &exp)) in fusion_obs
         .stock_size_mm
         .iter()
         .zip(expected_fusion_stock_mm.iter())
         .enumerate()
     {
-        if (actual - exp).abs() > 0.1 {
-            return Err(StepError::Assertion(format!(
-                "Fusion inch stock axis {idx}: got {actual:.3} mm, expected {exp:.3} mm"
-            )));
-        }
+        ensure_approx_eq!(
+            actual,
+            exp,
+            0.1,
+            "Fusion inch stock axis {idx}: got {actual:.3} mm, expected {exp:.3} mm"
+        );
     }
     for &(tn, exp_dia) in expected_fusion_tools_mm {
-        let Some(&actual_dia) = fusion_obs.header_tool_diameters_mm.get(&tn) else {
-            return Err(StepError::Assertion(format!(
-                "missing Fusion header tool T{tn}; got {:?}",
-                fusion_obs.header_tool_diameters_mm
-            )));
-        };
-        if (actual_dia - exp_dia).abs() > 0.05 {
-            return Err(StepError::Assertion(format!(
-                "Fusion inch tool T{tn} diameter {actual_dia:.3} mm differs from expected {exp_dia:.3} mm"
-            )));
-        }
+        let &actual_dia = require_step!(
+            fusion_obs.header_tool_diameters_mm.get(&tn),
+            "missing Fusion header tool T{tn}; got {:?}",
+            fusion_obs.header_tool_diameters_mm
+        );
+        ensure_approx_eq!(
+            actual_dia,
+            exp_dia,
+            0.05,
+            "Fusion inch tool T{tn} diameter {actual_dia:.3} mm differs from expected {exp_dia:.3} mm"
+        );
     }
     Ok(())
 }
@@ -1245,29 +1159,25 @@ pub fn verify_cylindrical_rotary_headers(
     expected_cyl_diameter_mm: f64,
     expected_cyl_length_mm: f64,
 ) -> Result<(), StepError> {
-    if cyl_obs.stock_source != BackplotStockSource::HeaderComment
-        || cyl_obs.stock_kind != "cylinder"
-    {
-        return Err(StepError::Assertion(format!(
-            "cylindrical rotary header expected HeaderComment/cylinder, got {:?}/{}",
-            cyl_obs.stock_source, cyl_obs.stock_kind
-        )));
-    }
-    if cyl_obs.stock_rotary_axis != Some('A') {
-        return Err(StepError::Assertion(format!(
-            "cylindrical rotary header expected stock_rotary_axis == Some('A'), got {:?}",
-            cyl_obs.stock_rotary_axis
-        )));
-    }
+    ensure_step!(
+        cyl_obs.stock_source == BackplotStockSource::HeaderComment
+            && cyl_obs.stock_kind == "cylinder",
+        "cylindrical rotary header expected HeaderComment/cylinder, got {:?}/{}",
+        cyl_obs.stock_source,
+        cyl_obs.stock_kind
+    );
+    ensure_step!(
+        cyl_obs.stock_rotary_axis == Some('A'),
+        "cylindrical rotary header expected stock_rotary_axis == Some('A'), got {:?}",
+        cyl_obs.stock_rotary_axis
+    );
     let cyl_sz = cyl_obs.stock_size_mm;
-    if (cyl_sz[0] - expected_cyl_length_mm).abs() > 0.1
-        || (cyl_sz[1] - expected_cyl_diameter_mm).abs() > 0.1
-        || (cyl_sz[2] - expected_cyl_diameter_mm).abs() > 0.1
-    {
-        return Err(StepError::Assertion(format!(
-            "cylindrical stock size {cyl_sz:?} differs from expected L={expected_cyl_length_mm:.2}, D={expected_cyl_diameter_mm:.2}"
-        )));
-    }
+    ensure_step!(
+        (cyl_sz[0] - expected_cyl_length_mm).abs() <= 0.1
+            && (cyl_sz[1] - expected_cyl_diameter_mm).abs() <= 0.1
+            && (cyl_sz[2] - expected_cyl_diameter_mm).abs() <= 0.1,
+        "cylindrical stock size {cyl_sz:?} differs from expected L={expected_cyl_length_mm:.2}, D={expected_cyl_diameter_mm:.2}"
+    );
     Ok(())
 }
 
@@ -1290,17 +1200,8 @@ pub fn verify_fusion_inch_and_cylindrical_headers(
 }
 
 fn then_fusion_inch_headers_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .simulation
-        .backplot
-        .single_observation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
-    let exp_box = world
-        .simulation
-        .backplot
-        .expected_fusion_stock_mm
-        .ok_or_else(|| StepError::MissingState("expected_fusion_stock_mm".to_string()))?;
+    let obs = require_state!(world.simulation.backplot.single_observation.as_ref());
+    let exp_box = require_state!(world.simulation.backplot.expected_fusion_stock_mm);
     verify_fusion_inch_headers(
         obs,
         exp_box,
@@ -1309,17 +1210,8 @@ fn then_fusion_inch_headers_verified(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 fn then_cylindrical_rotary_headers_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .simulation
-        .backplot
-        .single_observation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
-    let (exp_d, exp_l) = world
-        .simulation
-        .backplot
-        .expected_cyl_stock_dims_mm
-        .ok_or_else(|| StepError::MissingState("expected_cyl_stock_dims_mm".to_string()))?;
+    let obs = require_state!(world.simulation.backplot.single_observation.as_ref());
+    let (exp_d, exp_l) = require_state!(world.simulation.backplot.expected_cyl_stock_dims_mm);
     verify_cylindrical_rotary_headers(obs, exp_d, exp_l)
 }
 
@@ -1437,24 +1329,26 @@ pub fn verify_g98_vs_g99_retract_planes(
     g98_obs: &BackplotRunObservation,
     g99_obs: &BackplotRunObservation,
 ) -> Result<(), StepError> {
-    if !g98_obs.parse_diagnostics.is_empty() || !g99_obs.parse_diagnostics.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "valid G98/G99 canned cycles produced parse diagnostics: g98={:?}, g99={:?}",
-            g98_obs.parse_diagnostics, g99_obs.parse_diagnostics
-        )));
-    }
-    if g98_obs.rapid_distance_mm <= g99_obs.rapid_distance_mm + 10.0 {
-        return Err(StepError::Assertion(format!(
-            "G98 initial-plane rapid travel ({:.2} mm) must exceed G99 R-plane rapid travel ({:.2} mm) by > 10 mm",
-            g98_obs.rapid_distance_mm, g99_obs.rapid_distance_mm
-        )));
-    }
-    if (g98_obs.cutting_distance_mm - g99_obs.cutting_distance_mm).abs() > 0.5 {
-        return Err(StepError::Assertion(format!(
-            "G98 ({:.2} mm) and G99 ({:.2} mm) should share identical cutting feed distance",
-            g98_obs.cutting_distance_mm, g99_obs.cutting_distance_mm
-        )));
-    }
+    ensure_step!(
+        g98_obs.parse_diagnostics.is_empty() && g99_obs.parse_diagnostics.is_empty(),
+        "valid G98/G99 canned cycles produced parse diagnostics: g98={:?}, g99={:?}",
+        g98_obs.parse_diagnostics,
+        g99_obs.parse_diagnostics
+    );
+    ensure_step!(
+        g98_obs.rapid_distance_mm > g99_obs.rapid_distance_mm + 10.0,
+        "G98 initial-plane rapid travel ({:.2} mm) must exceed G99 R-plane rapid travel ({:.2} mm) by > 10 mm",
+        g98_obs.rapid_distance_mm,
+        g99_obs.rapid_distance_mm
+    );
+    ensure_approx_eq!(
+        g98_obs.cutting_distance_mm,
+        g99_obs.cutting_distance_mm,
+        0.5,
+        "G98 ({:.2} mm) and G99 ({:.2} mm) should share identical cutting feed distance",
+        g98_obs.cutting_distance_mm,
+        g99_obs.cutting_distance_mm
+    );
     Ok(())
 }
 
@@ -1469,12 +1363,7 @@ fn then_g98_and_g99_retract_planes_verified(world: &mut BddWorld) -> Result<(), 
 }
 
 fn then_malformed_canned_cycles_reported(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .simulation
-        .backplot
-        .single_observation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("malformed canned-cycle observation".to_string()))?;
+    let obs = require_state!(world.simulation.backplot.single_observation.as_ref());
     verify_extended_backplot_fault_diagnostics(
         obs,
         &world.simulation.backplot.expected_canned_faults,
@@ -1522,16 +1411,14 @@ pub fn verify_hazardous_controller_codes(
     obs: &BackplotRunObservation,
     expected_line_codes: &[(usize, &str)],
 ) -> Result<(), StepError> {
-    if expected_line_codes.is_empty() {
-        return Err(StepError::Assertion(
-            "expected hazardous code list must not be empty".to_string(),
-        ));
-    }
-    if obs.passed {
-        return Err(StepError::Assertion(
-            "program with hazardous controller codes must not report passed=true".to_string(),
-        ));
-    }
+    ensure_step!(
+        !expected_line_codes.is_empty(),
+        "expected hazardous code list must not be empty"
+    );
+    ensure_step!(
+        !obs.passed,
+        "program with hazardous controller codes must not report passed=true"
+    );
     for &(line, code) in expected_line_codes {
         let matched = obs.parse_diagnostics.iter().any(|d| {
             d.line == line
@@ -1539,15 +1426,14 @@ pub fn verify_hazardous_controller_codes(
                 && d.code.as_deref() == Some(code)
                 && !d.message.trim().is_empty()
         });
-        if !matched {
-            return Err(StepError::Assertion(format!(
-                "missing UnsupportedCode diagnostic for {code} on line {line}; got {:?}",
-                obs.parse_diagnostics
-                    .iter()
-                    .map(|d| (d.line, d.kind, d.code.as_deref()))
-                    .collect::<Vec<_>>()
-            )));
-        }
+        ensure_step!(
+            matched,
+            "missing UnsupportedCode diagnostic for {code} on line {line}; got {:?}",
+            obs.parse_diagnostics
+                .iter()
+                .map(|d| (d.line, d.kind, d.code.as_deref()))
+                .collect::<Vec<_>>()
+        );
     }
     Ok(())
 }
@@ -1556,12 +1442,7 @@ fn then_single_hazardous_controller_code_reported(
     world: &mut BddWorld,
     hazard: HazardousControllerCodeKind,
 ) -> Result<(), StepError> {
-    let obs = world
-        .simulation
-        .backplot
-        .single_observation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
+    let obs = require_state!(world.simulation.backplot.single_observation.as_ref());
     let (_, expected_code) = hazardous_code_spec(hazard);
     verify_hazardous_controller_codes(obs, &[(2, expected_code)])
 }

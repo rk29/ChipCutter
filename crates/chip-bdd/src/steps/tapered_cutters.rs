@@ -287,12 +287,11 @@ pub fn verify_tool_is_tapered_ball(tool: &Tool) -> Result<(), StepError> {
 #[cfg(test)]
 pub fn verify_tool_tip_diameter(tool: &Tool, expected_tip_mm: f64) -> Result<(), StepError> {
     let actual = tool.geometry.tip_diameter_mm();
-    if !actual.is_finite() || (actual - expected_tip_mm).abs() > 0.02 {
-        return Err(StepError::Assertion(format!(
-            "tool '{}' tip diameter {actual:.4} mm does not match expected {expected_tip_mm:.4} mm",
-            tool.name
-        )));
-    }
+    ensure_step!(
+        actual.is_finite() && (actual - expected_tip_mm).abs() <= 0.02,
+        "tool '{}' tip diameter {actual:.4} mm does not match expected {expected_tip_mm:.4} mm",
+        tool.name
+    );
     Ok(())
 }
 
@@ -309,12 +308,11 @@ pub fn verify_tool_taper_angle(tool: &Tool, expected_deg: f64) -> Result<(), Ste
             )));
         }
     };
-    if !actual.is_finite() || (actual - expected_deg).abs() > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "tool '{}' taper angle {actual:.4} deg does not match expected {expected_deg:.4} deg",
-            tool.name
-        )));
-    }
+    ensure_step!(
+        actual.is_finite() && (actual - expected_deg).abs() <= 0.05,
+        "tool '{}' taper angle {actual:.4} deg does not match expected {expected_deg:.4} deg",
+        tool.name
+    );
     Ok(())
 }
 
@@ -325,38 +323,35 @@ pub fn verify_tapered_ball_derived_upper_diameter(
 ) -> Result<(), StepError> {
     let shank_mm = tool.geometry.shank_diameter_mm();
     let upper_mm = tool.geometry.max_cutting_diameter_mm();
-    if !upper_mm.is_finite() || upper_mm <= expected_tip_mm + 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "derived upper cutting diameter {upper_mm:.4} mm does not exceed tip diameter {expected_tip_mm:.4} mm"
-        )));
-    }
-    if upper_mm > shank_mm + 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "derived upper cutting diameter {upper_mm:.4} mm exceeds shank diameter {shank_mm:.4} mm"
-        )));
-    }
+    ensure_step!(
+        upper_mm.is_finite() && upper_mm > expected_tip_mm + 1e-4,
+        "derived upper cutting diameter {upper_mm:.4} mm does not exceed tip diameter {expected_tip_mm:.4} mm"
+    );
+    ensure_step!(
+        upper_mm <= shank_mm + 1e-4,
+        "derived upper cutting diameter {upper_mm:.4} mm exceeds shank diameter {shank_mm:.4} mm"
+    );
     Ok(())
 }
 
 fn then_added_tool_is_tapered_ball(world: &mut BddWorld) -> Result<(), StepError> {
-    let tool_id = world
-        .tapered_cutters
-        .added_tool
-        .as_ref()
-        .map(|t| t.id.0.clone())
-        .ok_or_else(|| StepError::MissingState("p49.added_tool".to_string()))?;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[]))?
-        .map_err(|e| {
-            StepError::Assertion(format!("query_tool_profile('{tool_id}') failed: {e}"))
-        })?;
+    let tool_id = require_state!(
+        world
+            .tapered_cutters
+            .added_tool
+            .as_ref()
+            .map(|t| t.id.0.clone())
+    );
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[]))?,
+        "query_tool_profile('{tool_id}') failed"
+    );
     world.record_observation("tool_profile.kind", rep.cutter_kind.label());
-    if rep.cutter_kind != CutterKind::TaperedBallEndmill {
-        return Err(StepError::Assertion(format!(
-            "expected TaperedBallEndmill, got {}",
-            rep.cutter_kind.label()
-        )));
-    }
+    ensure_step!(
+        rep.cutter_kind == CutterKind::TaperedBallEndmill,
+        "expected TaperedBallEndmill, got {}",
+        rep.cutter_kind.label()
+    );
     Ok(())
 }
 
@@ -365,55 +360,52 @@ fn then_added_tool_has_tip_diameter(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let tip_dia = args.var_num("tip_dia")?;
-    let tool_id = world
-        .tapered_cutters
-        .added_tool
-        .as_ref()
-        .map(|t| t.id.0.clone())
-        .ok_or_else(|| StepError::MissingState("p49.added_tool".to_string()))?;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[]))?
-        .map_err(|e| {
-            StepError::Assertion(format!("query_tool_profile('{tool_id}') failed: {e}"))
-        })?;
+    let tool_id = require_state!(
+        world
+            .tapered_cutters
+            .added_tool
+            .as_ref()
+            .map(|t| t.id.0.clone())
+    );
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[]))?,
+        "query_tool_profile('{tool_id}') failed"
+    );
     let actual = rep.tip_diameter_mm.unwrap_or(rep.cutting_diameter_mm);
     world.record_observation("tool_profile.tip_diameter_mm", format!("{actual:.4}"));
-    if !actual.is_finite() || (actual - tip_dia).abs() > 0.02 {
-        return Err(StepError::Assertion(format!(
-            "tool '{}' tip diameter {actual:.4} mm does not match expected {tip_dia:.4} mm",
-            rep.tool_name
-        )));
-    }
+    ensure_step!(
+        actual.is_finite() && (actual - tip_dia).abs() <= 0.02,
+        "tool '{}' tip diameter {actual:.4} mm does not match expected {tip_dia:.4} mm",
+        rep.tool_name
+    );
     Ok(())
 }
 
 fn then_added_tool_has_taper_angle(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let taper_deg = args.var_num("taper_deg")?;
-    let tool_id = world
-        .tapered_cutters
-        .added_tool
-        .as_ref()
-        .map(|t| t.id.0.clone())
-        .ok_or_else(|| StepError::MissingState("p49.added_tool".to_string()))?;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[]))?
-        .map_err(|e| {
-            StepError::Assertion(format!("query_tool_profile('{tool_id}') failed: {e}"))
-        })?;
-    let actual = rep.taper_half_angle_deg.ok_or_else(|| {
-        StepError::Assertion(format!(
-            "tool '{}' ({}) missing taper_half_angle_deg",
-            rep.tool_name,
-            rep.cutter_kind.label()
-        ))
-    })?;
+    let tool_id = require_state!(
+        world
+            .tapered_cutters
+            .added_tool
+            .as_ref()
+            .map(|t| t.id.0.clone())
+    );
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[]))?,
+        "query_tool_profile('{tool_id}') failed"
+    );
+    let actual = require_step!(
+        rep.taper_half_angle_deg,
+        "tool '{}' ({}) missing taper_half_angle_deg",
+        rep.tool_name,
+        rep.cutter_kind.label()
+    );
     world.record_observation("tool_profile.taper_half_angle_deg", format!("{actual:.4}"));
-    if !actual.is_finite() || (actual - taper_deg).abs() > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "tool '{}' taper angle {actual:.4} deg does not match expected {taper_deg:.4} deg",
-            rep.tool_name
-        )));
-    }
+    ensure_step!(
+        actual.is_finite() && (actual - taper_deg).abs() <= 0.05,
+        "tool '{}' taper angle {actual:.4} deg does not match expected {taper_deg:.4} deg",
+        rep.tool_name
+    );
     Ok(())
 }
 
@@ -422,33 +414,32 @@ fn then_added_tool_derived_upper_diameter_valid(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let tip_dia = args.var_num("tip_dia")?;
-    let tool_id = world
-        .tapered_cutters
-        .added_tool
-        .as_ref()
-        .map(|t| t.id.0.clone())
-        .ok_or_else(|| StepError::MissingState("p49.added_tool".to_string()))?;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[5.0]))?
-        .map_err(|e| {
-            StepError::Assertion(format!("query_tool_profile('{tool_id}') failed: {e}"))
-        })?;
+    let tool_id = require_state!(
+        world
+            .tapered_cutters
+            .added_tool
+            .as_ref()
+            .map(|t| t.id.0.clone())
+    );
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[5.0]))?,
+        "query_tool_profile('{tool_id}') failed"
+    );
     world.record_observation(
         "tool_profile.upper_diameter_mm",
         format!("{:.4}", rep.upper_diameter_mm),
     );
-    if !rep.upper_diameter_mm.is_finite() || rep.upper_diameter_mm <= tip_dia + 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "derived upper cutting diameter {:.4} mm does not exceed tip diameter {tip_dia:.4} mm",
-            rep.upper_diameter_mm
-        )));
-    }
-    if rep.upper_diameter_mm > rep.shank_diameter_mm + 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "derived upper cutting diameter {:.4} mm exceeds shank diameter {:.4} mm",
-            rep.upper_diameter_mm, rep.shank_diameter_mm
-        )));
-    }
+    ensure_step!(
+        rep.upper_diameter_mm.is_finite() && rep.upper_diameter_mm > tip_dia + 1e-4,
+        "derived upper cutting diameter {:.4} mm does not exceed tip diameter {tip_dia:.4} mm",
+        rep.upper_diameter_mm
+    );
+    ensure_step!(
+        rep.upper_diameter_mm <= rep.shank_diameter_mm + 1e-4,
+        "derived upper cutting diameter {:.4} mm exceeds shank diameter {:.4} mm",
+        rep.upper_diameter_mm,
+        rep.shank_diameter_mm
+    );
     Ok(())
 }
 
@@ -487,16 +478,14 @@ pub fn verify_tapered_ball_fault_rejected(
     rej: &P49ToolRejectOutcome,
     fault: TaperedBallFault,
 ) -> Result<(), StepError> {
-    if !rej.rejected {
-        return Err(StepError::Assertion(format!(
-            "invalid tapered ball-nose cutter ({fault:?}) was unexpectedly accepted"
-        )));
-    }
-    if !rej.tool_count_unchanged {
-        return Err(StepError::Assertion(format!(
-            "rejected tapered ball-nose cutter ({fault:?}) mutated project tool list"
-        )));
-    }
+    ensure_step!(
+        rej.rejected,
+        "invalid tapered ball-nose cutter ({fault:?}) was unexpectedly accepted"
+    );
+    ensure_step!(
+        rej.tool_count_unchanged,
+        "rejected tapered ball-nose cutter ({fault:?}) mutated project tool list"
+    );
     let low = rej.error_message.to_ascii_lowercase();
     let matches_reason = match fault {
         TaperedBallFault::ZeroTipDiameter => {
@@ -507,12 +496,11 @@ pub fn verify_tapered_ball_fault_rejected(
             low.contains("shank") || low.contains("tip") || low.contains("dimension")
         }
     };
-    if !matches_reason {
-        return Err(StepError::Assertion(format!(
-            "rejection error for {fault:?} did not mention the specific defect: '{}'",
-            rej.error_message
-        )));
-    }
+    ensure_step!(
+        matches_reason,
+        "rejection error for {fault:?} did not mention the specific defect: '{}'",
+        rej.error_message
+    );
     Ok(())
 }
 
@@ -520,11 +508,7 @@ fn then_tool_validation_rejects_fault(
     world: &mut BddWorld,
     fault: TaperedBallFault,
 ) -> Result<(), StepError> {
-    let rej = world
-        .tapered_cutters
-        .tool_reject
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.tool_reject".to_string()))?;
+    let rej = require_state!(world.tapered_cutters.tool_reject.as_ref());
     verify_tapered_ball_fault_rejected(rej, fault)
 }
 
@@ -585,11 +569,7 @@ fn given_fusion_tapered_library(world: &mut BddWorld, args: &StepArgs) -> Result
 }
 
 fn when_import_p49_fusion_library(world: &mut BddWorld) -> Result<(), StepError> {
-    let bytes = world
-        .tapered_cutters
-        .fusion_json_bytes
-        .clone()
-        .ok_or_else(|| StepError::MissingState("p49.fusion_json_bytes".to_string()))?;
+    let bytes = require_state!(world.tapered_cutters.fusion_json_bytes.clone());
     let rep = world
         .driver
         .import_fusion_tools("json", &bytes, "p49_fusion_tapered")?
@@ -612,10 +592,10 @@ pub fn verify_imported_tapered_kind(
     rep: &FusionImportReport,
     expected: ImportedTaperedKind,
 ) -> Result<(), StepError> {
-    let tool =
-        rep.library.tools.first().ok_or_else(|| {
-            StepError::Assertion("Fusion 360 import produced zero tools".to_string())
-        })?;
+    let tool = require_step!(
+        rep.library.tools.first(),
+        "Fusion 360 import produced zero tools"
+    );
     let ok = match expected {
         ImportedTaperedKind::TaperedBallNose => {
             matches!(tool.geometry, CutterGeometry::TaperedBallEndmill { .. })
@@ -624,12 +604,11 @@ pub fn verify_imported_tapered_kind(
             matches!(tool.geometry, CutterGeometry::ChamferMill { .. })
         }
     };
-    if !ok {
-        return Err(StepError::Assertion(format!(
-            "expected imported cutter kind {expected:?}, got {}",
-            tool.geometry.kind_label()
-        )));
-    }
+    ensure_step!(
+        ok,
+        "expected imported cutter kind {expected:?}, got {}",
+        tool.geometry.kind_label()
+    );
     Ok(())
 }
 
@@ -638,10 +617,10 @@ pub fn verify_imported_tip_diameter(
     rep: &FusionImportReport,
     expected_tip_mm: f64,
 ) -> Result<(), StepError> {
-    let tool =
-        rep.library.tools.first().ok_or_else(|| {
-            StepError::Assertion("Fusion 360 import produced zero tools".to_string())
-        })?;
+    let tool = require_step!(
+        rep.library.tools.first(),
+        "Fusion 360 import produced zero tools"
+    );
     verify_tool_tip_diameter(tool, expected_tip_mm)
 }
 
@@ -650,10 +629,10 @@ pub fn verify_imported_taper_half_angle(
     rep: &FusionImportReport,
     expected_half_angle_deg: f64,
 ) -> Result<(), StepError> {
-    let tool =
-        rep.library.tools.first().ok_or_else(|| {
-            StepError::Assertion("Fusion 360 import produced zero tools".to_string())
-        })?;
+    let tool = require_step!(
+        rep.library.tools.first(),
+        "Fusion 360 import produced zero tools"
+    );
     let actual_half_deg = match tool.geometry {
         CutterGeometry::TaperedBallEndmill {
             taper_angle_deg, ..
@@ -669,11 +648,10 @@ pub fn verify_imported_taper_half_angle(
             )));
         }
     };
-    if !actual_half_deg.is_finite() || (actual_half_deg - expected_half_angle_deg).abs() > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "imported cutter taper half-angle {actual_half_deg:.4} deg does not match expected {expected_half_angle_deg:.4} deg"
-        )));
-    }
+    ensure_step!(
+        actual_half_deg.is_finite() && (actual_half_deg - expected_half_angle_deg).abs() <= 0.05,
+        "imported cutter taper half-angle {actual_half_deg:.4} deg does not match expected {expected_half_angle_deg:.4} deg"
+    );
     Ok(())
 }
 
@@ -694,12 +672,11 @@ fn then_imported_cutter_has_kind(
         ImportedTaperedKind::TaperedBallNose => CutterKind::TaperedBallEndmill,
         ImportedTaperedKind::ChamferMill => CutterKind::ChamferMill,
     };
-    if prof.cutter_kind != expected_kind {
-        return Err(StepError::Assertion(format!(
-            "expected imported cutter kind {expected:?}, got {}",
-            prof.cutter_kind.label()
-        )));
-    }
+    ensure_step!(
+        prof.cutter_kind == expected_kind,
+        "expected imported cutter kind {expected:?}, got {}",
+        prof.cutter_kind.label()
+    );
     Ok(())
 }
 
@@ -718,12 +695,11 @@ fn then_imported_cutter_has_tip_diameter(
     let prof = query_standalone_tool_profile(world, &tool, &[])?;
     let actual = prof.tip_diameter_mm.unwrap_or(prof.cutting_diameter_mm);
     world.record_observation("fusion_profile.tip_diameter_mm", format!("{actual:.4}"));
-    if !actual.is_finite() || (actual - tip_dia).abs() > 0.02 {
-        return Err(StepError::Assertion(format!(
-            "imported cutter '{}' tip diameter {actual:.4} mm does not match expected {tip_dia:.4} mm",
-            prof.tool_name
-        )));
-    }
+    ensure_step!(
+        actual.is_finite() && (actual - tip_dia).abs() <= 0.02,
+        "imported cutter '{}' tip diameter {actual:.4} mm does not match expected {tip_dia:.4} mm",
+        prof.tool_name
+    );
     Ok(())
 }
 
@@ -740,22 +716,20 @@ fn then_imported_cutter_preserves_half_angle(
         .cloned()
         .ok_or_else(|| StepError::MissingState("p49.fusion_import_report tool".to_string()))?;
     let prof = query_standalone_tool_profile(world, &tool, &[])?;
-    let actual = prof.taper_half_angle_deg.ok_or_else(|| {
-        StepError::Assertion(format!(
-            "imported cutter '{}' ({}) has no taper_half_angle_deg",
-            prof.tool_name,
-            prof.cutter_kind.label()
-        ))
-    })?;
+    let actual = require_step!(
+        prof.taper_half_angle_deg,
+        "imported cutter '{}' ({}) has no taper_half_angle_deg",
+        prof.tool_name,
+        prof.cutter_kind.label()
+    );
     world.record_observation(
         "fusion_profile.taper_half_angle_deg",
         format!("{actual:.4}"),
     );
-    if !actual.is_finite() || (actual - half_angle).abs() > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "imported cutter taper half-angle {actual:.4} deg does not match expected {half_angle:.4} deg"
-        )));
-    }
+    ensure_step!(
+        actual.is_finite() && (actual - half_angle).abs() <= 0.05,
+        "imported cutter taper half-angle {actual:.4} deg does not match expected {half_angle:.4} deg"
+    );
     Ok(())
 }
 
@@ -799,10 +773,7 @@ fn given_parallel_3d_tapered_ball_op(
     let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
     let setup_idx = active_setup_idx;
-    let setup = project
-        .setups
-        .get_mut(setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup = require_state!(project.setups.get_mut(setup_idx), "active setup");
     let op_id = format!("p49_par3d_{}", setup.operations.len() + 1);
     let mut op = Operation::new(
         &op_id,
@@ -836,25 +807,24 @@ fn then_3d_finishing_produces_positive_passes(world: &mut BddWorld) -> Result<()
         .get(&OpTag::PrimaryFinish)
         .copied()
         .unwrap_or((world.active_setup_idx, 0));
-    let summary = world
-        .query_with_driver(|drv, env| drv.query_toolpath_summary(env, s_idx, Some(o_idx)))?
-        .map_err(|e| {
-            StepError::Assertion(format!("query Parallel3D toolpath summary failed: {e}"))
-        })?;
-    let op_sum = summary.operations.first().ok_or_else(|| {
-        StepError::Assertion("toolpath summary returned 0 operations".to_string())
-    })?;
+    let summary = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_toolpath_summary(env, s_idx, Some(o_idx)))?,
+        "query Parallel3D toolpath summary failed"
+    );
+    let op_sum = require_step!(
+        summary.operations.first(),
+        "toolpath summary returned 0 operations"
+    );
     world.record_observation(
         "parallel_3d_cutting_distance_mm",
         format!("{:.3}", op_sum.cutting_distance_mm),
     );
     let cutting_moves = op_sum.cut_move_count + op_sum.finish_cut_move_count;
-    if cutting_moves == 0 || op_sum.cutting_distance_mm <= 5.0 {
-        return Err(StepError::Assertion(format!(
-            "3D finishing produced insufficient cutting passes: {cutting_moves} moves, {:.3} mm",
-            op_sum.cutting_distance_mm
-        )));
-    }
+    ensure_step!(
+        cutting_moves != 0 && op_sum.cutting_distance_mm > 5.0,
+        "3D finishing produced insufficient cutting passes: {cutting_moves} moves, {:.3} mm",
+        op_sum.cutting_distance_mm
+    );
     Ok(())
 }
 
@@ -866,20 +836,10 @@ fn then_no_tapered_ball_wall_gouge(world: &mut BddWorld) -> Result<(), StepError
         .copied()
         .unwrap_or((world.active_setup_idx, 0));
     let (tool_id, boss_h) = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let features = world
-            .cursor
-            .model_features
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("model_features".to_string()))?;
-        let deck_z = features
-            .deck_z_mm
-            .ok_or_else(|| StepError::MissingState("deck_z_mm".to_string()))?;
-        let boss_top_z = features
-            .boss_top_z_mm
-            .ok_or_else(|| StepError::MissingState("boss_top_z_mm".to_string()))?;
+        let project = world.require_project()?;
+        let features = require_state!(world.cursor.model_features.as_ref(), "model_features");
+        let deck_z = require_state!(features.deck_z_mm, "deck_z_mm");
+        let boss_top_z = require_state!(features.boss_top_z_mm, "boss_top_z_mm");
         let tid = project.setups[s_idx].operations[o_idx]
             .tool_id
             .as_ref()
@@ -901,41 +861,39 @@ fn then_no_tapered_ball_wall_gouge(world: &mut BddWorld) -> Result<(), StepError
         .map_err(|e| StepError::Assertion(format!("query_tool_profile failed: {e}")))?;
 
     let cutting_moves = tp_insp.summary.cut_move_count + tp_insp.summary.finish_cut_move_count;
-    if cutting_moves == 0 || tp_insp.summary.cutting_distance_mm <= 5.0 {
-        return Err(StepError::Assertion(format!(
-            "3D finishing toolpath produced insufficient cutting passes ({cutting_moves} moves, {:.3} mm)",
-            tp_insp.summary.cutting_distance_mm
-        )));
-    }
+    ensure_step!(
+        cutting_moves != 0 && tp_insp.summary.cutting_distance_mm > 5.0,
+        "3D finishing toolpath produced insufficient cutting passes ({cutting_moves} moves, {:.3} mm)",
+        tp_insp.summary.cutting_distance_mm
+    );
     let model_top_wcs = setup_insp.model_aabb_max_wcs[2];
     let deck_z_wcs = model_top_wcs - boss_h;
-    if tp_insp.cutting_bounds_min_wcs[2] < deck_z_wcs - 0.15 {
-        return Err(StepError::Assertion(format!(
-            "tapered ball-nose cutting pass gouged below deck Z: min_z={:.4} < deck={deck_z_wcs:.4} - 0.15",
-            tp_insp.cutting_bounds_min_wcs[2]
-        )));
-    }
-    if tp_insp.cutting_bounds_max_wcs[2] < model_top_wcs - 0.15 {
-        return Err(StepError::Assertion(format!(
-            "tapered ball-nose cutting pass did not climb over boss top: max_z={:.4} < top={model_top_wcs:.4} - 0.15",
-            tp_insp.cutting_bounds_max_wcs[2]
-        )));
-    }
+    ensure_step!(
+        tp_insp.cutting_bounds_min_wcs[2] >= deck_z_wcs - 0.15,
+        "tapered ball-nose cutting pass gouged below deck Z: min_z={:.4} < deck={deck_z_wcs:.4} - 0.15",
+        tp_insp.cutting_bounds_min_wcs[2]
+    );
+    ensure_step!(
+        tp_insp.cutting_bounds_max_wcs[2] >= model_top_wcs - 0.15,
+        "tapered ball-nose cutting pass did not climb over boss top: max_z={:.4} < top={model_top_wcs:.4} - 0.15",
+        tp_insp.cutting_bounds_max_wcs[2]
+    );
     let tip_d = tool_prof
         .tip_diameter_mm
         .unwrap_or(tool_prof.cutting_diameter_mm);
-    let probe = tool_prof.probes.first().ok_or_else(|| {
-        StepError::Assertion("tool profile probe missing for tapered ball-nose".to_string())
-    })?;
-    if tool_prof.cutter_kind != CutterKind::TaperedBallEndmill
-        || probe.zone != CutterProfileZone::Taper
-        || probe.diameter_mm <= tip_d
-    {
-        return Err(StepError::Assertion(format!(
-            "tapered ball-nose profile caliper at dZ={probe_dz:.2} mm unexpected: kind={:?}, zone={:?}, dia={:.4} vs tip={tip_d:.4}",
-            tool_prof.cutter_kind, probe.zone, probe.diameter_mm
-        )));
-    }
+    let probe = require_step!(
+        tool_prof.probes.first(),
+        "tool profile probe missing for tapered ball-nose"
+    );
+    ensure_step!(
+        tool_prof.cutter_kind == CutterKind::TaperedBallEndmill
+            && probe.zone == CutterProfileZone::Taper
+            && probe.diameter_mm > tip_d,
+        "tapered ball-nose profile caliper at dZ={probe_dz:.2} mm unexpected: kind={:?}, zone={:?}, dia={:.4} vs tip={tip_d:.4}",
+        tool_prof.cutter_kind,
+        probe.zone,
+        probe.diameter_mm
+    );
     world.record_observation(
         "tapered_ball_min_cut_z_wcs",
         format!("{:.4}", tp_insp.cutting_bounds_min_wcs[2]),
@@ -997,11 +955,10 @@ pub fn verify_preferred_catalog_has_20deg_engraving_bit(tools: &[Tool]) -> Resul
             } if (included_angle_deg - 20.0).abs() <= 0.1 && (tip_diameter_mm - 0.1).abs() <= 0.01
         )
     });
-    if !found {
-        return Err(StepError::Assertion(
-            "preferred tool catalog does not include a 20 degree engraving bit with 0.1 mm tip diameter".to_string(),
-        ));
-    }
+    ensure_step!(
+        found,
+        "preferred tool catalog does not include a 20 degree engraving bit with 0.1 mm tip diameter"
+    );
     Ok(())
 }
 
@@ -1016,21 +973,15 @@ pub fn verify_preferred_catalog_has_5deg_tapered_ball(tools: &[Tool]) -> Result<
             } if (taper_angle_deg - 5.0).abs() <= 0.1
         )
     });
-    if !found {
-        return Err(StepError::Assertion(
-            "preferred tool catalog does not include a 5 degree tapered ball-nose cutter"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        found,
+        "preferred tool catalog does not include a 5 degree tapered ball-nose cutter"
+    );
     Ok(())
 }
 
 fn then_preferred_includes_carvera_v20_bit(world: &mut BddWorld) -> Result<(), StepError> {
-    let tools = world
-        .tapered_cutters
-        .preferred_tools
-        .clone()
-        .ok_or_else(|| StepError::MissingState("p49.preferred_tools".to_string()))?;
+    let tools = require_state!(world.tapered_cutters.preferred_tools.clone());
     let candidate = tools.iter().find(|t| {
         matches!(
             t.geometry,
@@ -1041,36 +992,31 @@ fn then_preferred_includes_carvera_v20_bit(world: &mut BddWorld) -> Result<(), S
             } if (included_angle_deg - 20.0).abs() <= 0.1 && (tip_diameter_mm - 0.1).abs() <= 0.01
         )
     });
-    let tool = candidate.ok_or_else(|| {
-        StepError::Assertion(
-            "preferred tool catalog does not include a 20 degree engraving bit with 0.1 mm tip diameter".to_string(),
-        )
-    })?;
+    let tool = require_step!(
+        candidate,
+        "preferred tool catalog does not include a 20 degree engraving bit with 0.1 mm tip diameter"
+    );
     let prof = query_standalone_tool_profile(world, tool, &[])?;
     world.record_observation(
         "carvera_v20_included_deg",
         format!("{:?}", prof.included_angle_deg),
     );
-    if prof.cutter_kind != CutterKind::ChamferMill
-        || prof
-            .included_angle_deg
-            .is_none_or(|a| (a - 20.0).abs() > 0.1)
-        || prof.tip_diameter_mm.is_none_or(|d| (d - 0.1).abs() > 0.01)
-    {
-        return Err(StepError::Assertion(format!(
-            "Carvera 20-deg engraving bit profile mismatch: kind={:?}, inc={:?}, tip={:?}",
-            prof.cutter_kind, prof.included_angle_deg, prof.tip_diameter_mm
-        )));
-    }
+    ensure_step!(
+        !(prof.cutter_kind != CutterKind::ChamferMill
+            || prof
+                .included_angle_deg
+                .is_none_or(|a| (a - 20.0).abs() > 0.1)
+            || prof.tip_diameter_mm.is_none_or(|d| (d - 0.1).abs() > 0.01)),
+        "Carvera 20-deg engraving bit profile mismatch: kind={:?}, inc={:?}, tip={:?}",
+        prof.cutter_kind,
+        prof.included_angle_deg,
+        prof.tip_diameter_mm
+    );
     Ok(())
 }
 
 fn then_preferred_includes_carvera_tapered_ball(world: &mut BddWorld) -> Result<(), StepError> {
-    let tools = world
-        .tapered_cutters
-        .preferred_tools
-        .clone()
-        .ok_or_else(|| StepError::MissingState("p49.preferred_tools".to_string()))?;
+    let tools = require_state!(world.tapered_cutters.preferred_tools.clone());
     let candidate = tools.iter().find(|t| {
         matches!(
             t.geometry,
@@ -1080,27 +1026,24 @@ fn then_preferred_includes_carvera_tapered_ball(world: &mut BddWorld) -> Result<
             } if (taper_angle_deg - 5.0).abs() <= 0.1
         )
     });
-    let tool = candidate.ok_or_else(|| {
-        StepError::Assertion(
-            "preferred tool catalog does not include a 5 degree tapered ball-nose cutter"
-                .to_string(),
-        )
-    })?;
+    let tool = require_step!(
+        candidate,
+        "preferred tool catalog does not include a 5 degree tapered ball-nose cutter"
+    );
     let prof = query_standalone_tool_profile(world, tool, &[])?;
     world.record_observation(
         "carvera_tapered_ball_deg",
         format!("{:?}", prof.taper_half_angle_deg),
     );
-    if prof.cutter_kind != CutterKind::TaperedBallEndmill
-        || prof
-            .taper_half_angle_deg
-            .is_none_or(|a| (a - 5.0).abs() > 0.1)
-    {
-        return Err(StepError::Assertion(format!(
-            "Carvera 5-deg tapered ball profile mismatch: kind={:?}, taper={:?}",
-            prof.cutter_kind, prof.taper_half_angle_deg
-        )));
-    }
+    ensure_step!(
+        !(prof.cutter_kind != CutterKind::TaperedBallEndmill
+            || prof
+                .taper_half_angle_deg
+                .is_none_or(|a| (a - 5.0).abs() > 0.1)),
+        "Carvera 5-deg tapered ball profile mismatch: kind={:?}, taper={:?}",
+        prof.cutter_kind,
+        prof.taper_half_angle_deg
+    );
     Ok(())
 }
 
@@ -1209,13 +1152,12 @@ pub fn measure_groove_top_width_from_probes(
     probe_ys: &[f64],
     stock_top_z_mm: f64,
 ) -> Result<f64, StepError> {
-    if probes.len() != probe_ys.len() || probes.len() < 3 {
-        return Err(StepError::Assertion(format!(
-            "groove ray probe count mismatch: {} probes vs {} Y coordinates",
-            probes.len(),
-            probe_ys.len()
-        )));
-    }
+    ensure_step!(
+        probes.len() == probe_ys.len() && probes.len() >= 3,
+        "groove ray probe count mismatch: {} probes vs {} Y coordinates",
+        probes.len(),
+        probe_ys.len()
+    );
     let is_cut: Vec<bool> = probes
         .iter()
         .map(|p| {
@@ -1232,12 +1174,14 @@ pub fn measure_groove_top_width_from_probes(
         })
         .collect();
 
-    let first_cut = is_cut.iter().position(|&c| c).ok_or_else(|| {
-        StepError::Assertion("no carved groove detected across Y ray probes".to_string())
-    })?;
-    let last_cut = is_cut.iter().rposition(|&c| c).ok_or_else(|| {
-        StepError::Assertion("no carved groove detected across Y ray probes".to_string())
-    })?;
+    let first_cut = require_step!(
+        is_cut.iter().position(|&c| c),
+        "no carved groove detected across Y ray probes"
+    );
+    let last_cut = require_step!(
+        is_cut.iter().rposition(|&c| c),
+        "no carved groove detected across Y ray probes"
+    );
 
     let left_edge = if first_cut > 0 {
         0.5 * (probe_ys[first_cut - 1] + probe_ys[first_cut])
@@ -1263,11 +1207,10 @@ pub fn verify_groove_width_matches_theory(
 ) -> Result<(f64, f64), StepError> {
     let measured = measure_groove_top_width_from_probes(&sim.ray_probes, probe_ys, stock_top_z_mm)?;
     let expected = theoretical_groove_top_width_mm(cutter, cut_depth_mm);
-    if !measured.is_finite() || (measured - expected).abs() > tol_mm {
-        return Err(StepError::Assertion(format!(
-            "simulated groove top width {measured:.3} mm for {cutter:?} at depth {cut_depth_mm:.3} mm disagrees with theoretical {expected:.3} mm (tol {tol_mm:.3} mm)"
-        )));
-    }
+    ensure_step!(
+        measured.is_finite() && (measured - expected).abs() <= tol_mm,
+        "simulated groove top width {measured:.3} mm for {cutter:?} at depth {cut_depth_mm:.3} mm disagrees with theoretical {expected:.3} mm (tol {tol_mm:.3} mm)"
+    );
     Ok((measured, expected))
 }
 
@@ -1309,10 +1252,7 @@ fn then_simulated_groove_width_matches_theoretical(
 ) -> Result<(), StepError> {
     let cutter: TaperedGrooveCutter = args.param("cutter")?;
     let cut_depth = args.var_num("cut_depth")?;
-    let cpu_w = world
-        .tapered_cutters
-        .groove_cpu_measured_width_mm
-        .ok_or_else(|| StepError::MissingState("p49.groove_cpu_measured_width_mm".to_string()))?;
+    let cpu_w = require_state!(world.tapered_cutters.groove_cpu_measured_width_mm);
     let gpu_w = match world.tapered_cutters.groove_gpu_measured_width_mm {
         Some(w) => w,
         None => probe_groove_top_width_via_driver(world)?,
@@ -1321,11 +1261,10 @@ fn then_simulated_groove_width_matches_theoretical(
     let expected_w = theoretical_groove_top_width_mm(cutter, cut_depth);
     let tol_mm = 0.24;
     for (label, measured) in [("CPU", cpu_w), ("GPU", gpu_w)] {
-        if !measured.is_finite() || (measured - expected_w).abs() > tol_mm {
-            return Err(StepError::Assertion(format!(
-                "{label} simulated groove top width {measured:.3} mm for {cutter:?} at depth {cut_depth:.3} mm disagrees with theoretical {expected_w:.3} mm (tol {tol_mm:.3} mm)"
-            )));
-        }
+        ensure_step!(
+            measured.is_finite() && (measured - expected_w).abs() <= tol_mm,
+            "{label} simulated groove top width {measured:.3} mm for {cutter:?} at depth {cut_depth:.3} mm disagrees with theoretical {expected_w:.3} mm (tol {tol_mm:.3} mm)"
+        );
     }
 
     world.record_observation("groove_theoretical_width_mm", format!("{expected_w:.4}"));
@@ -1339,28 +1278,27 @@ pub fn verify_gpu_vs_cpu_volume_parity(
     gpu: &DriverSimResult,
     label: &str,
 ) -> Result<f64, StepError> {
-    if cpu.removed_volume_mm3 <= 0.0 || gpu.removed_volume_mm3 <= 0.0 {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected positive material removal (cpu={:.3} mm3, gpu={:.3} mm3)",
-            cpu.removed_volume_mm3, gpu.removed_volume_mm3
-        )));
-    }
+    ensure_step!(
+        cpu.removed_volume_mm3 > 0.0 && gpu.removed_volume_mm3 > 0.0,
+        "{label}: expected positive material removal (cpu={:.3} mm3, gpu={:.3} mm3)",
+        cpu.removed_volume_mm3,
+        gpu.removed_volume_mm3
+    );
     let denom = cpu.initial_stock_volume_mm3.max(1.0);
     let rel_rem_diff =
         (cpu.remaining_stock_volume_mm3 - gpu.remaining_stock_volume_mm3).abs() / denom;
     let removed_diff = (cpu.removed_volume_mm3 - gpu.removed_volume_mm3).abs();
     let rel_removed_diff = removed_diff / cpu.removed_volume_mm3.max(1.0);
-    if rel_rem_diff > 0.02 || rel_removed_diff > 0.12 {
-        return Err(StepError::Assertion(format!(
-            "{label}: GPU vs CPU stock volume mismatch: cpu_rem={:.2} mm3, gpu_rem={:.2} mm3 (rel={:.4}), cpu_removed={:.2} mm3, gpu_removed={:.2} mm3 (rel={:.4})",
-            cpu.remaining_stock_volume_mm3,
-            gpu.remaining_stock_volume_mm3,
-            rel_rem_diff,
-            cpu.removed_volume_mm3,
-            gpu.removed_volume_mm3,
-            rel_removed_diff,
-        )));
-    }
+    ensure_step!(
+        rel_rem_diff <= 0.02 && rel_removed_diff <= 0.12,
+        "{label}: GPU vs CPU stock volume mismatch: cpu_rem={:.2} mm3, gpu_rem={:.2} mm3 (rel={:.4}), cpu_removed={:.2} mm3, gpu_removed={:.2} mm3 (rel={:.4})",
+        cpu.remaining_stock_volume_mm3,
+        gpu.remaining_stock_volume_mm3,
+        rel_rem_diff,
+        cpu.removed_volume_mm3,
+        gpu.removed_volume_mm3,
+        rel_removed_diff
+    );
     Ok(rel_rem_diff)
 }
 
@@ -1376,17 +1314,8 @@ fn then_gpu_sim_matches_cpu_volume_parity(
         .map_err(|e| {
             StepError::Assertion(format!("GPU sim query_simulation_metrics failed: {e}"))
         })?;
-    let cpu = world
-        .tapered_cutters
-        .groove_cpu_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.groove_cpu_sim".to_string()))?;
-    let mut gpu = world
-        .tapered_cutters
-        .groove_gpu_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.groove_gpu_sim".to_string()))?
-        .clone_summary();
+    let cpu = require_state!(world.tapered_cutters.groove_cpu_sim.as_ref());
+    let mut gpu = require_state!(world.tapered_cutters.groove_gpu_sim.as_ref()).clone_summary();
     gpu.initial_stock_volume_mm3 = gpu_m.initial_stock_volume_mm3;
     gpu.remaining_stock_volume_mm3 = gpu_m.remaining_stock_volume_mm3;
     gpu.removed_volume_mm3 = gpu_m.removed_volume_mm3;
@@ -1431,11 +1360,7 @@ fn given_standalone_tapered_ball_gcode(
 }
 
 fn when_run_p49_standalone_backplot(world: &mut BddWorld) -> Result<(), StepError> {
-    let gcode = world
-        .tapered_cutters
-        .backplot_gcode_text
-        .clone()
-        .ok_or_else(|| StepError::MissingState("p49.backplot_gcode_text".to_string()))?;
+    let gcode = require_state!(world.tapered_cutters.backplot_gcode_text.clone());
     let overrides = BTreeMap::new();
     let obs = world
         .driver
@@ -1473,21 +1398,20 @@ pub fn verify_backplot_resolved_tapered_ball_tip(
     obs: &BackplotRunObservation,
     expected_tip_mm: f64,
 ) -> Result<(), StepError> {
-    let detail = obs.resolved_tool_details.get(&1).ok_or_else(|| {
-        StepError::Assertion("standalone backplot did not resolve T1 tool details".to_string())
-    })?;
-    if !detail.kind.to_ascii_lowercase().contains("tapered ball") {
-        return Err(StepError::Assertion(format!(
-            "expected T1 to resolve as Tapered Ball Endmill, got '{}'",
-            detail.kind
-        )));
-    }
+    let detail = require_step!(
+        obs.resolved_tool_details.get(&1),
+        "standalone backplot did not resolve T1 tool details"
+    );
+    ensure_step!(
+        detail.kind.to_ascii_lowercase().contains("tapered ball"),
+        "expected T1 to resolve as Tapered Ball Endmill, got '{}'",
+        detail.kind
+    );
     let tip = detail.tip_diameter_mm.unwrap_or(detail.diameter_mm);
-    if !tip.is_finite() || (tip - expected_tip_mm).abs() > 0.02 {
-        return Err(StepError::Assertion(format!(
-            "resolved backplot T1 tip diameter {tip:.4} mm does not match expected {expected_tip_mm:.4} mm"
-        )));
-    }
+    ensure_step!(
+        tip.is_finite() && (tip - expected_tip_mm).abs() <= 0.02,
+        "resolved backplot T1 tip diameter {tip:.4} mm does not match expected {expected_tip_mm:.4} mm"
+    );
     Ok(())
 }
 
@@ -1495,30 +1419,29 @@ pub fn verify_backplot_resolved_taper_angle(
     obs: &BackplotRunObservation,
     expected_deg: f64,
 ) -> Result<(), StepError> {
-    let detail = obs.resolved_tool_details.get(&1).ok_or_else(|| {
-        StepError::Assertion("standalone backplot did not resolve T1 tool details".to_string())
-    })?;
-    let taper = detail.taper_angle_deg.ok_or_else(|| {
-        StepError::Assertion(format!(
-            "resolved backplot T1 ('{}') did not preserve taper_angle_deg",
-            detail.kind
-        ))
-    })?;
-    if !taper.is_finite() || (taper - expected_deg).abs() > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "resolved backplot T1 taper angle {taper:.4} deg does not match expected {expected_deg:.4} deg"
-        )));
-    }
+    let detail = require_step!(
+        obs.resolved_tool_details.get(&1),
+        "standalone backplot did not resolve T1 tool details"
+    );
+    let taper = require_step!(
+        detail.taper_angle_deg,
+        "resolved backplot T1 ('{}') did not preserve taper_angle_deg",
+        detail.kind
+    );
+    ensure_step!(
+        taper.is_finite() && (taper - expected_deg).abs() <= 0.05,
+        "resolved backplot T1 taper angle {taper:.4} deg does not match expected {expected_deg:.4} deg"
+    );
     Ok(())
 }
 
 pub fn verify_backplot_zero_critical_errors(obs: &BackplotRunObservation) -> Result<(), StepError> {
-    if obs.critical_error_count > 0 || !obs.passed {
-        return Err(StepError::Assertion(format!(
-            "standalone backplot reported {} critical error(s) (passed={})",
-            obs.critical_error_count, obs.passed
-        )));
-    }
+    ensure_step!(
+        obs.critical_error_count == 0 && obs.passed,
+        "standalone backplot reported {} critical error(s) (passed={})",
+        obs.critical_error_count,
+        obs.passed
+    );
     Ok(())
 }
 
@@ -1527,11 +1450,7 @@ fn then_backplot_cutter_is_tapered_ball_with_tip(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let tip_dia = args.var_num("tip_dia")?;
-    let obs = world
-        .tapered_cutters
-        .backplot_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.backplot_obs".to_string()))?;
+    let obs = require_state!(world.tapered_cutters.backplot_obs.as_ref());
     verify_backplot_resolved_tapered_ball_tip(obs, tip_dia)
 }
 
@@ -1540,20 +1459,12 @@ fn then_backplot_cutter_has_taper_angle(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let taper_deg = args.var_num("taper_deg")?;
-    let obs = world
-        .tapered_cutters
-        .backplot_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.backplot_obs".to_string()))?;
+    let obs = require_state!(world.tapered_cutters.backplot_obs.as_ref());
     verify_backplot_resolved_taper_angle(obs, taper_deg)
 }
 
 fn then_backplot_reports_zero_critical_errors(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .tapered_cutters
-        .backplot_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.backplot_obs".to_string()))?;
+    let obs = require_state!(world.tapered_cutters.backplot_obs.as_ref());
     verify_backplot_zero_critical_errors(obs)
 }
 
@@ -1667,18 +1578,18 @@ pub fn verify_rotary_positive_removal_zero_critical(
     cpu: &DriverSimResult,
     gpu: &DriverSimResult,
 ) -> Result<(), StepError> {
-    if cpu.removed_volume_mm3 <= 0.0 || gpu.removed_volume_mm3 <= 0.0 {
-        return Err(StepError::Assertion(format!(
-            "rotary stock simulation removed non-positive volume (cpu={:.3} mm3, gpu={:.3} mm3)",
-            cpu.removed_volume_mm3, gpu.removed_volume_mm3
-        )));
-    }
-    if cpu.critical_error_count > 0 || gpu.critical_error_count > 0 {
-        return Err(StepError::Assertion(format!(
-            "rotary stock simulation reported critical errors (cpu={}, gpu={})",
-            cpu.critical_error_count, gpu.critical_error_count
-        )));
-    }
+    ensure_step!(
+        cpu.removed_volume_mm3 > 0.0 && gpu.removed_volume_mm3 > 0.0,
+        "rotary stock simulation removed non-positive volume (cpu={:.3} mm3, gpu={:.3} mm3)",
+        cpu.removed_volume_mm3,
+        gpu.removed_volume_mm3
+    );
+    ensure_step!(
+        cpu.critical_error_count == 0 && gpu.critical_error_count == 0,
+        "rotary stock simulation reported critical errors (cpu={}, gpu={})",
+        cpu.critical_error_count,
+        gpu.critical_error_count
+    );
     Ok(())
 }
 
@@ -1691,16 +1602,8 @@ fn then_rotary_sim_positive_removal_zero_critical(world: &mut BddWorld) -> Resul
         .map_err(|e| {
             StepError::Assertion(format!("rotary query_simulation_metrics failed: {e}"))
         })?;
-    let cpu = world
-        .tapered_cutters
-        .rotary_cpu_sim
-        .clone()
-        .ok_or_else(|| StepError::MissingState("p49.rotary_cpu_sim".to_string()))?;
-    let mut gpu = world
-        .tapered_cutters
-        .rotary_gpu_sim
-        .clone()
-        .ok_or_else(|| StepError::MissingState("p49.rotary_gpu_sim".to_string()))?;
+    let cpu = require_state!(world.tapered_cutters.rotary_cpu_sim.clone());
+    let mut gpu = require_state!(world.tapered_cutters.rotary_gpu_sim.clone());
     gpu.removed_volume_mm3 = gpu_m.removed_volume_mm3;
     gpu.remaining_stock_volume_mm3 = gpu_m.remaining_stock_volume_mm3;
     gpu.critical_error_count = gpu_m.critical_error_count;
@@ -1724,17 +1627,8 @@ fn then_gpu_rotary_matches_cpu_volume_parity(world: &mut BddWorld) -> Result<(),
         .map_err(|e| {
             StepError::Assertion(format!("rotary query_simulation_metrics failed: {e}"))
         })?;
-    let cpu = world
-        .tapered_cutters
-        .rotary_cpu_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.rotary_cpu_sim".to_string()))?;
-    let mut gpu = world
-        .tapered_cutters
-        .rotary_gpu_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p49.rotary_gpu_sim".to_string()))?
-        .clone_summary();
+    let cpu = require_state!(world.tapered_cutters.rotary_cpu_sim.as_ref());
+    let mut gpu = require_state!(world.tapered_cutters.rotary_gpu_sim.as_ref()).clone_summary();
     gpu.initial_stock_volume_mm3 = gpu_m.initial_stock_volume_mm3;
     gpu.remaining_stock_volume_mm3 = gpu_m.remaining_stock_volume_mm3;
     gpu.removed_volume_mm3 = gpu_m.removed_volume_mm3;
@@ -1753,12 +1647,11 @@ pub fn verify_tapered_ball_no_boss_wall_gouge(
     boss_top_z_mm: f64,
     tol_mm: f64,
 ) -> Result<f64, StepError> {
-    if tp.stats.cutting_distance_mm <= 0.0 {
-        return Err(StepError::Assertion(format!(
-            "3D finishing toolpath produced no positive cutting passes (cutting_dist={:.3} mm)",
-            tp.stats.cutting_distance_mm
-        )));
-    }
+    ensure_step!(
+        tp.stats.cutting_distance_mm > 0.0,
+        "3D finishing toolpath produced no positive cutting passes (cutting_dist={:.3} mm)",
+        tp.stats.cutting_distance_mm
+    );
     let max_gouge = crate::driver::tapered_cutters_types::compute_tapered_boss_wall_max_gouge_mm(
         tp,
         tool,
@@ -1767,11 +1660,10 @@ pub fn verify_tapered_ball_no_boss_wall_gouge(
         deck_z_mm,
         boss_top_z_mm,
     );
-    if !max_gouge.is_finite() || max_gouge > tol_mm {
-        return Err(StepError::Assertion(format!(
-            "tapered ball-nose cutting pass gouged vertical boss walls by {max_gouge:.4} mm (tolerance {tol_mm:.3} mm)"
-        )));
-    }
+    ensure_step!(
+        max_gouge.is_finite() && max_gouge <= tol_mm,
+        "tapered ball-nose cutting pass gouged vertical boss walls by {max_gouge:.4} mm (tolerance {tol_mm:.3} mm)"
+    );
     Ok(max_gouge)
 }
 
@@ -1789,12 +1681,11 @@ mod tests {
             .iter()
             .filter(|s| !matches!(s.motion, SegmentMotion3D::Rapid))
             .count();
-        if cutting_segs == 0 || tp.stats.cutting_distance_mm <= 0.0 {
-            return Err(StepError::Assertion(format!(
-                "3D finishing toolpath produced no positive cutting passes (cutting_segs={cutting_segs}, cutting_dist={:.3} mm)",
-                tp.stats.cutting_distance_mm
-            )));
-        }
+        ensure_step!(
+            cutting_segs != 0 && tp.stats.cutting_distance_mm > 0.0,
+            "3D finishing toolpath produced no positive cutting passes (cutting_segs={cutting_segs}, cutting_dist={:.3} mm)",
+            tp.stats.cutting_distance_mm
+        );
         Ok(())
     }
 }

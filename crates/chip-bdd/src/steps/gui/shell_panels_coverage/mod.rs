@@ -69,16 +69,8 @@ pub(super) fn dispatch_r4(
     world: &mut BddWorld,
     req: GuiShellPanelsRequest,
 ) -> Result<GuiShellPanelsOutcome, StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace ctx".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.clone());
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     let out = world.driver.gui_shell_panels_execute(app, &ctx, req)?;
     world.mark_driver_exercised();
     Ok(out)

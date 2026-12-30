@@ -266,9 +266,7 @@ pub(crate) fn when_switch_project_to_uncovered_material(
         .as_ref()
         .map(|r| r.uncovered_material_id.clone())
         .ok_or_else(|| StepError::MissingState("mismatch_req".to_string()))?;
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
 
     let _ = world
         .driver
@@ -279,15 +277,14 @@ pub(crate) fn when_switch_project_to_uncovered_material(
 }
 
 fn when_inspect_preset_summary_and_advisor(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let machine = world
-        .global_tools_derived_presets
-        .mismatch_machine
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mismatch_machine".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let machine = require_state!(
+        world
+            .domain
+            .global_tools_derived_presets
+            .mismatch_machine
+            .as_ref()
+    );
 
     let summary_before = project.preset_match_summary();
     let advisor_before = world
@@ -329,9 +326,7 @@ pub(crate) fn when_apply_matching_presets_to_existing_ops(
         .as_ref()
         .map(|r| r.uncovered_material_id.clone())
         .ok_or_else(|| StepError::MissingState("mismatch_req".to_string()))?;
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     let pre_apply = project.clone();
 
     let updated_count =
@@ -355,35 +350,27 @@ pub fn verify_mismatch_reported_by_summary_and_advisor(
     out: &DerivedPresetMismatchOutcome,
 ) -> Result<(), StepError> {
     let before = out.summary_before_apply;
-    if before.ops_with_tools != 1
-        || before.mismatched_count != 1
-        || before.needing_update_count != 1
-        || before.exact_or_auto_count != 0
-    {
-        return Err(StepError::Assertion(format!(
-            "expected honest mismatch summary (ops=1, mismatched=1, needing_update=1, exact_or_auto=0), got {before:?}"
-        )));
-    }
-    if !out.advisor_mismatch_warning_before {
-        return Err(StepError::Assertion(
-            "Machinability Advisor must emit a PresetMaterialMismatch warning before applying presets"
-                .to_string(),
-        ));
-    }
-    if out.advisor_suggested_preset_id.as_deref() != Some(AUTO_MATERIAL_PRESET_ID) {
-        return Err(StepError::Assertion(format!(
-            "Machinability Advisor mismatch fix must recommend '{AUTO_MATERIAL_PRESET_ID}', got {:?}",
-            out.advisor_suggested_preset_id
-        )));
-    }
+    ensure_step!(
+        before.ops_with_tools == 1
+            && before.mismatched_count == 1
+            && before.needing_update_count == 1
+            && before.exact_or_auto_count == 0,
+        "expected honest mismatch summary (ops=1, mismatched=1, needing_update=1, exact_or_auto=0), got {before:?}"
+    );
+    ensure_step!(
+        out.advisor_mismatch_warning_before,
+        "Machinability Advisor must emit a PresetMaterialMismatch warning before applying presets"
+    );
+    ensure_step!(
+        out.advisor_suggested_preset_id.as_deref() == Some(AUTO_MATERIAL_PRESET_ID),
+        "Machinability Advisor mismatch fix must recommend '{AUTO_MATERIAL_PRESET_ID}', got {:?}",
+        out.advisor_suggested_preset_id
+    );
     Ok(())
 }
 
 fn then_mismatch_reported_by_summary_and_advisor(world: &mut BddWorld) -> Result<(), StepError> {
-    let summary_before = world
-        .global_tools_derived_presets
-        .mismatch_summary_before
-        .ok_or_else(|| StepError::MissingState("mismatch_summary_before".to_string()))?;
+    let summary_before = require_state!(world.global_tools_derived_presets.mismatch_summary_before);
     let advisor_warn = world
         .global_tools_derived_presets
         .mismatch_advisor_warning_before
@@ -393,26 +380,21 @@ fn then_mismatch_reported_by_summary_and_advisor(world: &mut BddWorld) -> Result
         .mismatch_advisor_suggested_preset_id
         .clone();
 
-    if summary_before.ops_with_tools != 1
-        || summary_before.mismatched_count != 1
-        || summary_before.needing_update_count != 1
-        || summary_before.exact_or_auto_count != 0
-    {
-        return Err(StepError::Assertion(format!(
-            "expected honest mismatch summary (ops=1, mismatched=1, needing_update=1, exact_or_auto=0), got {summary_before:?}"
-        )));
-    }
-    if !advisor_warn {
-        return Err(StepError::Assertion(
-            "Machinability Advisor must emit a PresetMaterialMismatch warning before applying presets"
-                .to_string(),
-        ));
-    }
-    if suggested.as_deref() != Some(AUTO_MATERIAL_PRESET_ID) {
-        return Err(StepError::Assertion(format!(
-            "Machinability Advisor mismatch fix must recommend '{AUTO_MATERIAL_PRESET_ID}', got {suggested:?}"
-        )));
-    }
+    ensure_step!(
+        summary_before.ops_with_tools == 1
+            && summary_before.mismatched_count == 1
+            && summary_before.needing_update_count == 1
+            && summary_before.exact_or_auto_count == 0,
+        "expected honest mismatch summary (ops=1, mismatched=1, needing_update=1, exact_or_auto=0), got {summary_before:?}"
+    );
+    ensure_step!(
+        advisor_warn,
+        "Machinability Advisor must emit a PresetMaterialMismatch warning before applying presets"
+    );
+    ensure_step!(
+        suggested.as_deref() == Some(AUTO_MATERIAL_PRESET_ID),
+        "Machinability Advisor mismatch fix must recommend '{AUTO_MATERIAL_PRESET_ID}', got {suggested:?}"
+    );
     Ok(())
 }
 
@@ -422,60 +404,51 @@ pub fn verify_derived_preset_upgraded(
     req: &DerivedPresetMismatchRequest,
     out: &DerivedPresetMismatchOutcome,
 ) -> Result<(), StepError> {
-    if out.updated_count != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected 1 updated operation when applying matching presets, got {}",
-            out.updated_count
-        )));
-    }
-    if out.preset_id_after_apply.as_deref() != Some(AUTO_MATERIAL_PRESET_ID) {
-        return Err(StepError::Assertion(format!(
-            "expected operation preset_id to upgrade to '{AUTO_MATERIAL_PRESET_ID}', got {:?}",
-            out.preset_id_after_apply
-        )));
-    }
+    ensure_step!(
+        out.updated_count == 1,
+        "expected 1 updated operation when applying matching presets, got {}",
+        out.updated_count
+    );
+    ensure_step!(
+        out.preset_id_after_apply.as_deref() == Some(AUTO_MATERIAL_PRESET_ID),
+        "expected operation preset_id to upgrade to '{AUTO_MATERIAL_PRESET_ID}', got {:?}",
+        out.preset_id_after_apply
+    );
     let after = out.summary_after_apply;
-    if after.exact_or_auto_count != 1
-        || after.mismatched_count != 0
-        || after.needing_update_count != 0
-    {
-        return Err(StepError::Assertion(format!(
-            "expected clean summary after apply (exact_or_auto=1, mismatched=0, needing_update=0), got {after:?}"
-        )));
-    }
-    if out.advisor_mismatch_warning_after {
-        return Err(StepError::Assertion(
-            "Machinability Advisor must clear PresetMaterialMismatch after switching to derived preset"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        after.exact_or_auto_count == 1
+            && after.mismatched_count == 0
+            && after.needing_update_count == 0,
+        "expected clean summary after apply (exact_or_auto=1, mismatched=0, needing_update=0), got {after:?}"
+    );
+    ensure_step!(
+        !out.advisor_mismatch_warning_after,
+        "Machinability Advisor must clear PresetMaterialMismatch after switching to derived preset"
+    );
     let derived = &out.derived_preset_for_uncovered;
-    if derived.material_id.as_deref() != Some(req.uncovered_material_id.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "derived preset material_id {:?} != expected '{}'",
-            derived.material_id, req.uncovered_material_id
-        )));
-    }
-    if !derived.spindle_rpm.is_finite()
-        || derived.spindle_rpm < 1_000.0
-        || derived.spindle_rpm > out.machine_max_rpm + 1e-6
-    {
-        return Err(StepError::Assertion(format!(
-            "derived spindle RPM {:.1} out of safe machine bounds [1000, {:.1}]",
-            derived.spindle_rpm, out.machine_max_rpm
-        )));
-    }
-    if !derived.cutting_feed_mm_min.is_finite()
-        || derived.cutting_feed_mm_min <= 0.0
-        || !derived.default_stepdown_mm.is_finite()
-        || derived.default_stepdown_mm <= 0.0
-        || !derived.default_stepover_mm.is_finite()
-        || derived.default_stepover_mm <= 0.0
-    {
-        return Err(StepError::Assertion(format!(
-            "derived cutting preset parameters must be finite and positive: {derived:?}"
-        )));
-    }
+    ensure_step!(
+        derived.material_id.as_deref() == Some(req.uncovered_material_id.as_str()),
+        "derived preset material_id {:?} != expected '{}'",
+        derived.material_id,
+        req.uncovered_material_id
+    );
+    ensure_step!(
+        derived.spindle_rpm.is_finite()
+            && derived.spindle_rpm >= 1_000.0
+            && derived.spindle_rpm <= out.machine_max_rpm + 1e-6,
+        "derived spindle RPM {:.1} out of safe machine bounds [1000, {:.1}]",
+        derived.spindle_rpm,
+        out.machine_max_rpm
+    );
+    ensure_step!(
+        derived.cutting_feed_mm_min.is_finite()
+            && derived.cutting_feed_mm_min > 0.0
+            && derived.default_stepdown_mm.is_finite()
+            && derived.default_stepdown_mm > 0.0
+            && derived.default_stepover_mm.is_finite()
+            && derived.default_stepover_mm > 0.0,
+        "derived cutting preset parameters must be finite and positive: {derived:?}"
+    );
     Ok(())
 }
 
@@ -483,21 +456,22 @@ pub fn verify_derived_manual_override_preserved(
     req: &DerivedPresetMismatchRequest,
     out: &DerivedPresetMismatchOutcome,
 ) -> Result<(), StepError> {
-    if out
-        .manual_rpm_override_preserved
-        .is_none_or(|rpm| (rpm - req.manual_rpm_override).abs() > 1e-6)
-    {
-        return Err(StepError::Assertion(format!(
-            "manual RPM override {:.1} was not preserved: {:?}",
-            req.manual_rpm_override, out.manual_rpm_override_preserved
-        )));
-    }
-    if (out.effective_params_with_override.spindle_rpm - req.manual_rpm_override).abs() > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "effective spindle RPM {:.1} must honor manual override {:.1}",
-            out.effective_params_with_override.spindle_rpm, req.manual_rpm_override
-        )));
-    }
+    ensure_step!(
+        !(out
+            .manual_rpm_override_preserved
+            .is_none_or(|rpm| (rpm - req.manual_rpm_override).abs() > 1e-6)),
+        "manual RPM override {:.1} was not preserved: {:?}",
+        req.manual_rpm_override,
+        out.manual_rpm_override_preserved
+    );
+    ensure_approx_eq!(
+        out.effective_params_with_override.spindle_rpm,
+        req.manual_rpm_override,
+        1e-6,
+        "effective spindle RPM {:.1} must honor manual override {:.1}",
+        out.effective_params_with_override.spindle_rpm,
+        req.manual_rpm_override
+    );
     Ok(())
 }
 
@@ -518,47 +492,40 @@ pub fn verify_derived_upgrade_preserves_override_and_undo(
     out: &DerivedPresetMismatchOutcome,
 ) -> Result<(), StepError> {
     verify_derived_upgrade_preserves_override(req, out)?;
-    if out.preset_id_after_undo.as_deref() != Some(out.initial_preset_id.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "Undo/rollback must restore initial preset '{}', got {:?}",
-            out.initial_preset_id, out.preset_id_after_undo
-        )));
-    }
+    ensure_step!(
+        out.preset_id_after_undo.as_deref() == Some(out.initial_preset_id.as_str()),
+        "Undo/rollback must restore initial preset '{}', got {:?}",
+        out.initial_preset_id,
+        out.preset_id_after_undo
+    );
     Ok(())
 }
 
 fn build_derived_mismatch_outcome(
     world: &mut BddWorld,
 ) -> Result<(DerivedPresetMismatchRequest, DerivedPresetMismatchOutcome), StepError> {
-    let req = world
-        .global_tools_derived_presets
-        .mismatch_req
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mismatch_req".to_string()))?;
-    let machine = world
-        .global_tools_derived_presets
-        .mismatch_machine
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mismatch_machine".to_string()))?;
-    let cutter = world
-        .global_tools_derived_presets
-        .mismatch_cutter
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mismatch_cutter".to_string()))?;
-    let initial_preset_id = world
-        .global_tools_derived_presets
-        .mismatch_initial_preset_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mismatch_initial_preset_id".to_string()))?;
-    let applied_project = world
-        .global_tools_derived_presets
-        .mismatch_applied_project
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mismatch_applied_project".to_string()))?;
-    let updated_count = world
-        .global_tools_derived_presets
-        .mismatch_updated_count
-        .ok_or_else(|| StepError::MissingState("mismatch_updated_count".to_string()))?;
+    let req = require_state!(world.global_tools_derived_presets.mismatch_req.clone());
+    let machine = require_state!(
+        world
+            .domain
+            .global_tools_derived_presets
+            .mismatch_machine
+            .clone()
+    );
+    let cutter = require_state!(world.global_tools_derived_presets.mismatch_cutter.clone());
+    let initial_preset_id = require_state!(
+        world
+            .global_tools_derived_presets
+            .mismatch_initial_preset_id
+            .clone()
+    );
+    let applied_project = require_state!(
+        world
+            .global_tools_derived_presets
+            .mismatch_applied_project
+            .clone()
+    );
+    let updated_count = require_state!(world.global_tools_derived_presets.mismatch_updated_count);
 
     let advisor_after = world
         .driver
@@ -572,11 +539,12 @@ fn build_derived_mismatch_outcome(
         })
     });
 
-    let op_after = applied_project
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .ok_or_else(|| StepError::MissingState("op_after".to_string()))?;
+    let op_after = require_state!(
+        applied_project
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+    );
     let uncovered_mat = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(
         &req.uncovered_material_id,
     )));
@@ -663,16 +631,15 @@ fn given_project_with_presetless_cutter_for_material(
 }
 
 fn when_materialize_derived_preset_onto_tool(world: &mut BddWorld) -> Result<(), StepError> {
-    let max_rpm = world
-        .global_tools_derived_presets
-        .materialize_machine
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("materialize_machine".to_string()))?
-        .spindle
-        .max_rpm;
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let max_rpm = require_state!(
+        world
+            .global_tools_derived_presets
+            .materialize_machine
+            .as_ref()
+    )
+    .spindle
+    .max_rpm;
+    let mut project = require_state!(world.take_project_doc(), "project");
     let saved_preset_id =
         world
             .driver
@@ -687,45 +654,41 @@ fn when_materialize_derived_preset_onto_tool(world: &mut BddWorld) -> Result<(),
 }
 
 fn materialize_outcome_from_world(world: &BddWorld) -> Result<MaterializePresetOutcome, StepError> {
-    let machine = world
-        .global_tools_derived_presets
-        .materialize_machine
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("materialize_machine".to_string()))?;
-    let cutter = world
-        .global_tools_derived_presets
-        .materialize_cutter
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("materialize_cutter".to_string()))?;
-    let saved_preset_id = world
-        .global_tools_derived_presets
-        .materialize_saved_preset_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("materialize_saved_preset_id".to_string()))?;
-    let reloaded = world
-        .project_state
-        .reloaded_project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reloaded_project".to_string()))?;
+    let machine = require_state!(
+        world
+            .domain
+            .global_tools_derived_presets
+            .materialize_machine
+            .as_ref()
+    );
+    let cutter = require_state!(
+        world
+            .global_tools_derived_presets
+            .materialize_cutter
+            .as_ref()
+    );
+    let saved_preset_id = require_state!(
+        world
+            .global_tools_derived_presets
+            .materialize_saved_preset_id
+            .clone()
+    );
+    let reloaded = require_state!(world.project_state.reloaded_project.as_ref());
 
     let reloaded_op_preset_id = reloaded
         .setups
         .first()
         .and_then(|s| s.operations.first())
         .and_then(|o| o.preset_id.clone());
-    let reloaded_tool = reloaded
-        .tool(&cutter.id)
-        .ok_or_else(|| StepError::Assertion("reloaded tool missing".to_string()))?;
-    let reloaded_preset = reloaded_tool
-        .presets
-        .iter()
-        .find(|p| p.id == saved_preset_id)
-        .cloned()
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "reloaded tool missing materialized preset '{saved_preset_id}'"
-            ))
-        })?;
+    let reloaded_tool = require_step!(reloaded.tool(&cutter.id), "reloaded tool missing");
+    let reloaded_preset = require_step!(
+        reloaded_tool
+            .presets
+            .iter()
+            .find(|p| p.id == saved_preset_id)
+            .cloned(),
+        "reloaded tool missing materialized preset '{saved_preset_id}'"
+    );
     let mat = reloaded.effective_workpiece_material();
     let match_quality_after_reload = evaluate_preset_match(&reloaded_preset, &mat);
     let summary_after_reload = reloaded.preset_match_summary();
@@ -746,125 +709,111 @@ pub fn verify_materialized_preset_persistence(
     req: &MaterializePresetRequest,
     out: &MaterializePresetOutcome,
 ) -> Result<(), StepError> {
-    if out.saved_preset_id.trim().is_empty() || out.saved_preset_id == AUTO_MATERIAL_PRESET_ID {
-        return Err(StepError::Assertion(format!(
-            "saved materialized preset must have a concrete ID, got '{}'",
-            out.saved_preset_id
-        )));
-    }
-    if out.reloaded_op_preset_id.as_deref() != Some(out.saved_preset_id.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "reloaded op preset_id {:?} != saved '{}'",
-            out.reloaded_op_preset_id, out.saved_preset_id
-        )));
-    }
-    let expected_profile = builtin_workpiece_material_by_id(&req.material_id).ok_or_else(|| {
-        StepError::Execution(format!("unknown built-in material '{}'", req.material_id))
-    })?;
+    ensure_step!(
+        !out.saved_preset_id.trim().is_empty() && out.saved_preset_id != AUTO_MATERIAL_PRESET_ID,
+        "saved materialized preset must have a concrete ID, got '{}'",
+        out.saved_preset_id
+    );
+    ensure_step!(
+        out.reloaded_op_preset_id.as_deref() == Some(out.saved_preset_id.as_str()),
+        "reloaded op preset_id {:?} != saved '{}'",
+        out.reloaded_op_preset_id,
+        out.saved_preset_id
+    );
+    let expected_profile = require_exec!(
+        builtin_workpiece_material_by_id(&req.material_id),
+        "unknown built-in material '{}'",
+        req.material_id
+    );
     let preset = &out.reloaded_preset;
-    if preset.material_id.as_deref() != Some(req.material_id.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "reloaded preset canonical material_id {:?} != expected '{}'",
-            preset.material_id, req.material_id
-        )));
-    }
-    if preset.material != expected_profile.name {
-        return Err(StepError::Assertion(format!(
-            "reloaded preset material label '{}' != expected '{}'",
-            preset.material, expected_profile.name
-        )));
-    }
-    if out.match_quality_after_reload != PresetMatchQuality::Exact {
-        return Err(StepError::Assertion(format!(
-            "reloaded materialized preset must classify as Exact match, got {:?}",
-            out.match_quality_after_reload
-        )));
-    }
-    if out.summary_after_reload.exact_or_auto_count != 1
-        || out.summary_after_reload.mismatched_count != 0
-        || out.summary_after_reload.needing_update_count != 0
-    {
-        return Err(StepError::Assertion(format!(
-            "reloaded project summary must show 1 exact match and 0 mismatches, got {:?}",
-            out.summary_after_reload
-        )));
-    }
-    if !preset.spindle_rpm.is_finite()
-        || preset.spindle_rpm < 1_000.0
-        || preset.spindle_rpm > out.machine_max_rpm + 1e-6
-        || !preset.cutting_feed_mm_min.is_finite()
-        || preset.cutting_feed_mm_min <= 0.0
-        || !preset.default_stepdown_mm.is_finite()
-        || preset.default_stepdown_mm <= 0.0
-        || !preset.default_stepover_mm.is_finite()
-        || preset.default_stepover_mm <= 0.0
-    {
-        return Err(StepError::Assertion(format!(
-            "reloaded materialized preset has unsafe parameters (max_rpm={:.1}): {preset:?}",
-            out.machine_max_rpm
-        )));
-    }
+    ensure_step!(
+        preset.material_id.as_deref() == Some(req.material_id.as_str()),
+        "reloaded preset canonical material_id {:?} != expected '{}'",
+        preset.material_id,
+        req.material_id
+    );
+    ensure_step!(
+        preset.material == expected_profile.name,
+        "reloaded preset material label '{}' != expected '{}'",
+        preset.material,
+        expected_profile.name
+    );
+    ensure_step!(
+        out.match_quality_after_reload == PresetMatchQuality::Exact,
+        "reloaded materialized preset must classify as Exact match, got {:?}",
+        out.match_quality_after_reload
+    );
+    ensure_step!(
+        out.summary_after_reload.exact_or_auto_count == 1
+            && out.summary_after_reload.mismatched_count == 0
+            && out.summary_after_reload.needing_update_count == 0,
+        "reloaded project summary must show 1 exact match and 0 mismatches, got {:?}",
+        out.summary_after_reload
+    );
+    ensure_step!(
+        preset.spindle_rpm.is_finite()
+            && preset.spindle_rpm >= 1_000.0
+            && preset.spindle_rpm <= out.machine_max_rpm + 1e-6
+            && preset.cutting_feed_mm_min.is_finite()
+            && preset.cutting_feed_mm_min > 0.0
+            && preset.default_stepdown_mm.is_finite()
+            && preset.default_stepdown_mm > 0.0
+            && preset.default_stepover_mm.is_finite()
+            && preset.default_stepover_mm > 0.0,
+        "reloaded materialized preset has unsafe parameters (max_rpm={:.1}): {preset:?}",
+        out.machine_max_rpm
+    );
     Ok(())
 }
 
 fn then_reloaded_preset_is_exact_match(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = world
-        .global_tools_derived_presets
-        .materialize_req
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("materialize_req".to_string()))?;
+    let req = require_state!(world.global_tools_derived_presets.materialize_req.as_ref());
     let out = materialize_outcome_from_world(world)?;
-    if out.saved_preset_id.trim().is_empty() || out.saved_preset_id == AUTO_MATERIAL_PRESET_ID {
-        return Err(StepError::Assertion(format!(
-            "saved materialized preset must have a concrete ID, got '{}'",
-            out.saved_preset_id
-        )));
-    }
-    if out.reloaded_op_preset_id.as_deref() != Some(out.saved_preset_id.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "reloaded op preset_id {:?} != saved '{}'",
-            out.reloaded_op_preset_id, out.saved_preset_id
-        )));
-    }
-    let expected_profile = builtin_workpiece_material_by_id(&req.material_id).ok_or_else(|| {
-        StepError::Execution(format!("unknown built-in material '{}'", req.material_id))
-    })?;
-    if out.reloaded_preset.material_id.as_deref() != Some(req.material_id.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "reloaded preset canonical material_id {:?} != expected '{}'",
-            out.reloaded_preset.material_id, req.material_id
-        )));
-    }
-    if out.reloaded_preset.material != expected_profile.name {
-        return Err(StepError::Assertion(format!(
-            "reloaded preset material label '{}' != expected '{}'",
-            out.reloaded_preset.material, expected_profile.name
-        )));
-    }
-    if out.match_quality_after_reload != PresetMatchQuality::Exact {
-        return Err(StepError::Assertion(format!(
-            "reloaded materialized preset must classify as Exact match, got {:?}",
-            out.match_quality_after_reload
-        )));
-    }
-    if out.summary_after_reload.exact_or_auto_count != 1
-        || out.summary_after_reload.mismatched_count != 0
-        || out.summary_after_reload.needing_update_count != 0
-    {
-        return Err(StepError::Assertion(format!(
-            "reloaded project summary must show 1 exact match and 0 mismatches, got {:?}",
-            out.summary_after_reload
-        )));
-    }
+    ensure_step!(
+        !out.saved_preset_id.trim().is_empty() && out.saved_preset_id != AUTO_MATERIAL_PRESET_ID,
+        "saved materialized preset must have a concrete ID, got '{}'",
+        out.saved_preset_id
+    );
+    ensure_step!(
+        out.reloaded_op_preset_id.as_deref() == Some(out.saved_preset_id.as_str()),
+        "reloaded op preset_id {:?} != saved '{}'",
+        out.reloaded_op_preset_id,
+        out.saved_preset_id
+    );
+    let expected_profile = require_exec!(
+        builtin_workpiece_material_by_id(&req.material_id),
+        "unknown built-in material '{}'",
+        req.material_id
+    );
+    ensure_step!(
+        out.reloaded_preset.material_id.as_deref() == Some(req.material_id.as_str()),
+        "reloaded preset canonical material_id {:?} != expected '{}'",
+        out.reloaded_preset.material_id,
+        req.material_id
+    );
+    ensure_step!(
+        out.reloaded_preset.material == expected_profile.name,
+        "reloaded preset material label '{}' != expected '{}'",
+        out.reloaded_preset.material,
+        expected_profile.name
+    );
+    ensure_step!(
+        out.match_quality_after_reload == PresetMatchQuality::Exact,
+        "reloaded materialized preset must classify as Exact match, got {:?}",
+        out.match_quality_after_reload
+    );
+    ensure_step!(
+        out.summary_after_reload.exact_or_auto_count == 1
+            && out.summary_after_reload.mismatched_count == 0
+            && out.summary_after_reload.needing_update_count == 0,
+        "reloaded project summary must show 1 exact match and 0 mismatches, got {:?}",
+        out.summary_after_reload
+    );
     Ok(())
 }
 
 fn then_reloaded_preset_has_safe_params(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = world
-        .global_tools_derived_presets
-        .materialize_req
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("materialize_req".to_string()))?;
+    let req = require_state!(world.global_tools_derived_presets.materialize_req.as_ref());
     let out = materialize_outcome_from_world(world)?;
     verify_materialized_preset_persistence(req, &out)
 }
@@ -913,21 +862,19 @@ fn given_global_tool_library_with_custom_and_builtin_tools(
 }
 
 fn when_inspect_global_tool_library_across_machines(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = world
-        .global_tools_derived_presets
-        .global_tools_req
-        .clone()
-        .ok_or_else(|| StepError::MissingState("global_tools_req".to_string()))?;
-    let cfg_dir = world
-        .global_tools_derived_presets
-        .global_tools_cfg_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("global_tools_cfg_dir".to_string()))?;
-    let custom_tool = world
-        .global_tools_derived_presets
-        .global_tools_custom_tool
-        .clone()
-        .ok_or_else(|| StepError::MissingState("global_tools_custom_tool".to_string()))?;
+    let req = require_state!(world.global_tools_derived_presets.global_tools_req.clone());
+    let cfg_dir = require_state!(
+        world
+            .global_tools_derived_presets
+            .global_tools_cfg_dir
+            .clone()
+    );
+    let custom_tool = require_state!(
+        world
+            .global_tools_derived_presets
+            .global_tools_custom_tool
+            .clone()
+    );
 
     let mut views = world.driver.register_and_list_global_tools(
         &cfg_dir,
@@ -974,29 +921,26 @@ fn when_inspect_global_tool_library_across_machines(world: &mut BddWorld) -> Res
 fn when_assign_non_preferred_global_cutters_on_active_machine(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let req = world
-        .global_tools_derived_presets
-        .global_tools_req
-        .clone()
-        .ok_or_else(|| StepError::MissingState("global_tools_req".to_string()))?;
-    let cfg_dir = world
-        .global_tools_derived_presets
-        .global_tools_cfg_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("global_tools_cfg_dir".to_string()))?;
-    let custom_tool = world
-        .global_tools_derived_presets
-        .global_tools_custom_tool
-        .clone()
-        .ok_or_else(|| StepError::MissingState("global_tools_custom_tool".to_string()))?;
-    let foreign_builtin_id = world
-        .global_tools_derived_presets
-        .global_tools_foreign_builtin_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("global_tools_foreign_builtin_id".to_string()))?;
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let req = require_state!(world.global_tools_derived_presets.global_tools_req.clone());
+    let cfg_dir = require_state!(
+        world
+            .global_tools_derived_presets
+            .global_tools_cfg_dir
+            .clone()
+    );
+    let custom_tool = require_state!(
+        world
+            .global_tools_derived_presets
+            .global_tools_custom_tool
+            .clone()
+    );
+    let foreign_builtin_id = require_state!(
+        world
+            .global_tools_derived_presets
+            .global_tools_foreign_builtin_id
+            .clone()
+    );
+    let mut project = require_state!(world.take_project_doc(), "project");
 
     let assigned_foreign = world.driver.assign_global_tool_to_new_op(
         &mut project,
@@ -1031,24 +975,20 @@ fn when_assign_non_preferred_global_cutters_on_active_machine(
 fn when_switch_machine_and_assign_custom_global_cutter(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let req = world
-        .global_tools_derived_presets
-        .global_tools_req
-        .clone()
-        .ok_or_else(|| StepError::MissingState("global_tools_req".to_string()))?;
-    let cfg_dir = world
-        .global_tools_derived_presets
-        .global_tools_cfg_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("global_tools_cfg_dir".to_string()))?;
-    let custom_tool = world
-        .global_tools_derived_presets
-        .global_tools_custom_tool
-        .clone()
-        .ok_or_else(|| StepError::MissingState("global_tools_custom_tool".to_string()))?;
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let req = require_state!(world.global_tools_derived_presets.global_tools_req.clone());
+    let cfg_dir = require_state!(
+        world
+            .global_tools_derived_presets
+            .global_tools_cfg_dir
+            .clone()
+    );
+    let custom_tool = require_state!(
+        world
+            .global_tools_derived_presets
+            .global_tools_custom_tool
+            .clone()
+    );
+    let mut project = require_state!(world.take_project_doc(), "project");
 
     let assigned_after_switch = world.driver.assign_global_tool_to_new_op(
         &mut project,
@@ -1070,22 +1010,10 @@ fn when_switch_machine_and_assign_custom_global_cutter(
 
 fn global_tool_outcome_from_world(world: &BddWorld) -> Result<GlobalToolCatalogOutcome, StepError> {
     let st = &world.global_tools_derived_presets;
-    let req = st
-        .global_tools_req
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("global_tools_req".to_string()))?;
-    let source_view = st
-        .global_tools_source_view
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("global_tools_source_view".to_string()))?;
-    let target_view = st
-        .global_tools_target_view
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("global_tools_target_view".to_string()))?;
-    let foreign_builtin_tool_id = st
-        .global_tools_foreign_builtin_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("global_tools_foreign_builtin_id".to_string()))?;
+    let req = require_state!(st.global_tools_req.as_ref(), "global_tools_req");
+    let source_view = require_state!(st.global_tools_source_view.as_ref());
+    let target_view = require_state!(st.global_tools_target_view.as_ref());
+    let foreign_builtin_tool_id = require_state!(st.global_tools_foreign_builtin_id.clone());
 
     let custom_on_source = source_view
         .entries
@@ -1128,40 +1056,38 @@ pub fn verify_non_preferred_builtin_cutters_available(
     req: &GlobalToolCatalogRequest,
     out: &GlobalToolCatalogOutcome,
 ) -> Result<(), StepError> {
-    if out.source_preferred_count == 0 || out.target_preferred_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "both machines must prioritize non-empty preferred tool sets (source={}, target={})",
-            out.source_preferred_count, out.target_preferred_count
-        )));
-    }
-    if out.source_total_count <= out.source_preferred_count {
-        return Err(StepError::Assertion(format!(
-            "global catalog total ({}) must exceed source preferred set ({})",
-            out.source_total_count, out.source_preferred_count
-        )));
-    }
-    if !out.foreign_builtin_present_on_source || out.foreign_builtin_preferred_on_source {
-        return Err(StepError::Assertion(format!(
-            "foreign built-in tool '{}' must be present (={}) and non-preferred (={}) on source machine",
-            out.foreign_builtin_tool_id,
-            out.foreign_builtin_present_on_source,
-            out.foreign_builtin_preferred_on_source
-        )));
-    }
-    if out.assigned_foreign_tool_id_on_source.as_deref()
-        != Some(out.foreign_builtin_tool_id.as_str())
-    {
-        return Err(StepError::Assertion(format!(
-            "assigning non-preferred built-in global tool '{}' on source machine failed: got {:?}",
-            out.foreign_builtin_tool_id, out.assigned_foreign_tool_id_on_source
-        )));
-    }
-    if !out.foreign_builtin_preferred_on_target {
-        return Err(StepError::Assertion(format!(
-            "foreign built-in tool '{}' must be prioritized as preferred after switching to '{}'",
-            out.foreign_builtin_tool_id, req.target_machine_id
-        )));
-    }
+    ensure_step!(
+        out.source_preferred_count != 0 && out.target_preferred_count != 0,
+        "both machines must prioritize non-empty preferred tool sets (source={}, target={})",
+        out.source_preferred_count,
+        out.target_preferred_count
+    );
+    ensure_step!(
+        out.source_total_count > out.source_preferred_count,
+        "global catalog total ({}) must exceed source preferred set ({})",
+        out.source_total_count,
+        out.source_preferred_count
+    );
+    ensure_step!(
+        out.foreign_builtin_present_on_source && !out.foreign_builtin_preferred_on_source,
+        "foreign built-in tool '{}' must be present (={}) and non-preferred (={}) on source machine",
+        out.foreign_builtin_tool_id,
+        out.foreign_builtin_present_on_source,
+        out.foreign_builtin_preferred_on_source
+    );
+    ensure_step!(
+        out.assigned_foreign_tool_id_on_source.as_deref()
+            == Some(out.foreign_builtin_tool_id.as_str()),
+        "assigning non-preferred built-in global tool '{}' on source machine failed: got {:?}",
+        out.foreign_builtin_tool_id,
+        out.assigned_foreign_tool_id_on_source
+    );
+    ensure_step!(
+        out.foreign_builtin_preferred_on_target,
+        "foreign built-in tool '{}' must be prioritized as preferred after switching to '{}'",
+        out.foreign_builtin_tool_id,
+        req.target_machine_id
+    );
     Ok(())
 }
 
@@ -1170,28 +1096,27 @@ pub fn verify_custom_global_cutters_assignable(
     req: &GlobalToolCatalogRequest,
     out: &GlobalToolCatalogOutcome,
 ) -> Result<(), StepError> {
-    if !out.custom_tool_present_on_source || out.custom_tool_preferred_on_source {
-        return Err(StepError::Assertion(format!(
-            "custom shop tool must be present (={}) and non-preferred (={}) on source machine",
-            out.custom_tool_present_on_source, out.custom_tool_preferred_on_source
-        )));
-    }
-    if out.assigned_custom_tool_id_on_source.as_deref() != Some(req.custom_tool_id.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "assigning custom global tool '{}' on source machine failed: got {:?}",
-            req.custom_tool_id, out.assigned_custom_tool_id_on_source
-        )));
-    }
-    if !out.custom_tool_present_on_target
-        || out.assigned_custom_tool_id_after_switch.as_deref() != Some(req.custom_tool_id.as_str())
-    {
-        return Err(StepError::Assertion(format!(
-            "custom global tool '{}' must remain available and assignable after switching machines (present={}, assigned={:?})",
-            req.custom_tool_id,
-            out.custom_tool_present_on_target,
-            out.assigned_custom_tool_id_after_switch
-        )));
-    }
+    ensure_step!(
+        out.custom_tool_present_on_source && !out.custom_tool_preferred_on_source,
+        "custom shop tool must be present (={}) and non-preferred (={}) on source machine",
+        out.custom_tool_present_on_source,
+        out.custom_tool_preferred_on_source
+    );
+    ensure_step!(
+        out.assigned_custom_tool_id_on_source.as_deref() == Some(req.custom_tool_id.as_str()),
+        "assigning custom global tool '{}' on source machine failed: got {:?}",
+        req.custom_tool_id,
+        out.assigned_custom_tool_id_on_source
+    );
+    ensure_step!(
+        out.custom_tool_present_on_target
+            && out.assigned_custom_tool_id_after_switch.as_deref()
+                == Some(req.custom_tool_id.as_str()),
+        "custom global tool '{}' must remain available and assignable after switching machines (present={}, assigned={:?})",
+        req.custom_tool_id,
+        out.custom_tool_present_on_target,
+        out.assigned_custom_tool_id_after_switch
+    );
     Ok(())
 }
 
@@ -1207,49 +1132,37 @@ pub fn verify_global_tool_cross_machine_availability(
 fn then_preferred_tools_prioritized_in_global_library(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let req = world
-        .global_tools_derived_presets
-        .global_tools_req
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("global_tools_req".to_string()))?;
+    let req = require_state!(world.global_tools_derived_presets.global_tools_req.as_ref());
     let out = global_tool_outcome_from_world(world)?;
-    if out.source_preferred_count == 0 || out.target_preferred_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "both machines must prioritize non-empty preferred tool sets (source={}, target={})",
-            out.source_preferred_count, out.target_preferred_count
-        )));
-    }
-    if out.source_total_count <= out.source_preferred_count {
-        return Err(StepError::Assertion(format!(
-            "global catalog total ({}) must exceed source preferred set ({})",
-            out.source_total_count, out.source_preferred_count
-        )));
-    }
-    if !out.foreign_builtin_preferred_on_target {
-        return Err(StepError::Assertion(format!(
-            "foreign built-in tool '{}' must be prioritized as preferred after switching to '{}'",
-            out.foreign_builtin_tool_id, req.target_machine_id
-        )));
-    }
+    ensure_step!(
+        out.source_preferred_count != 0 && out.target_preferred_count != 0,
+        "both machines must prioritize non-empty preferred tool sets (source={}, target={})",
+        out.source_preferred_count,
+        out.target_preferred_count
+    );
+    ensure_step!(
+        out.source_total_count > out.source_preferred_count,
+        "global catalog total ({}) must exceed source preferred set ({})",
+        out.source_total_count,
+        out.source_preferred_count
+    );
+    ensure_step!(
+        out.foreign_builtin_preferred_on_target,
+        "foreign built-in tool '{}' must be prioritized as preferred after switching to '{}'",
+        out.foreign_builtin_tool_id,
+        req.target_machine_id
+    );
     Ok(())
 }
 
 fn then_non_preferred_builtin_cutters_available(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = world
-        .global_tools_derived_presets
-        .global_tools_req
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("global_tools_req".to_string()))?;
+    let req = require_state!(world.global_tools_derived_presets.global_tools_req.as_ref());
     let out = global_tool_outcome_from_world(world)?;
     verify_non_preferred_builtin_cutters_available(req, &out)
 }
 
 fn then_custom_global_cutters_assignable(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = world
-        .global_tools_derived_presets
-        .global_tools_req
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("global_tools_req".to_string()))?;
+    let req = require_state!(world.global_tools_derived_presets.global_tools_req.as_ref());
     let out = global_tool_outcome_from_world(world)?;
     verify_custom_global_cutters_assignable(req, &out)
 }

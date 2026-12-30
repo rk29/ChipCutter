@@ -395,10 +395,7 @@ pub fn register(reg: &mut StepRegistry) {
 
 fn given_vise_fixture_exists_on_primary_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world.edit_project_doc()?;
-    let setup = project
-        .setups
-        .first_mut()
-        .ok_or_else(|| StepError::MissingState("primary setup".to_string()))?;
+    let setup = require_state!(project.setups.first_mut(), "primary setup");
     setup
         .fixtures
         .push(FixtureBody::default_vise("fix_vise_mcp", "Workflow Vise"));
@@ -412,10 +409,7 @@ fn given_packed_automation_bundle_exists(world: &mut BddWorld) -> Result<(), Ste
 // ── Shared Surface Dispatcher ────────────────────────────────────────────────────────────────────
 
 fn run_surface_action(world: &mut BddWorld, action: McpSurfaceAction) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
     let model_bytes = world
         .primary_model_bytes
         .as_ref()
@@ -440,10 +434,7 @@ fn when_read_automation_resource(
     world: &mut BddWorld,
     kind: McpResourceKind,
 ) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
     let model_bytes = world
         .primary_model_bytes
         .as_ref()
@@ -458,10 +449,7 @@ fn when_read_automation_resource(
 }
 
 fn when_request_guided_machining_templates_prompt(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
     let model_bytes = world
         .primary_model_bytes
         .as_ref()
@@ -477,10 +465,7 @@ fn when_request_path_traversal(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_send_stdio_queries(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
     let model_bytes = world
         .primary_model_bytes
         .as_ref()
@@ -493,11 +478,7 @@ fn when_send_stdio_queries(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn when_run_gui_focus_workflow(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("gui_focus_and_select")?;
-    let live = world
-        .mcp_automation
-        .gui_live_session
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("gui_live_session".to_string()))?;
+    let live = require_state!(world.mcp_automation.gui_live_session.as_mut());
     let focus_cap = live.run_focus_and_select_workflow()?;
     world.mcp_automation.full_surface.gui_focus = Some(focus_cap);
     world.mark_driver_exercised();
@@ -506,20 +487,15 @@ fn when_run_gui_focus_workflow(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn when_run_gui_backplot_workflow(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("gui_open_gcode_backplot")?;
-    let gcode_text = world
-        .simulation
-        .backplot
-        .pending_programs
-        .first()
-        .map(|p| p.gcode_text.clone())
-        .ok_or_else(|| {
-            StepError::MissingState("simulation.backplot.pending_programs[0]".to_string())
-        })?;
-    let live = world
-        .mcp_automation
-        .gui_live_session
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("gui_live_session".to_string()))?;
+    let gcode_text = require_state!(
+        world
+            .simulation
+            .backplot
+            .pending_programs
+            .first()
+            .map(|p| p.gcode_text.clone())
+    );
+    let live = require_state!(world.mcp_automation.gui_live_session.as_mut());
     let bp_cap = live.run_open_gcode_backplot(&gcode_text)?;
     world.mcp_automation.full_surface.gui_backplot = Some(bp_cap);
     world.mark_driver_exercised();
@@ -538,50 +514,47 @@ pub fn verify_mcp_surface_action_capture(
         .copied()
         .filter(|t| !cap.completed_tools.contains(*t))
         .collect();
-    if !missing.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "MCP surface action did not execute required tools: {missing:?}"
-        )));
-    }
-    if !cap.passed {
-        return Err(StepError::Assertion(format!(
-            "MCP surface action failed concrete verification: {}",
-            cap.detail
-        )));
-    }
+    ensure_step!(
+        missing.is_empty(),
+        "MCP surface action did not execute required tools: {missing:?}"
+    );
+    ensure_step!(
+        cap.passed,
+        "MCP surface action failed concrete verification: {}",
+        cap.detail
+    );
     Ok(())
 }
 
 /// Verifies CAD inspection reports a positive face count.
 pub fn verify_mcp_cad_inspect_faces(cap: &McpSurfaceActionCapture) -> Result<(), StepError> {
-    if !cap.completed_tools.contains("cad_inspect") || cap.cad_face_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "MCP CAD inspection must report > 0 faces, got {} ({})",
-            cap.cad_face_count, cap.detail
-        )));
-    }
+    ensure_step!(
+        cap.completed_tools.contains("cad_inspect") && cap.cad_face_count != 0,
+        "MCP CAD inspection must report > 0 faces, got {} ({})",
+        cap.cad_face_count,
+        cap.detail
+    );
     Ok(())
 }
 
 /// Verifies project model listing is non-empty.
 pub fn verify_mcp_project_model_list(cap: &McpSurfaceActionCapture) -> Result<(), StepError> {
-    if !cap.completed_tools.contains("project_models") || cap.model_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "MCP project_models must list > 0 models, got {} ({})",
-            cap.model_count, cap.detail
-        )));
-    }
+    ensure_step!(
+        cap.completed_tools.contains("project_models") && cap.model_count != 0,
+        "MCP project_models must list > 0 models, got {} ({})",
+        cap.model_count,
+        cap.detail
+    );
     Ok(())
 }
 
 /// Verifies materials catalog lists at least 13 built-in materials.
 pub fn verify_mcp_catalog_materials(cap: &McpSurfaceActionCapture) -> Result<(), StepError> {
-    if !cap.completed_tools.contains("materials_list") || cap.material_count < 13 {
-        return Err(StepError::Assertion(format!(
-            "MCP materials_list must list >= 13 materials, got {}",
-            cap.material_count
-        )));
-    }
+    ensure_step!(
+        cap.completed_tools.contains("materials_list") && cap.material_count >= 13,
+        "MCP materials_list must list >= 13 materials, got {}",
+        cap.material_count
+    );
     Ok(())
 }
 
@@ -589,27 +562,25 @@ pub fn verify_mcp_catalog_materials(cap: &McpSurfaceActionCapture) -> Result<(),
 pub fn verify_mcp_catalog_machines_and_posts(
     cap: &McpSurfaceActionCapture,
 ) -> Result<(), StepError> {
-    if !cap.completed_tools.contains("machines_manage")
-        || !cap.completed_tools.contains("posts_manage")
-        || cap.machine_count == 0
-        || cap.post_count == 0
-    {
-        return Err(StepError::Assertion(format!(
-            "MCP machine/post catalogs must be non-empty (machines={}, posts={})",
-            cap.machine_count, cap.post_count
-        )));
-    }
+    ensure_step!(
+        cap.completed_tools.contains("machines_manage")
+            && cap.completed_tools.contains("posts_manage")
+            && cap.machine_count != 0
+            && cap.post_count != 0,
+        "MCP machine/post catalogs must be non-empty (machines={}, posts={})",
+        cap.machine_count,
+        cap.post_count
+    );
     Ok(())
 }
 
 /// Verifies advisor_check returned a structured report object.
 pub fn verify_mcp_advisor_report(cap: &McpSurfaceActionCapture) -> Result<(), StepError> {
-    if !cap.completed_tools.contains("advisor_check") || !cap.advisor_ok {
-        return Err(StepError::Assertion(format!(
-            "MCP advisor_check did not return a structured report: {}",
-            cap.detail
-        )));
-    }
+    ensure_step!(
+        cap.completed_tools.contains("advisor_check") && cap.advisor_ok,
+        "MCP advisor_check did not return a structured report: {}",
+        cap.detail
+    );
     Ok(())
 }
 
@@ -617,12 +588,12 @@ pub fn verify_mcp_advisor_report(cap: &McpSurfaceActionCapture) -> Result<(), St
 pub fn verify_path_traversal_refused_only(
     cap: &McpWorkspaceEscapeCapture,
 ) -> Result<(), StepError> {
-    if !cap.traversal_path_refused || !cap.sibling_escape_path_refused {
-        return Err(StepError::Assertion(format!(
-            "out-of-workspace path requests must be refused (traversal_refused={}, sibling_refused={})",
-            cap.traversal_path_refused, cap.sibling_escape_path_refused
-        )));
-    }
+    ensure_step!(
+        cap.traversal_path_refused && cap.sibling_escape_path_refused,
+        "out-of-workspace path requests must be refused (traversal_refused={}, sibling_refused={})",
+        cap.traversal_path_refused,
+        cap.sibling_escape_path_refused
+    );
     Ok(())
 }
 
@@ -630,12 +601,10 @@ pub fn verify_path_traversal_refused_only(
 pub fn verify_automation_manifest_unchanged(
     cap: &McpWorkspaceEscapeCapture,
 ) -> Result<(), StepError> {
-    if !cap.project_unmodified {
-        return Err(StepError::Assertion(
-            "project manifest was unexpectedly modified after rejected path-traversal request"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.project_unmodified,
+        "project manifest was unexpectedly modified after rejected path-traversal request"
+    );
     Ok(())
 }
 
@@ -658,173 +627,156 @@ pub fn verify_domain_tools_capture(
         .copied()
         .filter(|t| !cap.completed_tools.contains(*t))
         .collect();
-    if !missing.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "domain automation workflow did not exercise required MCP tools: {missing:?}"
-        )));
-    }
+    ensure_step!(
+        missing.is_empty(),
+        "domain automation workflow did not exercise required MCP tools: {missing:?}"
+    );
     if require_backplot_and_bundle {
-        if !cap.verify_gcode_passed {
-            return Err(StepError::Assertion(
-                "MCP verify_gcode tool did not report passed=true".to_string(),
-            ));
-        }
-        if !cap.bundle_unpacked_exists {
-            return Err(StepError::Assertion(
-                "MCP bundle_manage pack/unpack did not produce an unpacked project manifest"
-                    .to_string(),
-            ));
-        }
+        ensure_step!(
+            cap.verify_gcode_passed,
+            "MCP verify_gcode tool did not report passed=true"
+        );
+        ensure_step!(
+            cap.bundle_unpacked_exists,
+            "MCP bundle_manage pack/unpack did not produce an unpacked project manifest"
+        );
     }
-    if !cap.project_valid {
-        return Err(StepError::Assertion(
-            "project did not remain valid after domain MCP tool workflow".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.project_valid,
+        "project did not remain valid after domain MCP tool workflow"
+    );
     Ok(())
 }
 
 /// Verifies MCP resource catalog & read capture.
 pub fn verify_mcp_resources_capture(cap: &McpResourcesCapture) -> Result<(), StepError> {
     for &uri in REQUIRED_STATIC_RESOURCE_URIS {
-        if !cap.listed_static_uris.contains(uri) {
-            return Err(StepError::Assertion(format!(
-                "resources/list missing static resource URI '{uri}'"
-            )));
-        }
-        if !cap.read_static_uris.contains(uri) {
-            return Err(StepError::Assertion(format!(
-                "static resource URI '{uri}' was not read"
-            )));
-        }
+        ensure_step!(
+            cap.listed_static_uris.contains(uri),
+            "resources/list missing static resource URI '{uri}'"
+        );
+        ensure_step!(
+            cap.read_static_uris.contains(uri),
+            "static resource URI '{uri}' was not read"
+        );
     }
     for &tpl in REQUIRED_RESOURCE_TEMPLATE_URIS {
-        if !cap.listed_template_uris.contains(tpl) {
-            return Err(StepError::Assertion(format!(
-                "resources/templates/list missing template URI '{tpl}'"
-            )));
-        }
+        ensure_step!(
+            cap.listed_template_uris.contains(tpl),
+            "resources/templates/list missing template URI '{tpl}'"
+        );
     }
-    if !cap.manifest_parsed_ok {
-        return Err(StepError::Assertion(
-            "chipcutter://project/manifest did not parse as a valid ProjectDocument".to_string(),
-        ));
-    }
-    if !cap.summary_has_project_name {
-        return Err(StepError::Assertion(
-            "chipcutter://project/summary missing non-empty project_name".to_string(),
-        ));
-    }
-    if cap.material_count < 13
-        || cap.machine_count == 0
-        || cap.post_count == 0
-        || cap.global_tool_count == 0
-        || cap.sample_count == 0
-    {
-        return Err(StepError::Assertion(format!(
-            "catalog resource counts incomplete: materials={}, machines={}, posts={}, global_tools={}, samples={}",
-            cap.material_count,
-            cap.machine_count,
-            cap.post_count,
-            cap.global_tool_count,
-            cap.sample_count,
-        )));
-    }
-    if !cap.setup_resource_id_matched || !cap.operation_resource_id_matched {
-        return Err(StepError::Assertion(format!(
-            "parameterized setup/operation resource read mismatch: setup_ok={}, op_ok={}",
-            cap.setup_resource_id_matched, cap.operation_resource_id_matched
-        )));
-    }
+    ensure_step!(
+        cap.manifest_parsed_ok,
+        "chipcutter://project/manifest did not parse as a valid ProjectDocument"
+    );
+    ensure_step!(
+        cap.summary_has_project_name,
+        "chipcutter://project/summary missing non-empty project_name"
+    );
+    ensure_step!(
+        cap.material_count >= 13
+            && cap.machine_count != 0
+            && cap.post_count != 0
+            && cap.global_tool_count != 0
+            && cap.sample_count != 0,
+        "catalog resource counts incomplete: materials={}, machines={}, posts={}, global_tools={}, samples={}",
+        cap.material_count,
+        cap.machine_count,
+        cap.post_count,
+        cap.global_tool_count,
+        cap.sample_count
+    );
+    ensure_step!(
+        cap.setup_resource_id_matched && cap.operation_resource_id_matched,
+        "parameterized setup/operation resource read mismatch: setup_ok={}, op_ok={}",
+        cap.setup_resource_id_matched,
+        cap.operation_resource_id_matched
+    );
     Ok(())
 }
 
 /// Verifies guided machinist prompt capture.
 pub fn verify_mcp_prompts_capture(cap: &McpPromptsCapture) -> Result<(), StepError> {
     for &name in REQUIRED_GUIDED_PROMPT_NAMES {
-        if !cap.listed_prompt_names.contains(name) {
-            return Err(StepError::Assertion(format!(
-                "prompts/list missing required guided prompt '{name}'"
-            )));
-        }
+        ensure_step!(
+            cap.listed_prompt_names.contains(name),
+            "prompts/list missing required guided prompt '{name}'"
+        );
         let rendered = cap
             .rendered_prompt_messages
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, body)| body.as_str())
             .unwrap_or("");
-        if rendered.trim().is_empty() {
-            return Err(StepError::Assertion(format!(
-                "guided prompt '{name}' rendered an empty message"
-            )));
-        }
+        ensure_step!(
+            !rendered.trim().is_empty(),
+            "guided prompt '{name}' rendered an empty message"
+        );
     }
-    if !cap.parameter_echo_checks_passed {
-        return Err(StepError::Assertion(
-            "one or more guided prompt messages omitted caller-supplied parameters".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.parameter_echo_checks_passed,
+        "one or more guided prompt messages omitted caller-supplied parameters"
+    );
     Ok(())
 }
 
 /// Verifies `stdio` transport capture.
 pub fn verify_stdio_transport_capture(cap: &McpStdioTransportCapture) -> Result<(), StepError> {
-    if !cap.initialize_ok {
-        return Err(StepError::Assertion(
-            "stdio MCP initialize handshake did not return serverInfo and protocolVersion"
-                .to_string(),
-        ));
-    }
-    if cap.tools_count < 40 || cap.resources_count < 7 || cap.prompts_count < 4 {
-        return Err(StepError::Assertion(format!(
-            "stdio catalog counts too small: tools={}, resources={}, prompts={}",
-            cap.tools_count, cap.resources_count, cap.prompts_count
-        )));
-    }
-    if cap.expected_project_name.trim().is_empty()
-        || cap.project_info_name != cap.expected_project_name
-        || cap.summary_resource_name != cap.expected_project_name
-    {
-        return Err(StepError::Assertion(format!(
-            "stdio project inspection mismatch: expected='{}', project_info='{}', summary='{}'",
-            cap.expected_project_name, cap.project_info_name, cap.summary_resource_name
-        )));
-    }
+    ensure_step!(
+        cap.initialize_ok,
+        "stdio MCP initialize handshake did not return serverInfo and protocolVersion"
+    );
+    ensure_step!(
+        cap.tools_count >= 40 && cap.resources_count >= 7 && cap.prompts_count >= 4,
+        "stdio catalog counts too small: tools={}, resources={}, prompts={}",
+        cap.tools_count,
+        cap.resources_count,
+        cap.prompts_count
+    );
+    ensure_step!(
+        !cap.expected_project_name.trim().is_empty()
+            && cap.project_info_name == cap.expected_project_name
+            && cap.summary_resource_name == cap.expected_project_name,
+        "stdio project inspection mismatch: expected='{}', project_info='{}', summary='{}'",
+        cap.expected_project_name,
+        cap.project_info_name,
+        cap.summary_resource_name
+    );
     Ok(())
 }
 
 /// Verifies live desktop `gui_focus_item` focused the requested Project Browser item.
 pub fn verify_gui_focus_item_ok(cap: &McpGuiFocusCapture) -> Result<(), StepError> {
-    if !cap.focus_item_ok {
-        return Err(StepError::Assertion(
-            "gui_focus_item did not focus the requested Project Browser operation item".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.focus_item_ok,
+        "gui_focus_item did not focus the requested Project Browser operation item"
+    );
     Ok(())
 }
 
 /// Verifies live desktop `gui_select_model` selected the target 3D model in Inspector.
 pub fn verify_gui_select_model_ok(cap: &McpGuiFocusCapture) -> Result<(), StepError> {
-    if !cap.select_model_ok {
-        return Err(StepError::Assertion(
-            "gui_select_model did not select the target 3D model in desktop Inspector".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.select_model_ok,
+        "gui_select_model did not select the target 3D model in desktop Inspector"
+    );
     Ok(())
 }
 
 /// Verifies live desktop `gui_focus_setup_part` framed the setup part and enabled the gizmo.
 pub fn verify_gui_frame_setup_part_ok(cap: &McpGuiFocusCapture) -> Result<(), StepError> {
-    if !cap.focus_setup_part_ok
-        || cap.target_model_id.is_empty()
-        || cap.reported_model_id != cap.target_model_id
-        || !cap.gizmo_enabled
-    {
-        return Err(StepError::Assertion(format!(
-            "gui_focus_setup_part failed: ok={}, target='{}', reported='{}', gizmo_enabled={}",
-            cap.focus_setup_part_ok, cap.target_model_id, cap.reported_model_id, cap.gizmo_enabled
-        )));
-    }
+    ensure_step!(
+        cap.focus_setup_part_ok
+            && !cap.target_model_id.is_empty()
+            && cap.reported_model_id == cap.target_model_id
+            && cap.gizmo_enabled,
+        "gui_focus_setup_part failed: ok={}, target='{}', reported='{}', gizmo_enabled={}",
+        cap.focus_setup_part_ok,
+        cap.target_model_id,
+        cap.reported_model_id,
+        cap.gizmo_enabled
+    );
     Ok(())
 }
 
@@ -838,84 +790,54 @@ pub fn verify_gui_focus_and_model_capture(cap: &McpGuiFocusCapture) -> Result<()
 
 /// Verifies live desktop standalone backplot capture.
 pub fn verify_gui_backplot_capture(cap: &McpGuiBackplotCapture) -> Result<(), StepError> {
-    if !cap.in_backplot_mode {
-        return Err(StepError::Assertion(
-            "desktop workspace did not switch into WorkspaceMode::GCodeBackplot".to_string(),
-        ));
-    }
-    if !cap.report_passed {
-        return Err(StepError::Assertion(
-            "standalone backplot report did not pass for valid multi-pass external G-code"
-                .to_string(),
-        ));
-    }
-    if cap.removed_volume_mm3 <= 0.0 {
-        return Err(StepError::Assertion(format!(
-            "standalone backplot removed_volume_mm3 must be > 0, got {}",
-            cap.removed_volume_mm3
-        )));
-    }
-    if !cap.project_unmutated {
-        return Err(StepError::Assertion(
-            "gui_open_gcode_backplot mutated or dirtied the active CAM project".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.in_backplot_mode,
+        "desktop workspace did not switch into WorkspaceMode::GCodeBackplot"
+    );
+    ensure_step!(
+        cap.report_passed,
+        "standalone backplot report did not pass for valid multi-pass external G-code"
+    );
+    ensure_step!(
+        cap.removed_volume_mm3 > 0.0,
+        "standalone backplot removed_volume_mm3 must be > 0, got {}",
+        cap.removed_volume_mm3
+    );
+    ensure_step!(
+        cap.project_unmutated,
+        "gui_open_gcode_backplot mutated or dirtied the active CAM project"
+    );
     Ok(())
 }
 
 // ── Then Steps (strictly read-only) ──────────────────────────────────────────────────────────────
 
 fn check_surface(world: &mut BddWorld, label: &str, required: &[&str]) -> Result<(), StepError> {
-    let cap = world
-        .mcp_automation
-        .full_surface
-        .surface_action
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_full_surface.surface_action".to_string()))?;
+    let cap = require_state!(world.mcp_automation.full_surface.surface_action.clone());
     world.record_observation(label, cap.detail.clone());
     verify_mcp_surface_action_capture(&cap, required)
 }
 
 fn then_cad_inspect_positive_faces(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_automation
-        .full_surface
-        .surface_action
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_full_surface.surface_action".to_string()))?;
+    let cap = require_state!(world.mcp_automation.full_surface.surface_action.clone());
     world.record_observation("mcp_cad_faces", cap.cad_face_count.to_string());
     verify_mcp_cad_inspect_faces(&cap)
 }
 
 fn then_project_model_list_non_empty(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_automation
-        .full_surface
-        .surface_action
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_full_surface.surface_action".to_string()))?;
+    let cap = require_state!(world.mcp_automation.full_surface.surface_action.clone());
     world.record_observation("mcp_model_count", cap.model_count.to_string());
     verify_mcp_project_model_list(&cap)
 }
 
 fn then_catalog_lists_materials(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_automation
-        .full_surface
-        .surface_action
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_full_surface.surface_action".to_string()))?;
+    let cap = require_state!(world.mcp_automation.full_surface.surface_action.clone());
     world.record_observation("mcp_materials", cap.material_count.to_string());
     verify_mcp_catalog_materials(&cap)
 }
 
 fn then_catalog_lists_machines_and_posts(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_automation
-        .full_surface
-        .surface_action
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_full_surface.surface_action".to_string()))?;
+    let cap = require_state!(world.mcp_automation.full_surface.surface_action.clone());
     world.record_observation(
         "mcp_machines_posts",
         format!("machines={} posts={}", cap.machine_count, cap.post_count),
@@ -924,12 +846,7 @@ fn then_catalog_lists_machines_and_posts(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn then_advisor_returns_report(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_automation
-        .full_surface
-        .surface_action
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_full_surface.surface_action".to_string()))?;
+    let cap = require_state!(world.mcp_automation.full_surface.surface_action.clone());
     world.record_observation("mcp_advisor_ok", cap.advisor_ok.to_string());
     verify_mcp_advisor_report(&cap)
 }
@@ -994,34 +911,19 @@ fn then_stdio_transport_returns_consistent_results(world: &mut BddWorld) -> Resu
 
 fn then_desktop_focuses_browser_item(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("gui_focus_item")?;
-    let cap = world
-        .mcp_automation
-        .full_surface
-        .gui_focus
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_full_surface.gui_focus".to_string()))?;
+    let cap = require_state!(world.mcp_automation.full_surface.gui_focus.clone());
     verify_gui_focus_item_ok(&cap)
 }
 
 fn then_desktop_selects_target_model(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("gui_select_model")?;
-    let cap = world
-        .mcp_automation
-        .full_surface
-        .gui_focus
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_full_surface.gui_focus".to_string()))?;
+    let cap = require_state!(world.mcp_automation.full_surface.gui_focus.clone());
     verify_gui_select_model_ok(&cap)
 }
 
 fn then_desktop_frames_setup_part(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("gui_focus_setup_part")?;
-    let cap = world
-        .mcp_automation
-        .full_surface
-        .gui_focus
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_full_surface.gui_focus".to_string()))?;
+    let cap = require_state!(world.mcp_automation.full_surface.gui_focus.clone());
     world.record_observation(
         "gui_focus",
         format!(
@@ -1036,12 +938,7 @@ fn then_desktop_opens_external_gcode_in_backplot_mode(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     world.require_gui("gui_open_gcode_backplot")?;
-    let cap = world
-        .mcp_automation
-        .full_surface
-        .gui_backplot
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_full_surface.gui_backplot".to_string()))?;
+    let cap = require_state!(world.mcp_automation.full_surface.gui_backplot.clone());
     world.record_observation(
         "gui_backplot",
         format!(

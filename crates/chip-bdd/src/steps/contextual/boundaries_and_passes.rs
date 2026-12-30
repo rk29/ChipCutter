@@ -425,22 +425,13 @@ fn apply_half_part_selected_region(world: &mut BddWorld) -> Result<(), StepError
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let shift_x = world.rng.f64_step("deburr_split_shift_mm", -4.0, 4.0, 2.0);
     let aabb = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let setup = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
-        let resolved = setup
-            .resolve_immutable(doc, DisplayUnit::Millimeter)
-            .map_err(|e| {
-                StepError::Execution(format!("resolve setup for half-part region: {e}"))
-            })?;
+        let project = world.require_project()?;
+        let doc = require_state!(world.cad_doc.as_ref());
+        let setup = require_state!(project.setups.get(setup_idx), "setup {setup_idx}");
+        let resolved = require_exec_ok!(
+            setup.resolve_immutable(doc, DisplayUnit::Millimeter),
+            "resolve setup for half-part region"
+        );
         resolved.model_aabb_wcs
     };
     let split_x = 0.5 * (aabb.min.x + aabb.max.x) + shift_x;
@@ -467,24 +458,20 @@ fn apply_half_part_selected_region(world: &mut BddWorld) -> Result<(), StepError
 fn apply_l_shaped_deck_selected_region(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let features = world.cursor.require_model_features()?.clone();
-    let arm = features
-        .l_arm_mm
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.l_arm_mm".to_string()))?;
-    let deck_z = features
-        .deck_z_mm
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.deck_z_mm".to_string()))?;
-    let (boss_min, boss_max) = features
-        .boss_bounds_xy
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.boss_bounds_xy".to_string()))?;
+    let arm = require_state!(features.l_arm_mm, "ModelFeatures.l_arm_mm");
+    let deck_z = require_state!(features.deck_z_mm, "ModelFeatures.deck_z_mm");
+    let (boss_min, boss_max) = require_state!(features.boss_bounds_xy);
     let boss_w = boss_max.x - boss_min.x;
     let boss_c = 0.5 * (boss_min.x + boss_max.x);
     let full = 2.0 * arm;
 
-    let setup_id = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+    let setup_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .map(|s| s.id.clone()),
+        "setup {setup_idx}"
+    );
 
     let sk_id = format!("sk_l_boss_{}_{}", setup_idx + 1, op_idx + 1);
     let mut sk = SketchLayer::new(&sk_id, "L-Shape + Raised Boss", &setup_id);
@@ -519,13 +506,12 @@ fn apply_l_shaped_deck_selected_region(world: &mut BddWorld) -> Result<(), StepE
         },
     });
     sk.rebuild_regions(None);
-    let l_region_id = sk
-        .regions
-        .iter()
-        .find(|r| !r.islands_cw.is_empty())
-        .ok_or_else(|| StepError::Execution("missing L-shape region with boss island".to_string()))?
-        .id
-        .clone();
+    let l_region_id = require_exec!(
+        sk.regions.iter().find(|r| !r.islands_cw.is_empty()),
+        "missing L-shape region with boss island"
+    )
+    .id
+    .clone();
 
     let mut project = world.edit_project_doc()?;
     project.sketches.push(sk);
@@ -757,13 +743,8 @@ fn given_rotary_wrapped_modifier(
 fn apply_2d_pocket_outer_boundary(world: &mut BddWorld, open_outer: bool) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let (setup_id, stock_w, stock_h) = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let setup = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+        let project = world.require_project()?;
+        let setup = require_state!(project.setups.get(setup_idx), "setup {setup_idx}");
         let (sw, sh) = match &setup.stock {
             StockConfig::FixedBox {
                 width_x, depth_y, ..
@@ -878,13 +859,12 @@ fn apply_inside_out_island_sliver(world: &mut BddWorld) -> Result<(), StepError>
         )),
     });
     sk.rebuild_regions(None);
-    let annular_reg = sk
-        .regions
-        .iter()
-        .find(|r| !r.islands_cw.is_empty())
-        .ok_or_else(|| StepError::Execution("missing annular island pocket region".to_string()))?
-        .id
-        .clone();
+    let annular_reg = require_exec!(
+        sk.regions.iter().find(|r| !r.islands_cw.is_empty()),
+        "missing annular island pocket region"
+    )
+    .id
+    .clone();
 
     let tool = flat_endmill("t_isl_ctx", 11, tool_d)
         .flute_length(16.0)
@@ -967,12 +947,7 @@ fn apply_radial_stock_to_leave(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn apply_rest_machining_from_previous(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let prev_op_idx = op_idx.checked_sub(1).ok_or_else(|| {
-        StepError::MissingState(
-            "rest-machining-from-previous requires a preceding operation in the active setup"
-                .to_string(),
-        )
-    })?;
+    let prev_op_idx = require_state!(op_idx.checked_sub(1));
     let (prev_op_id, prev_selections, prev_heights, prev_multi_depths, prev_3d_boundary) = world
         .project_doc()
         .and_then(|p| p.setups.get(setup_idx))
@@ -1082,11 +1057,13 @@ fn apply_contour_open_chain(world: &mut BddWorld, clip_to_stock: bool) -> Result
         (inset, lx - inset, ext)
     };
 
-    let setup_id = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+    let setup_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .map(|s| s.id.clone()),
+        "setup {setup_idx}"
+    );
 
     let sk_id = format!("sk_cnt_{}_{}", setup_idx + 1, op_idx + 1);
     let mut sk = SketchLayer::new(&sk_id, "Open Chain", &setup_id);

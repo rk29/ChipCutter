@@ -19,11 +19,10 @@ pub fn verify_rotary_centerline_lock_report(
     center_wcs: DVec3,
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    if rep.summary.segment_count == 0 {
-        return Err(StepError::Assertion(
-            "rotary toolpath contains zero segments".to_string(),
-        ));
-    }
+    ensure_step!(
+        rep.summary.segment_count != 0,
+        "rotary toolpath contains zero segments"
+    );
     let bmin = rep.summary.bounds_min_wcs;
     let bmax = rep.summary.bounds_max_wcs;
     let (d0, d1) = match axis {
@@ -45,11 +44,10 @@ pub fn verify_rotary_centerline_lock_report(
             (max_r, max_r)
         }
     };
-    if d0 > tol_mm || d1 > tol_mm {
-        return Err(StepError::Assertion(format!(
-            "toolpath violated {axis:?} centerline lock: offsets ({d0:.6}, {d1:.6}) > {tol_mm}"
-        )));
-    }
+    ensure_step!(
+        d0 <= tol_mm && d1 <= tol_mm,
+        "toolpath violated {axis:?} centerline lock: offsets ({d0:.6}, {d1:.6}) > {tol_mm}"
+    );
     Ok(())
 }
 
@@ -59,26 +57,22 @@ pub fn verify_indexed_rotary_angle_report(
     rep: &ToolpathInspectionReport,
     expected_angle_deg: f64,
 ) -> Result<(), StepError> {
-    if rep.summary.segment_count == 0 {
-        return Err(StepError::Assertion(
-            "indexed toolpath has zero segments".to_string(),
-        ));
-    }
-    let a_min = rep.rotary_angle_min_deg.ok_or_else(|| {
-        StepError::Assertion(format!(
-            "indexed toolpath missing rotary angle min for {expected_angle_deg:.2}°"
-        ))
-    })?;
-    let a_max = rep.rotary_angle_max_deg.ok_or_else(|| {
-        StepError::Assertion(format!(
-            "indexed toolpath missing rotary angle max for {expected_angle_deg:.2}°"
-        ))
-    })?;
-    if (a_min - expected_angle_deg).abs() > 1e-6 || (a_max - expected_angle_deg).abs() > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "indexed rotary angle span [{a_min:.3}°, {a_max:.3}°] diverged from {expected_angle_deg:.3}°"
-        )));
-    }
+    ensure_step!(
+        rep.summary.segment_count != 0,
+        "indexed toolpath has zero segments"
+    );
+    let a_min = require_step!(
+        rep.rotary_angle_min_deg,
+        "indexed toolpath missing rotary angle min for {expected_angle_deg:.2}°"
+    );
+    let a_max = require_step!(
+        rep.rotary_angle_max_deg,
+        "indexed toolpath missing rotary angle max for {expected_angle_deg:.2}°"
+    );
+    ensure_step!(
+        (a_min - expected_angle_deg).abs() <= 1e-6 && (a_max - expected_angle_deg).abs() <= 1e-6,
+        "indexed rotary angle span [{a_min:.3}°, {a_max:.3}°] diverged from {expected_angle_deg:.3}°"
+    );
     Ok(())
 }
 
@@ -87,11 +81,10 @@ pub fn verify_indexed_rotary_retract_report(
     safe_z_wcs: f64,
 ) -> Result<(), StepError> {
     let rapid_max_z = rep.rapid_bounds_max_wcs[2];
-    if rapid_max_z < safe_z_wcs - 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "indexed toolpath rapid/retract max Z ({rapid_max_z:.3}) fell below rotary clearance Z {safe_z_wcs:.3}"
-        )));
-    }
+    ensure_step!(
+        rapid_max_z >= safe_z_wcs - 1e-3,
+        "indexed toolpath rapid/retract max Z ({rapid_max_z:.3}) fell below rotary clearance Z {safe_z_wcs:.3}"
+    );
     if let Some(retract_z) = rep.min_retract_z_wcs
         && retract_z < safe_z_wcs - 1e-3
     {
@@ -120,11 +113,10 @@ pub fn verify_rotary_centerline_lock(
     center_wcs: DVec3,
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    if tp.segments_wcs.is_empty() {
-        return Err(StepError::Assertion(
-            "rotary toolpath contains zero segments".to_string(),
-        ));
-    }
+    ensure_step!(
+        !tp.segments_wcs.is_empty(),
+        "rotary toolpath contains zero segments"
+    );
     for (idx, seg) in tp.segments_wcs.iter().enumerate() {
         let (d0, d1) = match axis {
             RotaryAxisKind::XAxis => (
@@ -140,11 +132,10 @@ pub fn verify_rotary_centerline_lock(
                 (seg.end_wcs.x - center_wcs.x).hypot(seg.end_wcs.y - center_wcs.y),
             ),
         };
-        if d0 > tol_mm || d1 > tol_mm {
-            return Err(StepError::Assertion(format!(
-                "segment {idx} violated {axis:?} centerline lock: offsets ({d0:.6}, {d1:.6}) > {tol_mm}"
-            )));
-        }
+        ensure_step!(
+            d0 <= tol_mm && d1 <= tol_mm,
+            "segment {idx} violated {axis:?} centerline lock: offsets ({d0:.6}, {d1:.6}) > {tol_mm}"
+        );
     }
     Ok(())
 }
@@ -157,39 +148,31 @@ pub fn verify_indexed_rotary_retract_and_angle(
     expected_angle_deg: f64,
     safe_z_wcs: f64,
 ) -> Result<(), StepError> {
-    if !tp.events.iter().any(|e| {
+    ensure_step!(tp.events.iter().any(|e| {
         matches!(
             e,
             ClEvent::RotaryIndex { angle_deg, .. } if (angle_deg - expected_angle_deg).abs() < 1e-6
         )
-    }) {
-        return Err(StepError::Assertion(format!(
-            "indexed toolpath missing RotaryIndex event for {expected_angle_deg:.2}°"
-        )));
-    }
-    let first = tp
-        .segments_wcs
-        .first()
-        .ok_or_else(|| StepError::Assertion("indexed toolpath has zero segments".to_string()))?;
-    let last = tp
-        .segments_wcs
-        .last()
-        .ok_or_else(|| StepError::Assertion("indexed toolpath has zero segments".to_string()))?;
-    if first.start_wcs.z < safe_z_wcs - 1e-3 || last.end_wcs.z < safe_z_wcs - 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "indexed toolpath entry/exit Z ({:.3}, {:.3}) fell below rotary clearance Z {safe_z_wcs:.3}",
-            first.start_wcs.z, last.end_wcs.z
-        )));
-    }
+    }), "indexed toolpath missing RotaryIndex event for {expected_angle_deg:.2}°");
+    let first = require_step!(
+        tp.segments_wcs.first(),
+        "indexed toolpath has zero segments"
+    );
+    let last = require_step!(tp.segments_wcs.last(), "indexed toolpath has zero segments");
+    ensure_step!(
+        first.start_wcs.z >= safe_z_wcs - 1e-3 && last.end_wcs.z >= safe_z_wcs - 1e-3,
+        "indexed toolpath entry/exit Z ({:.3}, {:.3}) fell below rotary clearance Z {safe_z_wcs:.3}",
+        first.start_wcs.z,
+        last.end_wcs.z
+    );
     for (idx, seg) in tp.segments_wcs.iter().enumerate() {
-        if (seg.start_rotary_deg - expected_angle_deg).abs() > 1e-6
-            || (seg.end_rotary_deg - expected_angle_deg).abs() > 1e-6
-        {
-            return Err(StepError::Assertion(format!(
-                "indexed segment {idx} rotary angle ({:.3}->{:.3}) diverged from {expected_angle_deg:.3}°",
-                seg.start_rotary_deg, seg.end_rotary_deg
-            )));
-        }
+        ensure_step!(
+            (seg.start_rotary_deg - expected_angle_deg).abs() <= 1e-6
+                && (seg.end_rotary_deg - expected_angle_deg).abs() <= 1e-6,
+            "indexed segment {idx} rotary angle ({:.3}->{:.3}) diverged from {expected_angle_deg:.3}°",
+            seg.start_rotary_deg,
+            seg.end_rotary_deg
+        );
     }
     Ok(())
 }
@@ -203,42 +186,37 @@ pub fn verify_rotary_zone_quality_metrics(
     max_gouge_mm: f64,
     min_in_tol_pct: f64,
 ) -> Result<(), StepError> {
-    if m.critical_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected 0 critical simulation errors, got {} ({})",
-            m.critical_count, m.critical_summary
-        )));
-    }
-    if m.sample_count < 10_000 {
-        return Err(StepError::Assertion(format!(
-            "{label}: insufficient machined-zone samples ({})",
-            m.sample_count
-        )));
-    }
-    if m.rms_mm > max_rms_mm {
-        return Err(StepError::Assertion(format!(
-            "{label}: RMS {:.4} mm exceeded {max_rms_mm:.4} mm",
-            m.rms_mm
-        )));
-    }
-    if m.signed_bias_mm.abs() >= max_abs_bias_mm {
-        return Err(StepError::Assertion(format!(
-            "{label}: |bias| {:.4} mm >= {max_abs_bias_mm:.4} mm",
-            m.signed_bias_mm.abs()
-        )));
-    }
-    if m.max_gouge_mm > max_gouge_mm {
-        return Err(StepError::Assertion(format!(
-            "{label}: max_gouge {:.4} mm exceeded {max_gouge_mm:.4} mm",
-            m.max_gouge_mm
-        )));
-    }
-    if m.in_tol_pct < min_in_tol_pct {
-        return Err(StepError::Assertion(format!(
-            "{label}: in-tolerance coverage {:.1}% fell below {min_in_tol_pct:.1}%",
-            m.in_tol_pct
-        )));
-    }
+    ensure_step!(
+        m.critical_count == 0,
+        "{label}: expected 0 critical simulation errors, got {} ({})",
+        m.critical_count,
+        m.critical_summary
+    );
+    ensure_step!(
+        m.sample_count >= 10_000,
+        "{label}: insufficient machined-zone samples ({})",
+        m.sample_count
+    );
+    ensure_step!(
+        m.rms_mm <= max_rms_mm,
+        "{label}: RMS {:.4} mm exceeded {max_rms_mm:.4} mm",
+        m.rms_mm
+    );
+    ensure_step!(
+        m.signed_bias_mm.abs() < max_abs_bias_mm,
+        "{label}: |bias| {:.4} mm >= {max_abs_bias_mm:.4} mm",
+        m.signed_bias_mm.abs()
+    );
+    ensure_step!(
+        m.max_gouge_mm <= max_gouge_mm,
+        "{label}: max_gouge {:.4} mm exceeded {max_gouge_mm:.4} mm",
+        m.max_gouge_mm
+    );
+    ensure_step!(
+        m.in_tol_pct >= min_in_tol_pct,
+        "{label}: in-tolerance coverage {:.1}% fell below {min_in_tol_pct:.1}%",
+        m.in_tol_pct
+    );
     Ok(())
 }
 
@@ -247,12 +225,12 @@ pub fn verify_monotonic_tolerance_coverage(
     tight: &StockErrorReport,
     loose: &StockErrorReport,
 ) -> Result<(), StepError> {
-    if loose.in_tolerance_surface_pct + 1e-6 < tight.in_tolerance_surface_pct {
-        return Err(StepError::Assertion(format!(
-            "loose tolerance coverage ({:.2}%) dropped below tight tolerance coverage ({:.2}%)",
-            loose.in_tolerance_surface_pct, tight.in_tolerance_surface_pct
-        )));
-    }
+    ensure_step!(
+        loose.in_tolerance_surface_pct + 1e-6 >= tight.in_tolerance_surface_pct,
+        "loose tolerance coverage ({:.2}%) dropped below tight tolerance coverage ({:.2}%)",
+        loose.in_tolerance_surface_pct,
+        tight.in_tolerance_surface_pct
+    );
     Ok(())
 }
 

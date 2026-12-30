@@ -66,16 +66,13 @@ fn given_parallel_3d_cusp_height_enabled(world: &mut BddWorld) -> Result<(), Ste
         .f64_step("p45_bull_nose_target_cusp_mm", 0.05, 0.08, 0.01);
 
     let (tool_d, corner_r) = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let tid = project.setups[setup_idx].operations[op_idx]
-            .tool_id
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("parallel3d tool_id".to_string()))?;
-        let tool = project
-            .tool(tid)
-            .ok_or_else(|| StepError::MissingState(format!("tool {}", tid.0)))?;
+        let project = world.require_project()?;
+        let tid = require_state!(
+            project.setups[setup_idx].operations[op_idx]
+                .tool_id
+                .as_ref()
+        );
+        let tool = require_state!(project.tool(tid), "tool {}", tid.0);
         match &tool.geometry {
             CutterGeometry::BullNoseEndmill {
                 diameter_mm,
@@ -114,12 +111,7 @@ fn given_parallel_3d_cusp_height_enabled(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn then_bull_nose_parallel_honors_cusp_height(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .bull_nose_cusp
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("bull_nose_cusp".to_string()))?
-        .clone();
+    let st = require_state!(world.cam_3d.bull_nose_cusp.as_ref(), "bull_nose_cusp").clone();
     let setup_idx = world.active_setup_idx;
     let rep = query_toolpath_inspection_ok(world, setup_idx, st.op_idx, false)?;
 
@@ -129,27 +121,26 @@ fn then_bull_nose_parallel_honors_cusp_height(world: &mut BddWorld) -> Result<()
     let min_step = 0.05_f64.min(max_step);
     let expected_step = (2.0 * (2.0 * r * h - h * h).max(0.0).sqrt()).clamp(min_step, max_step);
 
-    if rep.summary.pass_count < 4 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 4 bull-nose 3D parallel raster passes, got {}",
-            rep.summary.pass_count
-        )));
-    }
+    ensure_step!(
+        rep.summary.pass_count >= 4,
+        "expected >= 4 bull-nose 3D parallel raster passes, got {}",
+        rep.summary.pass_count
+    );
     let y_span = (rep.cutting_bounds_max_wcs[1] - rep.cutting_bounds_min_wcs[1]).abs();
     let avg_step = y_span / (rep.summary.pass_count.saturating_sub(1).max(1) as f64);
     let tol = (expected_step * 0.20).max(0.15);
-    if (avg_step - expected_step).abs() > tol {
-        return Err(StepError::Assertion(format!(
-            "bull-nose 3D parallel average pass spacing ({avg_step:.3} mm over {} passes, y_span={y_span:.2} mm) diverged from cusp-height stepover ({expected_step:.3} mm, tol={tol:.3} mm)",
-            rep.summary.pass_count
-        )));
-    }
-    if avg_step >= st.fallback_stepover_mm - 0.1 {
-        return Err(StepError::Assertion(format!(
-            "bull-nose 3D parallel pass spacing ({avg_step:.3} mm) was not tighter than fixed fallback ({:.3} mm)",
-            st.fallback_stepover_mm
-        )));
-    }
+    ensure_approx_eq!(
+        avg_step,
+        expected_step,
+        tol,
+        "bull-nose 3D parallel average pass spacing ({avg_step:.3} mm over {} passes, y_span={y_span:.2} mm) diverged from cusp-height stepover ({expected_step:.3} mm, tol={tol:.3} mm)",
+        rep.summary.pass_count
+    );
+    ensure_step!(
+        avg_step < st.fallback_stepover_mm - 0.1,
+        "bull-nose 3D parallel pass spacing ({avg_step:.3} mm) was not tighter than fixed fallback ({:.3} mm)",
+        st.fallback_stepover_mm
+    );
     if let Some(cusp) = rep.theoretical_cusp_mm
         && cusp > st.target_cusp_mm * 1.45 + 0.02
     {
@@ -169,13 +160,8 @@ fn given_helical_bore_full_depth_uncompensated(world: &mut BddWorld) -> Result<(
     let bore_depth = features.size_mm.z.max(22.0);
 
     let (setup_id, tool_d) = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let setup = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+        let project = world.require_project()?;
+        let setup = require_state!(project.setups.get(setup_idx), "setup {setup_idx}");
         let td = setup
             .operations
             .get(op_idx)
@@ -297,11 +283,10 @@ pub fn verify_deep_bore_three_hazards_flagged(
             )
     });
 
-    if !(has_full_finish && has_chip_evac && has_inner_arc) {
-        return Err(StepError::Assertion(format!(
-            "missing expected advisor hazards (full_depth_finish={has_full_finish}, chip_evac={has_chip_evac}, inner_arc={has_inner_arc}); got: {all_findings:?}"
-        )));
-    }
+    ensure_step!(
+        has_full_finish && has_chip_evac && has_inner_arc,
+        "missing expected advisor hazards (full_depth_finish={has_full_finish}, chip_evac={has_chip_evac}, inner_arc={has_inner_arc}); got: {all_findings:?}"
+    );
     Ok(())
 }
 
@@ -320,41 +305,26 @@ pub fn verify_deep_bore_three_hazards_resolved(
         .flat_map(|op| op.findings.iter())
         .filter(|f| target_kinds.contains(&f.kind))
         .collect();
-    if !remaining.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected all 3 deep-bore hazards to be resolved after applying advisor fixes, still found: {remaining:?}"
-        )));
-    }
+    ensure_step!(
+        remaining.is_empty(),
+        "expected all 3 deep-bore hazards to be resolved after applying advisor fixes, still found: {remaining:?}"
+    );
     Ok(())
 }
 
 fn then_advisor_flags_deep_bore_and_inner_arc_hazards(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .advisor
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("advisor".to_string()))?;
-    let initial = st
-        .initial_setup_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("initial_setup_report".to_string()))?;
+    let st = require_state!(world.cam_3d.advisor.as_ref(), "advisor");
+    let initial = require_state!(st.initial_setup_report.as_ref(), "initial_setup_report");
     verify_deep_bore_three_hazards_flagged(initial)
 }
 
 pub(super) fn then_advisor_fixes_resolve_deep_bore_hazards(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .advisor
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("advisor".to_string()))?;
-    let after = st
-        .after_setup_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("after_setup_report".to_string()))?;
+    let st = require_state!(world.cam_3d.advisor.as_ref(), "advisor");
+    let after = require_state!(st.after_setup_report.as_ref(), "after_setup_report");
     verify_deep_bore_three_hazards_resolved(after)
 }
 
@@ -397,12 +367,11 @@ mod tests {
             }
         }
         pass_ys.sort_by(|a, b| a.total_cmp(b));
-        if pass_ys.len() < 4 {
-            return Err(StepError::Assertion(format!(
-                "expected >= 4 bull-nose 3D parallel raster passes, got {}",
-                pass_ys.len()
-            )));
-        }
+        ensure_step!(
+            pass_ys.len() >= 4,
+            "expected >= 4 bull-nose 3D parallel raster passes, got {}",
+            pass_ys.len()
+        );
         let mut spacings: Vec<f64> = pass_ys
             .windows(2)
             .map(|w| w[1] - w[0])
@@ -412,16 +381,16 @@ mod tests {
         let median_step = spacings[spacings.len() / 2];
 
         let tol = (expected_step * 0.15).max(0.15);
-        if (median_step - expected_step).abs() > tol {
-            return Err(StepError::Assertion(format!(
-                "bull-nose 3D parallel median pass spacing ({median_step:.3} mm) diverged from cusp-height stepover ({expected_step:.3} mm, tol={tol:.3} mm)"
-            )));
-        }
-        if median_step >= fallback_stepover_mm - 0.1 {
-            return Err(StepError::Assertion(format!(
-                "bull-nose 3D parallel pass spacing ({median_step:.3} mm) was not tighter than fixed fallback ({fallback_stepover_mm:.3} mm)"
-            )));
-        }
+        ensure_approx_eq!(
+            median_step,
+            expected_step,
+            tol,
+            "bull-nose 3D parallel median pass spacing ({median_step:.3} mm) diverged from cusp-height stepover ({expected_step:.3} mm, tol={tol:.3} mm)"
+        );
+        ensure_step!(
+            median_step < fallback_stepover_mm - 0.1,
+            "bull-nose 3D parallel pass spacing ({median_step:.3} mm) was not tighter than fixed fallback ({fallback_stepover_mm:.3} mm)"
+        );
         Ok(())
     }
 }

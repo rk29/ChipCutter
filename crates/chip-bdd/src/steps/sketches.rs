@@ -288,11 +288,7 @@ fn when_add_parametric_sketch_linked_to_stock(world: &mut BddWorld) -> Result<()
     let start_angle_deg = world.rng.f64_step("sketch_bc_start_deg", 0.0, 45.0, 15.0);
 
     let (stock_x, stock_y, sketch_id, rect_id, pat_id) = {
-        let st = world
-            .sketches
-            .pure_2d
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.pure_2d".to_string()))?;
+        let st = require_state!(world.sketches.pure_2d.as_ref(), "sketches.pure_2d");
         (
             st.stock_x_mm,
             st.stock_y_mm,
@@ -306,15 +302,8 @@ fn when_add_parametric_sketch_linked_to_stock(world: &mut BddWorld) -> Result<()
         .rng
         .record_param("sketch_bc_dia_mm", format!("{bc_dia:.4}"));
 
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup_id = project
-        .setups
-        .first()
-        .ok_or_else(|| StepError::MissingState("setup_1".to_string()))?
-        .id
-        .clone();
+    let mut project = require_state!(world.take_project_doc(), "project");
+    let setup_id = require_state!(project.setups.first(), "setup_1").id.clone();
 
     let spec = DriverParametricSketchSpec {
         setup_id,
@@ -346,11 +335,7 @@ fn when_add_parametric_sketch_linked_to_stock(world: &mut BddWorld) -> Result<()
 
 fn then_sketch_closed_contours_match_formulas(world: &mut BddWorld) -> Result<(), StepError> {
     let (sketch_id, rect_entity_id, expected_w, expected_h, expected_ctr, corner_radius_mm) = {
-        let st = world
-            .sketches
-            .pure_2d
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.pure_2d".to_string()))?;
+        let st = require_state!(world.sketches.pure_2d.as_ref(), "sketches.pure_2d");
         (
             st.sketch_id.clone(),
             st.rect_entity_id.clone(),
@@ -361,29 +346,28 @@ fn then_sketch_closed_contours_match_formulas(world: &mut BddWorld) -> Result<()
         )
     };
 
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "query_sketch_inspection('{sketch_id}') failed: {e}"
-            ))
-        })?;
-    let rect = rep
-        .entities
-        .iter()
-        .find(|e| e.id == rect_entity_id)
-        .ok_or_else(|| StepError::MissingState(rect_entity_id.clone()))?;
-    if !rect.closed {
-        return Err(StepError::Assertion(
-            "expected stock-linked perimeter contour to be closed".to_string(),
-        ));
-    }
-    let ctr = rect.center_xy.map(DVec2::from_array).ok_or_else(|| {
-        StepError::Assertion("inspected perimeter rectangle missing center_xy".to_string())
-    })?;
-    let actual_area = rect.signed_area_mm2.ok_or_else(|| {
-        StepError::Assertion("inspected perimeter rectangle missing signed_area_mm2".to_string())
-    })?;
+    let rep = require_ok!(
+        world.query_with_driver(
+            |drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None)
+        )?,
+        "query_sketch_inspection('{sketch_id}') failed"
+    );
+    let rect = require_state!(
+        rep.entities.iter().find(|e| e.id == rect_entity_id),
+        rect_entity_id.clone()
+    );
+    ensure_step!(
+        rect.closed,
+        "expected stock-linked perimeter contour to be closed"
+    );
+    let ctr = require_step!(
+        rect.center_xy.map(DVec2::from_array),
+        "inspected perimeter rectangle missing center_xy"
+    );
+    let actual_area = require_step!(
+        rect.signed_area_mm2,
+        "inspected perimeter rectangle missing signed_area_mm2"
+    );
     let expected_area = expected_w * expected_h
         - (4.0 - std::f64::consts::PI) * corner_radius_mm * corner_radius_mm;
     world.record_observation(
@@ -392,26 +376,23 @@ fn then_sketch_closed_contours_match_formulas(world: &mut BddWorld) -> Result<()
     );
     world.record_observation("sketch.rect_area_mm2", format!("{actual_area:.3}"));
 
-    if (rect.size_xy[0] - expected_w).abs() > SKETCH_GEOM_TOL_MM
-        || (rect.size_xy[1] - expected_h).abs() > SKETCH_GEOM_TOL_MM
-        || ctr.distance(expected_ctr) > SKETCH_GEOM_TOL_MM
-        || (actual_area - expected_area).abs() > 0.25
-    {
-        return Err(StepError::Assertion(format!(
-            "parametric contour center={ctr:?} size={:?} area={actual_area:.3} differs from expected center={expected_ctr:?} size=({expected_w:.3}, {expected_h:.3}) area={expected_area:.3}",
-            rect.size_xy
-        )));
-    }
+    ensure_step!(
+        (rect.size_xy[0] - expected_w).abs() <= SKETCH_GEOM_TOL_MM
+            && (rect.size_xy[1] - expected_h).abs() <= SKETCH_GEOM_TOL_MM
+            && ctr.distance(expected_ctr) <= SKETCH_GEOM_TOL_MM
+            && (actual_area - expected_area).abs() <= 0.25,
+        "parametric contour center={ctr:?} size={:?} area={actual_area:.3} differs from expected center={expected_ctr:?} size=({expected_w:.3}, {expected_h:.3}) area={expected_area:.3}",
+        rect.size_xy
+    );
 
     let has_perim_region = rep
         .regions
         .iter()
         .any(|r| r.sub_layer.as_deref() == Some("PERIMETER") && r.area_mm2 > 0.0);
-    if !has_perim_region {
-        return Err(StepError::Assertion(
-            "expected classified closed PERIMETER region on parametric sketch".to_string(),
-        ));
-    }
+    ensure_step!(
+        has_perim_region,
+        "expected classified closed PERIMETER region on parametric sketch"
+    );
     Ok(())
 }
 
@@ -425,35 +406,29 @@ pub fn verify_bolt_circle_holes(
     start_angle_deg: f64,
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    if holes.len() != expected_count as usize {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_count} bolt-circle holes, got {}",
-            holes.len()
-        )));
-    }
+    ensure_step!(
+        holes.len() == expected_count as usize,
+        "expected {expected_count} bolt-circle holes, got {}",
+        holes.len()
+    );
     let bc_r = 0.5 * expected_bc_dia;
     for (idx, h) in holes.iter().enumerate() {
         let ang = (start_angle_deg + (idx as f64) * 360.0 / f64::from(expected_count)).to_radians();
         let expected_pt = expected_center + DVec2::new(bc_r * ang.cos(), bc_r * ang.sin());
-        if h.center_xy.distance(expected_pt) > tol_mm
-            || (h.diameter_mm - expected_hole_dia).abs() > tol_mm
-        {
-            return Err(StepError::Assertion(format!(
-                "hole #{idx} at {:?} D={:.4} differs from expected {expected_pt:?} D={expected_hole_dia:.4}",
-                h.center_xy, h.diameter_mm
-            )));
-        }
+        ensure_step!(
+            h.center_xy.distance(expected_pt) <= tol_mm
+                && (h.diameter_mm - expected_hole_dia).abs() <= tol_mm,
+            "hole #{idx} at {:?} D={:.4} differs from expected {expected_pt:?} D={expected_hole_dia:.4}",
+            h.center_xy,
+            h.diameter_mm
+        );
     }
     Ok(())
 }
 
 fn then_sketch_hole_locations_match_pattern(world: &mut BddWorld) -> Result<(), StepError> {
     let (sketch_id, pattern_entity_id, expected_ctr, bc_dia, hole_dia, hole_count, start_angle) = {
-        let st = world
-            .sketches
-            .pure_2d
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.pure_2d".to_string()))?;
+        let st = require_state!(world.sketches.pure_2d.as_ref(), "sketches.pure_2d");
         (
             st.sketch_id.clone(),
             st.pattern_entity_id.clone(),
@@ -464,18 +439,16 @@ fn then_sketch_hole_locations_match_pattern(world: &mut BddWorld) -> Result<(), 
             st.start_angle_deg,
         )
     };
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "query_sketch_inspection('{sketch_id}') failed: {e}"
-            ))
-        })?;
-    let pat_ent = rep
-        .entities
-        .iter()
-        .find(|e| e.id == pattern_entity_id)
-        .ok_or_else(|| StepError::MissingState(pattern_entity_id.clone()))?;
+    let rep = require_ok!(
+        world.query_with_driver(
+            |drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None)
+        )?,
+        "query_sketch_inspection('{sketch_id}') failed"
+    );
+    let pat_ent = require_state!(
+        rep.entities.iter().find(|e| e.id == pattern_entity_id),
+        pattern_entity_id.clone()
+    );
     let holes: Vec<HolePoint2D> = pat_ent
         .hole_centers_xy
         .iter()
@@ -566,16 +539,10 @@ fn given_pure_2d_sketch_with_machinable_and_helper(world: &mut BddWorld) -> Resu
 
 fn when_mark_helper_as_construction_and_rebuild(world: &mut BddWorld) -> Result<(), StepError> {
     let (sketch_id, helper_id) = {
-        let st = world
-            .sketches
-            .construction
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.construction".to_string()))?;
+        let st = require_state!(world.sketches.construction.as_ref());
         (st.sketch_id.clone(), st.helper_entity_id.clone())
     };
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     world
         .driver
         .set_sketch_entity_construction(&mut project, &sketch_id, &helper_id, true)?;
@@ -593,24 +560,19 @@ fn point_in_region_aabb(min_xy: [f64; 2], max_xy: [f64; 2], pt: DVec2) -> bool {
 
 fn then_construction_excluded_from_regions(world: &mut BddWorld) -> Result<(), StepError> {
     let (sketch_id, helper_id, helper_center) = {
-        let st = world
-            .sketches
-            .construction
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.construction".to_string()))?;
+        let st = require_state!(world.sketches.construction.as_ref());
         (
             st.sketch_id.clone(),
             st.helper_entity_id.clone(),
             st.helper_center,
         )
     };
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "query_sketch_inspection('{sketch_id}') failed: {e}"
-            ))
-        })?;
+    let rep = require_ok!(
+        world.query_with_driver(
+            |drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None)
+        )?,
+        "query_sketch_inspection('{sketch_id}') failed"
+    );
     world.record_observation(
         "sketch.construction_closed_regions",
         rep.closed_region_count.to_string(),
@@ -620,73 +582,62 @@ fn then_construction_excluded_from_regions(world: &mut BddWorld) -> Result<(), S
         .iter()
         .find(|e| e.id == helper_id)
         .is_some_and(|e| e.is_construction);
-    if !helper_is_constr {
-        return Err(StepError::Assertion(format!(
-            "helper entity '{helper_id}' is not marked as construction geometry"
-        )));
-    }
-    if rep
-        .regions
-        .iter()
-        .any(|r| point_in_region_aabb(r.aabb_min_xy, r.aabb_max_xy, helper_center))
-    {
-        return Err(StepError::Assertion(format!(
-            "construction geometry at {helper_center:?} still appears in machinable regions ({} regions)",
-            rep.regions.len()
-        )));
-    }
-    if rep.closed_region_count != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected closed_region_count == 1 after marking helper as construction, got {}",
-            rep.closed_region_count
-        )));
-    }
+    ensure_step!(
+        helper_is_constr,
+        "helper entity '{helper_id}' is not marked as construction geometry"
+    );
+    ensure_step!(
+        !(rep.regions.iter().any(|r| point_in_region_aabb(
+            r.aabb_min_xy,
+            r.aabb_max_xy,
+            helper_center
+        ))),
+        "construction geometry at {helper_center:?} still appears in machinable regions ({} regions)",
+        rep.regions.len()
+    );
+    ensure_step!(
+        rep.closed_region_count == 1,
+        "expected closed_region_count == 1 after marking helper as construction, got {}",
+        rep.closed_region_count
+    );
     Ok(())
 }
 
 fn then_non_construction_remains_machinable(world: &mut BddWorld) -> Result<(), StepError> {
     let (sketch_id, machinable_center, machinable_size) = {
-        let st = world
-            .sketches
-            .construction
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.construction".to_string()))?;
+        let st = require_state!(world.sketches.construction.as_ref());
         (
             st.sketch_id.clone(),
             st.machinable_center,
             st.machinable_size,
         )
     };
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "query_sketch_inspection('{sketch_id}') failed: {e}"
-            ))
-        })?;
-    if rep.regions.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected exactly 1 remaining machinable region, got {}",
-            rep.regions.len()
-        )));
-    }
+    let rep = require_ok!(
+        world.query_with_driver(
+            |drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None)
+        )?,
+        "query_sketch_inspection('{sketch_id}') failed"
+    );
+    ensure_step!(
+        rep.regions.len() == 1,
+        "expected exactly 1 remaining machinable region, got {}",
+        rep.regions.len()
+    );
     let reg = &rep.regions[0];
-    if !point_in_region_aabb(reg.aabb_min_xy, reg.aabb_max_xy, machinable_center) {
-        return Err(StepError::Assertion(format!(
-            "remaining machinable region [{:?}..{:?}] does not contain expected center {machinable_center:?}",
-            reg.aabb_min_xy, reg.aabb_max_xy
-        )));
-    }
+    ensure_step!(
+        point_in_region_aabb(reg.aabb_min_xy, reg.aabb_max_xy, machinable_center),
+        "remaining machinable region [{:?}..{:?}] does not contain expected center {machinable_center:?}",
+        reg.aabb_min_xy,
+        reg.aabb_max_xy
+    );
     let sz_x = reg.aabb_max_xy[0] - reg.aabb_min_xy[0];
     let sz_y = reg.aabb_max_xy[1] - reg.aabb_min_xy[1];
     world.record_observation("sketch.machinable_size_mm", format!("{sz_x:.3}x{sz_y:.3}"));
-    if (sz_x - machinable_size.x).abs() > SKETCH_GEOM_TOL_MM
-        || (sz_y - machinable_size.y).abs() > SKETCH_GEOM_TOL_MM
-    {
-        return Err(StepError::Assertion(format!(
-            "remaining machinable region size ({sz_x:.3}, {sz_y:.3}) differs from expected {machinable_size:?}"
-        )));
-    }
+    ensure_step!(
+        (sz_x - machinable_size.x).abs() <= SKETCH_GEOM_TOL_MM
+            && (sz_y - machinable_size.y).abs() <= SKETCH_GEOM_TOL_MM,
+        "remaining machinable region size ({sz_x:.3}, {sz_y:.3}) differs from expected {machinable_size:?}"
+    );
     Ok(())
 }
 
@@ -726,9 +677,10 @@ fn build_face_anchored_project(
             ))
         })?;
 
-    let cad_bind = doc_v1.bind_face(target_face_id).ok_or_else(|| {
-        StepError::Execution("failed to create SelectionBinding for target planar face".to_string())
-    })?;
+    let cad_bind = require_exec!(
+        doc_v1.bind_face(target_face_id),
+        "failed to create SelectionBinding for target planar face"
+    );
     let face_binding = cad_binding_to_sketch_face(&cad_bind);
 
     let mut project = ProjectDocument::new("Face-Anchored Sketch Project");
@@ -789,12 +741,7 @@ fn given_project_with_top_face_anchored_sketch(world: &mut BddWorld) -> Result<(
 pub(crate) fn when_reload_step_with_changed_top_height(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = world
-        .sketches
-        .face_anchored
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sketches.face_anchored".to_string()))?
-        .clone();
+    let st = require_state!(world.sketches.face_anchored.as_ref()).clone();
 
     // Permute shell face order so FaceId genuinely changes on reload!
     let step_v2 = build_parametric_plate_step(
@@ -805,13 +752,8 @@ pub(crate) fn when_reload_step_with_changed_top_height(
         &[],
         true,
     )?;
-    let (v1_name, v1_bytes) = world
-        .primary_model_bytes
-        .clone()
-        .ok_or_else(|| StepError::MissingState("primary_model_bytes".to_string()))?;
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let (v1_name, v1_bytes) = require_state!(world.primary_model_bytes.clone());
+    let mut project = require_state!(world.take_project_doc(), "project");
 
     let outcome = world.driver.reload_step(
         &mut project,
@@ -839,72 +781,63 @@ pub(crate) fn when_reload_step_with_changed_top_height(
 
 fn then_face_anchored_sketch_rebinds(world: &mut BddWorld) -> Result<(), StepError> {
     let (sketch_id, expected_z_v2, warnings) = {
-        let st = world
-            .sketches
-            .face_anchored
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.face_anchored".to_string()))?;
-        let report = st
-            .reload_report
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("face_anchored.reload_report".to_string()))?;
+        let st = require_state!(world.sketches.face_anchored.as_ref());
+        let report = require_state!(st.reload_report.as_ref(), "face_anchored.reload_report");
         (
             st.sketch_id.clone(),
             st.plate_z_v2_mm,
             report.setup_wcs_warnings.clone(),
         )
     };
-    if !warnings.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "unexpected reload warnings while rebinding face-anchored sketch: {warnings:?}"
-        )));
-    }
+    ensure_step!(
+        warnings.is_empty(),
+        "unexpected reload warnings while rebinding face-anchored sketch: {warnings:?}"
+    );
     let cad_insp = world
         .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
         .map_err(|e| StepError::Assertion(format!("query_cad_inspection failed: {e}")))?;
     let setup_insp = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
         .map_err(|e| StepError::Assertion(format!("query_setup_inspection failed: {e}")))?;
-    let sk_insp = world
-        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, Some(0)))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "query_sketch_inspection('{sketch_id}') failed: {e}"
-            ))
-        })?;
-    let plane = sk_insp.resolved_plane_wcs.ok_or_else(|| {
-        StepError::Assertion("inspected face-anchored sketch missing resolved_plane_wcs".into())
-    })?;
+    let sk_insp = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_sketch_inspection(
+            env,
+            &sketch_id,
+            None,
+            Some(0)
+        ))?,
+        "query_sketch_inspection('{sketch_id}') failed"
+    );
+    let plane = require_step!(
+        sk_insp.resolved_plane_wcs,
+        "inspected face-anchored sketch missing resolved_plane_wcs"
+    );
     world.record_observation("sketch.rebound_plane_z_wcs", format!("{:.4}", plane.z_wcs));
-    if !plane.is_face_anchored {
-        return Err(StepError::Assertion(
-            "sketch anchor is no longer face-anchored after STEP reload".to_string(),
-        ));
-    }
-    if (cad_insp.aabb_max_mm[2] - expected_z_v2).abs() > SKETCH_GEOM_TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "reloaded CAD top Z {:.4} differs from expected {expected_z_v2:.4}",
-            cad_insp.aabb_max_mm[2]
-        )));
-    }
-    if plane.normal_wcs[2] < 0.999
-        || (plane.z_wcs - setup_insp.model_aabb_max_wcs[2]).abs() > SKETCH_GEOM_TOL_MM
-    {
-        return Err(StepError::Assertion(format!(
-            "rebound planar face normal={:?} z_wcs={:.4} differs from expected +Z at top face z_wcs={:.4}",
-            plane.normal_wcs, plane.z_wcs, setup_insp.model_aabb_max_wcs[2]
-        )));
-    }
+    ensure_step!(
+        plane.is_face_anchored,
+        "sketch anchor is no longer face-anchored after STEP reload"
+    );
+    ensure_approx_eq!(
+        cad_insp.aabb_max_mm[2],
+        expected_z_v2,
+        SKETCH_GEOM_TOL_MM,
+        "reloaded CAD top Z {:.4} differs from expected {expected_z_v2:.4}",
+        cad_insp.aabb_max_mm[2]
+    );
+    ensure_step!(
+        plane.normal_wcs[2] >= 0.999
+            && (plane.z_wcs - setup_insp.model_aabb_max_wcs[2]).abs() <= SKETCH_GEOM_TOL_MM,
+        "rebound planar face normal={:?} z_wcs={:.4} differs from expected +Z at top face z_wcs={:.4}",
+        plane.normal_wcs,
+        plane.z_wcs,
+        setup_insp.model_aabb_max_wcs[2]
+    );
     Ok(())
 }
 
 fn then_sketch_plane_aligns_with_revised_face(world: &mut BddWorld) -> Result<(), StepError> {
     let (sketch_id, expected_z_v2) = {
-        let st = world
-            .sketches
-            .face_anchored
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.face_anchored".to_string()))?;
+        let st = require_state!(world.sketches.face_anchored.as_ref());
         (st.sketch_id.clone(), st.plate_z_v2_mm)
     };
     let cad_insp = world
@@ -913,31 +846,34 @@ fn then_sketch_plane_aligns_with_revised_face(world: &mut BddWorld) -> Result<()
     let setup_insp = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
         .map_err(|e| StepError::Assertion(format!("query_setup_inspection failed: {e}")))?;
-    let sk_insp = world
-        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, Some(0)))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "query_sketch_inspection('{sketch_id}') failed: {e}"
-            ))
-        })?;
-    let plane = sk_insp.resolved_plane_wcs.ok_or_else(|| {
-        StepError::Assertion("inspected face-anchored sketch missing resolved_plane_wcs".into())
-    })?;
+    let sk_insp = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_sketch_inspection(
+            env,
+            &sketch_id,
+            None,
+            Some(0)
+        ))?,
+        "query_sketch_inspection('{sketch_id}') failed"
+    );
+    let plane = require_step!(
+        sk_insp.resolved_plane_wcs,
+        "inspected face-anchored sketch missing resolved_plane_wcs"
+    );
     world.record_observation("sketch.aligned_plane_z_wcs", format!("{:.4}", plane.z_wcs));
-    if plane.normal_wcs[2] < 0.999 {
-        return Err(StepError::Assertion(format!(
-            "resolved face-anchored sketch normal {:?} is not aligned with +Z",
-            plane.normal_wcs
-        )));
-    }
-    if (cad_insp.aabb_max_mm[2] - expected_z_v2).abs() > SKETCH_GEOM_TOL_MM
-        || (plane.z_wcs - setup_insp.model_aabb_max_wcs[2]).abs() > SKETCH_GEOM_TOL_MM
-    {
-        return Err(StepError::Assertion(format!(
-            "resolved face-anchored sketch plane Z={:.4} (CAD max Z={:.4}) differs from revised face Z={:.4} (WCS top={:.4})",
-            plane.z_wcs, cad_insp.aabb_max_mm[2], expected_z_v2, setup_insp.model_aabb_max_wcs[2]
-        )));
-    }
+    ensure_step!(
+        plane.normal_wcs[2] >= 0.999,
+        "resolved face-anchored sketch normal {:?} is not aligned with +Z",
+        plane.normal_wcs
+    );
+    ensure_step!(
+        (cad_insp.aabb_max_mm[2] - expected_z_v2).abs() <= SKETCH_GEOM_TOL_MM
+            && (plane.z_wcs - setup_insp.model_aabb_max_wcs[2]).abs() <= SKETCH_GEOM_TOL_MM,
+        "resolved face-anchored sketch plane Z={:.4} (CAD max Z={:.4}) differs from revised face Z={:.4} (WCS top={:.4})",
+        plane.z_wcs,
+        cad_insp.aabb_max_mm[2],
+        expected_z_v2,
+        setup_insp.model_aabb_max_wcs[2]
+    );
     Ok(())
 }
 
@@ -946,36 +882,21 @@ fn given_project_with_side_face_anchored_sketch(world: &mut BddWorld) -> Result<
 }
 
 fn when_attempt_extract_misaligned_sketch(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let sketch_id = world
-        .sketches
-        .face_anchored
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sketches.face_anchored".to_string()))?
+    let sketch_id = require_state!(world.sketches.face_anchored.as_ref())
         .sketch_id
         .clone();
 
-    let sk = project
-        .sketches
-        .iter()
-        .find(|s| s.id == sketch_id)
-        .ok_or_else(|| StepError::MissingState(sketch_id.clone()))?;
-    let region_id = sk
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::MissingState("side face sketch region".to_string()))?;
+    let sk = require_state!(
+        project.sketches.iter().find(|s| s.id == sketch_id),
+        sketch_id.clone()
+    );
+    let region_id = require_state!(sk.regions.first().map(|r| r.id.clone()));
 
     let res = world
         .driver
@@ -988,17 +909,14 @@ fn when_attempt_extract_misaligned_sketch(world: &mut BddWorld) -> Result<(), St
 }
 
 fn then_selection_rejected_for_spindle_alignment(world: &mut BddWorld) -> Result<(), StepError> {
-    let err = world
-        .sketches
-        .face_anchored
-        .as_ref()
-        .and_then(|s| s.misalignment_error.as_ref())
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "expected misaligned face-anchored sketch extraction to fail, but it succeeded"
-                    .to_string(),
-            )
-        })?;
+    let err = require_step!(
+        world
+            .sketches
+            .face_anchored
+            .as_ref()
+            .and_then(|s| s.misalignment_error.as_ref()),
+        "expected misaligned face-anchored sketch extraction to fail, but it succeeded"
+    );
 
     match err {
         CamError::SketchNotAlignedWithSetupZ { cos_z, .. }
@@ -1049,11 +967,7 @@ fn given_project_with_face_anchored_sketch(
 }
 
 pub(crate) fn when_import_dxf_with_inch_override(world: &mut BddWorld) -> Result<(), StepError> {
-    let bytes = world
-        .sketches
-        .dxf_import
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sketches.dxf_import".to_string()))?
+    let bytes = require_state!(world.sketches.dxf_import.as_ref(), "sketches.dxf_import")
         .dxf_bytes
         .clone();
 
@@ -1103,15 +1017,8 @@ fn inspect_standalone_sketch_via_driver(
 
 fn then_dxf_dimensions_match_mm(world: &mut BddWorld) -> Result<(), StepError> {
     let (unit_scale, expected_w_mm, expected_h_mm, sketch) = {
-        let st = world
-            .sketches
-            .dxf_import
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.dxf_import".to_string()))?;
-        let report = st
-            .report
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("dxf_import.report".to_string()))?;
+        let st = require_state!(world.sketches.dxf_import.as_ref(), "sketches.dxf_import");
+        let report = require_state!(st.report.as_ref(), "dxf_import.report");
         (
             report.unit_scale_to_mm,
             st.outer_w_in * MM_PER_INCH,
@@ -1119,38 +1026,35 @@ fn then_dxf_dimensions_match_mm(world: &mut BddWorld) -> Result<(), StepError> {
             report.sketch.clone(),
         )
     };
-    if (unit_scale - MM_PER_INCH).abs() > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "expected DXF unit_scale_to_mm == {MM_PER_INCH}, got {unit_scale}"
-        )));
-    }
+    ensure_approx_eq!(
+        unit_scale,
+        MM_PER_INCH,
+        1e-6,
+        "expected DXF unit_scale_to_mm == {MM_PER_INCH}, got {unit_scale}"
+    );
     let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
-    if !insp.has_geometry {
-        return Err(StepError::Assertion(
-            "imported DXF sketch has no geometry".to_string(),
-        ));
-    }
-    if insp.aabb_min_xy[0].abs() > VECTOR_IMPORT_TOL_MM
-        || insp.aabb_min_xy[1].abs() > VECTOR_IMPORT_TOL_MM
-        || (insp.aabb_max_xy[0] - expected_w_mm).abs() > VECTOR_IMPORT_TOL_MM
-        || (insp.aabb_max_xy[1] - expected_h_mm).abs() > VECTOR_IMPORT_TOL_MM
-    {
-        return Err(StepError::Assertion(format!(
-            "imported DXF bounds min={:?} max={:?} differ from expected [0..{expected_w_mm:.3}] x [0..{expected_h_mm:.3}]",
-            insp.aabb_min_xy, insp.aabb_max_xy
-        )));
-    }
+    ensure_step!(insp.has_geometry, "imported DXF sketch has no geometry");
+    ensure_step!(
+        insp.aabb_min_xy[0].abs() <= VECTOR_IMPORT_TOL_MM
+            && insp.aabb_min_xy[1].abs() <= VECTOR_IMPORT_TOL_MM
+            && (insp.aabb_max_xy[0] - expected_w_mm).abs() <= VECTOR_IMPORT_TOL_MM
+            && (insp.aabb_max_xy[1] - expected_h_mm).abs() <= VECTOR_IMPORT_TOL_MM,
+        "imported DXF bounds min={:?} max={:?} differ from expected [0..{expected_w_mm:.3}] x [0..{expected_h_mm:.3}]",
+        insp.aabb_min_xy,
+        insp.aabb_max_xy
+    );
     Ok(())
 }
 
 fn then_dxf_non_printing_layer_omitted(world: &mut BddWorld) -> Result<(), StepError> {
     let (available_layers, sketch) = {
-        let report = world
-            .sketches
-            .dxf_import
-            .as_ref()
-            .and_then(|s| s.report.as_ref())
-            .ok_or_else(|| StepError::MissingState("dxf_import.report".to_string()))?;
+        let report = require_state!(
+            world
+                .sketches
+                .dxf_import
+                .as_ref()
+                .and_then(|s| s.report.as_ref())
+        );
         (report.available_layers.clone(), report.sketch.clone())
     };
     let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
@@ -1166,26 +1070,18 @@ fn then_dxf_non_printing_layer_omitted(world: &mut BddWorld) -> Result<(), StepE
             .as_deref()
             .is_some_and(|l| l.eq_ignore_ascii_case("DEFPOINTS"))
     });
-    if has_defpoints_avail || has_defpoints_sub || has_defpoints_ent {
-        return Err(StepError::Assertion(format!(
-            "non-printing DEFPOINTS layer leaked into imported sketch (available={available_layers:?}, sub_layers={:?})",
-            insp.sub_layers
-        )));
-    }
+    ensure_step!(
+        !has_defpoints_avail && !has_defpoints_sub && !has_defpoints_ent,
+        "non-printing DEFPOINTS layer leaked into imported sketch (available={available_layers:?}, sub_layers={:?})",
+        insp.sub_layers
+    );
     Ok(())
 }
 
 fn then_dxf_gap_healed_with_inner_island(world: &mut BddWorld) -> Result<(), StepError> {
     let (outer_w_mm, outer_h_mm, sketch) = {
-        let st = world
-            .sketches
-            .dxf_import
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.dxf_import".to_string()))?;
-        let report = st
-            .report
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("dxf_import.report".to_string()))?;
+        let st = require_state!(world.sketches.dxf_import.as_ref(), "sketches.dxf_import");
+        let report = require_state!(st.report.as_ref(), "dxf_import.report");
         (
             st.outer_w_in * MM_PER_INCH,
             st.outer_h_in * MM_PER_INCH,
@@ -1203,44 +1099,41 @@ fn then_dxf_gap_healed_with_inner_island(world: &mut BddWorld) -> Result<(), Ste
         insp.total_inner_island_count.to_string(),
     );
 
-    if !insp.has_healed_endpoints {
-        return Err(StepError::Assertion(
-            "expected HealedEndpointGap diagnostic on DXF import, got has_healed_endpoints=false"
-                .to_string(),
-        ));
-    }
-    if insp.open_chain_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected 0 open chains after endpoint gap healing, got {}",
-            insp.open_chain_count
-        )));
-    }
-    if insp.closed_region_count != 1
-        || insp.total_inner_island_count != 1
-        || insp.regions.first().map_or(0, |r| r.island_count) != 1
-    {
-        return Err(StepError::Assertion(format!(
-            "expected 1 outer region with 1 inner island, got {} regions ({} islands)",
-            insp.closed_region_count, insp.total_inner_island_count
-        )));
-    }
+    ensure_step!(
+        insp.has_healed_endpoints,
+        "expected HealedEndpointGap diagnostic on DXF import, got has_healed_endpoints=false"
+    );
+    ensure_step!(
+        insp.open_chain_count == 0,
+        "expected 0 open chains after endpoint gap healing, got {}",
+        insp.open_chain_count
+    );
+    ensure_step!(
+        insp.closed_region_count == 1
+            && insp.total_inner_island_count == 1
+            && insp.regions.first().map_or(0, |r| r.island_count) == 1,
+        "expected 1 outer region with 1 inner island, got {} regions ({} islands)",
+        insp.closed_region_count,
+        insp.total_inner_island_count
+    );
     let outer_rect_area = outer_w_mm * outer_h_mm;
     let reg = &insp.regions[0];
-    if reg.area_mm2 <= 0.0 || reg.area_mm2 >= outer_rect_area - 1.0 {
-        return Err(StepError::Assertion(format!(
-            "DXF region net area {:.3} mm2 did not subtract inner island from outer rectangle area {outer_rect_area:.3} mm2",
-            reg.area_mm2
-        )));
-    }
+    ensure_step!(
+        reg.area_mm2 > 0.0 && reg.area_mm2 < outer_rect_area - 1.0,
+        "DXF region net area {:.3} mm2 did not subtract inner island from outer rectangle area {outer_rect_area:.3} mm2",
+        reg.area_mm2
+    );
     Ok(())
 }
 
 fn given_unitless_svg_artwork(world: &mut BddWorld) -> Result<(), StepError> {
-    let dpi = world
-        .rng
-        .pick("svg_dpi", &[72.0_f64, 90.0, 96.0, 150.0])
-        .copied()
-        .ok_or_else(|| StepError::Execution("failed to pick SVG DPI".to_string()))?;
+    let dpi = require_exec!(
+        world
+            .rng
+            .pick("svg_dpi", &[72.0_f64, 90.0, 96.0, 150.0])
+            .copied(),
+        "failed to pick SVG DPI"
+    );
     let canvas_w_px = world.rng.f64_step("svg_canvas_w_px", 200.0, 480.0, 20.0);
     let canvas_h_px = world.rng.f64_step("svg_canvas_h_px", 160.0, 380.0, 20.0);
 
@@ -1274,11 +1167,7 @@ fn given_unitless_svg_artwork(world: &mut BddWorld) -> Result<(), StepError> {
 
 pub(crate) fn when_import_svg_with_dpi(world: &mut BddWorld) -> Result<(), StepError> {
     let (bytes, dpi) = {
-        let st = world
-            .sketches
-            .svg_import
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.svg_import".to_string()))?;
+        let st = require_state!(world.sketches.svg_import.as_ref(), "sketches.svg_import");
         (st.svg_bytes.clone(), st.dpi)
     };
 
@@ -1306,15 +1195,8 @@ fn then_svg_dimensions_match_dpi(world: &mut BddWorld) -> Result<(), StepError> 
         rect_h_px,
         sketch,
     ) = {
-        let st = world
-            .sketches
-            .svg_import
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.svg_import".to_string()))?;
-        let report = st
-            .report
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("svg_import.report".to_string()))?;
+        let st = require_state!(world.sketches.svg_import.as_ref(), "sketches.svg_import");
+        let report = require_state!(st.report.as_ref(), "svg_import.report");
         (
             report.canvas_size_mm,
             st.dpi,
@@ -1330,51 +1212,40 @@ fn then_svg_dimensions_match_dpi(world: &mut BddWorld) -> Result<(), StepError> 
     let px_to_mm = MM_PER_INCH / dpi;
     let expected_canvas_w = canvas_w_px * px_to_mm;
     let expected_canvas_h = canvas_h_px * px_to_mm;
-    if (canvas_size_mm.x - expected_canvas_w).abs() > VECTOR_IMPORT_TOL_MM
-        || (canvas_size_mm.y - expected_canvas_h).abs() > VECTOR_IMPORT_TOL_MM
-    {
-        return Err(StepError::Assertion(format!(
-            "SVG canvas_size_mm {canvas_size_mm:?} differs from expected ({expected_canvas_w:.3}, {expected_canvas_h:.3}) at {dpi} DPI"
-        )));
-    }
+    ensure_step!(
+        (canvas_size_mm.x - expected_canvas_w).abs() <= VECTOR_IMPORT_TOL_MM
+            && (canvas_size_mm.y - expected_canvas_h).abs() <= VECTOR_IMPORT_TOL_MM,
+        "SVG canvas_size_mm {canvas_size_mm:?} differs from expected ({expected_canvas_w:.3}, {expected_canvas_h:.3}) at {dpi} DPI"
+    );
     let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
     let expected_min_x = rect_x_px * px_to_mm;
     let expected_max_x = (rect_x_px + rect_w_px) * px_to_mm;
     let expected_min_y = (canvas_h_px - (rect_y_px + rect_h_px)) * px_to_mm;
     let expected_max_y = (canvas_h_px - rect_y_px) * px_to_mm;
-    if (insp.aabb_min_xy[0] - expected_min_x).abs() > VECTOR_IMPORT_TOL_MM
-        || (insp.aabb_max_xy[0] - expected_max_x).abs() > VECTOR_IMPORT_TOL_MM
-        || (insp.aabb_min_xy[1] - expected_min_y).abs() > VECTOR_IMPORT_TOL_MM
-        || (insp.aabb_max_xy[1] - expected_max_y).abs() > VECTOR_IMPORT_TOL_MM
-    {
-        return Err(StepError::Assertion(format!(
-            "SVG shape bounds min={:?} max={:?} differ from expected X=[{expected_min_x:.3}..{expected_max_x:.3}] Y=[{expected_min_y:.3}..{expected_max_y:.3}]",
-            insp.aabb_min_xy, insp.aabb_max_xy
-        )));
-    }
+    ensure_step!(
+        (insp.aabb_min_xy[0] - expected_min_x).abs() <= VECTOR_IMPORT_TOL_MM
+            && (insp.aabb_max_xy[0] - expected_max_x).abs() <= VECTOR_IMPORT_TOL_MM
+            && (insp.aabb_min_xy[1] - expected_min_y).abs() <= VECTOR_IMPORT_TOL_MM
+            && (insp.aabb_max_xy[1] - expected_max_y).abs() <= VECTOR_IMPORT_TOL_MM,
+        "SVG shape bounds min={:?} max={:?} differ from expected X=[{expected_min_x:.3}..{expected_max_x:.3}] Y=[{expected_min_y:.3}..{expected_max_y:.3}]",
+        insp.aabb_min_xy,
+        insp.aabb_max_xy
+    );
     Ok(())
 }
 
 fn then_svg_upper_shape_flipped_y_up(world: &mut BddWorld) -> Result<(), StepError> {
     let (mid_y_mm, sketch) = {
-        let st = world
-            .sketches
-            .svg_import
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.svg_import".to_string()))?;
-        let report = st
-            .report
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("svg_import.report".to_string()))?;
+        let st = require_state!(world.sketches.svg_import.as_ref(), "sketches.svg_import");
+        let report = require_state!(st.report.as_ref(), "svg_import.report");
         (0.5 * report.canvas_size_mm.y, report.sketch.clone())
     };
     let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
-    if insp.aabb_min_xy[1] <= mid_y_mm {
-        return Err(StepError::Assertion(format!(
-            "SVG upper-quadrant shape was not flipped into +Y up machining orientation: min.y={:.3} <= canvas mid_y={mid_y_mm:.3}",
-            insp.aabb_min_xy[1]
-        )));
-    }
+    ensure_step!(
+        insp.aabb_min_xy[1] > mid_y_mm,
+        "SVG upper-quadrant shape was not flipped into +Y up machining orientation: min.y={:.3} <= canvas mid_y={mid_y_mm:.3}",
+        insp.aabb_min_xy[1]
+    );
     Ok(())
 }
 
@@ -1433,13 +1304,10 @@ fn when_place_outline_typography(world: &mut BddWorld) -> Result<(), StepError> 
     let cap_height = world
         .rng
         .f64_step("outline_text_height_mm", 12.0, 28.0, 2.0);
-    let chosen = world
-        .rng
-        .pick("outline_text_word", WORDS)
-        .copied()
-        .ok_or_else(|| {
-            StepError::Execution("failed to pick outline typography word".to_string())
-        })?;
+    let chosen = require_exec!(
+        world.rng.pick("outline_text_word", WORDS).copied(),
+        "failed to pick outline typography word"
+    );
 
     let spec = SketchTextSpec {
         content: chosen.text.to_string(),
@@ -1452,11 +1320,7 @@ fn when_place_outline_typography(world: &mut BddWorld) -> Result<(), StepError> 
         ..SketchTextSpec::default()
     };
 
-    let existing_sketch = world
-        .sketches
-        .typography
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sketches.typography".to_string()))?
+    let existing_sketch = require_state!(world.sketches.typography.as_ref(), "sketches.typography")
         .sketch
         .clone();
     let sketch_id = existing_sketch.id.clone();
@@ -1470,19 +1334,12 @@ fn when_place_outline_typography(world: &mut BddWorld) -> Result<(), StepError> 
         .add_typography_sketch(&mut project, &sketch_id, &spec)?;
     world.mark_driver_exercised();
 
-    let updated_sketch = project
-        .sketches
-        .into_iter()
-        .find(|s| s.id == sketch_id)
-        .ok_or_else(|| {
-            StepError::Execution("updated outline typography sketch missing".to_string())
-        })?;
+    let updated_sketch = require_exec!(
+        project.sketches.into_iter().find(|s| s.id == sketch_id),
+        "updated outline typography sketch missing"
+    );
 
-    let st = world
-        .sketches
-        .typography
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("sketches.typography".to_string()))?;
+    let st = require_state!(world.sketches.typography.as_mut(), "sketches.typography");
     st.sketch = updated_sketch;
     st.cap_height_mm = cap_height;
     st.expected_region_count = chosen.regions;
@@ -1492,11 +1349,7 @@ fn when_place_outline_typography(world: &mut BddWorld) -> Result<(), StepError> 
 
 fn then_outline_typography_closed_and_scaled(world: &mut BddWorld) -> Result<(), StepError> {
     let (sketch, expected_region_count, cap_height_mm) = {
-        let st = world
-            .sketches
-            .typography
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.typography".to_string()))?;
+        let st = require_state!(world.sketches.typography.as_ref(), "sketches.typography");
         (
             st.sketch.clone(),
             st.expected_region_count,
@@ -1512,62 +1365,60 @@ fn then_outline_typography_closed_and_scaled(world: &mut BddWorld) -> Result<(),
         "typography.outline_height_mm",
         format!("{:.3}", insp.size_xy[1]),
     );
-    if insp.closed_region_count != expected_region_count {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_region_count} closed glyph regions, got {}",
-            insp.closed_region_count
-        )));
-    }
-    if insp.open_chain_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "outline typography unexpectedly produced {} open chain(s)",
-            insp.open_chain_count
-        )));
-    }
+    ensure_step!(
+        insp.closed_region_count == expected_region_count,
+        "expected {expected_region_count} closed glyph regions, got {}",
+        insp.closed_region_count
+    );
+    ensure_step!(
+        insp.open_chain_count == 0,
+        "outline typography unexpectedly produced {} open chain(s)",
+        insp.open_chain_count
+    );
     let tol = (cap_height_mm * 0.08).max(1.0);
-    if (insp.size_xy[1] - cap_height_mm).abs() > tol {
-        return Err(StepError::Assertion(format!(
-            "outline typography height {:.3} mm differs from generated cap_height {cap_height_mm:.3} mm (tol={tol:.3})",
-            insp.size_xy[1]
-        )));
-    }
+    ensure_approx_eq!(
+        insp.size_xy[1],
+        cap_height_mm,
+        tol,
+        "outline typography height {:.3} mm differs from generated cap_height {cap_height_mm:.3} mm (tol={tol:.3})",
+        insp.size_xy[1]
+    );
     Ok(())
 }
 
 fn then_outline_typography_has_expected_islands(world: &mut BddWorld) -> Result<(), StepError> {
     let (sketch, expected_sorted) = {
-        let st = world
-            .sketches
-            .typography
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.typography".to_string()))?;
+        let st = require_state!(world.sketches.typography.as_ref(), "sketches.typography");
         (st.sketch.clone(), st.expected_sorted_islands.clone())
     };
     let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
     let mut actual: Vec<usize> = insp.regions.iter().map(|r| r.island_count).collect();
     actual.sort_unstable();
     world.record_observation("typography.outline_islands", format!("{actual:?}"));
-    if actual != expected_sorted {
-        return Err(StepError::Assertion(format!(
-            "outline typography sorted counter island counts {actual:?} differ from expected {expected_sorted:?}"
-        )));
-    }
+    ensure_step!(
+        actual == expected_sorted,
+        "outline typography sorted counter island counts {actual:?} differ from expected {expected_sorted:?}"
+    );
     Ok(())
 }
 
 fn when_place_single_line_typography(world: &mut BddWorld) -> Result<(), StepError> {
     let cap_height = world.rng.f64_step("single_line_height_mm", 5.0, 18.0, 1.0);
-    let font = world
-        .rng
-        .pick("single_line_font", &HersheyFontKind::ALL)
-        .copied()
-        .ok_or_else(|| StepError::Execution("failed to pick single-line font".to_string()))?;
+    let font = require_exec!(
+        world
+            .rng
+            .pick("single_line_font", &HersheyFontKind::ALL)
+            .copied(),
+        "failed to pick single-line font"
+    );
     // Open-stroke uppercase / numeric labels so every stroke is a single-pass open centerline chain.
-    let label = world
-        .rng
-        .pick("single_line_label", &["CNC-27", "E-H-T", "M-N-X", "V-W-Z"])
-        .copied()
-        .ok_or_else(|| StepError::Execution("failed to pick single-line label".to_string()))?;
+    let label = require_exec!(
+        world
+            .rng
+            .pick("single_line_label", &["CNC-27", "E-H-T", "M-N-X", "V-W-Z"])
+            .copied(),
+        "failed to pick single-line label"
+    );
 
     let spec = SketchTextSpec {
         content: label.to_string(),
@@ -1579,11 +1430,7 @@ fn when_place_single_line_typography(world: &mut BddWorld) -> Result<(), StepErr
         v_align: TextVAlign::Baseline,
         ..SketchTextSpec::default()
     };
-    let existing_sketch = world
-        .sketches
-        .typography
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sketches.typography".to_string()))?
+    let existing_sketch = require_state!(world.sketches.typography.as_ref(), "sketches.typography")
         .sketch
         .clone();
     let sketch_id = existing_sketch.id.clone();
@@ -1597,19 +1444,12 @@ fn when_place_single_line_typography(world: &mut BddWorld) -> Result<(), StepErr
         .add_typography_sketch(&mut project, &sketch_id, &spec)?;
     world.mark_driver_exercised();
 
-    let updated_sketch = project
-        .sketches
-        .into_iter()
-        .find(|s| s.id == sketch_id)
-        .ok_or_else(|| {
-            StepError::Execution("updated single-line typography sketch missing".to_string())
-        })?;
+    let updated_sketch = require_exec!(
+        project.sketches.into_iter().find(|s| s.id == sketch_id),
+        "updated single-line typography sketch missing"
+    );
 
-    let st = world
-        .sketches
-        .typography
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("sketches.typography".to_string()))?;
+    let st = require_state!(world.sketches.typography.as_mut(), "sketches.typography");
     st.sketch = updated_sketch;
     st.cap_height_mm = cap_height;
     st.single_line_strokes = strokes;
@@ -1620,11 +1460,7 @@ fn then_single_line_produces_open_strokes_no_regions(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let (sketch, expected_stroke_count) = {
-        let st = world
-            .sketches
-            .typography
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.typography".to_string()))?;
+        let st = require_state!(world.sketches.typography.as_ref(), "sketches.typography");
         (st.sketch.clone(), st.single_line_strokes.len())
     };
     let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
@@ -1636,52 +1472,45 @@ fn then_single_line_produces_open_strokes_no_regions(
         "typography.single_line_open_chains",
         insp.open_chain_count.to_string(),
     );
-    if insp.closed_region_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "single-line engraving typography must produce 0 filled outline regions, got {}",
-            insp.closed_region_count
-        )));
-    }
-    if insp.open_chain_count == 0 {
-        return Err(StepError::Assertion(
-            "single-line engraving typography produced zero open strokes".to_string(),
-        ));
-    }
-    if expected_stroke_count > 0 && insp.open_chain_count != expected_stroke_count {
-        return Err(StepError::Assertion(format!(
-            "sketch open_chain_count ({}) disagrees with evaluated strokes ({expected_stroke_count})",
-            insp.open_chain_count
-        )));
-    }
+    ensure_step!(
+        insp.closed_region_count == 0,
+        "single-line engraving typography must produce 0 filled outline regions, got {}",
+        insp.closed_region_count
+    );
+    ensure_step!(
+        insp.open_chain_count != 0,
+        "single-line engraving typography produced zero open strokes"
+    );
+    ensure_step!(
+        !(expected_stroke_count > 0 && insp.open_chain_count != expected_stroke_count),
+        "sketch open_chain_count ({}) disagrees with evaluated strokes ({expected_stroke_count})",
+        insp.open_chain_count
+    );
     let has_single_line_ent = insp
         .entities
         .iter()
         .any(|e| e.text_mode.as_deref() == Some("single_line_stroke") && !e.closed);
-    if !has_single_line_ent {
-        return Err(StepError::Assertion(
-            "expected open single_line_stroke typography entity in sketch inspection".to_string(),
-        ));
-    }
+    ensure_step!(
+        has_single_line_ent,
+        "expected open single_line_stroke typography entity in sketch inspection"
+    );
     Ok(())
 }
 
 fn then_single_line_matches_height(world: &mut BddWorld) -> Result<(), StepError> {
     let (cap_height_mm, sketch) = {
-        let st = world
-            .sketches
-            .typography
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.typography".to_string()))?;
+        let st = require_state!(world.sketches.typography.as_ref(), "sketches.typography");
         (st.cap_height_mm, st.sketch.clone())
     };
     let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
     let tol = (cap_height_mm * 0.12).max(0.8);
-    if (insp.size_xy[1] - cap_height_mm).abs() > tol {
-        return Err(StepError::Assertion(format!(
-            "single-line stroke height {:.3} mm differs from generated cap_height {cap_height_mm:.3} mm (tol={tol:.3})",
-            insp.size_xy[1],
-        )));
-    }
+    ensure_approx_eq!(
+        insp.size_xy[1],
+        cap_height_mm,
+        tol,
+        "single-line stroke height {:.3} mm differs from generated cap_height {cap_height_mm:.3} mm (tol={tol:.3})",
+        insp.size_xy[1]
+    );
     Ok(())
 }
 
@@ -1701,26 +1530,23 @@ mod tests {
         expected_corner_r: f64,
         tol_mm: f64,
     ) -> Result<(), StepError> {
-        if !poly.closed {
-            return Err(StepError::Assertion(
-                "expected stock-linked perimeter contour to be closed".to_string(),
-            ));
-        }
+        ensure_step!(
+            poly.closed,
+            "expected stock-linked perimeter contour to be closed"
+        );
         let aabb = poly.exact_aabb();
         let sz = aabb.size();
         let ctr = aabb.center();
         let expected_area = expected_w * expected_h
             - (4.0 - std::f64::consts::PI) * expected_corner_r * expected_corner_r;
         let actual_area = poly.signed_area().abs();
-        if (sz.x - expected_w).abs() > tol_mm
-            || (sz.y - expected_h).abs() > tol_mm
-            || ctr.distance(expected_center) > tol_mm
-            || (actual_area - expected_area).abs() > 0.25
-        {
-            return Err(StepError::Assertion(format!(
-                "parametric contour center={ctr:?} size={sz:?} area={actual_area:.3} differs from expected"
-            )));
-        }
+        ensure_step!(
+            (sz.x - expected_w).abs() <= tol_mm
+                && (sz.y - expected_h).abs() <= tol_mm
+                && ctr.distance(expected_center) <= tol_mm
+                && (actual_area - expected_area).abs() <= 0.25,
+            "parametric contour center={ctr:?} size={sz:?} area={actual_area:.3} differs from expected"
+        );
         Ok(())
     }
 
@@ -1728,16 +1554,14 @@ mod tests {
         sk: &SketchLayer,
         helper_center: DVec2,
     ) -> Result<(), StepError> {
-        if sk.regions.iter().any(|r| r.contains_point(helper_center)) {
-            return Err(StepError::Assertion(
-                "construction geometry still appears in machinable regions".to_string(),
-            ));
-        }
-        if sk.closed_loop_count() != 1 {
-            return Err(StepError::Assertion(
-                "expected closed_loop_count() == 1".to_string(),
-            ));
-        }
+        ensure_step!(
+            !sk.regions.iter().any(|r| r.contains_point(helper_center)),
+            "construction geometry still appears in machinable regions"
+        );
+        ensure_step!(
+            sk.closed_loop_count() == 1,
+            "expected closed_loop_count() == 1"
+        );
         Ok(())
     }
 
@@ -1747,22 +1571,21 @@ mod tests {
         expected_h_mm: f64,
         tol_mm: f64,
     ) -> Result<(), StepError> {
-        if (report.unit_scale_to_mm - MM_PER_INCH).abs() > 1e-6 {
-            return Err(StepError::Assertion(
-                "expected DXF unit_scale_to_mm == 25.4".to_string(),
-            ));
-        }
+        ensure_approx_eq!(
+            report.unit_scale_to_mm,
+            MM_PER_INCH,
+            1e-6,
+            "expected DXF unit_scale_to_mm == 25.4"
+        );
         let aabb = report.sketch.exact_aabb();
-        if !aabb.is_valid()
-            || aabb.min.x.abs() > tol_mm
-            || aabb.min.y.abs() > tol_mm
-            || (aabb.max.x - expected_w_mm).abs() > tol_mm
-            || (aabb.max.y - expected_h_mm).abs() > tol_mm
-        {
-            return Err(StepError::Assertion(
-                "imported DXF bounds differ from expected".to_string(),
-            ));
-        }
+        ensure_step!(
+            aabb.is_valid()
+                && aabb.min.x.abs() <= tol_mm
+                && aabb.min.y.abs() <= tol_mm
+                && (aabb.max.x - expected_w_mm).abs() <= tol_mm
+                && (aabb.max.y - expected_h_mm).abs() <= tol_mm,
+            "imported DXF bounds differ from expected"
+        );
         Ok(())
     }
 
@@ -1772,11 +1595,10 @@ mod tests {
     ) -> Result<(), StepError> {
         let mut actual: Vec<usize> = sk.regions.iter().map(|r| r.islands_cw.len()).collect();
         actual.sort_unstable();
-        if actual != expected_sorted {
-            return Err(StepError::Assertion(format!(
-                "outline typography sorted counter island counts {actual:?} != {expected_sorted:?}"
-            )));
-        }
+        ensure_step!(
+            actual == expected_sorted,
+            "outline typography sorted counter island counts {actual:?} != {expected_sorted:?}"
+        );
         Ok(())
     }
 
@@ -1784,11 +1606,10 @@ mod tests {
         sk: &SketchLayer,
         strokes: &[ArcPolyline2D],
     ) -> Result<(), StepError> {
-        if !sk.regions.is_empty() || strokes.is_empty() || strokes.iter().any(|p| p.closed) {
-            return Err(StepError::Assertion(
-                "single-line engraving typography invariant failed".to_string(),
-            ));
-        }
+        ensure_step!(
+            sk.regions.is_empty() && !strokes.is_empty() && !strokes.iter().any(|p| p.closed),
+            "single-line engraving typography invariant failed"
+        );
         Ok(())
     }
 

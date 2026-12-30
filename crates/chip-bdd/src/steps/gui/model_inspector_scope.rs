@@ -122,11 +122,7 @@ fn import_generated_mesh_into_workspace(
     std::fs::write(&tmp_path, &stl_bytes)
         .map_err(|e| StepError::Execution(format!("failed to write temp mesh: {e}")))?;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     let import_res = app.import_mesh_headless(&tmp_path, None);
     let _ = std::fs::remove_file(&tmp_path);
     import_res.map_err(|e| StepError::Execution(format!("import_mesh_headless failed: {e}")))
@@ -139,11 +135,7 @@ fn given_workspace_contains_imported_model_and_setup(
     let scale = world.rng.f64_step("model_insp_scale", 0.75, 2.0, 0.25);
     let _doc = import_generated_mesh_into_workspace(world, "model_insp_scope")?;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     let xf = ModelTransform {
         rotate_deg: [0.0; 3],
         translate_mm: [0.0; 3],
@@ -184,11 +176,7 @@ fn given_workspace_contains_legacy_project_with_pose_and_two_setups(
 
     let _doc = import_generated_mesh_into_workspace(world, "legacy_pose_scope")?;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
 
     let legacy_xf = ModelTransform {
         rotate_deg: [rot_x, rot_y, rot_z],
@@ -224,18 +212,10 @@ fn given_workspace_contains_legacy_project_with_pose_and_two_setups(
 }
 
 fn when_inspect_model_properties_for_selected_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("egui context".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.clone(), "egui context");
     let mut frame_time = world.gui_state.model_inspector_scope.frame_time;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     app.set_inspector_focus(InspectorFocus::Model { model_idx: 0 });
 
     let mut last_shapes = Vec::new();
@@ -266,18 +246,10 @@ fn when_inspect_model_properties_for_selected_model(world: &mut BddWorld) -> Res
 }
 
 fn when_inspect_setup_properties_for_setup_1(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("egui context".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.clone(), "egui context");
     let mut frame_time = world.gui_state.model_inspector_scope.frame_time;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     app.set_active_setup_idx(0);
     app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
     app.set_setup_tab(SetupTab::Wcs);
@@ -315,21 +287,11 @@ fn when_inspect_setup_properties_for_setup_1(world: &mut BddWorld) -> Result<(),
 }
 
 fn when_apply_legacy_pose_migration_to_setup_1(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("egui context".to_string()))?;
-    let migrate_pos = world
-        .gui_state
-        .model_inspector_scope
-        .migrate_button_pos
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "Setup Properties inspector did not render 'Migrate Pose to Active Setup' button"
-                    .to_string(),
-            )
-        })?;
+    let ctx = require_state!(world.gui_state.app_ctx.clone(), "egui context");
+    let migrate_pos = require_step!(
+        world.gui_state.model_inspector_scope.migrate_button_pos,
+        "Setup Properties inspector did not render 'Migrate Pose to Active Setup' button"
+    );
     let mut frame_time = world.gui_state.model_inspector_scope.frame_time;
     let expected_legacy_rotate_deg = world
         .gui_state
@@ -345,11 +307,7 @@ fn when_apply_legacy_pose_migration_to_setup_1(world: &mut BddWorld) -> Result<(
         .expected_preserved_scale;
     let setup_2_pose_before = world.gui_state.model_inspector_scope.setup_2_pose_before;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     app.set_active_setup_idx(0);
     app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
     app.set_setup_tab(SetupTab::Wcs);
@@ -412,17 +370,15 @@ fn when_apply_legacy_pose_migration_to_setup_1(world: &mut BddWorld) -> Result<(
 }
 
 fn check_no_tofu_or_banned_glyphs(surface: &str, joined: &str) -> Result<(), StepError> {
-    if joined.contains('\u{FFFD}') {
-        return Err(StepError::Assertion(format!(
-            "{surface} rendered tofu replacement glyph U+FFFD"
-        )));
-    }
+    ensure_step!(
+        !joined.contains('\u{FFFD}'),
+        "{surface} rendered tofu replacement glyph U+FFFD"
+    );
     for ch in BANNED_GLYPHS {
-        if joined.contains(ch) {
-            return Err(StepError::Assertion(format!(
-                "{surface} rendered banned Unicode glyph '{ch}'"
-            )));
-        }
+        ensure_step!(
+            !joined.contains(ch),
+            "{surface} rendered banned Unicode glyph '{ch}'"
+        );
     }
     Ok(())
 }
@@ -449,11 +405,10 @@ pub fn verify_model_inspector_shows_global_controls(
         "Target Size X",
         "Edit orientation & placement in Setup Inspector",
     ] {
-        if !cap.texts.iter().any(|t| t == required) {
-            return Err(StepError::Assertion(format!(
-                "Model Properties inspector missing required project-level control '{required}'"
-            )));
-        }
+        ensure_step!(
+            cap.texts.iter().any(|t| t == required),
+            "Model Properties inspector missing required project-level control '{required}'"
+        );
     }
 
     Ok(())
@@ -479,11 +434,10 @@ pub fn verify_model_inspector_omits_setup_pose_controls(
         "Migrate Pose to Active Setup",
         "Clear Legacy Pose",
     ] {
-        if joined.contains(forbidden) {
-            return Err(StepError::Assertion(format!(
-                "Model Properties inspector unexpectedly leaked setup-scoped control '{forbidden}'"
-            )));
-        }
+        ensure_step!(
+            !joined.contains(forbidden),
+            "Model Properties inspector unexpectedly leaked setup-scoped control '{forbidden}'"
+        );
     }
 
     Ok(())
@@ -508,20 +462,18 @@ pub fn verify_setup_inspector_displays_pose_controls(
         "Align Edge -> +Y...",
         "Reset Orientation & Placement",
     ] {
-        if !cap.texts.iter().any(|t| t == required) {
-            return Err(StepError::Assertion(format!(
-                "Setup Properties inspector missing expected setup-scoped pose control '{required}'"
-            )));
-        }
+        ensure_step!(
+            cap.texts.iter().any(|t| t == required),
+            "Setup Properties inspector missing expected setup-scoped pose control '{required}'"
+        );
     }
 
     if cap.expect_legacy_banner {
         for legacy_lbl in ["Migrate Pose to Active Setup", "Clear Legacy Pose"] {
-            if !cap.texts.iter().any(|t| t == legacy_lbl) {
-                return Err(StepError::Assertion(format!(
-                    "Setup Properties inspector missing conditional legacy migration control '{legacy_lbl}'"
-                )));
-            }
+            ensure_step!(
+                cap.texts.iter().any(|t| t == legacy_lbl),
+                "Setup Properties inspector missing conditional legacy migration control '{legacy_lbl}'"
+            );
         }
     }
 
@@ -533,12 +485,12 @@ pub fn verify_setup_inspector_displays_pose_controls(
 pub fn verify_legacy_pose_migration_outcome(
     cap: &LegacyPoseMigrationCapture,
 ) -> Result<(), StepError> {
-    if !cap.model_transform_changed || !cap.fit_camera_requested {
-        return Err(StepError::Assertion(format!(
-            "legacy pose migration must flag model_transform_changed and fit_camera_requested, got changed={} fit={}",
-            cap.model_transform_changed, cap.fit_camera_requested
-        )));
-    }
+    ensure_step!(
+        cap.model_transform_changed && cap.fit_camera_requested,
+        "legacy pose migration must flag model_transform_changed and fit_camera_requested, got changed={} fit={}",
+        cap.model_transform_changed,
+        cap.fit_camera_requested
+    );
 
     // Legacy project-level rigid pose must be cleared while preserving project-level scale verbatim
     for (axis, (r, t)) in cap
@@ -548,11 +500,10 @@ pub fn verify_legacy_pose_migration_outcome(
         .zip(cap.legacy_model_transform_after.translate_mm.iter())
         .enumerate()
     {
-        if r.abs() > 1e-9 || t.abs() > 1e-9 {
-            return Err(StepError::Assertion(format!(
-                "legacy project model rigid pose axis {axis} was not cleared after migration: rot={r}, trans={t}"
-            )));
-        }
+        ensure_step!(
+            r.abs() <= 1e-9 && t.abs() <= 1e-9,
+            "legacy project model rigid pose axis {axis} was not cleared after migration: rot={r}, trans={t}"
+        );
     }
     for (axis, (actual_s, expected_s)) in cap
         .legacy_model_transform_after
@@ -561,11 +512,12 @@ pub fn verify_legacy_pose_migration_outcome(
         .zip(cap.expected_preserved_scale.iter())
         .enumerate()
     {
-        if (actual_s - expected_s).abs() > 1e-9 {
-            return Err(StepError::Assertion(format!(
-                "project model scale axis {axis} drifted during legacy pose migration: actual={actual_s}, expected={expected_s}"
-            )));
-        }
+        ensure_approx_eq!(
+            actual_s,
+            expected_s,
+            1e-9,
+            "project model scale axis {axis} drifted during legacy pose migration: actual={actual_s}, expected={expected_s}"
+        );
     }
 
     // Setup 1 must receive the exact migrated rotation matrix and translation
@@ -576,12 +528,12 @@ pub fn verify_legacy_pose_migration_outcome(
         .max((actual_rot.y_axis - expected_rot.y_axis).abs())
         .max((actual_rot.z_axis - expected_rot.z_axis).abs())
         .max_element();
-    if max_rot_err > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "Setup 1 migrated rotation matrix mismatch (max err {max_rot_err:.3e}): actual={:?}, expected={:?}",
-            cap.setup_1_pose_after.rotate_deg, cap.expected_legacy_rotate_deg
-        )));
-    }
+    ensure_step!(
+        max_rot_err <= 1e-6,
+        "Setup 1 migrated rotation matrix mismatch (max err {max_rot_err:.3e}): actual={:?}, expected={:?}",
+        cap.setup_1_pose_after.rotate_deg,
+        cap.expected_legacy_rotate_deg
+    );
     for (axis, (actual_t, expected_t)) in cap
         .setup_1_pose_after
         .translate_mm
@@ -589,20 +541,21 @@ pub fn verify_legacy_pose_migration_outcome(
         .zip(cap.expected_legacy_translate_mm.iter())
         .enumerate()
     {
-        if (actual_t - expected_t).abs() > 1e-6 {
-            return Err(StepError::Assertion(format!(
-                "Setup 1 migrated translation axis {axis} mismatch: actual={actual_t}, expected={expected_t}"
-            )));
-        }
+        ensure_approx_eq!(
+            actual_t,
+            expected_t,
+            1e-6,
+            "Setup 1 migrated translation axis {axis} mismatch: actual={actual_t}, expected={expected_t}"
+        );
     }
 
     // Setup 2 must remain completely untouched
-    if cap.setup_2_pose_after != cap.setup_2_pose_before {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 pose was unexpectedly altered during Setup 1 legacy migration: before={:?}, after={:?}",
-            cap.setup_2_pose_before, cap.setup_2_pose_after
-        )));
-    }
+    ensure_step!(
+        cap.setup_2_pose_after == cap.setup_2_pose_before,
+        "Setup 2 pose was unexpectedly altered during Setup 1 legacy migration: before={:?}, after={:?}",
+        cap.setup_2_pose_before,
+        cap.setup_2_pose_after
+    );
 
     Ok(())
 }
@@ -610,45 +563,25 @@ pub fn verify_legacy_pose_migration_outcome(
 fn then_model_inspector_shows_project_level_controls(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .model_inspector_scope
-        .model_props
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("model_props capture".to_string()))?;
+    let cap = require_state!(world.gui_state.model_inspector_scope.model_props.as_ref());
     verify_model_inspector_shows_global_controls(cap)
 }
 
 fn then_model_inspector_omits_setup_pose_controls(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .model_inspector_scope
-        .model_props
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("model_props capture".to_string()))?;
+    let cap = require_state!(world.gui_state.model_inspector_scope.model_props.as_ref());
     verify_model_inspector_omits_setup_pose_controls(cap)
 }
 
 fn then_setup_inspector_displays_setup_pose_controls(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .model_inspector_scope
-        .setup_pose
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("setup_pose capture".to_string()))?;
+    let cap = require_state!(world.gui_state.model_inspector_scope.setup_pose.as_ref());
     verify_setup_inspector_displays_pose_controls(cap)
 }
 
 fn then_legacy_pose_migration_copies_to_setup_1_without_altering_setup_2(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .model_inspector_scope
-        .migration
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("legacy pose migration capture".to_string()))?;
+    let cap = require_state!(world.gui_state.model_inspector_scope.migration.as_ref());
     verify_legacy_pose_migration_outcome(cap)
 }

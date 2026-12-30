@@ -452,9 +452,7 @@ fn when_submit_invalid_plate_hardware_fault(
 
 fn then_plate_clamp_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = args.usize("count")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     let fixture_idx = world
         .workholding_placement_commands
         .plate_fixture_idx
@@ -464,9 +462,7 @@ fn then_plate_clamp_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), S
 
 fn then_plate_clamp_bolt_diameter(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = args.var_num("bolt_dia")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     let fixture_idx = world
         .workholding_placement_commands
         .plate_fixture_idx
@@ -476,9 +472,7 @@ fn then_plate_clamp_bolt_diameter(world: &mut BddWorld, args: &StepArgs) -> Resu
 
 fn then_plate_clamp_strap_height(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = args.var_num("strap_h")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     let fixture_idx = world
         .workholding_placement_commands
         .plate_fixture_idx
@@ -489,9 +483,7 @@ fn then_plate_clamp_strap_height(world: &mut BddWorld, args: &StepArgs) -> Resul
 fn then_locating_pin_grid_position(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let col = args.var_int("col")? as i32;
     let row = args.var_int("row")? as i32;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     let fixture_idx = world
         .workholding_placement_commands
         .plate_fixture_idx
@@ -501,9 +493,7 @@ fn then_locating_pin_grid_position(world: &mut BddWorld, args: &StepArgs) -> Res
 
 fn then_plate_pin_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = args.usize("count")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     let fixture_idx = world
         .workholding_placement_commands
         .plate_fixture_idx
@@ -522,16 +512,12 @@ fn then_plate_pin_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), Ste
 }
 
 fn then_unique_setup_and_sketch_ids(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_unique_setup_and_sketch_ids(project)
 }
 
 fn then_wizard_ops_have_compatible_cutters(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_wizard_ops_have_compatible_cutters(
         project,
         &world.workholding_placement_commands.wizard_created_op_ids,
@@ -540,9 +526,7 @@ fn then_wizard_ops_have_compatible_cutters(world: &mut BddWorld) -> Result<(), S
 
 fn then_project_at_least_setups(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let min_count = args.usize("count")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_project_at_least_setups(project, min_count)
 }
 
@@ -550,37 +534,39 @@ fn then_plate_fault_rejected(
     world: &mut BddWorld,
     expected: PlateHardwareFault,
 ) -> Result<(), StepError> {
-    let obs = world
-        .workholding_placement_commands
-        .last_plate_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_plate_fault".to_string()))?;
+    let obs = require_state!(
+        world
+            .workholding_placement_commands
+            .last_plate_fault
+            .as_ref()
+    );
     verify_plate_fault_rejected(obs, expected)
 }
 
 fn then_plate_hardware_list_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .workholding_placement_commands
-        .last_plate_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_plate_fault".to_string()))?;
+    let obs = require_state!(
+        world
+            .workholding_placement_commands
+            .last_plate_fault
+            .as_ref()
+    );
     verify_plate_hardware_unchanged(obs)
 }
 
 fn then_active_wcs_references_restored_pin(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let fixture_id = world
-        .workholding_placement_commands
-        .plate_fixture_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("plate_fixture_id".to_string()))?;
-    let pin_id = world
-        .workholding_placement_commands
-        .locating_pin_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("locating_pin_id".to_string()))?;
+    let project = world.require_project()?;
+    let fixture_id = require_state!(
+        world
+            .workholding_placement_commands
+            .plate_fixture_id
+            .as_deref()
+    );
+    let pin_id = require_state!(
+        world
+            .workholding_placement_commands
+            .locating_pin_id
+            .as_deref()
+    );
     verify_wcs_references_pin(project, world.active_setup_idx, fixture_id, pin_id)
 }
 
@@ -592,24 +578,25 @@ pub fn verify_plate_clamp_count(
     fixture_idx: usize,
     expected: usize,
 ) -> Result<(), StepError> {
-    let fix = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.fixtures.get(fixture_idx))
-        .ok_or_else(|| StepError::Assertion("missing fixture plate".to_string()))?;
+    let fix = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.fixtures.get(fixture_idx)),
+        "missing fixture plate"
+    );
     let FixtureKind::FixturePlate { clamps, .. } = &fix.kind else {
         return Err(StepError::Assertion(format!(
             "fixture '{}' is not a FixturePlate",
             fix.id
         )));
     };
-    if clamps.len() != expected {
-        return Err(StepError::Assertion(format!(
-            "fixture plate '{}' has {} clamp(s), expected {expected}",
-            fix.id,
-            clamps.len()
-        )));
-    }
+    ensure_step!(
+        clamps.len() == expected,
+        "fixture plate '{}' has {} clamp(s), expected {expected}",
+        fix.id,
+        clamps.len()
+    );
     Ok(())
 }
 
@@ -620,24 +607,25 @@ pub fn verify_plate_clamp_bolt_diameter(
     clamp_idx: usize,
     expected_mm: f64,
 ) -> Result<(), StepError> {
-    let fix = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.fixtures.get(fixture_idx))
-        .ok_or_else(|| StepError::Assertion("missing fixture plate".to_string()))?;
+    let fix = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.fixtures.get(fixture_idx)),
+        "missing fixture plate"
+    );
     let FixtureKind::FixturePlate { clamps, .. } = &fix.kind else {
         return Err(StepError::Assertion("fixture is not a FixturePlate".into()));
     };
-    let clamp = clamps
-        .get(clamp_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing clamp #{clamp_idx}")))?;
+    let clamp = require_step!(clamps.get(clamp_idx), "missing clamp #{clamp_idx}");
     let actual = clamp.bolt_diameter.value_mm;
-    if (actual - expected_mm).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "clamp '{}' bolt_diameter={actual:.4} mm != expected {expected_mm:.4} mm",
-            clamp.id
-        )));
-    }
+    ensure_approx_eq!(
+        actual,
+        expected_mm,
+        TOL_MM,
+        "clamp '{}' bolt_diameter={actual:.4} mm != expected {expected_mm:.4} mm",
+        clamp.id
+    );
     Ok(())
 }
 
@@ -648,24 +636,25 @@ pub fn verify_plate_clamp_strap_height(
     clamp_idx: usize,
     expected_mm: f64,
 ) -> Result<(), StepError> {
-    let fix = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.fixtures.get(fixture_idx))
-        .ok_or_else(|| StepError::Assertion("missing fixture plate".to_string()))?;
+    let fix = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.fixtures.get(fixture_idx)),
+        "missing fixture plate"
+    );
     let FixtureKind::FixturePlate { clamps, .. } = &fix.kind else {
         return Err(StepError::Assertion("fixture is not a FixturePlate".into()));
     };
-    let clamp = clamps
-        .get(clamp_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing clamp #{clamp_idx}")))?;
+    let clamp = require_step!(clamps.get(clamp_idx), "missing clamp #{clamp_idx}");
     let actual = clamp.strap_height.value_mm;
-    if (actual - expected_mm).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "clamp '{}' strap_height={actual:.4} mm != expected {expected_mm:.4} mm",
-            clamp.id
-        )));
-    }
+    ensure_approx_eq!(
+        actual,
+        expected_mm,
+        TOL_MM,
+        "clamp '{}' strap_height={actual:.4} mm != expected {expected_mm:.4} mm",
+        clamp.id
+    );
     Ok(())
 }
 
@@ -677,23 +666,24 @@ pub fn verify_plate_pin_grid(
     expected_col: i32,
     expected_row: i32,
 ) -> Result<(), StepError> {
-    let fix = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.fixtures.get(fixture_idx))
-        .ok_or_else(|| StepError::Assertion("missing fixture plate".to_string()))?;
+    let fix = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.fixtures.get(fixture_idx)),
+        "missing fixture plate"
+    );
     let FixtureKind::FixturePlate { pins, .. } = &fix.kind else {
         return Err(StepError::Assertion("fixture is not a FixturePlate".into()));
     };
-    let pin = pins
-        .get(pin_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing pin #{pin_idx}")))?;
-    if pin.grid.col != expected_col || pin.grid.row != expected_row {
-        return Err(StepError::Assertion(format!(
-            "locating pin '{}' sits at ({}, {}), expected ({expected_col}, {expected_row})",
-            pin.id, pin.grid.col, pin.grid.row
-        )));
-    }
+    let pin = require_step!(pins.get(pin_idx), "missing pin #{pin_idx}");
+    ensure_step!(
+        pin.grid.col == expected_col && pin.grid.row == expected_row,
+        "locating pin '{}' sits at ({}, {}), expected ({expected_col}, {expected_row})",
+        pin.id,
+        pin.grid.col,
+        pin.grid.row
+    );
     Ok(())
 }
 
@@ -703,42 +693,41 @@ pub fn verify_plate_pin_count(
     fixture_idx: usize,
     expected: usize,
 ) -> Result<(), StepError> {
-    let fix = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.fixtures.get(fixture_idx))
-        .ok_or_else(|| StepError::Assertion("missing fixture plate".to_string()))?;
+    let fix = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.fixtures.get(fixture_idx)),
+        "missing fixture plate"
+    );
     let FixtureKind::FixturePlate { pins, .. } = &fix.kind else {
         return Err(StepError::Assertion("fixture is not a FixturePlate".into()));
     };
-    if pins.len() != expected {
-        return Err(StepError::Assertion(format!(
-            "fixture plate '{}' has {} pin(s), expected {expected}",
-            fix.id,
-            pins.len()
-        )));
-    }
+    ensure_step!(
+        pins.len() == expected,
+        "fixture plate '{}' has {} pin(s), expected {expected}",
+        fix.id,
+        pins.len()
+    );
     Ok(())
 }
 
 pub fn verify_unique_setup_and_sketch_ids(project: &ProjectDocument) -> Result<(), StepError> {
     let mut setup_ids = HashSet::new();
     for s in &project.setups {
-        if s.id.trim().is_empty() || !setup_ids.insert(s.id.as_str()) {
-            return Err(StepError::Assertion(format!(
-                "duplicate or blank setup ID '{}'",
-                s.id
-            )));
-        }
+        ensure_step!(
+            !s.id.trim().is_empty() && setup_ids.insert(s.id.as_str()),
+            "duplicate or blank setup ID '{}'",
+            s.id
+        );
     }
     let mut sketch_ids = HashSet::new();
     for sk in &project.sketches {
-        if sk.id.trim().is_empty() || !sketch_ids.insert(sk.id.as_str()) {
-            return Err(StepError::Assertion(format!(
-                "duplicate or blank sketch ID '{}'",
-                sk.id
-            )));
-        }
+        ensure_step!(
+            !sk.id.trim().is_empty() && sketch_ids.insert(sk.id.as_str()),
+            "duplicate or blank sketch ID '{}'",
+            sk.id
+        );
     }
     Ok(())
 }
@@ -747,11 +736,10 @@ pub fn verify_wizard_ops_have_compatible_cutters(
     project: &ProjectDocument,
     created_op_ids: &[String],
 ) -> Result<(), StepError> {
-    if created_op_ids.is_empty() {
-        return Err(StepError::Assertion(
-            "expected workholding wizard to create at least one operation".to_string(),
-        ));
-    }
+    ensure_step!(
+        !created_op_ids.is_empty(),
+        "expected workholding wizard to create at least one operation"
+    );
     let target_ids: HashSet<&str> = created_op_ids.iter().map(String::as_str).collect();
     let mut checked = 0usize;
     for setup in &project.setups {
@@ -765,27 +753,27 @@ pub fn verify_wizard_ops_have_compatible_cutters(
                     op.id, op.kind
                 )));
             };
-            let tool = project.tools.iter().find(|t| t.id == *tid).ok_or_else(|| {
-                StepError::Assertion(format!(
-                    "wizard operation '{}' references missing embedded tool '{}'",
-                    op.id, tid.0
-                ))
-            })?;
-            if !op.kind.is_compatible_with_tool(tool) {
-                return Err(StepError::Assertion(format!(
-                    "wizard operation '{}' ({:?}) assigned incompatible cutter '{}'",
-                    op.id, op.kind, tool.name
-                )));
-            }
+            let tool = require_step!(
+                project.tools.iter().find(|t| t.id == *tid),
+                "wizard operation '{}' references missing embedded tool '{}'",
+                op.id,
+                tid.0
+            );
+            ensure_step!(
+                op.kind.is_compatible_with_tool(tool),
+                "wizard operation '{}' ({:?}) assigned incompatible cutter '{}'",
+                op.id,
+                op.kind,
+                tool.name
+            );
             checked += 1;
         }
     }
-    if checked == 0 {
-        return Err(StepError::Assertion(format!(
-            "none of wizard created_op_ids {:?} were found in project setups",
-            created_op_ids
-        )));
-    }
+    ensure_step!(
+        checked != 0,
+        "none of wizard created_op_ids {:?} were found in project setups",
+        created_op_ids
+    );
     Ok(())
 }
 
@@ -793,12 +781,11 @@ pub fn verify_project_at_least_setups(
     project: &ProjectDocument,
     min_count: usize,
 ) -> Result<(), StepError> {
-    if project.setups.len() < min_count {
-        return Err(StepError::Assertion(format!(
-            "expected project to contain at least {min_count} setups, found {}",
-            project.setups.len()
-        )));
-    }
+    ensure_step!(
+        project.setups.len() >= min_count,
+        "expected project to contain at least {min_count} setups, found {}",
+        project.setups.len()
+    );
     Ok(())
 }
 
@@ -806,11 +793,10 @@ pub fn verify_plate_fault_rejected(
     obs: &P56PlateFaultObs,
     expected: PlateHardwareFault,
 ) -> Result<(), StepError> {
-    if !obs.rejected {
-        return Err(StepError::Assertion(format!(
-            "expected plate hardware fault {expected:?} to be rejected, but it succeeded"
-        )));
-    }
+    ensure_step!(
+        obs.rejected,
+        "expected plate hardware fault {expected:?} to be rejected, but it succeeded"
+    );
     let msg = obs.error_message.to_ascii_lowercase();
     let matched = match expected {
         PlateHardwareFault::OutOfBoundsPlateSlot => {
@@ -832,25 +818,23 @@ pub fn verify_plate_fault_rejected(
             msg.contains("not found") || msg.contains("unknown")
         }
     };
-    if !matched {
-        return Err(StepError::Assertion(format!(
-            "plate hardware fault {expected:?} error message did not match expected reason: '{}'",
-            obs.error_message
-        )));
-    }
+    ensure_step!(
+        matched,
+        "plate hardware fault {expected:?} error message did not match expected reason: '{}'",
+        obs.error_message
+    );
     Ok(())
 }
 
 pub fn verify_plate_hardware_unchanged(obs: &P56PlateFaultObs) -> Result<(), StepError> {
-    if obs.before != obs.after {
-        return Err(StepError::Assertion(format!(
-            "rejected plate hardware request mutated plate hardware (pins {}->{}, clamps {}->{})",
-            obs.before.pins.len(),
-            obs.after.pins.len(),
-            obs.before.clamps.len(),
-            obs.after.clamps.len()
-        )));
-    }
+    ensure_step!(
+        obs.before == obs.after,
+        "rejected plate hardware request mutated plate hardware (pins {}->{}, clamps {}->{})",
+        obs.before.pins.len(),
+        obs.after.pins.len(),
+        obs.before.clamps.len(),
+        obs.after.clamps.len()
+    );
     Ok(())
 }
 
@@ -860,10 +844,7 @@ pub fn verify_wcs_references_pin(
     expected_fixture_id: &str,
     expected_pin_id: &str,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     match &setup.wcs.origin {
         WcsOriginMode::FixtureDatumPin {
             fixture_id, pin_id, ..

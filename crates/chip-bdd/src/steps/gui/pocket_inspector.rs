@@ -144,20 +144,13 @@ fn given_workspace_has_waterline_and_pocket_ops(world: &mut BddWorld) -> Result<
     pkt_op.linking.seam_overlap = ParamLength::from_mm(pkt_seam);
 
     let setup_idx = 0usize;
-    let setup = project
-        .setups
-        .get_mut(setup_idx)
-        .ok_or_else(|| StepError::MissingState("workspace setup 0".to_string()))?;
+    let setup = require_state!(project.setups.get_mut(setup_idx), "workspace setup 0");
     setup.operations.push(wl_op);
     let wl_idx = setup.operations.len() - 1;
     setup.operations.push(pkt_op);
     let pkt_idx = setup.operations.len() - 1;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     app.install_headless_project_only(project, None, setup_idx);
 
     world.gui_state.pocket_inspector = PocketInspectorParityCapture {
@@ -176,25 +169,13 @@ fn given_workspace_waterline_in_mode(
     mode: WaterlineStepdownModeParam,
 ) -> Result<(), StepError> {
     given_workspace_has_waterline_and_pocket_ops(world)?;
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("egui context".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.clone(), "egui context");
     let setup_idx = world.gui_state.pocket_inspector.setup_idx;
-    let wl_idx = world
-        .gui_state
-        .pocket_inspector
-        .waterline_op_idx
-        .ok_or_else(|| StepError::MissingState("waterline_op_idx".to_string()))?;
+    let wl_idx = require_state!(world.gui_state.pocket_inspector.waterline_op_idx);
     let mut frame_time = world.gui_state.pocket_inspector.frame_time;
     let want_adaptive = mode == WaterlineStepdownModeParam::Adaptive;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     app.set_active_setup_idx(setup_idx);
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx,
@@ -216,13 +197,10 @@ fn given_workspace_waterline_in_mode(
             )
         });
     if is_adaptive != want_adaptive {
-        let cb_rect = find_text_rect_containing(&shapes, "Subdivide shallow Z bands")
-            .ok_or_else(|| {
-                StepError::Assertion(
-                    "Waterline3D Passes tab did not render clickable 'Subdivide shallow Z bands' checkbox"
-                        .to_string(),
-                )
-            })?;
+        let cb_rect = require_step!(
+            find_text_rect_containing(&shapes, "Subdivide shallow Z bands"),
+            "Waterline3D Passes tab did not render clickable 'Subdivide shallow Z bands' checkbox"
+        );
         let _ = click_inspector_pane(
             &ctx,
             app,
@@ -240,25 +218,13 @@ fn given_workspace_pocket_with_wall_finish(
     state: WallFinishToggleParam,
 ) -> Result<(), StepError> {
     given_workspace_has_waterline_and_pocket_ops(world)?;
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("egui context".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.clone(), "egui context");
     let setup_idx = world.gui_state.pocket_inspector.setup_idx;
-    let pkt_idx = world
-        .gui_state
-        .pocket_inspector
-        .pocket_op_idx
-        .ok_or_else(|| StepError::MissingState("pocket_op_idx".to_string()))?;
+    let pkt_idx = require_state!(world.gui_state.pocket_inspector.pocket_op_idx);
     let mut frame_time = world.gui_state.pocket_inspector.frame_time;
     let want_enabled = state == WallFinishToggleParam::Enabled;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     app.set_active_setup_idx(setup_idx);
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx,
@@ -280,22 +246,20 @@ fn given_workspace_pocket_with_wall_finish(
             )
         });
     if is_enabled != want_enabled {
-        let wall_label = find_text_rect(&passes_shapes, "Wall Finish").ok_or_else(|| {
-            StepError::Assertion("Pocket2D Passes tab did not render 'Wall Finish' row".to_string())
-        })?;
-        let wall_cb = find_text_rect_near_row(
-            &passes_shapes,
-            "Enabled",
-            wall_label.center().y,
-            wall_label.right(),
-            14.0,
-        )
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "Pocket2D Passes tab did not render clickable 'Enabled' checkbox on 'Wall Finish' row"
-                    .to_string(),
-            )
-        })?;
+        let wall_label = require_step!(
+            find_text_rect(&passes_shapes, "Wall Finish"),
+            "Pocket2D Passes tab did not render 'Wall Finish' row"
+        );
+        let wall_cb = require_step!(
+            find_text_rect_near_row(
+                &passes_shapes,
+                "Enabled",
+                wall_label.center().y,
+                wall_label.right(),
+                14.0,
+            ),
+            "Pocket2D Passes tab did not render clickable 'Enabled' checkbox on 'Wall Finish' row"
+        );
         let _ = click_inspector_pane(
             &ctx,
             app,
@@ -346,24 +310,12 @@ fn click_inspector_pane(
 }
 
 fn when_inspect_waterline_passes_tab_current(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("egui context".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.clone(), "egui context");
     let setup_idx = world.gui_state.pocket_inspector.setup_idx;
-    let wl_idx = world
-        .gui_state
-        .pocket_inspector
-        .waterline_op_idx
-        .ok_or_else(|| StepError::MissingState("waterline_op_idx".to_string()))?;
+    let wl_idx = require_state!(world.gui_state.pocket_inspector.waterline_op_idx);
     let mut frame_time = world.gui_state.pocket_inspector.frame_time;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     app.set_active_setup_idx(setup_idx);
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx,
@@ -374,14 +326,12 @@ fn when_inspect_waterline_passes_tab_current(world: &mut BddWorld) -> Result<(),
     let (_, texts) =
         pump_inspector_pane_frames(&ctx, app, &mut frame_time, 10, "waterline_passes_current")?;
     let (mode, vis) = {
-        let op = app
-            .project()
-            .setups
-            .get(setup_idx)
-            .and_then(|s| s.operations.get(wl_idx))
-            .ok_or_else(|| {
-                StepError::MissingState("workspace Waterline3D operation".to_string())
-            })?;
+        let op = require_state!(
+            app.project()
+                .setups
+                .get(setup_idx)
+                .and_then(|s| s.operations.get(wl_idx))
+        );
         let is_ad = matches!(
             op.resolved_strategy(),
             StrategyParams::Waterline3D(p) if p.adaptive_stepdown
@@ -401,24 +351,12 @@ fn when_inspect_waterline_passes_tab_current(world: &mut BddWorld) -> Result<(),
 }
 
 fn when_inspect_pocket_linking_tab_current(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("egui context".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.clone(), "egui context");
     let setup_idx = world.gui_state.pocket_inspector.setup_idx;
-    let pkt_idx = world
-        .gui_state
-        .pocket_inspector
-        .pocket_op_idx
-        .ok_or_else(|| StepError::MissingState("pocket_op_idx".to_string()))?;
+    let pkt_idx = require_state!(world.gui_state.pocket_inspector.pocket_op_idx);
     let mut frame_time = world.gui_state.pocket_inspector.frame_time;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     app.set_active_setup_idx(setup_idx);
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx,
@@ -429,12 +367,12 @@ fn when_inspect_pocket_linking_tab_current(world: &mut BddWorld) -> Result<(), S
     let (_, texts) =
         pump_inspector_pane_frames(&ctx, app, &mut frame_time, 10, "pocket_linking_current")?;
     let (wall_finish, vis) = {
-        let op = app
-            .project()
-            .setups
-            .get(setup_idx)
-            .and_then(|s| s.operations.get(pkt_idx))
-            .ok_or_else(|| StepError::MissingState("workspace Pocket2D operation".to_string()))?;
+        let op = require_state!(
+            app.project()
+                .setups
+                .get(setup_idx)
+                .and_then(|s| s.operations.get(pkt_idx))
+        );
         let on = matches!(
             op.resolved_strategy(),
             StrategyParams::Pocket2D(p) if p.finish_wall_pass
@@ -460,29 +398,24 @@ fn when_inspect_pocket_linking_tab_current(world: &mut BddWorld) -> Result<(), S
 pub fn verify_waterline_passes_baseline(
     cap: &WaterlinePassesSingleCapture,
 ) -> Result<(), StepError> {
-    if !cap.vis.show_card || cap.vis.show_multiple_depths {
-        return Err(StepError::Assertion(format!(
-            "Waterline3D depth card visibility must show Stock to Leave without Multiple Depths, got {:?}",
-            cap.vis
-        )));
-    }
+    ensure_step!(
+        cap.vis.show_card && !cap.vis.show_multiple_depths,
+        "Waterline3D depth card visibility must show Stock to Leave without Multiple Depths, got {:?}",
+        cap.vis
+    );
     let joined = cap.texts.join("\n");
-    if joined.contains('\u{FFFD}') {
-        return Err(StepError::Assertion(
-            "Waterline3D Passes tab rendered tofu replacement glyph U+FFFD".to_string(),
-        ));
-    }
-    if !joined.contains("Maximum Stepdown") {
-        return Err(StepError::Assertion(
-            "Waterline3D Passes tab did not render 'Maximum Stepdown'".to_string(),
-        ));
-    }
-    if joined.contains("Multiple Depths") {
-        return Err(StepError::Assertion(
-            "Waterline3D Passes tab unexpectedly rendered a hiding 'Multiple Depths' toggle"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        !joined.contains('\u{FFFD}'),
+        "Waterline3D Passes tab rendered tofu replacement glyph U+FFFD"
+    );
+    ensure_step!(
+        joined.contains("Maximum Stepdown"),
+        "Waterline3D Passes tab did not render 'Maximum Stepdown'"
+    );
+    ensure_step!(
+        !joined.contains("Multiple Depths"),
+        "Waterline3D Passes tab unexpectedly rendered a hiding 'Multiple Depths' toggle"
+    );
     Ok(())
 }
 
@@ -491,41 +424,32 @@ pub fn verify_waterline_passes_single_mode(
     cap: &WaterlinePassesSingleCapture,
     expected_mode: WaterlineStepdownModeParam,
 ) -> Result<(), StepError> {
-    if cap.mode != expected_mode {
-        return Err(StepError::Assertion(format!(
-            "Waterline3D mode mismatch: expected {expected_mode:?}, got {:?}",
-            cap.mode
-        )));
-    }
+    ensure_step!(
+        cap.mode == expected_mode,
+        "Waterline3D mode mismatch: expected {expected_mode:?}, got {:?}",
+        cap.mode
+    );
     let joined = cap.texts.join("\n");
     match expected_mode {
         WaterlineStepdownModeParam::Adaptive => {
-            if !joined.contains("Min Stepdown") || !joined.contains("Max Cusp Height") {
-                return Err(StepError::Assertion(
-                    "Waterline3D Passes tab (adaptive) must render 'Min Stepdown' and 'Max Cusp Height'"
-                        .to_string(),
-                ));
-            }
-            if joined.contains("Even Stepdowns") || joined.contains("Equalize Z Levels") {
-                return Err(StepError::Assertion(
-                    "Waterline3D Passes tab (adaptive) unexpectedly rendered 'Even Stepdowns'"
-                        .to_string(),
-                ));
-            }
+            ensure_step!(
+                joined.contains("Min Stepdown") && joined.contains("Max Cusp Height"),
+                "Waterline3D Passes tab (adaptive) must render 'Min Stepdown' and 'Max Cusp Height'"
+            );
+            ensure_step!(
+                !joined.contains("Even Stepdowns") && !joined.contains("Equalize Z Levels"),
+                "Waterline3D Passes tab (adaptive) unexpectedly rendered 'Even Stepdowns'"
+            );
         }
         WaterlineStepdownModeParam::Fixed => {
-            if !joined.contains("Even Stepdowns") || !joined.contains("Equalize Z Levels") {
-                return Err(StepError::Assertion(
-                    "Waterline3D Passes tab (fixed) did not render 'Even Stepdowns' / 'Equalize Z Levels'"
-                        .to_string(),
-                ));
-            }
-            if joined.contains("Min Stepdown") || joined.contains("Max Cusp Height") {
-                return Err(StepError::Assertion(
-                    "Waterline3D Passes tab (fixed) unexpectedly rendered adaptive cusp controls"
-                        .to_string(),
-                ));
-            }
+            ensure_step!(
+                joined.contains("Even Stepdowns") && joined.contains("Equalize Z Levels"),
+                "Waterline3D Passes tab (fixed) did not render 'Even Stepdowns' / 'Equalize Z Levels'"
+            );
+            ensure_step!(
+                !joined.contains("Min Stepdown") && !joined.contains("Max Cusp Height"),
+                "Waterline3D Passes tab (fixed) unexpectedly rendered adaptive cusp controls"
+            );
         }
     }
     Ok(())
@@ -534,16 +458,14 @@ pub fn verify_waterline_passes_single_mode(
 /// Pure read-only verifier for `Pocket2D` Linking tab baseline retract & entry cards.
 pub fn verify_pocket_linking_baseline(cap: &PocketLinkingSingleCapture) -> Result<(), StepError> {
     let joined = cap.texts.join("\n");
-    if joined.contains('\u{FFFD}') {
-        return Err(StepError::Assertion(
-            "Pocket2D Linking tab rendered tofu replacement glyph U+FFFD".to_string(),
-        ));
-    }
-    if !joined.contains("Retract & Stay-Down Policy") || !joined.contains("Ramp & Cavity Entry") {
-        return Err(StepError::Assertion(
-            "Pocket2D Linking tab missing baseline retract/entry cards".to_string(),
-        ));
-    }
+    ensure_step!(
+        !joined.contains('\u{FFFD}'),
+        "Pocket2D Linking tab rendered tofu replacement glyph U+FFFD"
+    );
+    ensure_step!(
+        joined.contains("Retract & Stay-Down Policy") && joined.contains("Ramp & Cavity Entry"),
+        "Pocket2D Linking tab missing baseline retract/entry cards"
+    );
     Ok(())
 }
 
@@ -552,12 +474,11 @@ pub fn verify_pocket_linking_single_state(
     cap: &PocketLinkingSingleCapture,
     expected_state: WallFinishToggleParam,
 ) -> Result<(), StepError> {
-    if cap.wall_finish != expected_state {
-        return Err(StepError::Assertion(format!(
-            "Pocket2D wall finishing state mismatch: expected {expected_state:?}, got {:?}",
-            cap.wall_finish
-        )));
-    }
+    ensure_step!(
+        cap.wall_finish == expected_state,
+        "Pocket2D wall finishing state mismatch: expected {expected_state:?}, got {:?}",
+        cap.wall_finish
+    );
     let joined = cap.texts.join("\n");
     let required = [
         "Finish Wall Lead-In / Lead-Out & Seam",
@@ -567,35 +488,30 @@ pub fn verify_pocket_linking_single_state(
     ];
     match expected_state {
         WallFinishToggleParam::Enabled => {
-            if !cap.vis.show_lead_card
-                || cap.vis.lead_card_title != "Finish Wall Lead-In / Lead-Out & Seam"
-            {
-                return Err(StepError::Assertion(format!(
-                    "Pocket2D Linking tab with finish_wall_pass=true must show 'Finish Wall Lead-In / Lead-Out & Seam', got {:?}",
-                    cap.vis
-                )));
-            }
+            ensure_step!(
+                cap.vis.show_lead_card
+                    && cap.vis.lead_card_title == "Finish Wall Lead-In / Lead-Out & Seam",
+                "Pocket2D Linking tab with finish_wall_pass=true must show 'Finish Wall Lead-In / Lead-Out & Seam', got {:?}",
+                cap.vis
+            );
             for item in required {
-                if !joined.contains(item) {
-                    return Err(StepError::Assertion(format!(
-                        "Pocket2D Linking tab (enabled) missing expected control '{item}'"
-                    )));
-                }
+                ensure_step!(
+                    joined.contains(item),
+                    "Pocket2D Linking tab (enabled) missing expected control '{item}'"
+                );
             }
         }
         WallFinishToggleParam::Disabled => {
-            if cap.vis.show_lead_card {
-                return Err(StepError::Assertion(format!(
-                    "Pocket2D Linking tab with finish_wall_pass=false must hide the finish-wall lead card, got {:?}",
-                    cap.vis
-                )));
-            }
+            ensure_step!(
+                !cap.vis.show_lead_card,
+                "Pocket2D Linking tab with finish_wall_pass=false must hide the finish-wall lead card, got {:?}",
+                cap.vis
+            );
             for item in required {
-                if joined.contains(item) {
-                    return Err(StepError::Assertion(format!(
-                        "Pocket2D Linking tab (disabled) unexpectedly rendered '{item}'"
-                    )));
-                }
+                ensure_step!(
+                    !joined.contains(item),
+                    "Pocket2D Linking tab (disabled) unexpectedly rendered '{item}'"
+                );
             }
         }
     }
@@ -647,12 +563,7 @@ pub fn verify_pocket_linking_inspector_parity(
 fn then_waterline_passes_shows_max_stepdown_without_multiple_depths(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .pocket_inspector
-        .waterline_single
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("waterline_single capture".to_string()))?;
+    let cap = require_state!(world.gui_state.pocket_inspector.waterline_single.as_ref());
     verify_waterline_passes_baseline(cap)
 }
 
@@ -660,22 +571,12 @@ fn then_waterline_passes_matches_stepdown_mode(
     world: &mut BddWorld,
     mode: WaterlineStepdownModeParam,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .pocket_inspector
-        .waterline_single
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("waterline_single capture".to_string()))?;
+    let cap = require_state!(world.gui_state.pocket_inspector.waterline_single.as_ref());
     verify_waterline_passes_single_mode(cap, mode)
 }
 
 fn then_pocket_linking_renders_baseline_controls(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .pocket_inspector
-        .pocket_single
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("pocket_single capture".to_string()))?;
+    let cap = require_state!(world.gui_state.pocket_inspector.pocket_single.as_ref());
     verify_pocket_linking_baseline(cap)
 }
 
@@ -683,11 +584,6 @@ fn then_pocket_linking_matches_wall_finish_state(
     world: &mut BddWorld,
     state: WallFinishToggleParam,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .pocket_inspector
-        .pocket_single
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("pocket_single capture".to_string()))?;
+    let cap = require_state!(world.gui_state.pocket_inspector.pocket_single.as_ref());
     verify_pocket_linking_single_state(cap, state)
 }

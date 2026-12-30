@@ -189,13 +189,10 @@ fn when_inspect_tapered_cutter_at_dz(
 ) -> Result<(), StepError> {
     let probe_dz = args.var_num("probe_dz")?;
     let tool_id = active_caliper_tool_id(world)?;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[probe_dz]))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "query_tool_profile('{tool_id}', dz={probe_dz}) failed: {e}"
-            ))
-        })?;
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[probe_dz]))?,
+        "query_tool_profile('{tool_id}', dz={probe_dz}) failed"
+    );
     world.record_observation("cutter.tool_id", &rep.tool_id);
     if let Some(p) = rep.probes.first() {
         world.record_observation(
@@ -224,13 +221,10 @@ fn when_inspect_relieved_neck_at_zone(
         P54CutterProfileZone::Taper => 6.0,
     };
     let tool_id = active_caliper_tool_id(world)?;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[probe_dz]))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "query_tool_profile('{tool_id}', dz={probe_dz}) failed: {e}"
-            ))
-        })?;
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[probe_dz]))?,
+        "query_tool_profile('{tool_id}', dz={probe_dz}) failed"
+    );
     if let Some(p) = rep.probes.first() {
         world.record_observation(
             "cutter.zone_probe",
@@ -248,11 +242,10 @@ fn when_inspect_relieved_neck_at_zone(
 
 fn when_inspect_cutter_and_holder_profile(world: &mut BddWorld) -> Result<(), StepError> {
     let tool_id = active_caliper_tool_id(world)?;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[]))?
-        .map_err(|e| {
-            StepError::Assertion(format!("query_tool_profile('{tool_id}') failed: {e}"))
-        })?;
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[]))?,
+        "query_tool_profile('{tool_id}') failed"
+    );
     world.record_observation("cutter.holder_steps", rep.holder_steps.len().to_string());
     world.record_observation(
         "cutter.holder_start_z_mm",
@@ -291,14 +284,14 @@ fn then_inspected_cutter_tip_diameter_between(
 ) -> Result<(), StepError> {
     let low = args.var_num("low")?;
     let high = args.var_num("high")?;
-    let tip = world
-        .measurement_queries
-        .last_tool_profile
-        .as_ref()
-        .and_then(|r| r.tip_diameter_mm)
-        .ok_or_else(|| {
-            StepError::Assertion("inspected tool missing tip_diameter_mm".to_string())
-        })?;
+    let tip = require_step!(
+        world
+            .measurement_queries
+            .last_tool_profile
+            .as_ref()
+            .and_then(|r| r.tip_diameter_mm),
+        "inspected tool missing tip_diameter_mm"
+    );
     assert_quant_between(world, "cutter.tip_diameter_mm", tip, low, high, "mm")
 }
 
@@ -308,14 +301,14 @@ fn then_inspected_cutter_taper_half_angle_between(
 ) -> Result<(), StepError> {
     let low = args.var_num("low")?;
     let high = args.var_num("high")?;
-    let angle = world
-        .measurement_queries
-        .last_tool_profile
-        .as_ref()
-        .and_then(|r| r.taper_half_angle_deg)
-        .ok_or_else(|| {
-            StepError::Assertion("inspected tool missing taper_half_angle_deg".to_string())
-        })?;
+    let angle = require_step!(
+        world
+            .measurement_queries
+            .last_tool_profile
+            .as_ref()
+            .and_then(|r| r.taper_half_angle_deg),
+        "inspected tool missing taper_half_angle_deg"
+    );
     assert_quant_between(
         world,
         "cutter.taper_half_angle_deg",
@@ -331,15 +324,15 @@ fn then_inspected_cutter_diameter_at_probe_gt(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
-    let dia = world
-        .measurement_queries
-        .last_tool_profile
-        .as_ref()
-        .and_then(|r| r.probes.first())
-        .map(|p| p.diameter_mm)
-        .ok_or_else(|| {
-            StepError::Assertion("inspected tool missing axial probe diameter".to_string())
-        })?;
+    let dia = require_step!(
+        world
+            .measurement_queries
+            .last_tool_profile
+            .as_ref()
+            .and_then(|r| r.probes.first())
+            .map(|p| p.diameter_mm),
+        "inspected tool missing axial probe diameter"
+    );
     assert_quant_metric(
         world,
         "cutter.probed_diameter_mm",
@@ -354,23 +347,23 @@ fn then_inspected_cutter_zone_is(
     world: &mut BddWorld,
     expected: P54CutterProfileZone,
 ) -> Result<(), StepError> {
-    let actual = world
-        .measurement_queries
-        .last_tool_profile
-        .as_ref()
-        .and_then(|r| r.probes.first())
-        .map(|p| p.zone)
-        .ok_or_else(|| {
-            StepError::Assertion("inspected tool missing axial probe zone".to_string())
-        })?;
+    let actual = require_step!(
+        world
+            .measurement_queries
+            .last_tool_profile
+            .as_ref()
+            .and_then(|r| r.probes.first())
+            .map(|p| p.zone),
+        "inspected tool missing axial probe zone"
+    );
     let expected_zone = expected.to_zone();
     world.record_observation("cutter.probed_zone", actual.slug());
-    if actual != expected_zone {
-        return Err(StepError::Assertion(format!(
-            "inspected cutter axial zone = {:?}, expected {:?}",
-            actual, expected_zone
-        )));
-    }
+    ensure_step!(
+        actual == expected_zone,
+        "inspected cutter axial zone = {:?}, expected {:?}",
+        actual,
+        expected_zone
+    );
     Ok(())
 }
 
@@ -379,11 +372,7 @@ fn then_inspected_holder_step_count_ge(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let min = args.usize("min")?;
-    let count = world
-        .measurement_queries
-        .last_tool_profile
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p54.last_tool_profile".to_string()))?
+    let count = require_state!(world.measurement_queries.last_tool_profile.as_ref())
         .holder_steps
         .len();
     assert_quant_metric(
@@ -402,12 +391,8 @@ fn then_inspected_holder_starting_height_between(
 ) -> Result<(), StepError> {
     let low = args.var_num("low")?;
     let high = args.var_num("high")?;
-    let start_z = world
-        .measurement_queries
-        .last_tool_profile
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p54.last_tool_profile".to_string()))?
-        .holder_start_z_mm;
+    let start_z =
+        require_state!(world.measurement_queries.last_tool_profile.as_ref()).holder_start_z_mm;
     assert_quant_between(world, "cutter.holder_start_z_mm", start_z, low, high, "mm")
 }
 
@@ -417,22 +402,16 @@ pub(super) fn then_cutter_profile_query_rejected(
 ) -> Result<(), StepError> {
     let expected = fault.expected_error_code();
     let (actual, detail) = {
-        let err = world
-            .measurement_queries
-            .last_query_error
-            .as_ref()
-            .ok_or_else(|| {
-                StepError::Assertion(format!(
-                    "expected cutter profile rejection `{expected}`, but query succeeded"
-                ))
-            })?;
+        let err = require_step!(
+            world.measurement_queries.last_query_error.as_ref(),
+            "expected cutter profile rejection `{expected}`, but query succeeded"
+        );
         (err.error_code(), err.to_string())
     };
     world.record_observation("cutter.error_code", actual);
-    if actual != expected {
-        return Err(StepError::Assertion(format!(
-            "expected cutter profile error code `{expected}`, got `{actual}` ({detail})"
-        )));
-    }
+    ensure_step!(
+        actual == expected,
+        "expected cutter profile error code `{expected}`, got `{actual}` ({detail})"
+    );
     Ok(())
 }

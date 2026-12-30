@@ -43,11 +43,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
 }
 
 fn when_pick_with_3d_filter(world: &mut BddWorld, filter: CadPickFilter) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?
-        .clone();
+    let doc = require_state!(world.cad_doc.as_ref()).clone();
     let sz = doc.aabb_mm.size();
     let z_top = doc.aabb_mm.max.z;
 
@@ -97,8 +93,7 @@ fn when_pick_with_3d_filter(world: &mut BddWorld, filter: CadPickFilter) -> Resu
         }
     };
 
-    let ray =
-        ray.ok_or_else(|| StepError::Execution("failed to build unit pick ray".to_string()))?;
+    let ray = require_exec!(ray, "failed to build unit pick ray");
     let outcome = world
         .driver
         .pick_cad_entity(&doc, ray, mm_per_px, filter.to_pick_filter())?;
@@ -116,41 +111,36 @@ pub fn verify_single_3d_pick(
     out: &DriverCadPickOutcome,
     expected_top_normal: DVec3,
 ) -> Result<(), StepError> {
-    let target = out.target.as_ref().ok_or_else(|| {
-        StepError::Assertion(format!("3D pick filter {filter:?} returned no hit"))
-    })?;
+    let target = require_step!(
+        out.target.as_ref(),
+        "3D pick filter {filter:?} returned no hit"
+    );
     match (filter, target) {
         (CadPickFilter::FacesOnly, PickTarget::Face(fid)) => {
-            if doc.face(*fid).is_none() {
-                return Err(StepError::Assertion(format!(
-                    "FacesOnly hit unknown face {fid:?}"
-                )));
-            }
-            let (_, n) = out.surface_normal.ok_or_else(|| {
-                StepError::Assertion("FacesOnly pick missing surface normal".to_string())
-            })?;
-            if n.dot(expected_top_normal) < 0.99 {
-                return Err(StepError::Assertion(format!(
-                    "FacesOnly outward normal {n:?} does not match expected {expected_top_normal:?}"
-                )));
-            }
+            ensure_step!(
+                !doc.face(*fid).is_none(),
+                "FacesOnly hit unknown face {fid:?}"
+            );
+            let (_, n) = require_step!(out.surface_normal, "FacesOnly pick missing surface normal");
+            ensure_step!(
+                n.dot(expected_top_normal) >= 0.99,
+                "FacesOnly outward normal {n:?} does not match expected {expected_top_normal:?}"
+            );
             Ok(())
         }
         (CadPickFilter::EdgesOnly, PickTarget::Edge(eid)) => {
-            if doc.edge(*eid).is_none() {
-                return Err(StepError::Assertion(format!(
-                    "EdgesOnly hit unknown edge {eid:?}"
-                )));
-            }
+            ensure_step!(
+                !doc.edge(*eid).is_none(),
+                "EdgesOnly hit unknown edge {eid:?}"
+            );
             Ok(())
         }
         (CadPickFilter::EdgeLoops, PickTarget::Loop { edges, .. }) => {
-            if edges.len() < 4 {
-                return Err(StepError::Assertion(format!(
-                    "EdgeLoops pick expected >= 4 perimeter edges, got {}",
-                    edges.len()
-                )));
-            }
+            ensure_step!(
+                edges.len() >= 4,
+                "EdgeLoops pick expected >= 4 perimeter edges, got {}",
+                edges.len()
+            );
             Ok(())
         }
         (CadPickFilter::CylindricalHolesOnly, PickTarget::Face(fid)) => {
@@ -163,16 +153,11 @@ pub fn verify_single_3d_pick(
                     }
                 )
             });
-            if !is_hole {
-                return Err(StepError::Assertion(format!(
-                    "CylindricalHolesOnly hit non-hole face {fid:?}"
-                )));
-            }
-            if out.surface_normal.is_none() {
-                return Err(StepError::Assertion(
-                    "CylindricalHolesOnly pick missing surface normal".to_string(),
-                ));
-            }
+            ensure_step!(is_hole, "CylindricalHolesOnly hit non-hole face {fid:?}");
+            ensure_step!(
+                !out.surface_normal.is_none(),
+                "CylindricalHolesOnly pick missing surface normal"
+            );
             Ok(())
         }
         other => Err(StepError::Assertion(format!(
@@ -194,9 +179,10 @@ pub fn verify_filtered_3d_picks(
         CadPickFilter::EdgeLoops,
         CadPickFilter::CylindricalHolesOnly,
     ] {
-        let out = picks.get(&filter).ok_or_else(|| {
-            StepError::Assertion(format!("missing 3D pick result for filter {filter:?}"))
-        })?;
+        let out = require_step!(
+            picks.get(&filter),
+            "missing 3D pick result for filter {filter:?}"
+        );
         verify_single_3d_pick(doc, filter, out, expected_top_normal)?;
     }
     Ok(())
@@ -207,45 +193,34 @@ fn then_single_filtered_pick_verified(
     filter: CadPickFilter,
 ) -> Result<(), StepError> {
     let (out, expected_top_normal) = {
-        let out = world
-            .cad_state
-            .p45_m3
-            .pick_results
-            .get(&filter)
-            .cloned()
-            .ok_or_else(|| {
-                StepError::Assertion(format!("missing 3D pick result for filter {filter:?}"))
-            })?;
+        let out = require_step!(
+            world.cad_state.p45_m3.pick_results.get(&filter).cloned(),
+            "missing 3D pick result for filter {filter:?}"
+        );
         (out, world.cad_state.p45_m3.expected_top_normal)
     };
-    let target = out.target.as_ref().ok_or_else(|| {
-        StepError::Assertion(format!("3D pick filter {filter:?} returned no hit"))
-    })?;
+    let target = require_step!(
+        out.target.as_ref(),
+        "3D pick filter {filter:?} returned no hit"
+    );
     match (filter, target) {
         (CadPickFilter::FacesOnly, PickTarget::Face(fid)) => {
-            let rep = world
-                .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, true, None))?
-                .map_err(|e| {
-                    StepError::Assertion(format!("FacesOnly query_cad_inspection failed: {e}"))
-                })?;
+            let rep = require_ok!(
+                world
+                    .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, true, None))?,
+                "FacesOnly query_cad_inspection failed"
+            );
             let found = rep
                 .faces_topology
                 .as_ref()
                 .is_some_and(|tf| tf.iter().any(|f| f.face_id == fid.0 && f.outward_normal_ok));
-            if !found {
-                return Err(StepError::Assertion(format!(
-                    "FacesOnly hit unknown or inverted face {fid:?}"
-                )));
-            }
-            let (_, n) = out.surface_normal.ok_or_else(|| {
-                StepError::Assertion("FacesOnly pick missing surface normal".to_string())
-            })?;
+            ensure_step!(found, "FacesOnly hit unknown or inverted face {fid:?}");
+            let (_, n) = require_step!(out.surface_normal, "FacesOnly pick missing surface normal");
             world.record_observation("pick.face_normal", format!("{n:?}"));
-            if n.dot(expected_top_normal) < 0.99 {
-                return Err(StepError::Assertion(format!(
-                    "FacesOnly outward normal {n:?} does not match expected {expected_top_normal:?}"
-                )));
-            }
+            ensure_step!(
+                n.dot(expected_top_normal) >= 0.99,
+                "FacesOnly outward normal {n:?} does not match expected {expected_top_normal:?}"
+            );
             Ok(())
         }
         (CadPickFilter::EdgesOnly, PickTarget::Edge(eid)) => {
@@ -266,36 +241,29 @@ fn then_single_filtered_pick_verified(
         }
         (CadPickFilter::EdgeLoops, PickTarget::Loop { edges, .. }) => {
             world.record_observation("pick.loop_edge_count", edges.len().to_string());
-            if edges.len() < 4 {
-                return Err(StepError::Assertion(format!(
-                    "EdgeLoops pick expected >= 4 perimeter edges, got {}",
-                    edges.len()
-                )));
-            }
+            ensure_step!(
+                edges.len() >= 4,
+                "EdgeLoops pick expected >= 4 perimeter edges, got {}",
+                edges.len()
+            );
             Ok(())
         }
         (CadPickFilter::CylindricalHolesOnly, PickTarget::Face(fid)) => {
-            let rep = world
-                .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
-                .map_err(|e| {
-                    StepError::Assertion(format!(
-                        "CylindricalHolesOnly query_cad_inspection failed: {e}"
-                    ))
-                })?;
+            let rep = require_ok!(
+                world.query_with_driver(
+                    |drv, env| drv.query_cad_inspection(env, None, false, None)
+                )?,
+                "CylindricalHolesOnly query_cad_inspection failed"
+            );
             let is_hole = rep
                 .logical_coaxial_holes
                 .iter()
                 .any(|h| h.face_ids.contains(&fid.0));
-            if !is_hole {
-                return Err(StepError::Assertion(format!(
-                    "CylindricalHolesOnly hit non-hole face {fid:?}"
-                )));
-            }
-            if out.surface_normal.is_none() {
-                return Err(StepError::Assertion(
-                    "CylindricalHolesOnly pick missing surface normal".to_string(),
-                ));
-            }
+            ensure_step!(is_hole, "CylindricalHolesOnly hit non-hole face {fid:?}");
+            ensure_step!(
+                !out.surface_normal.is_none(),
+                "CylindricalHolesOnly pick missing surface normal"
+            );
             world.record_observation("pick.hole_face_id", fid.0.to_string());
             Ok(())
         }
@@ -368,9 +336,7 @@ fn given_step_model_for_topology_expansion(world: &mut BddWorld) -> Result<(), S
         })
         .map(|f| f.id)
         .collect();
-    let coplanar_seed = *floor_faces
-        .first()
-        .ok_or_else(|| StepError::Execution("missing counterbore floor face".to_string()))?;
+    let coplanar_seed = *require_exec!(floor_faces.first(), "missing counterbore floor face");
 
     let same_dia_faces: Vec<FaceId> = doc
         .faces
@@ -422,11 +388,7 @@ fn when_expand_3d_selection(
     world: &mut BddWorld,
     rule: TopologyExpansionRule,
 ) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?
-        .clone();
+    let doc = require_state!(world.cad_doc.as_ref()).clone();
     let req = match rule {
         TopologyExpansionRule::OpenEdgeChain => DriverTopologyExpandRequest::OpenEdgeChain {
             start_edge: world
@@ -489,41 +451,35 @@ pub fn verify_single_topology_expansion(
 ) -> Result<(), StepError> {
     match rule {
         TopologyExpansionRule::OpenEdgeChain => {
-            let chain = open_chain.ok_or_else(|| {
-                StepError::Assertion("open-edge-chain expansion returned None".to_string())
-            })?;
-            if chain.len() < 3 {
-                return Err(StepError::Assertion(format!(
-                    "open-edge-chain expected >= 3 connected top perimeter edges, got {}",
-                    chain.len()
-                )));
-            }
+            let chain = require_step!(open_chain, "open-edge-chain expansion returned None");
+            ensure_step!(
+                chain.len() >= 3,
+                "open-edge-chain expected >= 3 connected top perimeter edges, got {}",
+                chain.len()
+            );
             Ok(())
         }
         TopologyExpansionRule::CoplanarFaces => {
-            if faces.len() != expected_count || faces.len() < 2 {
-                return Err(StepError::Assertion(format!(
-                    "coplanar-faces expansion expected {expected_count} (>= 2) coplanar counterbore floors, got {}",
-                    faces.len()
-                )));
-            }
+            ensure_step!(
+                faces.len() == expected_count && faces.len() >= 2,
+                "coplanar-faces expansion expected {expected_count} (>= 2) coplanar counterbore floors, got {}",
+                faces.len()
+            );
             Ok(())
         }
         TopologyExpansionRule::MatchingDiameterHoles => {
-            if faces.len() != expected_count || faces.len() < 2 {
-                return Err(StepError::Assertion(format!(
-                    "matching-diameter-holes expansion expected {expected_count} (>= 2) matching hole faces, got {}",
-                    faces.len()
-                )));
-            }
+            ensure_step!(
+                faces.len() == expected_count && faces.len() >= 2,
+                "matching-diameter-holes expansion expected {expected_count} (>= 2) matching hole faces, got {}",
+                faces.len()
+            );
             Ok(())
         }
         TopologyExpansionRule::CoaxialBores => {
-            if faces.is_empty() {
-                return Err(StepError::Assertion(
-                    "coaxial-bores expansion returned 0 coaxial faces".to_string(),
-                ));
-            }
+            ensure_step!(
+                !faces.is_empty(),
+                "coaxial-bores expansion returned 0 coaxial faces"
+            );
             Ok(())
         }
     }
@@ -587,11 +543,10 @@ fn then_single_topology_expansion_verified(
                     .as_ref()
                     .map_or(0, |te| te.coplanar_faces.len());
                 world.record_observation("topo_expand.coplanar_count", exp_faces.to_string());
-                if exp_faces != expected || exp_faces < 2 {
-                    return Err(StepError::Assertion(format!(
-                        "inspected coplanar expansion expected {expected} (>= 2) faces, got {exp_faces}"
-                    )));
-                }
+                ensure_step!(
+                    exp_faces == expected && exp_faces >= 2,
+                    "inspected coplanar expansion expected {expected} (>= 2) faces, got {exp_faces}"
+                );
             }
             let faces = world.cad_state.p45_m3.topo_coplanar_res.clone();
             verify_single_topology_expansion(rule, None, &faces, expected)
@@ -623,11 +578,10 @@ fn then_single_topology_expansion_verified(
                     .as_ref()
                     .map_or(0, |te| te.coaxial_hole_faces.len());
                 world.record_observation("topo_expand.coaxial_count", coax_count.to_string());
-                if coax_count == 0 {
-                    return Err(StepError::Assertion(
-                        "inspected coaxial expansion returned 0 coaxial faces".to_string(),
-                    ));
-                }
+                ensure_step!(
+                    coax_count != 0,
+                    "inspected coaxial expansion returned 0 coaxial faces"
+                );
             }
             let faces = world.cad_state.p45_m3.topo_coax_res.clone();
             verify_single_topology_expansion(rule, None, &faces, 0)

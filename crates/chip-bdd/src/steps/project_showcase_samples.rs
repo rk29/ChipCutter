@@ -54,11 +54,10 @@ fn when_open_hardwood_sign_samples(world: &mut BddWorld) -> Result<(), StepError
 
 /// Pure read-only verifier ensuring every opened hardwood sign sample resolves a hardwood workpiece material.
 pub fn verify_hardwood_sign_materials(records: &[P47SampleAuditRecord]) -> Result<(), StepError> {
-    if records.is_empty() {
-        return Err(StepError::Assertion(
-            "expected >= 1 audited hardwood sign sample, got 0".into(),
-        ));
-    }
+    ensure_step!(
+        !records.is_empty(),
+        "expected >= 1 audited hardwood sign sample, got 0"
+    );
     for rec in records {
         let id_lo = rec.workpiece_material_id.to_ascii_lowercase();
         let name_lo = rec.workpiece_material_name.to_ascii_lowercase();
@@ -67,12 +66,13 @@ pub fn verify_hardwood_sign_materials(records: &[P47SampleAuditRecord]) -> Resul
             || id_lo.contains("plywood")
             || name_lo.contains("hardwood")
             || name_lo.contains("wood");
-        if !is_wood {
-            return Err(StepError::Assertion(format!(
-                "hardwood sign sample '{}' resolved non-hardwood material '{}' ('{}')",
-                rec.slug, rec.workpiece_material_id, rec.workpiece_material_name
-            )));
-        }
+        ensure_step!(
+            is_wood,
+            "hardwood sign sample '{}' resolved non-hardwood material '{}' ('{}')",
+            rec.slug,
+            rec.workpiece_material_id,
+            rec.workpiece_material_name
+        );
     }
     Ok(())
 }
@@ -82,11 +82,10 @@ pub fn verify_hardwood_sign_materials(records: &[P47SampleAuditRecord]) -> Resul
 pub fn verify_samples_zero_validation_warnings(
     records: &[P47SampleAuditRecord],
 ) -> Result<(), StepError> {
-    if records.is_empty() {
-        return Err(StepError::Assertion(
-            "expected >= 1 audited built-in sample, got 0".into(),
-        ));
-    }
+    ensure_step!(
+        !records.is_empty(),
+        "expected >= 1 audited built-in sample, got 0"
+    );
     let mut errs = Vec::new();
     for rec in records {
         for e in &rec.validation_errors {
@@ -99,13 +98,12 @@ pub fn verify_samples_zero_validation_warnings(
             errs.push(format!("[{}] machine limit warning: {mw}", rec.slug));
         }
     }
-    if !errs.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "built-in sample validation warnings found ({}):\n{}",
-            errs.len(),
-            errs.join("\n")
-        )));
-    }
+    ensure_step!(
+        errs.is_empty(),
+        "built-in sample validation warnings found ({}):\n{}",
+        errs.len(),
+        errs.join("\n")
+    );
     Ok(())
 }
 
@@ -114,11 +112,10 @@ pub fn verify_samples_zero_validation_warnings(
 pub fn verify_samples_zero_material_mismatches(
     records: &[P47SampleAuditRecord],
 ) -> Result<(), StepError> {
-    if records.is_empty() {
-        return Err(StepError::Assertion(
-            "expected >= 1 audited built-in sample, got 0".into(),
-        ));
-    }
+    ensure_step!(
+        !records.is_empty(),
+        "expected >= 1 audited built-in sample, got 0"
+    );
     let mut errs = Vec::new();
     for rec in records {
         if rec.preset_mismatched_count > 0 || rec.preset_needing_update_count > 0 {
@@ -134,13 +131,12 @@ pub fn verify_samples_zero_material_mismatches(
             errs.push(format!("[{}] material mismatch finding: {mm}", rec.slug));
         }
     }
-    if !errs.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "built-in sample material mismatch warnings found ({}):\n{}",
-            errs.len(),
-            errs.join("\n")
-        )));
-    }
+    ensure_step!(
+        errs.is_empty(),
+        "built-in sample material mismatch warnings found ({}):\n{}",
+        errs.len(),
+        errs.join("\n")
+    );
     Ok(())
 }
 
@@ -148,11 +144,10 @@ pub fn verify_samples_zero_material_mismatches(
 pub fn verify_samples_zero_machinability_warnings(
     records: &[P47SampleAuditRecord],
 ) -> Result<(), StepError> {
-    if records.is_empty() {
-        return Err(StepError::Assertion(
-            "expected >= 1 audited built-in sample, got 0".into(),
-        ));
-    }
+    ensure_step!(
+        !records.is_empty(),
+        "expected >= 1 audited built-in sample, got 0"
+    );
     let mut errs = Vec::new();
     for rec in records {
         for w in &rec.machinability_warnings {
@@ -162,13 +157,12 @@ pub fn verify_samples_zero_machinability_warnings(
             errs.push(format!("[{}] machinability critical: {c}", rec.slug));
         }
     }
-    if !errs.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "built-in sample machinability warnings found ({}):\n{}",
-            errs.len(),
-            errs.join("\n")
-        )));
-    }
+    ensure_step!(
+        errs.is_empty(),
+        "built-in sample machinability warnings found ({}):\n{}",
+        errs.len(),
+        errs.join("\n")
+    );
     Ok(())
 }
 

@@ -34,11 +34,7 @@ pub(super) fn when_configure_application_settings_dialog(
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.close_all_modals();
     app.open_settings_modal(SettingsSection::General);
 
@@ -95,21 +91,20 @@ pub(super) fn when_configure_application_settings_dialog(
     let gen_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
-    let proj_units_lbl = find_text_rect(&gen_shapes, "Current Project Units").ok_or_else(|| {
-        StepError::Assertion("Settings modal missing 'Current Project Units' row".to_string())
-    })?;
-    let unit_btn = find_text_rect_near_row(
-        &gen_shapes,
-        unit_label,
-        proj_units_lbl.center().y,
-        proj_units_lbl.right(),
-        16.0,
-    )
-    .ok_or_else(|| {
-        StepError::Assertion(format!(
-            "Settings modal missing '{unit_label}' selector on 'Current Project Units' row"
-        ))
-    })?;
+    let proj_units_lbl = require_step!(
+        find_text_rect(&gen_shapes, "Current Project Units"),
+        "Settings modal missing 'Current Project Units' row"
+    );
+    let unit_btn = require_step!(
+        find_text_rect_near_row(
+            &gen_shapes,
+            unit_label,
+            proj_units_lbl.center().y,
+            proj_units_lbl.right(),
+            16.0,
+        ),
+        "Settings modal missing '{unit_label}' selector on 'Current Project Units' row"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(unit_btn.center()), |ui| {
         app.render_headless_modals_frame(ui.ctx());
@@ -130,24 +125,20 @@ pub(super) fn when_configure_application_settings_dialog(
     let pref_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
-    let default_units_lbl =
-        find_text_rect(&pref_shapes, "Default for New Projects").ok_or_else(|| {
-            StepError::Assertion(
-                "Settings modal missing 'Default for New Projects' row".to_string(),
-            )
-        })?;
-    let default_unit_btn = find_text_rect_near_row(
-        &pref_shapes,
-        next_default_label,
-        default_units_lbl.center().y,
-        default_units_lbl.right(),
-        16.0,
-    )
-    .ok_or_else(|| {
-        StepError::Assertion(format!(
-            "Settings modal missing '{next_default_label}' selector on 'Default for New Projects' row"
-        ))
-    })?;
+    let default_units_lbl = require_step!(
+        find_text_rect(&pref_shapes, "Default for New Projects"),
+        "Settings modal missing 'Default for New Projects' row"
+    );
+    let default_unit_btn = require_step!(
+        find_text_rect_near_row(
+            &pref_shapes,
+            next_default_label,
+            default_units_lbl.center().y,
+            default_units_lbl.right(),
+            16.0,
+        ),
+        "Settings modal missing '{next_default_label}' selector on 'Default for New Projects' row"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(
         &ctx,
@@ -192,11 +183,7 @@ pub(super) fn when_update_project_properties_dialog(world: &mut BddWorld) -> Res
     let suffix = world.rng.u32_range("p44m6_proj_prop_suffix", 100, 999);
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.close_all_modals();
     app.open_project_properties_modal();
 
@@ -270,32 +257,29 @@ pub fn verify_settings_modal_stability(cap: &SettingsAndPropsCapture) -> Result<
         .ok_or_else(|| StepError::Assertion("missing settings stability report".to_string()))?;
     verify_modal_stability_report("settings", s_stab)?;
     for sec in SettingsSection::ALL {
-        if !cap.rendered_settings_sections.contains(&sec) {
-            return Err(StepError::Assertion(format!(
-                "Settings modal missed section {sec:?}"
-            )));
-        }
+        ensure_step!(
+            cap.rendered_settings_sections.contains(&sec),
+            "Settings modal missed section {sec:?}"
+        );
     }
     Ok(())
 }
 
 /// Pure read-only verifier for Application Settings theme, display units, and startup prefs.
 pub fn verify_settings_theme_and_units(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
-    if !cap.theme_switched_both_ways || !cap.display_units_switched || !cap.prefs_toggled {
-        return Err(StepError::Assertion(format!(
-            "Application Settings theme/units/prefs incomplete: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.theme_switched_both_ways && cap.display_units_switched && cap.prefs_toggled,
+        "Application Settings theme/units/prefs incomplete: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Application Settings MCP controls rendering.
 pub fn verify_settings_mcp_controls(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
-    if !cap.mcp_controls_rendered {
-        return Err(StepError::Assertion(format!(
-            "Application Settings MCP controls did not render: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.mcp_controls_rendered,
+        "Application Settings MCP controls did not render: {cap:?}"
+    );
     Ok(())
 }
 
@@ -309,19 +293,19 @@ pub fn verify_settings_modal_only(cap: &SettingsAndPropsCapture) -> Result<(), S
 
 /// Pure read-only verifier for Project Properties 10-frame modal stability.
 pub fn verify_project_properties_stability(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
-    let p_stab = cap.project_props_stability.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing project properties stability report".to_string())
-    })?;
+    let p_stab = require_step!(
+        cap.project_props_stability.as_ref(),
+        "missing project properties stability report"
+    );
     verify_modal_stability_report("project-properties", p_stab)
 }
 
 /// Pure read-only verifier for Project Properties name and material persistence.
 pub fn verify_project_properties_saved(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
-    if !cap.project_name_updated || !cap.project_material_updated {
-        return Err(StepError::Assertion(format!(
-            "Project Properties workflow incomplete: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.project_name_updated && cap.project_material_updated,
+        "Project Properties workflow incomplete: {cap:?}"
+    );
     Ok(())
 }
 
@@ -403,11 +387,7 @@ pub(super) fn when_run_single_workholding_wizard(
     let wizard: WorkholdingWizardKind = args.param("wizard")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.close_all_modals();
 
     match wizard {
@@ -491,21 +471,16 @@ pub(super) fn when_open_import_dialog_corrupt(
     world.require_gui("when_open_import_dialog_corrupt")?;
     let fmt: ImportDialogFormatParam = args.param("fmt")?;
     let fmt2: ImportDialogFormatParam = args.param("fmt2")?;
-    if fmt != fmt2 {
-        return Err(StepError::Assertion(format!(
-            "mismatched import format params: {fmt:?} != {fmt2:?}"
-        )));
-    }
+    ensure_step!(
+        fmt == fmt2,
+        "mismatched import format params: {fmt:?} != {fmt2:?}"
+    );
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
     let tmp_dir = create_private_temp_extract_dir("p48_m5_corrupt_import")
         .map_err(|e| StepError::Execution(format!("temp dir: {e}")))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.close_all_modals();
 
     match fmt {
@@ -572,21 +547,16 @@ pub(super) fn when_open_import_dialog_valid(
     world.require_gui("when_open_import_dialog_valid")?;
     let fmt: ImportDialogFormatParam = args.param("fmt")?;
     let fmt2: ImportDialogFormatParam = args.param("fmt2")?;
-    if fmt != fmt2 {
-        return Err(StepError::Assertion(format!(
-            "mismatched import format params: {fmt:?} != {fmt2:?}"
-        )));
-    }
+    ensure_step!(
+        fmt == fmt2,
+        "mismatched import format params: {fmt:?} != {fmt2:?}"
+    );
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
     let tmp_dir = create_private_temp_extract_dir("p48_m5_valid_import")
         .map_err(|e| StepError::Execution(format!("temp dir: {e}")))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.close_all_modals();
 
     match fmt {
@@ -667,15 +637,12 @@ pub fn verify_single_workholding_wizard(
             cap.soft_jaw_applied,
         ),
     };
-    let rep = stab
-        .as_ref()
-        .ok_or_else(|| StepError::Assertion(format!("missing stability report for '{name}'")))?;
+    let rep = require_step!(stab.as_ref(), "missing stability report for '{name}'");
     verify_modal_stability_report(name, rep)?;
-    if !applied {
-        return Err(StepError::Assertion(format!(
-            "workholding wizard '{name}' failed to apply: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        applied,
+        "workholding wizard '{name}' failed to apply: {cap:?}"
+    );
     Ok(())
 }
 
@@ -688,11 +655,10 @@ pub fn verify_import_dialog_corrupt(
         ImportDialogFormatParam::Mesh => cap.mesh_invalid_rejected,
         ImportDialogFormatParam::Vector => cap.vector_invalid_rejected,
     };
-    if !rejected {
-        return Err(StepError::Assertion(format!(
-            "{fmt:?} import dialog did not reject corrupt payload: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        rejected,
+        "{fmt:?} import dialog did not reject corrupt payload: {cap:?}"
+    );
     Ok(())
 }
 
@@ -713,15 +679,12 @@ pub fn verify_import_dialog_valid(
             cap.vector_valid_imported,
         ),
     };
-    let rep = stab
-        .as_ref()
-        .ok_or_else(|| StepError::Assertion(format!("missing stability report for '{name}'")))?;
+    let rep = require_step!(stab.as_ref(), "missing stability report for '{name}'");
     verify_modal_stability_report(name, rep)?;
-    if !imported {
-        return Err(StepError::Assertion(format!(
-            "{fmt:?} import dialog did not import valid payload: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        imported,
+        "{fmt:?} import dialog did not import valid payload: {cap:?}"
+    );
     Ok(())
 }
 
@@ -751,17 +714,17 @@ pub(super) fn then_verify_single_workholding_wizard(
 ) -> Result<(), StepError> {
     let wizard: WorkholdingWizardKind = args.param("wizard")?;
     let expected: WorkholdingWizardKind = args.param("expected")?;
-    if wizard != expected {
-        return Err(StepError::Assertion(format!(
-            "mismatched WorkholdingWizardKind: {wizard:?} != {expected:?}"
-        )));
-    }
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .wizards_and_imports
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("wizards_and_imports".to_string()))?;
+    ensure_step!(
+        wizard == expected,
+        "mismatched WorkholdingWizardKind: {wizard:?} != {expected:?}"
+    );
+    let cap = require_state!(
+        world
+            .gui_state
+            .inspectors_modals
+            .wizards_and_imports
+            .as_ref()
+    );
     verify_single_workholding_wizard(cap, wizard)
 }
 
@@ -771,17 +734,17 @@ pub(super) fn then_verify_import_dialog_corrupt(
 ) -> Result<(), StepError> {
     let fmt: ImportDialogFormatParam = args.param("fmt")?;
     let fmt2: ImportDialogFormatParam = args.param("fmt2")?;
-    if fmt != fmt2 {
-        return Err(StepError::Assertion(format!(
-            "mismatched ImportDialogFormatParam: {fmt:?} != {fmt2:?}"
-        )));
-    }
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .wizards_and_imports
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("wizards_and_imports".to_string()))?;
+    ensure_step!(
+        fmt == fmt2,
+        "mismatched ImportDialogFormatParam: {fmt:?} != {fmt2:?}"
+    );
+    let cap = require_state!(
+        world
+            .gui_state
+            .inspectors_modals
+            .wizards_and_imports
+            .as_ref()
+    );
     verify_import_dialog_corrupt(cap, fmt)
 }
 
@@ -791,16 +754,16 @@ pub(super) fn then_verify_import_dialog_valid(
 ) -> Result<(), StepError> {
     let fmt: ImportDialogFormatParam = args.param("fmt")?;
     let fmt2: ImportDialogFormatParam = args.param("fmt2")?;
-    if fmt != fmt2 {
-        return Err(StepError::Assertion(format!(
-            "mismatched ImportDialogFormatParam: {fmt:?} != {fmt2:?}"
-        )));
-    }
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .wizards_and_imports
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("wizards_and_imports".to_string()))?;
+    ensure_step!(
+        fmt == fmt2,
+        "mismatched ImportDialogFormatParam: {fmt:?} != {fmt2:?}"
+    );
+    let cap = require_state!(
+        world
+            .gui_state
+            .inspectors_modals
+            .wizards_and_imports
+            .as_ref()
+    );
     verify_import_dialog_valid(cap, fmt)
 }

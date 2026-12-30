@@ -207,22 +207,22 @@ pub fn verify_partial_sector_spiral_window_report(
 ) -> Result<(), StepError> {
     let (lo_deg, hi_deg) = expected_angle_bounds;
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count < 10 {
-        return Err(StepError::Assertion(format!(
-            "partial-sector simultaneous spiral generated too few cutting segments: {cut_count}"
-        )));
-    }
-    let min_a = rep.rotary_angle_min_deg.ok_or_else(|| {
-        StepError::Assertion("partial-sector spiral report missing rotary_angle_min_deg".into())
-    })?;
-    let max_a = rep.rotary_angle_max_deg.ok_or_else(|| {
-        StepError::Assertion("partial-sector spiral report missing rotary_angle_max_deg".into())
-    })?;
-    if min_a < lo_deg - 2.0 || max_a > hi_deg + 2.0 {
-        return Err(StepError::Assertion(format!(
-            "partial-sector spiral angles [{min_a:.1}°, {max_a:.1}°] exceeded sector [{lo_deg:.1}°, {hi_deg:.1}°]"
-        )));
-    }
+    ensure_step!(
+        cut_count >= 10,
+        "partial-sector simultaneous spiral generated too few cutting segments: {cut_count}"
+    );
+    let min_a = require_step!(
+        rep.rotary_angle_min_deg,
+        "partial-sector spiral report missing rotary_angle_min_deg"
+    );
+    let max_a = require_step!(
+        rep.rotary_angle_max_deg,
+        "partial-sector spiral report missing rotary_angle_max_deg"
+    );
+    ensure_step!(
+        min_a >= lo_deg - 2.0 && max_a <= hi_deg + 2.0,
+        "partial-sector spiral angles [{min_a:.1}°, {max_a:.1}°] exceeded sector [{lo_deg:.1}°, {hi_deg:.1}°]"
+    );
     Ok(())
 }
 
@@ -250,28 +250,20 @@ pub fn verify_partial_sector_spiral_window(
             max_a = max_a.max(seg.start_rotary_deg).max(seg.end_rotary_deg);
         }
     }
-    if cut_count < 10 {
-        return Err(StepError::Assertion(format!(
-            "partial-sector simultaneous spiral generated too few cutting segments: {cut_count}"
-        )));
-    }
-    if min_a < lo_deg - 2.0 || max_a > hi_deg + 2.0 {
-        return Err(StepError::Assertion(format!(
-            "partial-sector spiral angles [{min_a:.1}°, {max_a:.1}°] exceeded sector [{lo_deg:.1}°, {hi_deg:.1}°]"
-        )));
-    }
+    ensure_step!(
+        cut_count >= 10,
+        "partial-sector simultaneous spiral generated too few cutting segments: {cut_count}"
+    );
+    ensure_step!(
+        min_a >= lo_deg - 2.0 && max_a <= hi_deg + 2.0,
+        "partial-sector spiral angles [{min_a:.1}°, {max_a:.1}°] exceeded sector [{lo_deg:.1}°, {hi_deg:.1}°]"
+    );
     Ok(())
 }
 
 fn then_partial_sector_spiral_honors_window(world: &mut BddWorld) -> Result<(), StepError> {
-    let op_idx = world
-        .cam_edge_coverage
-        .spiral_op_idx
-        .ok_or_else(|| StepError::MissingState("cam_r1.spiral_op_idx".to_string()))?;
-    let angle_bounds = world
-        .cam_edge_coverage
-        .spiral_angle_bounds_deg
-        .ok_or_else(|| StepError::MissingState("cam_r1.spiral_angle_bounds_deg".to_string()))?;
+    let op_idx = require_state!(world.cam_edge_coverage.spiral_op_idx);
+    let angle_bounds = require_state!(world.cam_edge_coverage.spiral_angle_bounds_deg);
     world.cursor.active_op_idx = Some(op_idx);
     let setup_idx = world.active_setup_idx;
     let rep = world
@@ -293,23 +285,20 @@ pub fn verify_full_turn_box_spiral_multi_radial_passes_report(
     rep: &ToolpathInspectionReport,
 ) -> Result<(), StepError> {
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count < 20 {
-        return Err(StepError::Assertion(format!(
-            "full-turn box-stock spiral generated too few cutting segments: {cut_count}"
-        )));
-    }
-    if rep.rotary_angular_span_deg < 350.0 {
-        return Err(StepError::Assertion(format!(
-            "full-turn spiral angular sweep {:.1}° < 350°",
-            rep.rotary_angular_span_deg
-        )));
-    }
+    ensure_step!(
+        cut_count >= 20,
+        "full-turn box-stock spiral generated too few cutting segments: {cut_count}"
+    );
+    ensure_step!(
+        rep.rotary_angular_span_deg >= 350.0,
+        "full-turn spiral angular sweep {:.1}° < 350°",
+        rep.rotary_angular_span_deg
+    );
     let dz = rep.cutting_bounds_max_wcs[2] - rep.cutting_bounds_min_wcs[2];
-    if dz < 2.0 {
-        return Err(StepError::Assertion(format!(
-            "expected multi-depth radial roughing across box corners (ΔZ={dz:.2} mm < 2.0 mm)"
-        )));
-    }
+    ensure_step!(
+        dz >= 2.0,
+        "expected multi-depth radial roughing across box corners (ΔZ={dz:.2} mm < 2.0 mm)"
+    );
     Ok(())
 }
 
@@ -340,31 +329,25 @@ pub fn verify_full_turn_box_spiral_multi_radial_passes(
             max_z = max_z.max(seg.start_wcs.z).max(seg.end_wcs.z);
         }
     }
-    if cut_count < 20 {
-        return Err(StepError::Assertion(format!(
-            "full-turn box-stock spiral generated too few cutting segments: {cut_count}"
-        )));
-    }
-    if max_a - min_a < 350.0 {
-        return Err(StepError::Assertion(format!(
-            "full-turn spiral angular sweep {:.1}° < 350°",
-            max_a - min_a
-        )));
-    }
-    if max_z - min_z < 2.0 {
-        return Err(StepError::Assertion(format!(
-            "expected multi-depth radial roughing across box corners (ΔZ={:.2} mm < 2.0 mm)",
-            max_z - min_z
-        )));
-    }
+    ensure_step!(
+        cut_count >= 20,
+        "full-turn box-stock spiral generated too few cutting segments: {cut_count}"
+    );
+    ensure_step!(
+        max_a - min_a >= 350.0,
+        "full-turn spiral angular sweep {:.1}° < 350°",
+        max_a - min_a
+    );
+    ensure_step!(
+        max_z - min_z >= 2.0,
+        "expected multi-depth radial roughing across box corners (ΔZ={:.2} mm < 2.0 mm)",
+        max_z - min_z
+    );
     Ok(())
 }
 
 fn then_full_turn_box_spiral_multi_radial_passes(world: &mut BddWorld) -> Result<(), StepError> {
-    let op_idx = world
-        .cam_edge_coverage
-        .spiral_op_idx
-        .ok_or_else(|| StepError::MissingState("cam_r1.spiral_op_idx".to_string()))?;
+    let op_idx = require_state!(world.cam_edge_coverage.spiral_op_idx);
     world.cursor.active_op_idx = Some(op_idx);
     let setup_idx = world.active_setup_idx;
     let rep = world
@@ -435,19 +418,18 @@ pub fn verify_facing_covers_aligned_fixed_box_stock_report(
     rep: &ToolpathInspectionReport,
     expected_span_xy: (f64, f64),
 ) -> Result<(), StepError> {
-    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-        return Err(StepError::Assertion(
-            "aligned fixed-box facing generated 0 cutting segments".to_string(),
-        ));
-    }
+    ensure_step!(
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+        "aligned fixed-box facing generated 0 cutting segments"
+    );
     let span_x = rep.cutting_bounds_max_wcs[0] - rep.cutting_bounds_min_wcs[0];
     let span_y = rep.cutting_bounds_max_wcs[1] - rep.cutting_bounds_min_wcs[1];
-    if span_x < expected_span_xy.0 * 0.85 || span_y < expected_span_xy.1 * 0.70 {
-        return Err(StepError::Assertion(format!(
-            "facing XY span ({span_x:.1} x {span_y:.1} mm) smaller than aligned fixed-box stock ({:.1} x {:.1} mm)",
-            expected_span_xy.0, expected_span_xy.1
-        )));
-    }
+    ensure_step!(
+        span_x >= expected_span_xy.0 * 0.85 && span_y >= expected_span_xy.1 * 0.70,
+        "facing XY span ({span_x:.1} x {span_y:.1} mm) smaller than aligned fixed-box stock ({:.1} x {:.1} mm)",
+        expected_span_xy.0,
+        expected_span_xy.1
+    );
     Ok(())
 }
 
@@ -478,19 +460,18 @@ pub fn verify_facing_covers_aligned_fixed_box_stock(
             max_y = max_y.max(seg.start_wcs.y).max(seg.end_wcs.y);
         }
     }
-    if cut_count == 0 {
-        return Err(StepError::Assertion(
-            "aligned fixed-box facing generated 0 cutting segments".to_string(),
-        ));
-    }
+    ensure_step!(
+        cut_count != 0,
+        "aligned fixed-box facing generated 0 cutting segments"
+    );
     let span_x = max_x - min_x;
     let span_y = max_y - min_y;
-    if span_x < expected_span_xy.0 * 0.85 || span_y < expected_span_xy.1 * 0.70 {
-        return Err(StepError::Assertion(format!(
-            "facing XY span ({span_x:.1} x {span_y:.1} mm) smaller than aligned fixed-box stock ({:.1} x {:.1} mm)",
-            expected_span_xy.0, expected_span_xy.1
-        )));
-    }
+    ensure_step!(
+        span_x >= expected_span_xy.0 * 0.85 && span_y >= expected_span_xy.1 * 0.70,
+        "facing XY span ({span_x:.1} x {span_y:.1} mm) smaller than aligned fixed-box stock ({:.1} x {:.1} mm)",
+        expected_span_xy.0,
+        expected_span_xy.1
+    );
     Ok(())
 }
 
@@ -619,23 +600,20 @@ pub fn verify_composed_multipart_toolpath_spans_both_report(
     mesh_x_range: (f64, f64),
 ) -> Result<(), StepError> {
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count < 8 {
-        return Err(StepError::Assertion(format!(
-            "composed multi-part toolpath expected >= 8 cutting segments, got {cut_count}"
-        )));
-    }
+    ensure_step!(
+        cut_count >= 8,
+        "composed multi-part toolpath expected >= 8 cutting segments, got {cut_count}"
+    );
     let min_x = rep.cutting_bounds_min_wcs[0];
     let max_x = rep.cutting_bounds_max_wcs[0];
-    if min_x > step_x_range.1 || max_x < step_x_range.0 {
-        return Err(StepError::Assertion(format!(
-            "composed multi-part toolpath X span [{min_x:.2}, {max_x:.2}] did not cover STEP solid X{step_x_range:?}"
-        )));
-    }
-    if min_x > mesh_x_range.1 || max_x < mesh_x_range.0 {
-        return Err(StepError::Assertion(format!(
-            "composed multi-part toolpath X span [{min_x:.2}, {max_x:.2}] did not cover rotated STL mesh X{mesh_x_range:?}"
-        )));
-    }
+    ensure_step!(
+        min_x <= step_x_range.1 && max_x >= step_x_range.0,
+        "composed multi-part toolpath X span [{min_x:.2}, {max_x:.2}] did not cover STEP solid X{step_x_range:?}"
+    );
+    ensure_step!(
+        min_x <= mesh_x_range.1 && max_x >= mesh_x_range.0,
+        "composed multi-part toolpath X span [{min_x:.2}, {max_x:.2}] did not cover rotated STL mesh X{mesh_x_range:?}"
+    );
     Ok(())
 }
 
@@ -666,16 +644,14 @@ pub fn verify_composed_multipart_toolpath_spans_both(
             }
         }
     }
-    if step_hits < 4 {
-        return Err(StepError::Assertion(format!(
-            "composed multi-part toolpath expected >= 4 cutting segments over STEP solid X{step_x_range:?}, got {step_hits}"
-        )));
-    }
-    if mesh_hits < 4 {
-        return Err(StepError::Assertion(format!(
-            "composed multi-part toolpath expected >= 4 cutting segments over rotated STL mesh X{mesh_x_range:?}, got {mesh_hits}"
-        )));
-    }
+    ensure_step!(
+        step_hits >= 4,
+        "composed multi-part toolpath expected >= 4 cutting segments over STEP solid X{step_x_range:?}, got {step_hits}"
+    );
+    ensure_step!(
+        mesh_hits >= 4,
+        "composed multi-part toolpath expected >= 4 cutting segments over rotated STL mesh X{mesh_x_range:?}, got {mesh_hits}"
+    );
     Ok(())
 }
 
@@ -688,12 +664,11 @@ fn then_composed_multipart_toolpath_spans_both_parts(
     let clr = world
         .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
         .map_err(|e| StepError::Assertion(format!("multipart setup clearances failed: {e}")))?;
-    if clr.placed_instance_count < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 placed instances in composed multi-part setup, got {}",
-            clr.placed_instance_count
-        )));
-    }
+    ensure_step!(
+        clr.placed_instance_count >= 2,
+        "expected >= 2 placed instances in composed multi-part setup, got {}",
+        clr.placed_instance_count
+    );
     let rep = world
         .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, false))?
         .map_err(|e| StepError::Assertion(format!("multipart toolpath inspect failed: {e}")))?;
@@ -713,10 +688,7 @@ fn given_rotary2linear_step_face_edge_axial_parallel(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let doc = world
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.clone(), "cad_doc");
 
     let mut selections = Vec::new();
     let mut face_aabb_world = None;
@@ -744,11 +716,10 @@ fn given_rotary2linear_step_face_edge_axial_parallel(
             });
         }
     }
-    let face_aabb = face_aabb_world.ok_or_else(|| {
-        StepError::Execution(
-            "expected STEP planar face & edge for rotary window selection".to_string(),
-        )
-    })?;
+    let face_aabb = require_exec!(
+        face_aabb_world,
+        "expected STEP planar face & edge for rotary window selection"
+    );
 
     let model_size = doc.aabb_mm.max - doc.aabb_mm.min;
     let cyl_d = (model_size.y.hypot(model_size.z) + 6.0).ceil();
@@ -802,20 +773,19 @@ pub fn verify_rotary2linear_step_u_window_report(
     u_bounds_mm: (f64, f64),
 ) -> Result<(), StepError> {
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count < 8 {
-        return Err(StepError::Assertion(format!(
-            "STEP-bounded axial-parallel rotary generated too few cutting segments: {cut_count}"
-        )));
-    }
+    ensure_step!(
+        cut_count >= 8,
+        "STEP-bounded axial-parallel rotary generated too few cutting segments: {cut_count}"
+    );
     let min_u = rep.cutting_bounds_min_wcs[0];
     let max_u = rep.cutting_bounds_max_wcs[0];
     let u_tol = 0.75;
-    if min_u < u_bounds_mm.0 - u_tol || max_u > u_bounds_mm.1 + u_tol {
-        return Err(StepError::Assertion(format!(
-            "STEP-bounded axial-parallel axial U [{min_u:.2}, {max_u:.2}] mm exceeded projected STEP window [{:.2}, {:.2}] mm (tol={u_tol:.2})",
-            u_bounds_mm.0, u_bounds_mm.1
-        )));
-    }
+    ensure_step!(
+        min_u >= u_bounds_mm.0 - u_tol && max_u <= u_bounds_mm.1 + u_tol,
+        "STEP-bounded axial-parallel axial U [{min_u:.2}, {max_u:.2}] mm exceeded projected STEP window [{:.2}, {:.2}] mm (tol={u_tol:.2})",
+        u_bounds_mm.0,
+        u_bounds_mm.1
+    );
     Ok(())
 }
 
@@ -824,18 +794,20 @@ pub fn verify_rotary2linear_step_angular_sector_report(
     rep: &ToolpathInspectionReport,
     angle_bounds_deg: (f64, f64),
 ) -> Result<(), StepError> {
-    let min_a = rep.rotary_angle_min_deg.ok_or_else(|| {
-        StepError::Assertion("STEP-bounded axial-parallel missing rotary_angle_min_deg".into())
-    })?;
-    let max_a = rep.rotary_angle_max_deg.ok_or_else(|| {
-        StepError::Assertion("STEP-bounded axial-parallel missing rotary_angle_max_deg".into())
-    })?;
-    if min_a < angle_bounds_deg.0 - 2.0 || max_a > angle_bounds_deg.1 + 2.0 {
-        return Err(StepError::Assertion(format!(
-            "STEP-bounded axial-parallel angles [{min_a:.1}°, {max_a:.1}°] exceeded [{:.1}°, {:.1}°]",
-            angle_bounds_deg.0, angle_bounds_deg.1
-        )));
-    }
+    let min_a = require_step!(
+        rep.rotary_angle_min_deg,
+        "STEP-bounded axial-parallel missing rotary_angle_min_deg"
+    );
+    let max_a = require_step!(
+        rep.rotary_angle_max_deg,
+        "STEP-bounded axial-parallel missing rotary_angle_max_deg"
+    );
+    ensure_step!(
+        min_a >= angle_bounds_deg.0 - 2.0 && max_a <= angle_bounds_deg.1 + 2.0,
+        "STEP-bounded axial-parallel angles [{min_a:.1}°, {max_a:.1}°] exceeded [{:.1}°, {:.1}°]",
+        angle_bounds_deg.0,
+        angle_bounds_deg.1
+    );
     Ok(())
 }
 
@@ -877,39 +849,36 @@ pub fn verify_rotary2linear_step_window(
             max_u = max_u.max(seg.start_wcs.x).max(seg.end_wcs.x);
         }
     }
-    if cut_count < 8 {
-        return Err(StepError::Assertion(format!(
-            "STEP-bounded axial-parallel rotary generated too few cutting segments: {cut_count}"
-        )));
-    }
-    if min_a < angle_bounds_deg.0 - 2.0 || max_a > angle_bounds_deg.1 + 2.0 {
-        return Err(StepError::Assertion(format!(
-            "STEP-bounded axial-parallel angles [{min_a:.1}°, {max_a:.1}°] exceeded [{:.1}°, {:.1}°]",
-            angle_bounds_deg.0, angle_bounds_deg.1
-        )));
-    }
+    ensure_step!(
+        cut_count >= 8,
+        "STEP-bounded axial-parallel rotary generated too few cutting segments: {cut_count}"
+    );
+    ensure_step!(
+        min_a >= angle_bounds_deg.0 - 2.0 && max_a <= angle_bounds_deg.1 + 2.0,
+        "STEP-bounded axial-parallel angles [{min_a:.1}°, {max_a:.1}°] exceeded [{:.1}°, {:.1}°]",
+        angle_bounds_deg.0,
+        angle_bounds_deg.1
+    );
     let u_tol = 0.75;
-    if min_u < u_bounds_mm.0 - u_tol || max_u > u_bounds_mm.1 + u_tol {
-        return Err(StepError::Assertion(format!(
-            "STEP-bounded axial-parallel axial U [{min_u:.2}, {max_u:.2}] mm exceeded projected STEP window [{:.2}, {:.2}] mm (tol={u_tol:.2})",
-            u_bounds_mm.0, u_bounds_mm.1
-        )));
-    }
+    ensure_step!(
+        min_u >= u_bounds_mm.0 - u_tol && max_u <= u_bounds_mm.1 + u_tol,
+        "STEP-bounded axial-parallel axial U [{min_u:.2}, {max_u:.2}] mm exceeded projected STEP window [{:.2}, {:.2}] mm (tol={u_tol:.2})",
+        u_bounds_mm.0,
+        u_bounds_mm.1
+    );
     Ok(())
 }
 
 fn then_rotary2linear_step_u_window_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let op_idx = world
-        .cam_edge_coverage
-        .step_rotary_op_idx
-        .ok_or_else(|| StepError::MissingState("cam_r1.step_rotary_op_idx".to_string()))?;
+    let op_idx = require_state!(world.cam_edge_coverage.step_rotary_op_idx);
     let u_bounds_mm = world.cam_edge_coverage.step_rotary_u_bounds_mm;
     let setup_idx = world.active_setup_idx;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("STEP-bounded axial-parallel inspect failed: {e}"))
-        })?;
+    let rep = require_ok!(
+        world.query_with_driver(
+            |drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, false)
+        )?,
+        "STEP-bounded axial-parallel inspect failed"
+    );
     world.record_observation(
         "r1_step_rotary.u",
         format!(
@@ -921,17 +890,15 @@ fn then_rotary2linear_step_u_window_verified(world: &mut BddWorld) -> Result<(),
 }
 
 fn then_rotary2linear_step_angular_sector_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let op_idx = world
-        .cam_edge_coverage
-        .step_rotary_op_idx
-        .ok_or_else(|| StepError::MissingState("cam_r1.step_rotary_op_idx".to_string()))?;
+    let op_idx = require_state!(world.cam_edge_coverage.step_rotary_op_idx);
     let angle_bounds_deg = world.cam_edge_coverage.step_rotary_angle_bounds_deg;
     let setup_idx = world.active_setup_idx;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("STEP-bounded axial-parallel inspect failed: {e}"))
-        })?;
+    let rep = require_ok!(
+        world.query_with_driver(
+            |drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, false)
+        )?,
+        "STEP-bounded axial-parallel inspect failed"
+    );
     world.record_observation(
         "r1_step_rotary.angle",
         format!(
@@ -995,23 +962,20 @@ pub fn verify_b_axis_y_cylinder_rotary_report(
     rep: &ToolpathInspectionReport,
 ) -> Result<(), StepError> {
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count < 10 {
-        return Err(StepError::Assertion(format!(
-            "B-axis Y-cylinder rotary generated too few cutting segments: {cut_count}"
-        )));
-    }
+    ensure_step!(
+        cut_count >= 10,
+        "B-axis Y-cylinder rotary generated too few cutting segments: {cut_count}"
+    );
     let y_span = rep.cutting_bounds_max_wcs[1] - rep.cutting_bounds_min_wcs[1];
-    if y_span < 10.0 {
-        return Err(StepError::Assertion(format!(
-            "B-axis Y-cylinder rotary axial Y span {y_span:.2} mm < 10.0 mm"
-        )));
-    }
-    if rep.rotary_angular_span_deg < 350.0 {
-        return Err(StepError::Assertion(format!(
-            "B-axis Y-cylinder rotary angular sweep {:.1}° < 350°",
-            rep.rotary_angular_span_deg
-        )));
-    }
+    ensure_step!(
+        y_span >= 10.0,
+        "B-axis Y-cylinder rotary axial Y span {y_span:.2} mm < 10.0 mm"
+    );
+    ensure_step!(
+        rep.rotary_angular_span_deg >= 350.0,
+        "B-axis Y-cylinder rotary angular sweep {:.1}° < 350°",
+        rep.rotary_angular_span_deg
+    );
     Ok(())
 }
 
@@ -1039,31 +1003,25 @@ pub fn verify_b_axis_y_cylinder_rotary(tp: &GeneratedToolpath) -> Result<(), Ste
             max_b = max_b.max(seg.start_rotary_deg).max(seg.end_rotary_deg);
         }
     }
-    if cut_count < 10 {
-        return Err(StepError::Assertion(format!(
-            "B-axis Y-cylinder rotary generated too few cutting segments: {cut_count}"
-        )));
-    }
-    if max_y - min_y < 10.0 {
-        return Err(StepError::Assertion(format!(
-            "B-axis Y-cylinder rotary axial Y span {:.2} mm < 10.0 mm",
-            max_y - min_y
-        )));
-    }
-    if max_b - min_b < 350.0 {
-        return Err(StepError::Assertion(format!(
-            "B-axis Y-cylinder rotary angular sweep {:.1}° < 350°",
-            max_b - min_b
-        )));
-    }
+    ensure_step!(
+        cut_count >= 10,
+        "B-axis Y-cylinder rotary generated too few cutting segments: {cut_count}"
+    );
+    ensure_step!(
+        max_y - min_y >= 10.0,
+        "B-axis Y-cylinder rotary axial Y span {:.2} mm < 10.0 mm",
+        max_y - min_y
+    );
+    ensure_step!(
+        max_b - min_b >= 350.0,
+        "B-axis Y-cylinder rotary angular sweep {:.1}° < 350°",
+        max_b - min_b
+    );
     Ok(())
 }
 
 fn then_b_axis_y_cylinder_rotary_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let op_idx = world
-        .cam_edge_coverage
-        .y_rotary_op_idx
-        .ok_or_else(|| StepError::MissingState("cam_r1.y_rotary_op_idx".to_string()))?;
+    let op_idx = require_state!(world.cam_edge_coverage.y_rotary_op_idx);
     let setup_idx = world.active_setup_idx;
     let rep = world
         .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, op_idx, false))?

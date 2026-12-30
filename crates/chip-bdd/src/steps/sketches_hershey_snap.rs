@@ -265,42 +265,39 @@ pub fn verify_single_hershey_font_open_strokes(
     expected_cap_height_mm: f64,
 ) -> Result<(), StepError> {
     let font = obs.font;
-    if obs.region_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "Hershey {font:?} single-line font unexpectedly produced {} filled outline region(s)",
-            obs.region_count
-        )));
-    }
-    if obs.strokes.len() < 80 {
-        return Err(StepError::Assertion(format!(
-            "Hershey {font:?} produced too few stroke chains ({}) for full lowercase/digit/punctuation text",
-            obs.strokes.len()
-        )));
-    }
+    ensure_step!(
+        obs.region_count == 0,
+        "Hershey {font:?} single-line font unexpectedly produced {} filled outline region(s)",
+        obs.region_count
+    );
+    ensure_step!(
+        obs.strokes.len() >= 80,
+        "Hershey {font:?} produced too few stroke chains ({}) for full lowercase/digit/punctuation text",
+        obs.strokes.len()
+    );
     let open_count = obs.strokes.iter().filter(|p| !p.closed).count();
-    if open_count < 50 {
-        return Err(StepError::Assertion(format!(
-            "Hershey {font:?} single-line font produced only {open_count} open strokes (expected >= 50)"
-        )));
-    }
+    ensure_step!(
+        open_count >= 50,
+        "Hershey {font:?} single-line font produced only {open_count} open strokes (expected >= 50)"
+    );
     let bb = polylines_aabb(&obs.strokes);
-    if !bb.is_valid() {
-        return Err(StepError::Assertion(format!(
-            "Hershey {font:?} produced invalid stroke bounding box"
-        )));
-    }
-    if (bb.max.y - expected_cap_height_mm).abs() > 0.25 * expected_cap_height_mm {
-        return Err(StepError::Assertion(format!(
-            "Hershey {font:?} cap height max.y={:.3} mm differs from expected {:.3} mm",
-            bb.max.y, expected_cap_height_mm
-        )));
-    }
-    if bb.min.y >= -0.05 * expected_cap_height_mm {
-        return Err(StepError::Assertion(format!(
-            "Hershey {font:?} missing lowercase descenders (min.y={:.3} mm)",
-            bb.min.y
-        )));
-    }
+    ensure_step!(
+        bb.is_valid(),
+        "Hershey {font:?} produced invalid stroke bounding box"
+    );
+    ensure_approx_eq!(
+        bb.max.y,
+        expected_cap_height_mm,
+        0.25 * expected_cap_height_mm,
+        "Hershey {font:?} cap height max.y={:.3} mm differs from expected {:.3} mm",
+        bb.max.y,
+        expected_cap_height_mm
+    );
+    ensure_step!(
+        bb.min.y < -0.05 * expected_cap_height_mm,
+        "Hershey {font:?} missing lowercase descenders (min.y={:.3} mm)",
+        bb.min.y
+    );
     Ok(())
 }
 
@@ -317,9 +314,10 @@ pub fn verify_all_hershey_fonts_open_strokes(
         HersheyFontChoice::Script,
     ];
     for font in required {
-        let obs = observations.get(&font).ok_or_else(|| {
-            StepError::Assertion(format!("missing Hershey font observation for {font:?}"))
-        })?;
+        let obs = require_step!(
+            observations.get(&font),
+            "missing Hershey font observation for {font:?}"
+        );
         verify_single_hershey_font_open_strokes(obs, obs.cap_height_mm)?;
     }
     Ok(())
@@ -331,45 +329,43 @@ fn then_single_hershey_font_produces_open_strokes(
 ) -> Result<(), StepError> {
     let font = args.param::<HersheyFontChoice>("font")?;
     let expected_h = args.var_num("height")?;
-    let sketch_id = world
-        .project_doc()
-        .and_then(|p| p.sketches.first())
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("Hershey sketch".to_string()))?;
+    let sketch_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.sketches.first())
+            .map(|s| s.id.clone())
+    );
     let rep = world
         .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
         .map_err(|e| StepError::Assertion(format!("Hershey sketch inspection failed: {e}")))?;
     world.record_observation("hershey.open_chains", rep.open_chain_count.to_string());
     world.record_observation("hershey.max_y_mm", format!("{:.3}", rep.aabb_max_xy[1]));
-    if rep.closed_region_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "Hershey {font:?} single-line font unexpectedly produced {} filled outline region(s)",
-            rep.closed_region_count
-        )));
-    }
-    if rep.open_chain_count < 50 {
-        return Err(StepError::Assertion(format!(
-            "Hershey {font:?} single-line font produced only {} open strokes (expected >= 50)",
-            rep.open_chain_count
-        )));
-    }
-    if !rep.has_geometry {
-        return Err(StepError::Assertion(format!(
-            "Hershey {font:?} produced no sketch geometry"
-        )));
-    }
-    if (rep.aabb_max_xy[1] - expected_h).abs() > 0.25 * expected_h {
-        return Err(StepError::Assertion(format!(
-            "Hershey {font:?} cap height max.y={:.3} mm differs from expected {expected_h:.3} mm",
-            rep.aabb_max_xy[1]
-        )));
-    }
-    if rep.aabb_min_xy[1] >= -0.05 * expected_h {
-        return Err(StepError::Assertion(format!(
-            "Hershey {font:?} missing lowercase descenders (min.y={:.3} mm)",
-            rep.aabb_min_xy[1]
-        )));
-    }
+    ensure_step!(
+        rep.closed_region_count == 0,
+        "Hershey {font:?} single-line font unexpectedly produced {} filled outline region(s)",
+        rep.closed_region_count
+    );
+    ensure_step!(
+        rep.open_chain_count >= 50,
+        "Hershey {font:?} single-line font produced only {} open strokes (expected >= 50)",
+        rep.open_chain_count
+    );
+    ensure_step!(
+        rep.has_geometry,
+        "Hershey {font:?} produced no sketch geometry"
+    );
+    ensure_approx_eq!(
+        rep.aabb_max_xy[1],
+        expected_h,
+        0.25 * expected_h,
+        "Hershey {font:?} cap height max.y={:.3} mm differs from expected {expected_h:.3} mm",
+        rep.aabb_max_xy[1]
+    );
+    ensure_step!(
+        rep.aabb_min_xy[1] < -0.05 * expected_h,
+        "Hershey {font:?} missing lowercase descenders (min.y={:.3} mm)",
+        rep.aabb_min_xy[1]
+    );
     Ok(())
 }
 
@@ -434,48 +430,46 @@ fn when_place_mirrored_multiline_hershey(
 pub fn verify_mirrored_multiline_hershey(
     obs: &MirroredMultilineObservation,
 ) -> Result<(), StepError> {
-    if obs.mirrored_strokes.is_empty() {
-        return Err(StepError::Assertion(
-            "mirrored multi-line Hershey produced zero strokes".to_string(),
-        ));
-    }
-    if !obs.mirrored_strokes.iter().all(|p| !p.closed) {
-        return Err(StepError::Assertion(
-            "mirrored multi-line Hershey produced closed contours instead of open strokes"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        !obs.mirrored_strokes.is_empty(),
+        "mirrored multi-line Hershey produced zero strokes"
+    );
+    ensure_step!(
+        obs.mirrored_strokes.iter().all(|p| !p.closed),
+        "mirrored multi-line Hershey produced closed contours instead of open strokes"
+    );
     let m_bb = polylines_aabb(&obs.mirrored_strokes);
     let u_bb = polylines_aabb(&obs.unmirrored_reference_strokes);
-    if !m_bb.is_valid() || !u_bb.is_valid() {
-        return Err(StepError::Assertion(
-            "mirrored multi-line Hershey produced invalid bounding box".to_string(),
-        ));
-    }
+    ensure_step!(
+        m_bb.is_valid() && u_bb.is_valid(),
+        "mirrored multi-line Hershey produced invalid bounding box"
+    );
     // 2 lines span `cap_height + cap_height * line_spacing_factor` (~2.35 * cap_h).
     let expected_min_h = obs.cap_height_mm * (1.0 + 0.85 * obs.line_spacing_factor);
-    if m_bb.size().y < expected_min_h {
-        return Err(StepError::Assertion(format!(
-            "mirrored multi-line Y span {:.3} mm is too small for 2 stacked lines (expected >= {expected_min_h:.3} mm)",
-            m_bb.size().y
-        )));
-    }
-    if (m_bb.size().x - u_bb.size().x).abs() > 0.1 {
-        return Err(StepError::Assertion(format!(
-            "mirrored bounding width {:.3} mm differs from unmirrored width {:.3} mm",
-            m_bb.size().x,
-            u_bb.size().x
-        )));
-    }
+    ensure_step!(
+        m_bb.size().y >= expected_min_h,
+        "mirrored multi-line Y span {:.3} mm is too small for 2 stacked lines (expected >= {expected_min_h:.3} mm)",
+        m_bb.size().y
+    );
+    ensure_approx_eq!(
+        m_bb.size().x,
+        u_bb.size().x,
+        0.1,
+        "mirrored bounding width {:.3} mm differs from unmirrored width {:.3} mm",
+        m_bb.size().x,
+        u_bb.size().x
+    );
     // Under Left alignment at x=0, unmirrored strokes lie in X >= 0 while mirrored strokes reflect to X <= 0!
     let min_x_err = (m_bb.min.x - (-u_bb.max.x)).abs();
     let max_x_err = (m_bb.max.x - (-u_bb.min.x)).abs();
-    if min_x_err > 0.1 || max_x_err > 0.1 {
-        return Err(StepError::Assertion(format!(
-            "mirrored X range [{:.3}, {:.3}] is not the horizontal mirror of [{:.3}, {:.3}]",
-            m_bb.min.x, m_bb.max.x, u_bb.min.x, u_bb.max.x
-        )));
-    }
+    ensure_step!(
+        min_x_err <= 0.1 && max_x_err <= 0.1,
+        "mirrored X range [{:.3}, {:.3}] is not the horizontal mirror of [{:.3}, {:.3}]",
+        m_bb.min.x,
+        m_bb.max.x,
+        u_bb.min.x,
+        u_bb.max.x
+    );
     Ok(())
 }
 
@@ -485,69 +479,66 @@ fn then_mirrored_multiline_strokes_verified(
 ) -> Result<(), StepError> {
     let expected_h = args.var_num("height")?;
     let (sketch_id, line_spacing_factor, u_bb) = {
-        let obs = world
-            .sketches
-            .p45_m2
-            .mirrored_multiline
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("mirrored_multiline observation".to_string()))?;
-        let sid = world
-            .project_doc()
-            .and_then(|p| p.sketches.first())
-            .map(|s| s.id.clone())
-            .ok_or_else(|| StepError::MissingState("mirrored Hershey sketch".to_string()))?;
+        let obs = require_state!(world.sketches.p45_m2.mirrored_multiline.as_ref());
+        let sid = require_state!(
+            world
+                .project_doc()
+                .and_then(|p| p.sketches.first())
+                .map(|s| s.id.clone())
+        );
         (
             sid,
             obs.line_spacing_factor,
             polylines_aabb(&obs.unmirrored_reference_strokes),
         )
     };
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None))?
-        .map_err(|e| {
-            StepError::Assertion(format!("mirrored Hershey sketch inspection failed: {e}"))
-        })?;
+    let rep = require_ok!(
+        world.query_with_driver(
+            |drv, env| drv.query_sketch_inspection(env, &sketch_id, None, None)
+        )?,
+        "mirrored Hershey sketch inspection failed"
+    );
     world.record_observation("mirrored.open_chains", rep.open_chain_count.to_string());
     world.record_observation("mirrored.y_span_mm", format!("{:.3}", rep.size_xy[1]));
-    if rep.closed_region_count != 0 || rep.open_chain_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "mirrored multi-line Hershey expected open strokes with 0 closed regions, got {} open / {} closed",
-            rep.open_chain_count, rep.closed_region_count
-        )));
-    }
+    ensure_step!(
+        rep.closed_region_count == 0 && rep.open_chain_count != 0,
+        "mirrored multi-line Hershey expected open strokes with 0 closed regions, got {} open / {} closed",
+        rep.open_chain_count,
+        rep.closed_region_count
+    );
     let has_mirrored_multiline = rep.entities.iter().any(|e| {
         e.text_mode.as_deref() == Some("single_line_stroke")
             && e.text_mirror_x == Some(true)
             && e.text_line_count.unwrap_or(0) >= 2
     });
-    if !has_mirrored_multiline {
-        return Err(StepError::Assertion(
-            "inspected sketch did not report a mirrored multi-line single_line_stroke text entity"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        has_mirrored_multiline,
+        "inspected sketch did not report a mirrored multi-line single_line_stroke text entity"
+    );
     let expected_min_h = expected_h * (1.0 + 0.85 * line_spacing_factor);
-    if rep.size_xy[1] < expected_min_h {
-        return Err(StepError::Assertion(format!(
-            "mirrored multi-line Y span {:.3} mm is too small for 2 stacked lines (expected >= {expected_min_h:.3} mm)",
-            rep.size_xy[1]
-        )));
-    }
-    if (rep.size_xy[0] - u_bb.size().x).abs() > 0.1 {
-        return Err(StepError::Assertion(format!(
-            "mirrored bounding width {:.3} mm differs from unmirrored width {:.3} mm",
-            rep.size_xy[0],
-            u_bb.size().x
-        )));
-    }
+    ensure_step!(
+        rep.size_xy[1] >= expected_min_h,
+        "mirrored multi-line Y span {:.3} mm is too small for 2 stacked lines (expected >= {expected_min_h:.3} mm)",
+        rep.size_xy[1]
+    );
+    ensure_approx_eq!(
+        rep.size_xy[0],
+        u_bb.size().x,
+        0.1,
+        "mirrored bounding width {:.3} mm differs from unmirrored width {:.3} mm",
+        rep.size_xy[0],
+        u_bb.size().x
+    );
     let min_x_err = (rep.aabb_min_xy[0] - (-u_bb.max.x)).abs();
     let max_x_err = (rep.aabb_max_xy[0] - (-u_bb.min.x)).abs();
-    if min_x_err > 0.1 || max_x_err > 0.1 {
-        return Err(StepError::Assertion(format!(
-            "mirrored X range [{:.3}, {:.3}] is not the horizontal mirror of [{:.3}, {:.3}]",
-            rep.aabb_min_xy[0], rep.aabb_max_xy[0], u_bb.min.x, u_bb.max.x
-        )));
-    }
+    ensure_step!(
+        min_x_err <= 0.1 && max_x_err <= 0.1,
+        "mirrored X range [{:.3}, {:.3}] is not the horizontal mirror of [{:.3}, {:.3}]",
+        rep.aabb_min_xy[0],
+        rep.aabb_max_xy[0],
+        u_bb.min.x,
+        u_bb.max.x
+    );
     Ok(())
 }
 
@@ -670,19 +661,11 @@ fn when_snap_sketch_point_near_target(
     world: &mut BddWorld,
     target: SketchSnapTarget,
 ) -> Result<(), StepError> {
-    let sk = world
-        .sketches
-        .p45_m2
-        .snap_sketch
-        .clone()
-        .ok_or_else(|| StepError::MissingState("snap_sketch".to_string()))?;
-    let (query_xy, expected_point, expected_kind) = world
-        .sketches
-        .p45_m2
-        .snap_targets_xy
-        .get(&target)
-        .copied()
-        .ok_or_else(|| StepError::MissingState(format!("snap target {target:?}")))?;
+    let sk = require_state!(world.sketches.p45_m2.snap_sketch.clone(), "snap_sketch");
+    let (query_xy, expected_point, expected_kind) = require_state!(
+        world.sketches.p45_m2.snap_targets_xy.get(&target).copied(),
+        "snap target {target:?}"
+    );
     let stock_bounds = world.sketches.p45_m2.snap_stock_bounds;
     let grid_step = Some(world.sketches.p45_m2.snap_grid_step_mm);
     let cad_pts = [DVec2::new(250.0, 240.0)];
@@ -712,43 +695,41 @@ pub fn verify_sketch_snap_observations(
     expected_count: usize,
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    if observations.len() < expected_count {
-        return Err(StepError::Assertion(format!(
-            "expected at least {expected_count} sketch snap observations, got {}",
-            observations.len()
-        )));
-    }
+    ensure_step!(
+        observations.len() >= expected_count,
+        "expected at least {expected_count} sketch snap observations, got {}",
+        observations.len()
+    );
     for obs in observations {
-        let Some(actual_kind) = obs.result.kind else {
-            return Err(StepError::Assertion(format!(
-                "snap target {:?} failed to snap (kind=None)",
-                obs.target
-            )));
-        };
+        let actual_kind = require_step!(
+            obs.result.kind,
+            "snap target {:?} failed to snap (kind=None)",
+            obs.target
+        );
         let badge = actual_kind.badge();
-        if badge.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "snap target {:?} returned empty SnapKind badge for {:?}",
-                obs.target, actual_kind
-            )));
-        }
-        if actual_kind != obs.expected_kind {
-            return Err(StepError::Assertion(format!(
-                "snap target {:?} resolved as {:?} ('{}'), expected {:?} ('{}')",
-                obs.target,
-                actual_kind,
-                actual_kind.badge(),
-                obs.expected_kind,
-                obs.expected_kind.badge()
-            )));
-        }
+        ensure_step!(
+            !badge.is_empty(),
+            "snap target {:?} returned empty SnapKind badge for {:?}",
+            obs.target,
+            actual_kind
+        );
+        ensure_step!(
+            actual_kind == obs.expected_kind,
+            "snap target {:?} resolved as {:?} ('{}'), expected {:?} ('{}')",
+            obs.target,
+            actual_kind,
+            actual_kind.badge(),
+            obs.expected_kind,
+            obs.expected_kind.badge()
+        );
         let err = obs.result.point_xy.distance(obs.expected_point);
-        if err > tol_mm {
-            return Err(StepError::Assertion(format!(
-                "snap target {:?} landed at {:?}, expected {:?} (err {err:.5} mm > tol {tol_mm})",
-                obs.target, obs.result.point_xy, obs.expected_point
-            )));
-        }
+        ensure_step!(
+            err <= tol_mm,
+            "snap target {:?} landed at {:?}, expected {:?} (err {err:.5} mm > tol {tol_mm})",
+            obs.target,
+            obs.result.point_xy,
+            obs.expected_point
+        );
     }
     Ok(())
 }
@@ -810,15 +791,13 @@ fn given_sketch_with_five_entities_for_picking(world: &mut BddWorld) -> Result<(
         ..SketchTextSpec::default()
     };
     let text_strokes = text_spec.evaluate_polylines(None);
-    let text_query = text_strokes
-        .first()
-        .and_then(|p| p.segments.first())
-        .map(|s| s.start())
-        .ok_or_else(|| {
-            StepError::Execution(
-                "failed to sample stroke point for pickable text entity".to_string(),
-            )
-        })?;
+    let text_query = require_exec!(
+        text_strokes
+            .first()
+            .and_then(|p| p.segments.first())
+            .map(|s| s.start()),
+        "failed to sample stroke point for pickable text entity"
+    );
 
     let mut sk = SketchLayer::new("sk_pick_1", "Entity Pick Sketch", "setup_1");
     sk.entities.push(SketchEntityEntry {
@@ -935,19 +914,11 @@ fn when_pick_sketch_entity(
     world: &mut BddWorld,
     entity: SketchPickEntityKind,
 ) -> Result<(), StepError> {
-    let sk = world
-        .sketches
-        .p45_m2
-        .pick_sketch
-        .clone()
-        .ok_or_else(|| StepError::MissingState("pick_sketch".to_string()))?;
-    let (expected_entity_id, edge_query, interior_query) = world
-        .sketches
-        .p45_m2
-        .pick_targets
-        .get(&entity)
-        .cloned()
-        .ok_or_else(|| StepError::MissingState(format!("pick target {entity:?}")))?;
+    let sk = require_state!(world.sketches.p45_m2.pick_sketch.clone(), "pick_sketch");
+    let (expected_entity_id, edge_query, interior_query) = require_state!(
+        world.sketches.p45_m2.pick_targets.get(&entity).cloned(),
+        "pick target {entity:?}"
+    );
 
     let hit = world
         .driver
@@ -981,12 +952,11 @@ pub fn verify_sketch_pick_observations(
     observations: &[SketchPickObservation],
     expected_count: usize,
 ) -> Result<(), StepError> {
-    if observations.len() < expected_count {
-        return Err(StepError::Assertion(format!(
-            "expected at least {expected_count} 2D sketch pick observations, got {}",
-            observations.len()
-        )));
-    }
+    ensure_step!(
+        observations.len() >= expected_count,
+        "expected at least {expected_count} 2D sketch pick observations, got {}",
+        observations.len()
+    );
     for obs in observations {
         match &obs.hit {
             Some(SketchPickHit::Entity {
@@ -1001,16 +971,15 @@ pub fn verify_sketch_pick_observations(
                 )));
             }
         }
-        if matches!(
+        ensure_step!(
+            !(matches!(
+                obs.entity_kind,
+                SketchPickEntityKind::Rectangle | SketchPickEntityKind::Circle
+            ) && !matches!(obs.region_hit, Some(SketchPickHit::Region { area_mm2, .. }) if area_mm2 > 1.0)),
+            "interior region pick on {:?} expected SketchPickHit::Region with area > 1, got {:?}",
             obs.entity_kind,
-            SketchPickEntityKind::Rectangle | SketchPickEntityKind::Circle
-        ) && !matches!(obs.region_hit, Some(SketchPickHit::Region { area_mm2, .. }) if area_mm2 > 1.0)
-        {
-            return Err(StepError::Assertion(format!(
-                "interior region pick on {:?} expected SketchPickHit::Region with area > 1, got {:?}",
-                obs.entity_kind, obs.region_hit
-            )));
-        }
+            obs.region_hit
+        );
     }
     Ok(())
 }
@@ -1120,16 +1089,14 @@ pub fn verify_vector_error_fixture_rejected(
     fault: VectorErrorFixture,
     err: Option<&str>,
 ) -> Result<(), StepError> {
-    let msg = err.ok_or_else(|| {
-        StepError::Assertion(format!(
-            "expected invalid vector fixture {fault:?} to be rejected, but import succeeded"
-        ))
-    })?;
-    if msg.trim().is_empty() {
-        return Err(StepError::Assertion(format!(
-            "invalid vector fixture {fault:?} returned an empty error message"
-        )));
-    }
+    let msg = require_step!(
+        err,
+        "expected invalid vector fixture {fault:?} to be rejected, but import succeeded"
+    );
+    ensure_step!(
+        !msg.trim().is_empty(),
+        "invalid vector fixture {fault:?} returned an empty error message"
+    );
     Ok(())
 }
 
@@ -1137,12 +1104,7 @@ fn then_attempt_import_fails_with_vector_parse_error(
     world: &mut BddWorld,
     error_kind: VectorParseErrorKind,
 ) -> Result<(), StepError> {
-    let (&fixture, err_opt) = world
-        .sketches
-        .p45_m2
-        .vector_error_results
-        .iter()
-        .next()
-        .ok_or_else(|| StepError::MissingState("vector_error_results".to_string()))?;
+    let (&fixture, err_opt) =
+        require_state!(world.sketches.p45_m2.vector_error_results.iter().next());
     verify_vector_parse_error(error_kind, fixture, err_opt.as_deref())
 }

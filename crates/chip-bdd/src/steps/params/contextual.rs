@@ -46,8 +46,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<SimFaultMode>();
 }
 
-// ── ModelArchetype ───────────────────────────────────────────────────────────────────────────────
-
 impl StepParam for ModelArchetype {
     const TYPE_NAME: &'static str = "ModelArchetype";
     const VARIANTS: &'static [&'static str] = &[
@@ -97,16 +95,15 @@ impl StepParam for ModelArchetype {
     }
 }
 
-// ── SetupKind ────────────────────────────────────────────────────────────────────────────────────
-
-/// Axis/workflow kind for contextual setup steps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SetupKind {
-    ThreeAxis,
-    Pure2D,
-    FourAxisRotary,
-    TwoLinearPlusRotary,
-    Indexed3Plus1,
+define_step_param! {
+    /// Axis/workflow kind for contextual setup steps.
+    pub enum SetupKind {
+        ThreeAxis => "3-axis",
+        Pure2D => "pure-2d",
+        FourAxisRotary => "4-axis-rotary",
+        TwoLinearPlusRotary => "2-linear-plus-rotary",
+        Indexed3Plus1 => "indexed-3-plus-1",
+    }
 }
 
 impl SetupKind {
@@ -122,53 +119,30 @@ impl SetupKind {
     }
 }
 
-impl StepParam for SetupKind {
-    const TYPE_NAME: &'static str = "SetupKind";
-    const VARIANTS: &'static [&'static str] = &[
-        "3-axis",
-        "pure-2d",
-        "4-axis-rotary",
-        "2-linear-plus-rotary",
-        "indexed-3-plus-1",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "3-axis" => Some(Self::ThreeAxis),
-            "pure-2d" => Some(Self::Pure2D),
-            "4-axis-rotary" => Some(Self::FourAxisRotary),
-            "2-linear-plus-rotary" => Some(Self::TwoLinearPlusRotary),
-            "indexed-3-plus-1" => Some(Self::Indexed3Plus1),
-            _ => None,
-        }
+define_step_param! {
+    /// Auto-sized stock geometry preset for contextual setup steps.
+    pub enum StockPreset {
+        RectangularBox => "rectangular-box",
+        ExtendedRectangularBox => "extended-rectangular-box",
+        FacingAllowanceBox => "facing-allowance-box",
+        ExactModelBox => "exact-model-box",
+        Cylindrical => "cylindrical",
+        DeepRectangularBox => "deep-rectangular-box",
+        RectangularBoxRotary => "rectangular-box-rotary",
+        TwoSidedAllowanceBox => "two-sided-allowance-box",
+        Flipped180CarryoverBox => "flipped-180-carryover-box",
+        Indexed90CarryoverBox => "indexed-90-carryover-box",
+        CarryoverBox => "carryover-box",
+        OversizedForMachineTravel => "oversized-for-machine-travel",
+        FixturePlateBox => "fixture-plate-box",
+        FixturePlateFlipBox => "fixture-plate-flip-box",
+        ViseCapacityBox => "vise-capacity-box",
+        OversizedViseBox => "oversized-vise-box",
+        ThroughCutBox => "through-cut-box",
+        RiserBlockBox => "riser-block-box",
+        CylindricalBarX => "cylindrical-bar-x",
+        ArbitraryOrientationBox => "arbitrary-orientation-box",
     }
-}
-
-// ── StockPreset ──────────────────────────────────────────────────────────────────────────────────
-
-/// Auto-sized stock geometry preset for contextual setup steps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StockPreset {
-    RectangularBox,
-    ExtendedRectangularBox,
-    FacingAllowanceBox,
-    ExactModelBox,
-    Cylindrical,
-    DeepRectangularBox,
-    RectangularBoxRotary,
-    TwoSidedAllowanceBox,
-    Flipped180CarryoverBox,
-    Indexed90CarryoverBox,
-    CarryoverBox,
-    OversizedForMachineTravel,
-    FixturePlateBox,
-    FixturePlateFlipBox,
-    ViseCapacityBox,
-    OversizedViseBox,
-    ThroughCutBox,
-    RiserBlockBox,
-    CylindricalBarX,
-    ArbitraryOrientationBox,
 }
 
 impl StockPreset {
@@ -199,87 +173,34 @@ impl StockPreset {
     }
 }
 
-impl StepParam for StockPreset {
-    const TYPE_NAME: &'static str = "StockPreset";
-    const VARIANTS: &'static [&'static str] = &[
-        "rectangular-box",
-        "extended-rectangular-box",
-        "facing-allowance-box",
-        "exact-model-box",
-        "cylindrical",
-        "deep-rectangular-box",
-        "rectangular-box-rotary",
-        "two-sided-allowance-box",
-        "flipped-180-carryover-box",
-        "indexed-90-carryover-box",
-        "carryover-box",
-        "oversized-for-machine-travel",
-        "fixture-plate-box",
-        "fixture-plate-flip-box",
-        "vise-capacity-box",
-        "oversized-vise-box",
-        "through-cut-box",
-        "riser-block-box",
-        "cylindrical-bar-x",
-        "arbitrary-orientation-box",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "rectangular-box" => Some(Self::RectangularBox),
-            "extended-rectangular-box" => Some(Self::ExtendedRectangularBox),
-            "facing-allowance-box" => Some(Self::FacingAllowanceBox),
-            "exact-model-box" => Some(Self::ExactModelBox),
-            "cylindrical" => Some(Self::Cylindrical),
-            "deep-rectangular-box" => Some(Self::DeepRectangularBox),
-            "rectangular-box-rotary" => Some(Self::RectangularBoxRotary),
-            "two-sided-allowance-box" => Some(Self::TwoSidedAllowanceBox),
-            "flipped-180-carryover-box" => Some(Self::Flipped180CarryoverBox),
-            "indexed-90-carryover-box" => Some(Self::Indexed90CarryoverBox),
-            "carryover-box" => Some(Self::CarryoverBox),
-            "oversized-for-machine-travel" => Some(Self::OversizedForMachineTravel),
-            "fixture-plate-box" => Some(Self::FixturePlateBox),
-            "fixture-plate-flip-box" => Some(Self::FixturePlateFlipBox),
-            "vise-capacity-box" => Some(Self::ViseCapacityBox),
-            "oversized-vise-box" => Some(Self::OversizedViseBox),
-            "through-cut-box" => Some(Self::ThroughCutBox),
-            "riser-block-box" => Some(Self::RiserBlockBox),
-            "cylindrical-bar-x" => Some(Self::CylindricalBarX),
-            "arbitrary-orientation-box" => Some(Self::ArbitraryOrientationBox),
-            _ => None,
-        }
+define_step_param! {
+    /// Semantic cutter equivalence class for contextual operation steps.
+    pub enum CutterClass {
+        FlatEndmill => "flat-endmill",
+        BullNose => "bull-nose",
+        BallNose => "ball-nose",
+        SmallerBallNose => "smaller-ball-nose",
+        ChamferMill => "chamfer-mill",
+        VBit => "v-bit",
+        TwistDrill => "twist-drill",
+        LargerTwistDrill => "larger-twist-drill",
+        ThreadMill => "thread-mill",
+        PitchMismatchedThreadMill => "pitch-mismatched-thread-mill",
+        OversizedThreadMill => "oversized-thread-mill",
+        Lollipop => "lollipop",
+        SlotMill => "slot-mill",
+        WideNeckSlotMill => "wide-neck-slot-mill",
+        DovetailCutter => "dovetail-cutter",
+        MismatchedAngleDovetailCutter => "mismatched-angle-dovetail-cutter",
+        LargerFlatEndmill => "larger-flat-endmill",
+        SmallerFlatEndmill => "smaller-flat-endmill",
+        ShortStickoutEndmill => "short-stickout-endmill",
+        ShortFluteEndmill => "short-flute-endmill",
+        ReducedFluteWiderShank => "reduced-flute-wider-shank",
+        LimitedStickout => "limited-stickout",
+        FaceMill => "face-mill",
+        SpotDrill => "spot-drill",
     }
-}
-
-// ── CutterClass ──────────────────────────────────────────────────────────────────────────────────
-
-/// Semantic cutter equivalence class for contextual operation steps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CutterClass {
-    FlatEndmill,
-    BullNose,
-    BallNose,
-    SmallerBallNose,
-    ChamferMill,
-    VBit,
-    TwistDrill,
-    LargerTwistDrill,
-    ThreadMill,
-    PitchMismatchedThreadMill,
-    OversizedThreadMill,
-    Lollipop,
-    SlotMill,
-    WideNeckSlotMill,
-    DovetailCutter,
-    MismatchedAngleDovetailCutter,
-    LargerFlatEndmill,
-    SmallerFlatEndmill,
-    ShortStickoutEndmill,
-    ShortFluteEndmill,
-    ReducedFluteWiderShank,
-    LimitedStickout,
-    FaceMill,
-    SpotDrill,
 }
 
 impl CutterClass {
@@ -316,93 +237,32 @@ impl CutterClass {
     }
 }
 
-impl StepParam for CutterClass {
-    const TYPE_NAME: &'static str = "CutterClass";
-    const VARIANTS: &'static [&'static str] = &[
-        "flat-endmill",
-        "bull-nose",
-        "ball-nose",
-        "smaller-ball-nose",
-        "chamfer-mill",
-        "v-bit",
-        "twist-drill",
-        "larger-twist-drill",
-        "thread-mill",
-        "pitch-mismatched-thread-mill",
-        "oversized-thread-mill",
-        "lollipop",
-        "slot-mill",
-        "wide-neck-slot-mill",
-        "dovetail-cutter",
-        "mismatched-angle-dovetail-cutter",
-        "larger-flat-endmill",
-        "smaller-flat-endmill",
-        "short-stickout-endmill",
-        "short-flute-endmill",
-        "reduced-flute-wider-shank",
-        "limited-stickout",
-        "face-mill",
-        "spot-drill",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "flat-endmill" => Some(Self::FlatEndmill),
-            "bull-nose" => Some(Self::BullNose),
-            "ball-nose" => Some(Self::BallNose),
-            "smaller-ball-nose" => Some(Self::SmallerBallNose),
-            "chamfer-mill" => Some(Self::ChamferMill),
-            "v-bit" => Some(Self::VBit),
-            "twist-drill" => Some(Self::TwistDrill),
-            "larger-twist-drill" => Some(Self::LargerTwistDrill),
-            "thread-mill" => Some(Self::ThreadMill),
-            "pitch-mismatched-thread-mill" => Some(Self::PitchMismatchedThreadMill),
-            "oversized-thread-mill" => Some(Self::OversizedThreadMill),
-            "lollipop" => Some(Self::Lollipop),
-            "slot-mill" => Some(Self::SlotMill),
-            "wide-neck-slot-mill" => Some(Self::WideNeckSlotMill),
-            "dovetail-cutter" => Some(Self::DovetailCutter),
-            "mismatched-angle-dovetail-cutter" => Some(Self::MismatchedAngleDovetailCutter),
-            "larger-flat-endmill" => Some(Self::LargerFlatEndmill),
-            "smaller-flat-endmill" => Some(Self::SmallerFlatEndmill),
-            "short-stickout-endmill" => Some(Self::ShortStickoutEndmill),
-            "short-flute-endmill" => Some(Self::ShortFluteEndmill),
-            "reduced-flute-wider-shank" => Some(Self::ReducedFluteWiderShank),
-            "limited-stickout" => Some(Self::LimitedStickout),
-            "face-mill" => Some(Self::FaceMill),
-            "spot-drill" => Some(Self::SpotDrill),
-            _ => None,
-        }
+define_step_param! {
+    /// CAM operation strategy kind for contextual operation steps.
+    pub enum CamOpKind {
+        Parallel3D => "3d-parallel",
+        Scallop3D => "3d-scallop",
+        Pencil3D => "3d-pencil",
+        Adaptive3D => "3d-adaptive",
+        Waterline3D => "3d-waterline",
+        Facing => "facing",
+        Undercut3D => "3d-undercut",
+        SlotUndercut => "slot-undercut",
+        Dovetail => "dovetail",
+        Deburr3D => "3d-edge-deburring",
+        Pocket2D => "2d-pocket",
+        Adaptive2D => "2d-adaptive",
+        Contour2D => "2d-contour",
+        Drilling => "drilling",
+        HelicalBore => "helical-bore",
+        HelicalThreadMill => "helical-thread-mill",
+        EdgeChamfer => "edge-chamfer",
+        CurveTrace => "curve-trace",
+        VCarve => "v-carve",
+        Rotary2Linear => "rotary-2-linear",
+        Rotary4AxisSim => "rotary-4-axis-sim",
+        RotaryWrap => "rotary-wrap",
     }
-}
-
-// ── CamOpKind ────────────────────────────────────────────────────────────────────────────────────
-
-/// CAM operation strategy kind for contextual operation steps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CamOpKind {
-    Parallel3D,
-    Scallop3D,
-    Pencil3D,
-    Adaptive3D,
-    Waterline3D,
-    Facing,
-    Undercut3D,
-    SlotUndercut,
-    Dovetail,
-    Deburr3D,
-    Pocket2D,
-    Adaptive2D,
-    Contour2D,
-    Drilling,
-    HelicalBore,
-    HelicalThreadMill,
-    EdgeChamfer,
-    CurveTrace,
-    VCarve,
-    Rotary2Linear,
-    Rotary4AxisSim,
-    RotaryWrap,
 }
 
 impl CamOpKind {
@@ -459,753 +319,197 @@ impl CamOpKind {
     }
 }
 
-impl StepParam for CamOpKind {
-    const TYPE_NAME: &'static str = "CamOpKind";
-    const VARIANTS: &'static [&'static str] = &[
-        "3d-parallel",
-        "3d-scallop",
-        "3d-pencil",
-        "3d-adaptive",
-        "3d-waterline",
-        "facing",
-        "3d-undercut",
-        "slot-undercut",
-        "dovetail",
-        "3d-edge-deburring",
-        "2d-pocket",
-        "2d-adaptive",
-        "2d-contour",
-        "drilling",
-        "helical-bore",
-        "helical-thread-mill",
-        "edge-chamfer",
-        "curve-trace",
-        "v-carve",
-        "rotary-2-linear",
-        "rotary-4-axis-sim",
-        "rotary-wrap",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "3d-parallel" => Some(Self::Parallel3D),
-            "3d-scallop" => Some(Self::Scallop3D),
-            "3d-pencil" => Some(Self::Pencil3D),
-            "3d-adaptive" => Some(Self::Adaptive3D),
-            "3d-waterline" => Some(Self::Waterline3D),
-            "facing" => Some(Self::Facing),
-            "3d-undercut" => Some(Self::Undercut3D),
-            "slot-undercut" => Some(Self::SlotUndercut),
-            "dovetail" => Some(Self::Dovetail),
-            "3d-edge-deburring" => Some(Self::Deburr3D),
-            "2d-pocket" => Some(Self::Pocket2D),
-            "2d-adaptive" => Some(Self::Adaptive2D),
-            "2d-contour" => Some(Self::Contour2D),
-            "drilling" => Some(Self::Drilling),
-            "helical-bore" => Some(Self::HelicalBore),
-            "helical-thread-mill" => Some(Self::HelicalThreadMill),
-            "edge-chamfer" => Some(Self::EdgeChamfer),
-            "curve-trace" => Some(Self::CurveTrace),
-            "v-carve" => Some(Self::VCarve),
-            "rotary-2-linear" => Some(Self::Rotary2Linear),
-            "rotary-4-axis-sim" => Some(Self::Rotary4AxisSim),
-            "rotary-wrap" => Some(Self::RotaryWrap),
-            _ => None,
-        }
+define_step_param! {
+    /// 3D machining boundary mode applied to the active contextual operation.
+    pub enum BoundaryMode {
+        StockBox => "stock-box",
+        ModelSilhouette => "model-silhouette",
+        ModelBoundingBox => "model-bounding-box",
+        SelectedRegion => "selected-region",
     }
-}
 
-// ── BoundaryMode ─────────────────────────────────────────────────────────────────────────────────
-
-/// 3D machining boundary mode applied to the active contextual operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BoundaryMode {
-    StockBox,
-    ModelSilhouette,
-    ModelBoundingBox,
-    SelectedRegion,
-}
-
-impl StepParam for BoundaryMode {
-    const TYPE_NAME: &'static str = "BoundaryMode";
-    const VARIANTS: &'static [&'static str] = &[
-        "stock-box",
-        "model-silhouette",
-        "model-bounding-box",
-        "selected-region",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "stock-box" => Some(Self::StockBox),
-            "model-silhouette" => Some(Self::ModelSilhouette),
-            "model-bounding-box" => Some(Self::ModelBoundingBox),
-            "selected-region" => Some(Self::SelectedRegion),
-            _ => None,
-        }
+    /// Boundary containment and offset modifier applied to the active operation.
+    pub enum BoundaryContainmentModifier {
+        ToolInside => "tool-inside",
+        ToolCenter => "tool-center",
+        ToolOutside => "tool-outside",
+        NegativeOffset => "negative-offset",
+        NoContours => "no-contours",
+        SignedPerSideOffsets => "signed-per-side-offsets",
+        CollapsedNegativeOffsets => "collapsed-negative-offsets",
     }
-}
 
-// ── BoundaryContainmentModifier ──────────────────────────────────────────────────────────────────
-
-/// Boundary containment and offset modifier applied to the active operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BoundaryContainmentModifier {
-    ToolInside,
-    ToolCenter,
-    ToolOutside,
-    NegativeOffset,
-    NoContours,
-    SignedPerSideOffsets,
-    CollapsedNegativeOffsets,
-}
-
-impl StepParam for BoundaryContainmentModifier {
-    const TYPE_NAME: &'static str = "BoundaryContainmentModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "tool-inside",
-        "tool-center",
-        "tool-outside",
-        "negative-offset",
-        "no-contours",
-        "signed-per-side-offsets",
-        "collapsed-negative-offsets",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "tool-inside" => Some(Self::ToolInside),
-            "tool-center" => Some(Self::ToolCenter),
-            "tool-outside" => Some(Self::ToolOutside),
-            "negative-offset" => Some(Self::NegativeOffset),
-            "no-contours" => Some(Self::NoContours),
-            "signed-per-side-offsets" => Some(Self::SignedPerSideOffsets),
-            "collapsed-negative-offsets" => Some(Self::CollapsedNegativeOffsets),
-            _ => None,
-        }
+    /// Boundary silhouette hole-filling or selected-region geometry modifier.
+    pub enum BoundaryRegionModifier {
+        FilledThroughHoles => "filled-through-holes",
+        UnfilledThroughHoles => "unfilled-through-holes",
+        HalfPartRegion => "half-part-region",
+        LShapedDeckAroundBoss => "l-shaped-deck-around-boss",
+        InsetBossRegion => "inset-boss-region",
     }
-}
 
-// ── BoundaryRegionModifier ───────────────────────────────────────────────────────────────────────
-
-/// Boundary silhouette hole-filling or selected-region geometry modifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BoundaryRegionModifier {
-    FilledThroughHoles,
-    UnfilledThroughHoles,
-    HalfPartRegion,
-    LShapedDeckAroundBoss,
-    InsetBossRegion,
-}
-
-impl StepParam for BoundaryRegionModifier {
-    const TYPE_NAME: &'static str = "BoundaryRegionModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "filled-through-holes",
-        "unfilled-through-holes",
-        "half-part-region",
-        "l-shaped-deck-around-boss",
-        "inset-boss-region",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "filled-through-holes" => Some(Self::FilledThroughHoles),
-            "unfilled-through-holes" => Some(Self::UnfilledThroughHoles),
-            "half-part-region" => Some(Self::HalfPartRegion),
-            "l-shaped-deck-around-boss" => Some(Self::LShapedDeckAroundBoss),
-            "inset-boss-region" => Some(Self::InsetBossRegion),
-            _ => None,
-        }
+    /// 3D Adaptive roughing pass modifier applied to the active contextual operation.
+    pub enum Adaptive3DRoughingModifier {
+        CoarseOnlyNoFlatsAdaptive3D => "coarse-only-no-flats-adaptive-3d",
+        FineStepupAndDetectFlatsAdaptive3D => "fine-stepup-and-detect-flats-adaptive-3d",
+        EnclosedCavityHelicalFullClearance => "enclosed-cavity-helical-full-clearance",
+        FullClearingAdaptive3D => "full-clearing-adaptive-3d",
+        AnalyticalPreviousToolRestAdaptive3D => "analytical-previous-tool-rest-adaptive-3d",
     }
-}
 
-// ── Adaptive3DRoughingModifier ───────────────────────────────────────────────────────────────────
-
-/// 3D Adaptive roughing pass modifier applied to the active contextual operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Adaptive3DRoughingModifier {
-    CoarseOnlyNoFlatsAdaptive3D,
-    FineStepupAndDetectFlatsAdaptive3D,
-    EnclosedCavityHelicalFullClearance,
-    FullClearingAdaptive3D,
-    AnalyticalPreviousToolRestAdaptive3D,
-}
-
-impl StepParam for Adaptive3DRoughingModifier {
-    const TYPE_NAME: &'static str = "Adaptive3DRoughingModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "coarse-only-no-flats-adaptive-3d",
-        "fine-stepup-and-detect-flats-adaptive-3d",
-        "enclosed-cavity-helical-full-clearance",
-        "full-clearing-adaptive-3d",
-        "analytical-previous-tool-rest-adaptive-3d",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "coarse-only-no-flats-adaptive-3d" => Some(Self::CoarseOnlyNoFlatsAdaptive3D),
-            "fine-stepup-and-detect-flats-adaptive-3d" => {
-                Some(Self::FineStepupAndDetectFlatsAdaptive3D)
-            }
-            "enclosed-cavity-helical-full-clearance" => {
-                Some(Self::EnclosedCavityHelicalFullClearance)
-            }
-            "full-clearing-adaptive-3d" => Some(Self::FullClearingAdaptive3D),
-            "analytical-previous-tool-rest-adaptive-3d" => {
-                Some(Self::AnalyticalPreviousToolRestAdaptive3D)
-            }
-            _ => None,
-        }
+    /// 3D Waterline stepdown, slope, and ordering pass modifier.
+    pub enum WaterlinePassModifier {
+        UniformStepdownNoFlats => "uniform-stepdown-no-flats-waterline",
+        AdaptiveCuspAndDetectFlats => "adaptive-cusp-and-detect-flats-waterline",
+        UniformEvenStepdown => "uniform-even-stepdown-waterline",
+        UniformUnevenStepdown => "uniform-uneven-stepdown-waterline",
+        SteepWallsOnly => "steep-walls-only-waterline",
+        ExcludedSlopeBand => "excluded-slope-band-waterline",
+        ByLevelClimb => "by-level-climb-waterline",
+        ByDepthRegionConventional => "by-depth-region-conventional-waterline",
     }
-}
 
-// ── WaterlinePassModifier ────────────────────────────────────────────────────────────────────────
-
-/// 3D Waterline stepdown, slope, and ordering pass modifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaterlinePassModifier {
-    UniformStepdownNoFlats,
-    AdaptiveCuspAndDetectFlats,
-    UniformEvenStepdown,
-    UniformUnevenStepdown,
-    SteepWallsOnly,
-    ExcludedSlopeBand,
-    ByLevelClimb,
-    ByDepthRegionConventional,
-}
-
-impl StepParam for WaterlinePassModifier {
-    const TYPE_NAME: &'static str = "WaterlinePassModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "uniform-stepdown-no-flats-waterline",
-        "adaptive-cusp-and-detect-flats-waterline",
-        "uniform-even-stepdown-waterline",
-        "uniform-uneven-stepdown-waterline",
-        "steep-walls-only-waterline",
-        "excluded-slope-band-waterline",
-        "by-level-climb-waterline",
-        "by-depth-region-conventional-waterline",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "uniform-stepdown-no-flats-waterline" => Some(Self::UniformStepdownNoFlats),
-            "adaptive-cusp-and-detect-flats-waterline" => Some(Self::AdaptiveCuspAndDetectFlats),
-            "uniform-even-stepdown-waterline" => Some(Self::UniformEvenStepdown),
-            "uniform-uneven-stepdown-waterline" => Some(Self::UniformUnevenStepdown),
-            "steep-walls-only-waterline" => Some(Self::SteepWallsOnly),
-            "excluded-slope-band-waterline" => Some(Self::ExcludedSlopeBand),
-            "by-level-climb-waterline" => Some(Self::ByLevelClimb),
-            "by-depth-region-conventional-waterline" => Some(Self::ByDepthRegionConventional),
-            _ => None,
-        }
+    /// 3D surface finishing, gouge-tolerance, lifecycle, and feed-optimization pass modifier.
+    pub enum FinishingPassModifier {
+        WaterlineRampedWithStockAllowance => "waterline-ramped-with-stock-allowance",
+        PositiveGougeTolerance => "positive-gouge-tolerance",
+        LifecyclePregeneratedExtra => "lifecycle-pregenerated-extra",
+        CornerAndConcaveArcPocket => "corner-and-concave-arc-pocket",
+        AggressiveLowPowerCut => "aggressive-low-power-cut",
+        PencilValleyCleanupFromReference => "pencil-valley-cleanup-from-reference",
+        ParallelCrossPassOneWayClimbSlope => "parallel-cross-pass-one-way-climb-slope",
+        ScallopConstantCuspInsideOut => "scallop-constant-cusp-inside-out",
     }
-}
 
-// ── FinishingPassModifier ────────────────────────────────────────────────────────────────────────
-
-/// 3D surface finishing, gouge-tolerance, lifecycle, and feed-optimization pass modifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FinishingPassModifier {
-    WaterlineRampedWithStockAllowance,
-    PositiveGougeTolerance,
-    LifecyclePregeneratedExtra,
-    CornerAndConcaveArcPocket,
-    AggressiveLowPowerCut,
-    PencilValleyCleanupFromReference,
-    ParallelCrossPassOneWayClimbSlope,
-    ScallopConstantCuspInsideOut,
-}
-
-impl StepParam for FinishingPassModifier {
-    const TYPE_NAME: &'static str = "FinishingPassModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "waterline-ramped-with-stock-allowance",
-        "positive-gouge-tolerance",
-        "lifecycle-pregenerated-extra",
-        "corner-and-concave-arc-pocket",
-        "aggressive-low-power-cut",
-        "pencil-valley-cleanup-from-reference",
-        "parallel-cross-pass-one-way-climb-slope",
-        "scallop-constant-cusp-inside-out",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "waterline-ramped-with-stock-allowance" => {
-                Some(Self::WaterlineRampedWithStockAllowance)
-            }
-            "positive-gouge-tolerance" => Some(Self::PositiveGougeTolerance),
-            "lifecycle-pregenerated-extra" => Some(Self::LifecyclePregeneratedExtra),
-            "corner-and-concave-arc-pocket" => Some(Self::CornerAndConcaveArcPocket),
-            "aggressive-low-power-cut" => Some(Self::AggressiveLowPowerCut),
-            "pencil-valley-cleanup-from-reference" => Some(Self::PencilValleyCleanupFromReference),
-            "parallel-cross-pass-one-way-climb-slope" => {
-                Some(Self::ParallelCrossPassOneWayClimbSlope)
-            }
-            "scallop-constant-cusp-inside-out" => Some(Self::ScallopConstantCuspInsideOut),
-            _ => None,
-        }
+    /// 2D pocket outer-boundary, boss, and cavity geometry pass modifier.
+    pub enum PocketBoundaryModifier {
+        ClosedOuterBoundary => "closed-outer-boundary",
+        OpenOuterBoundary => "open-outer-boundary",
+        InsideOutIslandSliver => "inside-out-island-sliver",
+        EnclosedHelicalPocket => "enclosed-helical-pocket",
+        OutsideBossToStock => "outside-boss-to-stock",
+        UndersizedNarrowPocket => "undersized-narrow-pocket",
+        WideInsideOutPocket => "wide-inside-out-pocket",
+        SharpCornerPocket => "sharp-corner-pocket",
     }
-}
 
-// ── PocketBoundaryModifier ───────────────────────────────────────────────────────────────────────
-
-/// 2D pocket outer-boundary, boss, and cavity geometry pass modifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PocketBoundaryModifier {
-    ClosedOuterBoundary,
-    OpenOuterBoundary,
-    InsideOutIslandSliver,
-    EnclosedHelicalPocket,
-    OutsideBossToStock,
-    UndersizedNarrowPocket,
-    WideInsideOutPocket,
-    SharpCornerPocket,
-}
-
-impl StepParam for PocketBoundaryModifier {
-    const TYPE_NAME: &'static str = "PocketBoundaryModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "closed-outer-boundary",
-        "open-outer-boundary",
-        "inside-out-island-sliver",
-        "enclosed-helical-pocket",
-        "outside-boss-to-stock",
-        "undersized-narrow-pocket",
-        "wide-inside-out-pocket",
-        "sharp-corner-pocket",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "closed-outer-boundary" => Some(Self::ClosedOuterBoundary),
-            "open-outer-boundary" => Some(Self::OpenOuterBoundary),
-            "inside-out-island-sliver" => Some(Self::InsideOutIslandSliver),
-            "enclosed-helical-pocket" => Some(Self::EnclosedHelicalPocket),
-            "outside-boss-to-stock" => Some(Self::OutsideBossToStock),
-            "undersized-narrow-pocket" => Some(Self::UndersizedNarrowPocket),
-            "wide-inside-out-pocket" => Some(Self::WideInsideOutPocket),
-            "sharp-corner-pocket" => Some(Self::SharpCornerPocket),
-            _ => None,
-        }
+    /// 2D pocket clearing pattern and adaptive engagement strategy modifier.
+    pub enum PocketStrategyModifier {
+        OpenChannelContourParallel => "open-channel-contour-parallel",
+        OpenChannelZigZag => "open-channel-zig-zag",
+        OpenChannelAdaptive => "open-channel-adaptive",
+        ZigZagAxisAlignedPocket => "zig-zag-axis-aligned-pocket",
+        ZigZagAngledPocket => "zig-zag-angled-pocket",
+        AdaptiveClimbWithChipThinning => "adaptive-climb-with-chip-thinning",
+        AdaptiveConventionalWithoutChipThinning => "adaptive-conventional-without-chip-thinning",
+        AdaptiveBothWaysWithMicroLift => "adaptive-both-ways-with-micro-lift",
     }
-}
 
-// ── PocketStrategyModifier ───────────────────────────────────────────────────────────────────────
-
-/// 2D pocket clearing pattern and adaptive engagement strategy modifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PocketStrategyModifier {
-    OpenChannelContourParallel,
-    OpenChannelZigZag,
-    OpenChannelAdaptive,
-    ZigZagAxisAlignedPocket,
-    ZigZagAngledPocket,
-    AdaptiveClimbWithChipThinning,
-    AdaptiveConventionalWithoutChipThinning,
-    AdaptiveBothWaysWithMicroLift,
-}
-
-impl StepParam for PocketStrategyModifier {
-    const TYPE_NAME: &'static str = "PocketStrategyModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "open-channel-contour-parallel",
-        "open-channel-zig-zag",
-        "open-channel-adaptive",
-        "zig-zag-axis-aligned-pocket",
-        "zig-zag-angled-pocket",
-        "adaptive-climb-with-chip-thinning",
-        "adaptive-conventional-without-chip-thinning",
-        "adaptive-both-ways-with-micro-lift",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "open-channel-contour-parallel" => Some(Self::OpenChannelContourParallel),
-            "open-channel-zig-zag" => Some(Self::OpenChannelZigZag),
-            "open-channel-adaptive" => Some(Self::OpenChannelAdaptive),
-            "zig-zag-axis-aligned-pocket" => Some(Self::ZigZagAxisAlignedPocket),
-            "zig-zag-angled-pocket" => Some(Self::ZigZagAngledPocket),
-            "adaptive-climb-with-chip-thinning" => Some(Self::AdaptiveClimbWithChipThinning),
-            "adaptive-conventional-without-chip-thinning" => {
-                Some(Self::AdaptiveConventionalWithoutChipThinning)
-            }
-            "adaptive-both-ways-with-micro-lift" => Some(Self::AdaptiveBothWaysWithMicroLift),
-            _ => None,
-        }
+    /// 2D pocket wall-finishing, multi-depth retract, rest-machining, and edge-case modifier.
+    pub enum PocketFinishAndRestModifier {
+        PocketWithWallFinishLeadsAndAllowance => "pocket-with-wall-finish-leads-and-allowance",
+        PocketWithoutWallFinish => "pocket-without-wall-finish",
+        EvenStepdownMinimumRetractPocket => "even-stepdown-minimum-retract-pocket",
+        UnevenStepdownFullClearancePocket => "uneven-stepdown-full-clearance-pocket",
+        AnalyticalPreviousToolRestPocket => "analytical-previous-tool-rest-pocket",
+        EmptySelectionPocket => "empty-selection-pocket",
+        OversizedStepoverPocket => "oversized-stepover-pocket",
     }
-}
 
-// ── PocketFinishAndRestModifier ──────────────────────────────────────────────────────────────────
-
-/// 2D pocket wall-finishing, multi-depth retract, rest-machining, and edge-case modifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PocketFinishAndRestModifier {
-    PocketWithWallFinishLeadsAndAllowance,
-    PocketWithoutWallFinish,
-    EvenStepdownMinimumRetractPocket,
-    UnevenStepdownFullClearancePocket,
-    AnalyticalPreviousToolRestPocket,
-    EmptySelectionPocket,
-    OversizedStepoverPocket,
-}
-
-impl StepParam for PocketFinishAndRestModifier {
-    const TYPE_NAME: &'static str = "PocketFinishAndRestModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "pocket-with-wall-finish-leads-and-allowance",
-        "pocket-without-wall-finish",
-        "even-stepdown-minimum-retract-pocket",
-        "uneven-stepdown-full-clearance-pocket",
-        "analytical-previous-tool-rest-pocket",
-        "empty-selection-pocket",
-        "oversized-stepover-pocket",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "pocket-with-wall-finish-leads-and-allowance" => {
-                Some(Self::PocketWithWallFinishLeadsAndAllowance)
-            }
-            "pocket-without-wall-finish" => Some(Self::PocketWithoutWallFinish),
-            "even-stepdown-minimum-retract-pocket" => Some(Self::EvenStepdownMinimumRetractPocket),
-            "uneven-stepdown-full-clearance-pocket" => {
-                Some(Self::UnevenStepdownFullClearancePocket)
-            }
-            "analytical-previous-tool-rest-pocket" => Some(Self::AnalyticalPreviousToolRestPocket),
-            "empty-selection-pocket" => Some(Self::EmptySelectionPocket),
-            "oversized-stepover-pocket" => Some(Self::OversizedStepoverPocket),
-            _ => None,
-        }
+    /// 2D contour profile, seam-tab, open-chain extension, and stock-to-leave/rest pass modifier.
+    pub enum ContourAndAllowanceModifier {
+        RadialStockToLeave => "radial-stock-to-leave",
+        RestMachiningFromPrevious => "rest-machining-from-previous",
+        OpenChainTangentialExtension => "open-chain-tangential-extension",
+        ClipToStockBounds => "clip-to-stock-bounds",
+        OuterPerimeterProfile => "outer-perimeter-profile",
+        RoughingAndFinishingPasses => "roughing-and-finishing-passes",
+        AutomaticSeamTabs => "automatic-seam-tabs",
+        AcuteCornerContour => "acute-corner-contour",
     }
-}
 
-// ── ContourAndAllowanceModifier ──────────────────────────────────────────────────────────────────
-
-/// 2D contour profile, seam-tab, open-chain extension, and stock-to-leave/rest pass modifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContourAndAllowanceModifier {
-    RadialStockToLeave,
-    RestMachiningFromPrevious,
-    OpenChainTangentialExtension,
-    ClipToStockBounds,
-    OuterPerimeterProfile,
-    RoughingAndFinishingPasses,
-    AutomaticSeamTabs,
-    AcuteCornerContour,
-}
-
-impl StepParam for ContourAndAllowanceModifier {
-    const TYPE_NAME: &'static str = "ContourAndAllowanceModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "radial-stock-to-leave",
-        "rest-machining-from-previous",
-        "open-chain-tangential-extension",
-        "clip-to-stock-bounds",
-        "outer-perimeter-profile",
-        "roughing-and-finishing-passes",
-        "automatic-seam-tabs",
-        "acute-corner-contour",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "radial-stock-to-leave" => Some(Self::RadialStockToLeave),
-            "rest-machining-from-previous" => Some(Self::RestMachiningFromPrevious),
-            "open-chain-tangential-extension" => Some(Self::OpenChainTangentialExtension),
-            "clip-to-stock-bounds" => Some(Self::ClipToStockBounds),
-            "outer-perimeter-profile" => Some(Self::OuterPerimeterProfile),
-            "roughing-and-finishing-passes" => Some(Self::RoughingAndFinishingPasses),
-            "automatic-seam-tabs" => Some(Self::AutomaticSeamTabs),
-            "acute-corner-contour" => Some(Self::AcuteCornerContour),
-            _ => None,
-        }
+    /// V-Carve clearing/inlay, fixture-avoidance clearance, and setup/post pocket region modifier.
+    pub enum VCarveAndSetupRegionModifier {
+        FixtureAvoidanceClearance => "fixture-avoidance-clearance",
+        TwoStageFlatClearing => "two-stage-flat-clearing",
+        MaleInlayPlug => "male-inlay-plug",
+        SharedFacePocketRegion => "shared-face-pocket-region",
+        TwoZoneAcrossStockPockets => "two-zone-across-stock-pockets",
+        CentralThroughCutPocket => "central-through-cut-pocket",
     }
-}
 
-// ── VCarveAndSetupRegionModifier ─────────────────────────────────────────────────────────────────
-
-/// V-Carve clearing/inlay, fixture-avoidance clearance, and setup/post pocket region modifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VCarveAndSetupRegionModifier {
-    FixtureAvoidanceClearance,
-    TwoStageFlatClearing,
-    MaleInlayPlug,
-    SharedFacePocketRegion,
-    TwoZoneAcrossStockPockets,
-    CentralThroughCutPocket,
-}
-
-impl StepParam for VCarveAndSetupRegionModifier {
-    const TYPE_NAME: &'static str = "VCarveAndSetupRegionModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "fixture-avoidance-clearance",
-        "two-stage-flat-clearing",
-        "male-inlay-plug",
-        "shared-face-pocket-region",
-        "two-zone-across-stock-pockets",
-        "central-through-cut-pocket",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "fixture-avoidance-clearance" => Some(Self::FixtureAvoidanceClearance),
-            "two-stage-flat-clearing" => Some(Self::TwoStageFlatClearing),
-            "male-inlay-plug" => Some(Self::MaleInlayPlug),
-            "shared-face-pocket-region" => Some(Self::SharedFacePocketRegion),
-            "two-zone-across-stock-pockets" => Some(Self::TwoZoneAcrossStockPockets),
-            "central-through-cut-pocket" => Some(Self::CentralThroughCutPocket),
-            _ => None,
-        }
+    /// Drilling, helical boring, and helical thread-milling pass modifier.
+    pub enum DrillingThreadingModifier {
+        DeepPeckBreakthrough => "deep-peck-breakthrough",
+        ChipBreakingBreakthrough => "chip-breaking-breakthrough",
+        InnerArcFeedAndChipClear => "inner-arc-feed-and-chip-clear",
+        CenterlineFeedCompensation => "centerline-feed-compensation",
+        PilotHoleThroughPlate => "pilot-hole-through-plate",
+        PreDrilledInternalThread => "pre-drilled-internal-thread",
+        ThreadMillFaultTarget => "thread-mill-fault-target",
+        LeftHandMultiPassSpringMetricThread => "left-hand-multi-pass-spring-metric-thread",
     }
-}
 
-// ── DrillingThreadingModifier ────────────────────────────────────────────────────────────────────
-
-/// Drilling, helical boring, and helical thread-milling pass modifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DrillingThreadingModifier {
-    DeepPeckBreakthrough,
-    ChipBreakingBreakthrough,
-    InnerArcFeedAndChipClear,
-    CenterlineFeedCompensation,
-    PilotHoleThroughPlate,
-    PreDrilledInternalThread,
-    ThreadMillFaultTarget,
-    LeftHandMultiPassSpringMetricThread,
-}
-
-impl StepParam for DrillingThreadingModifier {
-    const TYPE_NAME: &'static str = "DrillingThreadingModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "deep-peck-breakthrough",
-        "chip-breaking-breakthrough",
-        "inner-arc-feed-and-chip-clear",
-        "centerline-feed-compensation",
-        "pilot-hole-through-plate",
-        "pre-drilled-internal-thread",
-        "thread-mill-fault-target",
-        "left-hand-multi-pass-spring-metric-thread",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "deep-peck-breakthrough" => Some(Self::DeepPeckBreakthrough),
-            "chip-breaking-breakthrough" => Some(Self::ChipBreakingBreakthrough),
-            "inner-arc-feed-and-chip-clear" => Some(Self::InnerArcFeedAndChipClear),
-            "centerline-feed-compensation" => Some(Self::CenterlineFeedCompensation),
-            "pilot-hole-through-plate" => Some(Self::PilotHoleThroughPlate),
-            "pre-drilled-internal-thread" => Some(Self::PreDrilledInternalThread),
-            "thread-mill-fault-target" => Some(Self::ThreadMillFaultTarget),
-            "left-hand-multi-pass-spring-metric-thread" => {
-                Some(Self::LeftHandMultiPassSpringMetricThread)
-            }
-            _ => None,
-        }
+    /// 3D edge deburring, lollipop neck clearance, and open/back-chamfer undercut pass modifier.
+    pub enum UndercutDeburrModifier {
+        ShelfWallClearance => "shelf-wall-clearance",
+        OpenEndedUndercut => "open-ended-undercut",
+        UndersideBackChamfer => "underside-back-chamfer",
+        AutoDetectSharpUpperEdges => "auto-detect-sharp-upper-edges",
+        PositiveNeckClearance => "positive-neck-clearance",
+        MissingPreslotUndercut => "missing-preslot-undercut",
+        MultiPassSpringDeburrExtensions => "multi-pass-spring-deburr-extensions",
+        CuspDrivenUndercutLeadoutClearance => "cusp-driven-undercut-leadout-clearance",
     }
-}
 
-// ── UndercutDeburrModifier ───────────────────────────────────────────────────────────────────────
-
-/// 3D edge deburring, lollipop neck clearance, and open/back-chamfer undercut pass modifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UndercutDeburrModifier {
-    ShelfWallClearance,
-    OpenEndedUndercut,
-    UndersideBackChamfer,
-    AutoDetectSharpUpperEdges,
-    PositiveNeckClearance,
-    MissingPreslotUndercut,
-    MultiPassSpringDeburrExtensions,
-    CuspDrivenUndercutLeadoutClearance,
-}
-
-impl StepParam for UndercutDeburrModifier {
-    const TYPE_NAME: &'static str = "UndercutDeburrModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "shelf-wall-clearance",
-        "open-ended-undercut",
-        "underside-back-chamfer",
-        "auto-detect-sharp-upper-edges",
-        "positive-neck-clearance",
-        "missing-preslot-undercut",
-        "multi-pass-spring-deburr-extensions",
-        "cusp-driven-undercut-leadout-clearance",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "shelf-wall-clearance" => Some(Self::ShelfWallClearance),
-            "open-ended-undercut" => Some(Self::OpenEndedUndercut),
-            "underside-back-chamfer" => Some(Self::UndersideBackChamfer),
-            "auto-detect-sharp-upper-edges" => Some(Self::AutoDetectSharpUpperEdges),
-            "positive-neck-clearance" => Some(Self::PositiveNeckClearance),
-            "missing-preslot-undercut" => Some(Self::MissingPreslotUndercut),
-            "multi-pass-spring-deburr-extensions" => Some(Self::MultiPassSpringDeburrExtensions),
-            "cusp-driven-undercut-leadout-clearance" => {
-                Some(Self::CuspDrivenUndercutLeadoutClearance)
-            }
-            _ => None,
-        }
+    /// T-slot, keyway, side-groove, and external dovetail undercut pass modifier.
+    pub enum GrooveAndDovetailModifier {
+        OverhangingRoofTslotUndercut => "overhanging-roof-tslot-undercut",
+        KeywayEntryBoreCenter => "keyway-entry-bore-center",
+        SideGrooveUndercut => "side-groove-undercut",
+        ExternalDovetailRail => "external-dovetail-rail",
     }
-}
 
-// ── GrooveAndDovetailModifier ────────────────────────────────────────────────────────────────────
-
-/// T-slot, keyway, side-groove, and external dovetail undercut pass modifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GrooveAndDovetailModifier {
-    OverhangingRoofTslotUndercut,
-    KeywayEntryBoreCenter,
-    SideGrooveUndercut,
-    ExternalDovetailRail,
-}
-
-impl StepParam for GrooveAndDovetailModifier {
-    const TYPE_NAME: &'static str = "GrooveAndDovetailModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "overhanging-roof-tslot-undercut",
-        "keyway-entry-bore-center",
-        "side-groove-undercut",
-        "external-dovetail-rail",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "overhanging-roof-tslot-undercut" => Some(Self::OverhangingRoofTslotUndercut),
-            "keyway-entry-bore-center" => Some(Self::KeywayEntryBoreCenter),
-            "side-groove-undercut" => Some(Self::SideGrooveUndercut),
-            "external-dovetail-rail" => Some(Self::ExternalDovetailRail),
-            _ => None,
-        }
+    /// Indexed 3+1 rotary angle, axial sector, multi-flat, and turning metrology pass modifier.
+    pub enum RotaryIndexedModifier {
+        ExplicitAxialSectorTowardChuck => "explicit-axial-sector-toward-chuck",
+        IndexedInitialAngle => "indexed-initial-angle",
+        IndexedRestCarryoverAngle => "indexed-rest-carryover-angle",
+        InvertedAngularSpan => "inverted-angular-span",
+        IndexedFourShaftFlats => "indexed-four-shaft-flats",
+        IndexedOpenFlatPreservingStubs => "indexed-open-flat-preserving-stubs",
+        RotaryTurningMetrology => "rotary-turning-metrology",
     }
-}
 
-// ── RotaryIndexedModifier ────────────────────────────────────────────────────────────────────────
-
-/// Indexed 3+1 rotary angle, axial sector, multi-flat, and turning metrology pass modifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RotaryIndexedModifier {
-    ExplicitAxialSectorTowardChuck,
-    IndexedInitialAngle,
-    IndexedRestCarryoverAngle,
-    InvertedAngularSpan,
-    IndexedFourShaftFlats,
-    IndexedOpenFlatPreservingStubs,
-    RotaryTurningMetrology,
-}
-
-impl StepParam for RotaryIndexedModifier {
-    const TYPE_NAME: &'static str = "RotaryIndexedModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "explicit-axial-sector-toward-chuck",
-        "indexed-initial-angle",
-        "indexed-rest-carryover-angle",
-        "inverted-angular-span",
-        "indexed-four-shaft-flats",
-        "indexed-open-flat-preserving-stubs",
-        "rotary-turning-metrology",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "explicit-axial-sector-toward-chuck" => Some(Self::ExplicitAxialSectorTowardChuck),
-            "indexed-initial-angle" => Some(Self::IndexedInitialAngle),
-            "indexed-rest-carryover-angle" => Some(Self::IndexedRestCarryoverAngle),
-            "inverted-angular-span" => Some(Self::InvertedAngularSpan),
-            "indexed-four-shaft-flats" => Some(Self::IndexedFourShaftFlats),
-            "indexed-open-flat-preserving-stubs" => Some(Self::IndexedOpenFlatPreservingStubs),
-            "rotary-turning-metrology" => Some(Self::RotaryTurningMetrology),
-            _ => None,
-        }
+    /// Continuous 4th-axis wrapped, cusp-height, and eccentric rotary pass modifier.
+    pub enum RotaryWrappedModifier {
+        WrappedChuckIntrusion => "wrapped-chuck-intrusion",
+        WrappedCylindricalPocket => "wrapped-cylindrical-pocket",
+        Over360WrappedContour => "over-360-wrapped-contour",
+        CuspHeightRotaryFinishing => "cusp-height-rotary-finishing",
+        EccentricMultiDepthRoughing => "eccentric-multi-depth-roughing",
+        EccentricAutoTiltFinishing => "eccentric-auto-tilt-finishing",
+        WrappedCylindricalSketchPocket => "wrapped-cylindrical-sketch-pocket",
     }
-}
 
-// ── RotaryWrappedModifier ────────────────────────────────────────────────────────────────────────
-
-/// Continuous 4th-axis wrapped, cusp-height, and eccentric rotary pass modifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RotaryWrappedModifier {
-    WrappedChuckIntrusion,
-    WrappedCylindricalPocket,
-    Over360WrappedContour,
-    CuspHeightRotaryFinishing,
-    EccentricMultiDepthRoughing,
-    EccentricAutoTiltFinishing,
-    WrappedCylindricalSketchPocket,
-}
-
-impl StepParam for RotaryWrappedModifier {
-    const TYPE_NAME: &'static str = "RotaryWrappedModifier";
-    const VARIANTS: &'static [&'static str] = &[
-        "wrapped-chuck-intrusion",
-        "wrapped-cylindrical-pocket",
-        "over-360-wrapped-contour",
-        "cusp-height-rotary-finishing",
-        "eccentric-multi-depth-roughing",
-        "eccentric-auto-tilt-finishing",
-        "wrapped-cylindrical-sketch-pocket",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "wrapped-chuck-intrusion" => Some(Self::WrappedChuckIntrusion),
-            "wrapped-cylindrical-pocket" => Some(Self::WrappedCylindricalPocket),
-            "over-360-wrapped-contour" => Some(Self::Over360WrappedContour),
-            "cusp-height-rotary-finishing" => Some(Self::CuspHeightRotaryFinishing),
-            "eccentric-multi-depth-roughing" => Some(Self::EccentricMultiDepthRoughing),
-            "eccentric-auto-tilt-finishing" => Some(Self::EccentricAutoTiltFinishing),
-            "wrapped-cylindrical-sketch-pocket" => Some(Self::WrappedCylindricalSketchPocket),
-            _ => None,
-        }
+    /// Closed-cavity Z entry mode selected by contextual 2D pocket operation steps.
+    pub enum CavityEntryMode {
+        LinearRamp => "linear-ramp",
+        DirectPlunge => "direct-plunge",
+        PreDrilled => "pre-drilled",
+        NarrowSlotHelicalFallback => "narrow-slot-helical-fallback",
     }
-}
 
-// ── CavityEntryMode ──────────────────────────────────────────────────────────────────────────────
-
-/// Closed-cavity Z entry mode selected by contextual 2D pocket operation steps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CavityEntryMode {
-    LinearRamp,
-    DirectPlunge,
-    PreDrilled,
-    NarrowSlotHelicalFallback,
-}
-
-impl StepParam for CavityEntryMode {
-    const TYPE_NAME: &'static str = "CavityEntryMode";
-    const VARIANTS: &'static [&'static str] = &[
-        "linear-ramp",
-        "direct-plunge",
-        "pre-drilled",
-        "narrow-slot-helical-fallback",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "linear-ramp" => Some(Self::LinearRamp),
-            "direct-plunge" => Some(Self::DirectPlunge),
-            "pre-drilled" => Some(Self::PreDrilled),
-            "narrow-slot-helical-fallback" => Some(Self::NarrowSlotHelicalFallback),
-            _ => None,
-        }
+    /// Workholding fixture preset attached to the active contextual setup.
+    pub enum FixturePreset {
+        WorkholdingClampOverlappingCut => "workholding-clamp-overlapping-cut",
+        WorkholdingClampWithClearance => "workholding-clamp-with-clearance",
+        SpoilboardWithAllowedOvercut => "spoilboard-with-allowed-overcut",
+        RotaryChuckKeepout => "rotary-chuck-keepout",
+        RotaryChuckAndTailstock => "rotary-chuck-and-tailstock",
+        BridgeToeClampAcrossRapids => "bridge-toe-clamp-across-rapids",
+        TopSideIndexedClamp => "top-side-indexed-clamp",
     }
-}
-
-// ── FixturePreset ────────────────────────────────────────────────────────────────────────────────
-
-/// Workholding fixture preset attached to the active contextual setup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FixturePreset {
-    WorkholdingClampOverlappingCut,
-    WorkholdingClampWithClearance,
-    SpoilboardWithAllowedOvercut,
-    RotaryChuckKeepout,
-    RotaryChuckAndTailstock,
-    BridgeToeClampAcrossRapids,
-    TopSideIndexedClamp,
 }
 
 impl FixturePreset {
@@ -1227,42 +531,15 @@ impl FixturePreset {
     }
 }
 
-impl StepParam for FixturePreset {
-    const TYPE_NAME: &'static str = "FixturePreset";
-    const VARIANTS: &'static [&'static str] = &[
-        "workholding-clamp-overlapping-cut",
-        "workholding-clamp-with-clearance",
-        "spoilboard-with-allowed-overcut",
-        "rotary-chuck-keepout",
-        "rotary-chuck-and-tailstock",
-        "bridge-toe-clamp-across-rapids",
-        "top-side-indexed-clamp",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "workholding-clamp-overlapping-cut" => Some(Self::WorkholdingClampOverlappingCut),
-            "workholding-clamp-with-clearance" => Some(Self::WorkholdingClampWithClearance),
-            "spoilboard-with-allowed-overcut" => Some(Self::SpoilboardWithAllowedOvercut),
-            "rotary-chuck-keepout" => Some(Self::RotaryChuckKeepout),
-            "rotary-chuck-and-tailstock" => Some(Self::RotaryChuckAndTailstock),
-            "bridge-toe-clamp-across-rapids" => Some(Self::BridgeToeClampAcrossRapids),
-            "top-side-indexed-clamp" => Some(Self::TopSideIndexedClamp),
-            _ => None,
-        }
+define_step_param! {
+    /// Reusable or operation-scoped keep-out region preset attached to the active contextual setup.
+    pub enum KeepoutPreset {
+        PositiveClearanceReusable => "positive-clearance-reusable",
+        BareReusable => "bare-reusable",
+        FullMachiningArea => "full-machining-area",
+        RotaryAxialCenterBand => "rotary-axial-center-band",
+        SketchedPartialAvoidance => "sketched-partial-avoidance",
     }
-}
-
-// ── KeepoutPreset ────────────────────────────────────────────────────────────────────────────────
-
-/// Reusable or operation-scoped keep-out region preset attached to the active contextual setup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeepoutPreset {
-    PositiveClearanceReusable,
-    BareReusable,
-    FullMachiningArea,
-    RotaryAxialCenterBand,
-    SketchedPartialAvoidance,
 }
 
 impl KeepoutPreset {
@@ -1278,37 +555,14 @@ impl KeepoutPreset {
     }
 }
 
-impl StepParam for KeepoutPreset {
-    const TYPE_NAME: &'static str = "KeepoutPreset";
-    const VARIANTS: &'static [&'static str] = &[
-        "positive-clearance-reusable",
-        "bare-reusable",
-        "full-machining-area",
-        "rotary-axial-center-band",
-        "sketched-partial-avoidance",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "positive-clearance-reusable" => Some(Self::PositiveClearanceReusable),
-            "bare-reusable" => Some(Self::BareReusable),
-            "full-machining-area" => Some(Self::FullMachiningArea),
-            "rotary-axial-center-band" => Some(Self::RotaryAxialCenterBand),
-            "sketched-partial-avoidance" => Some(Self::SketchedPartialAvoidance),
-            _ => None,
-        }
+define_step_param! {
+    /// Semantic machine profile equivalence class targeted by contextual setup/post scenarios.
+    pub enum MachineClass {
+        AtcCapable => "atc-capable",
+        SplitByTool => "split-by-tool",
+        FourAxisRotary => "4-axis-rotary",
+        CompactTravelLimit => "compact-travel-limit",
     }
-}
-
-// ── MachineClass ─────────────────────────────────────────────────────────────────────────────────
-
-/// Semantic machine profile equivalence class targeted by contextual setup/post scenarios.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MachineClass {
-    AtcCapable,
-    SplitByTool,
-    FourAxisRotary,
-    CompactTravelLimit,
 }
 
 impl MachineClass {
@@ -1323,36 +577,15 @@ impl MachineClass {
     }
 }
 
-impl StepParam for MachineClass {
-    const TYPE_NAME: &'static str = "MachineClass";
-    const VARIANTS: &'static [&'static str] = &[
-        "atc-capable",
-        "split-by-tool",
-        "4-axis-rotary",
-        "compact-travel-limit",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "atc-capable" => Some(Self::AtcCapable),
-            "split-by-tool" => Some(Self::SplitByTool),
-            "4-axis-rotary" => Some(Self::FourAxisRotary),
-            "compact-travel-limit" => Some(Self::CompactTravelLimit),
-            _ => None,
-        }
+define_step_param! {
+    /// Intentional machining fault mode injected on the active contextual operation for simulation
+    /// crash/gouge verification.
+    pub enum SimFaultMode {
+        RapidBelowStockTop => "rapid-below-stock-top",
+        OverTolerancePartGouge => "over-tolerance-part-gouge",
+        ShortStickoutDeepPocket => "short-stickout-deep-pocket",
+        ExceedingFluteDepth => "exceeding-flute-depth",
     }
-}
-
-// ── SimFaultMode ─────────────────────────────────────────────────────────────────────────────────
-
-/// Intentional machining fault mode injected on the active contextual operation for simulation
-/// crash/gouge verification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SimFaultMode {
-    RapidBelowStockTop,
-    OverTolerancePartGouge,
-    ShortStickoutDeepPocket,
-    ExceedingFluteDepth,
 }
 
 impl SimFaultMode {
@@ -1363,26 +596,6 @@ impl SimFaultMode {
             Self::OverTolerancePartGouge => ContextFaultSpec::OverTolerancePartGouge,
             Self::ShortStickoutDeepPocket => ContextFaultSpec::ShortStickoutDeepPocket,
             Self::ExceedingFluteDepth => ContextFaultSpec::ExceedingFluteDepth,
-        }
-    }
-}
-
-impl StepParam for SimFaultMode {
-    const TYPE_NAME: &'static str = "SimFaultMode";
-    const VARIANTS: &'static [&'static str] = &[
-        "rapid-below-stock-top",
-        "over-tolerance-part-gouge",
-        "short-stickout-deep-pocket",
-        "exceeding-flute-depth",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "rapid-below-stock-top" => Some(Self::RapidBelowStockTop),
-            "over-tolerance-part-gouge" => Some(Self::OverTolerancePartGouge),
-            "short-stickout-deep-pocket" => Some(Self::ShortStickoutDeepPocket),
-            "exceeding-flute-depth" => Some(Self::ExceedingFluteDepth),
-            _ => None,
         }
     }
 }

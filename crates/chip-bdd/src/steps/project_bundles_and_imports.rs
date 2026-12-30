@@ -398,18 +398,8 @@ fn given_fusion_json_tool_library(world: &mut BddWorld) -> Result<(), StepError>
 }
 
 fn when_open_authentic_legacy_projects(world: &mut BddWorld) -> Result<(), StepError> {
-    let v1_path = world
-        .project_state
-        .p44_m4
-        .legacy_v1_path
-        .clone()
-        .ok_or_else(|| StepError::MissingState("legacy_v1_path".to_string()))?;
-    let v2_path = world
-        .project_state
-        .p44_m4
-        .legacy_v2_path
-        .clone()
-        .ok_or_else(|| StepError::MissingState("legacy_v2_path".to_string()))?;
+    let v1_path = require_state!(world.project_state.p44_m4.legacy_v1_path.clone());
+    let v2_path = require_state!(world.project_state.p44_m4.legacy_v2_path.clone());
     let out_v1 = world.driver.open_project_file(&v1_path)?;
     let out_v2 = world.driver.open_project_file(&v2_path)?;
     world.mark_driver_exercised();
@@ -453,53 +443,37 @@ fn then_authentic_legacy_versions_upgrade_losslessly(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let st = &world.project_state.p44_m4;
-    let p1 = st
-        .legacy_v1_loaded
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("legacy_v1_loaded".to_string()))?;
-    let p2 = st
-        .legacy_v2_loaded
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("legacy_v2_loaded".to_string()))?;
+    let p1 = require_state!(st.legacy_v1_loaded.as_ref(), "legacy_v1_loaded");
+    let p2 = require_state!(st.legacy_v2_loaded.as_ref(), "legacy_v2_loaded");
 
     for (label, proj, exp_setup_id, exp_op_id, exp_tool_id) in [
         ("schema v1", p1, "setup_v1", "op_v1_contour", "t_v1_flat6"),
         ("schema v2", p2, "setup_v2", "op_v2_pocket", "t_v2_flat8"),
     ] {
-        if proj.schema_version != ProjectDocument::CURRENT_SCHEMA_VERSION {
-            return Err(StepError::Assertion(format!(
-                "{label} did not migrate to schema_version {}, got {}",
-                ProjectDocument::CURRENT_SCHEMA_VERSION,
-                proj.schema_version
-            )));
-        }
-        if proj.setups.len() != 1 || proj.setups[0].id != exp_setup_id {
-            return Err(StepError::Assertion(format!(
-                "{label} lost setup '{exp_setup_id}': {:?}",
-                proj.setups
-            )));
-        }
-        if proj.setups[0].operations.len() != 1 || proj.setups[0].operations[0].id != exp_op_id {
-            return Err(StepError::Assertion(format!(
-                "{label} lost operation '{exp_op_id}'"
-            )));
-        }
-        if !proj.tools.iter().any(|t| t.id.0 == exp_tool_id) {
-            return Err(StepError::Assertion(format!(
-                "{label} lost tool '{exp_tool_id}'"
-            )));
-        }
+        ensure_step!(
+            proj.schema_version == ProjectDocument::CURRENT_SCHEMA_VERSION,
+            "{label} did not migrate to schema_version {}, got {}",
+            ProjectDocument::CURRENT_SCHEMA_VERSION,
+            proj.schema_version
+        );
+        ensure_step!(
+            proj.setups.len() == 1 && proj.setups[0].id == exp_setup_id,
+            "{label} lost setup '{exp_setup_id}': {:?}",
+            proj.setups
+        );
+        ensure_step!(
+            proj.setups[0].operations.len() == 1 && proj.setups[0].operations[0].id == exp_op_id,
+            "{label} lost operation '{exp_op_id}'"
+        );
+        ensure_step!(
+            proj.tools.iter().any(|t| t.id.0 == exp_tool_id),
+            "{label} lost tool '{exp_tool_id}'"
+        );
     }
 
     // Verify authentic v1 legacy `center_xy` circle geometry survived lossless migration!
-    let sk = p1
-        .sketches
-        .first()
-        .ok_or_else(|| StepError::Assertion("legacy v1 sketch missing".to_string()))?;
-    let circle_ent = sk
-        .entities
-        .first()
-        .ok_or_else(|| StepError::Assertion("legacy v1 circle entity missing".to_string()))?;
+    let sk = require_step!(p1.sketches.first(), "legacy v1 sketch missing");
+    let circle_ent = require_step!(sk.entities.first(), "legacy v1 circle entity missing");
     match &circle_ent.entity {
         SketchEntity::Circle {
             center_x,
@@ -512,14 +486,12 @@ fn then_authentic_legacy_versions_upgrade_losslessly(
             } else {
                 (center_x.value_mm, center_y.value_mm)
             };
-            if (actual_x - st.legacy_v1_circle_center[0]).abs() > 0.01
-                || (actual_y - st.legacy_v1_circle_center[1]).abs() > 0.01
-            {
-                return Err(StepError::Assertion(format!(
-                    "legacy v1 circle center ({actual_x:.2}, {actual_y:.2}) differs from expected {:?}",
-                    st.legacy_v1_circle_center
-                )));
-            }
+            ensure_step!(
+                (actual_x - st.legacy_v1_circle_center[0]).abs() <= 0.01
+                    && (actual_y - st.legacy_v1_circle_center[1]).abs() <= 0.01,
+                "legacy v1 circle center ({actual_x:.2}, {actual_y:.2}) differs from expected {:?}",
+                st.legacy_v1_circle_center
+            );
         }
         other => {
             return Err(StepError::Assertion(format!(
@@ -535,13 +507,11 @@ fn then_fusion_json_preserves_dimensions_presets_holder(
 ) -> Result<(), StepError> {
     let (tool, exp_dia, exp_stickout, exp_rpm) = {
         let st = &world.project_state.p44_m4;
-        let report = st
-            .fusion_json_report
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("fusion_json_report".to_string()))?;
-        let tool = report.library.tools.first().cloned().ok_or_else(|| {
-            StepError::Assertion("plain JSON Fusion import produced 0 tools".into())
-        })?;
+        let report = require_state!(st.fusion_json_report.as_ref(), "fusion_json_report");
+        let tool = require_step!(
+            report.library.tools.first().cloned(),
+            "plain JSON Fusion import produced 0 tools"
+        );
         (
             tool,
             st.fusion_json_expected_dia_mm,
@@ -582,38 +552,40 @@ fn then_fusion_json_preserves_dimensions_presets_holder(
         prof.holder_steps.len().to_string(),
     );
 
-    if (prof.cutting_diameter_mm - exp_dia).abs() > 0.02 {
-        return Err(StepError::Assertion(format!(
-            "imported JSON tool diameter {:.3} mm differs from expected {exp_dia:.3} mm",
-            prof.cutting_diameter_mm
-        )));
-    }
-    if (prof.stickout_length_mm - exp_stickout).abs() > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "imported JSON tool holder stickout {:.3} mm differs from expected {exp_stickout:.3} mm",
-            prof.stickout_length_mm
-        )));
-    }
-    if prof.holder_nut_diameter_mm <= prof.cutting_diameter_mm
-        || prof.holder_body_diameter_mm <= prof.holder_nut_diameter_mm
-        || prof.holder_steps.is_empty()
-    {
-        return Err(StepError::Assertion(format!(
-            "imported JSON tool holder envelope invalid: nut_d={:.2}, body_d={:.2}, steps={}",
-            prof.holder_nut_diameter_mm,
-            prof.holder_body_diameter_mm,
-            prof.holder_steps.len()
-        )));
-    }
-    let preset = tool.presets.first().ok_or_else(|| {
-        StepError::Assertion("imported JSON tool missing cutting preset".to_string())
-    })?;
-    if (preset.spindle_rpm - exp_rpm).abs() > 1.0 {
-        return Err(StepError::Assertion(format!(
-            "imported JSON preset RPM {:.1} differs from expected {exp_rpm:.1}",
-            preset.spindle_rpm
-        )));
-    }
+    ensure_approx_eq!(
+        prof.cutting_diameter_mm,
+        exp_dia,
+        0.02,
+        "imported JSON tool diameter {:.3} mm differs from expected {exp_dia:.3} mm",
+        prof.cutting_diameter_mm
+    );
+    ensure_approx_eq!(
+        prof.stickout_length_mm,
+        exp_stickout,
+        0.05,
+        "imported JSON tool holder stickout {:.3} mm differs from expected {exp_stickout:.3} mm",
+        prof.stickout_length_mm
+    );
+    ensure_step!(
+        prof.holder_nut_diameter_mm > prof.cutting_diameter_mm
+            && prof.holder_body_diameter_mm > prof.holder_nut_diameter_mm
+            && !prof.holder_steps.is_empty(),
+        "imported JSON tool holder envelope invalid: nut_d={:.2}, body_d={:.2}, steps={}",
+        prof.holder_nut_diameter_mm,
+        prof.holder_body_diameter_mm,
+        prof.holder_steps.len()
+    );
+    let preset = require_step!(
+        tool.presets.first(),
+        "imported JSON tool missing cutting preset"
+    );
+    ensure_approx_eq!(
+        preset.spindle_rpm,
+        exp_rpm,
+        1.0,
+        "imported JSON preset RPM {:.1} differs from expected {exp_rpm:.1}",
+        preset.spindle_rpm
+    );
     Ok(())
 }
 
@@ -678,12 +650,7 @@ fn given_invalid_chipz_unpack_bundle(
 }
 
 fn when_attempt_unpack_single_portable_bundle(world: &mut BddWorld) -> Result<(), StepError> {
-    let (_, bundle_path) = world
-        .project_state
-        .p44_m4
-        .pending_unpack_fault
-        .clone()
-        .ok_or_else(|| StepError::MissingState("pending_unpack_fault".to_string()))?;
+    let (_, bundle_path) = require_state!(world.project_state.p44_m4.pending_unpack_fault.clone());
     let out_dir = alloc_p44_temp_dir(world, "p45_chipz_unpack_out")?;
     let res = world
         .driver
@@ -779,12 +746,7 @@ fn given_invalid_chipz_pack_project(
 }
 
 fn when_attempt_pack_single_portable_bundle(world: &mut BddWorld) -> Result<(), StepError> {
-    let (_, proj_path) = world
-        .project_state
-        .p44_m4
-        .pending_pack_fault
-        .clone()
-        .ok_or_else(|| StepError::MissingState("pending_pack_fault".to_string()))?;
+    let (_, proj_path) = require_state!(world.project_state.p44_m4.pending_pack_fault.clone());
     let out_dir = alloc_p44_temp_dir(world, "p45_chipz_pack_out")?;
     let res = world
         .driver
@@ -821,39 +783,32 @@ pub fn verify_bundle_security_rejection(
     expected_kind: DriverBundleErrorKind,
     label: &str,
 ) -> Result<(), StepError> {
-    let err = err.ok_or_else(|| {
-        StepError::Assertion(format!(
-            "expected {label} to fail with {expected_kind:?}, but it succeeded"
-        ))
-    })?;
-    if err.kind != expected_kind {
-        return Err(StepError::Assertion(format!(
-            "expected {label} to reject with {expected_kind:?}, got {:?} ('{}')",
-            err.kind, err.message
-        )));
-    }
-    if err.message.trim().is_empty() {
-        return Err(StepError::Assertion(format!(
-            "{label} rejection returned an empty diagnostic message"
-        )));
-    }
+    let err = require_step!(
+        err,
+        "expected {label} to fail with {expected_kind:?}, but it succeeded"
+    );
+    ensure_step!(
+        err.kind == expected_kind,
+        "expected {label} to reject with {expected_kind:?}, got {:?} ('{}')",
+        err.kind,
+        err.message
+    );
+    ensure_step!(
+        !err.message.trim().is_empty(),
+        "{label} rejection returned an empty diagnostic message"
+    );
     Ok(())
 }
 
 fn when_pack_and_unpack_external_asset_with_permission(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let (fault, external_proj) = world
-        .project_state
-        .p44_m4
-        .pending_pack_fault
-        .clone()
-        .ok_or_else(|| StepError::MissingState("pending_pack_fault".to_string()))?;
-    if fault != ChipzPackFault::ExternalAsset {
-        return Err(StepError::Assertion(format!(
-            "expected ExternalAsset pack fault for opt-in test, got {fault:?}"
-        )));
-    }
+    let (fault, external_proj) =
+        require_state!(world.project_state.p44_m4.pending_pack_fault.clone());
+    ensure_step!(
+        fault == ChipzPackFault::ExternalAsset,
+        "expected ExternalAsset pack fault for opt-in test, got {fault:?}"
+    );
     let dir = alloc_p44_temp_dir(world, "p45_chipz_optin")?;
     let archive_path = dir.join("allowed_external.chipz");
     let extract_dir = dir.join("unpacked");
@@ -892,19 +847,19 @@ fn when_pack_and_unpack_external_asset_with_permission(
 }
 
 fn then_external_asset_optin_loads_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_state
-        .p44_m4
-        .external_optin_loaded_project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("external_optin_loaded_project".to_string()))?;
-    if proj.project_name != "External Asset Job" || proj.models.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "unpacked opt-in project mismatch: name='{}' models={}",
-            proj.project_name,
-            proj.models.len()
-        )));
-    }
+    let proj = require_state!(
+        world
+            .project_state
+            .p44_m4
+            .external_optin_loaded_project
+            .as_ref()
+    );
+    ensure_step!(
+        proj.project_name == "External Asset Job" && proj.models.len() == 1,
+        "unpacked opt-in project mismatch: name='{}' models={}",
+        proj.project_name,
+        proj.models.len()
+    );
     Ok(())
 }
 
@@ -989,11 +944,10 @@ const ALL_TUTORIAL_SAMPLES: &[SampleId] = &[
 ];
 
 fn given_builtin_sample_catalog_available(world: &mut BddWorld) -> Result<(), StepError> {
-    if chip_demos::SAMPLE_CATALOG.is_empty() {
-        return Err(StepError::Assertion(
-            "built-in SAMPLE_CATALOG is empty".to_string(),
-        ));
-    }
+    ensure_step!(
+        !chip_demos::SAMPLE_CATALOG.is_empty(),
+        "built-in SAMPLE_CATALOG is empty"
+    );
     let st = &mut world.project_state.p44_m4;
     st.catalog_active = true;
     st.opened_samples.clear();
@@ -1150,12 +1104,11 @@ fn when_generate_opened_builtin_samples(world: &mut BddWorld) -> Result<(), Step
         })?;
         world.mark_driver_exercised();
 
-        if !outcome.is_ok() {
-            return Err(StepError::Assertion(format!(
-                "built-in sample '{slug}' failed toolpath generation: {:?}",
-                outcome.errors
-            )));
-        }
+        ensure_step!(
+            outcome.is_ok(),
+            "built-in sample '{slug}' failed toolpath generation: {:?}",
+            outcome.errors
+        );
         let mut direct_tps = std::collections::BTreeMap::new();
         for (_, op_id, tp) in &outcome.generated {
             direct_tps.insert(op_id.clone(), std::sync::Arc::clone(tp));
@@ -1181,11 +1134,10 @@ fn when_generate_opened_builtin_samples(world: &mut BddWorld) -> Result<(), Step
                     .count();
             }
         }
-        if non_empty_count == 0 {
-            return Err(StepError::Assertion(format!(
-                "built-in sample '{slug}' generated 0 non-empty toolpaths"
-            )));
-        }
+        ensure_step!(
+            non_empty_count != 0,
+            "built-in sample '{slug}' generated 0 non-empty toolpaths"
+        );
         gen_counts.push((slug, non_empty_count));
     }
 
@@ -1198,25 +1150,22 @@ pub fn verify_all_opened_samples_validated_zero_errors(
     opened_count: usize,
     reports: &[(String, ProjectValidationReport)],
 ) -> Result<(), StepError> {
-    if opened_count == 0 {
-        return Err(StepError::Assertion(
-            "expected >= 1 opened built-in sample project, got 0".to_string(),
-        ));
-    }
-    if reports.len() != opened_count {
-        return Err(StepError::Assertion(format!(
-            "H11 integrity failure: opened {opened_count} built-in sample(s), but only {} were validated",
-            reports.len()
-        )));
-    }
+    ensure_step!(
+        opened_count != 0,
+        "expected >= 1 opened built-in sample project, got 0"
+    );
+    ensure_step!(
+        reports.len() == opened_count,
+        "H11 integrity failure: opened {opened_count} built-in sample(s), but only {} were validated",
+        reports.len()
+    );
     for (slug, report) in reports {
-        if !report.is_valid() {
-            return Err(StepError::Assertion(format!(
-                "built-in sample '{slug}' failed validation with {} error(s): {:?}",
-                report.error_count(),
-                report.diagnostics
-            )));
-        }
+        ensure_step!(
+            report.is_valid(),
+            "built-in sample '{slug}' failed validation with {} error(s): {:?}",
+            report.error_count(),
+            report.diagnostics
+        );
     }
     Ok(())
 }
@@ -1235,23 +1184,20 @@ pub fn verify_all_opened_samples_generated(
     opened_count: usize,
     generated_counts: &[(String, usize)],
 ) -> Result<(), StepError> {
-    if opened_count == 0 {
-        return Err(StepError::Assertion(
-            "expected >= 1 opened built-in sample project, got 0".to_string(),
-        ));
-    }
-    if generated_counts.len() != opened_count {
-        return Err(StepError::Assertion(format!(
-            "H11 integrity failure: opened {opened_count} built-in sample(s), but only {} were generated (silent skipping is forbidden)",
-            generated_counts.len()
-        )));
-    }
+    ensure_step!(
+        opened_count != 0,
+        "expected >= 1 opened built-in sample project, got 0"
+    );
+    ensure_step!(
+        generated_counts.len() == opened_count,
+        "H11 integrity failure: opened {opened_count} built-in sample(s), but only {} were generated (silent skipping is forbidden)",
+        generated_counts.len()
+    );
     for (slug, op_cnt) in generated_counts {
-        if *op_cnt == 0 {
-            return Err(StepError::Assertion(format!(
-                "built-in sample '{slug}' produced 0 valid toolpaths"
-            )));
-        }
+        ensure_step!(
+            *op_cnt != 0,
+            "built-in sample '{slug}' produced 0 valid toolpaths"
+        );
     }
     Ok(())
 }
@@ -1265,26 +1211,23 @@ fn then_every_opened_sample_generates_valid_toolpaths(
 
 fn then_every_opened_tutorial_preserves_config(world: &mut BddWorld) -> Result<(), StepError> {
     let st = &world.project_state.p44_m4;
-    if st.opened_samples.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 tutorial projects (2D and 3D), got {}",
-            st.opened_samples.len()
-        )));
-    }
+    ensure_step!(
+        st.opened_samples.len() >= 2,
+        "expected >= 2 tutorial projects (2D and 3D), got {}",
+        st.opened_samples.len()
+    );
     let mut saw_2d = false;
     let mut saw_3d = false;
     for (sid, loaded) in &st.opened_samples {
         let slug = sid.spec().canonical_slug;
-        if loaded.project.setups.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "tutorial '{slug}' has zero setups"
-            )));
-        }
-        if loaded.project.tools.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "tutorial '{slug}' has zero tools"
-            )));
-        }
+        ensure_step!(
+            !loaded.project.setups.is_empty(),
+            "tutorial '{slug}' has zero setups"
+        );
+        ensure_step!(
+            !loaded.project.tools.is_empty(),
+            "tutorial '{slug}' has zero tools"
+        );
         let op_count: usize = loaded
             .project
             .setups
@@ -1299,21 +1242,19 @@ fn then_every_opened_tutorial_preserves_config(world: &mut BddWorld) -> Result<(
                 | SampleId::TutorialOrientStep
                 | SampleId::TutorialReloadV2
         );
-        if op_count == 0 && !is_bare_cad_starter {
-            return Err(StepError::Assertion(format!(
-                "tutorial '{slug}' has zero operations"
-            )));
-        }
+        ensure_step!(
+            !(op_count == 0 && !is_bare_cad_starter),
+            "tutorial '{slug}' has zero operations"
+        );
         if loaded.cad_doc.has_3d_geometry() {
             saw_3d = true;
         } else {
             saw_2d = true;
         }
     }
-    if !(saw_2d && saw_3d) {
-        return Err(StepError::Assertion(format!(
-            "expected both 2D and 3D tutorial projects covered (saw_2d={saw_2d}, saw_3d={saw_3d})"
-        )));
-    }
+    ensure_step!(
+        saw_2d && saw_3d,
+        "expected both 2D and 3D tutorial projects covered (saw_2d={saw_2d}, saw_3d={saw_3d})"
+    );
     Ok(())
 }

@@ -230,12 +230,11 @@ pub fn verify_validation_fault_reported(
         .filter(|d| d.severity == DiagnosticSeverity::Error)
         .map(|d| d.message.as_str())
         .collect();
-    if errors.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected validation Error for {fault:?}, but report passed with 0 errors (diagnostics: {:?})",
-            report.diagnostics
-        )));
-    }
+    ensure_step!(
+        !errors.is_empty(),
+        "expected validation Error for {fault:?}, but report passed with 0 errors (diagnostics: {:?})",
+        report.diagnostics
+    );
     let matched = match fault {
         ProjectValidationFault::MissingToolReference => errors.iter().any(|m| {
             let l = m.to_ascii_lowercase();
@@ -254,11 +253,10 @@ pub fn verify_validation_fault_reported(
             l.contains("rotary") && (l.contains("enabled") || l.contains("3-axis"))
         }),
     };
-    if !matched {
-        return Err(StepError::Assertion(format!(
-            "validation errors did not match expected fault {fault:?}: {errors:?}"
-        )));
-    }
+    ensure_step!(
+        matched,
+        "validation errors did not match expected fault {fault:?}: {errors:?}"
+    );
     Ok(())
 }
 
@@ -266,11 +264,7 @@ fn then_validation_reports_fault_error(
     world: &mut BddWorld,
     fault: ProjectValidationFault,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_validation_fault_reported(report, fault)
 }
 
@@ -321,11 +315,10 @@ fn given_populated_pure_2d_sheet_project(world: &mut BddWorld) -> Result<(), Ste
             },
         });
         sk.rebuild_regions(None);
-        let rid = sk
-            .regions
-            .first()
-            .map(|r| r.id.clone())
-            .ok_or_else(|| StepError::Execution(format!("sketch '{sid}' had zero regions")))?;
+        let rid = require_exec!(
+            sk.regions.first().map(|r| r.id.clone()),
+            "sketch '{sid}' had zero regions"
+        );
         project.sketches.push(sk);
         region_refs.push((sid.to_string(), rid));
     }
@@ -358,9 +351,7 @@ fn given_populated_pure_2d_sheet_project(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn when_reorder_sketches_and_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     let setup_idx = world.active_setup_idx;
 
     world
@@ -392,26 +383,24 @@ pub fn verify_pure_2d_reordered_sequence(
     setup_idx: usize,
     obs: &Pure2DReorderObservation,
 ) -> Result<(), StepError> {
-    if !project.models.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected pure-2D project to have 0 models, got {}",
-            project.models.len()
-        )));
-    }
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+    ensure_step!(
+        project.models.is_empty(),
+        "expected pure-2D project to have 0 models, got {}",
+        project.models.len()
+    );
+    let setup = require_state!(project.setups.get(setup_idx), "setup #{setup_idx}");
     match &setup.stock {
         StockConfig::RelativeBox {
             sheet_thickness_z, ..
         } => {
-            if (sheet_thickness_z.value_mm - obs.sheet_thickness_mm).abs() > 1e-3 {
-                return Err(StepError::Assertion(format!(
-                    "pure-2D sheet thickness {:.3} mm != expected {:.3} mm",
-                    sheet_thickness_z.value_mm, obs.sheet_thickness_mm
-                )));
-            }
+            ensure_approx_eq!(
+                sheet_thickness_z.value_mm,
+                obs.sheet_thickness_mm,
+                1e-3,
+                "pure-2D sheet thickness {:.3} mm != expected {:.3} mm",
+                sheet_thickness_z.value_mm,
+                obs.sheet_thickness_mm
+            );
         }
         other => {
             return Err(StepError::Assertion(format!(
@@ -420,32 +409,23 @@ pub fn verify_pure_2d_reordered_sequence(
         }
     }
     let actual_sketches: Vec<String> = project.sketches.iter().map(|s| s.id.clone()).collect();
-    if actual_sketches != obs.expected_sketch_ids {
-        return Err(StepError::Assertion(format!(
-            "reordered sketch IDs {actual_sketches:?} != expected {:?}",
-            obs.expected_sketch_ids
-        )));
-    }
+    ensure_step!(
+        actual_sketches == obs.expected_sketch_ids,
+        "reordered sketch IDs {actual_sketches:?} != expected {:?}",
+        obs.expected_sketch_ids
+    );
     let actual_ops: Vec<String> = setup.operations.iter().map(|o| o.id.clone()).collect();
-    if actual_ops != obs.expected_op_ids {
-        return Err(StepError::Assertion(format!(
-            "reordered operation IDs {actual_ops:?} != expected {:?}",
-            obs.expected_op_ids
-        )));
-    }
+    ensure_step!(
+        actual_ops == obs.expected_op_ids,
+        "reordered operation IDs {actual_ops:?} != expected {:?}",
+        obs.expected_op_ids
+    );
     Ok(())
 }
 
 fn then_reordered_sketches_and_ops_match_sequence(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let obs = world
-        .project_state
-        .p45_m3
-        .pure_2d_reorder
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p45_m3.pure_2d_reorder".to_string()))?;
+    let project = world.require_project()?;
+    let obs = require_state!(world.project_state.p45_m3.pure_2d_reorder.as_ref());
     verify_pure_2d_reordered_sequence(project, world.active_setup_idx, obs)
 }
 
@@ -490,13 +470,8 @@ fn given_multi_setup_project_for_batch_export(world: &mut BddWorld) -> Result<()
 }
 
 fn when_export_all_setups_gcode(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let expected_setup_count = project.setups.len();
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
@@ -545,42 +520,35 @@ fn when_export_all_setups_gcode(world: &mut BddWorld) -> Result<(), StepError> {
 
 /// Verifies every setup in the project exported a valid non-empty G-code file with zero failures.
 pub fn verify_batch_export_all_setups(obs: &BatchExportObservation) -> Result<(), StepError> {
-    if obs.outcome.setup_count != obs.expected_setup_count || obs.expected_setup_count < 2 {
-        return Err(StepError::Assertion(format!(
-            "batch export setup_count {} != expected {} (>= 2)",
-            obs.outcome.setup_count, obs.expected_setup_count
-        )));
-    }
-    if obs.outcome.succeeded_setups != obs.expected_setup_count || obs.outcome.failed_setups != 0 {
-        return Err(StepError::Assertion(format!(
-            "batch export had incomplete/failed setups: succeeded={}, failed={}",
-            obs.outcome.succeeded_setups, obs.outcome.failed_setups
-        )));
-    }
-    if obs.file_contents.len() < obs.expected_setup_count {
-        return Err(StepError::Assertion(format!(
-            "expected at least {} exported G-code files, got {}",
-            obs.expected_setup_count,
-            obs.file_contents.len()
-        )));
-    }
+    ensure_step!(
+        obs.outcome.setup_count == obs.expected_setup_count && obs.expected_setup_count >= 2,
+        "batch export setup_count {} != expected {} (>= 2)",
+        obs.outcome.setup_count,
+        obs.expected_setup_count
+    );
+    ensure_step!(
+        obs.outcome.succeeded_setups == obs.expected_setup_count && obs.outcome.failed_setups == 0,
+        "batch export had incomplete/failed setups: succeeded={}, failed={}",
+        obs.outcome.succeeded_setups,
+        obs.outcome.failed_setups
+    );
+    ensure_step!(
+        obs.file_contents.len() >= obs.expected_setup_count,
+        "expected at least {} exported G-code files, got {}",
+        obs.expected_setup_count,
+        obs.file_contents.len()
+    );
     for (name, text) in &obs.file_contents {
-        if text.trim().is_empty() || (!text.contains("G0") && !text.contains("G1")) {
-            return Err(StepError::Assertion(format!(
-                "exported setup file '{name}' does not contain valid G0/G1 motion"
-            )));
-        }
+        ensure_step!(
+            !text.trim().is_empty() && !(!text.contains("G0") && !text.contains("G1")),
+            "exported setup file '{name}' does not contain valid G0/G1 motion"
+        );
     }
     Ok(())
 }
 
 fn then_every_setup_exports_valid_gcode(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .project_state
-        .p45_m3
-        .batch_export
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p45_m3.batch_export".to_string()))?;
+    let obs = require_state!(world.project_state.p45_m3.batch_export.as_ref());
     verify_batch_export_all_setups(obs)
 }
 
@@ -625,10 +593,10 @@ fn given_project_with_local_keepout_and_fixture_plate(
         },
     });
     sk.rebuild_regions(None);
-    let region_id =
-        sk.regions.first().map(|r| r.id.clone()).ok_or_else(|| {
-            StepError::Execution("local keep-out sketch had 0 regions".to_string())
-        })?;
+    let region_id = require_exec!(
+        sk.regions.first().map(|r| r.id.clone()),
+        "local keep-out sketch had 0 regions"
+    );
     project.sketches.push(sk);
 
     let mut op = Operation::new("op_plate_face", "Face Part", OperationKind::Facing);
@@ -756,9 +724,7 @@ fn given_project_with_linked_shared_keepout(world: &mut BddWorld) -> Result<(), 
 }
 
 fn when_promote_local_keepout_to_shared(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     let res = world
         .driver
         .promote_local_keepout_to_shared(&mut project, world.active_setup_idx, 0);
@@ -775,9 +741,7 @@ fn when_promote_local_keepout_to_shared(world: &mut BddWorld) -> Result<(), Step
 }
 
 fn when_detach_shared_keepout_to_local(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     let shared_id = world
         .project_state
         .p45_m3
@@ -807,16 +771,9 @@ fn when_detach_shared_keepout_to_local(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn when_update_fixture_plate_hardware(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     let (fixture_idx, new_protrusion, new_yaw) = {
-        let st = world
-            .project_state
-            .p45_m3
-            .keepout_plate_mutation
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("p45_m3.keepout_plate_mutation".to_string()))?;
+        let st = require_state!(world.project_state.p45_m3.keepout_plate_mutation.as_ref());
         (
             st.fixture_idx,
             st.updated_pin_protrusion_mm,
@@ -859,16 +816,9 @@ fn when_update_fixture_plate_hardware(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn when_remove_fixture_plate_stop_pin(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     let (fixture_idx, remove_id) = {
-        let st = world
-            .project_state
-            .p45_m3
-            .keepout_plate_mutation
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("p45_m3.keepout_plate_mutation".to_string()))?;
+        let st = require_state!(world.project_state.p45_m3.keepout_plate_mutation.as_ref());
         (st.fixture_idx, st.removed_hardware_id.clone())
     };
     let res = world.driver.remove_fixture_plate_hardware(
@@ -894,21 +844,16 @@ pub fn verify_promoted_shared_keepout_present(
     project: &ProjectDocument,
     obs: &KeepoutPlateMutationObservation,
 ) -> Result<(), StepError> {
-    let outcome = obs
-        .outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("keepout_plate_mutation.outcome".to_string()))?;
-    if outcome.promoted_shared_id.is_empty()
-        || !project
-            .avoid_regions
-            .iter()
-            .any(|r| r.id == outcome.promoted_shared_id)
-    {
-        return Err(StepError::Assertion(format!(
-            "project.avoid_regions missing promoted shared keep-out '{}'",
-            outcome.promoted_shared_id
-        )));
-    }
+    let outcome = require_state!(obs.outcome.as_ref(), "keepout_plate_mutation.outcome");
+    ensure_step!(
+        !outcome.promoted_shared_id.is_empty()
+            && project
+                .avoid_regions
+                .iter()
+                .any(|r| r.id == outcome.promoted_shared_id),
+        "project.avoid_regions missing promoted shared keep-out '{}'",
+        outcome.promoted_shared_id
+    );
     Ok(())
 }
 
@@ -918,28 +863,16 @@ pub fn verify_op_links_promoted_shared_keepout(
     setup_idx: usize,
     obs: &KeepoutPlateMutationObservation,
 ) -> Result<(), StepError> {
-    let outcome = obs
-        .outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("keepout_plate_mutation.outcome".to_string()))?;
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
-    let op = setup
-        .operations
-        .first()
-        .ok_or_else(|| StepError::MissingState("setup.operations[0]".to_string()))?;
-    if !op
-        .avoid
-        .shared_region_ids
-        .contains(&outcome.promoted_shared_id)
-    {
-        return Err(StepError::Assertion(format!(
-            "operation does not link promoted shared keep-out '{}'",
-            outcome.promoted_shared_id
-        )));
-    }
+    let outcome = require_state!(obs.outcome.as_ref(), "keepout_plate_mutation.outcome");
+    let setup = require_state!(project.setups.get(setup_idx), "setup #{setup_idx}");
+    let op = require_state!(setup.operations.first(), "setup.operations[0]");
+    ensure_step!(
+        op.avoid
+            .shared_region_ids
+            .contains(&outcome.promoted_shared_id),
+        "operation does not link promoted shared keep-out '{}'",
+        outcome.promoted_shared_id
+    );
     Ok(())
 }
 
@@ -949,28 +882,17 @@ pub fn verify_op_restores_local_keepout_selections(
     setup_idx: usize,
     obs: &KeepoutPlateMutationObservation,
 ) -> Result<(), StepError> {
-    let outcome = obs
-        .outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("keepout_plate_mutation.outcome".to_string()))?;
-    if !outcome.detached_ok {
-        return Err(StepError::Assertion(
-            "detaching shared keep-out did not report success".to_string(),
-        ));
-    }
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
-    let op = setup
-        .operations
-        .first()
-        .ok_or_else(|| StepError::MissingState("setup.operations[0]".to_string()))?;
-    if op.avoid.selections.is_empty() {
-        return Err(StepError::Assertion(
-            "detaching shared keep-out did not restore local avoid.selections".to_string(),
-        ));
-    }
+    let outcome = require_state!(obs.outcome.as_ref(), "keepout_plate_mutation.outcome");
+    ensure_step!(
+        outcome.detached_ok,
+        "detaching shared keep-out did not report success"
+    );
+    let setup = require_state!(project.setups.get(setup_idx), "setup #{setup_idx}");
+    let op = require_state!(setup.operations.first(), "setup.operations[0]");
+    ensure_step!(
+        !op.avoid.selections.is_empty(),
+        "detaching shared keep-out did not restore local avoid.selections"
+    );
     Ok(())
 }
 
@@ -980,27 +902,15 @@ pub fn verify_detached_shared_keepout_unlinked(
     setup_idx: usize,
     obs: &KeepoutPlateMutationObservation,
 ) -> Result<(), StepError> {
-    let outcome = obs
-        .outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("keepout_plate_mutation.outcome".to_string()))?;
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
-    let op = setup
-        .operations
-        .first()
-        .ok_or_else(|| StepError::MissingState("setup.operations[0]".to_string()))?;
-    if op
-        .avoid
-        .shared_region_ids
-        .contains(&outcome.promoted_shared_id)
-    {
-        return Err(StepError::Assertion(
-            "detached shared keep-out ID is still linked on the operation".to_string(),
-        ));
-    }
+    let outcome = require_state!(obs.outcome.as_ref(), "keepout_plate_mutation.outcome");
+    let setup = require_state!(project.setups.get(setup_idx), "setup #{setup_idx}");
+    let op = require_state!(setup.operations.first(), "setup.operations[0]");
+    ensure_step!(
+        !(op.avoid
+            .shared_region_ids
+            .contains(&outcome.promoted_shared_id)),
+        "detached shared keep-out ID is still linked on the operation"
+    );
     Ok(())
 }
 
@@ -1010,19 +920,9 @@ pub fn verify_plate_datum_pin_protrusion(
     setup_idx: usize,
     obs: &KeepoutPlateMutationObservation,
 ) -> Result<(), StepError> {
-    let outcome = obs
-        .outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("keepout_plate_mutation.outcome".to_string()))?;
-    if !outcome.pin_updated {
-        return Err(StepError::Assertion(
-            "datum pin update did not succeed".to_string(),
-        ));
-    }
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+    let outcome = require_state!(obs.outcome.as_ref(), "keepout_plate_mutation.outcome");
+    ensure_step!(outcome.pin_updated, "datum pin update did not succeed");
+    let setup = require_state!(project.setups.get(setup_idx), "setup #{setup_idx}");
     let fixture = setup
         .fixtures
         .get(obs.fixture_idx)
@@ -1032,15 +932,15 @@ pub fn verify_plate_datum_pin_protrusion(
             "expected FixturePlate fixture for pin assertions".to_string(),
         ));
     };
-    let datum_pin = pins
-        .first()
-        .ok_or_else(|| StepError::Assertion("fixture plate missing updated datum pin".into()))?;
-    if (datum_pin.protrusion.value_mm - obs.updated_pin_protrusion_mm).abs() > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "updated pin protrusion {:.2} != expected {:.2}",
-            datum_pin.protrusion.value_mm, obs.updated_pin_protrusion_mm
-        )));
-    }
+    let datum_pin = require_step!(pins.first(), "fixture plate missing updated datum pin");
+    ensure_approx_eq!(
+        datum_pin.protrusion.value_mm,
+        obs.updated_pin_protrusion_mm,
+        1e-3,
+        "updated pin protrusion {:.2} != expected {:.2}",
+        datum_pin.protrusion.value_mm,
+        obs.updated_pin_protrusion_mm
+    );
     Ok(())
 }
 
@@ -1050,19 +950,9 @@ pub fn verify_plate_clamp_yaw(
     setup_idx: usize,
     obs: &KeepoutPlateMutationObservation,
 ) -> Result<(), StepError> {
-    let outcome = obs
-        .outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("keepout_plate_mutation.outcome".to_string()))?;
-    if !outcome.clamp_updated {
-        return Err(StepError::Assertion(
-            "clamp yaw update did not succeed".to_string(),
-        ));
-    }
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+    let outcome = require_state!(obs.outcome.as_ref(), "keepout_plate_mutation.outcome");
+    ensure_step!(outcome.clamp_updated, "clamp yaw update did not succeed");
+    let setup = require_state!(project.setups.get(setup_idx), "setup #{setup_idx}");
     let fixture = setup
         .fixtures
         .get(obs.fixture_idx)
@@ -1072,15 +962,15 @@ pub fn verify_plate_clamp_yaw(
             "expected FixturePlate fixture for clamp assertions".to_string(),
         ));
     };
-    let clamp = clamps
-        .first()
-        .ok_or_else(|| StepError::Assertion("fixture plate missing updated clamp".into()))?;
-    if (clamp.yaw_deg - obs.updated_clamp_yaw_deg).abs() > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "updated clamp yaw {:.2} != expected {:.2}",
-            clamp.yaw_deg, obs.updated_clamp_yaw_deg
-        )));
-    }
+    let clamp = require_step!(clamps.first(), "fixture plate missing updated clamp");
+    ensure_approx_eq!(
+        clamp.yaw_deg,
+        obs.updated_clamp_yaw_deg,
+        1e-3,
+        "updated clamp yaw {:.2} != expected {:.2}",
+        clamp.yaw_deg,
+        obs.updated_clamp_yaw_deg
+    );
     Ok(())
 }
 
@@ -1090,19 +980,12 @@ pub fn verify_plate_stop_pin_absent(
     setup_idx: usize,
     obs: &KeepoutPlateMutationObservation,
 ) -> Result<(), StepError> {
-    let outcome = obs
-        .outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("keepout_plate_mutation.outcome".to_string()))?;
-    if !outcome.hardware_removed {
-        return Err(StepError::Assertion(
-            "fixture-plate hardware removal did not succeed".to_string(),
-        ));
-    }
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+    let outcome = require_state!(obs.outcome.as_ref(), "keepout_plate_mutation.outcome");
+    ensure_step!(
+        outcome.hardware_removed,
+        "fixture-plate hardware removal did not succeed"
+    );
+    let setup = require_state!(project.setups.get(setup_idx), "setup #{setup_idx}");
     let fixture = setup
         .fixtures
         .get(obs.fixture_idx)
@@ -1112,12 +995,11 @@ pub fn verify_plate_stop_pin_absent(
             "expected FixturePlate fixture for pin removal assertions".to_string(),
         ));
     };
-    if pins.iter().any(|p| p.id == obs.removed_hardware_id) {
-        return Err(StepError::Assertion(format!(
-            "removed pin '{}' is still present on fixture plate",
-            obs.removed_hardware_id
-        )));
-    }
+    ensure_step!(
+        !pins.iter().any(|p| p.id == obs.removed_hardware_id),
+        "removed pin '{}' is still present on fixture plate",
+        obs.removed_hardware_id
+    );
     Ok(())
 }
 
@@ -1128,20 +1010,15 @@ pub fn verify_keepout_promote_and_detach(
     setup_idx: usize,
     obs: &KeepoutPlateMutationObservation,
 ) -> Result<(), StepError> {
-    let outcome = obs
-        .outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("keepout_plate_mutation.outcome".to_string()))?;
-    if outcome.created_shared_id.is_empty()
-        || !project
-            .avoid_regions
-            .iter()
-            .any(|r| r.id == outcome.created_shared_id)
-    {
-        return Err(StepError::Assertion(
-            "project.avoid_regions missing created shared keep-out region".to_string(),
-        ));
-    }
+    let outcome = require_state!(obs.outcome.as_ref(), "keepout_plate_mutation.outcome");
+    ensure_step!(
+        !outcome.created_shared_id.is_empty()
+            && project
+                .avoid_regions
+                .iter()
+                .any(|r| r.id == outcome.created_shared_id),
+        "project.avoid_regions missing created shared keep-out region"
+    );
     verify_promoted_shared_keepout_present(project, obs)?;
     verify_op_restores_local_keepout_selections(project, setup_idx, obs)?;
     verify_detached_shared_keepout_unlinked(project, setup_idx, obs)
@@ -1173,15 +1050,8 @@ pub fn verify_keepout_and_plate_mutations(
 fn keepout_plate_obs(
     world: &BddWorld,
 ) -> Result<(&ProjectDocument, &KeepoutPlateMutationObservation), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let obs = world
-        .project_state
-        .p45_m3
-        .keepout_plate_mutation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p45_m3.keepout_plate_mutation".to_string()))?;
+    let project = world.require_project()?;
+    let obs = require_state!(world.project_state.p45_m3.keepout_plate_mutation.as_ref());
     Ok((project, obs))
 }
 

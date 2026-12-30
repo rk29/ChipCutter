@@ -11,12 +11,11 @@ pub fn verify_validation_report_has_error_matching(
     keywords: &[&str],
     context_label: &str,
 ) -> Result<(), StepError> {
-    if report.is_valid() {
-        return Err(StepError::Assertion(format!(
-            "expected validation error for {context_label}, but report was valid ({} warnings)",
-            report.warning_count()
-        )));
-    }
+    ensure_step!(
+        !report.is_valid(),
+        "expected validation error for {context_label}, but report was valid ({} warnings)",
+        report.warning_count()
+    );
     let matched = report.diagnostics.iter().any(|d| {
         if d.severity != DiagnosticSeverity::Error {
             return false;

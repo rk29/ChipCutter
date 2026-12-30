@@ -169,11 +169,8 @@ fn given_prismatic_stl_file_on_disk(
 }
 
 fn when_import_prismatic_stl_mesh(world: &mut BddWorld) -> Result<(), StepError> {
-    let (file_name, stl_bytes) = world
-        .mesh_features_vcarve
-        .pending_stl_file
-        .clone()
-        .ok_or_else(|| StepError::MissingState("pending_stl_file".to_string()))?;
+    let (file_name, stl_bytes) =
+        require_state!(world.mesh_features_vcarve.pending_stl_file.clone());
     let mut project = world
         .take_project_doc()
         .unwrap_or_else(|| ProjectDocument::new("P52 STL Import"));
@@ -205,9 +202,7 @@ fn when_inspect_imported_model_feature_summary(world: &mut BddWorld) -> Result<(
         .clone()
         .or_else(|| world.primary_model_bytes.clone())
         .ok_or_else(|| StepError::MissingState("imported STL file bytes".to_string()))?;
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     let outcome = world.driver.mesh_features_vcarve_execute(
         &mut project,
         &world.model_files,
@@ -260,12 +255,11 @@ fn then_summary_reports_min_horizontal_planes(
             .filter(|f| f.surface_kind == "plane" && f.normal_or_axis[2].abs() >= 0.99)
             .count()
     });
-    if horiz_planes < min_planes {
-        return Err(StepError::Assertion(format!(
-            "expected at least {min_planes} horizontal planar faces in STL inspection report, got {horiz_planes} (total planar={})",
-            rep.planar_face_count
-        )));
-    }
+    ensure_step!(
+        horiz_planes >= min_planes,
+        "expected at least {min_planes} horizontal planar faces in STL inspection report, got {horiz_planes} (total planar={})",
+        rep.planar_face_count
+    );
     Ok(())
 }
 
@@ -298,32 +292,23 @@ fn then_summary_reports_external_boss_dia(
 ) -> Result<(), StepError> {
     let dia = args.var_num("dia")?;
     let rep = query_mesh_cad_inspection(world)?;
-    if rep.external_cylindrical_face_count == 0 {
-        return Err(StepError::Assertion(
-            "expected at least one external cylindrical boss face in STL inspection report".into(),
-        ));
-    }
-    let summary = world
-        .mesh_features_vcarve
-        .mesh_feature_summary
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mesh_feature_summary".to_string()))?;
+    ensure_step!(
+        rep.external_cylindrical_face_count != 0,
+        "expected at least one external cylindrical boss face in STL inspection report"
+    );
+    let summary = require_state!(world.mesh_features_vcarve.mesh_feature_summary.as_ref());
     verify_mesh_summary_external_boss_dia(summary, dia, 0.05)
 }
 
 fn then_summary_reports_closed_outer_silhouette(world: &mut BddWorld) -> Result<(), StepError> {
     let rep = query_mesh_cad_inspection(world)?;
-    if rep.edge_count == 0 || rep.face_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected closed outer silhouette with selectable edges, got face_count={}, edge_count={}",
-            rep.face_count, rep.edge_count
-        )));
-    }
-    let summary = world
-        .mesh_features_vcarve
-        .mesh_feature_summary
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mesh_feature_summary".to_string()))?;
+    ensure_step!(
+        rep.edge_count != 0 && rep.face_count != 0,
+        "expected closed outer silhouette with selectable edges, got face_count={}, edge_count={}",
+        rep.face_count,
+        rep.edge_count
+    );
+    let summary = require_state!(world.mesh_features_vcarve.mesh_feature_summary.as_ref());
     verify_mesh_summary_closed_outer_silhouette(summary)
 }
 
@@ -367,10 +352,7 @@ fn given_imported_rounded_end_bar_stl(world: &mut BddWorld) -> Result<(), StepEr
 fn given_stl_mesh_cam_operation(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let strategy: MeshCamStrategy = args.param("strategy")?;
     let cutter: MeshCamCutter = args.param("cutter")?;
-    let doc = world
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.clone(), "cad_doc");
 
     let tool = match cutter {
         MeshCamCutter::FaceMill => make_face_mill("p52_stl_fm25", 1, 25.0),
@@ -382,10 +364,7 @@ fn given_stl_mesh_cam_operation(world: &mut BddWorld, args: &StepArgs) -> Result
     let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
 
-    let setup = project
-        .setups
-        .get_mut(active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup = require_state!(project.setups.get_mut(active_setup_idx), "active setup");
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27 {
             x: AxisAnchor::Min,
@@ -459,9 +438,7 @@ fn given_stl_mesh_cam_operation(world: &mut BddWorld, args: &StepArgs) -> Result
                     )
                 })?
                 .id;
-            let binding = doc
-                .bind_face(floor_fid)
-                .ok_or_else(|| StepError::Execution("bind STL pocket floor failed".to_string()))?;
+            let binding = require_exec!(doc.bind_face(floor_fid), "bind STL pocket floor failed");
             op.selections
                 .push(GeometrySelectionItem::PlanarFace { binding });
             op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
@@ -551,9 +528,7 @@ fn given_stl_mesh_cam_operation(world: &mut BddWorld, args: &StepArgs) -> Result
                     StepError::Execution("STL missing D=8.0 mm internal cylindrical hole".into())
                 })?
                 .id;
-            let binding = doc
-                .bind_face(hole_fid)
-                .ok_or_else(|| StepError::Execution("bind STL hole face failed".to_string()))?;
+            let binding = require_exec!(doc.bind_face(hole_fid), "bind STL hole face failed");
             op.selections
                 .push(GeometrySelectionItem::CylindricalHole { binding });
             op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
@@ -598,13 +573,8 @@ fn then_stl_op_generates_non_empty_toolpath(
 ) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let op_idx = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let setup = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+        let project = world.require_project()?;
+        let setup = require_state!(project.setups.get(setup_idx), "active setup");
         let op_id = world
             .mesh_features_vcarve
             .mesh_cam_op_id
@@ -620,16 +590,16 @@ fn then_stl_op_generates_non_empty_toolpath(
     let summary = world
         .query_with_driver(|drv, env| drv.query_toolpath_summary(env, setup_idx, Some(op_idx)))?
         .map_err(|e| StepError::Assertion(format!("query STL toolpath summary failed: {e}")))?;
-    let op_sum = summary.operations.first().ok_or_else(|| {
-        StepError::Assertion("toolpath summary returned 0 operations".to_string())
-    })?;
+    let op_sum = require_step!(
+        summary.operations.first(),
+        "toolpath summary returned 0 operations"
+    );
     let non_rapid = op_sum.segment_count.saturating_sub(op_sum.rapid_move_count);
-    if non_rapid == 0 || op_sum.cutting_distance_mm <= 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "expected non-empty cutting toolpath for STL {strategy:?} operation, got {non_rapid} non-rapid segs ({:.4} mm)",
-            op_sum.cutting_distance_mm
-        )));
-    }
+    ensure_step!(
+        non_rapid != 0 && op_sum.cutting_distance_mm > 1e-3,
+        "expected non-empty cutting toolpath for STL {strategy:?} operation, got {non_rapid} non-rapid segs ({:.4} mm)",
+        op_sum.cutting_distance_mm
+    );
     Ok(())
 }
 
@@ -650,10 +620,7 @@ fn given_rotated_and_patterned_stl_setup(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let pitch_x = args.var_num("pitch_x")?;
-    let doc = world
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.clone(), "cad_doc");
 
     let mut setup = Setup::new(
         "setup_p52_pat",
@@ -720,9 +687,7 @@ fn given_rotated_and_patterned_stl_setup(
         )));
     }
 
-    let project_ref = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project_ref = world.require_project()?;
     let composed = compose_setup_cad_document(project_ref, 0, &part_cads)
         .map_err(|e| StepError::Execution(format!("compose patterned STL setup: {e}")))?;
     world.cad_doc = Some(composed.doc);
@@ -733,15 +698,9 @@ fn given_rotated_and_patterned_stl_setup(
 }
 
 fn given_drill_bore_targeting_stl_holes(world: &mut BddWorld) -> Result<(), StepError> {
-    let part_cads = crate::driver::load_part_cads_from_files(
-        world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?,
-        &world.model_files,
-    )?;
-    let source_doc = part_cads
-        .get("model_1")
-        .ok_or_else(|| StepError::MissingState("source STL model_1".to_string()))?;
+    let part_cads =
+        crate::driver::load_part_cads_from_files(world.require_project()?, &world.model_files)?;
+    let source_doc = require_state!(part_cads.get("model_1"), "source STL model_1");
 
     let hole6_fid: FaceId = source_doc
         .faces
@@ -780,10 +739,7 @@ fn given_drill_bore_targeting_stl_holes(world: &mut BddWorld) -> Result<(), Step
     let active_setup_idx = world.active_setup_idx;
     let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&drill);
-    let setup = project
-        .setups
-        .get_mut(active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup = require_state!(project.setups.get_mut(active_setup_idx), "active setup");
     setup.operations = vec![op];
     drop(project);
     world.cursor.active_op_idx = Some(0);
@@ -798,13 +754,8 @@ fn then_patterned_drill_spacing_matches(
     let pitch_x = args.var_num("pitch_x")?;
     let setup_idx = world.active_setup_idx;
     let op_idx = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let setup = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+        let project = world.require_project()?;
+        let setup = require_state!(project.setups.get(setup_idx), "active setup");
         let op_id = world
             .mesh_features_vcarve
             .patterned_drill_op_id
@@ -818,18 +769,18 @@ fn then_patterned_drill_spacing_matches(
             .ok_or_else(|| StepError::MissingState(format!("operation '{op_id}'")))?
     };
     let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
-    if rep.summary.drill_cycle_count < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 patterned drill cycles, got {}",
-            rep.summary.drill_cycle_count
-        )));
-    }
+    ensure_step!(
+        rep.summary.drill_cycle_count >= 2,
+        "expected >= 2 patterned drill cycles, got {}",
+        rep.summary.drill_cycle_count
+    );
     let span_x = rep.summary.bounds_max_wcs[0] - rep.summary.bounds_min_wcs[0];
-    if (span_x - pitch_x).abs() > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "patterned drill hole X spacing {span_x:.3} mm != expected pitch_x={pitch_x:.3} mm (tol=0.05 mm)"
-        )));
-    }
+    ensure_approx_eq!(
+        span_x,
+        pitch_x,
+        0.05,
+        "patterned drill hole X spacing {span_x:.3} mm != expected pitch_x={pitch_x:.3} mm (tol=0.05 mm)"
+    );
     world.record_observation("patterned_drill.span_x_mm", format!("{span_x:.3}"));
     Ok(())
 }

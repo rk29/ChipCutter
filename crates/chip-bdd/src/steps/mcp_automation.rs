@@ -238,21 +238,9 @@ fn given_randomized_plate_for_automation(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn when_author_and_save_job_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = world
-        .mcp_automation
-        .workflow_req
-        .clone()
-        .ok_or_else(|| StepError::MissingState("workflow_req".to_string()))?;
-    let cfg_dir = world
-        .mcp_automation
-        .workflow_cfg_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("workflow_cfg_dir".to_string()))?;
-    let proj_path = world
-        .mcp_automation
-        .workflow_proj_path
-        .clone()
-        .ok_or_else(|| StepError::MissingState("workflow_proj_path".to_string()))?;
+    let req = require_state!(world.mcp_automation.workflow_req.clone(), "workflow_req");
+    let cfg_dir = require_state!(world.mcp_automation.workflow_cfg_dir.clone());
+    let proj_path = require_state!(world.mcp_automation.workflow_proj_path.clone());
 
     let calls = build_authoring_tool_calls(&req, &proj_path);
     let _ = world.driver.run_mcp_tool_sequence(&cfg_dir, &calls, None)?;
@@ -261,16 +249,8 @@ fn when_author_and_save_job_via_automation(world: &mut BddWorld) -> Result<(), S
 }
 
 fn when_verify_automated_job_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
-    let cfg_dir = world
-        .mcp_automation
-        .workflow_cfg_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("workflow_cfg_dir".to_string()))?;
-    let proj_path = world
-        .mcp_automation
-        .workflow_proj_path
-        .clone()
-        .ok_or_else(|| StepError::MissingState("workflow_proj_path".to_string()))?;
+    let cfg_dir = require_state!(world.mcp_automation.workflow_cfg_dir.clone());
+    let proj_path = require_state!(world.mcp_automation.workflow_proj_path.clone());
 
     let (calls, val_idx, sim_idx) = build_verify_tool_calls(&proj_path);
     let responses =
@@ -279,12 +259,8 @@ fn when_verify_automated_job_via_automation(world: &mut BddWorld) -> Result<(), 
             .run_mcp_tool_sequence(&cfg_dir, &calls, Some(proj_path.as_path()))?;
     world.mark_driver_exercised();
 
-    let val_payload = responses
-        .get(val_idx)
-        .ok_or_else(|| StepError::Execution("missing validate MCP response".to_string()))?;
-    let sim_payload = responses
-        .get(sim_idx)
-        .ok_or_else(|| StepError::Execution("missing simulate MCP response".to_string()))?;
+    let val_payload = require_exec!(responses.get(val_idx), "missing validate MCP response");
+    let sim_payload = require_exec!(responses.get(sim_idx), "missing simulate MCP response");
     let validation_passed = val_payload["passed"].as_bool().unwrap_or(false);
     let simulation_passed = sim_payload["passed"].as_bool().unwrap_or(false);
     let critical_error_count = sim_payload["setups"][0]["critical_error_count"]
@@ -298,21 +274,9 @@ fn when_verify_automated_job_via_automation(world: &mut BddWorld) -> Result<(), 
 }
 
 fn when_build_gcode_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
-    let cfg_dir = world
-        .mcp_automation
-        .workflow_cfg_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("workflow_cfg_dir".to_string()))?;
-    let proj_path = world
-        .mcp_automation
-        .workflow_proj_path
-        .clone()
-        .ok_or_else(|| StepError::MissingState("workflow_proj_path".to_string()))?;
-    let out_dir = world
-        .mcp_automation
-        .workflow_out_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("workflow_out_dir".to_string()))?;
+    let cfg_dir = require_state!(world.mcp_automation.workflow_cfg_dir.clone());
+    let proj_path = require_state!(world.mcp_automation.workflow_proj_path.clone());
+    let out_dir = require_state!(world.mcp_automation.workflow_out_dir.clone());
 
     let calls = build_post_gcode_tool_calls(&proj_path, &out_dir);
     let _ = world
@@ -338,17 +302,16 @@ fn when_build_gcode_via_automation(world: &mut BddWorld) -> Result<(), StepError
 
 #[cfg(test)]
 pub(crate) fn verify_mcp_workflow_outcome(out: &McpWorkflowOutcome) -> Result<(), StepError> {
-    if !out.validation_passed {
-        return Err(StepError::Assertion(
-            "automated CAM workflow validation must pass".to_string(),
-        ));
-    }
-    if !out.simulation_passed || out.critical_error_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "stock simulation must pass with 0 critical errors (passed={}, critical={})",
-            out.simulation_passed, out.critical_error_count
-        )));
-    }
+    ensure_step!(
+        out.validation_passed,
+        "automated CAM workflow validation must pass"
+    );
+    ensure_step!(
+        out.simulation_passed && out.critical_error_count == 0,
+        "stock simulation must pass with 0 critical errors (passed={}, critical={})",
+        out.simulation_passed,
+        out.critical_error_count
+    );
     verify_mcp_gcode_and_summary(out.gcode_file_count, out.summary_file_exists)
 }
 
@@ -357,21 +320,19 @@ pub fn verify_mcp_gcode_and_summary(
     gcode_file_count: usize,
     summary_file_exists: bool,
 ) -> Result<(), StepError> {
-    if gcode_file_count == 0 || !summary_file_exists {
-        return Err(StepError::Assertion(format!(
-            "verified G-code output and build_summary.json must be written (files={gcode_file_count}, summary={summary_file_exists})"
-        )));
-    }
+    ensure_step!(
+        gcode_file_count != 0 && summary_file_exists,
+        "verified G-code output and build_summary.json must be written (files={gcode_file_count}, summary={summary_file_exists})"
+    );
     Ok(())
 }
 
 /// Verifies automated project validation passed.
 pub fn verify_mcp_validation_passed(validation_passed: bool) -> Result<(), StepError> {
-    if !validation_passed {
-        return Err(StepError::Assertion(
-            "write-enabled automated CAM workflow validation must pass".to_string(),
-        ));
-    }
+    ensure_step!(
+        validation_passed,
+        "write-enabled automated CAM workflow validation must pass"
+    );
     Ok(())
 }
 
@@ -380,32 +341,22 @@ pub fn verify_mcp_simulation_passed(
     simulation_passed: bool,
     critical_error_count: usize,
 ) -> Result<(), StepError> {
-    if !simulation_passed || critical_error_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "stock simulation must pass with 0 critical errors (passed={simulation_passed}, critical={critical_error_count})"
-        )));
-    }
+    ensure_step!(
+        simulation_passed && critical_error_count == 0,
+        "stock simulation must pass with 0 critical errors (passed={simulation_passed}, critical={critical_error_count})"
+    );
     Ok(())
 }
 
 fn then_automation_validation_passes(world: &mut BddWorld) -> Result<(), StepError> {
-    let val_ok = world
-        .mcp_automation
-        .validation_passed
-        .ok_or_else(|| StepError::MissingState("validation_passed".to_string()))?;
+    let val_ok = require_state!(world.mcp_automation.validation_passed, "validation_passed");
     world.record_observation("automation_val_passed", val_ok.to_string());
     verify_mcp_validation_passed(val_ok)
 }
 
 fn then_automation_simulation_passes(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim_ok = world
-        .mcp_automation
-        .simulation_passed
-        .ok_or_else(|| StepError::MissingState("simulation_passed".to_string()))?;
-    let critical = world
-        .mcp_automation
-        .critical_error_count
-        .ok_or_else(|| StepError::MissingState("critical_error_count".to_string()))?;
+    let sim_ok = require_state!(world.mcp_automation.simulation_passed, "simulation_passed");
+    let critical = require_state!(world.mcp_automation.critical_error_count);
     world.record_observation(
         "automation_sim",
         format!("sim_passed={sim_ok} critical_errors={critical}"),
@@ -414,14 +365,8 @@ fn then_automation_simulation_passes(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 fn then_automation_writes_gcode_and_summary(world: &mut BddWorld) -> Result<(), StepError> {
-    let gcode_file_count = world
-        .mcp_automation
-        .gcode_file_count
-        .ok_or_else(|| StepError::MissingState("gcode_file_count".to_string()))?;
-    let summary_file_exists = world
-        .mcp_automation
-        .summary_file_exists
-        .ok_or_else(|| StepError::MissingState("summary_file_exists".to_string()))?;
+    let gcode_file_count = require_state!(world.mcp_automation.gcode_file_count);
+    let summary_file_exists = require_state!(world.mcp_automation.summary_file_exists);
     world.record_observation(
         "automation_gcode_output",
         format!("files={gcode_file_count} summary={summary_file_exists}"),
@@ -456,11 +401,7 @@ fn given_authorized_edit_applied(world: &mut BddWorld) -> Result<(), StepError> 
 fn when_probe_unauthorized_and_cross_origin_requests(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let req = world
-        .mcp_automation
-        .security_req
-        .clone()
-        .ok_or_else(|| StepError::MissingState("security_req".to_string()))?;
+    let req = require_state!(world.mcp_automation.security_req.clone(), "security_req");
     let out = world
         .driver
         .probe_mcp_security_rejections(&req.bearer_token, &req.authorized_op_name)?;
@@ -470,11 +411,7 @@ fn when_probe_unauthorized_and_cross_origin_requests(
 }
 
 fn when_send_authorized_edit(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = world
-        .mcp_automation
-        .security_req
-        .clone()
-        .ok_or_else(|| StepError::MissingState("security_req".to_string()))?;
+    let req = require_state!(world.mcp_automation.security_req.clone(), "security_req");
     let out = world
         .driver
         .apply_authorized_mcp_edit_and_undo(&req.bearer_token, &req.authorized_op_name)?;
@@ -498,11 +435,7 @@ fn when_invoke_undo_on_automation_server(world: &mut BddWorld) -> Result<(), Ste
             "authorized_edit_prepared".to_string(),
         ));
     }
-    let req = world
-        .mcp_automation
-        .security_req
-        .clone()
-        .ok_or_else(|| StepError::MissingState("security_req".to_string()))?;
+    let req = require_state!(world.mcp_automation.security_req.clone(), "security_req");
     let out = world
         .driver
         .apply_authorized_mcp_edit_and_undo(&req.bearer_token, &req.authorized_op_name)?;
@@ -543,11 +476,10 @@ pub(crate) fn verify_mcp_security_and_undo_outcome(
 pub fn verify_mcp_unauthenticated_bind_refused(
     rej: &DriverMcpSecurityRejectionOutcome,
 ) -> Result<(), StepError> {
-    if !rej.unauthenticated_network_bind_refused {
-        return Err(StepError::Assertion(
-            "non-loopback 0.0.0.0 bind without a bearer token must be strictly refused".to_string(),
-        ));
-    }
+    ensure_step!(
+        rej.unauthenticated_network_bind_refused,
+        "non-loopback 0.0.0.0 bind without a bearer token must be strictly refused"
+    );
     Ok(())
 }
 
@@ -555,23 +487,20 @@ pub fn verify_mcp_unauthenticated_bind_refused(
 pub fn verify_mcp_unauthorized_edit_401(
     rej: &DriverMcpSecurityRejectionOutcome,
 ) -> Result<(), StepError> {
-    if rej.missing_token_status != 401 {
-        return Err(StepError::Assertion(format!(
-            "missing bearer token must return HTTP 401, got {}",
-            rej.missing_token_status
-        )));
-    }
-    if rej.wrong_token_status != 401 {
-        return Err(StepError::Assertion(format!(
-            "wrong bearer token must return HTTP 401, got {}",
-            rej.wrong_token_status
-        )));
-    }
-    if !rej.project_untouched_after_rejections {
-        return Err(StepError::Assertion(
-            "rejected unauthorized requests must not modify the project".to_string(),
-        ));
-    }
+    ensure_step!(
+        rej.missing_token_status == 401,
+        "missing bearer token must return HTTP 401, got {}",
+        rej.missing_token_status
+    );
+    ensure_step!(
+        rej.wrong_token_status == 401,
+        "wrong bearer token must return HTTP 401, got {}",
+        rej.wrong_token_status
+    );
+    ensure_step!(
+        rej.project_untouched_after_rejections,
+        "rejected unauthorized requests must not modify the project"
+    );
     Ok(())
 }
 
@@ -579,17 +508,15 @@ pub fn verify_mcp_unauthorized_edit_401(
 pub fn verify_mcp_cross_origin_edit_403(
     rej: &DriverMcpSecurityRejectionOutcome,
 ) -> Result<(), StepError> {
-    if rej.cross_origin_status != 403 {
-        return Err(StepError::Assertion(format!(
-            "cross-origin Origin header must return HTTP 403, got {}",
-            rej.cross_origin_status
-        )));
-    }
-    if !rej.project_untouched_after_rejections {
-        return Err(StepError::Assertion(
-            "rejected cross-origin requests must not modify the project".to_string(),
-        ));
-    }
+    ensure_step!(
+        rej.cross_origin_status == 403,
+        "cross-origin Origin header must return HTTP 403, got {}",
+        rej.cross_origin_status
+    );
+    ensure_step!(
+        rej.project_untouched_after_rejections,
+        "rejected cross-origin requests must not modify the project"
+    );
     Ok(())
 }
 
@@ -607,11 +534,10 @@ pub fn verify_mcp_security_rejections(
 pub fn verify_mcp_authorized_edit_applied(
     out: &DriverMcpAuthorizedUndoOutcome,
 ) -> Result<(), StepError> {
-    if !out.authorized_edit_applied {
-        return Err(StepError::Assertion(
-            "authorized edit with valid bearer token must add the new operation".to_string(),
-        ));
-    }
+    ensure_step!(
+        out.authorized_edit_applied,
+        "authorized edit with valid bearer token must add the new operation"
+    );
     Ok(())
 }
 
@@ -619,25 +545,19 @@ pub fn verify_mcp_authorized_edit_applied(
 pub fn verify_mcp_undo_restored_prior_state(
     out: &DriverMcpAuthorizedUndoOutcome,
 ) -> Result<(), StepError> {
-    if !out.authorized_edit_applied {
-        return Err(StepError::Assertion(
-            "authorized edit must be applied before verifying Undo".to_string(),
-        ));
-    }
-    if !out.undo_restored_prior_state {
-        return Err(StepError::Assertion(
-            "Undo must restore the exact prior project state after an automated edit".to_string(),
-        ));
-    }
+    ensure_step!(
+        out.authorized_edit_applied,
+        "authorized edit must be applied before verifying Undo"
+    );
+    ensure_step!(
+        out.undo_restored_prior_state,
+        "Undo must restore the exact prior project state after an automated edit"
+    );
     Ok(())
 }
 
 fn then_unauthenticated_bind_refused(world: &mut BddWorld) -> Result<(), StepError> {
-    let rej = world
-        .mcp_automation
-        .security_rejection_out
-        .clone()
-        .ok_or_else(|| StepError::MissingState("security_rejection_out".to_string()))?;
+    let rej = require_state!(world.mcp_automation.security_rejection_out.clone());
     world.record_observation(
         "unauth_bind_refused",
         rej.unauthenticated_network_bind_refused.to_string(),
@@ -646,11 +566,7 @@ fn then_unauthenticated_bind_refused(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 fn then_unauthorized_edit_returns_401(world: &mut BddWorld) -> Result<(), StepError> {
-    let rej = world
-        .mcp_automation
-        .security_rejection_out
-        .clone()
-        .ok_or_else(|| StepError::MissingState("security_rejection_out".to_string()))?;
+    let rej = require_state!(world.mcp_automation.security_rejection_out.clone());
     world.record_observation(
         "unauth_statuses",
         format!(
@@ -662,21 +578,13 @@ fn then_unauthorized_edit_returns_401(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn then_cross_origin_edit_returns_403(world: &mut BddWorld) -> Result<(), StepError> {
-    let rej = world
-        .mcp_automation
-        .security_rejection_out
-        .clone()
-        .ok_or_else(|| StepError::MissingState("security_rejection_out".to_string()))?;
+    let rej = require_state!(world.mcp_automation.security_rejection_out.clone());
     world.record_observation("cross_origin_status", rej.cross_origin_status.to_string());
     verify_mcp_cross_origin_edit_403(&rej)
 }
 
 fn then_authorized_edit_applied(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = world
-        .mcp_automation
-        .security_undo_out
-        .clone()
-        .ok_or_else(|| StepError::MissingState("security_undo_out".to_string()))?;
+    let out = require_state!(world.mcp_automation.security_undo_out.clone());
     world.record_observation(
         "authorized_edit_applied",
         out.authorized_edit_applied.to_string(),
@@ -685,11 +593,7 @@ fn then_authorized_edit_applied(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn then_undo_restores_exact_prior_state(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = world
-        .mcp_automation
-        .security_undo_out
-        .clone()
-        .ok_or_else(|| StepError::MissingState("security_undo_out".to_string()))?;
+    let out = require_state!(world.mcp_automation.security_undo_out.clone());
     world.record_observation(
         "undo_restored_prior_state",
         out.undo_restored_prior_state.to_string(),
@@ -742,11 +646,7 @@ fn given_desktop_session_with_automation_server(world: &mut BddWorld) -> Result<
 
 fn when_inspect_live_desktop_session_state(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("gui_mcp_viewport_inspection")?;
-    let session = world
-        .mcp_automation
-        .gui_live_session
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("gui_live_session".to_string()))?;
+    let session = require_state!(world.mcp_automation.gui_live_session.as_mut());
     let matches = session.inspect_session_state()?;
     world.mcp_automation.gui_session_matches_project = Some(matches);
     Ok(())
@@ -754,16 +654,8 @@ fn when_inspect_live_desktop_session_state(world: &mut BddWorld) -> Result<(), S
 
 fn when_switch_camera_and_visibility_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("gui_mcp_viewport_inspection")?;
-    let req = world
-        .mcp_automation
-        .gui_viewport_req
-        .clone()
-        .ok_or_else(|| StepError::MissingState("gui_viewport_req".to_string()))?;
-    let session = world
-        .mcp_automation
-        .gui_live_session
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("gui_live_session".to_string()))?;
+    let req = require_state!(world.mcp_automation.gui_viewport_req.clone());
+    let session = require_state!(world.mcp_automation.gui_live_session.as_mut());
     let (camera_applied, visibility_applied) = session.apply_camera_and_visibility(
         &req.camera_preset,
         req.orthographic,
@@ -777,16 +669,8 @@ fn when_switch_camera_and_visibility_via_automation(world: &mut BddWorld) -> Res
 
 fn when_capture_viewport_preview_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("gui_mcp_viewport_inspection")?;
-    let req = world
-        .mcp_automation
-        .gui_viewport_req
-        .clone()
-        .ok_or_else(|| StepError::MissingState("gui_viewport_req".to_string()))?;
-    let session = world
-        .mcp_automation
-        .gui_live_session
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("gui_live_session".to_string()))?;
+    let req = require_state!(world.mcp_automation.gui_viewport_req.clone());
+    let session = require_state!(world.mcp_automation.gui_live_session.as_mut());
     let (png_valid_header, captured_width, captured_height, has_nonzero_pixels) =
         session.capture_viewport_preview(req.width, req.height)?;
     world.mcp_automation.gui_png_valid_header = Some(png_valid_header);
@@ -813,21 +697,18 @@ pub(crate) fn verify_gui_mcp_viewport_outcome(
     req: &GuiMcpViewportRequest,
     out: &GuiMcpViewportOutcome,
 ) -> Result<(), StepError> {
-    if !out.session_matches_project {
-        return Err(StepError::Assertion(
-            "session state readout and resource must match the open project".to_string(),
-        ));
-    }
-    if !out.camera_applied {
-        return Err(StepError::Assertion(
-            "camera view preset / projection update must take effect".to_string(),
-        ));
-    }
-    if !out.visibility_applied {
-        return Err(StepError::Assertion(
-            "viewport visibility toggles must take effect".to_string(),
-        ));
-    }
+    ensure_step!(
+        out.session_matches_project,
+        "session state readout and resource must match the open project"
+    );
+    ensure_step!(
+        out.camera_applied,
+        "camera view preset / projection update must take effect"
+    );
+    ensure_step!(
+        out.visibility_applied,
+        "viewport visibility toggles must take effect"
+    );
     verify_gui_mcp_png_preview(
         req.width,
         req.height,
@@ -848,77 +729,44 @@ pub fn verify_gui_mcp_png_preview(
     captured_height: u32,
     has_nonzero_pixels: bool,
 ) -> Result<(), StepError> {
-    if !png_valid_header
-        || captured_width != expected_width
-        || captured_height != expected_height
-        || !has_nonzero_pixels
-    {
-        return Err(StepError::Assertion(format!(
-            "viewport preview must be a valid non-empty {expected_width}x{expected_height} PNG (header={png_valid_header}, got {captured_width}x{captured_height}, nonzero={has_nonzero_pixels})"
-        )));
-    }
+    ensure_step!(
+        png_valid_header
+            && captured_width == expected_width
+            && captured_height == expected_height
+            && has_nonzero_pixels,
+        "viewport preview must be a valid non-empty {expected_width}x{expected_height} PNG (header={png_valid_header}, got {captured_width}x{captured_height}, nonzero={has_nonzero_pixels})"
+    );
     Ok(())
 }
 
 fn then_live_session_report_matches_project(world: &mut BddWorld) -> Result<(), StepError> {
-    let matches = world
-        .mcp_automation
-        .gui_session_matches_project
-        .ok_or_else(|| StepError::MissingState("gui_session_matches_project".to_string()))?;
+    let matches = require_state!(world.mcp_automation.gui_session_matches_project);
     world.record_observation("gui_session_matches_project", matches.to_string());
-    if !matches {
-        return Err(StepError::Assertion(
-            "session state readout and resource must match the open project".to_string(),
-        ));
-    }
+    ensure_step!(
+        matches,
+        "session state readout and resource must match the open project"
+    );
     Ok(())
 }
 
 fn then_camera_and_visibility_toggles_take_effect(world: &mut BddWorld) -> Result<(), StepError> {
-    let cam = world
-        .mcp_automation
-        .gui_camera_applied
-        .ok_or_else(|| StepError::MissingState("gui_camera_applied".to_string()))?;
-    let vis = world
-        .mcp_automation
-        .gui_visibility_applied
-        .ok_or_else(|| StepError::MissingState("gui_visibility_applied".to_string()))?;
+    let cam = require_state!(world.mcp_automation.gui_camera_applied);
+    let vis = require_state!(world.mcp_automation.gui_visibility_applied);
     world.record_observation("gui_cam_vis", format!("camera={cam} visibility={vis}"));
-    if !cam {
-        return Err(StepError::Assertion(
-            "camera view preset / projection update must take effect".to_string(),
-        ));
-    }
-    if !vis {
-        return Err(StepError::Assertion(
-            "viewport visibility toggles must take effect".to_string(),
-        ));
-    }
+    ensure_step!(
+        cam,
+        "camera view preset / projection update must take effect"
+    );
+    ensure_step!(vis, "viewport visibility toggles must take effect");
     Ok(())
 }
 
 fn then_captured_viewport_preview_valid(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = world
-        .mcp_automation
-        .gui_viewport_req
-        .clone()
-        .ok_or_else(|| StepError::MissingState("gui_viewport_req".to_string()))?;
-    let png_valid_header = world
-        .mcp_automation
-        .gui_png_valid_header
-        .ok_or_else(|| StepError::MissingState("gui_png_valid_header".to_string()))?;
-    let captured_width = world
-        .mcp_automation
-        .gui_captured_width
-        .ok_or_else(|| StepError::MissingState("gui_captured_width".to_string()))?;
-    let captured_height = world
-        .mcp_automation
-        .gui_captured_height
-        .ok_or_else(|| StepError::MissingState("gui_captured_height".to_string()))?;
-    let has_nonzero_pixels = world
-        .mcp_automation
-        .gui_has_nonzero_pixels
-        .ok_or_else(|| StepError::MissingState("gui_has_nonzero_pixels".to_string()))?;
+    let req = require_state!(world.mcp_automation.gui_viewport_req.clone());
+    let png_valid_header = require_state!(world.mcp_automation.gui_png_valid_header);
+    let captured_width = require_state!(world.mcp_automation.gui_captured_width);
+    let captured_height = require_state!(world.mcp_automation.gui_captured_height);
+    let has_nonzero_pixels = require_state!(world.mcp_automation.gui_has_nonzero_pixels);
     world.record_observation(
         "viewport_png",
         format!(

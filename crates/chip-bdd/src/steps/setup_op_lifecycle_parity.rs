@@ -205,9 +205,7 @@ fn when_p53_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
         .previous_op_bottom_height_mm
         .is_some()
     {
-        let mut project = world
-            .take_project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let mut project = require_state!(world.take_project_doc(), "project");
         let res = world
             .driver
             .undo_measured_operation_bottom_height(&mut project);
@@ -441,22 +439,20 @@ pub fn verify_project_setup_count(
     project: &ProjectDocument,
     expected: usize,
 ) -> Result<(), StepError> {
-    if project.setups.len() != expected {
-        return Err(StepError::Assertion(format!(
-            "expected project to contain {expected} setup(s), found {}",
-            project.setups.len()
-        )));
-    }
+    ensure_step!(
+        project.setups.len() == expected,
+        "expected project to contain {expected} setup(s), found {}",
+        project.setups.len()
+    );
     Ok(())
 }
 
 /// Verifies every setup in `project` holds a distinct [`WorkOffsetSlot`].
 pub fn verify_distinct_work_offsets(project: &ProjectDocument) -> Result<(), StepError> {
-    if project.setups.is_empty() {
-        return Err(StepError::Assertion(
-            "expected at least one setup when checking distinct work offsets".to_string(),
-        ));
-    }
+    ensure_step!(
+        !project.setups.is_empty(),
+        "expected at least one setup when checking distinct work offsets"
+    );
     let mut seen = HashSet::new();
     for setup in &project.setups {
         if !seen.insert(setup.wcs_slot.short_code()) {
@@ -481,23 +477,23 @@ pub fn verify_all_setup_ops_out_of_date(
     setup_idx: usize,
     label: &str,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing {label} setup #{setup_idx}")))?;
-    if setup.operations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "{label} setup '{}' contains zero operations",
-            setup.id
-        )));
-    }
+    let setup = require_step!(
+        project.setups.get(setup_idx),
+        "missing {label} setup #{setup_idx}"
+    );
+    ensure_step!(
+        !setup.operations.is_empty(),
+        "{label} setup '{}' contains zero operations",
+        setup.id
+    );
     for op in &setup.operations {
-        if !matches!(op.runtime_status, OperationStatus::Dirty) {
-            return Err(StepError::Assertion(format!(
-                "operation '{}' in {label} setup '{}' expected Dirty (out of date), found {:?}",
-                op.id, setup.id, op.runtime_status
-            )));
-        }
+        ensure_step!(
+            matches!(op.runtime_status, OperationStatus::Dirty),
+            "operation '{}' in {label} setup '{}' expected Dirty (out of date), found {:?}",
+            op.id,
+            setup.id,
+            op.runtime_status
+        );
     }
     Ok(())
 }
@@ -507,10 +503,7 @@ pub fn verify_no_upstream_carryover(
     project: &ProjectDocument,
     setup_idx: usize,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     if let Some(ref stale) = setup.carryover_from_setup_id {
         return Err(StepError::Assertion(format!(
             "remaining setup '{}' still retains stale carryover_from_setup_id = '{stale}'",
@@ -526,16 +519,13 @@ pub fn verify_setup_title(
     setup_idx: usize,
     expected_title: &str,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
-    if setup.name != expected_title {
-        return Err(StepError::Assertion(format!(
-            "active setup '{}' displays title '{}', expected '{expected_title}'",
-            setup.id, setup.name
-        )));
-    }
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
+    ensure_step!(
+        setup.name == expected_title,
+        "active setup '{}' displays title '{}', expected '{expected_title}'",
+        setup.id,
+        setup.name
+    );
     Ok(())
 }
 
@@ -544,19 +534,19 @@ pub fn verify_facing_op_clean(
     project: &ProjectDocument,
     setup_idx: usize,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.first())
-        .ok_or_else(|| {
-            StepError::Assertion(format!("missing facing operation in setup #{setup_idx}"))
-        })?;
-    if !matches!(op.runtime_status, OperationStatus::Clean) {
-        return Err(StepError::Assertion(format!(
-            "facing operation '{}' expected Clean (up to date), found {:?}",
-            op.id, op.runtime_status
-        )));
-    }
+    let op = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.first()),
+        "missing facing operation in setup #{setup_idx}"
+    );
+    ensure_step!(
+        matches!(op.runtime_status, OperationStatus::Clean),
+        "facing operation '{}' expected Clean (up to date), found {:?}",
+        op.id,
+        op.runtime_status
+    );
     Ok(())
 }
 
@@ -567,26 +557,18 @@ pub fn verify_rest_op_out_of_date(
     setup_idx: usize,
     rest_op_id: &str,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
-    let op = setup
-        .operations
-        .iter()
-        .find(|o| o.id == rest_op_id)
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "downstream rest operation '{rest_op_id}' not found in setup '{}'",
-                setup.id
-            ))
-        })?;
-    if !matches!(op.runtime_status, OperationStatus::Dirty) {
-        return Err(StepError::Assertion(format!(
-            "downstream rest operation '{}' expected Dirty (out of date), found {:?}",
-            op.id, op.runtime_status
-        )));
-    }
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
+    let op = require_step!(
+        setup.operations.iter().find(|o| o.id == rest_op_id),
+        "downstream rest operation '{rest_op_id}' not found in setup '{}'",
+        setup.id
+    );
+    ensure_step!(
+        matches!(op.runtime_status, OperationStatus::Dirty),
+        "downstream rest operation '{}' expected Dirty (out of date), found {:?}",
+        op.id,
+        op.runtime_status
+    );
     Ok(())
 }
 
@@ -596,18 +578,17 @@ pub fn verify_fault_rejection(
     obs: &P53FaultRejectionObs,
     expected_fault: SetupLifecycleFault,
 ) -> Result<(), StepError> {
-    if obs.fault != expected_fault {
-        return Err(StepError::Assertion(format!(
-            "recorded fault {:?} did not match expected {:?}",
-            obs.fault, expected_fault
-        )));
-    }
-    if !obs.rejected {
-        return Err(StepError::Assertion(format!(
-            "invalid {expected_fault:?} request was NOT rejected (msg: '{}')",
-            obs.error_message
-        )));
-    }
+    ensure_step!(
+        obs.fault == expected_fault,
+        "recorded fault {:?} did not match expected {:?}",
+        obs.fault,
+        expected_fault
+    );
+    ensure_step!(
+        obs.rejected,
+        "invalid {expected_fault:?} request was NOT rejected (msg: '{}')",
+        obs.error_message
+    );
     let lower = obs.error_message.to_ascii_lowercase();
     let matches_reason = match expected_fault {
         SetupLifecycleFault::BlankSetupName => lower.contains("empty") || lower.contains("blank"),
@@ -624,23 +605,23 @@ pub fn verify_fault_rejection(
                 || lower.contains("cannot remove")
         }
     };
-    if !matches_reason {
-        return Err(StepError::Assertion(format!(
-            "rejection message '{}' did not match expected fault {:?}",
-            obs.error_message, expected_fault
-        )));
-    }
+    ensure_step!(
+        matches_reason,
+        "rejection message '{}' did not match expected fault {:?}",
+        obs.error_message,
+        expected_fault
+    );
     Ok(())
 }
 
 /// Verifies the setup list remained identical before and after a rejected request.
 pub fn verify_setup_list_unchanged(obs: &P53FaultRejectionObs) -> Result<(), StepError> {
-    if obs.setups_before != obs.setups_after {
-        return Err(StepError::Assertion(format!(
-            "project setup list mutated after rejected request: before={:?} after={:?}",
-            obs.setups_before, obs.setups_after
-        )));
-    }
+    ensure_step!(
+        obs.setups_before == obs.setups_after,
+        "project setup list mutated after rejected request: before={:?} after={:?}",
+        obs.setups_before,
+        obs.setups_after
+    );
     Ok(())
 }
 
@@ -650,17 +631,13 @@ pub fn verify_setup_op_count(
     setup_idx: usize,
     expected: usize,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
-    if setup.operations.len() != expected {
-        return Err(StepError::Assertion(format!(
-            "expected setup '{}' to contain {expected} operation(s), found {}",
-            setup.id,
-            setup.operations.len()
-        )));
-    }
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
+    ensure_step!(
+        setup.operations.len() == expected,
+        "expected setup '{}' to contain {expected} operation(s), found {}",
+        setup.id,
+        setup.operations.len()
+    );
     Ok(())
 }
 
@@ -670,10 +647,7 @@ pub fn verify_facing_op_active(
     setup_idx: usize,
     facing_op_id: Option<&str>,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .get(setup_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing setup #{setup_idx}")))?;
+    let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
     let op = match facing_op_id {
         Some(id) => setup.operations.iter().find(|o| o.id == id),
         None => setup.operations.first(),
@@ -681,12 +655,11 @@ pub fn verify_facing_op_active(
     .ok_or_else(|| {
         StepError::Assertion(format!("missing facing operation in setup '{}'", setup.id))
     })?;
-    if op.suppressed {
-        return Err(StepError::Assertion(format!(
-            "expected facing operation '{}' to be active (suppressed=false), found suppressed=true",
-            op.id
-        )));
-    }
+    ensure_step!(
+        !op.suppressed,
+        "expected facing operation '{}' to be active (suppressed=false), found suppressed=true",
+        op.id
+    );
     Ok(())
 }
 
@@ -694,69 +667,45 @@ pub fn verify_facing_op_active(
 
 fn then_project_contains_n_setups(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let count: usize = args.usize("count")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_project_setup_count(project, count)
 }
 
 fn then_every_setup_has_distinct_work_offset(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_distinct_work_offsets(project)
 }
 
 fn then_duplicated_setup_ops_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     let dup_idx = world.lifecycle_commands.duplicated_setup_idx.unwrap_or(1);
     verify_all_setup_ops_out_of_date(project, dup_idx, "duplicated")
 }
 
 fn then_remaining_setup_has_no_carryover(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_no_upstream_carryover(project, 0)
 }
 
 fn then_remaining_setup_ops_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_all_setup_ops_out_of_date(project, 0, "remaining")
 }
 
 fn then_active_setup_displays_updated_title(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let expected = world
-        .lifecycle_commands
-        .expected_setup_title
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("expected_setup_title".to_string()))?;
+    let project = world.require_project()?;
+    let expected = require_state!(world.lifecycle_commands.expected_setup_title.as_deref());
     verify_setup_title(project, world.active_setup_idx, expected)
 }
 
 fn then_facing_op_remains_up_to_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_facing_op_clean(project, world.active_setup_idx)
 }
 
 fn then_downstream_rest_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let rest_id = world
-        .lifecycle_commands
-        .rest_op_id
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("rest_op_id".to_string()))?;
+    let project = world.require_project()?;
+    let rest_id = require_state!(world.lifecycle_commands.rest_op_id.as_deref(), "rest_op_id");
     let setup_idx = project
         .setups
         .iter()
@@ -769,20 +718,12 @@ fn then_setup_request_rejected_with_fault(
     world: &mut BddWorld,
     fault: SetupLifecycleFault,
 ) -> Result<(), StepError> {
-    let obs = world
-        .lifecycle_commands
-        .fault_rejection
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fault_rejection".to_string()))?;
+    let obs = require_state!(world.lifecycle_commands.fault_rejection.as_ref());
     verify_fault_rejection(obs, fault)
 }
 
 fn then_project_setup_list_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .lifecycle_commands
-        .fault_rejection
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fault_rejection".to_string()))?;
+    let obs = require_state!(world.lifecycle_commands.fault_rejection.as_ref());
     verify_setup_list_unchanged(obs)
 }
 
@@ -791,16 +732,12 @@ fn then_active_setup_contains_n_operations(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let count: usize = args.usize("count")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_setup_op_count(project, world.active_setup_idx, count)
 }
 
 fn then_facing_op_is_active(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_facing_op_active(
         project,
         world.active_setup_idx,

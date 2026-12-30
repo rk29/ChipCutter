@@ -122,11 +122,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 fn given_workspace_layout_perturbed(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_workspace_layout_perturbed")?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let perturbed = WorkspaceLayoutShares {
         browser_share: 0.34,
         viewport_share: 0.36,
@@ -142,11 +138,7 @@ fn when_reset_workspace_layout_only(world: &mut BddWorld) -> Result<(), StepErro
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(1280.0, 900.0);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let perturbed_shares_diverged = !app
         .workspace_layout_shares()
         .approx_eq(WorkspaceLayoutShares::default());
@@ -165,12 +157,10 @@ fn when_reset_workspace_layout_only(world: &mut BddWorld) -> Result<(), StepErro
     let reset_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
-    let reset_btn =
-        find_text_rect(&reset_shapes, "Reset Default Workspace Layout").ok_or_else(|| {
-            StepError::Assertion(
-                "Settings modal missing 'Reset Default Workspace Layout' button".to_string(),
-            )
-        })?;
+    let reset_btn = require_step!(
+        find_text_rect(&reset_shapes, "Reset Default Workspace Layout"),
+        "Settings modal missing 'Reset Default Workspace Layout' button"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(reset_btn.center()), |ui| {
         app.render_headless_modals_frame(ui.ctx());
@@ -207,11 +197,7 @@ fn when_change_save_prefs_and_reset_layout(world: &mut BddWorld) -> Result<(), S
         .temp_guards
         .push(TempExtractGuard::new(tmp_dir));
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.close_all_modals();
     app.open_settings_modal(SettingsSection::General);
 
@@ -245,24 +231,20 @@ fn when_change_save_prefs_and_reset_layout(world: &mut BddWorld) -> Result<(), S
     let shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
-    let default_units_row =
-        find_text_rect(&shapes, "Default for New Projects").ok_or_else(|| {
-            StepError::Assertion(
-                "Settings modal missing 'Default for New Projects' row".to_string(),
-            )
-        })?;
-    let unit_btn = find_text_rect_near_row(
-        &shapes,
-        target_unit_lbl,
-        default_units_row.center().y,
-        default_units_row.right(),
-        16.0,
-    )
-    .ok_or_else(|| {
-        StepError::Assertion(format!(
-            "Settings modal missing '{target_unit_lbl}' on 'Default for New Projects' row"
-        ))
-    })?;
+    let default_units_row = require_step!(
+        find_text_rect(&shapes, "Default for New Projects"),
+        "Settings modal missing 'Default for New Projects' row"
+    );
+    let unit_btn = require_step!(
+        find_text_rect_near_row(
+            &shapes,
+            target_unit_lbl,
+            default_units_row.center().y,
+            default_units_row.right(),
+            16.0,
+        ),
+        "Settings modal missing '{target_unit_lbl}' on 'Default for New Projects' row"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(unit_btn.center()), |ui| {
         app.render_headless_modals_frame(ui.ctx());
@@ -292,12 +274,10 @@ fn when_change_save_prefs_and_reset_layout(world: &mut BddWorld) -> Result<(), S
     let reset_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
-    let reset_btn =
-        find_text_rect(&reset_shapes, "Reset Default Workspace Layout").ok_or_else(|| {
-            StepError::Assertion(
-                "Settings modal missing 'Reset Default Workspace Layout' button".to_string(),
-            )
-        })?;
+    let reset_btn = require_step!(
+        find_text_rect(&reset_shapes, "Reset Default Workspace Layout"),
+        "Settings modal missing 'Reset Default Workspace Layout' button"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(reset_btn.center()), |ui| {
         app.render_headless_modals_frame(ui.ctx());
@@ -321,39 +301,34 @@ fn when_change_save_prefs_and_reset_layout(world: &mut BddWorld) -> Result<(), S
 /// Pure read-only verifier for preferences TOML persistence.
 pub fn verify_prefs_persistence_only(cap: &PrefsAndLayoutResetCapture) -> Result<(), StepError> {
     verify_modal_stability_report("settings", &cap.settings_stability)?;
-    if cap.reloaded_theme != cap.expected_theme {
-        return Err(StepError::Assertion(format!(
-            "reloaded theme {:?} did not match saved theme {:?}",
-            cap.reloaded_theme, cap.expected_theme
-        )));
-    }
-    if cap.reloaded_units != cap.expected_units {
-        return Err(StepError::Assertion(format!(
-            "reloaded display units {:?} did not match saved units {:?}",
-            cap.reloaded_units, cap.expected_units
-        )));
-    }
+    ensure_step!(
+        cap.reloaded_theme == cap.expected_theme,
+        "reloaded theme {:?} did not match saved theme {:?}",
+        cap.reloaded_theme,
+        cap.expected_theme
+    );
+    ensure_step!(
+        cap.reloaded_units == cap.expected_units,
+        "reloaded display units {:?} did not match saved units {:?}",
+        cap.reloaded_units,
+        cap.expected_units
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for workspace dock layout reset.
 pub fn verify_layout_reset_only(cap: &PrefsAndLayoutResetCapture) -> Result<(), StepError> {
-    if !cap.perturbed_shares_diverged {
-        return Err(StepError::Assertion(
-            "perturbed workspace layout shares did not diverge from defaults before reset"
-                .to_string(),
-        ));
-    }
-    if !cap
-        .shares_after_reset
-        .approx_eq(WorkspaceLayoutShares::default())
-    {
-        return Err(StepError::Assertion(format!(
-            "ResetWorkspaceLayout did not restore default shares: got {:?}, expected {:?}",
-            cap.shares_after_reset,
-            WorkspaceLayoutShares::default()
-        )));
-    }
+    ensure_step!(
+        cap.perturbed_shares_diverged,
+        "perturbed workspace layout shares did not diverge from defaults before reset"
+    );
+    ensure_step!(
+        cap.shares_after_reset
+            .approx_eq(WorkspaceLayoutShares::default()),
+        "ResetWorkspaceLayout did not restore default shares: got {:?}, expected {:?}",
+        cap.shares_after_reset,
+        WorkspaceLayoutShares::default()
+    );
     Ok(())
 }
 
@@ -367,22 +342,12 @@ pub fn verify_prefs_and_layout_reset_capture(
 }
 
 fn then_verify_prefs_persistence_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .prefs_layout
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("prefs_layout".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.prefs_layout.as_ref());
     verify_prefs_persistence_only(cap)
 }
 
 fn then_verify_layout_reset_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .prefs_layout
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("prefs_layout".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.prefs_layout.as_ref());
     verify_layout_reset_only(cap)
 }
 
@@ -394,11 +359,7 @@ fn when_search_command_palette_and_browse_post_tabs(world: &mut BddWorld) -> Res
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(1280.0, 900.0);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.close_all_modals();
 
     // 1. Open Command Palette, type search query, audit 10 frames, and press Enter to execute.
@@ -469,9 +430,10 @@ fn when_search_command_palette_and_browse_post_tabs(world: &mut BddWorld) -> Res
         let shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
             app.render_headless_modals_frame(ui.ctx());
         });
-        let tab_rect = find_text_rect(&shapes, label).ok_or_else(|| {
-            StepError::Assertion(format!("Post Profile modal missing tab button '{label}'"))
-        })?;
+        let tab_rect = require_step!(
+            find_text_rect(&shapes, label),
+            "Post Profile modal missing tab button '{label}'"
+        );
         ft += 0.05;
         let _ = pump_ui_frame(&ctx, screen, ft, click_primary(tab_rect.center()), |ui| {
             app.render_headless_modals_frame(ui.ctx());
@@ -511,17 +473,16 @@ pub fn verify_command_palette_only(
     cap: &CommandPaletteAndPostTabsCapture,
 ) -> Result<(), StepError> {
     verify_modal_stability_report("command-palette", &cap.palette_stability)?;
-    if !cap.fuzzy_matched_top_command {
-        return Err(StepError::Assertion(
-            "Command Palette fuzzy_match_score failed to match query".to_string(),
-        ));
-    }
-    if cap.ops_after_command <= cap.ops_before_command {
-        return Err(StepError::Assertion(format!(
-            "Command Palette action did not add operation (before={}, after={})",
-            cap.ops_before_command, cap.ops_after_command
-        )));
-    }
+    ensure_step!(
+        cap.fuzzy_matched_top_command,
+        "Command Palette fuzzy_match_score failed to match query"
+    );
+    ensure_step!(
+        cap.ops_after_command > cap.ops_before_command,
+        "Command Palette action did not add operation (before={}, after={})",
+        cap.ops_before_command,
+        cap.ops_after_command
+    );
     Ok(())
 }
 
@@ -534,17 +495,15 @@ pub fn verify_post_tabs_only(cap: &CommandPaletteAndPostTabsCapture) -> Result<(
         PostProfileTab::TemplatesBlocks,
         PostProfileTab::Rotary,
     ] {
-        if !cap.visited_tabs.contains(&req) {
-            return Err(StepError::Assertion(format!(
-                "Post Profile modal did not activate tab {req:?}"
-            )));
-        }
+        ensure_step!(
+            cap.visited_tabs.contains(&req),
+            "Post Profile modal did not activate tab {req:?}"
+        );
     }
-    if !cap.all_tabs_rendered_text {
-        return Err(StepError::Assertion(
-            "one or more Post Profile modal tabs rendered empty text".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.all_tabs_rendered_text,
+        "one or more Post Profile modal tabs rendered empty text"
+    );
     Ok(())
 }
 
@@ -558,22 +517,12 @@ pub fn verify_command_palette_and_post_tabs_capture(
 }
 
 fn then_verify_command_palette_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .palette_post_tabs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("palette_post_tabs".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.palette_post_tabs.as_ref());
     verify_command_palette_only(cap)
 }
 
 fn then_verify_post_tabs_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .palette_post_tabs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("palette_post_tabs".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.palette_post_tabs.as_ref());
     verify_post_tabs_only(cap)
 }
 
@@ -584,11 +533,7 @@ fn when_open_about_dialog(world: &mut BddWorld) -> Result<(), StepError> {
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.close_all_modals();
     app.open_about_modal();
 
@@ -621,46 +566,37 @@ fn when_open_about_dialog(world: &mut BddWorld) -> Result<(), StepError> {
 pub fn verify_about_dialog_capture(cap: &AboutDialogCapture) -> Result<(), StepError> {
     verify_modal_stability_report("about", &cap.stability)?;
     let joined = cap.rendered_texts.join("\n");
-    if !joined.contains(&cap.expected_version) {
-        return Err(StepError::Assertion(format!(
-            "About dialog did not display version '{}'",
-            cap.expected_version
-        )));
-    }
-    if !joined.contains(&cap.expected_platform) {
-        return Err(StepError::Assertion(format!(
-            "About dialog did not display platform '{}'",
-            cap.expected_platform
-        )));
-    }
-    if !joined.contains(&cap.expected_license) {
-        return Err(StepError::Assertion(format!(
-            "About dialog did not display license '{}'",
-            cap.expected_license
-        )));
-    }
+    ensure_step!(
+        joined.contains(&cap.expected_version),
+        "About dialog did not display version '{}'",
+        cap.expected_version
+    );
+    ensure_step!(
+        joined.contains(&cap.expected_platform),
+        "About dialog did not display platform '{}'",
+        cap.expected_platform
+    );
+    ensure_step!(
+        joined.contains(&cap.expected_license),
+        "About dialog did not display license '{}'",
+        cap.expected_license
+    );
     for req in [
         cap.expected_version.as_str(),
         cap.expected_platform.as_str(),
         cap.expected_license.as_str(),
     ] {
-        if !cap.copy_summary.contains(req) {
-            return Err(StepError::Assertion(format!(
-                "About copy summary missing '{req}': {}",
-                cap.copy_summary
-            )));
-        }
+        ensure_step!(
+            cap.copy_summary.contains(req),
+            "About copy summary missing '{req}': {}",
+            cap.copy_summary
+        );
     }
     Ok(())
 }
 
 fn then_verify_about_dialog(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .about_dialog
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("about_dialog".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.about_dialog.as_ref());
     verify_about_dialog_capture(cap)
 }
 
@@ -671,11 +607,7 @@ fn given_workspace_with_multi_setup_simulation_and_metrology(
 ) -> Result<(), StepError> {
     world.require_gui("given_workspace_with_multi_setup_simulation_and_metrology")?;
     let ctx = require_app_and_ctx(world)?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let mut project = ProjectDocument::new("Two-Setup Simulation Metrology Job");
     let tool = Tool {
@@ -853,11 +785,7 @@ fn when_review_multi_setup_sim_timeline_and_metrology(
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let rendered_texts = pump_panel_and_assert_ascii_glyphs(
         &ctx,
@@ -868,11 +796,7 @@ fn when_review_multi_setup_sim_timeline_and_metrology(
         |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
     )?;
 
-    let summary = app
-        .sim_panel_mut()
-        .multi_setup_summary
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("multi_setup_summary".to_string()))?;
+    let summary = require_state!(app.sim_panel_mut().multi_setup_summary.as_ref());
     let setup_names: Vec<String> = summary
         .setups
         .iter()
@@ -911,47 +835,37 @@ fn when_review_multi_setup_sim_timeline_and_metrology(
 pub fn verify_multi_setup_sim_cards_capture(
     cap: &MultiSetupSimCardsCapture,
 ) -> Result<(), StepError> {
-    if cap.timeline_frames_audited < STABILITY_FRAMES {
-        return Err(StepError::Assertion(format!(
-            "Simulation timeline audited only {} frames (expected >= {})",
-            cap.timeline_frames_audited, STABILITY_FRAMES
-        )));
-    }
-    if cap.summary_setup_count < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 multi-setup summary entries, got {}",
-            cap.summary_setup_count
-        )));
-    }
+    ensure_step!(
+        cap.timeline_frames_audited >= STABILITY_FRAMES,
+        "Simulation timeline audited only {} frames (expected >= {})",
+        cap.timeline_frames_audited,
+        STABILITY_FRAMES
+    );
+    ensure_step!(
+        cap.summary_setup_count >= 2,
+        "expected >= 2 multi-setup summary entries, got {}",
+        cap.summary_setup_count
+    );
     let joined = cap.rendered_texts.join("\n");
-    if !joined.contains("Multi-Setup Verification Summary") {
-        return Err(StepError::Assertion(
-            "Simulation timeline did not render 'Multi-Setup Verification Summary' card"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        joined.contains("Multi-Setup Verification Summary"),
+        "Simulation timeline did not render 'Multi-Setup Verification Summary' card"
+    );
     for name in &cap.setup_names {
-        if !joined.contains(name) {
-            return Err(StepError::Assertion(format!(
-                "Simulation timeline summary card missing setup entry '{name}'"
-            )));
-        }
+        ensure_step!(
+            joined.contains(name),
+            "Simulation timeline summary card missing setup entry '{name}'"
+        );
     }
-    if !cap.metrology_removed_volumes_positive || !cap.metrology_cycle_time_consistent {
-        return Err(StepError::Assertion(format!(
-            "Multi-setup metrology removed volumes or cycle times inconsistent: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.metrology_removed_volumes_positive && cap.metrology_cycle_time_consistent,
+        "Multi-setup metrology removed volumes or cycle times inconsistent: {cap:?}"
+    );
     Ok(())
 }
 
 fn then_verify_multi_setup_sim_and_metrology(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .multi_setup_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("multi_setup_sim".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.multi_setup_sim.as_ref());
     verify_multi_setup_sim_cards_capture(cap)
 }
 
@@ -962,11 +876,7 @@ fn when_select_backplot_diagnostic_entry(world: &mut BddWorld) -> Result<(), Ste
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     // Collect all reported diagnostic line numbers (both parse and simulation diagnostics).
     let expected_diagnostic_lines: Vec<usize> = app
@@ -1005,14 +915,11 @@ fn when_select_backplot_diagnostic_entry(world: &mut BddWorld) -> Result<(), Ste
     let diag_shapes = pump_ui_frame(&ctx, diag_screen, ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::DiagnosticsLog);
     });
-    let jump_btn = find_text_rect(&diag_shapes, "Go to Line")
-        .or_else(|| find_text_rect(&diag_shapes, "Jump to Move"))
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "Backplot diagnostics panel did not render clickable 'Go to Line' or 'Jump to Move' action"
-                    .to_string(),
-            )
-        })?;
+    let jump_btn = require_step!(
+        find_text_rect(&diag_shapes, "Go to Line")
+            .or_else(|| find_text_rect(&diag_shapes, "Jump to Move")),
+        "Backplot diagnostics panel did not render clickable 'Go to Line' or 'Jump to Move' action"
+    );
     ft += 0.05;
     let click_shapes = pump_ui_frame(
         &ctx,
@@ -1053,45 +960,34 @@ fn when_select_backplot_diagnostic_entry(world: &mut BddWorld) -> Result<(), Ste
 pub fn verify_backplot_diagnostic_jump_capture(
     cap: &BackplotDiagnosticJumpCapture,
 ) -> Result<(), StepError> {
-    if cap.diagnostics_frames_audited < STABILITY_FRAMES
-        || cap.gcode_frames_audited < STABILITY_FRAMES
-    {
-        return Err(StepError::Assertion(format!(
-            "Backplot diagnostics/preview audited insufficient frames: diag={}, gcode={}",
-            cap.diagnostics_frames_audited, cap.gcode_frames_audited
-        )));
-    }
-    if cap.expected_diagnostic_lines.is_empty() {
-        return Err(StepError::Assertion(
-            "standalone backplot had no line-numbered diagnostics to jump to".to_string(),
-        ));
-    }
-    let active = cap.jumped_active_line.ok_or_else(|| {
-        StepError::Assertion(
-            "clicking diagnostic entry did not set active G-code line in backplot preview"
-                .to_string(),
-        )
-    })?;
-    if !cap.expected_diagnostic_lines.contains(&active) {
-        return Err(StepError::Assertion(format!(
-            "active G-code line {active} did not match any reported diagnostic line {:?}",
-            cap.expected_diagnostic_lines
-        )));
-    }
-    if !cap.gcode_preview_rendered_line {
-        return Err(StepError::Assertion(format!(
-            "G-code preview did not render highlighted offending line {active}"
-        )));
-    }
+    ensure_step!(
+        cap.diagnostics_frames_audited >= STABILITY_FRAMES
+            && cap.gcode_frames_audited >= STABILITY_FRAMES,
+        "Backplot diagnostics/preview audited insufficient frames: diag={}, gcode={}",
+        cap.diagnostics_frames_audited,
+        cap.gcode_frames_audited
+    );
+    ensure_step!(
+        !cap.expected_diagnostic_lines.is_empty(),
+        "standalone backplot had no line-numbered diagnostics to jump to"
+    );
+    let active = require_step!(
+        cap.jumped_active_line,
+        "clicking diagnostic entry did not set active G-code line in backplot preview"
+    );
+    ensure_step!(
+        cap.expected_diagnostic_lines.contains(&active),
+        "active G-code line {active} did not match any reported diagnostic line {:?}",
+        cap.expected_diagnostic_lines
+    );
+    ensure_step!(
+        cap.gcode_preview_rendered_line,
+        "G-code preview did not render highlighted offending line {active}"
+    );
     Ok(())
 }
 
 fn then_verify_backplot_diagnostic_line_jump(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .backplot_diag_jump
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("backplot_diag_jump".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.backplot_diag_jump.as_ref());
     verify_backplot_diagnostic_jump_capture(cap)
 }

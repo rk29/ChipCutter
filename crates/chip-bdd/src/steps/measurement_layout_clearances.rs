@@ -201,10 +201,7 @@ fn given_setup_with_nested_sheet_layout(
         StockPreset::RectangularBox.to_context(),
         None,
     )?;
-    let cad_doc = world
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cad_doc".into()))?;
+    let cad_doc = require_state!(world.cad_doc.clone(), "cad_doc");
     let part_size = world.cursor.require_model_features()?.size_mm;
     let sheet_w = (2.0 * part_size.x + part_gap + 2.0 * border_margin + 20.0).ceil();
     let sheet_h = (2.0 * part_size.y + part_gap + 2.0 * border_margin + 20.0).ceil();
@@ -282,10 +279,7 @@ fn given_setup_with_polar_part_pattern(
         StockPreset::RectangularBox.to_context(),
         None,
     )?;
-    let cad_doc = world
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cad_doc".into()))?;
+    let cad_doc = require_state!(world.cad_doc.clone(), "cad_doc");
 
     let model_id = world
         .project_doc()
@@ -370,10 +364,7 @@ fn given_setup_with_two_sided_flip_jig(
     let stock: StockPreset = args.param("stock")?;
 
     let setup_idx = add_contextual_setup(world, kind.to_context(), stock.to_context(), None)?;
-    let cad_doc = world
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cad_doc".into()))?;
+    let cad_doc = require_state!(world.cad_doc.clone(), "cad_doc");
     let _ = cad_doc;
     let cfg = FlipJigConfig {
         flip_axis: FlipAxis::XAxis,
@@ -479,26 +470,25 @@ pub fn verify_setup_stock_exceeds_model_axis(
         _ => "?",
     };
     let diff = rep.stock_size_mm[axis] - rep.model_size_mm[axis];
-    if !diff.is_finite() || (diff - expected_delta).abs() > tol {
-        return Err(StepError::Assertion(format!(
-            "setup stock size {axis_name} ({:.4}) - model size {axis_name} ({:.4}) = {diff:.4} mm, expected {expected_delta:.4} ± {tol:.4} mm",
-            rep.stock_size_mm[axis], rep.model_size_mm[axis]
-        )));
-    }
+    ensure_step!(
+        diff.is_finite() && (diff - expected_delta).abs() <= tol,
+        "setup stock size {axis_name} ({:.4}) - model size {axis_name} ({:.4}) = {diff:.4} mm, expected {expected_delta:.4} ± {tol:.4} mm",
+        rep.stock_size_mm[axis],
+        rep.model_size_mm[axis]
+    );
     Ok(diff)
 }
 
 /// Verifies `clearance_z_wcs > retract_z_wcs`.
 pub fn verify_setup_clearance_gt_retract(rep: &SetupInspectionReport) -> Result<(), StepError> {
-    if !rep.clearance_z_wcs.is_finite()
-        || !rep.retract_z_wcs.is_finite()
-        || rep.clearance_z_wcs <= rep.retract_z_wcs
-    {
-        return Err(StepError::Assertion(format!(
-            "setup clearance Z ({:.4} mm) must be > retract Z ({:.4} mm)",
-            rep.clearance_z_wcs, rep.retract_z_wcs
-        )));
-    }
+    ensure_step!(
+        rep.clearance_z_wcs.is_finite()
+            && rep.retract_z_wcs.is_finite()
+            && rep.clearance_z_wcs > rep.retract_z_wcs,
+        "setup clearance Z ({:.4} mm) must be > retract Z ({:.4} mm)",
+        rep.clearance_z_wcs,
+        rep.retract_z_wcs
+    );
     Ok(())
 }
 
@@ -506,18 +496,15 @@ pub fn verify_setup_clearance_gt_retract(rep: &SetupInspectionReport) -> Result<
 pub fn verify_layout_clearance_oob_error(
     err: Option<&chip_project::QueryError>,
 ) -> Result<&'static str, StepError> {
-    let qerr = err.ok_or_else(|| {
-        StepError::Assertion(
-            "expected layout clearance query rejection `out-of-range-setup-index`, but query succeeded"
-                .into(),
-        )
-    })?;
+    let qerr = require_step!(
+        err,
+        "expected layout clearance query rejection `out-of-range-setup-index`, but query succeeded"
+    );
     let code = qerr.error_code();
-    if code != "out-of-range-setup-index" {
-        return Err(StepError::Assertion(format!(
-            "expected error code `out-of-range-setup-index`, got `{code}` ({qerr})"
-        )));
-    }
+    ensure_step!(
+        code == "out-of-range-setup-index",
+        "expected error code `out-of-range-setup-index`, got `{code}` ({qerr})"
+    );
     Ok(code)
 }
 
@@ -581,9 +568,10 @@ fn then_setup_clearance_gt_retract(world: &mut BddWorld) -> Result<(), StepError
 fn then_layout_min_part_gap_ge(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let rep = require_last_setup_clearances(world)?;
-    let gap = rep.min_part_to_part_gap_mm.ok_or_else(|| {
-        StepError::Assertion("SetupClearanceReport missing min_part_to_part_gap_mm".into())
-    })?;
+    let gap = require_step!(
+        rep.min_part_to_part_gap_mm,
+        "SetupClearanceReport missing min_part_to_part_gap_mm"
+    );
     assert_quant_metric(
         world,
         "layout.min_part_to_part_gap_mm",
@@ -620,12 +608,11 @@ fn then_layout_placed_instance_count_eq(
         "layout.placed_instance_count",
         format!("{} (expected {expected})", rep.placed_instance_count),
     );
-    if rep.placed_instance_count != expected {
-        return Err(StepError::Assertion(format!(
-            "layout placed_instance_count = {}, expected {expected}",
-            rep.placed_instance_count
-        )));
-    }
+    ensure_step!(
+        rep.placed_instance_count == expected,
+        "layout placed_instance_count = {}, expected {expected}",
+        rep.placed_instance_count
+    );
     Ok(())
 }
 
@@ -636,9 +623,10 @@ fn then_layout_polar_angular_spacing_between(
     let low = args.var_num("low")?;
     let high = args.var_num("high")?;
     let rep = require_last_setup_clearances(world)?;
-    let spacing = rep.polar_angular_spacing_deg.ok_or_else(|| {
-        StepError::Assertion("SetupClearanceReport missing polar_angular_spacing_deg".into())
-    })?;
+    let spacing = require_step!(
+        rep.polar_angular_spacing_deg,
+        "SetupClearanceReport missing polar_angular_spacing_deg"
+    );
     assert_quant_between(
         world,
         "layout.polar_angular_spacing_deg",
@@ -655,9 +643,10 @@ fn then_layout_vise_jaw_engagement_gt(
 ) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let rep = require_last_setup_clearances(world)?;
-    let vise = rep.vise_readouts.first().ok_or_else(|| {
-        StepError::Assertion("SetupClearanceReport contains no vise_readouts".into())
-    })?;
+    let vise = require_step!(
+        rep.vise_readouts.first(),
+        "SetupClearanceReport contains no vise_readouts"
+    );
     assert_quant_metric(
         world,
         "layout.vise_jaw_engagement_height_mm",
@@ -674,9 +663,10 @@ fn then_layout_parallels_channel_width_gt(
 ) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let rep = require_last_setup_clearances(world)?;
-    let par = rep.parallels_readouts.first().ok_or_else(|| {
-        StepError::Assertion("SetupClearanceReport contains no parallels_readouts".into())
-    })?;
+    let par = require_step!(
+        rep.parallels_readouts.first(),
+        "SetupClearanceReport contains no parallels_readouts"
+    );
     assert_quant_metric(
         world,
         "layout.parallels_open_channel_width_mm",
@@ -690,9 +680,10 @@ fn then_layout_parallels_channel_width_gt(
 fn then_layout_min_fixture_gap_gt(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let rep = require_last_setup_clearances(world)?;
-    let gap = rep.min_fixture_to_fixture_gap_mm.ok_or_else(|| {
-        StepError::Assertion("SetupClearanceReport missing min_fixture_to_fixture_gap_mm".into())
-    })?;
+    let gap = require_step!(
+        rep.min_fixture_to_fixture_gap_mm,
+        "SetupClearanceReport missing min_fixture_to_fixture_gap_mm"
+    );
     assert_quant_metric(
         world,
         "layout.min_fixture_to_fixture_gap_mm",
@@ -709,9 +700,10 @@ fn then_layout_flip_jig_dowel_symmetry_le(
 ) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let rep = require_last_setup_clearances(world)?;
-    let fj = rep.flip_jig_dowel_readouts.first().ok_or_else(|| {
-        StepError::Assertion("SetupClearanceReport contains no flip_jig_dowel_readouts".into())
-    })?;
+    let fj = require_step!(
+        rep.flip_jig_dowel_readouts.first(),
+        "SetupClearanceReport contains no flip_jig_dowel_readouts"
+    );
     assert_quant_metric(
         world,
         "layout.flip_jig_dowel_symmetry_error_mm",
@@ -728,9 +720,10 @@ fn then_layout_min_dowel_part_clearance_gt(
 ) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let rep = require_last_setup_clearances(world)?;
-    let fj = rep.flip_jig_dowel_readouts.first().ok_or_else(|| {
-        StepError::Assertion("SetupClearanceReport contains no flip_jig_dowel_readouts".into())
-    })?;
+    let fj = require_step!(
+        rep.flip_jig_dowel_readouts.first(),
+        "SetupClearanceReport contains no flip_jig_dowel_readouts"
+    );
     assert_quant_metric(
         world,
         "layout.min_dowel_to_part_clearance_mm",

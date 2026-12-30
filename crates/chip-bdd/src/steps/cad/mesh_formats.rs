@@ -450,21 +450,24 @@ pub fn verify_mesh_bounds_size(
     tol_mm: f64,
     label: &str,
 ) -> Result<(), StepError> {
-    if !doc.aabb_mm.is_valid() {
-        return Err(StepError::Assertion(format!(
-            "{label}: imported mesh has invalid bounding box"
-        )));
-    }
+    ensure_step!(
+        doc.aabb_mm.is_valid(),
+        "{label}: imported mesh has invalid bounding box"
+    );
     let sz = doc.aabb_mm.size();
     let dx = (sz.x - expected_size[0]).abs();
     let dy = (sz.y - expected_size[1]).abs();
     let dz = (sz.z - expected_size[2]).abs();
-    if dx > tol_mm || dy > tol_mm || dz > tol_mm {
-        return Err(StepError::Assertion(format!(
-            "{label}: bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm (tol {tol_mm} mm)",
-            sz.x, sz.y, sz.z, expected_size[0], expected_size[1], expected_size[2]
-        )));
-    }
+    ensure_step!(
+        dx <= tol_mm && dy <= tol_mm && dz <= tol_mm,
+        "{label}: bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm (tol {tol_mm} mm)",
+        sz.x,
+        sz.y,
+        sz.z,
+        expected_size[0],
+        expected_size[1],
+        expected_size[2]
+    );
     Ok(())
 }
 
@@ -487,12 +490,10 @@ fn inspect_p44_mesh_via_driver(
         project_dir: None,
         has_simulated_setup: false,
     };
-    let rep = world
-        .driver
-        .query_cad_inspection(&env, None, false, None)?
-        .map_err(|e| {
-            StepError::Assertion(format!("query_cad_inspection('{file_name}') failed: {e}"))
-        })?;
+    let rep = require_ok!(
+        world.driver.query_cad_inspection(&env, None, false, None)?,
+        "query_cad_inspection('{file_name}') failed"
+    );
     world.mark_driver_exercised();
     Ok(rep)
 }
@@ -504,15 +505,18 @@ fn verify_p44_report_bounds_size(
     label: &str,
 ) -> Result<(), StepError> {
     let sz = rep.size_mm;
-    if (sz[0] - expected_size[0]).abs() > tol_mm
-        || (sz[1] - expected_size[1]).abs() > tol_mm
-        || (sz[2] - expected_size[2]).abs() > tol_mm
-    {
-        return Err(StepError::Assertion(format!(
-            "{label}: bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm (tol {tol_mm} mm)",
-            sz[0], sz[1], sz[2], expected_size[0], expected_size[1], expected_size[2]
-        )));
-    }
+    ensure_step!(
+        (sz[0] - expected_size[0]).abs() <= tol_mm
+            && (sz[1] - expected_size[1]).abs() <= tol_mm
+            && (sz[2] - expected_size[2]).abs() <= tol_mm,
+        "{label}: bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm (tol {tol_mm} mm)",
+        sz[0],
+        sz[1],
+        sz[2],
+        expected_size[0],
+        expected_size[1],
+        expected_size[2]
+    );
     Ok(())
 }
 
@@ -524,24 +528,14 @@ fn then_imported_extended_mesh_preserves_bounds(
         ExtendedMeshAssetKind::ThreeMfNativeUnits => {
             let inch_bytes = world.cad_state.p44_m4.inch_3mf_bytes.clone();
             let inch_exp = world.cad_state.p44_m4.inch_3mf_expected_mm;
-            let inch_doc = world
-                .cad_state
-                .p44_m4
-                .imported_inch_3mf
-                .clone()
-                .ok_or_else(|| StepError::MissingState("imported_inch_3mf".to_string()))?;
+            let inch_doc = require_state!(world.cad_state.p44_m4.imported_inch_3mf.clone());
             let inch_rep =
                 inspect_p44_mesh_via_driver(world, "native_inch.3mf", &inch_bytes, &inch_doc)?;
             verify_p44_report_bounds_size(&inch_rep, inch_exp, CAD_BOUND_TOL_MM, "3MF inch")?;
 
             let cm_bytes = world.cad_state.p44_m4.cm_3mf_bytes.clone();
             let cm_exp = world.cad_state.p44_m4.cm_3mf_expected_mm;
-            let cm_doc = world
-                .cad_state
-                .p44_m4
-                .imported_cm_3mf
-                .clone()
-                .ok_or_else(|| StepError::MissingState("imported_cm_3mf".to_string()))?;
+            let cm_doc = require_state!(world.cad_state.p44_m4.imported_cm_3mf.clone());
             let cm_rep = inspect_p44_mesh_via_driver(world, "native_cm.3mf", &cm_bytes, &cm_doc)?;
             verify_p44_report_bounds_size(&cm_rep, cm_exp, CAD_BOUND_TOL_MM, "3MF cm")
         }
@@ -549,12 +543,7 @@ fn then_imported_extended_mesh_preserves_bounds(
             let bytes = world.cad_state.p44_m4.multi_3mf_bytes.clone();
             let exp_min = world.cad_state.p44_m4.multi_3mf_expected_min;
             let exp_max = world.cad_state.p44_m4.multi_3mf_expected_max;
-            let multi_doc = world
-                .cad_state
-                .p44_m4
-                .imported_multi_3mf
-                .clone()
-                .ok_or_else(|| StepError::MissingState("imported_multi_3mf".to_string()))?;
+            let multi_doc = require_state!(world.cad_state.p44_m4.imported_multi_3mf.clone());
             let rep =
                 inspect_p44_mesh_via_driver(world, "multi_object_asm.3mf", &bytes, &multi_doc)?;
             let expected_asm_size = exp_max - exp_min;
@@ -569,34 +558,27 @@ fn then_imported_extended_mesh_preserves_bounds(
                 "3MF multi-object assembly",
             )?;
             let max_err = (DVec3::from_array(rep.aabb_max_mm) - exp_max).abs();
-            if max_err.x > CAD_BOUND_TOL_MM
-                || max_err.y > CAD_BOUND_TOL_MM
-                || max_err.z > CAD_BOUND_TOL_MM
-            {
-                return Err(StepError::Assertion(format!(
-                    "3MF multi-object assembly max corner {:?} differs from translated target {:?}",
-                    rep.aabb_max_mm, exp_max
-                )));
-            }
+            ensure_step!(
+                max_err.x <= CAD_BOUND_TOL_MM
+                    && max_err.y <= CAD_BOUND_TOL_MM
+                    && max_err.z <= CAD_BOUND_TOL_MM,
+                "3MF multi-object assembly max corner {:?} differs from translated target {:?}",
+                rep.aabb_max_mm,
+                exp_max
+            );
             Ok(())
         }
         ExtendedMeshAssetKind::ObjNgonMesh => {
             let bytes = world.cad_state.p44_m4.ngon_obj_bytes.clone();
             let exp_sz = world.cad_state.p44_m4.ngon_obj_expected_size;
-            let obj_doc = world
-                .cad_state
-                .p44_m4
-                .imported_ngon_obj
-                .clone()
-                .ok_or_else(|| StepError::MissingState("imported_ngon_obj".to_string()))?;
+            let obj_doc = require_state!(world.cad_state.p44_m4.imported_ngon_obj.clone());
             let rep = inspect_p44_mesh_via_driver(world, "pentagon_prism.obj", &bytes, &obj_doc)?;
             verify_p44_report_bounds_size(&rep, exp_sz, CAD_BOUND_TOL_MM, "OBJ n-gon mesh")?;
             let tri_count = rep.mesh_summary.as_ref().map_or(0, |ms| ms.triangle_count);
-            if tri_count < 16 {
-                return Err(StepError::Assertion(format!(
-                    "OBJ n-gon fan triangulation expected >= 16 triangles for pentagonal prism, got {tri_count}"
-                )));
-            }
+            ensure_step!(
+                tri_count >= 16,
+                "OBJ n-gon fan triangulation expected >= 16 triangles for pentagonal prism, got {tri_count}"
+            );
             Ok(())
         }
     }
@@ -611,12 +593,7 @@ fn given_3mf_oversized_archive_on_disk(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn when_attempt_import_oversized_3mf(world: &mut BddWorld) -> Result<(), StepError> {
-    let bytes = world
-        .cad_state
-        .p44_m4
-        .oversized_3mf_bytes
-        .clone()
-        .ok_or_else(|| StepError::MissingState("oversized_3mf_bytes".to_string()))?;
+    let bytes = require_state!(world.cad_state.p44_m4.oversized_3mf_bytes.clone());
     let res = world
         .driver
         .import_mesh("oversized_archive.3mf", &bytes, None)?;
@@ -634,21 +611,18 @@ fn when_attempt_import_oversized_3mf(world: &mut BddWorld) -> Result<(), StepErr
 
 /// Verifies `err` is `CadError::ArchiveTooLarge` with a non-empty diagnostic message.
 pub fn verify_oversized_3mf_rejection(err: Option<&CadError>) -> Result<(), StepError> {
-    let err = err.ok_or_else(|| {
-        StepError::Assertion(
-            "expected oversized 3MF archive import to fail, but it succeeded".to_string(),
-        )
-    })?;
-    if !matches!(err, CadError::ArchiveTooLarge { .. }) {
-        return Err(StepError::Assertion(format!(
-            "expected CadError::ArchiveTooLarge for oversized 3MF archive, got {err:?}"
-        )));
-    }
-    if err.to_string().trim().is_empty() {
-        return Err(StepError::Assertion(
-            "oversized 3MF rejection error returned an empty message".to_string(),
-        ));
-    }
+    let err = require_step!(
+        err,
+        "expected oversized 3MF archive import to fail, but it succeeded"
+    );
+    ensure_step!(
+        matches!(err, CadError::ArchiveTooLarge { .. }),
+        "expected CadError::ArchiveTooLarge for oversized 3MF archive, got {err:?}"
+    );
+    ensure_step!(
+        !err.to_string().trim().is_empty(),
+        "oversized 3MF rejection error returned an empty message"
+    );
     Ok(())
 }
 
@@ -662,14 +636,8 @@ fn when_sim_and_export_stock_binary_stl(world: &mut BddWorld) -> Result<(), Step
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, active_setup_idx))?
         .map_err(|e| StepError::Execution(format!("inspect setup for STL export: {e}")))?;
 
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -693,24 +661,23 @@ fn when_sim_and_export_stock_binary_stl(world: &mut BddWorld) -> Result<(), Step
     let mut sim = world.driver.simulate_setup(req)?;
     world.mark_driver_exercised();
 
-    let stl_bytes = sim.exported_stock_stl_bytes.take().ok_or_else(|| {
-        StepError::Assertion("driver did not produce exported binary STL stock mesh".to_string())
-    })?;
-    if stl_bytes.len() < 84 {
-        return Err(StepError::Assertion(format!(
-            "exported binary STL is truncated ({} bytes < 84-byte header)",
-            stl_bytes.len()
-        )));
-    }
+    let stl_bytes = require_step!(
+        sim.exported_stock_stl_bytes.take(),
+        "driver did not produce exported binary STL stock mesh"
+    );
+    ensure_step!(
+        stl_bytes.len() >= 84,
+        "exported binary STL is truncated ({} bytes < 84-byte header)",
+        stl_bytes.len()
+    );
     let tri_count =
         u32::from_le_bytes([stl_bytes[80], stl_bytes[81], stl_bytes[82], stl_bytes[83]]) as usize;
     let expected_len = 84 + tri_count * 50;
-    if tri_count == 0 || stl_bytes.len() != expected_len {
-        return Err(StepError::Assertion(format!(
-            "exported binary STL length {} does not match header tri_count={tri_count} (expected {expected_len} bytes)",
-            stl_bytes.len()
-        )));
-    }
+    ensure_step!(
+        tri_count != 0 && stl_bytes.len() == expected_len,
+        "exported binary STL length {} does not match header tri_count={tri_count} (expected {expected_len} bytes)",
+        stl_bytes.len()
+    );
 
     // Re-import the exported binary STL through the active driver!
     let reimported = world
@@ -737,23 +704,9 @@ fn when_sim_and_export_stock_binary_stl(world: &mut BddWorld) -> Result<(), Step
 }
 
 fn then_reimported_binary_stl_preserves_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    let expected = world
-        .cad_state
-        .p44_m4
-        .exported_stock_expected_aabb
-        .ok_or_else(|| StepError::MissingState("exported_stock_expected_aabb".to_string()))?;
-    let doc = world
-        .cad_state
-        .p44_m4
-        .reimported_stock_stl_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("reimported_stock_stl_doc".to_string()))?;
-    let stl_bytes = world
-        .cad_state
-        .p44_m4
-        .exported_stock_stl_bytes
-        .clone()
-        .ok_or_else(|| StepError::MissingState("exported_stock_stl_bytes".to_string()))?;
+    let expected = require_state!(world.cad_state.p44_m4.exported_stock_expected_aabb);
+    let doc = require_state!(world.cad_state.p44_m4.reimported_stock_stl_doc.clone());
+    let stl_bytes = require_state!(world.cad_state.p44_m4.exported_stock_stl_bytes.clone());
     let rep = inspect_p44_mesh_via_driver(world, "exported_stock.stl", &stl_bytes, &doc)?;
     let exp_sz = expected.size();
     // Allow small heightfield discretization tolerance (~0.4 mm) for simulated stock mesh bounds.
@@ -770,12 +723,7 @@ fn then_reimported_binary_stl_preserves_bounds(world: &mut BddWorld) -> Result<(
 pub(super) fn when_reload_revised_step_with_shifted_loop_edge(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let features = world
-        .cursor
-        .model_features
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cursor.model_features".to_string()))?
-        .clone();
+    let features = require_state!(world.cursor.model_features.as_ref()).clone();
     let r_base = features.outer_radius_mm.unwrap_or(24.0);
     let h_cone = features.base_height_mm.unwrap_or(9.0);
     let r_fillet = features.fillet_radius_mm.unwrap_or(3.5);
@@ -786,14 +734,9 @@ pub(super) fn when_reload_revised_step_with_shifted_loop_edge(
         .f64_step("periodic_reload_z_shift_mm", 1.5, 3.0, 0.5);
     let h_cyl_v2 = h_cyl_v1 + z_shift;
 
-    let (v1_name, v1_bytes) = world
-        .primary_model_bytes
-        .clone()
-        .ok_or_else(|| StepError::MissingState("primary_model_bytes".to_string()))?;
+    let (v1_name, v1_bytes) = require_state!(world.primary_model_bytes.clone());
 
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
 
     // Capture pre-reload ClosedLoop and OpenChain edge indices from the Deburr3D op.
     let (v1_loop_idx, v1_edge_idx) = extract_loop_and_edge_indices(&project);
@@ -863,11 +806,10 @@ pub fn verify_periodic_housing_surfaces_and_bounds(
     expected_r_base: f64,
     expected_total_h: f64,
 ) -> Result<(), StepError> {
-    if !doc.aabb_mm.is_valid() {
-        return Err(StepError::Assertion(
-            "periodic STEP document has invalid bounding box".to_string(),
-        ));
-    }
+    ensure_step!(
+        doc.aabb_mm.is_valid(),
+        "periodic STEP document has invalid bounding box"
+    );
     let has_cone = doc
         .faces
         .iter()
@@ -884,22 +826,21 @@ pub fn verify_periodic_housing_surfaces_and_bounds(
         .faces
         .iter()
         .any(|f| matches!(f.surface, SurfaceKind::Plane { .. }) && f.area_mm2 > 1.0);
-    if !(has_cone && has_torus && has_cyl && has_plane) {
-        return Err(StepError::Assertion(format!(
-            "periodic housing missing expected analytic surfaces (cone={has_cone}, torus={has_torus}, cyl={has_cyl}, plane={has_plane})"
-        )));
-    }
+    ensure_step!(
+        has_cone && has_torus && has_cyl && has_plane,
+        "periodic housing missing expected analytic surfaces (cone={has_cone}, torus={has_torus}, cyl={has_cyl}, plane={has_plane})"
+    );
     let sz = doc.aabb_mm.size();
     let expected_d = 2.0 * expected_r_base;
-    if (sz.x - expected_d).abs() > 0.25
-        || (sz.y - expected_d).abs() > 0.25
-        || (sz.z - expected_total_h).abs() > 0.10
-    {
-        return Err(StepError::Assertion(format!(
-            "periodic housing bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({expected_d:.3}, {expected_d:.3}, {expected_total_h:.3}) mm",
-            sz.x, sz.y, sz.z
-        )));
-    }
+    ensure_step!(
+        (sz.x - expected_d).abs() <= 0.25
+            && (sz.y - expected_d).abs() <= 0.25
+            && (sz.z - expected_total_h).abs() <= 0.10,
+        "periodic housing bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({expected_d:.3}, {expected_d:.3}, {expected_total_h:.3}) mm",
+        sz.x,
+        sz.y,
+        sz.z
+    );
     Ok(())
 }
 
@@ -940,14 +881,14 @@ fn then_periodic_surfaces_import_verified(world: &mut BddWorld) -> Result<(), St
             st.periodic_housing_expected_h_mm,
         )
     };
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, true, None))?
-        .map_err(|e| {
-            StepError::Assertion(format!("periodic housing query_cad_inspection failed: {e}"))
-        })?;
-    let topo = rep.faces_topology.as_ref().ok_or_else(|| {
-        StepError::Assertion("periodic housing inspection missing faces_topology".to_string())
-    })?;
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_cad_inspection(env, None, true, None))?,
+        "periodic housing query_cad_inspection failed"
+    );
+    let topo = require_step!(
+        rep.faces_topology.as_ref(),
+        "periodic housing inspection missing faces_topology"
+    );
     let has_cone = topo
         .iter()
         .any(|f| f.surface_kind == "cone" && f.area_mm2 > 1.0);
@@ -970,57 +911,45 @@ fn then_periodic_surfaces_import_verified(world: &mut BddWorld) -> Result<(), St
             rep.toroidal_face_count
         ),
     );
-    if !(has_cone && has_torus && has_cyl && has_plane) {
-        return Err(StepError::Assertion(format!(
-            "periodic housing missing expected analytic surfaces (cone={has_cone}, torus={has_torus}, cyl={has_cyl}, plane={has_plane})"
-        )));
-    }
+    ensure_step!(
+        has_cone && has_torus && has_cyl && has_plane,
+        "periodic housing missing expected analytic surfaces (cone={has_cone}, torus={has_torus}, cyl={has_cyl}, plane={has_plane})"
+    );
     let sz = rep.size_mm;
     let expected_d = 2.0 * expected_r_base;
-    if (sz[0] - expected_d).abs() > 0.25
-        || (sz[1] - expected_d).abs() > 0.25
-        || (sz[2] - expected_total_h).abs() > 0.10
-    {
-        return Err(StepError::Assertion(format!(
-            "periodic housing bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({expected_d:.3}, {expected_d:.3}, {expected_total_h:.3}) mm",
-            sz[0], sz[1], sz[2]
-        )));
-    }
+    ensure_step!(
+        (sz[0] - expected_d).abs() <= 0.25
+            && (sz[1] - expected_d).abs() <= 0.25
+            && (sz[2] - expected_total_h).abs() <= 0.10,
+        "periodic housing bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({expected_d:.3}, {expected_d:.3}, {expected_total_h:.3}) mm",
+        sz[0],
+        sz[1],
+        sz[2]
+    );
     Ok(())
 }
 
 fn then_associative_loop_and_edge_rematch_clean(world: &mut BddWorld) -> Result<(), StepError> {
     let (v1_lp, v2_lp, v1_ed, v2_ed, expected_top_z_opt) = {
         let st = &world.cad_state.p44_m4;
-        let report = st
-            .periodic_reload_report
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("periodic_reload_report".to_string()))?;
-        if report.needs_repick_count != 0 {
-            return Err(StepError::Assertion(format!(
-                "expected 0 NeedsRepick operations after shifted-loop-edge reload, got {} ({:?})",
-                report.needs_repick_count, report.operation_outcomes
-            )));
-        }
-        if report.rebound_dirty_count == 0 {
-            return Err(StepError::Assertion(
-                "expected >= 1 rebound operation after shifted-loop-edge reload, got 0".to_string(),
-            ));
-        }
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let op = project
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .ok_or_else(|| StepError::MissingState("rebound Deburr3D operation".to_string()))?;
-        if !matches!(op.runtime_status, OperationStatus::Clean) {
-            return Err(StepError::Assertion(format!(
-                "expected rebound Deburr3D op to regenerate cleanly, got {:?}",
-                op.runtime_status
-            )));
-        }
+        let report = require_state!(st.periodic_reload_report.as_ref(), "periodic_reload_report");
+        ensure_step!(
+            report.needs_repick_count == 0,
+            "expected 0 NeedsRepick operations after shifted-loop-edge reload, got {} ({:?})",
+            report.needs_repick_count,
+            report.operation_outcomes
+        );
+        ensure_step!(
+            report.rebound_dirty_count != 0,
+            "expected >= 1 rebound operation after shifted-loop-edge reload, got 0"
+        );
+        let project = world.require_project()?;
+        let op = require_state!(project.setups.first().and_then(|s| s.operations.first()));
+        ensure_step!(
+            matches!(op.runtime_status, OperationStatus::Clean),
+            "expected rebound Deburr3D op to regenerate cleanly, got {:?}",
+            op.runtime_status
+        );
         let (Some(v1_lp), Some(v2_lp)) = (st.periodic_v1_loop_idx, st.periodic_v2_loop_idx) else {
             return Err(StepError::Assertion(
                 "missing ClosedLoop binding before/after reload".to_string(),
@@ -1033,11 +962,10 @@ fn then_associative_loop_and_edge_rematch_clean(world: &mut BddWorld) -> Result<
         };
         (v1_lp, v2_lp, v1_ed, v2_ed, st.periodic_v2_total_h_mm)
     };
-    if v1_lp == v2_lp {
-        return Err(StepError::Assertion(format!(
-            "expected reversed Rev 2 shell to permute LoopId (rematch_loop), but LoopId stayed #{v1_lp}"
-        )));
-    }
+    ensure_step!(
+        v1_lp != v2_lp,
+        "expected reversed Rev 2 shell to permute LoopId (rematch_loop), but LoopId stayed #{v1_lp}"
+    );
     let cad_rep = world
         .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
         .map_err(|e| StepError::Assertion(format!("Rev 2 query_cad_inspection failed: {e}")))?;
@@ -1060,24 +988,23 @@ fn then_associative_loop_and_edge_rematch_clean(world: &mut BddWorld) -> Result<
         "periodic_reload.rebound_edge_z_mm",
         format!("{:.3}", edge_meas.anchor_a_wcs[2]),
     );
-    if (edge_meas.anchor_a_wcs[2] - expected_top_z).abs() > 0.1 {
-        return Err(StepError::Assertion(format!(
-            "rebound edge #{v2_ed} (was #{v1_ed}) anchor Z {:.3} mm does not match shifted Rev 2 top Z {expected_top_z:.3} mm",
-            edge_meas.anchor_a_wcs[2]
-        )));
-    }
-    let tp_sum = world
-        .query_with_driver(|drv, env| drv.query_toolpath_summary(env, 0, Some(0)))?
-        .map_err(|e| {
-            StepError::Assertion(format!("post-reload Deburr3D toolpath summary failed: {e}"))
-        })?;
+    ensure_approx_eq!(
+        edge_meas.anchor_a_wcs[2],
+        expected_top_z,
+        0.1,
+        "rebound edge #{v2_ed} (was #{v1_ed}) anchor Z {:.3} mm does not match shifted Rev 2 top Z {expected_top_z:.3} mm",
+        edge_meas.anchor_a_wcs[2]
+    );
+    let tp_sum = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_toolpath_summary(env, 0, Some(0)))?,
+        "post-reload Deburr3D toolpath summary failed"
+    );
     let seg_count = tp_sum.operations.first().map_or(0, |o| o.segment_count);
     world.record_observation("periodic_reload.deburr_segments", seg_count.to_string());
-    if seg_count == 0 {
-        return Err(StepError::Assertion(
-            "post-reload Deburr3D toolpath has zero segments".to_string(),
-        ));
-    }
+    ensure_step!(
+        seg_count != 0,
+        "post-reload Deburr3D toolpath has zero segments"
+    );
     Ok(())
 }
 
@@ -1156,21 +1083,11 @@ fn when_measure_single_entity_target(
     world: &mut BddWorld,
     metric: EntityMeasureMetric,
 ) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?
-        .clone();
+    let doc = require_state!(world.cad_doc.as_ref()).clone();
     let st = &world.cad_state.p44_m4;
-    let edge_id = st
-        .ext_measure_edge_id
-        .ok_or_else(|| StepError::MissingState("ext_measure_edge_id".to_string()))?;
-    let bore_face_id = st
-        .ext_measure_bore_face_id
-        .ok_or_else(|| StepError::MissingState("ext_measure_bore_face_id".to_string()))?;
-    let x0_plane_face_id = st
-        .ext_measure_x0_face_id
-        .ok_or_else(|| StepError::MissingState("ext_measure_x0_face_id".to_string()))?;
+    let edge_id = require_state!(st.ext_measure_edge_id, "ext_measure_edge_id");
+    let bore_face_id = require_state!(st.ext_measure_bore_face_id, "ext_measure_bore_face_id");
+    let x0_plane_face_id = require_state!(st.ext_measure_x0_face_id, "ext_measure_x0_face_id");
     let p1 = st.ext_measure_mesh_p1;
     let p2 = st.ext_measure_mesh_p2;
     let step_bytes = st.ext_measure_step_bytes.clone();
@@ -1201,11 +1118,12 @@ pub fn verify_edge_length_measurement(
             target: MeasureSnapTarget::BRepEdge { length_mm, .. },
             ..
         } => {
-            if (*length_mm - expected_len_mm).abs() > tol_mm {
-                return Err(StepError::Assertion(format!(
-                    "measured edge length {length_mm:.4} mm differs from expected {expected_len_mm:.4} mm (tol {tol_mm} mm)"
-                )));
-            }
+            ensure_approx_eq!(
+                *length_mm,
+                expected_len_mm,
+                tol_mm,
+                "measured edge length {length_mm:.4} mm differs from expected {expected_len_mm:.4} mm (tol {tol_mm} mm)"
+            );
             Ok(())
         }
         other => Err(StepError::Assertion(format!(
@@ -1224,11 +1142,12 @@ pub fn verify_bore_to_face_measurement(
         MeasurementResult::PointToPlane {
             abs_distance_mm, ..
         } => {
-            if (*abs_distance_mm - expected_dist_mm).abs() > tol_mm {
-                return Err(StepError::Assertion(format!(
-                    "measured bore-to-face distance {abs_distance_mm:.4} mm differs from expected {expected_dist_mm:.4} mm (tol {tol_mm} mm)"
-                )));
-            }
+            ensure_approx_eq!(
+                *abs_distance_mm,
+                expected_dist_mm,
+                tol_mm,
+                "measured bore-to-face distance {abs_distance_mm:.4} mm differs from expected {expected_dist_mm:.4} mm (tol {tol_mm} mm)"
+            );
             Ok(())
         }
         other => Err(StepError::Assertion(format!(
@@ -1245,11 +1164,12 @@ pub fn verify_mesh_hit_distance_measurement(
 ) -> Result<(), StepError> {
     match res {
         MeasurementResult::PointToPoint { distance_3d_mm, .. } => {
-            if (*distance_3d_mm - expected_dist_mm).abs() > tol_mm {
-                return Err(StepError::Assertion(format!(
-                    "measured mesh-hit distance {distance_3d_mm:.4} mm differs from expected {expected_dist_mm:.4} mm (tol {tol_mm} mm)"
-                )));
-            }
+            ensure_approx_eq!(
+                *distance_3d_mm,
+                expected_dist_mm,
+                tol_mm,
+                "measured mesh-hit distance {distance_3d_mm:.4} mm differs from expected {expected_dist_mm:.4} mm (tol {tol_mm} mm)"
+            );
             Ok(())
         }
         other => Err(StepError::Assertion(format!(
@@ -1260,10 +1180,7 @@ pub fn verify_mesh_hit_distance_measurement(
 
 pub(super) fn then_verify_edge_length(world: &mut BddWorld) -> Result<(), StepError> {
     let st = &world.cad_state.p44_m4;
-    let ext = st
-        .ext_measurements
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("ext_measurements".to_string()))?;
+    let ext = require_state!(st.ext_measurements.as_ref(), "ext_measurements");
     verify_edge_length_measurement(
         &ext.edge_result,
         st.ext_measure_expected_edge_mm,
@@ -1273,10 +1190,7 @@ pub(super) fn then_verify_edge_length(world: &mut BddWorld) -> Result<(), StepEr
 
 pub(super) fn then_verify_bore_to_face(world: &mut BddWorld) -> Result<(), StepError> {
     let st = &world.cad_state.p44_m4;
-    let ext = st
-        .ext_measurements
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("ext_measurements".to_string()))?;
+    let ext = require_state!(st.ext_measurements.as_ref(), "ext_measurements");
     verify_bore_to_face_measurement(
         &ext.bore_to_face_result,
         st.ext_measure_expected_bore_to_face_mm,
@@ -1286,10 +1200,7 @@ pub(super) fn then_verify_bore_to_face(world: &mut BddWorld) -> Result<(), StepE
 
 pub(super) fn then_verify_mesh_hit_distance(world: &mut BddWorld) -> Result<(), StepError> {
     let st = &world.cad_state.p44_m4;
-    let ext = st
-        .ext_measurements
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("ext_measurements".to_string()))?;
+    let ext = require_state!(st.ext_measurements.as_ref(), "ext_measurements");
     verify_mesh_hit_distance_measurement(
         &ext.mesh_hit_result,
         st.ext_measure_expected_mesh_dist_mm,
@@ -1302,11 +1213,7 @@ fn when_apply_lay_flat_align_edge_non_uniform_scale(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let (model_path, orig_size) = {
-        let st = world
-            .cad_state
-            .model_transform
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_state.model_transform".to_string()))?;
+        let st = require_state!(world.cad_state.model_transform.as_ref());
         (st.temp_file.path.clone(), st.size_mm)
     };
 
@@ -1382,17 +1289,8 @@ fn then_transformed_orientation_and_non_uniform_bounds_match(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let (expected, doc) = {
-        let expected = world
-            .cad_state
-            .p44_m4
-            .advanced_xf_expected_size_mm
-            .ok_or_else(|| StepError::MissingState("advanced_xf_expected_size_mm".to_string()))?;
-        let doc = world
-            .cad_state
-            .p44_m4
-            .advanced_xf_doc
-            .clone()
-            .ok_or_else(|| StepError::MissingState("advanced_xf_doc".to_string()))?;
+        let expected = require_state!(world.cad_state.p44_m4.advanced_xf_expected_size_mm);
+        let doc = require_state!(world.cad_state.p44_m4.advanced_xf_doc.clone());
         (expected, doc)
     };
     let stl_bytes = cad_doc_to_binary_stl_bytes(&doc);
@@ -1409,14 +1307,10 @@ fn then_transformed_orientation_and_non_uniform_bounds_match(
         project_dir: None,
         has_simulated_setup: false,
     };
-    let rep = world
-        .driver
-        .query_cad_inspection(&env, None, true, None)?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "transformed model query_cad_inspection failed: {e}"
-            ))
-        })?;
+    let rep = require_ok!(
+        world.driver.query_cad_inspection(&env, None, true, None)?,
+        "transformed model query_cad_inspection failed"
+    );
     world.mark_driver_exercised();
     world.record_observation(
         "transformed_model.size_mm",
@@ -1425,17 +1319,14 @@ fn then_transformed_orientation_and_non_uniform_bounds_match(
             rep.size_mm[0], rep.size_mm[1], rep.size_mm[2]
         ),
     );
-    if !rep.all_face_normals_outward
-        || rep
-            .mesh_summary
-            .as_ref()
-            .is_some_and(|ms| ms.signed_volume_mm3 <= 1.0)
-    {
-        return Err(StepError::Assertion(
-            "transformed model reported inverted face normals or non-positive signed volume"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        !(!rep.all_face_normals_outward
+            || rep
+                .mesh_summary
+                .as_ref()
+                .is_some_and(|ms| ms.signed_volume_mm3 <= 1.0)),
+        "transformed model reported inverted face normals or non-positive signed volume"
+    );
     verify_p44_report_bounds_size(
         &rep,
         expected,

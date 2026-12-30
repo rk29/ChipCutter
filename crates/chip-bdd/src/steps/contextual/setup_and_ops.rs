@@ -181,10 +181,7 @@ pub(crate) fn append_configured_operation(
             .as_ref()
             .and_then(|f| f.pocket_floor_z_mm)
             .unwrap_or(10.0);
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
         let floor = doc
             .faces
             .iter()
@@ -198,9 +195,7 @@ pub(crate) fn append_configured_operation(
             .ok_or_else(|| {
                 StepError::Execution(format!("missing pocket floor face at Z={floor_z}"))
             })?;
-        let binding = doc
-            .bind_face(floor.id)
-            .ok_or_else(|| StepError::Execution("failed to bind pocket floor face".to_string()))?;
+        let binding = require_exec!(doc.bind_face(floor.id), "failed to bind pocket floor face");
         Some(GeometrySelectionItem::PlanarFace { binding })
     } else {
         None
@@ -237,10 +232,7 @@ pub(crate) fn append_configured_operation(
             .as_ref()
             .and_then(|f| f.boss_top_z_mm)
             .unwrap_or(16.0);
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
         let face = doc
             .faces
             .iter()
@@ -254,9 +246,7 @@ pub(crate) fn append_configured_operation(
             .ok_or_else(|| {
                 StepError::Execution("missing raised boss top planar face".to_string())
             })?;
-        let binding = doc
-            .bind_face(face.id)
-            .ok_or_else(|| StepError::Execution("bind boss top face".to_string()))?;
+        let binding = require_exec!(doc.bind_face(face.id), "bind boss top face");
         Some(GeometrySelectionItem::PlanarFace { binding })
     } else {
         None
@@ -505,14 +495,14 @@ pub(crate) fn append_configured_operation(
                     {
                         let roof_top_z = features.as_ref().map_or(16.0, |f| f.size_mm.z);
                         let sloped_bytes = encode_sloped_t_flange_stl(roof_top_z);
-                        let sloped_doc = chip_cad::load_mesh_cad_document(
-                            "overhanging_t_flange.stl",
-                            &sloped_bytes,
-                            &chip_cad::MeshImportOptions::default(),
-                        )
-                        .map_err(|e| {
-                            StepError::Execution(format!("load sloped T-flange STL: {e}"))
-                        })?;
+                        let sloped_doc = require_exec_ok!(
+                            chip_cad::load_mesh_cad_document(
+                                "overhanging_t_flange.stl",
+                                &sloped_bytes,
+                                &chip_cad::MeshImportOptions::default(),
+                            ),
+                            "load sloped T-flange STL"
+                        );
                         let sha = chip_project::compute_sha256_hex(&sloped_bytes);
                         world.cad_doc = Some(sloped_doc);
                         world.set_primary_model_bytes("overhanging_t_flange.stl", sloped_bytes);
@@ -568,10 +558,7 @@ pub(crate) fn append_configured_operation(
                 {
                     drop(op);
                     let (loop_sel, edge_sel) = {
-                        let doc = world
-                            .cad_doc
-                            .as_ref()
-                            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+                        let doc = require_state!(world.cad_doc.as_ref());
                         let top_z = doc.aabb_mm.max.z;
                         let top_face = doc
                             .faces
@@ -588,21 +575,19 @@ pub(crate) fn append_configured_operation(
                                     "missing top planar face on periodic housing".to_string(),
                                 )
                             })?;
-                        let top_lp_id = top_face.outer_loop.ok_or_else(|| {
-                            StepError::Execution("top planar face missing outer loop".to_string())
-                        })?;
-                        let lp_binding = doc.bind_loop(top_lp_id).ok_or_else(|| {
-                            StepError::Execution("failed to bind top rim loop".to_string())
-                        })?;
-                        let lp = doc.brep_loop(top_lp_id).ok_or_else(|| {
-                            StepError::Execution("missing top rim loop".to_string())
-                        })?;
-                        let first_use = lp.edges.first().copied().ok_or_else(|| {
-                            StepError::Execution("top rim loop has zero edges".to_string())
-                        })?;
-                        let edge_binding = doc.bind_edge(first_use.edge_id).ok_or_else(|| {
-                            StepError::Execution("failed to bind top rim edge".to_string())
-                        })?;
+                        let top_lp_id = require_exec!(
+                            top_face.outer_loop,
+                            "top planar face missing outer loop"
+                        );
+                        let lp_binding =
+                            require_exec!(doc.bind_loop(top_lp_id), "failed to bind top rim loop");
+                        let lp = require_exec!(doc.brep_loop(top_lp_id), "missing top rim loop");
+                        let first_use =
+                            require_exec!(lp.edges.first().copied(), "top rim loop has zero edges");
+                        let edge_binding = require_exec!(
+                            doc.bind_edge(first_use.edge_id),
+                            "failed to bind top rim edge"
+                        );
                         (
                             GeometrySelectionItem::ClosedLoop {
                                 binding: lp_binding,
@@ -904,11 +889,13 @@ fn ensure_bridge_shelf_sketch(world: &mut BddWorld, setup_idx: usize) -> Result<
         .and_then(|f| f.bridge_half_y_mm)
         .unwrap_or(5.0);
     let clear_hole_y = bridge_half_y + 6.5;
-    let setup_id = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+    let setup_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .map(|s| s.id.clone()),
+        "setup {setup_idx}"
+    );
 
     let mut layer = SketchLayer::new(&sk_id, "Shelf Features", &setup_id);
     layer.anchor = SketchAnchor::SetupXy {
@@ -1079,10 +1066,7 @@ fn configure_prismatic_bracket_op(
     _coords: (usize, usize),
     op_kind: CamOpKind,
 ) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
 
     let (selections, bottom_opt, chamfer_width_opt) = match op_kind {
         CamOpKind::Pocket2D => {
@@ -1099,9 +1083,8 @@ fn configure_prismatic_bracket_op(
                 .ok_or_else(|| {
                     StepError::Execution("missing bracket Pocket A floor face".to_string())
                 })?;
-            let binding = doc
-                .bind_face(pkt_floor.id)
-                .ok_or_else(|| StepError::Execution("failed to bind Pocket A floor".to_string()))?;
+            let binding =
+                require_exec!(doc.bind_face(pkt_floor.id), "failed to bind Pocket A floor");
             (
                 vec![GeometrySelectionItem::PlanarFace { binding }],
                 None,
@@ -1120,9 +1103,10 @@ fn configure_prismatic_bracket_op(
                     )
                 })
                 .ok_or_else(|| StepError::Execution("missing bracket top face".to_string()))?;
-            let binding = doc.bind_face(top_face.id).ok_or_else(|| {
-                StepError::Execution("failed to bind bracket top face".to_string())
-            })?;
+            let binding = require_exec!(
+                doc.bind_face(top_face.id),
+                "failed to bind bracket top face"
+            );
             let bottom = if op_kind == CamOpKind::Contour2D {
                 Some(HeightSpec::new(HeightReference::ModelBottom, 0.0))
             } else {
@@ -1157,9 +1141,7 @@ fn configure_prismatic_bracket_op(
                 .id;
             let mut sels = Vec::new();
             for fid in find_same_diameter_holes(doc, r3_seed, 1e-3, 1e-3) {
-                let binding = doc
-                    .bind_face(fid)
-                    .ok_or_else(|| StepError::Execution("failed to bind hole face".to_string()))?;
+                let binding = require_exec!(doc.bind_face(fid), "failed to bind hole face");
                 sels.push(GeometrySelectionItem::CylindricalHole { binding });
             }
             (sels, None, None)
@@ -1288,11 +1270,14 @@ fn attach_incompatible_rect_selection(
     coords: (usize, usize),
     op_name: &str,
 ) -> Result<(), StepError> {
-    let setup_id = world
-        .project_doc()
-        .and_then(|p| p.setups.get(coords.0))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState(format!("setup {}", coords.0)))?;
+    let setup_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(coords.0))
+            .map(|s| s.id.clone()),
+        "setup {}",
+        coords.0
+    );
     let sk_id = format!("sk_incompat_{}_{}", coords.0 + 1, coords.1 + 1);
     let mut sk = SketchLayer::new(&sk_id, "Pocket Sketch", &setup_id);
     sk.entities.push(SketchEntityEntry {
@@ -1303,10 +1288,10 @@ fn attach_incompatible_rect_selection(
         entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, 24.0, 24.0)),
     });
     sk.rebuild_regions(None);
-    let reg_id =
-        sk.regions.first().map(|r| r.id.clone()).ok_or_else(|| {
-            StepError::Execution("missing incompatible sketch region".to_string())
-        })?;
+    let reg_id = require_exec!(
+        sk.regions.first().map(|r| r.id.clone()),
+        "missing incompatible sketch region"
+    );
     {
         let mut project = world.edit_project_doc()?;
         project.sketches.push(sk);
@@ -1336,11 +1321,14 @@ fn attach_invalid_undercut_slot_axis(
         .model_features
         .as_ref()
         .map_or(70.0, |f| f.size_mm.x);
-    let setup_id = world
-        .project_doc()
-        .and_then(|p| p.setups.get(coords.0))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState(format!("setup {}", coords.0)))?;
+    let setup_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(coords.0))
+            .map(|s| s.id.clone()),
+        "setup {}",
+        coords.0
+    );
 
     let sk_id = format!("sk_bad_uc_{}_{}", coords.0 + 1, coords.1 + 1);
     let mut sk = SketchLayer::new(&sk_id, "Slot Line", &setup_id);

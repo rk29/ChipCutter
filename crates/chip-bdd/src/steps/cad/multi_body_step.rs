@@ -283,33 +283,30 @@ pub fn verify_multibody_selectable_entries_report(
     rep: &SetupClearanceReport,
     expected_count: usize,
 ) -> Result<(), StepError> {
-    if rep.placed_instance_count != expected_count || rep.instances.len() != expected_count {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_count} independently selectable per-body entries, got count={} instances={}",
-            rep.placed_instance_count,
-            rep.instances.len()
-        )));
-    }
+    ensure_step!(
+        rep.placed_instance_count == expected_count && rep.instances.len() == expected_count,
+        "expected {expected_count} independently selectable per-body entries, got count={} instances={}",
+        rep.placed_instance_count,
+        rep.instances.len()
+    );
     let mut seen_keys = std::collections::BTreeSet::new();
     for (idx, inst) in rep.instances.iter().enumerate() {
-        if inst.body_index.is_none() {
-            return Err(StepError::Assertion(format!(
-                "instance #{idx} ('{}') missing body_index",
-                inst.part_key
-            )));
-        }
-        if inst.size_mm[0] <= 1e-4 || inst.size_mm[1] <= 1e-4 || inst.size_mm[2] <= 1e-4 {
-            return Err(StepError::Assertion(format!(
-                "instance #{idx} ('{}') has degenerate AABB size {:?}",
-                inst.part_key, inst.size_mm
-            )));
-        }
-        if !seen_keys.insert(inst.part_key.clone()) {
-            return Err(StepError::Assertion(format!(
-                "duplicate selectable part_key '{}'",
-                inst.part_key
-            )));
-        }
+        ensure_step!(
+            !inst.body_index.is_none(),
+            "instance #{idx} ('{}') missing body_index",
+            inst.part_key
+        );
+        ensure_step!(
+            inst.size_mm[0] > 1e-4 && inst.size_mm[1] > 1e-4 && inst.size_mm[2] > 1e-4,
+            "instance #{idx} ('{}') has degenerate AABB size {:?}",
+            inst.part_key,
+            inst.size_mm
+        );
+        ensure_step!(
+            seen_keys.insert(inst.part_key.clone()),
+            "duplicate selectable part_key '{}'",
+            inst.part_key
+        );
     }
     Ok(())
 }
@@ -322,13 +319,12 @@ pub fn verify_multibody_relative_placements_report(
     expected: &[ExpectedBodySpec],
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    if clr.instances.len() != expected.len() {
-        return Err(StepError::Assertion(format!(
-            "body count mismatch: got {}, expected {}",
-            clr.instances.len(),
-            expected.len()
-        )));
-    }
+    ensure_step!(
+        clr.instances.len() == expected.len(),
+        "body count mismatch: got {}, expected {}",
+        clr.instances.len(),
+        expected.len()
+    );
     let actual_aabbs: Vec<Aabb3> = clr
         .instances
         .iter()
@@ -373,44 +369,39 @@ pub fn verify_multibody_selectable_entries(
     effective_placements: &[SetupPartPlacement],
     expected_count: usize,
 ) -> Result<(), StepError> {
-    if doc.bodies.len() != expected_count {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_count} distinct solid bodies in imported STEP, got {}",
-            doc.bodies.len()
-        )));
-    }
+    ensure_step!(
+        doc.bodies.len() == expected_count,
+        "expected {expected_count} distinct solid bodies in imported STEP, got {}",
+        doc.bodies.len()
+    );
     let body_entries: Vec<&SetupPartPlacement> = effective_placements
         .iter()
         .filter(|p| p.body_index.is_some())
         .collect();
-    if body_entries.len() != expected_count {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_count} independently selectable per-body placement entries, got {}",
-            body_entries.len()
-        )));
-    }
+    ensure_step!(
+        body_entries.len() == expected_count,
+        "expected {expected_count} independently selectable per-body placement entries, got {}",
+        body_entries.len()
+    );
     let mut seen_keys = std::collections::BTreeSet::new();
     for (idx, body) in doc.bodies.iter().enumerate() {
-        if body.faces.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "body #{idx} ('{}') has zero B-Rep faces",
-                body.name
-            )));
-        }
-        if !body.aabb_mm.is_valid() {
-            return Err(StepError::Assertion(format!(
-                "body #{idx} ('{}') has invalid AABB",
-                body.name
-            )));
-        }
+        ensure_step!(
+            !body.faces.is_empty(),
+            "body #{idx} ('{}') has zero B-Rep faces",
+            body.name
+        );
+        ensure_step!(
+            body.aabb_mm.is_valid(),
+            "body #{idx} ('{}') has invalid AABB",
+            body.name
+        );
     }
     for pl in &body_entries {
-        if !seen_keys.insert(pl.part_key()) {
-            return Err(StepError::Assertion(format!(
-                "duplicate selectable PartKey {:?}",
-                pl.part_key()
-            )));
-        }
+        ensure_step!(
+            seen_keys.insert(pl.part_key()),
+            "duplicate selectable PartKey {:?}",
+            pl.part_key()
+        );
     }
     Ok(())
 }
@@ -422,13 +413,12 @@ pub fn verify_multibody_relative_placements(
     expected: &[ExpectedBodySpec],
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    if doc.bodies.len() != expected.len() {
-        return Err(StepError::Assertion(format!(
-            "body count mismatch: got {}, expected {}",
-            doc.bodies.len(),
-            expected.len()
-        )));
-    }
+    ensure_step!(
+        doc.bodies.len() == expected.len(),
+        "body count mismatch: got {}, expected {}",
+        doc.bodies.len(),
+        expected.len()
+    );
     // Match each expected body uniquely by closest AABB center so parser traversal order never causes flakiness.
     let mut used = vec![false; doc.bodies.len()];
     for exp in expected {
@@ -580,15 +570,9 @@ fn given_project_with_multibody_step_and_setup(world: &mut BddWorld) -> Result<(
 }
 
 fn given_op_bound_to_multibody_feature(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let target_body_idx = world.cad_state.multi_body.moved_body_index as usize;
-    let target_body = doc
-        .bodies
-        .get(target_body_idx)
-        .ok_or_else(|| StepError::MissingState(format!("body #{target_body_idx}")))?;
+    let target_body = require_state!(doc.bodies.get(target_body_idx), "body #{target_body_idx}");
 
     // Pick the top (+Z) planar face of the target body and bind its outer closed loop.
     let top_face = doc
@@ -605,11 +589,7 @@ fn given_op_bound_to_multibody_feature(world: &mut BddWorld) -> Result<(), StepE
         .ok_or_else(|| StepError::Execution("bind outer loop on target body".into()))?;
 
     let mut project = world.edit_project_doc()?;
-    let tool_id = project
-        .tools
-        .first()
-        .map(|t| t.id.clone())
-        .ok_or_else(|| StepError::MissingState("tool".to_string()))?;
+    let tool_id = require_state!(project.tools.first().map(|t| t.id.clone()), "tool");
 
     let mut op = Operation::new(
         "op_body_contour",
@@ -638,9 +618,7 @@ fn when_reposition_targeted_body(world: &mut BddWorld) -> Result<(), StepError> 
     let part_key = PartKey::model_body("model_1", target_bi);
     let new_pose = SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [dx, dy, 0.0]);
 
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     world.driver.set_setup_part_pose(
         &mut project,
         0,
@@ -664,33 +642,35 @@ pub fn verify_sibling_body_undisturbed(
     prior_aabb: &Aabb3,
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    let prov = composed_doc.composed_provenance.as_ref().ok_or_else(|| {
-        StepError::Assertion("composed setup CAD missing provenance map".to_string())
-    })?;
-    let sibling_bid = prov
-        .body_to_part
-        .iter()
-        .find_map(|(&bid, pk)| (pk == sibling_key).then_some(bid))
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "sibling body {:?} missing from composed setup CAD",
-                sibling_key
-            ))
-        })?;
-    let actual = composed_doc
-        .bodies
-        .iter()
-        .find(|b| b.id == sibling_bid)
-        .map(|b| b.aabb_mm)
-        .ok_or_else(|| StepError::Assertion("sibling body record missing".to_string()))?;
+    let prov = require_step!(
+        composed_doc.composed_provenance.as_ref(),
+        "composed setup CAD missing provenance map"
+    );
+    let sibling_bid = require_step!(
+        prov.body_to_part
+            .iter()
+            .find_map(|(&bid, pk)| (pk == sibling_key).then_some(bid)),
+        "sibling body {:?} missing from composed setup CAD",
+        sibling_key
+    );
+    let actual = require_step!(
+        composed_doc
+            .bodies
+            .iter()
+            .find(|b| b.id == sibling_bid)
+            .map(|b| b.aabb_mm),
+        "sibling body record missing"
+    );
     let min_err = (actual.min - prior_aabb.min).abs().max_element();
     let max_err = (actual.max - prior_aabb.max).abs().max_element();
-    if min_err > tol_mm || max_err > tol_mm {
-        return Err(StepError::Assertion(format!(
-            "sibling body moved unexpectedly: actual {:?}..{:?}, prior {:?}..{:?}",
-            actual.min, actual.max, prior_aabb.min, prior_aabb.max
-        )));
-    }
+    ensure_step!(
+        min_err <= tol_mm && max_err <= tol_mm,
+        "sibling body moved unexpectedly: actual {:?}..{:?}, prior {:?}..{:?}",
+        actual.min,
+        actual.max,
+        prior_aabb.min,
+        prior_aabb.max
+    );
     Ok(())
 }
 
@@ -703,33 +683,30 @@ pub fn verify_toolpath_aligned_with_moved_body(
 ) -> Result<(), StepError> {
     let err_new = (tp_center_world_xy - expected_new_center_xy).length();
     let err_old = (tp_center_world_xy - prior_center_xy).length();
-    if err_new > tol_mm {
-        return Err(StepError::Assertion(format!(
-            "toolpath XY center ({:.3}, {:.3}) did not align with moved body center ({:.3}, {:.3}) (err {:.3} mm > tol {:.3} mm; dist from old center {:.3} mm)",
-            tp_center_world_xy.x,
-            tp_center_world_xy.y,
-            expected_new_center_xy.x,
-            expected_new_center_xy.y,
-            err_new,
-            tol_mm,
-            err_old
-        )));
-    }
-    if err_old <= tol_mm {
-        return Err(StepError::Assertion(format!(
-            "toolpath XY center ({:.3}, {:.3}) stayed at old center ({:.3}, {:.3})",
-            tp_center_world_xy.x, tp_center_world_xy.y, prior_center_xy.x, prior_center_xy.y
-        )));
-    }
+    ensure_step!(
+        err_new <= tol_mm,
+        "toolpath XY center ({:.3}, {:.3}) did not align with moved body center ({:.3}, {:.3}) (err {:.3} mm > tol {:.3} mm; dist from old center {:.3} mm)",
+        tp_center_world_xy.x,
+        tp_center_world_xy.y,
+        expected_new_center_xy.x,
+        expected_new_center_xy.y,
+        err_new,
+        tol_mm,
+        err_old
+    );
+    ensure_step!(
+        err_old > tol_mm,
+        "toolpath XY center ({:.3}, {:.3}) stayed at old center ({:.3}, {:.3})",
+        tp_center_world_xy.x,
+        tp_center_world_xy.y,
+        prior_center_xy.x,
+        prior_center_xy.y
+    );
     Ok(())
 }
 
 fn then_sibling_bodies_remain_at_prior_positions(world: &mut BddWorld) -> Result<(), StepError> {
-    let prior_aabb = world
-        .cad_state
-        .multi_body
-        .prior_sibling_aabb
-        .ok_or_else(|| StepError::MissingState("prior_sibling_aabb".to_string()))?;
+    let prior_aabb = require_state!(world.cad_state.multi_body.prior_sibling_aabb);
     let sibling_bi = world.cad_state.multi_body.sibling_body_index;
     let clr = world
         .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
@@ -737,15 +714,12 @@ fn then_sibling_bodies_remain_at_prior_positions(world: &mut BddWorld) -> Result
     let insp = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
         .map_err(|e| StepError::Assertion(format!("sibling setup inspect failed: {e}")))?;
-    let sibling_inst = clr
-        .instances
-        .iter()
-        .find(|inst| inst.body_index == Some(sibling_bi))
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "sibling body #{sibling_bi} missing from SetupClearanceReport instances"
-            ))
-        })?;
+    let sibling_inst = require_step!(
+        clr.instances
+            .iter()
+            .find(|inst| inst.body_index == Some(sibling_bi)),
+        "sibling body #{sibling_bi} missing from SetupClearanceReport instances"
+    );
     let actual = wcs_aabb_to_world(sibling_inst.aabb_min_wcs, sibling_inst.aabb_max_wcs, &insp);
     let min_err = (actual.min - prior_aabb.min).abs().max_element();
     let max_err = (actual.max - prior_aabb.max).abs().max_element();
@@ -753,32 +727,30 @@ fn then_sibling_bodies_remain_at_prior_positions(world: &mut BddWorld) -> Result
         "multibody.sibling_max_drift_mm",
         format!("{:.4}", min_err.max(max_err)),
     );
-    if min_err > MULTIBODY_POS_TOL_MM || max_err > MULTIBODY_POS_TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "sibling body moved unexpectedly: actual {:?}..{:?}, prior {:?}..{:?}",
-            actual.min, actual.max, prior_aabb.min, prior_aabb.max
-        )));
-    }
+    ensure_step!(
+        min_err <= MULTIBODY_POS_TOL_MM && max_err <= MULTIBODY_POS_TOL_MM,
+        "sibling body moved unexpectedly: actual {:?}..{:?}, prior {:?}..{:?}",
+        actual.min,
+        actual.max,
+        prior_aabb.min,
+        prior_aabb.max
+    );
     Ok(())
 }
 
 fn then_op_aligns_with_moved_body(world: &mut BddWorld) -> Result<(), StepError> {
     let (prior_aabb, shift, op_idx) = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let prior_aabb = world
-            .cad_state
-            .multi_body
-            .moved_body_prior_aabb
-            .ok_or_else(|| StepError::MissingState("moved_body_prior_aabb".to_string()))?;
+        let project = world.require_project()?;
+        let prior_aabb = require_state!(world.cad_state.multi_body.moved_body_prior_aabb);
         let shift = world.cad_state.multi_body.moved_body_shift_xy;
         let op_id = &world.cad_state.multi_body.bound_op_id;
-        let op_idx = project.setups[0]
-            .operations
-            .iter()
-            .position(|o| o.id == *op_id)
-            .ok_or_else(|| StepError::MissingState(format!("op '{op_id}'")))?;
+        let op_idx = require_state!(
+            project.setups[0]
+                .operations
+                .iter()
+                .position(|o| o.id == *op_id),
+            "op '{op_id}'"
+        );
         (prior_aabb, shift, op_idx)
     };
 
@@ -788,11 +760,10 @@ fn then_op_aligns_with_moved_body(world: &mut BddWorld) -> Result<(), StepError>
     let tp_rep = world
         .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, op_idx, false))?
         .map_err(|e| StepError::Assertion(format!("moved body toolpath inspect failed: {e}")))?;
-    if tp_rep.summary.cut_move_count + tp_rep.summary.finish_cut_move_count == 0 {
-        return Err(StepError::Assertion(
-            "generated contour toolpath has zero cutting segments".to_string(),
-        ));
-    }
+    ensure_step!(
+        tp_rep.summary.cut_move_count + tp_rep.summary.finish_cut_move_count != 0,
+        "generated contour toolpath has zero cutting segments"
+    );
     let cut_aabb_world = wcs_aabb_to_world(
         tp_rep.cutting_bounds_min_wcs,
         tp_rep.cutting_bounds_max_wcs,
@@ -979,9 +950,7 @@ fn when_reload_first_model_with_moved_feature(world: &mut BddWorld) -> Result<()
     )?;
     let v2_bytes = step_v2.into_bytes();
 
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     let outcome = world.driver.reload_project_model(
         &mut project,
         "part_a",
@@ -1007,26 +976,23 @@ pub fn verify_reloaded_model_op_rebound_and_dirty(
     expected_new_xy: DVec2,
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    if op_a.runtime_status != OperationStatus::Dirty {
-        return Err(StepError::Assertion(format!(
-            "reloaded operation '{}' expected status Dirty, got {:?}",
-            op_a.id, op_a.runtime_status
-        )));
-    }
+    ensure_step!(
+        op_a.runtime_status == OperationStatus::Dirty,
+        "reloaded operation '{}' expected status Dirty, got {:?}",
+        op_a.id,
+        op_a.runtime_status
+    );
     let Some(GeometrySelectionItem::CylindricalHole { binding }) = op_a.selections.first() else {
         return Err(StepError::Assertion(format!(
             "reloaded operation '{}' missing CylindricalHole selection",
             op_a.id
         )));
     };
-    let face = reloaded_doc
-        .face(chip_cad::FaceId(binding.last_index))
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "rebound face #{} missing in reloaded model",
-                binding.last_index
-            ))
-        })?;
+    let face = require_step!(
+        reloaded_doc.face(chip_cad::FaceId(binding.last_index)),
+        "rebound face #{} missing in reloaded model",
+        binding.last_index
+    );
     let SurfaceKind::Cylinder {
         axis_origin_mm,
         is_internal: true,
@@ -1039,12 +1005,16 @@ pub fn verify_reloaded_model_op_rebound_and_dirty(
     };
     let actual_xy = DVec2::new(axis_origin_mm.x, axis_origin_mm.y);
     let err = (actual_xy - expected_new_xy).length();
-    if err > tol_mm {
-        return Err(StepError::Assertion(format!(
-            "rebound bore XY ({:.3}, {:.3}) differs from moved bore ({:.3}, {:.3}) by {:.4} mm > tol {:.4} mm",
-            actual_xy.x, actual_xy.y, expected_new_xy.x, expected_new_xy.y, err, tol_mm
-        )));
-    }
+    ensure_step!(
+        err <= tol_mm,
+        "rebound bore XY ({:.3}, {:.3}) differs from moved bore ({:.3}, {:.3}) by {:.4} mm > tol {:.4} mm",
+        actual_xy.x,
+        actual_xy.y,
+        expected_new_xy.x,
+        expected_new_xy.y,
+        err,
+        tol_mm
+    );
     Ok(())
 }
 
@@ -1056,49 +1026,42 @@ pub fn verify_sibling_model_preserved_on_reload(
     op_b: &Operation,
     expected_selections: &[GeometrySelectionItem],
 ) -> Result<(), StepError> {
-    let actual_pl = project.setups[0]
-        .part_placements
-        .iter()
-        .find(|p| p.model_id == sibling_model_id && p.body_index.is_none())
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "sibling placement for '{sibling_model_id}' missing after reload"
-            ))
-        })?;
-    if actual_pl != expected_placement {
-        return Err(StepError::Assertion(format!(
-            "sibling placement mutated by reload: got {actual_pl:?}, expected {expected_placement:?}"
-        )));
-    }
-    if op_b.selections != expected_selections {
-        return Err(StepError::Assertion(format!(
-            "sibling op '{}' selections were altered by reloading another model",
-            op_b.id
-        )));
-    }
-    if op_b.runtime_status != OperationStatus::Clean {
-        return Err(StepError::Assertion(format!(
-            "sibling op '{}' was unexpectedly invalidated (status {:?}, expected Clean)",
-            op_b.id, op_b.runtime_status
-        )));
-    }
+    let actual_pl = require_step!(
+        project.setups[0]
+            .part_placements
+            .iter()
+            .find(|p| p.model_id == sibling_model_id && p.body_index.is_none()),
+        "sibling placement for '{sibling_model_id}' missing after reload"
+    );
+    ensure_step!(
+        actual_pl == expected_placement,
+        "sibling placement mutated by reload: got {actual_pl:?}, expected {expected_placement:?}"
+    );
+    ensure_step!(
+        op_b.selections == expected_selections,
+        "sibling op '{}' selections were altered by reloading another model",
+        op_b.id
+    );
+    ensure_step!(
+        op_b.runtime_status == OperationStatus::Clean,
+        "sibling op '{}' was unexpectedly invalidated (status {:?}, expected Clean)",
+        op_b.id,
+        op_b.runtime_status
+    );
     Ok(())
 }
 
 fn then_reloaded_op_rebinds_and_flagged_dirty(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     let st = &world.cad_state.multi_body;
-    let doc_a = st
-        .reloaded_part_a_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reloaded_part_a_doc".to_string()))?;
-    let op_a = project.setups[0]
-        .operations
-        .iter()
-        .find(|o| o.id == st.op_a_id)
-        .ok_or_else(|| StepError::MissingState(st.op_a_id.clone()))?;
+    let doc_a = require_state!(st.reloaded_part_a_doc.as_ref(), "reloaded_part_a_doc");
+    let op_a = require_state!(
+        project.setups[0]
+            .operations
+            .iter()
+            .find(|o| o.id == st.op_a_id),
+        st.op_a_id.clone()
+    );
     verify_reloaded_model_op_rebound_and_dirty(
         op_a,
         doc_a,
@@ -1110,19 +1073,16 @@ fn then_reloaded_op_rebinds_and_flagged_dirty(world: &mut BddWorld) -> Result<()
 fn then_sibling_model_preserves_placement_and_selections(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     let st = &world.cad_state.multi_body;
-    let expected_pl = st
-        .sibling_placement_before
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sibling_placement_before".to_string()))?;
-    let op_b = project.setups[0]
-        .operations
-        .iter()
-        .find(|o| o.id == st.op_b_id)
-        .ok_or_else(|| StepError::MissingState(st.op_b_id.clone()))?;
+    let expected_pl = require_state!(st.sibling_placement_before.as_ref());
+    let op_b = require_state!(
+        project.setups[0]
+            .operations
+            .iter()
+            .find(|o| o.id == st.op_b_id),
+        st.op_b_id.clone()
+    );
     verify_sibling_model_preserved_on_reload(
         project,
         "part_b",

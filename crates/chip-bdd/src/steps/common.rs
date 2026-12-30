@@ -21,6 +21,149 @@ use crate::{
     world::BddWorld,
 };
 
+// ── Step Assertion & Missing-State Macros ────────────────────────────────────────────────────────
+
+/// Returns `Err(StepError::Assertion(...))` when `$cond` is `false`.
+macro_rules! ensure_step {
+    ($cond:expr, $fmt:literal $(, $arg:expr)* $(,)?) => {{
+        let cond: bool = $cond;
+        if !cond {
+            return Err($crate::registry::StepError::Assertion(format!($fmt $(, $arg)*)));
+        }
+    }};
+    ($cond:expr, $msg:expr $(,)?) => {{
+        let cond: bool = $cond;
+        if !cond {
+            return Err($crate::registry::StepError::Assertion(
+                ::std::string::ToString::to_string(&$msg),
+            ));
+        }
+    }};
+}
+
+/// Returns `Err(StepError::Assertion(...))` when `(actual - expected).abs() > tol` (or NaN).
+macro_rules! ensure_approx_eq {
+    ($actual:expr, $expected:expr, $tol:expr, $($arg:tt)+) => {{
+        let actual = $actual;
+        let expected = $expected;
+        let tol = $tol;
+        let delta = (actual - expected).abs();
+        let within_tol: bool = delta <= tol;
+        if !within_tol {
+            return Err($crate::registry::StepError::Assertion(format!(
+                "{}: actual={actual:.6}, expected={expected:.6}, delta={delta:.6} (tol={tol:.6})",
+                format_args!($($arg)+),
+            )));
+        }
+    }};
+}
+
+/// Unwraps an `Option<T>` or returns `Err(StepError::MissingState(...))`.
+macro_rules! require_state {
+    ($opt:expr $(,)?) => {
+        match $opt {
+            Some(v) => v,
+            None => {
+                return Err($crate::registry::StepError::MissingState(
+                    ::std::string::String::from(stringify!($opt)),
+                ));
+            }
+        }
+    };
+    ($opt:expr, $fmt:literal $(, $arg:expr)* $(,)?) => {
+        match $opt {
+            Some(v) => v,
+            None => {
+                return Err($crate::registry::StepError::MissingState(format!($fmt $(, $arg)*)));
+            }
+        }
+    };
+    ($opt:expr, $msg:expr $(,)?) => {
+        match $opt {
+            Some(v) => v,
+            None => {
+                return Err($crate::registry::StepError::MissingState(
+                    ::std::string::ToString::to_string(&$msg),
+                ));
+            }
+        }
+    };
+}
+
+/// Unwraps an `Option<T>` or returns `Err(StepError::Assertion(...))`.
+macro_rules! require_step {
+    ($opt:expr, $fmt:literal $(, $arg:expr)* $(,)?) => {
+        match $opt {
+            Some(v) => v,
+            None => {
+                return Err($crate::registry::StepError::Assertion(format!($fmt $(, $arg)*)));
+            }
+        }
+    };
+    ($opt:expr, $msg:expr $(,)?) => {
+        match $opt {
+            Some(v) => v,
+            None => {
+                return Err($crate::registry::StepError::Assertion(
+                    ::std::string::ToString::to_string(&$msg),
+                ));
+            }
+        }
+    };
+}
+
+/// Unwraps a `Result<T, E>` or returns `Err(StepError::Assertion("<context>: {err}"))`.
+macro_rules! require_ok {
+    ($res:expr, $fmt:literal $(, $arg:expr)* $(,)?) => {
+        match $res {
+            Ok(v) => v,
+            Err(err) => {
+                return Err($crate::registry::StepError::Assertion(format!(
+                    "{}: {err}",
+                    format_args!($fmt $(, $arg)*),
+                )));
+            }
+        }
+    };
+}
+
+/// Unwraps an `Option<T>` or returns `Err(StepError::Execution(...))`.
+macro_rules! require_exec {
+    ($opt:expr, $fmt:literal $(, $arg:expr)* $(,)?) => {
+        match $opt {
+            Some(v) => v,
+            None => {
+                return Err($crate::registry::StepError::Execution(format!($fmt $(, $arg)*)));
+            }
+        }
+    };
+    ($opt:expr, $msg:expr $(,)?) => {
+        match $opt {
+            Some(v) => v,
+            None => {
+                return Err($crate::registry::StepError::Execution(
+                    ::std::string::ToString::to_string(&$msg),
+                ));
+            }
+        }
+    };
+}
+
+/// Unwraps a `Result<T, E>` or returns `Err(StepError::Execution("<context>: {err}"))`.
+macro_rules! require_exec_ok {
+    ($res:expr, $fmt:literal $(, $arg:expr)* $(,)?) => {
+        match $res {
+            Ok(v) => v,
+            Err(err) => {
+                return Err($crate::registry::StepError::Execution(format!(
+                    "{}: {err}",
+                    format_args!($fmt $(, $arg)*),
+                )));
+            }
+        }
+    };
+}
+
 // ── World & Driver Helpers ───────────────────────────────────────────────────────────────────────
 
 /// Shared user-driver toolpath generation path used by every `Given` toolpath precondition and

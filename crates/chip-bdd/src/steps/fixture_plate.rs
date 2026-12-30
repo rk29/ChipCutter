@@ -718,13 +718,15 @@ fn then_valid_plate_hardware_passes_slot_validation(world: &mut BddWorld) -> Res
 pub(crate) fn verify_toolpaths_clear_of_plate_hardware(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let sim_metrics = world
-        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!(
-                "plate hardware query_simulation_metrics failed: {e}"
-            ))
-        })?;
+    let sim_metrics = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_simulation_metrics(
+            env,
+            Some(0),
+            false,
+            false
+        ))?,
+        "plate hardware query_simulation_metrics failed"
+    );
     let has_fix_collision = sim_metrics
         .issue_counts
         .has_kind(SimIssueKind::FixtureCollision);
@@ -733,21 +735,19 @@ pub(crate) fn verify_toolpaths_clear_of_plate_hardware(
         format!("unexpected FixtureCollision: {:?}", sim_metrics.diagnostics),
     )?;
 
-    let clr = world
-        .query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?
-        .map_err(|e| {
-            StepError::Assertion(format!("plate hardware query_setup_clearances failed: {e}"))
-        })?;
+    let clr = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_setup_clearances(env, 0))?,
+        "plate hardware query_setup_clearances failed"
+    );
     ensure(
         !clr.clamp_readouts.is_empty() || !clr.flip_jig_dowel_readouts.is_empty(),
         "expected resolved fixture plate pins/clamps in SetupClearanceReport",
     )?;
 
-    let tp_rep = world
-        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, true))?
-        .map_err(|e| {
-            StepError::Assertion(format!("plate hardware toolpath inspect failed: {e}"))
-        })?;
+    let tp_rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, true))?,
+        "plate hardware toolpath inspect failed"
+    );
     world.record_observation(
         "fixture_plate.toolpath_clearance_mm",
         format!(
@@ -850,11 +850,10 @@ fn then_wizard_aligns_grid_spaced_pins_and_clamps(world: &mut BddWorld) -> Resul
     let clr = world
         .query_with_driver(|drv, env| drv.query_setup_clearances(env, 1))?
         .map_err(|e| StepError::Assertion(format!("plate flip Setup 1 clearances failed: {e}")))?;
-    let fj_ro = clr.flip_jig_dowel_readouts.first().ok_or_else(|| {
-        StepError::Assertion(
-            "plate flip Setup 1 SetupClearanceReport missing flip_jig_dowel_readouts".into(),
-        )
-    })?;
+    let fj_ro = require_step!(
+        clr.flip_jig_dowel_readouts.first(),
+        "plate flip Setup 1 SetupClearanceReport missing flip_jig_dowel_readouts"
+    );
     world.record_observation(
         "fixture_plate_wizard.dowel_sym_and_clr_mm",
         format!(
@@ -951,14 +950,14 @@ fn then_probed_pin_wcs_places_pin_at_zero_for_datum(
         DowelPinZDatum::Plate => "PlateTop",
     };
     let grid = need(world.fixture_plate.ref_pin_grid, "ref_pin_grid")?;
-    let insp = world
-        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
-        .map_err(|e| {
-            StepError::Assertion(format!("probed pin query_setup_inspection failed: {e}"))
-        })?;
-    let pin_datum = insp.probed_pin_datum.as_ref().ok_or_else(|| {
-        StepError::Assertion("SetupInspectionReport.probed_pin_datum is None".to_string())
-    })?;
+    let insp = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?,
+        "probed pin query_setup_inspection failed"
+    );
+    let pin_datum = require_step!(
+        insp.probed_pin_datum.as_ref(),
+        "SetupInspectionReport.probed_pin_datum is None"
+    );
     verify_probed_pin_at_wcs_zero(pin_datum).map_err(StepError::Assertion)?;
 
     let project = need(world.project_doc(), "project")?;
@@ -1038,9 +1037,10 @@ fn then_setup_inspect_reports_exact_pin_to_origin_offset(
     let insp = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
         .map_err(|e| StepError::Assertion(format!("setup inspect query failed: {e}")))?;
-    let pin_datum = insp.probed_pin_datum.as_ref().ok_or_else(|| {
-        StepError::Assertion("SetupInspectionReport.probed_pin_datum is None".to_string())
-    })?;
+    let pin_datum = require_step!(
+        insp.probed_pin_datum.as_ref(),
+        "SetupInspectionReport.probed_pin_datum is None"
+    );
     ensure(
         !pin_datum.wcs_anchored_to_pin && emit_probe_datum_macro,
         "expected unanchored WCS with probe macro",

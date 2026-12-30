@@ -347,9 +347,7 @@ fn when_save_and_reload_project(world: &mut BddWorld) -> Result<(), StepError> {
     let dir = alloc_temp_dir(world, "bdd_proj_persist")?;
     let path = dir.join("job.chip.toml");
 
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     project
         .save_to_path(&path)
         .map_err(|e| StepError::Execution(format!("save project: {e}")))?;
@@ -393,47 +391,40 @@ pub fn verify_project_roundtrip_deterministic(
     saved_toml: &str,
     resaved_toml: &str,
 ) -> Result<(), StepError> {
-    if saved_toml != resaved_toml {
-        return Err(StepError::Assertion(
-            "re-serialized project file differed from originally saved output (non-deterministic serialization)"
-                .to_string(),
-        ));
-    }
-    if original.project_name != reloaded.project_name {
-        return Err(StepError::Assertion(format!(
-            "project name mismatch: '{}' vs '{}'",
-            original.project_name, reloaded.project_name
-        )));
-    }
-    if original.models != reloaded.models {
-        return Err(StepError::Assertion(
-            "reloaded project models do not match saved models".to_string(),
-        ));
-    }
-    if original.sketches.len() != reloaded.sketches.len() {
-        return Err(StepError::Assertion(format!(
-            "reloaded sketch count {} != saved {}",
-            reloaded.sketches.len(),
-            original.sketches.len()
-        )));
-    }
-    if original.setups.len() != reloaded.setups.len() {
-        return Err(StepError::Assertion(format!(
-            "reloaded setup count {} != saved {}",
-            reloaded.setups.len(),
-            original.setups.len()
-        )));
-    }
+    ensure_step!(
+        saved_toml == resaved_toml,
+        "re-serialized project file differed from originally saved output (non-deterministic serialization)"
+    );
+    ensure_step!(
+        original.project_name == reloaded.project_name,
+        "project name mismatch: '{}' vs '{}'",
+        original.project_name,
+        reloaded.project_name
+    );
+    ensure_step!(
+        original.models == reloaded.models,
+        "reloaded project models do not match saved models"
+    );
+    ensure_step!(
+        original.sketches.len() == reloaded.sketches.len(),
+        "reloaded sketch count {} != saved {}",
+        reloaded.sketches.len(),
+        original.sketches.len()
+    );
+    ensure_step!(
+        original.setups.len() == reloaded.setups.len(),
+        "reloaded setup count {} != saved {}",
+        reloaded.setups.len(),
+        original.setups.len()
+    );
     for (orig_s, rel_s) in original.setups.iter().zip(reloaded.setups.iter()) {
-        if orig_s.fixtures.len() != rel_s.fixtures.len()
-            || orig_s.operations.len() != rel_s.operations.len()
-            || orig_s.wcs_slot != rel_s.wcs_slot
-        {
-            return Err(StepError::Assertion(format!(
-                "setup '{}' lost fixtures/operations/WCS across save/reload",
-                orig_s.name
-            )));
-        }
+        ensure_step!(
+            orig_s.fixtures.len() == rel_s.fixtures.len()
+                && orig_s.operations.len() == rel_s.operations.len()
+                && orig_s.wcs_slot == rel_s.wcs_slot,
+            "setup '{}' lost fixtures/operations/WCS across save/reload",
+            orig_s.name
+        );
     }
     let mut orig_sorted = original.clone();
     orig_sorted.tools.sort_by(|a, b| {
@@ -441,23 +432,16 @@ pub fn verify_project_roundtrip_deterministic(
             .cmp(&b.tool_number)
             .then_with(|| a.id.cmp(&b.id))
     });
-    if orig_sorted.tools != reloaded.tools {
-        return Err(StepError::Assertion(
-            "reloaded project tools do not match saved tools".to_string(),
-        ));
-    }
+    ensure_step!(
+        orig_sorted.tools == reloaded.tools,
+        "reloaded project tools do not match saved tools"
+    );
     Ok(())
 }
 
 fn then_verify_project_persistence_roundtrip(world: &mut BddWorld) -> Result<(), StepError> {
-    let original = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let reloaded = world
-        .project_state
-        .reloaded_project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reloaded_project".to_string()))?;
+    let original = world.require_project()?;
+    let reloaded = require_state!(world.project_state.reloaded_project.as_ref());
     verify_project_roundtrip_deterministic(
         original,
         reloaded,
@@ -517,11 +501,7 @@ fn given_legacy_project_file(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_open_legacy_project_file(world: &mut BddWorld) -> Result<(), StepError> {
-    let path = world
-        .project_state
-        .legacy_path
-        .clone()
-        .ok_or_else(|| StepError::MissingState("legacy_path".to_string()))?;
+    let path = require_state!(world.project_state.legacy_path.clone(), "legacy_path");
     let outcome = world.driver.open_project_file(&path)?;
     world.mark_driver_exercised();
     match outcome {
@@ -536,36 +516,25 @@ fn when_open_legacy_project_file(world: &mut BddWorld) -> Result<(), StepError> 
 }
 
 fn then_verify_legacy_project_migrated(world: &mut BddWorld) -> Result<(), StepError> {
-    let expected = world
-        .project_state
-        .legacy_expected_project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("legacy_expected_project".to_string()))?;
-    let loaded = world
-        .project_state
-        .legacy_loaded_project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("legacy_loaded_project".to_string()))?;
+    let expected = require_state!(world.project_state.legacy_expected_project.as_ref());
+    let loaded = require_state!(world.project_state.legacy_loaded_project.as_ref());
 
-    if loaded.schema_version != ProjectDocument::CURRENT_SCHEMA_VERSION {
-        return Err(StepError::Assertion(format!(
-            "migrated project schema_version {} != current {} (from legacy v{})",
-            loaded.schema_version,
-            ProjectDocument::CURRENT_SCHEMA_VERSION,
-            world.project_state.legacy_source_version
-        )));
-    }
-    if loaded.project_name != expected.project_name
-        || loaded.setups.len() != expected.setups.len()
-        || loaded.tools.len() != expected.tools.len()
-        || loaded.setups[0].name != expected.setups[0].name
-        || loaded.setups[0].wcs_slot != expected.setups[0].wcs_slot
-        || loaded.setups[0].operations.len() != expected.setups[0].operations.len()
-    {
-        return Err(StepError::Assertion(
-            "legacy project migration lost setup, operation, or tool data".to_string(),
-        ));
-    }
+    ensure_step!(
+        loaded.schema_version == ProjectDocument::CURRENT_SCHEMA_VERSION,
+        "migrated project schema_version {} != current {} (from legacy v{})",
+        loaded.schema_version,
+        ProjectDocument::CURRENT_SCHEMA_VERSION,
+        world.project_state.legacy_source_version
+    );
+    ensure_step!(
+        loaded.project_name == expected.project_name
+            && loaded.setups.len() == expected.setups.len()
+            && loaded.tools.len() == expected.tools.len()
+            && loaded.setups[0].name == expected.setups[0].name
+            && loaded.setups[0].wcs_slot == expected.setups[0].wcs_slot
+            && loaded.setups[0].operations.len() == expected.setups[0].operations.len(),
+        "legacy project migration lost setup, operation, or tool data"
+    );
     Ok(())
 }
 
@@ -637,11 +606,7 @@ fn then_opening_project_file_fails_with(
 }
 
 fn when_attempt_open_corrupted_project_file(world: &mut BddWorld) -> Result<(), StepError> {
-    let corrupt_path = world
-        .project_state
-        .corrupt_path
-        .clone()
-        .ok_or_else(|| StepError::MissingState("corrupt_path".to_string()))?;
+    let corrupt_path = require_state!(world.project_state.corrupt_path.clone(), "corrupt_path");
 
     let corrupt_outcome = world.driver.open_project_file(&corrupt_path)?;
     world.mark_driver_exercised();
@@ -650,11 +615,7 @@ fn when_attempt_open_corrupted_project_file(world: &mut BddWorld) -> Result<(), 
 }
 
 fn when_attempt_open_future_project_file(world: &mut BddWorld) -> Result<(), StepError> {
-    let future_path = world
-        .project_state
-        .future_path
-        .clone()
-        .ok_or_else(|| StepError::MissingState("future_path".to_string()))?;
+    let future_path = require_state!(world.project_state.future_path.clone(), "future_path");
 
     let future_outcome = world.driver.open_project_file(&future_path)?;
     world.mark_driver_exercised();
@@ -670,11 +631,10 @@ pub fn verify_invalid_project_load_errors(
     future_err: Option<&ProjectIoError>,
     expected_future_version: u32,
 ) -> Result<(), StepError> {
-    if !matches!(corrupt_err, Some(ProjectIoError::TomlParse(_))) {
-        return Err(StepError::Assertion(format!(
-            "corrupted project file must fail with TomlParse, got {corrupt_err:?}"
-        )));
-    }
+    ensure_step!(
+        matches!(corrupt_err, Some(ProjectIoError::TomlParse(_))),
+        "corrupted project file must fail with TomlParse, got {corrupt_err:?}"
+    );
     match future_err {
         Some(ProjectIoError::UnsupportedSchema { found, supported })
             if *found == expected_future_version
@@ -776,18 +736,16 @@ pub fn verify_modified_cad_warning(mod_report: &ProjectValidationReport) -> Resu
     let has_mod_warn = mod_report.diagnostics.iter().any(|d| {
         d.severity == DiagnosticSeverity::Warning && d.message.contains("changed on disk")
     });
-    if !has_mod_warn {
-        return Err(StepError::Assertion(format!(
-            "modified CAD file must trigger a 'changed on disk' warning; got {:?}",
-            mod_report.diagnostics
-        )));
-    }
-    if !mod_report.is_valid() {
-        return Err(StepError::Assertion(format!(
-            "modified CAD file should warn without failing validation; got {} error(s)",
-            mod_report.error_count()
-        )));
-    }
+    ensure_step!(
+        has_mod_warn,
+        "modified CAD file must trigger a 'changed on disk' warning; got {:?}",
+        mod_report.diagnostics
+    );
+    ensure_step!(
+        mod_report.is_valid(),
+        "modified CAD file should warn without failing validation; got {} error(s)",
+        mod_report.error_count()
+    );
     Ok(())
 }
 
@@ -796,12 +754,11 @@ pub fn verify_missing_cad_error(miss_report: &ProjectValidationReport) -> Result
     let has_miss_err = miss_report.diagnostics.iter().any(|d| {
         d.severity == DiagnosticSeverity::Error && d.message.contains("cannot read model file")
     });
-    if !has_miss_err || miss_report.is_valid() {
-        return Err(StepError::Assertion(format!(
-            "missing CAD file must fail validation with 'cannot read model file' error; got {:?}",
-            miss_report.diagnostics
-        )));
-    }
+    ensure_step!(
+        has_miss_err && !miss_report.is_valid(),
+        "missing CAD file must fail validation with 'cannot read model file' error; got {:?}",
+        miss_report.diagnostics
+    );
     Ok(())
 }
 
@@ -944,16 +901,8 @@ fn given_project_with_model_sketch_and_custom_profiles(
 }
 
 fn when_pack_and_unpack_chipz_bundle(world: &mut BddWorld) -> Result<(), StepError> {
-    let src_dir = world
-        .project_state
-        .bundle_src_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("bundle_src_dir".to_string()))?;
-    let project = world
-        .project_state
-        .bundle_src_project
-        .clone()
-        .ok_or_else(|| StepError::MissingState("bundle_src_project".to_string()))?;
+    let src_dir = require_state!(world.project_state.bundle_src_dir.clone(), "bundle_src_dir");
+    let project = require_state!(world.project_state.bundle_src_project.clone());
 
     let archive_dir = alloc_temp_dir(world, "bdd_chipz_arc")?;
     let chipz_path = archive_dir.join("portable_job.chipz");
@@ -965,11 +914,10 @@ fn when_pack_and_unpack_chipz_bundle(world: &mut BddWorld) -> Result<(), StepErr
             .pack_and_unpack_bundle(&project, &src_dir, &chipz_path, &extract_dir)?;
     world.mark_driver_exercised();
 
-    let unpacked_cad =
-        load_primary_cad_for_project(&roundtrip.unpacked_project, Some(&roundtrip.extract_dir))
-            .map_err(|e| {
-                StepError::Execution(format!("load primary CAD from unpacked bundle: {e}"))
-            })?;
+    let unpacked_cad = require_exec_ok!(
+        load_primary_cad_for_project(&roundtrip.unpacked_project, Some(&roundtrip.extract_dir)),
+        "load primary CAD from unpacked bundle"
+    );
     world.install_project(roundtrip.unpacked_project.clone());
     world.cad_doc = Some(unpacked_cad);
     world.cad_revision = world.cad_revision.saturating_add(1).max(1);
@@ -980,53 +928,44 @@ fn when_pack_and_unpack_chipz_bundle(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 fn then_verify_unpacked_chipz_bundle(world: &mut BddWorld) -> Result<(), StepError> {
-    let roundtrip = world
-        .project_state
-        .bundle_roundtrip
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("bundle_roundtrip".to_string()))?;
-    let src_proj = world
-        .project_state
-        .bundle_src_project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("bundle_src_project".to_string()))?;
+    let roundtrip = require_state!(world.project_state.bundle_roundtrip.as_ref());
+    let src_proj = require_state!(world.project_state.bundle_src_project.as_ref());
 
-    if roundtrip.model_count != 1
-        || roundtrip.custom_post_count != 1
-        || roundtrip.custom_machine_count != 1
-    {
-        return Err(StepError::Assertion(format!(
-            "expected 1 model, 1 custom post, and 1 custom machine in bundle; got models={}, posts={}, machines={}",
-            roundtrip.model_count, roundtrip.custom_post_count, roundtrip.custom_machine_count
-        )));
-    }
-    if roundtrip.unpacked_project.sketches.len() != src_proj.sketches.len()
-        || roundtrip.unpacked_project.sketches[0].name != src_proj.sketches[0].name
-        || roundtrip.unpacked_project.sketches[0].entities.len()
-            != src_proj.sketches[0].entities.len()
-    {
-        return Err(StepError::Assertion(
-            "unpacked bundle did not preserve sketch layer and entities".to_string(),
-        ));
-    }
+    ensure_step!(
+        roundtrip.model_count == 1
+            && roundtrip.custom_post_count == 1
+            && roundtrip.custom_machine_count == 1,
+        "expected 1 model, 1 custom post, and 1 custom machine in bundle; got models={}, posts={}, machines={}",
+        roundtrip.model_count,
+        roundtrip.custom_post_count,
+        roundtrip.custom_machine_count
+    );
+    ensure_step!(
+        roundtrip.unpacked_project.sketches.len() == src_proj.sketches.len()
+            && roundtrip.unpacked_project.sketches[0].name == src_proj.sketches[0].name
+            && roundtrip.unpacked_project.sketches[0].entities.len()
+                == src_proj.sketches[0].entities.len(),
+        "unpacked bundle did not preserve sketch layer and entities"
+    );
 
     // Load unpacked CAD model directly from the extracted bundle directory
-    let model_rel = roundtrip
-        .unpacked_project
-        .models
-        .first()
-        .map(|m| m.path.as_str())
-        .ok_or_else(|| StepError::Assertion("unpacked project missing model entry".to_string()))?;
+    let model_rel = require_step!(
+        roundtrip
+            .unpacked_project
+            .models
+            .first()
+            .map(|m| m.path.as_str()),
+        "unpacked project missing model entry"
+    );
     let model_bytes = std::fs::read(roundtrip.extract_dir.join(model_rel))
         .map_err(|e| StepError::Assertion(format!("read unpacked CAD model '{model_rel}': {e}")))?;
     let cad_doc = MonstertruckKernel
         .load_step_bytes(model_rel, &model_bytes, DEFAULT_TESS_CHORD_TOL_MM)
         .map_err(|e| StepError::Assertion(format!("load unpacked STEP model: {e}")))?;
-    if !cad_doc.has_3d_geometry() {
-        return Err(StepError::Assertion(
-            "unpacked CAD model has no 3D geometry".to_string(),
-        ));
-    }
+    ensure_step!(
+        cad_doc.has_3d_geometry(),
+        "unpacked CAD model has no 3D geometry"
+    );
 
     // Resolve custom post & custom machine strictly from unpacked bundle directory
     let post = resolve_post_profile(
@@ -1034,25 +973,26 @@ fn then_verify_unpacked_chipz_bundle(world: &mut BddWorld) -> Result<(), StepErr
         Some(&roundtrip.extract_dir),
     )
     .map_err(|e| StepError::Assertion(format!("resolve unpacked custom post: {e}")))?;
-    if post.coord_decimals != world.project_state.bundle_custom_post_decimals {
-        return Err(StepError::Assertion(format!(
-            "unpacked custom post coord_decimals {} != expected {}",
-            post.coord_decimals, world.project_state.bundle_custom_post_decimals
-        )));
-    }
+    ensure_step!(
+        post.coord_decimals == world.project_state.bundle_custom_post_decimals,
+        "unpacked custom post coord_decimals {} != expected {}",
+        post.coord_decimals,
+        world.project_state.bundle_custom_post_decimals
+    );
 
     let machine = resolve_machine_definition(
         &world.project_state.bundle_custom_machine_id,
         Some(&roundtrip.extract_dir),
     )
     .map_err(|e| StepError::Assertion(format!("resolve unpacked custom machine: {e}")))?;
-    if (machine.travel_mm.x_mm - world.project_state.bundle_custom_machine_x_travel_mm).abs() > 1e-6
-    {
-        return Err(StepError::Assertion(format!(
-            "unpacked custom machine X travel {:.2} != expected {:.2}",
-            machine.travel_mm.x_mm, world.project_state.bundle_custom_machine_x_travel_mm
-        )));
-    }
+    ensure_approx_eq!(
+        machine.travel_mm.x_mm,
+        world.project_state.bundle_custom_machine_x_travel_mm,
+        1e-6,
+        "unpacked custom machine X travel {:.2} != expected {:.2}",
+        machine.travel_mm.x_mm,
+        world.project_state.bundle_custom_machine_x_travel_mm
+    );
     Ok(())
 }
 
@@ -1120,11 +1060,7 @@ fn then_unpacking_portable_bundle_fails_with(
 }
 
 fn when_attempt_unpack_corrupted_chipz_bundle(world: &mut BddWorld) -> Result<(), StepError> {
-    let corrupt_path = world
-        .project_state
-        .corrupt_chipz_path
-        .clone()
-        .ok_or_else(|| StepError::MissingState("corrupt_chipz_path".to_string()))?;
+    let corrupt_path = require_state!(world.project_state.corrupt_chipz_path.clone());
     let corrupt_out = alloc_temp_dir(world, "bdd_chipz_corrupt_out")?;
 
     let corrupt_err = world
@@ -1137,11 +1073,7 @@ fn when_attempt_unpack_corrupted_chipz_bundle(world: &mut BddWorld) -> Result<()
 }
 
 fn when_attempt_unpack_traversal_chipz_bundle(world: &mut BddWorld) -> Result<(), StepError> {
-    let traversal_path = world
-        .project_state
-        .traversal_chipz_path
-        .clone()
-        .ok_or_else(|| StepError::MissingState("traversal_chipz_path".to_string()))?;
+    let traversal_path = require_state!(world.project_state.traversal_chipz_path.clone());
     let traversal_parent = alloc_temp_dir(world, "bdd_chipz_trav_parent")?;
     let traversal_out = traversal_parent.join("sandbox_extract");
 
@@ -1165,16 +1097,14 @@ pub fn verify_unsafe_chipz_rejections(
     extract_dir: &Path,
     escaped_filename: &str,
 ) -> Result<(), StepError> {
-    if !matches!(corrupt_err, Some(BundleError::Zip(_))) {
-        return Err(StepError::Assertion(format!(
-            "corrupted .chipz archive must fail with BundleError::Zip, got {corrupt_err:?}"
-        )));
-    }
-    if !matches!(traversal_err, Some(BundleError::UnsafeEntryPath { .. })) {
-        return Err(StepError::Assertion(format!(
-            "path-traversal .chipz archive must fail with BundleError::UnsafeEntryPath, got {traversal_err:?}"
-        )));
-    }
+    ensure_step!(
+        matches!(corrupt_err, Some(BundleError::Zip(_))),
+        "corrupted .chipz archive must fail with BundleError::Zip, got {corrupt_err:?}"
+    );
+    ensure_step!(
+        matches!(traversal_err, Some(BundleError::UnsafeEntryPath { .. })),
+        "path-traversal .chipz archive must fail with BundleError::UnsafeEntryPath, got {traversal_err:?}"
+    );
     if let Some(parent) = extract_dir.parent()
         && parent.join(escaped_filename).exists()
     {
@@ -1189,41 +1119,29 @@ pub fn verify_unsafe_chipz_rejections(
 pub(crate) fn then_corrupted_bundle_fails_with_archive_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let corrupt_err = world
-        .project_state
-        .corrupt_unpack_err
-        .as_ref()
-        .ok_or_else(|| {
-            StepError::Assertion("corrupted .chipz archive must fail to unpack".to_string())
-        })?;
-    if corrupt_err.is_unsafe_path || corrupt_err.message.trim().is_empty() {
-        return Err(StepError::Assertion(format!(
-            "corrupted .chipz archive returned unexpected error: {corrupt_err:?}"
-        )));
-    }
+    let corrupt_err = require_step!(
+        world.project_state.corrupt_unpack_err.as_ref(),
+        "corrupted .chipz archive must fail to unpack"
+    );
+    ensure_step!(
+        !corrupt_err.is_unsafe_path && !corrupt_err.message.trim().is_empty(),
+        "corrupted .chipz archive returned unexpected error: {corrupt_err:?}"
+    );
     Ok(())
 }
 
 pub(crate) fn then_traversal_bundle_rejected_without_escape(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let extract_dir = world
-        .project_state
-        .traversal_extract_dir
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("traversal_extract_dir".to_string()))?;
-    let traversal_err = world
-        .project_state
-        .traversal_unpack_err
-        .as_ref()
-        .ok_or_else(|| {
-            StepError::Assertion("path-traversal .chipz archive must fail to unpack".to_string())
-        })?;
-    if !traversal_err.is_unsafe_path {
-        return Err(StepError::Assertion(format!(
-            "path-traversal .chipz archive must fail with unsafe-path rejection, got: {traversal_err:?}"
-        )));
-    }
+    let extract_dir = require_state!(world.project_state.traversal_extract_dir.as_deref());
+    let traversal_err = require_step!(
+        world.project_state.traversal_unpack_err.as_ref(),
+        "path-traversal .chipz archive must fail to unpack"
+    );
+    ensure_step!(
+        traversal_err.is_unsafe_path,
+        "path-traversal .chipz archive must fail with unsafe-path rejection, got: {traversal_err:?}"
+    );
     if let Some(parent) = extract_dir.parent()
         && parent
             .join(&world.project_state.traversal_escape_filename)
@@ -1294,16 +1212,8 @@ fn given_reloaded_builtin_sample_project_with_part_and_fixture(
 fn then_reloaded_project_restores_part_and_fixture_geometry(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let reloaded = world
-        .project_state
-        .reloaded_project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reloaded_project".to_string()))?;
-    let reloaded_dir = world
-        .project_state
-        .reloaded_project_dir
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("reloaded_project_dir".to_string()))?;
+    let reloaded = require_state!(world.project_state.reloaded_project.as_ref());
+    let reloaded_dir = require_state!(world.project_state.reloaded_project_dir.as_deref());
 
     let part_models: Vec<&ModelEntry> = reloaded
         .models
@@ -1315,20 +1225,19 @@ fn then_reloaded_project_restores_part_and_fixture_geometry(
         .iter()
         .filter(|m| m.role == ModelRole::Fixture)
         .collect();
-    if part_models.is_empty() || fixture_models.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "reloaded built-in sample must contain both part ({}) and fixture ({}) model entries",
-            part_models.len(),
-            fixture_models.len()
-        )));
-    }
+    ensure_step!(
+        !part_models.is_empty() && !fixture_models.is_empty(),
+        "reloaded built-in sample must contain both part ({}) and fixture ({}) model entries",
+        part_models.len(),
+        fixture_models.len()
+    );
     for m in &reloaded.models {
-        if !is_builtin_sample_uri(&m.path) {
-            return Err(StepError::Assertion(format!(
-                "expected builtin://sample/... URI on reloaded model '{}', got '{}'",
-                m.id, m.path
-            )));
-        }
+        ensure_step!(
+            is_builtin_sample_uri(&m.path),
+            "expected builtin://sample/... URI on reloaded model '{}', got '{}'",
+            m.id,
+            m.path
+        );
     }
 
     // Confirm no loose CAD/mesh files were written alongside the saved `.chip.toml`.
@@ -1342,34 +1251,31 @@ fn then_reloaded_project_restores_part_and_fixture_geometry(
                 .is_some_and(|ext| matches!(ext, "step" | "stp" | "stl" | "obj" | "3mf"))
         })
         .collect();
-    if !sidecar_files.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "standalone saved .chip.toml directory should not require sidecar CAD files, found: {sidecar_files:?}"
-        )));
-    }
+    ensure_step!(
+        sidecar_files.is_empty(),
+        "standalone saved .chip.toml directory should not require sidecar CAD files, found: {sidecar_files:?}"
+    );
 
     let part_doc = load_primary_cad_for_project(reloaded, Some(reloaded_dir))
         .map_err(|e| StepError::Assertion(format!("reloaded part geometry failed to load: {e}")))?;
-    if !part_doc.has_3d_geometry() {
-        return Err(StepError::Assertion(
-            "reloaded built-in sample part CAD has no 3D geometry".to_string(),
-        ));
-    }
+    ensure_step!(
+        part_doc.has_3d_geometry(),
+        "reloaded built-in sample part CAD has no 3D geometry"
+    );
 
     let fixture_docs = reloaded.load_fixture_cad_documents(Some(reloaded_dir));
     for fm in &fixture_models {
-        let Some(fdoc) = fixture_docs.get(&fm.id) else {
-            return Err(StepError::Assertion(format!(
-                "reloaded built-in fixture '{}' ('{}') did not restore CAD geometry",
-                fm.id, fm.path
-            )));
-        };
-        if !fdoc.has_3d_geometry() {
-            return Err(StepError::Assertion(format!(
-                "reloaded built-in fixture '{}' has no 3D geometry",
-                fm.id
-            )));
-        }
+        let fdoc = require_step!(
+            fixture_docs.get(&fm.id),
+            "reloaded built-in fixture '{}' ('{}') did not restore CAD geometry",
+            fm.id,
+            fm.path
+        );
+        ensure_step!(
+            fdoc.has_3d_geometry(),
+            "reloaded built-in fixture '{}' has no 3D geometry",
+            fm.id
+        );
     }
 
     // Also verify every Setup ImportedModel fixture resolves cleanly via `ProjectQuery::InspectSetup`.
@@ -1389,12 +1295,12 @@ fn then_reloaded_project_restores_part_and_fixture_geometry(
             .iter()
             .filter(|f| f.enabled && matches!(f.kind, FixtureKind::ImportedModel { .. }))
             .count();
-        if imported_count == 0 || insp.enabled_fixture_count < imported_count {
-            return Err(StepError::Assertion(format!(
-                "setup '{}' expected >= {imported_count} resolved imported fixture(s), got {}",
-                setup.name, insp.enabled_fixture_count
-            )));
-        }
+        ensure_step!(
+            imported_count != 0 && insp.enabled_fixture_count >= imported_count,
+            "setup '{}' expected >= {imported_count} resolved imported fixture(s), got {}",
+            setup.name,
+            insp.enabled_fixture_count
+        );
     }
     Ok(())
 }
@@ -1402,18 +1308,13 @@ fn then_reloaded_project_restores_part_and_fixture_geometry(
 pub(crate) fn then_project_validation_succeeds_with_zero_errors(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
-    if !report.is_valid() {
-        return Err(StepError::Assertion(format!(
-            "expected project validation to succeed with 0 errors, got {} error(s): {:?}",
-            report.error_count(),
-            report.diagnostics
-        )));
-    }
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
+    ensure_step!(
+        report.is_valid(),
+        "expected project validation to succeed with 0 errors, got {} error(s): {:?}",
+        report.error_count(),
+        report.diagnostics
+    );
     Ok(())
 }
 
@@ -1422,13 +1323,8 @@ fn then_every_setup_operation_produces_valid_toolpath(
 ) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let active_ops: Vec<(usize, String, String)> = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let setup = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+        let project = world.require_project()?;
+        let setup = require_state!(project.setups.get(setup_idx), "setup #{setup_idx}");
         setup
             .operations
             .iter()
@@ -1437,24 +1333,23 @@ fn then_every_setup_operation_produces_valid_toolpath(
             .map(|(idx, op)| (idx, op.name.clone(), op.id.clone()))
             .collect()
     };
-    if active_ops.is_empty() {
-        return Err(StepError::Assertion(
-            "expected at least one non-suppressed operation in setup".to_string(),
-        ));
-    }
+    ensure_step!(
+        !active_ops.is_empty(),
+        "expected at least one non-suppressed operation in setup"
+    );
     for (op_idx, op_name, op_id) in active_ops {
-        let rep = world
-            .query_with_driver(|drv, env| drv.query_toolpath_summary(env, setup_idx, Some(op_idx)))?
-            .map_err(|e| {
-                StepError::Assertion(format!(
-                    "operation '{op_name}' ({op_id}) did not produce a valid toolpath: {e}"
-                ))
-            })?;
-        if rep.operations.first().is_none_or(|o| o.segment_count == 0) {
-            return Err(StepError::Assertion(format!(
-                "operation '{op_name}' ({op_id}) produced an empty toolpath"
-            )));
-        }
+        let rep = require_ok!(
+            world.query_with_driver(|drv, env| drv.query_toolpath_summary(
+                env,
+                setup_idx,
+                Some(op_idx)
+            ))?,
+            "operation '{op_name}' ({op_id}) did not produce a valid toolpath"
+        );
+        ensure_step!(
+            !rep.operations.first().is_none_or(|o| o.segment_count == 0),
+            "operation '{op_name}' ({op_id}) produced an empty toolpath"
+        );
     }
     Ok(())
 }
@@ -1462,11 +1357,7 @@ fn then_every_setup_operation_produces_valid_toolpath(
 fn then_unpacked_chipz_contains_concrete_part_and_fixture_files(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let roundtrip = world
-        .project_state
-        .bundle_roundtrip
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("bundle_roundtrip".to_string()))?;
+    let roundtrip = require_state!(world.project_state.bundle_roundtrip.as_ref());
     let unpacked = &roundtrip.unpacked_project;
     let part_models: Vec<&ModelEntry> = unpacked
         .models
@@ -1478,27 +1369,25 @@ fn then_unpacked_chipz_contains_concrete_part_and_fixture_files(
         .iter()
         .filter(|m| m.role == ModelRole::Fixture)
         .collect();
-    if part_models.is_empty() || fixture_models.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "unpacked .chipz bundle must preserve part ({}) and fixture ({}) model entries",
-            part_models.len(),
-            fixture_models.len()
-        )));
-    }
-    if roundtrip.model_count < unpacked.models.len() {
-        return Err(StepError::Assertion(format!(
-            "expected >= {} concrete model files in unpacked bundle, got {}",
-            unpacked.models.len(),
-            roundtrip.model_count
-        )));
-    }
+    ensure_step!(
+        !part_models.is_empty() && !fixture_models.is_empty(),
+        "unpacked .chipz bundle must preserve part ({}) and fixture ({}) model entries",
+        part_models.len(),
+        fixture_models.len()
+    );
+    ensure_step!(
+        roundtrip.model_count >= unpacked.models.len(),
+        "expected >= {} concrete model files in unpacked bundle, got {}",
+        unpacked.models.len(),
+        roundtrip.model_count
+    );
     for m in &unpacked.models {
-        if is_builtin_asset_uri(&m.path) {
-            return Err(StepError::Assertion(format!(
-                "unpacked .chipz model '{}' still references builtin URI '{}' instead of concrete file",
-                m.id, m.path
-            )));
-        }
+        ensure_step!(
+            !is_builtin_asset_uri(&m.path),
+            "unpacked .chipz model '{}' still references builtin URI '{}' instead of concrete file",
+            m.id,
+            m.path
+        );
         let concrete_path = roundtrip.extract_dir.join(&m.path);
         let meta = std::fs::metadata(&concrete_path).map_err(|e| {
             StepError::Assertion(format!(
@@ -1506,28 +1395,25 @@ fn then_unpacked_chipz_contains_concrete_part_and_fixture_files(
                 concrete_path.display()
             ))
         })?;
-        if !meta.is_file() || meta.len() == 0 {
-            return Err(StepError::Assertion(format!(
-                "concrete geometry file '{}' in unpacked bundle is empty",
-                concrete_path.display()
-            )));
-        }
+        ensure_step!(
+            meta.is_file() && meta.len() != 0,
+            "concrete geometry file '{}' in unpacked bundle is empty",
+            concrete_path.display()
+        );
     }
     let part_doc = load_primary_cad_for_project(unpacked, Some(&roundtrip.extract_dir))
         .map_err(|e| StepError::Assertion(format!("load unpacked part geometry: {e}")))?;
-    if !part_doc.has_3d_geometry() {
-        return Err(StepError::Assertion(
-            "unpacked part geometry has no 3D geometry".to_string(),
-        ));
-    }
+    ensure_step!(
+        part_doc.has_3d_geometry(),
+        "unpacked part geometry has no 3D geometry"
+    );
     let fix_docs = unpacked.load_fixture_cad_documents(Some(&roundtrip.extract_dir));
     for fm in &fixture_models {
-        if !fix_docs.get(&fm.id).is_some_and(|d| d.has_3d_geometry()) {
-            return Err(StepError::Assertion(format!(
-                "unpacked fixture '{}' failed to load concrete 3D geometry from disk",
-                fm.id
-            )));
-        }
+        ensure_step!(
+            fix_docs.get(&fm.id).is_some_and(|d| d.has_3d_geometry()),
+            "unpacked fixture '{}' failed to load concrete 3D geometry from disk",
+            fm.id
+        );
     }
     Ok(())
 }

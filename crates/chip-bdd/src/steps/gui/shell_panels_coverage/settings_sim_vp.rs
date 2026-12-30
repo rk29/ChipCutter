@@ -386,51 +386,46 @@ pub fn verify_r4_settings_section_group(
     cap: &GuiR4SettingsCapture,
     group: SettingsSectionGroupParam,
 ) -> Result<(), StepError> {
-    let rep = cap.modal_stability.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing Application Settings modal stability report".to_string())
-    })?;
+    let rep = require_step!(
+        cap.modal_stability.as_ref(),
+        "missing Application Settings modal stability report"
+    );
     verify_modal_stability_report("Application Settings", rep)?;
     match group {
         SettingsSectionGroupParam::GeneralAndViewport => {
-            if cap.sections_visited < 2
-                || !cap.theme_switched
-                || !cap.units_switched
-                || !cap.mouse_preset_and_projection_switched
-            {
-                return Err(StepError::Assertion(format!(
-                    "Application Settings general-and-viewport failed: sections={} theme={} units={} vp={}",
-                    cap.sections_visited,
-                    cap.theme_switched,
-                    cap.units_switched,
-                    cap.mouse_preset_and_projection_switched
-                )));
-            }
+            ensure_step!(
+                cap.sections_visited >= 2
+                    && cap.theme_switched
+                    && cap.units_switched
+                    && cap.mouse_preset_and_projection_switched,
+                "Application Settings general-and-viewport failed: sections={} theme={} units={} vp={}",
+                cap.sections_visited,
+                cap.theme_switched,
+                cap.units_switched,
+                cap.mouse_preset_and_projection_switched
+            );
         }
         SettingsSectionGroupParam::SimulationAndMachine => {
-            if cap.sections_visited < 2
-                || !cap.sim_engine_and_skinning_switched
-                || !cap.default_machine_switched
-            {
-                return Err(StepError::Assertion(format!(
-                    "Application Settings simulation-and-machine failed: sections={} sim={} mach={}",
-                    cap.sections_visited,
-                    cap.sim_engine_and_skinning_switched,
-                    cap.default_machine_switched
-                )));
-            }
+            ensure_step!(
+                cap.sections_visited >= 2
+                    && cap.sim_engine_and_skinning_switched
+                    && cap.default_machine_switched,
+                "Application Settings simulation-and-machine failed: sections={} sim={} mach={}",
+                cap.sections_visited,
+                cap.sim_engine_and_skinning_switched,
+                cap.default_machine_switched
+            );
         }
         SettingsSectionGroupParam::McpServer => {
-            if cap.sections_visited < 1
-                || !cap.mcp_scopes_and_token_rendered
-                || !cap.mcp_save_settings_triggered
-            {
-                return Err(StepError::Assertion(format!(
-                    "Application Settings mcp-server failed: sections={} mcp_tok={} mcp_save={}",
-                    cap.sections_visited,
-                    cap.mcp_scopes_and_token_rendered,
-                    cap.mcp_save_settings_triggered
-                )));
-            }
+            ensure_step!(
+                cap.sections_visited >= 1
+                    && cap.mcp_scopes_and_token_rendered
+                    && cap.mcp_save_settings_triggered,
+                "Application Settings mcp-server failed: sections={} mcp_tok={} mcp_save={}",
+                cap.sections_visited,
+                cap.mcp_scopes_and_token_rendered,
+                cap.mcp_save_settings_triggered
+            );
         }
     }
     Ok(())
@@ -441,167 +436,158 @@ pub fn verify_r4_settings_all_sections(cap: &GuiR4SettingsCapture) -> Result<(),
     verify_r4_settings_section_group(cap, SettingsSectionGroupParam::GeneralAndViewport)?;
     verify_r4_settings_section_group(cap, SettingsSectionGroupParam::SimulationAndMachine)?;
     verify_r4_settings_section_group(cap, SettingsSectionGroupParam::McpServer)?;
-    if cap.sections_visited < 5 {
-        return Err(StepError::Assertion(format!(
-            "Application Settings sections_visited {} < 5",
-            cap.sections_visited
-        )));
-    }
+    ensure_step!(
+        cap.sections_visited >= 5,
+        "Application Settings sections_visited {} < 5",
+        cap.sections_visited
+    );
     Ok(())
 }
 
 pub fn verify_r4_machine_manager_stability(
     cap: &GuiR4MachineManagerCapture,
 ) -> Result<(), StepError> {
-    let rep = cap.modal_stability.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing Machine Manager modal stability report".to_string())
-    })?;
+    let rep = require_step!(
+        cap.modal_stability.as_ref(),
+        "missing Machine Manager modal stability report"
+    );
     verify_modal_stability_report("Machine Manager", rep)
 }
 
 pub fn verify_r4_machine_manager_search(cap: &GuiR4MachineManagerCapture) -> Result<(), StepError> {
-    if !cap.search_filtered_machines {
-        return Err(StepError::Assertion(
-            "Machine Manager search filter did not match Carvera".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.search_filtered_machines,
+        "Machine Manager search filter did not match Carvera"
+    );
     Ok(())
 }
 
 pub fn verify_r4_machine_manager_cloned(cap: &GuiR4MachineManagerCapture) -> Result<(), StepError> {
-    if cap.machine_count_after != cap.machine_count_before + 1
-        || cap.cloned_custom_machine_id.is_none()
-        || !cap.cloned_machine_still_present
-    {
-        return Err(StepError::Assertion(format!(
-            "Machine Manager clone check failed: {} -> {} cloned={:?}",
-            cap.machine_count_before, cap.machine_count_after, cap.cloned_custom_machine_id
-        )));
-    }
+    ensure_step!(
+        cap.machine_count_after == cap.machine_count_before + 1
+            && !cap.cloned_custom_machine_id.is_none()
+            && cap.cloned_machine_still_present,
+        "Machine Manager clone check failed: {} -> {} cloned={:?}",
+        cap.machine_count_before,
+        cap.machine_count_after,
+        cap.cloned_custom_machine_id
+    );
     Ok(())
 }
 
 pub fn verify_r4_machine_manager_edited_tabs(
     cap: &GuiR4MachineManagerCapture,
 ) -> Result<(), StepError> {
-    if cap.tabs_visited < 3 || !cap.edited_travel_and_spindle || !cap.edited_rotary_and_tools_tab {
-        return Err(StepError::Assertion(format!(
-            "Machine Manager edited tabs check failed: tabs={} specs={} rot={}",
-            cap.tabs_visited, cap.edited_travel_and_spindle, cap.edited_rotary_and_tools_tab
-        )));
-    }
+    ensure_step!(
+        cap.tabs_visited >= 3 && cap.edited_travel_and_spindle && cap.edited_rotary_and_tools_tab,
+        "Machine Manager edited tabs check failed: tabs={} specs={} rot={}",
+        cap.tabs_visited,
+        cap.edited_travel_and_spindle,
+        cap.edited_rotary_and_tools_tab
+    );
     Ok(())
 }
 
 pub fn verify_r4_machine_manager_applied(
     cap: &GuiR4MachineManagerCapture,
 ) -> Result<(), StepError> {
-    if !cap.applied_as_project_and_default {
-        return Err(StepError::Assertion(
-            "cloned custom machine was not applied as active project machine".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.applied_as_project_and_default,
+        "cloned custom machine was not applied as active project machine"
+    );
     Ok(())
 }
 
 pub fn verify_r4_machine_manager_count_decreased(
     cap: &GuiR4MachineManagerCapture,
 ) -> Result<(), StepError> {
-    if cap.machine_count_after + 1 != cap.machine_count_before {
-        return Err(StepError::Assertion(format!(
-            "expected Machine Manager count -1 ({} -> {})",
-            cap.machine_count_before, cap.machine_count_after
-        )));
-    }
+    ensure_step!(
+        cap.machine_count_after + 1 == cap.machine_count_before,
+        "expected Machine Manager count -1 ({} -> {})",
+        cap.machine_count_before,
+        cap.machine_count_after
+    );
     Ok(())
 }
 
 pub fn verify_r4_machine_manager_cloned_absent(
     cap: &GuiR4MachineManagerCapture,
 ) -> Result<(), StepError> {
-    if cap.cloned_machine_still_present || !cap.deleted_custom_machine {
-        return Err(StepError::Assertion(
-            "cloned custom machine is still present after Delete Custom".to_string(),
-        ));
-    }
+    ensure_step!(
+        !cap.cloned_machine_still_present && cap.deleted_custom_machine,
+        "cloned custom machine is still present after Delete Custom"
+    );
     Ok(())
 }
 
 #[cfg(test)]
 pub fn verify_r4_machine_manager_crud(cap: &GuiR4MachineManagerCapture) -> Result<(), StepError> {
     verify_r4_machine_manager_stability(cap)?;
-    if cap.tabs_visited < 3
-        || !cap.search_filtered_machines
-        || cap.cloned_custom_machine_id.is_none()
-        || !cap.edited_travel_and_spindle
-        || !cap.edited_rotary_and_tools_tab
-        || !cap.applied_as_project_and_default
-        || !cap.deleted_custom_machine
-        || !cap.machine_count_restored
-    {
-        return Err(StepError::Assertion(format!(
-            "Machine Manager CRUD composite failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.tabs_visited >= 3
+            && cap.search_filtered_machines
+            && !cap.cloned_custom_machine_id.is_none()
+            && cap.edited_travel_and_spindle
+            && cap.edited_rotary_and_tools_tab
+            && cap.applied_as_project_and_default
+            && cap.deleted_custom_machine
+            && cap.machine_count_restored,
+        "Machine Manager CRUD composite failed: {cap:?}"
+    );
     Ok(())
 }
 
 pub fn verify_r4_gcode_preview_split_and_inspector(
     cap: &GuiR4GcodePreviewCapture,
 ) -> Result<(), StepError> {
-    if cap.pane_frames_audited < 3
-        || cap.split_file_count == 0
-        || !cap.file_tab_switched
-        || !cap.post_inspector_action_emitted
-    {
-        return Err(StepError::Assertion(format!(
-            "G-Code Preview split/inspector failed: frames={} files={} tab_sw={} post_insp={}",
-            cap.pane_frames_audited,
-            cap.split_file_count,
-            cap.file_tab_switched,
-            cap.post_inspector_action_emitted
-        )));
-    }
+    ensure_step!(
+        cap.pane_frames_audited >= 3
+            && cap.split_file_count != 0
+            && cap.file_tab_switched
+            && cap.post_inspector_action_emitted,
+        "G-Code Preview split/inspector failed: frames={} files={} tab_sw={} post_insp={}",
+        cap.pane_frames_audited,
+        cap.split_file_count,
+        cap.file_tab_switched,
+        cap.post_inspector_action_emitted
+    );
     Ok(())
 }
 
 pub fn verify_r4_gcode_preview_profile_and_backplot(
     cap: &GuiR4GcodePreviewCapture,
 ) -> Result<(), StepError> {
-    if !cap.post_profile_switched
-        || !cap.backplot_gcode_viewer_rendered
-        || !cap.exotic_glyph_violations.is_empty()
-    {
-        return Err(StepError::Assertion(format!(
-            "G-Code Preview profile/backplot failed: prof_sw={} bp={} glyphs={:?}",
-            cap.post_profile_switched,
-            cap.backplot_gcode_viewer_rendered,
-            cap.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        cap.post_profile_switched
+            && cap.backplot_gcode_viewer_rendered
+            && cap.exotic_glyph_violations.is_empty(),
+        "G-Code Preview profile/backplot failed: prof_sw={} bp={} glyphs={:?}",
+        cap.post_profile_switched,
+        cap.backplot_gcode_viewer_rendered,
+        cap.exotic_glyph_violations
+    );
     Ok(())
 }
 
 pub fn verify_r4_gcode_export_safety_gates(
     cap: &GuiR4GcodePreviewCapture,
 ) -> Result<(), StepError> {
-    let unv = cap
-        .unverified_safety_gate_stability
-        .as_ref()
-        .ok_or_else(|| {
-            StepError::Assertion("missing unverified safety gate stability report".to_string())
-        })?;
+    let unv = require_step!(
+        cap.unverified_safety_gate_stability.as_ref(),
+        "missing unverified safety gate stability report"
+    );
     verify_modal_stability_report("G-Code Unverified Safety Gate", unv)?;
-    let crash = cap.crash_safety_gate_stability.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing crash safety gate stability report".to_string())
-    })?;
+    let crash = require_step!(
+        cap.crash_safety_gate_stability.as_ref(),
+        "missing crash safety gate stability report"
+    );
     verify_modal_stability_report("G-Code Critical Crash Safety Gate", crash)?;
-    if cap.pane_frames_audited < 3 || !cap.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "G-Code safety gates audit failed: frames={} glyphs={:?}",
-            cap.pane_frames_audited, cap.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        cap.pane_frames_audited >= 3 && cap.exotic_glyph_violations.is_empty(),
+        "G-Code safety gates audit failed: frames={} glyphs={:?}",
+        cap.pane_frames_audited,
+        cap.exotic_glyph_violations
+    );
     Ok(())
 }
 
@@ -615,80 +601,75 @@ pub fn verify_r4_gcode_preview_and_safety_gates(
 }
 
 pub fn verify_r4_simulation_at_end(cap: &GuiR4SimulationUiCapture) -> Result<(), StepError> {
-    if cap.total_time_sec <= 0.0
-        || (cap.current_time_sec - cap.total_time_sec).abs() >= 1e-3
-        || !cap.exotic_glyph_violations.is_empty()
-    {
-        return Err(StepError::Assertion(format!(
-            "expected simulation time at end ({:.4} vs {:.4}) with 0 glyphs: {:?}",
-            cap.current_time_sec, cap.total_time_sec, cap.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        cap.total_time_sec > 0.0
+            && (cap.current_time_sec - cap.total_time_sec).abs() < 1e-3
+            && cap.exotic_glyph_violations.is_empty(),
+        "expected simulation time at end ({:.4} vs {:.4}) with 0 glyphs: {:?}",
+        cap.current_time_sec,
+        cap.total_time_sec,
+        cap.exotic_glyph_violations
+    );
     Ok(())
 }
 
 pub fn verify_r4_simulation_stepped_forward(
     cap: &GuiR4SimulationUiCapture,
 ) -> Result<(), StepError> {
-    if cap.current_time_sec <= 0.0 || !cap.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected ArrowRight to advance time > 0, got {:.4}",
-            cap.current_time_sec
-        )));
-    }
+    ensure_step!(
+        cap.current_time_sec > 0.0 && cap.exotic_glyph_violations.is_empty(),
+        "expected ArrowRight to advance time > 0, got {:.4}",
+        cap.current_time_sec
+    );
     Ok(())
 }
 
 pub fn verify_r4_simulation_stepped_backward(
     cap: &GuiR4SimulationUiCapture,
 ) -> Result<(), StepError> {
-    if cap.current_time_sec > cap.time_before_sec || !cap.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected ArrowLeft to move time <= {:.4}, got {:.4}",
-            cap.time_before_sec, cap.current_time_sec
-        )));
-    }
+    ensure_step!(
+        cap.current_time_sec <= cap.time_before_sec && cap.exotic_glyph_violations.is_empty(),
+        "expected ArrowLeft to move time <= {:.4}, got {:.4}",
+        cap.time_before_sec,
+        cap.current_time_sec
+    );
     Ok(())
 }
 
 pub fn verify_r4_simulation_next_op_and_tool(
     cap: &GuiR4SimulationUiCapture,
 ) -> Result<(), StepError> {
-    if cap.current_time_sec <= 0.0 || !cap.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected Next Op / Next Tool time > 0, got {:.4}",
-            cap.current_time_sec
-        )));
-    }
+    ensure_step!(
+        cap.current_time_sec > 0.0 && cap.exotic_glyph_violations.is_empty(),
+        "expected Next Op / Next Tool time > 0, got {:.4}",
+        cap.current_time_sec
+    );
     Ok(())
 }
 
 pub fn verify_r4_simulation_playing(cap: &GuiR4SimulationUiCapture) -> Result<(), StepError> {
-    if !cap.is_playing_now
-        || cap.current_time_sec <= 0.0
-        || !cap.speed_multiplier_changed
-        || cap.pane_frames_audited < 4
-        || !cap.exotic_glyph_violations.is_empty()
-    {
-        return Err(StepError::Assertion(format!(
-            "expected active simulation playback > 0s: playing={} t={:.4} speed={} frames={}",
-            cap.is_playing_now,
-            cap.current_time_sec,
-            cap.speed_multiplier_changed,
-            cap.pane_frames_audited
-        )));
-    }
+    ensure_step!(
+        cap.is_playing_now
+            && cap.current_time_sec > 0.0
+            && cap.speed_multiplier_changed
+            && cap.pane_frames_audited >= 4
+            && cap.exotic_glyph_violations.is_empty(),
+        "expected active simulation playback > 0s: playing={} t={:.4} speed={} frames={}",
+        cap.is_playing_now,
+        cap.current_time_sec,
+        cap.speed_multiplier_changed,
+        cap.pane_frames_audited
+    );
     Ok(())
 }
 
 pub fn verify_r4_simulation_paused(cap: &GuiR4SimulationUiCapture) -> Result<(), StepError> {
-    if cap.is_playing_now || cap.current_time_sec <= 0.0 || !cap.exotic_glyph_violations.is_empty()
-    {
-        return Err(StepError::Assertion(format!(
-            "expected paused simulation playback at > 0s: playing={} t={:.4}",
-            cap.is_playing_now, cap.current_time_sec
-        )));
-    }
+    ensure_step!(
+        !cap.is_playing_now && cap.current_time_sec > 0.0 && cap.exotic_glyph_violations.is_empty(),
+        "expected paused simulation playback at > 0s: playing={} t={:.4}",
+        cap.is_playing_now,
+        cap.current_time_sec
+    );
     Ok(())
 }
 
@@ -696,72 +677,65 @@ pub fn verify_r4_simulation_scrub_dist(
     cap: &GuiR4SimulationUiCapture,
     expected_dist: bool,
 ) -> Result<(), StepError> {
-    if cap.scrub_by_distance_now != expected_dist || !cap.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected scrub_by_distance={expected_dist}, got {}",
-            cap.scrub_by_distance_now
-        )));
-    }
+    ensure_step!(
+        cap.scrub_by_distance_now == expected_dist && cap.exotic_glyph_violations.is_empty(),
+        "expected scrub_by_distance={expected_dist}, got {}",
+        cap.scrub_by_distance_now
+    );
     Ok(())
 }
 
 pub fn verify_r4_simulation_gouge_tol_default(
     cap: &GuiR4SimulationUiCapture,
 ) -> Result<(), StepError> {
-    if !cap.gouge_tol_matches_default || !cap.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(
-            "expected Simulation gouge tolerance to match default after Reset Defaults".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.gouge_tol_matches_default && cap.exotic_glyph_violations.is_empty(),
+        "expected Simulation gouge tolerance to match default after Reset Defaults"
+    );
     Ok(())
 }
 
 pub fn verify_r4_simulation_metrology_cards(
     cap: &GuiR4SimulationUiCapture,
 ) -> Result<(), StepError> {
-    if cap.pane_frames_audited < 3
-        || !cap.metrology_and_finish_cards_rendered
-        || !cap.exotic_glyph_violations.is_empty()
-    {
-        return Err(StepError::Assertion(format!(
-            "Simulation metrology/finish cards check failed: frames={} cards={} glyphs={:?}",
-            cap.pane_frames_audited,
-            cap.metrology_and_finish_cards_rendered,
-            cap.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        cap.pane_frames_audited >= 3
+            && cap.metrology_and_finish_cards_rendered
+            && cap.exotic_glyph_violations.is_empty(),
+        "Simulation metrology/finish cards check failed: frames={} cards={} glyphs={:?}",
+        cap.pane_frames_audited,
+        cap.metrology_and_finish_cards_rendered,
+        cap.exotic_glyph_violations
+    );
     Ok(())
 }
 
 pub fn verify_r4_simulation_multi_setup_summary(
     cap: &GuiR4SimulationUiCapture,
 ) -> Result<(), StepError> {
-    if !cap.multi_setup_summary_rendered || !cap.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(
-            "Simulation multi-setup summary card was not rendered".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.multi_setup_summary_rendered && cap.exotic_glyph_violations.is_empty(),
+        "Simulation multi-setup summary card was not rendered"
+    );
     Ok(())
 }
 
 #[cfg(test)]
 pub fn verify_r4_simulation_ui_controls(cap: &GuiR4SimulationUiCapture) -> Result<(), StepError> {
-    if cap.pane_frames_audited < 5
-        || !cap.transport_start_and_end_worked
-        || !cap.transport_step_forward_back_worked
-        || !cap.transport_next_op_and_tool_worked
-        || !cap.play_pause_advanced_time
-        || !cap.speed_multiplier_changed
-        || !cap.scrub_distance_mode_toggled
-        || !cap.tolerances_customized_and_reset
-        || !cap.metrology_and_finish_cards_rendered
-        || !cap.multi_setup_summary_rendered
-        || !cap.exotic_glyph_violations.is_empty()
-    {
-        return Err(StepError::Assertion(format!(
-            "Simulation UI controls composite failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.pane_frames_audited >= 5
+            && cap.transport_start_and_end_worked
+            && cap.transport_step_forward_back_worked
+            && cap.transport_next_op_and_tool_worked
+            && cap.play_pause_advanced_time
+            && cap.speed_multiplier_changed
+            && cap.scrub_distance_mode_toggled
+            && cap.tolerances_customized_and_reset
+            && cap.metrology_and_finish_cards_rendered
+            && cap.multi_setup_summary_rendered
+            && cap.exotic_glyph_violations.is_empty(),
+        "Simulation UI controls composite failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -769,25 +743,22 @@ pub fn verify_r4_sim_heatmap_visual(
     cap: &GuiR4SimHeatmapCapture,
     expected_mode: SimHeatmapVisualMode,
 ) -> Result<(), StepError> {
-    if cap.mode != expected_mode {
-        return Err(StepError::Assertion(format!(
-            "heatmap mode mismatch: expected {expected_mode:?}, got {:?}",
-            cap.mode
-        )));
-    }
-    if cap.legend_rendered_title.is_empty()
-        || cap.legend_summary_line.is_empty()
-        || cap.pane_frames_audited < 2
-        || !cap.exotic_glyph_violations.is_empty()
-    {
-        return Err(StepError::Assertion(format!(
-            "heatmap legend/ASCII audit failed: title={:?} summary={:?} frames={} glyphs={:?}",
-            cap.legend_rendered_title,
-            cap.legend_summary_line,
-            cap.pane_frames_audited,
-            cap.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        cap.mode == expected_mode,
+        "heatmap mode mismatch: expected {expected_mode:?}, got {:?}",
+        cap.mode
+    );
+    ensure_step!(
+        !cap.legend_rendered_title.is_empty()
+            && !cap.legend_summary_line.is_empty()
+            && cap.pane_frames_audited >= 2
+            && cap.exotic_glyph_violations.is_empty(),
+        "heatmap legend/ASCII audit failed: title={:?} summary={:?} frames={} glyphs={:?}",
+        cap.legend_rendered_title,
+        cap.legend_summary_line,
+        cap.pane_frames_audited,
+        cap.exotic_glyph_violations
+    );
     verify_render_stats_non_blank_and_distinct(
         &cap.offscreen_stats,
         &format!("sim-heatmap-{expected_mode:?}"),
@@ -815,17 +786,15 @@ pub fn verify_r4_viewport_extended_modes(
         "gizmo-hover-sketch-snap",
         true,
     )?;
-    if !cap.probed_pin_callout_rendered
-        || !cap.sketch_snap_badge_rendered
-        || !cap.exotic_glyph_violations.is_empty()
-    {
-        return Err(StepError::Assertion(format!(
-            "extended viewport overlays failed: pin_callout={} sketch_snap={} glyphs={:?}",
-            cap.probed_pin_callout_rendered,
-            cap.sketch_snap_badge_rendered,
-            cap.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        cap.probed_pin_callout_rendered
+            && cap.sketch_snap_badge_rendered
+            && cap.exotic_glyph_violations.is_empty(),
+        "extended viewport overlays failed: pin_callout={} sketch_snap={} glyphs={:?}",
+        cap.probed_pin_callout_rendered,
+        cap.sketch_snap_badge_rendered,
+        cap.exotic_glyph_violations
+    );
     Ok(())
 }
 
@@ -862,12 +831,7 @@ fn then_verify_settings_section_group(
     world: &mut BddWorld,
     group: SettingsSectionGroupParam,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .shell_panels_r4
-        .settings
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shell_panels_r4.settings".to_string()))?;
+    let cap = require_state!(world.gui_state.shell_panels_r4.settings.as_ref());
     verify_r4_settings_section_group(cap, group)
 }
 
@@ -959,21 +923,11 @@ fn then_verify_sim_heatmap_visual(
     world: &mut BddWorld,
     mode: SimHeatmapVisualMode,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .shell_panels_r4
-        .sim_heatmap
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shell_panels_r4.sim_heatmap".to_string()))?;
+    let cap = require_state!(world.gui_state.shell_panels_r4.sim_heatmap.as_ref());
     verify_r4_sim_heatmap_visual(cap, mode)
 }
 
 fn then_verify_viewport_extended_modes(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .shell_panels_r4
-        .viewport_extended
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shell_panels_r4.viewport_extended".to_string()))?;
+    let cap = require_state!(world.gui_state.shell_panels_r4.viewport_extended.as_ref());
     verify_r4_viewport_extended_modes(cap)
 }

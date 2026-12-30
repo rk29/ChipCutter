@@ -80,15 +80,11 @@ fn given_tilted_step_and_relative_stock(world: &mut BddWorld) -> Result<(), Step
 }
 
 fn when_align_wcs_to_tilted_face_and_edge(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing tilted CAD doc".to_string()))?;
-    let mut setup = world
-        .setups_state
-        .tilted_setup
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing tilted setup".to_string()))?;
+    let doc = require_exec!(world.cad_doc.as_ref(), "missing tilted CAD doc");
+    let mut setup = require_exec!(
+        world.setups_state.tilted_setup.clone(),
+        "missing tilted setup"
+    );
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -100,12 +96,8 @@ fn when_align_wcs_to_tilted_face_and_edge(world: &mut BddWorld) -> Result<(), St
         .filter(|f| matches!(f.surface, SurfaceKind::Plane { .. }))
         .max_by(|a, b| a.area_mm2.total_cmp(&b.area_mm2))
         .ok_or_else(|| StepError::Execution("no planar face found".to_string()))?;
-    let outer_loop_id = bottom_face
-        .outer_loop
-        .ok_or_else(|| StepError::Execution("bottom face missing outer loop".to_string()))?;
-    let outer_loop = doc
-        .brep_loop(outer_loop_id)
-        .ok_or_else(|| StepError::Execution("outer loop missing".to_string()))?;
+    let outer_loop_id = require_exec!(bottom_face.outer_loop, "bottom face missing outer loop");
+    let outer_loop = require_exec!(doc.brep_loop(outer_loop_id), "outer loop missing");
     let longest_edge = outer_loop
         .edges
         .iter()
@@ -113,12 +105,11 @@ fn when_align_wcs_to_tilted_face_and_edge(world: &mut BddWorld) -> Result<(), St
         .max_by(|a, b| a.length_mm.total_cmp(&b.length_mm))
         .ok_or_else(|| StepError::Execution("bottom face missing edges".to_string()))?;
 
-    let face_binding = doc
-        .bind_face(bottom_face.id)
-        .ok_or_else(|| StepError::Execution("failed to bind bottom face".to_string()))?;
-    let edge_binding = doc
-        .bind_edge(longest_edge.id)
-        .ok_or_else(|| StepError::Execution("failed to bind longest edge".to_string()))?;
+    let face_binding = require_exec!(doc.bind_face(bottom_face.id), "failed to bind bottom face");
+    let edge_binding = require_exec!(
+        doc.bind_edge(longest_edge.id),
+        "failed to bind longest edge"
+    );
 
     setup.wcs.orientation = WcsOrientationMode::SelectZAndX {
         z_ref: WcsAxisRef::FaceAxis(face_binding),
@@ -161,11 +152,10 @@ fn then_verify_tilted_wcs_orthonormal(world: &mut BddWorld) -> Result<(), StepEr
         y_axis: DVec3::from_array(insp.wcs_y_axis),
         z_axis: DVec3::from_array(insp.wcs_z_axis),
     };
-    if !frame.is_orthonormal_right_handed(1e-6) {
-        return Err(StepError::Assertion(
-            "resolved WCS frame is not orthonormal right-handed".to_string(),
-        ));
-    }
+    ensure_step!(
+        frame.is_orthonormal_right_handed(1e-6),
+        "resolved WCS frame is not orthonormal right-handed"
+    );
     Ok(())
 }
 
@@ -179,38 +169,37 @@ fn then_verify_tilted_wcs_bounds_and_allowances(world: &mut BddWorld) -> Result<
     let m_sz = insp.model_size_mm;
     let xy_ok = ((m_sz[0] - lx).abs() < tol && (m_sz[1] - ly).abs() < tol)
         || ((m_sz[0] - ly).abs() < tol && (m_sz[1] - lx).abs() < tol);
-    if !xy_ok || (m_sz[2] - lz).abs() > tol {
-        return Err(StepError::Assertion(format!(
-            "WCS-aligned part bounds ({:.3}, {:.3}, {:.3}) mm differ from generated ({lx:.3}, {ly:.3}, {lz:.3}) mm",
-            m_sz[0], m_sz[1], m_sz[2]
-        )));
-    }
-    if insp.stock_aabb_max_wcs[2].abs() > 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "stock top Z must be 0.0 mm at Stock Top Center, got {:.6}",
-            insp.stock_aabb_max_wcs[2]
-        )));
-    }
-    if (insp.model_aabb_max_wcs[2] + top_z).abs() > tol {
-        return Err(StepError::Assertion(format!(
-            "model top Z must equal -{top_z:.3} mm, got {:.3}",
-            insp.model_aabb_max_wcs[2]
-        )));
-    }
+    ensure_step!(
+        xy_ok && (m_sz[2] - lz).abs() <= tol,
+        "WCS-aligned part bounds ({:.3}, {:.3}, {:.3}) mm differ from generated ({lx:.3}, {ly:.3}, {lz:.3}) mm",
+        m_sz[0],
+        m_sz[1],
+        m_sz[2]
+    );
+    ensure_step!(
+        insp.stock_aabb_max_wcs[2].abs() <= 1e-4,
+        "stock top Z must be 0.0 mm at Stock Top Center, got {:.6}",
+        insp.stock_aabb_max_wcs[2]
+    );
+    ensure_step!(
+        (insp.model_aabb_max_wcs[2] + top_z).abs() <= tol,
+        "model top Z must equal -{top_z:.3} mm, got {:.3}",
+        insp.model_aabb_max_wcs[2]
+    );
     let expected_stock_bot = -(lz + top_z + bottom_z);
-    if (insp.stock_aabb_min_wcs[2] - expected_stock_bot).abs() > tol {
-        return Err(StepError::Assertion(format!(
-            "stock bottom Z must equal {expected_stock_bot:.3} mm, got {:.3}",
-            insp.stock_aabb_min_wcs[2]
-        )));
-    }
+    ensure_approx_eq!(
+        insp.stock_aabb_min_wcs[2],
+        expected_stock_bot,
+        tol,
+        "stock bottom Z must equal {expected_stock_bot:.3} mm, got {:.3}",
+        insp.stock_aabb_min_wcs[2]
+    );
     let scx = 0.5 * (insp.stock_aabb_min_wcs[0] + insp.stock_aabb_max_wcs[0]);
     let scy = 0.5 * (insp.stock_aabb_min_wcs[1] + insp.stock_aabb_max_wcs[1]);
-    if scx.abs() > 1e-4 || scy.abs() > 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "stock XY center must be (0, 0), got ({scx:.6}, {scy:.6})"
-        )));
-    }
+    ensure_step!(
+        scx.abs() <= 1e-4 && scy.abs() <= 1e-4,
+        "stock XY center must be (0, 0), got ({scx:.6}, {scy:.6})"
+    );
     Ok(())
 }
 
@@ -282,16 +271,14 @@ fn given_pure2d_fixed_box_and_sketch(world: &mut BddWorld) -> Result<(), StepErr
 fn when_resolve_pure2d_before_edit(world: &mut BddWorld) -> Result<(), StepError> {
     let x1 = world.setups_state.pure2d_initial_xy.x;
     let y1 = world.setups_state.pure2d_initial_xy.y;
-    let setup = world
-        .setups_state
-        .pure2d_setup
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing pure2d setup".to_string()))?;
-    let sk = world
-        .setups_state
-        .pure2d_sketch
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing pure2d sketch".to_string()))?;
+    let setup = require_exec!(
+        world.setups_state.pure2d_setup.clone(),
+        "missing pure2d setup"
+    );
+    let sk = require_exec!(
+        world.setups_state.pure2d_sketch.clone(),
+        "missing pure2d sketch"
+    );
 
     let doc = CadDocument::empty();
     let mut proj1 = ProjectDocument::new("Pure-2D Bar Project");
@@ -325,15 +312,11 @@ fn when_move_pure2d_sketch_circle(world: &mut BddWorld) -> Result<(), StepError>
     let x2 = world.rng.f64_step("p2d_hole2_x_mm", 1.5, 0.35 * w, 0.5);
     let y2 = world.rng.f64_step("p2d_hole2_y_mm", -(0.7 * d), -12.0, 2.0);
 
-    let sk = world
-        .setups_state
-        .pure2d_sketch
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing pure2d sketch".to_string()))?;
-    let ent = sk
-        .entities
-        .first_mut()
-        .ok_or_else(|| StepError::Execution("missing sketch circle entity".to_string()))?;
+    let sk = require_exec!(
+        world.setups_state.pure2d_sketch.as_mut(),
+        "missing pure2d sketch"
+    );
+    let ent = require_exec!(sk.entities.first_mut(), "missing sketch circle entity");
     ent.entity = SketchEntity::new_circle(
         ParamLength::from_mm(x2),
         ParamLength::from_mm(y2),
@@ -346,16 +329,14 @@ fn when_move_pure2d_sketch_circle(world: &mut BddWorld) -> Result<(), StepError>
 
 fn when_resolve_pure2d_after_edit(world: &mut BddWorld) -> Result<(), StepError> {
     let moved = world.setups_state.pure2d_moved_xy;
-    let setup = world
-        .setups_state
-        .pure2d_setup
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing pure2d setup".to_string()))?;
-    let sk = world
-        .setups_state
-        .pure2d_sketch
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing pure2d sketch".to_string()))?;
+    let setup = require_exec!(
+        world.setups_state.pure2d_setup.clone(),
+        "missing pure2d setup"
+    );
+    let sk = require_exec!(
+        world.setups_state.pure2d_sketch.clone(),
+        "missing pure2d sketch"
+    );
 
     let doc = CadDocument::empty();
     let mut proj2 = ProjectDocument::new("Pure-2D Bar Project");
@@ -386,12 +367,11 @@ fn when_resolve_pure2d_after_edit(world: &mut BddWorld) -> Result<(), StepError>
 
 fn then_verify_pure2d_stock_bounds_stationary(world: &mut BddWorld) -> Result<(), StepError> {
     let [w, d, h] = world.setups_state.pure2d_stock_dims_mm;
-    let rs1 = world
-        .setups_state
-        .pure2d_first_resolved
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing rs1".to_string()))?
-        .clone();
+    let rs1 = require_exec!(
+        world.setups_state.pure2d_first_resolved.as_ref(),
+        "missing rs1"
+    )
+    .clone();
     let insp2 = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
         .map_err(|e| StepError::Assertion(format!("pure-2d query_setup_inspection failed: {e}")))?;
@@ -407,48 +387,41 @@ fn then_verify_pure2d_stock_bounds_stationary(world: &mut BddWorld) -> Result<()
     );
     let origin1 = DVec3::from_array(rs1.wcs_origin_world_mm);
     let origin2 = DVec3::from_array(insp2.wcs_origin_world_mm);
-    if aabb1.min.distance(expected_aabb.min) > 1e-6 || aabb1.max.distance(expected_aabb.max) > 1e-6
-    {
-        return Err(StepError::Assertion(format!(
-            "initial Pure-2D stock AABB {aabb1:?} does not match expected {expected_aabb:?}"
-        )));
-    }
-    if origin1.distance(origin2) > 1e-6
-        || aabb1.min.distance(aabb2.min) > 1e-6
-        || aabb1.max.distance(aabb2.max) > 1e-6
-    {
-        return Err(StepError::Assertion(format!(
-            "Pure-2D fixed-box stock or WCS origin shifted after sketch edit: origin1={origin1:?}, origin2={origin2:?}, aabb1={aabb1:?}, aabb2={aabb2:?}",
-        )));
-    }
+    ensure_step!(
+        aabb1.min.distance(expected_aabb.min) <= 1e-6
+            && aabb1.max.distance(expected_aabb.max) <= 1e-6,
+        "initial Pure-2D stock AABB {aabb1:?} does not match expected {expected_aabb:?}"
+    );
+    ensure_step!(
+        origin1.distance(origin2) <= 1e-6
+            && aabb1.min.distance(aabb2.min) <= 1e-6
+            && aabb1.max.distance(aabb2.max) <= 1e-6,
+        "Pure-2D fixed-box stock or WCS origin shifted after sketch edit: origin1={origin1:?}, origin2={origin2:?}, aabb1={aabb1:?}, aabb2={aabb2:?}"
+    );
     Ok(())
 }
 
 fn then_verify_pure2d_sketch_mapping_one_to_one(world: &mut BddWorld) -> Result<(), StepError> {
     let hole1_expected = world.setups_state.pure2d_initial_xy;
-    let hole1_wcs = world
-        .setups_state
-        .pure2d_first_hole_wcs
-        .ok_or_else(|| StepError::Execution("missing hole1_wcs".to_string()))?;
+    let hole1_wcs = require_exec!(
+        world.setups_state.pure2d_first_hole_wcs,
+        "missing hole1_wcs"
+    );
     let hole2_expected = world.setups_state.pure2d_moved_xy;
-    let hole2_wcs = world
-        .setups_state
-        .pure2d_second_hole_wcs
-        .ok_or_else(|| StepError::Execution("missing hole2_wcs".to_string()))?;
+    let hole2_wcs = require_exec!(
+        world.setups_state.pure2d_second_hole_wcs,
+        "missing hole2_wcs"
+    );
 
-    if (hole1_wcs.x - hole1_expected.x).abs() > 1e-6
-        || (hole1_wcs.y - hole1_expected.y).abs() > 1e-6
-    {
-        return Err(StepError::Assertion(format!(
-            "initial sketch point {hole1_expected:?} did not map 1:1 to WCS; got {hole1_wcs:?}"
-        )));
-    }
-    if (hole2_wcs.x - hole2_expected.x).abs() > 1e-6
-        || (hole2_wcs.y - hole2_expected.y).abs() > 1e-6
-    {
-        return Err(StepError::Assertion(format!(
-            "moved sketch point {hole2_expected:?} did not map 1:1 to WCS; got {hole2_wcs:?}"
-        )));
-    }
+    ensure_step!(
+        (hole1_wcs.x - hole1_expected.x).abs() <= 1e-6
+            && (hole1_wcs.y - hole1_expected.y).abs() <= 1e-6,
+        "initial sketch point {hole1_expected:?} did not map 1:1 to WCS; got {hole1_wcs:?}"
+    );
+    ensure_step!(
+        (hole2_wcs.x - hole2_expected.x).abs() <= 1e-6
+            && (hole2_wcs.y - hole2_expected.y).abs() <= 1e-6,
+        "moved sketch point {hole2_expected:?} did not map 1:1 to WCS; got {hole2_wcs:?}"
+    );
     Ok(())
 }

@@ -67,13 +67,8 @@ fn apply_auto_detect_sharp_upper_edges(world: &mut BddWorld) -> Result<(), StepE
     let tip_off = world.rng.f64_step("auto_deb_tip_off_mm", 0.6, 0.9, 0.1);
 
     let top_z = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
+        let project = world.require_project()?;
         let resolved = project.setups[setup_idx]
             .resolve_immutable(doc, DisplayUnit::Millimeter)
             .map_err(|e| StepError::Execution(format!("resolve auto-deburr setup: {e}")))?;
@@ -142,10 +137,7 @@ fn apply_positive_neck_clearance(world: &mut BddWorld) -> Result<(), StepError> 
 }
 
 fn find_machined_plate_8mm_hole(world: &BddWorld) -> Result<GeometrySelectionItem, StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let hole_face = doc
         .faces
         .iter()
@@ -155,9 +147,7 @@ fn find_machined_plate_8mm_hole(world: &BddWorld) -> Result<GeometrySelectionIte
         .ok_or_else(|| {
             StepError::Execution("missing Ø8mm cylindrical bore in sample plate".to_string())
         })?;
-    let binding = doc
-        .bind_face(hole_face.id)
-        .ok_or_else(|| StepError::Execution("failed to bind Ø8mm bore face".to_string()))?;
+    let binding = require_exec!(doc.bind_face(hole_face.id), "failed to bind Ø8mm bore face");
     Ok(GeometrySelectionItem::CylindricalHole { binding })
 }
 

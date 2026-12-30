@@ -86,40 +86,37 @@ pub fn verify_u_channel_simulated_stock_probes(
     probes: &[DriverRayProbeResult],
     floor_z_wcs: f64,
 ) -> Result<(), StepError> {
-    if probes.len() < 11 {
-        return Err(StepError::Assertion(format!(
-            "expected at least 11 U-channel stock ray probes, got {}",
-            probes.len()
-        )));
-    }
+    ensure_step!(
+        probes.len() >= 11,
+        "expected at least 11 U-channel stock ray probes, got {}",
+        probes.len()
+    );
     for (idx, probe) in probes.iter().take(9).enumerate() {
-        let top_z = probe_max_z(probe).ok_or_else(|| {
-            StepError::Assertion(format!(
-                "U-channel floor/open-end probe #{idx} at ({:.2}, {:.2}) missed solid base stock completely",
-                probe.origin_wcs[0], probe.origin_wcs[1]
-            ))
-        })?;
-        if top_z > floor_z_wcs + 0.25 {
-            return Err(StepError::Assertion(format!(
-                "U-channel floor/open-end probe #{idx} at ({:.2}, {:.2}) left uncut rim material at Z={top_z:.3} mm (expected <= {:.3} mm)",
-                probe.origin_wcs[0],
-                probe.origin_wcs[1],
-                floor_z_wcs + 0.25
-            )));
-        }
+        let top_z = require_step!(
+            probe_max_z(probe),
+            "U-channel floor/open-end probe #{idx} at ({:.2}, {:.2}) missed solid base stock completely",
+            probe.origin_wcs[0],
+            probe.origin_wcs[1]
+        );
+        ensure_step!(
+            top_z <= floor_z_wcs + 0.25,
+            "U-channel floor/open-end probe #{idx} at ({:.2}, {:.2}) left uncut rim material at Z={top_z:.3} mm (expected <= {:.3} mm)",
+            probe.origin_wcs[0],
+            probe.origin_wcs[1],
+            floor_z_wcs + 0.25
+        );
     }
     for (idx, probe) in probes.iter().skip(9).take(2).enumerate() {
-        let top_z = probe_max_z(probe).ok_or_else(|| {
-            StepError::Assertion(format!(
-                "U-channel raised side-wall probe #{idx} missed solid wall stock"
-            ))
-        })?;
-        if top_z < -0.25 {
-            return Err(StepError::Assertion(format!(
-                "U-channel raised side-wall probe #{idx} at ({:.2}, {:.2}) was over-cut to Z={top_z:.3} mm (expected >= -0.25 mm)",
-                probe.origin_wcs[0], probe.origin_wcs[1]
-            )));
-        }
+        let top_z = require_step!(
+            probe_max_z(probe),
+            "U-channel raised side-wall probe #{idx} missed solid wall stock"
+        );
+        ensure_step!(
+            top_z >= -0.25,
+            "U-channel raised side-wall probe #{idx} at ({:.2}, {:.2}) was over-cut to Z={top_z:.3} mm (expected >= -0.25 mm)",
+            probe.origin_wcs[0],
+            probe.origin_wcs[1]
+        );
     }
     Ok(())
 }
@@ -138,49 +135,37 @@ fn then_open_channel_strategy_enters_free_air_and_breaks_ends(
         };
         found = true;
         let params = world.cursor.op_params_by_tag(tag)?.clone();
-        let stock_half = params
-            .stock_half_xy_mm
-            .ok_or_else(|| StepError::MissingState(format!("{label}: stock_half_xy_mm")))?;
-        let region_size = params
-            .region_size_xy_mm
-            .ok_or_else(|| StepError::MissingState(format!("{label}: region_size_xy_mm")))?;
-        let tool_r = params
-            .tool_radius_mm
-            .ok_or_else(|| StepError::MissingState(format!("{label}: tool_radius_mm")))?;
+        let stock_half = require_state!(params.stock_half_xy_mm, "{label}: stock_half_xy_mm");
+        let region_size = require_state!(params.region_size_xy_mm, "{label}: region_size_xy_mm");
+        let tool_r = require_state!(params.tool_radius_mm, "{label}: tool_radius_mm");
 
         let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
-        if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-            return Err(StepError::Assertion(format!(
-                "{label}: open-channel toolpath produced zero cutting segments"
-            )));
-        }
+        ensure_step!(
+            rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+            "{label}: open-channel toolpath produced zero cutting segments"
+        );
         let max_wall_x = 0.5 * region_size.x - tool_r + 0.15;
-        if rep.cutting_bounds_min_wcs[0].abs() > max_wall_x
-            || rep.cutting_bounds_max_wcs[0].abs() > max_wall_x
-        {
-            return Err(StepError::Assertion(format!(
-                "{label}: cutting X bounds [{:.2}..{:.2}] gouged raised U-channel wall (limit ±{max_wall_x:.2})",
-                rep.cutting_bounds_min_wcs[0], rep.cutting_bounds_max_wcs[0]
-            )));
-        }
-        if !rep
-            .detected_entry_modes
-            .contains(&DetectedEntryMode::OpenAir)
-        {
-            return Err(StepError::Assertion(format!(
-                "{label}: expected OpenAir entry mode for open-channel pocket, got {:?}",
-                rep.detected_entry_modes
-            )));
-        }
+        ensure_step!(
+            rep.cutting_bounds_min_wcs[0].abs() <= max_wall_x
+                && rep.cutting_bounds_max_wcs[0].abs() <= max_wall_x,
+            "{label}: cutting X bounds [{:.2}..{:.2}] gouged raised U-channel wall (limit ±{max_wall_x:.2})",
+            rep.cutting_bounds_min_wcs[0],
+            rep.cutting_bounds_max_wcs[0]
+        );
+        ensure_step!(
+            rep.detected_entry_modes
+                .contains(&DetectedEntryMode::OpenAir),
+            "{label}: expected OpenAir entry mode for open-channel pocket, got {:?}",
+            rep.detected_entry_modes
+        );
         let req_breakout_y = stock_half.y + tool_r - 0.15;
-        if rep.cutting_bounds_min_wcs[1] > -req_breakout_y
-            || rep.cutting_bounds_max_wcs[1] < req_breakout_y
-        {
-            return Err(StepError::Assertion(format!(
-                "{label}: cutting Y span [{:.2}, {:.2}] did not break past both open stock ends ±{req_breakout_y:.2}",
-                rep.cutting_bounds_min_wcs[1], rep.cutting_bounds_max_wcs[1]
-            )));
-        }
+        ensure_step!(
+            rep.cutting_bounds_min_wcs[1] <= -req_breakout_y
+                && rep.cutting_bounds_max_wcs[1] >= req_breakout_y,
+            "{label}: cutting Y span [{:.2}, {:.2}] did not break past both open stock ends ±{req_breakout_y:.2}",
+            rep.cutting_bounds_min_wcs[1],
+            rep.cutting_bounds_max_wcs[1]
+        );
     }
     if !found {
         return Err(StepError::MissingState(
@@ -206,16 +191,12 @@ fn then_simulated_stock_clears_u_channel_floor_without_rim_walls(
     .into_iter()
     .find_map(|tag| world.cursor.op_params_by_tag(tag).ok().cloned())
     .ok_or_else(|| StepError::MissingState("open-channel op params".to_string()))?;
-    let wall_h = params
-        .pocket_depth_mm
-        .ok_or_else(|| StepError::MissingState("open-channel pocket_depth_mm".to_string()))?;
+    let wall_h = require_state!(params.pocket_depth_mm, "open-channel pocket_depth_mm");
     let stock_hy = params
         .stock_half_xy_mm
         .ok_or_else(|| StepError::MissingState("open-channel stock_half_xy_mm".to_string()))?
         .y;
-    let tool_r = params
-        .tool_radius_mm
-        .ok_or_else(|| StepError::MissingState("open-channel tool_radius_mm".to_string()))?;
+    let tool_r = require_state!(params.tool_radius_mm, "open-channel tool_radius_mm");
 
     let half_ly = 0.5 * ly;
     let stock_margin_y = (stock_hy - half_ly).max(1.0);
@@ -279,49 +260,40 @@ fn then_zig_zag_pocket_honors_angle_and_cleans_perimeter(
         };
         found = true;
         let params = world.cursor.op_params_by_tag(tag)?.clone();
-        let size = params
-            .region_size_xy_mm
-            .ok_or_else(|| StepError::MissingState(format!("{label}: region_size_xy_mm")))?;
-        let tool_r = params
-            .tool_radius_mm
-            .ok_or_else(|| StepError::MissingState(format!("{label}: tool_radius_mm")))?;
+        let size = require_state!(params.region_size_xy_mm, "{label}: region_size_xy_mm");
+        let tool_r = require_state!(params.tool_radius_mm, "{label}: tool_radius_mm");
 
         let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
         let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-        if cut_count < 3 || rep.summary.cutting_distance_mm < 15.0 {
-            return Err(StepError::Assertion(format!(
-                "{label}: zig-zag pocket produced insufficient cutting passes (count={cut_count}, dist={:.2} mm)",
-                rep.summary.cutting_distance_mm
-            )));
-        }
+        ensure_step!(
+            cut_count >= 3 && rep.summary.cutting_distance_mm >= 15.0,
+            "{label}: zig-zag pocket produced insufficient cutting passes (count={cut_count}, dist={:.2} mm)",
+            rep.summary.cutting_distance_mm
+        );
         let lim_x = 0.5 * size.x - tool_r;
         let lim_y = 0.5 * size.y - tool_r;
-        if rep.cutting_bounds_min_wcs[0] < -lim_x - 0.15
-            || rep.cutting_bounds_max_wcs[0] > lim_x + 0.15
-            || rep.cutting_bounds_min_wcs[1] < -lim_y - 0.15
-            || rep.cutting_bounds_max_wcs[1] > lim_y + 0.15
-        {
-            return Err(StepError::Assertion(format!(
-                "{label}: zig-zag cut bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] exceeded eroded pocket ±({lim_x:.2}, {lim_y:.2})",
-                rep.cutting_bounds_min_wcs[0],
-                rep.cutting_bounds_max_wcs[0],
-                rep.cutting_bounds_min_wcs[1],
-                rep.cutting_bounds_max_wcs[1]
-            )));
-        }
-        if (rep.cutting_bounds_min_wcs[0] + lim_x).abs() > 0.25
-            || (rep.cutting_bounds_max_wcs[0] - lim_x).abs() > 0.25
-            || (rep.cutting_bounds_min_wcs[1] + lim_y).abs() > 0.25
-            || (rep.cutting_bounds_max_wcs[1] - lim_y).abs() > 0.25
-        {
-            return Err(StepError::Assertion(format!(
-                "{label}: zig-zag perimeter cleanup missed eroded pocket walls ±({lim_x:.2}, {lim_y:.2}); got [{:.2}..{:.2}]x[{:.2}..{:.2}]",
-                rep.cutting_bounds_min_wcs[0],
-                rep.cutting_bounds_max_wcs[0],
-                rep.cutting_bounds_min_wcs[1],
-                rep.cutting_bounds_max_wcs[1]
-            )));
-        }
+        ensure_step!(
+            rep.cutting_bounds_min_wcs[0] >= -lim_x - 0.15
+                && rep.cutting_bounds_max_wcs[0] <= lim_x + 0.15
+                && rep.cutting_bounds_min_wcs[1] >= -lim_y - 0.15
+                && rep.cutting_bounds_max_wcs[1] <= lim_y + 0.15,
+            "{label}: zig-zag cut bounds [{:.2}..{:.2}]x[{:.2}..{:.2}] exceeded eroded pocket ±({lim_x:.2}, {lim_y:.2})",
+            rep.cutting_bounds_min_wcs[0],
+            rep.cutting_bounds_max_wcs[0],
+            rep.cutting_bounds_min_wcs[1],
+            rep.cutting_bounds_max_wcs[1]
+        );
+        ensure_step!(
+            (rep.cutting_bounds_min_wcs[0] + lim_x).abs() <= 0.25
+                && (rep.cutting_bounds_max_wcs[0] - lim_x).abs() <= 0.25
+                && (rep.cutting_bounds_min_wcs[1] + lim_y).abs() <= 0.25
+                && (rep.cutting_bounds_max_wcs[1] - lim_y).abs() <= 0.25,
+            "{label}: zig-zag perimeter cleanup missed eroded pocket walls ±({lim_x:.2}, {lim_y:.2}); got [{:.2}..{:.2}]x[{:.2}..{:.2}]",
+            rep.cutting_bounds_min_wcs[0],
+            rep.cutting_bounds_max_wcs[0],
+            rep.cutting_bounds_min_wcs[1],
+            rep.cutting_bounds_max_wcs[1]
+        );
     }
     if !found {
         return Err(StepError::MissingState(
@@ -355,9 +327,7 @@ fn load_wall_finish_report(
         .cursor
         .op_params_by_tag(OpTag::WallFinishPocket)?
         .clone();
-    let size = p
-        .region_size_xy_mm
-        .ok_or_else(|| StepError::MissingState("wall-finish region_size_xy_mm".to_string()))?;
+    let size = require_state!(p.region_size_xy_mm, "wall-finish region_size_xy_mm");
     let exp = WallFinishExpectation {
         pocket_w_mm: size.x,
         pocket_h_mm: size.y,
@@ -388,27 +358,27 @@ fn then_wall_finished_pocket_emits_leads_and_overlap(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let (rep, exp) = load_wall_finish_report(world)?;
-    if rep.summary.cut_move_count == 0 || rep.summary.finish_cut_move_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected both roughing Cut ({}) and wall FinishCut ({}) segments",
-            rep.summary.cut_move_count, rep.summary.finish_cut_move_count
-        )));
-    }
-    if rep.summary.lead_in_move_count == 0 || rep.summary.lead_out_move_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "wall finish pass missing tangent lead moves (lead_in={}, lead_out={})",
-            rep.summary.lead_in_move_count, rep.summary.lead_out_move_count
-        )));
-    }
+    ensure_step!(
+        rep.summary.cut_move_count != 0 && rep.summary.finish_cut_move_count != 0,
+        "expected both roughing Cut ({}) and wall FinishCut ({}) segments",
+        rep.summary.cut_move_count,
+        rep.summary.finish_cut_move_count
+    );
+    ensure_step!(
+        rep.summary.lead_in_move_count != 0 && rep.summary.lead_out_move_count != 0,
+        "wall finish pass missing tangent lead moves (lead_in={}, lead_out={})",
+        rep.summary.lead_in_move_count,
+        rep.summary.lead_out_move_count
+    );
     let expected_fin_hx = 0.5 * exp.pocket_w_mm - (exp.tool_r_mm + exp.radial_stl_mm);
     let expected_fin_hy = 0.5 * exp.pocket_h_mm - (exp.tool_r_mm + exp.radial_stl_mm);
     let expected_fin_perim = 2.0 * (2.0 * expected_fin_hx + 2.0 * expected_fin_hy);
-    if rep.summary.cutting_distance_mm <= expected_fin_perim + 0.5 * exp.seam_overlap_mm {
-        return Err(StepError::Assertion(format!(
-            "wall-finish cutting distance {:.2} mm did not include perimeter ({expected_fin_perim:.2}) + seam overlap ({:.2})",
-            rep.summary.cutting_distance_mm, exp.seam_overlap_mm
-        )));
-    }
+    ensure_step!(
+        rep.summary.cutting_distance_mm > expected_fin_perim + 0.5 * exp.seam_overlap_mm,
+        "wall-finish cutting distance {:.2} mm did not include perimeter ({expected_fin_perim:.2}) + seam overlap ({:.2})",
+        rep.summary.cutting_distance_mm,
+        exp.seam_overlap_mm
+    );
     Ok(())
 }
 
@@ -424,17 +394,17 @@ fn then_wall_finished_pocket_honors_stock_to_leave(world: &mut BddWorld) -> Resu
     let max_y = rep.cutting_bounds_min_wcs[1]
         .abs()
         .max(rep.cutting_bounds_max_wcs[1].abs());
-    if (max_x - expected_fin_hx).abs() > 0.15 || (max_y - expected_fin_hy).abs() > 0.15 {
-        return Err(StepError::Assertion(format!(
-            "radial stock-to-leave not honored: finish max XY ({max_x:.3}, {max_y:.3}) != expected ({expected_fin_hx:.3}, {expected_fin_hy:.3})"
-        )));
-    }
+    ensure_step!(
+        (max_x - expected_fin_hx).abs() <= 0.15 && (max_y - expected_fin_hy).abs() <= 0.15,
+        "radial stock-to-leave not honored: finish max XY ({max_x:.3}, {max_y:.3}) != expected ({expected_fin_hx:.3}, {expected_fin_hy:.3})"
+    );
     let min_z = rep.cutting_bounds_min_wcs[2];
-    if (min_z - expected_z).abs() > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "axial stock-to-leave not honored: min cut Z={min_z:.3} != expected {expected_z:.3}"
-        )));
-    }
+    ensure_approx_eq!(
+        min_z,
+        expected_z,
+        0.05,
+        "axial stock-to-leave not honored: min cut Z={min_z:.3} != expected {expected_z:.3}"
+    );
     Ok(())
 }
 
@@ -444,40 +414,32 @@ fn then_rough_only_pocket_omits_wall_finish(world: &mut BddWorld) -> Result<(), 
         .cursor
         .op_params_by_tag(OpTag::RoughOnlyPocket)?
         .clone();
-    let size = p
-        .region_size_xy_mm
-        .ok_or_else(|| StepError::MissingState("rough-only region_size_xy_mm".to_string()))?;
-    let tool_r = p
-        .tool_radius_mm
-        .ok_or_else(|| StepError::MissingState("rough-only tool_radius_mm".to_string()))?;
+    let size = require_state!(p.region_size_xy_mm, "rough-only region_size_xy_mm");
+    let tool_r = require_state!(p.tool_radius_mm, "rough-only tool_radius_mm");
 
     let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
-    if rep.summary.cut_move_count == 0 {
-        return Err(StepError::Assertion(
-            "rough-only pocket produced zero Cut segments".to_string(),
-        ));
-    }
-    if rep.summary.finish_cut_move_count > 0 {
-        return Err(StepError::Assertion(format!(
-            "rough-only pocket unexpectedly emitted {} FinishCut segments",
-            rep.summary.finish_cut_move_count
-        )));
-    }
+    ensure_step!(
+        rep.summary.cut_move_count != 0,
+        "rough-only pocket produced zero Cut segments"
+    );
+    ensure_step!(
+        rep.summary.finish_cut_move_count == 0,
+        "rough-only pocket unexpectedly emitted {} FinishCut segments",
+        rep.summary.finish_cut_move_count
+    );
     let lim_x = 0.5 * size.x - tool_r + 0.15;
     let lim_y = 0.5 * size.y - tool_r + 0.15;
-    if rep.cutting_bounds_min_wcs[0].abs() > lim_x
-        || rep.cutting_bounds_max_wcs[0].abs() > lim_x
-        || rep.cutting_bounds_min_wcs[1].abs() > lim_y
-        || rep.cutting_bounds_max_wcs[1].abs() > lim_y
-    {
-        return Err(StepError::Assertion(format!(
-            "rough-only pocket cuts [{:.2}..{:.2}]x[{:.2}..{:.2}] exceeded pocket wall bounds ±({lim_x:.2}, {lim_y:.2})",
-            rep.cutting_bounds_min_wcs[0],
-            rep.cutting_bounds_max_wcs[0],
-            rep.cutting_bounds_min_wcs[1],
-            rep.cutting_bounds_max_wcs[1]
-        )));
-    }
+    ensure_step!(
+        rep.cutting_bounds_min_wcs[0].abs() <= lim_x
+            && rep.cutting_bounds_max_wcs[0].abs() <= lim_x
+            && rep.cutting_bounds_min_wcs[1].abs() <= lim_y
+            && rep.cutting_bounds_max_wcs[1].abs() <= lim_y,
+        "rough-only pocket cuts [{:.2}..{:.2}]x[{:.2}..{:.2}] exceeded pocket wall bounds ±({lim_x:.2}, {lim_y:.2})",
+        rep.cutting_bounds_min_wcs[0],
+        rep.cutting_bounds_max_wcs[0],
+        rep.cutting_bounds_min_wcs[1],
+        rep.cutting_bounds_max_wcs[1]
+    );
     Ok(())
 }
 
@@ -488,35 +450,29 @@ fn verify_linear_ramp_report(
     expect_fallback_warning: bool,
     label: &str,
 ) -> Result<(), StepError> {
-    if !rep
-        .detected_entry_modes
-        .contains(&DetectedEntryMode::LinearRamp)
-    {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected LinearRamp entry mode, got {:?}",
-            rep.detected_entry_modes
-        )));
-    }
-    if rep
-        .detected_entry_modes
-        .contains(&DetectedEntryMode::HelicalRamp)
-    {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected 0 helical arc ramps, got {:?}",
-            rep.detected_entry_modes
-        )));
-    }
+    ensure_step!(
+        rep.detected_entry_modes
+            .contains(&DetectedEntryMode::LinearRamp),
+        "{label}: expected LinearRamp entry mode, got {:?}",
+        rep.detected_entry_modes
+    );
+    ensure_step!(
+        !(rep
+            .detected_entry_modes
+            .contains(&DetectedEntryMode::HelicalRamp)),
+        "{label}: expected 0 helical arc ramps, got {:?}",
+        rep.detected_entry_modes
+    );
     if expect_fallback_warning {
         let has_warn = rep.summary.warnings.iter().any(|w| {
             let l = w.to_ascii_lowercase();
             l.contains("narrower than min helix diameter") || l.contains("linear profile ramp")
         });
-        if !has_warn {
-            return Err(StepError::Assertion(format!(
-                "{label}: expected narrow-slot helical fallback warning, got {:?}",
-                rep.summary.warnings
-            )));
-        }
+        ensure_step!(
+            has_warn,
+            "{label}: expected narrow-slot helical fallback warning, got {:?}",
+            rep.summary.warnings
+        );
     } else if !rep.summary.warnings.is_empty() {
         return Err(StepError::Assertion(format!(
             "{label}: unexpected warnings on linear ramp entry: {:?}",
@@ -538,28 +494,25 @@ fn then_cavity_entry_mode_verified(
         }
         CavityEntryMode::DirectPlunge => {
             let (s_plg, o_plg) = world.cursor.op_by_tag(OpTag::EntryDirectPlunge)?;
-            let depth_plg = world
-                .cursor
-                .op_params_by_tag(OpTag::EntryDirectPlunge)?
-                .pocket_depth_mm
-                .ok_or_else(|| {
-                    StepError::MissingState("direct-plunge pocket_depth_mm".to_string())
-                })?;
+            let depth_plg = require_state!(
+                world
+                    .cursor
+                    .op_params_by_tag(OpTag::EntryDirectPlunge)?
+                    .pocket_depth_mm
+            );
             let rep = query_toolpath_inspection_ok(world, s_plg, o_plg, false)?;
-            if rep.summary.plunge_move_count == 0
-                || (rep.cutting_bounds_min_wcs[2] - (-depth_plg)).abs() > 0.05
-            {
-                return Err(StepError::Assertion(format!(
-                    "direct-plunge entry missing Plunge to Z=-{depth_plg:.3}: plunges={}, min_z={:.3}",
-                    rep.summary.plunge_move_count, rep.cutting_bounds_min_wcs[2]
-                )));
-            }
-            if rep.summary.ramp_move_count > 0 {
-                return Err(StepError::Assertion(format!(
-                    "direct-plunge entry unexpectedly emitted {} Ramp segments",
-                    rep.summary.ramp_move_count
-                )));
-            }
+            ensure_step!(
+                rep.summary.plunge_move_count != 0
+                    && (rep.cutting_bounds_min_wcs[2] - (-depth_plg)).abs() <= 0.05,
+                "direct-plunge entry missing Plunge to Z=-{depth_plg:.3}: plunges={}, min_z={:.3}",
+                rep.summary.plunge_move_count,
+                rep.cutting_bounds_min_wcs[2]
+            );
+            ensure_step!(
+                rep.summary.ramp_move_count == 0,
+                "direct-plunge entry unexpectedly emitted {} Ramp segments",
+                rep.summary.ramp_move_count
+            );
             Ok(())
         }
         CavityEntryMode::PreDrilled => {
@@ -568,30 +521,24 @@ fn then_cavity_entry_mode_verified(
                 .cursor
                 .op_params_by_tag(OpTag::EntryPreDrilled)?
                 .clone();
-            let depth_pre = p_pre.pocket_depth_mm.ok_or_else(|| {
-                StepError::MissingState("pre-drilled pocket_depth_mm".to_string())
-            })?;
+            let depth_pre = require_state!(p_pre.pocket_depth_mm, "pre-drilled pocket_depth_mm");
             let rep = query_toolpath_inspection_ok(world, s_pre, o_pre, false)?;
-            if rep.summary.plunge_move_count == 0
-                || (rep.cutting_bounds_min_wcs[2] - (-depth_pre)).abs() > 0.05
-            {
-                return Err(StepError::Assertion(format!(
-                    "pre-drilled entry missing Plunge to Z=-{depth_pre:.3}: plunges={}, min_z={:.3}",
-                    rep.summary.plunge_move_count, rep.cutting_bounds_min_wcs[2]
-                )));
-            }
-            if rep.summary.lead_in_move_count == 0 {
-                return Err(StepError::Assertion(
-                    "pre-drilled entry missing LeadIn transition from pilot point into pocket pass"
-                        .to_string(),
-                ));
-            }
-            if rep.summary.ramp_move_count > 0 {
-                return Err(StepError::Assertion(format!(
-                    "pre-drilled entry unexpectedly emitted {} Ramp segments",
-                    rep.summary.ramp_move_count
-                )));
-            }
+            ensure_step!(
+                rep.summary.plunge_move_count != 0
+                    && (rep.cutting_bounds_min_wcs[2] - (-depth_pre)).abs() <= 0.05,
+                "pre-drilled entry missing Plunge to Z=-{depth_pre:.3}: plunges={}, min_z={:.3}",
+                rep.summary.plunge_move_count,
+                rep.cutting_bounds_min_wcs[2]
+            );
+            ensure_step!(
+                rep.summary.lead_in_move_count != 0,
+                "pre-drilled entry missing LeadIn transition from pilot point into pocket pass"
+            );
+            ensure_step!(
+                rep.summary.ramp_move_count == 0,
+                "pre-drilled entry unexpectedly emitted {} Ramp segments",
+                rep.summary.ramp_move_count
+            );
             Ok(())
         }
         CavityEntryMode::NarrowSlotHelicalFallback => {
@@ -619,49 +566,38 @@ fn then_even_stepdown_minimum_retract_verified(world: &mut BddWorld) -> Result<(
         .cursor
         .op_params_by_tag(OpTag::EvenStepdownMinRetract)?
         .clone();
-    let total_depth_mm = p
-        .pocket_depth_mm
-        .ok_or_else(|| StepError::MissingState("pocket_depth_mm".to_string()))?;
-    let expected_levels = p
-        .expected_level_count
-        .ok_or_else(|| StepError::MissingState("expected_level_count".to_string()))?;
-    let retract_z_wcs = p
-        .retract_z_wcs
-        .ok_or_else(|| StepError::MissingState("retract_z_wcs".to_string()))?;
-    let clearance_z_wcs = p
-        .clearance_z_wcs
-        .ok_or_else(|| StepError::MissingState("clearance_z_wcs".to_string()))?;
+    let total_depth_mm = require_state!(p.pocket_depth_mm, "pocket_depth_mm");
+    let expected_levels = require_state!(p.expected_level_count, "expected_level_count");
+    let retract_z_wcs = require_state!(p.retract_z_wcs, "retract_z_wcs");
+    let clearance_z_wcs = require_state!(p.clearance_z_wcs, "clearance_z_wcs");
 
     let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
     let levels = &rep.distinct_z_levels_wcs;
-    if levels.len() != expected_levels {
-        return Err(StepError::Assertion(format!(
-            "even-stepdown expected {expected_levels} Z levels, got {} ({levels:?})",
-            levels.len()
-        )));
-    }
+    ensure_step!(
+        levels.len() == expected_levels,
+        "even-stepdown expected {expected_levels} Z levels, got {} ({levels:?})",
+        levels.len()
+    );
     let expected_step = total_depth_mm / (expected_levels as f64);
     let mut prev_z = 0.0_f64;
     for (idx, &z) in levels.iter().enumerate() {
         let step = prev_z - z;
-        if (step - expected_step).abs() > 0.03 {
-            return Err(StepError::Assertion(format!(
-                "even-stepdown level #{idx} step={step:.3} mm != equal increment {expected_step:.3} mm (levels={levels:?})"
-            )));
-        }
+        ensure_approx_eq!(
+            step,
+            expected_step,
+            0.03,
+            "even-stepdown level #{idx} step={step:.3} mm != equal increment {expected_step:.3} mm (levels={levels:?})"
+        );
         prev_z = z;
     }
-    let min_rap = rep.min_rapid_z_wcs.ok_or_else(|| {
-        StepError::Assertion(
-            "even-stepdown minimum-retract pocket had zero inter-region rapid linking moves"
-                .to_string(),
-        )
-    })?;
-    if (min_rap - retract_z_wcs).abs() > 0.05 || min_rap >= clearance_z_wcs - 1.0 {
-        return Err(StepError::Assertion(format!(
-            "MinimumRetract linked at min_rapid_z={min_rap:.3} mm instead of retract height {retract_z_wcs:.3} mm (clearance={clearance_z_wcs:.3} mm)"
-        )));
-    }
+    let min_rap = require_step!(
+        rep.min_rapid_z_wcs,
+        "even-stepdown minimum-retract pocket had zero inter-region rapid linking moves"
+    );
+    ensure_step!(
+        (min_rap - retract_z_wcs).abs() <= 0.05 && min_rap < clearance_z_wcs - 1.0,
+        "MinimumRetract linked at min_rapid_z={min_rap:.3} mm instead of retract height {retract_z_wcs:.3} mm (clearance={clearance_z_wcs:.3} mm)"
+    );
     Ok(())
 }
 
@@ -671,39 +607,29 @@ fn then_uneven_stepdown_full_clearance_verified(world: &mut BddWorld) -> Result<
         .cursor
         .op_params_by_tag(OpTag::UnevenStepdownFullClearance)?
         .clone();
-    let max_stepdown_mm = p
-        .max_stepdown_mm
-        .ok_or_else(|| StepError::MissingState("max_stepdown_mm".to_string()))?;
-    let expected_remainder_mm = p
-        .remainder_stepdown_mm
-        .ok_or_else(|| StepError::MissingState("remainder_stepdown_mm".to_string()))?;
-    let expected_levels = p
-        .expected_level_count
-        .ok_or_else(|| StepError::MissingState("expected_level_count".to_string()))?;
-    let retract_z_wcs = p
-        .retract_z_wcs
-        .ok_or_else(|| StepError::MissingState("retract_z_wcs".to_string()))?;
-    let clearance_z_wcs = p
-        .clearance_z_wcs
-        .ok_or_else(|| StepError::MissingState("clearance_z_wcs".to_string()))?;
+    let max_stepdown_mm = require_state!(p.max_stepdown_mm, "max_stepdown_mm");
+    let expected_remainder_mm = require_state!(p.remainder_stepdown_mm, "remainder_stepdown_mm");
+    let expected_levels = require_state!(p.expected_level_count, "expected_level_count");
+    let retract_z_wcs = require_state!(p.retract_z_wcs, "retract_z_wcs");
+    let clearance_z_wcs = require_state!(p.clearance_z_wcs, "clearance_z_wcs");
 
     let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
     let levels = &rep.distinct_z_levels_wcs;
-    if levels.len() != expected_levels {
-        return Err(StepError::Assertion(format!(
-            "uneven-stepdown expected {expected_levels} Z levels, got {} ({levels:?})",
-            levels.len()
-        )));
-    }
+    ensure_step!(
+        levels.len() == expected_levels,
+        "uneven-stepdown expected {expected_levels} Z levels, got {} ({levels:?})",
+        levels.len()
+    );
     let mut prev_z = 0.0_f64;
     for (idx, &z) in levels.iter().enumerate() {
         let step = prev_z - z;
         if idx + 1 < expected_levels {
-            if (step - max_stepdown_mm).abs() > 0.03 {
-                return Err(StepError::Assertion(format!(
-                    "uneven-stepdown level #{idx} step={step:.3} mm != max_stepdown {max_stepdown_mm:.3} mm (levels={levels:?})"
-                )));
-            }
+            ensure_approx_eq!(
+                step,
+                max_stepdown_mm,
+                0.03,
+                "uneven-stepdown level #{idx} step={step:.3} mm != max_stepdown {max_stepdown_mm:.3} mm (levels={levels:?})"
+            );
         } else if (step - expected_remainder_mm).abs() > 0.03 || step >= max_stepdown_mm - 0.1 {
             return Err(StepError::Assertion(format!(
                 "uneven-stepdown final remainder step={step:.3} mm != expected {expected_remainder_mm:.3} mm (< max_stepdown {max_stepdown_mm:.3} mm)"
@@ -711,17 +637,14 @@ fn then_uneven_stepdown_full_clearance_verified(world: &mut BddWorld) -> Result<
         }
         prev_z = z;
     }
-    let min_rap = rep.min_rapid_z_wcs.ok_or_else(|| {
-        StepError::Assertion(
-            "uneven-stepdown full-clearance pocket had zero inter-region rapid linking moves"
-                .to_string(),
-        )
-    })?;
-    if (min_rap - clearance_z_wcs).abs() > 0.05 || min_rap <= retract_z_wcs + 1.0 {
-        return Err(StepError::Assertion(format!(
-            "FullClearance linked at min_rapid_z={min_rap:.3} mm instead of full clearance {clearance_z_wcs:.3} mm (retract={retract_z_wcs:.3} mm)"
-        )));
-    }
+    let min_rap = require_step!(
+        rep.min_rapid_z_wcs,
+        "uneven-stepdown full-clearance pocket had zero inter-region rapid linking moves"
+    );
+    ensure_step!(
+        (min_rap - clearance_z_wcs).abs() <= 0.05 && min_rap > retract_z_wcs + 1.0,
+        "FullClearance linked at min_rapid_z={min_rap:.3} mm instead of full clearance {clearance_z_wcs:.3} mm (retract={retract_z_wcs:.3} mm)"
+    );
     Ok(())
 }
 
@@ -733,36 +656,24 @@ fn then_analytical_previous_tool_rest_verified(world: &mut BddWorld) -> Result<(
         .cursor
         .op_params_by_tag(OpTag::AnalyticalRestPocket)?
         .clone();
-    let size = p
-        .region_size_xy_mm
-        .ok_or_else(|| StepError::MissingState("analytical-rest region_size_xy_mm".to_string()))?;
-    let prev_d = p
-        .prev_tool_diameter_mm
-        .ok_or_else(|| StepError::MissingState("prev_tool_diameter_mm".to_string()))?;
+    let size = require_state!(p.region_size_xy_mm, "analytical-rest region_size_xy_mm");
+    let prev_d = require_state!(p.prev_tool_diameter_mm, "prev_tool_diameter_mm");
 
     {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let setup = project
-            .setups
-            .get(setup_idx)
-            .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
-        if setup.operations.len() != 1 {
-            return Err(StepError::Assertion(format!(
-                "analytical previous-tool rest scenario must have exactly 1 operation (no upstream op), found {}",
-                setup.operations.len()
-            )));
-        }
-        if !matches!(
-            setup.operations[op_idx].passes.rest_machining.mode,
-            RestMachiningMode::FromPreviousTool { .. }
-        ) {
-            return Err(StepError::Assertion(
-                "operation rest_machining.mode is not RestMachiningMode::FromPreviousTool"
-                    .to_string(),
-            ));
-        }
+        let project = world.require_project()?;
+        let setup = require_state!(project.setups.get(setup_idx), "setup {setup_idx}");
+        ensure_step!(
+            setup.operations.len() == 1,
+            "analytical previous-tool rest scenario must have exactly 1 operation (no upstream op), found {}",
+            setup.operations.len()
+        );
+        ensure_step!(
+            matches!(
+                setup.operations[op_idx].passes.rest_machining.mode,
+                RestMachiningMode::FromPreviousTool { .. }
+            ),
+            "operation rest_machining.mode is not RestMachiningMode::FromPreviousTool"
+        );
     }
 
     let rep = query_toolpath_inspection_ok(world, setup_idx, op_idx, false)?;
@@ -778,24 +689,23 @@ fn then_adaptive_option_verified(
     match option {
         PocketAdaptiveOptionKind::ClimbWithChipThinning => {
             let (s1, o1) = world.cursor.op_by_tag(OpTag::AdaptiveClimbThinned)?;
-            let nominal_feed = world
-                .cursor
-                .op_params_by_tag(OpTag::AdaptiveClimbThinned)?
-                .nominal_cut_feed_mm_min
-                .ok_or_else(|| StepError::MissingState("nominal_cut_feed_mm_min".to_string()))?;
+            let nominal_feed = require_state!(
+                world
+                    .cursor
+                    .op_params_by_tag(OpTag::AdaptiveClimbThinned)?
+                    .nominal_cut_feed_mm_min
+            );
             let rep = query_toolpath_inspection_ok(world, s1, o1, false)?;
-            if rep.climb_cutting_share_pct < 80.0 {
-                return Err(StepError::Assertion(format!(
-                    "Climb 2D Adaptive must wind predominantly CCW (>=80% climb), got {:.1}%",
-                    rep.climb_cutting_share_pct
-                )));
-            }
-            if rep.feed_median_mm_min <= nominal_feed * 1.15 {
-                return Err(StepError::Assertion(format!(
-                    "Climb auto_chip_thinning cut feed ({:.1} mm/min) was not boosted >15% above nominal ({nominal_feed:.1} mm/min)",
-                    rep.feed_median_mm_min
-                )));
-            }
+            ensure_step!(
+                rep.climb_cutting_share_pct >= 80.0,
+                "Climb 2D Adaptive must wind predominantly CCW (>=80% climb), got {:.1}%",
+                rep.climb_cutting_share_pct
+            );
+            ensure_step!(
+                rep.feed_median_mm_min > nominal_feed * 1.15,
+                "Climb auto_chip_thinning cut feed ({:.1} mm/min) was not boosted >15% above nominal ({nominal_feed:.1} mm/min)",
+                rep.feed_median_mm_min
+            );
             Ok(())
         }
         PocketAdaptiveOptionKind::ConventionalWithoutChipThinning => {
@@ -806,35 +716,33 @@ fn then_adaptive_option_verified(
                 .nominal_cut_feed_mm_min
                 .ok_or_else(|| StepError::MissingState("nominal_cut_feed_mm_min".to_string()))?;
             let rep = query_toolpath_inspection_ok(world, s2, o2, false)?;
-            if rep.conventional_cutting_share_pct < 80.0 {
-                return Err(StepError::Assertion(format!(
-                    "Conventional 2D Adaptive must wind predominantly CW (>=80% conventional), got {:.1}%",
-                    rep.conventional_cutting_share_pct
-                )));
-            }
-            if (rep.feed_median_mm_min - nominal_feed).abs() > nominal_feed * 0.03 {
-                return Err(StepError::Assertion(format!(
-                    "Conventional without chip-thinning cut feed ({:.1} mm/min) diverged from nominal ({nominal_feed:.1} mm/min)",
-                    rep.feed_median_mm_min
-                )));
-            }
+            ensure_step!(
+                rep.conventional_cutting_share_pct >= 80.0,
+                "Conventional 2D Adaptive must wind predominantly CW (>=80% conventional), got {:.1}%",
+                rep.conventional_cutting_share_pct
+            );
+            ensure_approx_eq!(
+                rep.feed_median_mm_min,
+                nominal_feed,
+                nominal_feed * 0.03,
+                "Conventional without chip-thinning cut feed ({:.1} mm/min) diverged from nominal ({nominal_feed:.1} mm/min)",
+                rep.feed_median_mm_min
+            );
             Ok(())
         }
         PocketAdaptiveOptionKind::BothWaysWithMicroLift => {
             let (s3, o3) = world.cursor.op_by_tag(OpTag::AdaptiveBothWaysMicroLift)?;
             let rep = query_toolpath_inspection_ok(world, s3, o3, false)?;
-            if rep.climb_cutting_share_pct < 20.0 || rep.conventional_cutting_share_pct < 20.0 {
-                return Err(StepError::Assertion(format!(
-                    "BothWays 2D Adaptive must cut substantially in both climb and conventional directions: climb={:.1}%, conv={:.1}%",
-                    rep.climb_cutting_share_pct, rep.conventional_cutting_share_pct
-                )));
-            }
-            if rep.summary.link_transition_move_count == 0 {
-                return Err(StepError::Assertion(
-                    "BothWays 2D Adaptive emitted zero stay-down LinkTransition micro-lift moves"
-                        .to_string(),
-                ));
-            }
+            ensure_step!(
+                rep.climb_cutting_share_pct >= 20.0 && rep.conventional_cutting_share_pct >= 20.0,
+                "BothWays 2D Adaptive must cut substantially in both climb and conventional directions: climb={:.1}%, conv={:.1}%",
+                rep.climb_cutting_share_pct,
+                rep.conventional_cutting_share_pct
+            );
+            ensure_step!(
+                rep.summary.link_transition_move_count != 0,
+                "BothWays 2D Adaptive emitted zero stay-down LinkTransition micro-lift moves"
+            );
             Ok(())
         }
     }
@@ -848,11 +756,10 @@ pub fn verify_empty_selection_pocket_error(errors: &[(String, String)]) -> Resul
         let l = msg.to_ascii_lowercase();
         l.contains("empty") || l.contains("no geometry") || l.contains("selection")
     });
-    if !has_empty_sel {
-        return Err(StepError::Assertion(format!(
-            "expected EmptySelection error for empty-selection 2D pocket, got: {errors:?}"
-        )));
-    }
+    ensure_step!(
+        has_empty_sel,
+        "expected EmptySelection error for empty-selection 2D pocket, got: {errors:?}"
+    );
     Ok(())
 }
 
@@ -864,11 +771,10 @@ pub fn verify_oversized_stepover_pocket_error(
         let l = msg.to_ascii_lowercase();
         l.contains("stepover") || l.contains("tool diameter") || l.contains("invalid parameter")
     });
-    if !has_bad_stepover {
-        return Err(StepError::Assertion(format!(
-            "expected oversized-stepover error for 2D pocket, got: {errors:?}"
-        )));
-    }
+    ensure_step!(
+        has_bad_stepover,
+        "expected oversized-stepover error for 2D pocket, got: {errors:?}"
+    );
     Ok(())
 }
 
@@ -946,39 +852,36 @@ mod tests {
                 for pt in [seg.start_wcs, seg.sample_point(0.5), seg.end_wcs] {
                     min_cut_y = min_cut_y.min(pt.y);
                     max_cut_y = max_cut_y.max(pt.y);
-                    if pt.x.abs() > max_wall_x {
-                        return Err(StepError::Assertion(format!(
-                            "{label}: cutting move at ({:.2}, {:.2}) gouged raised U-channel wall (limit ±{max_wall_x:.2})",
-                            pt.x, pt.y
-                        )));
-                    }
+                    ensure_step!(
+                        pt.x.abs() <= max_wall_x,
+                        "{label}: cutting move at ({:.2}, {:.2}) gouged raised U-channel wall (limit ±{max_wall_x:.2})",
+                        pt.x,
+                        pt.y
+                    );
                 }
             }
         }
 
-        if cut_count == 0 {
-            return Err(StepError::Assertion(format!(
-                "{label}: open-channel toolpath produced zero cutting segments"
-            )));
-        }
-        let entry = first_descent_xy.ok_or_else(|| {
-            StepError::Assertion(format!(
-                "{label}: open-channel toolpath had no Z entry move reaching cut depth"
-            ))
-        })?;
-        if entry.x.abs() < stock_hx - 0.1 && entry.y.abs() < stock_hy - 0.1 {
-            return Err(StepError::Assertion(format!(
-                "{label}: first descent at ({:.2}, {:.2}) fell inside raw stock ±({stock_hx:.2}, {stock_hy:.2}) instead of free air",
-                entry.x, entry.y
-            )));
-        }
+        ensure_step!(
+            cut_count != 0,
+            "{label}: open-channel toolpath produced zero cutting segments"
+        );
+        let entry = require_step!(
+            first_descent_xy,
+            "{label}: open-channel toolpath had no Z entry move reaching cut depth"
+        );
+        ensure_step!(
+            !(entry.x.abs() < stock_hx - 0.1 && entry.y.abs() < stock_hy - 0.1),
+            "{label}: first descent at ({:.2}, {:.2}) fell inside raw stock ±({stock_hx:.2}, {stock_hy:.2}) instead of free air",
+            entry.x,
+            entry.y
+        );
 
         let req_breakout_y = stock_hy + tool_r - 0.15;
-        if min_cut_y > -req_breakout_y || max_cut_y < req_breakout_y {
-            return Err(StepError::Assertion(format!(
-                "{label}: cutting Y span [{min_cut_y:.2}, {max_cut_y:.2}] did not break past both open stock ends ±{req_breakout_y:.2} (stock_hy={stock_hy:.2}, tool_r={tool_r:.2})"
-            )));
-        }
+        ensure_step!(
+            min_cut_y <= -req_breakout_y && max_cut_y >= req_breakout_y,
+            "{label}: cutting Y span [{min_cut_y:.2}, {max_cut_y:.2}] did not break past both open stock ends ±{req_breakout_y:.2} (stock_hy={stock_hy:.2}, tool_r={tool_r:.2})"
+        );
         Ok(())
     }
 
@@ -1007,12 +910,12 @@ mod tests {
             }
             cut_count += 1;
             for pt in [seg.start_wcs, seg.sample_point(0.5), seg.end_wcs] {
-                if pt.x.abs() > lim_x + 0.15 || pt.y.abs() > lim_y + 0.15 {
-                    return Err(StepError::Assertion(format!(
-                        "{label}: cut point ({:.2}, {:.2}) exceeded eroded pocket bounds ±({lim_x:.2}, {lim_y:.2})",
-                        pt.x, pt.y
-                    )));
-                }
+                ensure_step!(
+                    pt.x.abs() <= lim_x + 0.15 && pt.y.abs() <= lim_y + 0.15,
+                    "{label}: cut point ({:.2}, {:.2}) exceeded eroded pocket bounds ±({lim_x:.2}, {lim_y:.2})",
+                    pt.x,
+                    pt.y
+                );
             }
 
             if let SegmentMotion3D::Linear { .. } = seg.motion {
@@ -1055,21 +958,18 @@ mod tests {
             }
         }
 
-        if cut_count == 0 {
-            return Err(StepError::Assertion(format!(
-                "{label}: zig-zag pocket produced zero cutting segments"
-            )));
-        }
-        if aligned_raster_count < 3 || aligned_raster_len < 15.0 {
-            return Err(StepError::Assertion(format!(
-                "{label}: expected >= 3 interior raster segments along {expected_angle_deg:.1}° (len >= 15 mm), got {aligned_raster_count} segments ({aligned_raster_len:.2} mm)"
-            )));
-        }
-        if !perimeter_sides_hit.iter().all(|&h| h) {
-            return Err(StepError::Assertion(format!(
-                "{label}: zig-zag perimeter cleanup missed one or more eroded walls [-X,+X,-Y,+Y] = {perimeter_sides_hit:?}"
-            )));
-        }
+        ensure_step!(
+            cut_count != 0,
+            "{label}: zig-zag pocket produced zero cutting segments"
+        );
+        ensure_step!(
+            aligned_raster_count >= 3 && aligned_raster_len >= 15.0,
+            "{label}: expected >= 3 interior raster segments along {expected_angle_deg:.1}° (len >= 15 mm), got {aligned_raster_count} segments ({aligned_raster_len:.2} mm)"
+        );
+        ensure_step!(
+            perimeter_sides_hit.iter().all(|&h| h),
+            "{label}: zig-zag perimeter cleanup missed one or more eroded walls [-X,+X,-Y,+Y] = {perimeter_sides_hit:?}"
+        );
         Ok(())
     }
 
@@ -1165,47 +1065,47 @@ mod tests {
         let expected_z = -(exp.pocket_depth_mm - exp.axial_stl_mm);
         let m = measure_wall_finish_metrics(tp);
 
-        if m.rough_count == 0 || m.finish_count == 0 {
-            return Err(StepError::Assertion(format!(
-                "expected both roughing Cut ({}) and wall FinishCut ({}) segments",
-                m.rough_count, m.finish_count
-            )));
-        }
-        if !m.has_finish_lead_in || !m.has_finish_lead_out {
-            return Err(StepError::Assertion(format!(
-                "wall finish pass missing tangent lead moves (lead_in={}, lead_out={})",
-                m.has_finish_lead_in, m.has_finish_lead_out
-            )));
-        }
+        ensure_step!(
+            m.rough_count != 0 && m.finish_count != 0,
+            "expected both roughing Cut ({}) and wall FinishCut ({}) segments",
+            m.rough_count,
+            m.finish_count
+        );
+        ensure_step!(
+            m.has_finish_lead_in && m.has_finish_lead_out,
+            "wall finish pass missing tangent lead moves (lead_in={}, lead_out={})",
+            m.has_finish_lead_in,
+            m.has_finish_lead_out
+        );
         let expected_total_fin = expected_fin_perim + exp.seam_overlap_mm;
-        if (m.finish_len - expected_total_fin).abs() > 0.5
-            || m.finish_len <= expected_fin_perim + 0.5 * exp.seam_overlap_mm
-        {
-            return Err(StepError::Assertion(format!(
-                "finish pass length {:.3} mm did not match perimeter ({expected_fin_perim:.3}) + seam_overlap ({:.3}) = {expected_total_fin:.3} mm",
-                m.finish_len, exp.seam_overlap_mm
-            )));
-        }
-        if (m.finish_max_x - expected_fin_hx).abs() > 0.15
-            || (m.finish_max_y - expected_fin_hy).abs() > 0.15
-        {
-            return Err(StepError::Assertion(format!(
-                "radial stock-to-leave not honored: finish max XY ({:.3}, {:.3}) != expected ({expected_fin_hx:.3}, {expected_fin_hy:.3})",
-                m.finish_max_x, m.finish_max_y
-            )));
-        }
-        if (m.min_cut_z - expected_z).abs() > 0.05 {
-            return Err(StepError::Assertion(format!(
-                "axial stock-to-leave not honored: min cut Z={:.3} != expected {expected_z:.3}",
-                m.min_cut_z
-            )));
-        }
-        if m.finish_max_x < m.rough_max_x + 0.5 * exp.finish_stepover_mm {
-            return Err(StepError::Assertion(format!(
-                "roughing max X ({:.3}) was not inset from finish max X ({:.3}) by finish_stepover ({:.3})",
-                m.rough_max_x, m.finish_max_x, exp.finish_stepover_mm
-            )));
-        }
+        ensure_step!(
+            (m.finish_len - expected_total_fin).abs() <= 0.5
+                && m.finish_len > expected_fin_perim + 0.5 * exp.seam_overlap_mm,
+            "finish pass length {:.3} mm did not match perimeter ({expected_fin_perim:.3}) + seam_overlap ({:.3}) = {expected_total_fin:.3} mm",
+            m.finish_len,
+            exp.seam_overlap_mm
+        );
+        ensure_step!(
+            (m.finish_max_x - expected_fin_hx).abs() <= 0.15
+                && (m.finish_max_y - expected_fin_hy).abs() <= 0.15,
+            "radial stock-to-leave not honored: finish max XY ({:.3}, {:.3}) != expected ({expected_fin_hx:.3}, {expected_fin_hy:.3})",
+            m.finish_max_x,
+            m.finish_max_y
+        );
+        ensure_approx_eq!(
+            m.min_cut_z,
+            expected_z,
+            0.05,
+            "axial stock-to-leave not honored: min cut Z={:.3} != expected {expected_z:.3}",
+            m.min_cut_z
+        );
+        ensure_step!(
+            m.finish_max_x >= m.rough_max_x + 0.5 * exp.finish_stepover_mm,
+            "roughing max X ({:.3}) was not inset from finish max X ({:.3}) by finish_stepover ({:.3})",
+            m.rough_max_x,
+            m.finish_max_x,
+            exp.finish_stepover_mm
+        );
         Ok(())
     }
 
@@ -1242,28 +1142,26 @@ mod tests {
                 } => {
                     cut_count += 1;
                     for pt in [seg.start_wcs, seg.sample_point(0.5), seg.end_wcs] {
-                        if pt.x.abs() > lim_x || pt.y.abs() > lim_y {
-                            return Err(StepError::Assertion(format!(
-                                "rough-only pocket cut ({:.2}, {:.2}) exceeded pocket wall bounds ±({lim_x:.2}, {lim_y:.2})",
-                                pt.x, pt.y
-                            )));
-                        }
+                        ensure_step!(
+                            pt.x.abs() <= lim_x && pt.y.abs() <= lim_y,
+                            "rough-only pocket cut ({:.2}, {:.2}) exceeded pocket wall bounds ±({lim_x:.2}, {lim_y:.2})",
+                            pt.x,
+                            pt.y
+                        );
                     }
                 }
                 _ => {}
             }
         }
 
-        if cut_count == 0 {
-            return Err(StepError::Assertion(
-                "rough-only pocket produced zero Cut segments".to_string(),
-            ));
-        }
-        if finish_count > 0 {
-            return Err(StepError::Assertion(format!(
-                "rough-only pocket unexpectedly emitted {finish_count} FinishCut segments"
-            )));
-        }
+        ensure_step!(
+            cut_count != 0,
+            "rough-only pocket produced zero Cut segments"
+        );
+        ensure_step!(
+            finish_count == 0,
+            "rough-only pocket unexpectedly emitted {finish_count} FinishCut segments"
+        );
         Ok(())
     }
 
@@ -1296,27 +1194,24 @@ mod tests {
                 _ => {}
             }
         }
-        if linear_ramps == 0 {
-            return Err(StepError::Assertion(format!(
-                "{label}: expected at least one descending linear Ramp segment, got 0"
-            )));
-        }
-        if arc_ramps > 0 {
-            return Err(StepError::Assertion(format!(
-                "{label}: expected 0 helical arc Ramp segments, got {arc_ramps}"
-            )));
-        }
+        ensure_step!(
+            linear_ramps != 0,
+            "{label}: expected at least one descending linear Ramp segment, got 0"
+        );
+        ensure_step!(
+            arc_ramps == 0,
+            "{label}: expected 0 helical arc Ramp segments, got {arc_ramps}"
+        );
         if expect_fallback_warning {
             let has_warn = tp.warnings.iter().any(|w| {
                 let l = w.to_ascii_lowercase();
                 l.contains("narrower than min helix diameter") || l.contains("linear profile ramp")
             });
-            if !has_warn {
-                return Err(StepError::Assertion(format!(
-                    "{label}: expected narrow-slot helical fallback warning, got {:?}",
-                    tp.warnings
-                )));
-            }
+            ensure_step!(
+                has_warn,
+                "{label}: expected narrow-slot helical fallback warning, got {:?}",
+                tp.warnings
+            );
         } else if !tp.warnings.is_empty() {
             return Err(StepError::Assertion(format!(
                 "{label}: unexpected warnings on linear ramp entry: {:?}",
@@ -1358,16 +1253,14 @@ mod tests {
                 _ => {}
             }
         }
-        if plunges_to_cut == 0 {
-            return Err(StepError::Assertion(format!(
-                "direct-plunge entry produced zero vertical Plunge segments reaching Z={z_cut:.3}"
-            )));
-        }
-        if ramp_count > 0 {
-            return Err(StepError::Assertion(format!(
-                "direct-plunge entry unexpectedly emitted {ramp_count} Ramp segments"
-            )));
-        }
+        ensure_step!(
+            plunges_to_cut != 0,
+            "direct-plunge entry produced zero vertical Plunge segments reaching Z={z_cut:.3}"
+        );
+        ensure_step!(
+            ramp_count == 0,
+            "direct-plunge entry unexpectedly emitted {ramp_count} Ramp segments"
+        );
         Ok(())
     }
 
@@ -1420,23 +1313,20 @@ mod tests {
             }
         }
 
-        if !matched_pilot_plunge {
-            return Err(StepError::Assertion(format!(
-                "pre-drilled entry did not plunge vertically at pilot ({:.2}, {:.2}) to Z={z_cut:.3}",
-                pilot_xy.x, pilot_xy.y
-            )));
-        }
-        if !has_lead_in {
-            return Err(StepError::Assertion(
-                "pre-drilled entry missing LeadIn transition from pilot point into pocket pass"
-                    .to_string(),
-            ));
-        }
-        if ramp_count > 0 {
-            return Err(StepError::Assertion(format!(
-                "pre-drilled entry unexpectedly emitted {ramp_count} Ramp segments"
-            )));
-        }
+        ensure_step!(
+            matched_pilot_plunge,
+            "pre-drilled entry did not plunge vertically at pilot ({:.2}, {:.2}) to Z={z_cut:.3}",
+            pilot_xy.x,
+            pilot_xy.y
+        );
+        ensure_step!(
+            has_lead_in,
+            "pre-drilled entry missing LeadIn transition from pilot point into pocket pass"
+        );
+        ensure_step!(
+            ramp_count == 0,
+            "pre-drilled entry unexpectedly emitted {ramp_count} Ramp segments"
+        );
         Ok(())
     }
 
@@ -1486,37 +1376,34 @@ mod tests {
         clearance_z_wcs: f64,
     ) -> Result<(), StepError> {
         let levels = collect_cut_z_levels_desc(tp);
-        if levels.len() != expected_levels {
-            return Err(StepError::Assertion(format!(
-                "even-stepdown expected {expected_levels} Z levels, got {} ({levels:?})",
-                levels.len()
-            )));
-        }
+        ensure_step!(
+            levels.len() == expected_levels,
+            "even-stepdown expected {expected_levels} Z levels, got {} ({levels:?})",
+            levels.len()
+        );
         let expected_step = total_depth_mm / (expected_levels as f64);
         let mut prev_z = 0.0_f64;
         for (idx, &z) in levels.iter().enumerate() {
             let step = prev_z - z;
-            if (step - expected_step).abs() > 0.03 {
-                return Err(StepError::Assertion(format!(
-                    "even-stepdown level #{idx} step={step:.3} mm != equal increment {expected_step:.3} mm (levels={levels:?})"
-                )));
-            }
+            ensure_approx_eq!(
+                step,
+                expected_step,
+                0.03,
+                "even-stepdown level #{idx} step={step:.3} mm != equal increment {expected_step:.3} mm (levels={levels:?})"
+            );
             prev_z = z;
         }
 
         let linking_z = collect_inter_cut_horizontal_rapid_zs(tp);
-        if linking_z.is_empty() {
-            return Err(StepError::Assertion(
-                "even-stepdown minimum-retract pocket had zero inter-region rapid linking moves"
-                    .to_string(),
-            ));
-        }
+        ensure_step!(
+            !linking_z.is_empty(),
+            "even-stepdown minimum-retract pocket had zero inter-region rapid linking moves"
+        );
         for &z in &linking_z {
-            if (z - retract_z_wcs).abs() > 0.05 || z >= clearance_z_wcs - 1.0 {
-                return Err(StepError::Assertion(format!(
-                    "MinimumRetract linked at Z={z:.3} mm instead of retract height {retract_z_wcs:.3} mm (clearance={clearance_z_wcs:.3} mm)"
-                )));
-            }
+            ensure_step!(
+                (z - retract_z_wcs).abs() <= 0.05 && z < clearance_z_wcs - 1.0,
+                "MinimumRetract linked at Z={z:.3} mm instead of retract height {retract_z_wcs:.3} mm (clearance={clearance_z_wcs:.3} mm)"
+            );
         }
         Ok(())
     }
@@ -1530,21 +1417,21 @@ mod tests {
         clearance_z_wcs: f64,
     ) -> Result<(), StepError> {
         let levels = collect_cut_z_levels_desc(tp);
-        if levels.len() != expected_levels {
-            return Err(StepError::Assertion(format!(
-                "uneven-stepdown expected {expected_levels} Z levels, got {} ({levels:?})",
-                levels.len()
-            )));
-        }
+        ensure_step!(
+            levels.len() == expected_levels,
+            "uneven-stepdown expected {expected_levels} Z levels, got {} ({levels:?})",
+            levels.len()
+        );
         let mut prev_z = 0.0_f64;
         for (idx, &z) in levels.iter().enumerate() {
             let step = prev_z - z;
             if idx + 1 < expected_levels {
-                if (step - max_stepdown_mm).abs() > 0.03 {
-                    return Err(StepError::Assertion(format!(
-                        "uneven-stepdown level #{idx} step={step:.3} mm != max_stepdown {max_stepdown_mm:.3} mm (levels={levels:?})"
-                    )));
-                }
+                ensure_approx_eq!(
+                    step,
+                    max_stepdown_mm,
+                    0.03,
+                    "uneven-stepdown level #{idx} step={step:.3} mm != max_stepdown {max_stepdown_mm:.3} mm (levels={levels:?})"
+                );
             } else if (step - expected_remainder_mm).abs() > 0.03 || step >= max_stepdown_mm - 0.1 {
                 return Err(StepError::Assertion(format!(
                     "uneven-stepdown final remainder step={step:.3} mm != expected {expected_remainder_mm:.3} mm (< max_stepdown {max_stepdown_mm:.3} mm)"
@@ -1554,18 +1441,15 @@ mod tests {
         }
 
         let linking_z = collect_inter_cut_horizontal_rapid_zs(tp);
-        if linking_z.is_empty() {
-            return Err(StepError::Assertion(
-                "uneven-stepdown full-clearance pocket had zero inter-region rapid linking moves"
-                    .to_string(),
-            ));
-        }
+        ensure_step!(
+            !linking_z.is_empty(),
+            "uneven-stepdown full-clearance pocket had zero inter-region rapid linking moves"
+        );
         for &z in &linking_z {
-            if (z - clearance_z_wcs).abs() > 0.05 || z <= retract_z_wcs + 1.0 {
-                return Err(StepError::Assertion(format!(
-                    "FullClearance linked at Z={z:.3} mm instead of full clearance {clearance_z_wcs:.3} mm (retract={retract_z_wcs:.3} mm)"
-                )));
-            }
+            ensure_step!(
+                (z - clearance_z_wcs).abs() <= 0.05 && z > retract_z_wcs + 1.0,
+                "FullClearance linked at Z={z:.3} mm instead of full clearance {clearance_z_wcs:.3} mm (retract={retract_z_wcs:.3} mm)"
+            );
         }
         Ok(())
     }
@@ -1632,16 +1516,14 @@ mod tests {
     ) -> Result<(), StepError> {
         let (ccw, cw, avg_feed) = measure_winding_and_cut_feed(tp, DVec2::ZERO);
         let tot = ccw + cw;
-        if tot < 10.0 || ccw / tot < 0.80 {
-            return Err(StepError::Assertion(format!(
-                "Climb 2D Adaptive must wind predominantly CCW around pocket center: ccw={ccw:.2}, cw={cw:.2}"
-            )));
-        }
-        if avg_feed <= nominal_feed_mm_min * 1.15 {
-            return Err(StepError::Assertion(format!(
-                "Climb auto_chip_thinning cut feed ({avg_feed:.1} mm/min) was not boosted >15% above nominal ({nominal_feed_mm_min:.1} mm/min)"
-            )));
-        }
+        ensure_step!(
+            tot >= 10.0 && ccw / tot >= 0.80,
+            "Climb 2D Adaptive must wind predominantly CCW around pocket center: ccw={ccw:.2}, cw={cw:.2}"
+        );
+        ensure_step!(
+            avg_feed > nominal_feed_mm_min * 1.15,
+            "Climb auto_chip_thinning cut feed ({avg_feed:.1} mm/min) was not boosted >15% above nominal ({nominal_feed_mm_min:.1} mm/min)"
+        );
         Ok(())
     }
 
@@ -1651,16 +1533,16 @@ mod tests {
     ) -> Result<(), StepError> {
         let (ccw, cw, avg_feed) = measure_winding_and_cut_feed(tp, DVec2::ZERO);
         let tot = ccw + cw;
-        if tot < 10.0 || cw / tot < 0.80 {
-            return Err(StepError::Assertion(format!(
-                "Conventional 2D Adaptive must wind predominantly CW around pocket center: ccw={ccw:.2}, cw={cw:.2}"
-            )));
-        }
-        if (avg_feed - nominal_feed_mm_min).abs() > nominal_feed_mm_min * 0.03 {
-            return Err(StepError::Assertion(format!(
-                "Conventional without chip-thinning cut feed ({avg_feed:.1} mm/min) diverged from nominal ({nominal_feed_mm_min:.1} mm/min)"
-            )));
-        }
+        ensure_step!(
+            tot >= 10.0 && cw / tot >= 0.80,
+            "Conventional 2D Adaptive must wind predominantly CW around pocket center: ccw={ccw:.2}, cw={cw:.2}"
+        );
+        ensure_approx_eq!(
+            avg_feed,
+            nominal_feed_mm_min,
+            nominal_feed_mm_min * 0.03,
+            "Conventional without chip-thinning cut feed ({avg_feed:.1} mm/min) diverged from nominal ({nominal_feed_mm_min:.1} mm/min)"
+        );
         Ok(())
     }
 
@@ -1672,11 +1554,10 @@ mod tests {
     ) -> Result<(), StepError> {
         let (ccw, cw, _) = measure_winding_and_cut_feed(tp, DVec2::ZERO);
         let tot = ccw + cw;
-        if tot < 10.0 || ccw / tot < 0.20 || cw / tot < 0.20 {
-            return Err(StepError::Assertion(format!(
-                "BothWays 2D Adaptive must cut substantially in both CCW and CW directions: ccw={ccw:.2}, cw={cw:.2}"
-            )));
-        }
+        ensure_step!(
+            tot >= 10.0 && ccw / tot >= 0.20 && cw / tot >= 0.20,
+            "BothWays 2D Adaptive must cut substantially in both CCW and CW directions: ccw={ccw:.2}, cw={cw:.2}"
+        );
         let expected_lift_z = (z_cut_wcs + micro_lift_z_mm).min(retract_z_wcs);
         let mut micro_lift_links = 0usize;
         for seg in &tp.segments_wcs {
@@ -1700,11 +1581,10 @@ mod tests {
                 }
             }
         }
-        if micro_lift_links == 0 {
-            return Err(StepError::Assertion(format!(
-                "BothWays 2D Adaptive emitted zero stay-down LinkTransition moves at micro-lift Z={expected_lift_z:.3} mm (z_cut={z_cut_wcs:.3}, lift={micro_lift_z_mm:.3}, retract={retract_z_wcs:.3})"
-            )));
-        }
+        ensure_step!(
+            micro_lift_links != 0,
+            "BothWays 2D Adaptive emitted zero stay-down LinkTransition moves at micro-lift Z={expected_lift_z:.3} mm (z_cut={z_cut_wcs:.3}, lift={micro_lift_z_mm:.3}, retract={retract_z_wcs:.3})"
+        );
         Ok(())
     }
 

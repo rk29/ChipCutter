@@ -152,11 +152,10 @@ fn given_automation_client_established_session(world: &mut BddWorld) -> Result<(
         .driver
         .mcp_http_connect_clients(&[("Shop-Inspector", Some("2.1.0"), None)])?;
     world.mark_driver_exercised();
-    let sid = cap
-        .connected_session_ids
-        .first()
-        .cloned()
-        .ok_or_else(|| StepError::Execution("expected established session id".to_string()))?;
+    let sid = require_exec!(
+        cap.connected_session_ids.first().cloned(),
+        "expected established session id"
+    );
     world.mcp_http_sessions.established_session_id = Some(sid);
     world.mcp_http_sessions.established_client_name = Some("Shop-Inspector".to_string());
     world.mcp_http_sessions.established_client_version = Some("2.1.0".to_string());
@@ -179,16 +178,8 @@ fn when_multiple_clients_connect_with_distinct_identities(
 }
 
 fn when_one_client_explicitly_disconnects(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut cap = world
-        .mcp_http_sessions
-        .multi_session
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_http_sessions.multi_session".to_string()))?;
-    let to_disconnect = cap
-        .connected_session_ids
-        .last()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("second connected session id".to_string()))?;
+    let mut cap = require_state!(world.mcp_http_sessions.multi_session.clone());
+    let to_disconnect = require_state!(cap.connected_session_ids.last().cloned());
     world
         .driver
         .mcp_http_disconnect_session(&to_disconnect, &mut cap)?;
@@ -198,11 +189,7 @@ fn when_one_client_explicitly_disconnects(world: &mut BddWorld) -> Result<(), St
 }
 
 fn when_idle_session_exceeds_inactivity_timeout(world: &mut BddWorld) -> Result<(), StepError> {
-    let sid = world
-        .mcp_http_sessions
-        .established_session_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("established_session_id".to_string()))?;
+    let sid = require_state!(world.mcp_http_sessions.established_session_id.clone());
     let name = world
         .mcp_http_sessions
         .established_client_name
@@ -218,16 +205,8 @@ fn when_idle_session_exceeds_inactivity_timeout(world: &mut BddWorld) -> Result<
 }
 
 fn when_expired_client_sends_followup(world: &mut BddWorld) -> Result<(), StepError> {
-    let sid = world
-        .mcp_http_sessions
-        .established_session_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("established_session_id".to_string()))?;
-    let mut cap = world
-        .mcp_http_sessions
-        .idle_expiry
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_http_sessions.idle_expiry".to_string()))?;
+    let sid = require_state!(world.mcp_http_sessions.established_session_id.clone());
+    let mut cap = require_state!(world.mcp_http_sessions.idle_expiry.clone());
     world
         .driver
         .mcp_http_followup_expired_session(&sid, &mut cap)?;
@@ -292,35 +271,31 @@ fn when_client_triggers_executor_error(
 pub fn verify_mcp_http_multi_session_identities(
     cap: &McpHttpMultiSessionCapture,
 ) -> Result<(), StepError> {
-    if cap.active_count_while_connected < 2 || cap.connected_session_ids.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 2 concurrent tracked MCP HTTP sessions, got active={} connected={}",
-            cap.active_count_while_connected,
-            cap.connected_session_ids.len()
-        )));
-    }
-    if cap.connected_session_ids[0] == cap.connected_session_ids[1] {
-        return Err(StepError::Assertion(
-            "concurrent MCP HTTP sessions must receive distinct Mcp-Session-Id values".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.active_count_while_connected >= 2 && cap.connected_session_ids.len() >= 2,
+        "expected >= 2 concurrent tracked MCP HTTP sessions, got active={} connected={}",
+        cap.active_count_while_connected,
+        cap.connected_session_ids.len()
+    );
+    ensure_step!(
+        cap.connected_session_ids[0] != cap.connected_session_ids[1],
+        "concurrent MCP HTTP sessions must receive distinct Mcp-Session-Id values"
+    );
     for expected in &cap.expected_client_names {
         let found = cap
             .tracked_while_connected
             .iter()
             .any(|s| s.client_name == *expected && s.tool_call_count >= 1);
-        if !found {
-            return Err(StepError::Assertion(format!(
-                "tracked sessions missing expected client identity '{expected}' with tool_call_count >= 1: {:?}",
-                cap.tracked_while_connected
-            )));
-        }
+        ensure_step!(
+            found,
+            "tracked sessions missing expected client identity '{expected}' with tool_call_count >= 1: {:?}",
+            cap.tracked_while_connected
+        );
     }
-    if cap.session_change_callbacks == 0 {
-        return Err(StepError::Assertion(
-            "expected session lifecycle callback to fire on client connection".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.session_change_callbacks != 0,
+        "expected session lifecycle callback to fire on client connection"
+    );
     Ok(())
 }
 
@@ -328,40 +303,35 @@ pub fn verify_mcp_http_multi_session_identities(
 pub fn verify_mcp_http_disconnected_session_removed(
     cap: &McpHttpMultiSessionCapture,
 ) -> Result<(), StepError> {
-    if cap.delete_http_status != 204 {
-        return Err(StepError::Assertion(format!(
-            "expected HTTP 204 No Content on DELETE /mcp, got {}",
-            cap.delete_http_status
-        )));
-    }
-    if cap.disconnected_session_id.trim().is_empty() {
-        return Err(StepError::Assertion(
-            "disconnected_session_id must be recorded".to_string(),
-        ));
-    }
-    if cap
-        .remaining_session_ids
-        .contains(&cap.disconnected_session_id)
-    {
-        return Err(StepError::Assertion(format!(
-            "disconnected session '{}' still present in active snapshot",
-            cap.disconnected_session_id
-        )));
-    }
+    ensure_step!(
+        cap.delete_http_status == 204,
+        "expected HTTP 204 No Content on DELETE /mcp, got {}",
+        cap.delete_http_status
+    );
+    ensure_step!(
+        !cap.disconnected_session_id.trim().is_empty(),
+        "disconnected_session_id must be recorded"
+    );
+    ensure_step!(
+        !(cap
+            .remaining_session_ids
+            .contains(&cap.disconnected_session_id)),
+        "disconnected session '{}' still present in active snapshot",
+        cap.disconnected_session_id
+    );
     Ok(())
 }
 
 pub fn verify_mcp_http_remaining_sessions_active(
     cap: &McpHttpMultiSessionCapture,
 ) -> Result<(), StepError> {
-    if cap.active_count_after_delete + 1 != cap.active_count_while_connected
-        || cap.active_count_after_delete == 0
-    {
-        return Err(StepError::Assertion(format!(
-            "expected active count to drop by 1 on DELETE (before={}, after={})",
-            cap.active_count_while_connected, cap.active_count_after_delete
-        )));
-    }
+    ensure_step!(
+        cap.active_count_after_delete + 1 == cap.active_count_while_connected
+            && cap.active_count_after_delete != 0,
+        "expected active count to drop by 1 on DELETE (before={}, after={})",
+        cap.active_count_while_connected,
+        cap.active_count_after_delete
+    );
     Ok(())
 }
 
@@ -377,23 +347,20 @@ pub fn verify_mcp_http_disconnect_teardown(
 pub fn verify_mcp_http_idle_expiry_drops_to_zero(
     cap: &McpHttpIdleExpiryCapture,
 ) -> Result<(), StepError> {
-    if cap.active_count_before_expiry != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected 1 active session before expiry, got {}",
-            cap.active_count_before_expiry
-        )));
-    }
-    if cap.active_count_after_expiry != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected idle session to expire (active_count == 0), got {}",
-            cap.active_count_after_expiry
-        )));
-    }
-    if !cap.expiry_callback_fired {
-        return Err(StepError::Assertion(
-            "expected idle expiry sweep to invoke session-change callback".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.active_count_before_expiry == 1,
+        "expected 1 active session before expiry, got {}",
+        cap.active_count_before_expiry
+    );
+    ensure_step!(
+        cap.active_count_after_expiry == 0,
+        "expected idle session to expire (active_count == 0), got {}",
+        cap.active_count_after_expiry
+    );
+    ensure_step!(
+        cap.expiry_callback_fired,
+        "expected idle expiry sweep to invoke session-change callback"
+    );
     Ok(())
 }
 
@@ -401,25 +368,24 @@ pub fn verify_mcp_http_idle_expiry_drops_to_zero(
 pub fn verify_mcp_http_idle_followup_revives_identity(
     cap: &McpHttpIdleExpiryCapture,
 ) -> Result<(), StepError> {
-    if cap.followup_http_status != 200 || cap.followup_returned_session_id != cap.session_id {
-        return Err(StepError::Assertion(format!(
-            "expected follow-up request to revive session '{}' with HTTP 200, got status={} sid='{}'",
-            cap.session_id, cap.followup_http_status, cap.followup_returned_session_id
-        )));
-    }
-    if cap.active_count_after_followup != 1
-        || cap.revived_client_name != cap.original_client_name
-        || cap.revived_client_version != cap.original_client_version
-    {
-        return Err(StepError::Assertion(format!(
-            "revived session identity mismatch: active={}, name='{}' vs '{}', ver={:?} vs {:?}",
-            cap.active_count_after_followup,
-            cap.revived_client_name,
-            cap.original_client_name,
-            cap.revived_client_version,
-            cap.original_client_version
-        )));
-    }
+    ensure_step!(
+        cap.followup_http_status == 200 && cap.followup_returned_session_id == cap.session_id,
+        "expected follow-up request to revive session '{}' with HTTP 200, got status={} sid='{}'",
+        cap.session_id,
+        cap.followup_http_status,
+        cap.followup_returned_session_id
+    );
+    ensure_step!(
+        cap.active_count_after_followup == 1
+            && cap.revived_client_name == cap.original_client_name
+            && cap.revived_client_version == cap.original_client_version,
+        "revived session identity mismatch: active={}, name='{}' vs '{}', ver={:?} vs {:?}",
+        cap.active_count_after_followup,
+        cap.revived_client_name,
+        cap.original_client_name,
+        cap.revived_client_version,
+        cap.original_client_version
+    );
     Ok(())
 }
 
@@ -434,53 +400,52 @@ pub fn verify_mcp_http_idle_expiry_capture(
 
 /// Verifies chunked HTTP `Transfer-Encoding: chunked` JSON-RPC handling.
 pub fn verify_mcp_http_chunked_request(cap: &McpHttpChunkedPingCapture) -> Result<(), StepError> {
-    if cap.chunked_http_status != 200
-        || !cap.chunked_response_has_result
-        || !cap.chunked_project_name_matched
-    {
-        return Err(StepError::Assertion(format!(
-            "chunked Transfer-Encoding request failed: status={}, has_result={}, name_matched={}",
-            cap.chunked_http_status,
-            cap.chunked_response_has_result,
-            cap.chunked_project_name_matched
-        )));
-    }
+    ensure_step!(
+        cap.chunked_http_status == 200
+            && cap.chunked_response_has_result
+            && cap.chunked_project_name_matched,
+        "chunked Transfer-Encoding request failed: status={}, has_result={}, name_matched={}",
+        cap.chunked_http_status,
+        cap.chunked_response_has_result,
+        cap.chunked_project_name_matched
+    );
     Ok(())
 }
 
 /// Verifies `GET /health` returns HTTP 200 OK.
 pub fn verify_mcp_http_health_ok(cap: &McpHttpChunkedPingCapture) -> Result<(), StepError> {
-    if cap.health_http_status != 200 || !cap.health_status_ok {
-        return Err(StepError::Assertion(format!(
-            "GET /health failed: status={}, ok={}",
-            cap.health_http_status, cap.health_status_ok
-        )));
-    }
+    ensure_step!(
+        cap.health_http_status == 200 && cap.health_status_ok,
+        "GET /health failed: status={}, ok={}",
+        cap.health_http_status,
+        cap.health_status_ok
+    );
     Ok(())
 }
 
 /// Verifies JSON-RPC `ping` returns HTTP 200 with a valid result payload.
 pub fn verify_mcp_http_ping_ok(cap: &McpHttpChunkedPingCapture) -> Result<(), StepError> {
-    if cap.ping_http_status != 200 || !cap.ping_has_result || cap.stateless_ping_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "JSON-RPC ping failed: status={}, has_result={}, stateless_count={}",
-            cap.ping_http_status, cap.ping_has_result, cap.stateless_ping_count
-        )));
-    }
+    ensure_step!(
+        cap.ping_http_status == 200 && cap.ping_has_result && cap.stateless_ping_count != 0,
+        "JSON-RPC ping failed: status={}, has_result={}, stateless_count={}",
+        cap.ping_http_status,
+        cap.ping_has_result,
+        cap.stateless_ping_count
+    );
     Ok(())
 }
 
 /// Verifies `initialize` mints a session ID and `notifications/initialized` returns HTTP 202.
 pub fn verify_mcp_http_init_accepted(cap: &McpHttpChunkedPingCapture) -> Result<(), StepError> {
-    if cap.init_http_status != 200
-        || !cap.init_minted_session_id.starts_with("chipmcp-")
-        || cap.initialized_notif_http_status != 202
-    {
-        return Err(StepError::Assertion(format!(
-            "initialize/initialized handshake failed: init_status={}, sid='{}', notif_status={}",
-            cap.init_http_status, cap.init_minted_session_id, cap.initialized_notif_http_status
-        )));
-    }
+    ensure_step!(
+        cap.init_http_status == 200
+            && cap.init_minted_session_id.starts_with("chipmcp-")
+            && cap.initialized_notif_http_status == 202,
+        "initialize/initialized handshake failed: init_status={}, sid='{}', notif_status={}",
+        cap.init_http_status,
+        cap.init_minted_session_id,
+        cap.initialized_notif_http_status
+    );
     Ok(())
 }
 
@@ -512,57 +477,52 @@ pub fn verify_single_mcp_http_rejection(
     match case {
         McpHttpRejectCase::MalformedPayload => {
             let valid_reject = rec.http_status == 400 || rec.jsonrpc_error_code == Some(-32700);
-            if !valid_reject {
-                return Err(StepError::Assertion(format!(
-                    "malformed-payload must return HTTP 400 or JSON-RPC -32700, got status={} code={:?}",
-                    rec.http_status, rec.jsonrpc_error_code
-                )));
-            }
+            ensure_step!(
+                valid_reject,
+                "malformed-payload must return HTTP 400 or JSON-RPC -32700, got status={} code={:?}",
+                rec.http_status,
+                rec.jsonrpc_error_code
+            );
         }
         McpHttpRejectCase::UnknownMethod => {
-            if rec.jsonrpc_error_code != Some(-32601) {
-                return Err(StepError::Assertion(format!(
-                    "unknown-method must return JSON-RPC -32601, got status={} code={:?}",
-                    rec.http_status, rec.jsonrpc_error_code
-                )));
-            }
+            ensure_step!(
+                rec.jsonrpc_error_code == Some(-32601),
+                "unknown-method must return JSON-RPC -32601, got status={} code={:?}",
+                rec.http_status,
+                rec.jsonrpc_error_code
+            );
         }
         McpHttpRejectCase::InvalidSessionToken => {
-            if rec.http_status != 401 {
-                return Err(StepError::Assertion(format!(
-                    "invalid-session-token must return HTTP 401 Unauthorized, got {}",
-                    rec.http_status
-                )));
-            }
+            ensure_step!(
+                rec.http_status == 401,
+                "invalid-session-token must return HTTP 401 Unauthorized, got {}",
+                rec.http_status
+            );
         }
         McpHttpRejectCase::DisallowedBrowserOrigin => {
-            if rec.http_status != 403 {
-                return Err(StepError::Assertion(format!(
-                    "disallowed-browser-origin must return HTTP 403 Forbidden, got {}",
-                    rec.http_status
-                )));
-            }
+            ensure_step!(
+                rec.http_status == 403,
+                "disallowed-browser-origin must return HTTP 403 Forbidden, got {}",
+                rec.http_status
+            );
         }
         McpHttpRejectCase::NonLocalHostHeader => {
-            if rec.http_status != 403 {
-                return Err(StepError::Assertion(format!(
-                    "non-local-host-header must return HTTP 403 Forbidden, got {}",
-                    rec.http_status
-                )));
-            }
+            ensure_step!(
+                rec.http_status == 403,
+                "non-local-host-header must return HTTP 403 Forbidden, got {}",
+                rec.http_status
+            );
         }
     }
-    if rec.error_message.trim().is_empty() {
-        return Err(StepError::Assertion(format!(
-            "rejection probe '{}' returned empty error diagnostic",
-            case.as_str()
-        )));
-    }
-    if !project_manifest_unchanged {
-        return Err(StepError::Assertion(
-            "project manifest changed despite HTTP/protocol rejection".to_string(),
-        ));
-    }
+    ensure_step!(
+        !rec.error_message.trim().is_empty(),
+        "rejection probe '{}' returned empty error diagnostic",
+        case.as_str()
+    );
+    ensure_step!(
+        project_manifest_unchanged,
+        "project manifest changed despite HTTP/protocol rejection"
+    );
     Ok(())
 }
 
@@ -570,12 +530,11 @@ pub fn verify_single_mcp_http_rejection(
 #[cfg(test)]
 pub fn verify_mcp_http_rejections_capture(cap: &McpHttpRejectionsCapture) -> Result<(), StepError> {
     for case in McpHttpRejectCase::ALL {
-        let rec = cap.probes.get(&case).ok_or_else(|| {
-            StepError::Assertion(format!(
-                "missing HTTP rejection probe for '{}'",
-                case.as_str()
-            ))
-        })?;
+        let rec = require_step!(
+            cap.probes.get(&case),
+            "missing HTTP rejection probe for '{}'",
+            case.as_str()
+        );
         verify_single_mcp_http_rejection(case, rec, cap.project_manifest_unchanged)?;
     }
     Ok(())
@@ -586,27 +545,24 @@ pub fn verify_single_mcp_executor_error(
     case: McpExecutorErrorCase,
     rec: &crate::driver::McpExecutorErrorRecord,
 ) -> Result<(), StepError> {
-    if rec.total_probes == 0 || rec.rejected_count != rec.total_probes {
-        return Err(StepError::Assertion(format!(
-            "MCP executor error case '{}' did not reject all probes ({}/{})",
-            case.as_str(),
-            rec.rejected_count,
-            rec.total_probes
-        )));
-    }
-    if rec.error_messages.iter().any(|m| m.trim().is_empty()) {
-        return Err(StepError::Assertion(format!(
-            "MCP executor error case '{}' returned an empty error message: {:?}",
-            case.as_str(),
-            rec.error_messages
-        )));
-    }
-    if !rec.state_unchanged {
-        return Err(StepError::Assertion(format!(
-            "MCP executor error case '{}' altered project state",
-            case.as_str()
-        )));
-    }
+    ensure_step!(
+        rec.total_probes != 0 && rec.rejected_count == rec.total_probes,
+        "MCP executor error case '{}' did not reject all probes ({}/{})",
+        case.as_str(),
+        rec.rejected_count,
+        rec.total_probes
+    );
+    ensure_step!(
+        !rec.error_messages.iter().any(|m| m.trim().is_empty()),
+        "MCP executor error case '{}' returned an empty error message: {:?}",
+        case.as_str(),
+        rec.error_messages
+    );
+    ensure_step!(
+        rec.state_unchanged,
+        "MCP executor error case '{}' altered project state",
+        case.as_str()
+    );
     Ok(())
 }
 
@@ -614,12 +570,11 @@ pub fn verify_single_mcp_executor_error(
 #[cfg(test)]
 pub fn verify_mcp_executor_errors_capture(cap: &McpExecutorErrorsCapture) -> Result<(), StepError> {
     for case in McpExecutorErrorCase::ALL {
-        let rec = cap.records.get(&case).ok_or_else(|| {
-            StepError::Assertion(format!(
-                "missing MCP executor error capture for '{}'",
-                case.as_str()
-            ))
-        })?;
+        let rec = require_step!(
+            cap.records.get(&case),
+            "missing MCP executor error capture for '{}'",
+            case.as_str()
+        );
         verify_single_mcp_executor_error(case, rec)?;
     }
     Ok(())
@@ -628,38 +583,22 @@ pub fn verify_mcp_executor_errors_capture(cap: &McpExecutorErrorsCapture) -> Res
 // ── Then Steps (strictly read-only) ──────────────────────────────────────────────────────────────
 
 fn then_tracks_active_sessions_with_identities(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_http_sessions
-        .multi_session
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mcp_http_sessions.multi_session".to_string()))?;
+    let cap = require_state!(world.mcp_http_sessions.multi_session.as_ref());
     verify_mcp_http_multi_session_identities(cap)
 }
 
 fn then_disconnected_session_removed(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_http_sessions
-        .multi_session
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mcp_http_sessions.multi_session".to_string()))?;
+    let cap = require_state!(world.mcp_http_sessions.multi_session.as_ref());
     verify_mcp_http_disconnected_session_removed(cap)
 }
 
 fn then_remaining_client_sessions_stay_active(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_http_sessions
-        .multi_session
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("mcp_http_sessions.multi_session".to_string()))?;
+    let cap = require_state!(world.mcp_http_sessions.multi_session.as_ref());
     verify_mcp_http_remaining_sessions_active(cap)
 }
 
 fn then_idle_session_count_drops_to_zero(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_http_sessions
-        .idle_expiry
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_http_sessions.idle_expiry".to_string()))?;
+    let cap = require_state!(world.mcp_http_sessions.idle_expiry.clone());
     world.record_observation(
         "active_sessions_after_expiry",
         cap.active_count_after_expiry.to_string(),
@@ -670,11 +609,7 @@ fn then_idle_session_count_drops_to_zero(world: &mut BddWorld) -> Result<(), Ste
 fn then_followup_reregisters_original_client_identity(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .mcp_http_sessions
-        .idle_expiry
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_http_sessions.idle_expiry".to_string()))?;
+    let cap = require_state!(world.mcp_http_sessions.idle_expiry.clone());
     world.record_observation(
         "revived_client",
         format!(
@@ -716,18 +651,16 @@ fn then_single_http_rejection_enforced_without_mutation(
     world: &mut BddWorld,
     case: McpHttpRejectCase,
 ) -> Result<(), StepError> {
-    let rec = world
-        .mcp_http_sessions
-        .rejections
-        .probes
-        .get(&case)
-        .cloned()
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "missing HTTP rejection probe for '{}'",
-                case.as_str()
-            ))
-        })?;
+    let rec = require_step!(
+        world
+            .mcp_http_sessions
+            .rejections
+            .probes
+            .get(&case)
+            .cloned(),
+        "missing HTTP rejection probe for '{}'",
+        case.as_str()
+    );
     let unchanged = world
         .mcp_http_sessions
         .rejections
@@ -746,18 +679,16 @@ fn then_single_executor_error_structured_without_altering_state(
     world: &mut BddWorld,
     case: McpExecutorErrorCase,
 ) -> Result<(), StepError> {
-    let rec = world
-        .mcp_http_sessions
-        .executor_errors
-        .records
-        .get(&case)
-        .cloned()
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "missing MCP executor error capture for '{}'",
-                case.as_str()
-            ))
-        })?;
+    let rec = require_step!(
+        world
+            .mcp_http_sessions
+            .executor_errors
+            .records
+            .get(&case)
+            .cloned(),
+        "missing MCP executor error capture for '{}'",
+        case.as_str()
+    );
     world.record_observation(
         format!("executor_error.{}", case.as_str()),
         format!("rejected={}/{}", rec.rejected_count, rec.total_probes),

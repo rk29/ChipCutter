@@ -186,11 +186,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
 // ── Given / When Steps ───────────────────────────────────────────────────────────────────────────
 
 fn undo_r4_delete_selected_operation(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     let undone = app.undo_headless();
     let count_after_undo = app.project().setups[0].operations.len();
     if let Some(cap) = world.gui_state.shell_panels_r4.menus_commands.as_mut() {
@@ -393,41 +389,40 @@ fn when_run_welcome_and_sample_gallery(world: &mut BddWorld) -> Result<(), StepE
 // ── Pure Verifiers (public for negative unit tests) ──────────────────────────────────────────────
 
 pub fn verify_r4_top_menus_opened(cap: &GuiR4MenusCommandsCapture) -> Result<(), StepError> {
-    if cap.menus_opened_count < 8 {
-        return Err(StepError::Assertion(format!(
-            "expected all 8 top menus opened, got {}",
-            cap.menus_opened_count
-        )));
-    }
+    ensure_step!(
+        cap.menus_opened_count >= 8,
+        "expected all 8 top menus opened, got {}",
+        cap.menus_opened_count
+    );
     Ok(())
 }
 
 pub fn verify_r4_setup_menu_actions(cap: &GuiR4MenusCommandsCapture) -> Result<(), StepError> {
-    if !cap.setup_added_via_menu || !cap.sketch_added_via_menu || !cap.validation_logged {
-        return Err(StepError::Assertion(format!(
-            "Setup menu actions failed: setup={} sketch={} validation={}",
-            cap.setup_added_via_menu, cap.sketch_added_via_menu, cap.validation_logged
-        )));
-    }
+    ensure_step!(
+        cap.setup_added_via_menu && cap.sketch_added_via_menu && cap.validation_logged,
+        "Setup menu actions failed: setup={} sketch={} validation={}",
+        cap.setup_added_via_menu,
+        cap.sketch_added_via_menu,
+        cap.validation_logged
+    );
     Ok(())
 }
 
 pub fn verify_r4_ghost_part_toggles(cap: &GuiR4MenusCommandsCapture) -> Result<(), StepError> {
-    if !cap.view_toggles_applied {
-        return Err(StepError::Assertion(
-            "Ghost Part view toggles did not apply".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.view_toggles_applied,
+        "Ghost Part view toggles did not apply"
+    );
     Ok(())
 }
 
 pub fn verify_r4_menus_glyphs(cap: &GuiR4MenusCommandsCapture) -> Result<(), StepError> {
-    if cap.workspace_frames_audited < 3 || !cap.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "top menus frame audit failed: frames={} glyphs={:?}",
-            cap.workspace_frames_audited, cap.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        cap.workspace_frames_audited >= 3 && cap.exotic_glyph_violations.is_empty(),
+        "top menus frame audit failed: frames={} glyphs={:?}",
+        cap.workspace_frames_audited,
+        cap.exotic_glyph_violations
+    );
     Ok(())
 }
 
@@ -442,45 +437,43 @@ pub fn verify_r4_top_menus_and_setup_actions(
 }
 
 pub fn verify_r4_ops_added_and_reordered(cap: &GuiR4MenusCommandsCapture) -> Result<(), StepError> {
-    if cap.ops_added_via_commands < 15 || !cap.op_duplicated_and_reordered {
-        return Err(StepError::Assertion(format!(
-            "Operation command execution failed: ops_added={} dup_reorder={}",
-            cap.ops_added_via_commands, cap.op_duplicated_and_reordered
-        )));
-    }
+    ensure_step!(
+        cap.ops_added_via_commands >= 15 && cap.op_duplicated_and_reordered,
+        "Operation command execution failed: ops_added={} dup_reorder={}",
+        cap.ops_added_via_commands,
+        cap.op_duplicated_and_reordered
+    );
     Ok(())
 }
 
 pub fn verify_r4_project_properties_persisted(
     cap: &GuiR4MenusCommandsCapture,
 ) -> Result<(), StepError> {
-    if !cap.units_switched_to_inch_and_back
-        || !cap.theme_toggled
-        || !cap.project_properties_renamed
-        || !cap.project_material_updated
-    {
-        return Err(StepError::Assertion(format!(
-            "Workspace toggles/properties failed: units={} theme={} rename={} mat={}",
-            cap.units_switched_to_inch_and_back,
-            cap.theme_toggled,
-            cap.project_properties_renamed,
-            cap.project_material_updated
-        )));
-    }
-    let pp = cap.project_props_stability.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing Project Properties modal stability report".to_string())
-    })?;
+    ensure_step!(
+        cap.units_switched_to_inch_and_back
+            && cap.theme_toggled
+            && cap.project_properties_renamed
+            && cap.project_material_updated,
+        "Workspace toggles/properties failed: units={} theme={} rename={} mat={}",
+        cap.units_switched_to_inch_and_back,
+        cap.theme_toggled,
+        cap.project_properties_renamed,
+        cap.project_material_updated
+    );
+    let pp = require_step!(
+        cap.project_props_stability.as_ref(),
+        "missing Project Properties modal stability report"
+    );
     verify_modal_stability_report("Project Properties", pp)
 }
 
 pub fn verify_r4_unsaved_close_guard_opened(
     cap: &GuiR4MenusCommandsCapture,
 ) -> Result<(), StepError> {
-    if !cap.unsaved_close_prompt_shown {
-        return Err(StepError::Assertion(
-            "unsaved close guard dialog did not open".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.unsaved_close_prompt_shown,
+        "unsaved close guard dialog did not open"
+    );
     Ok(())
 }
 
@@ -495,11 +488,10 @@ pub fn verify_r4_operation_commands_and_properties(
 }
 
 pub fn verify_r4_delete_operation_undo(cap: &GuiR4MenusCommandsCapture) -> Result<(), StepError> {
-    if !cap.op_deleted_and_undone {
-        return Err(StepError::Assertion(
-            "DeleteSelected operation was not deleted and restored on undo".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.op_deleted_and_undone,
+        "DeleteSelected operation was not deleted and restored on undo"
+    );
     Ok(())
 }
 
@@ -511,48 +503,44 @@ pub fn verify_r4_menus_and_commands(cap: &GuiR4MenusCommandsCapture) -> Result<(
 }
 
 pub fn verify_r4_dock_panes_and_modes(cap: &GuiR4DockPanesCapture) -> Result<(), StepError> {
-    if cap.panes_rendered_count < 6 || cap.inspector_modes_rendered < 8 {
-        return Err(StepError::Assertion(format!(
-            "incomplete pane/inspector coverage: panes={} inspector_modes={}",
-            cap.panes_rendered_count, cap.inspector_modes_rendered
-        )));
-    }
-    if !cap.viewport_overlays_rendered
-        || !cap.diagnostics_table_rendered
-        || !cap.machinability_fix_applied
-        || !cap.activity_log_has_entries
-    {
-        return Err(StepError::Assertion(format!(
-            "dock pane checks failed: vp_overlays={} diag_tbl={} fix={} logs={}",
-            cap.viewport_overlays_rendered,
-            cap.diagnostics_table_rendered,
-            cap.machinability_fix_applied,
-            cap.activity_log_has_entries
-        )));
-    }
+    ensure_step!(
+        cap.panes_rendered_count >= 6 && cap.inspector_modes_rendered >= 8,
+        "incomplete pane/inspector coverage: panes={} inspector_modes={}",
+        cap.panes_rendered_count,
+        cap.inspector_modes_rendered
+    );
+    ensure_step!(
+        cap.viewport_overlays_rendered
+            && cap.diagnostics_table_rendered
+            && cap.machinability_fix_applied
+            && cap.activity_log_has_entries,
+        "dock pane checks failed: vp_overlays={} diag_tbl={} fix={} logs={}",
+        cap.viewport_overlays_rendered,
+        cap.diagnostics_table_rendered,
+        cap.machinability_fix_applied,
+        cap.activity_log_has_entries
+    );
     Ok(())
 }
 
 pub fn verify_r4_dock_panes_drift(cap: &GuiR4DockPanesCapture) -> Result<(), StepError> {
-    if cap.workspace_frames_audited < 10
-        || !cap.max_height_drift_px.is_finite()
-        || cap.max_height_drift_px > 1.0
-    {
-        return Err(StepError::Assertion(format!(
-            "workspace dock stability failed: frames={} drift={:.2}px",
-            cap.workspace_frames_audited, cap.max_height_drift_px
-        )));
-    }
+    ensure_step!(
+        cap.workspace_frames_audited >= 10
+            && cap.max_height_drift_px.is_finite()
+            && cap.max_height_drift_px <= 1.0,
+        "workspace dock stability failed: frames={} drift={:.2}px",
+        cap.workspace_frames_audited,
+        cap.max_height_drift_px
+    );
     Ok(())
 }
 
 pub fn verify_r4_dock_panes_glyphs(cap: &GuiR4DockPanesCapture) -> Result<(), StepError> {
-    if !cap.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "workspace dock ASCII failed: glyphs={:?}",
-            cap.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        cap.exotic_glyph_violations.is_empty(),
+        "workspace dock ASCII failed: glyphs={:?}",
+        cap.exotic_glyph_violations
+    );
     Ok(())
 }
 
@@ -564,15 +552,15 @@ pub fn verify_r4_dock_panes_only(cap: &GuiR4DockPanesCapture) -> Result<(), Step
 }
 
 pub fn verify_r4_backplot_workspace_panes(cap: &GuiR4DockPanesCapture) -> Result<(), StepError> {
-    if cap.panes_rendered_count < 4
-        || !cap.backplot_panes_rendered
-        || !cap.exotic_glyph_violations.is_empty()
-    {
-        return Err(StepError::Assertion(format!(
-            "backplot workspace panes failed: panes={} rendered={} glyphs={:?}",
-            cap.panes_rendered_count, cap.backplot_panes_rendered, cap.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        cap.panes_rendered_count >= 4
+            && cap.backplot_panes_rendered
+            && cap.exotic_glyph_violations.is_empty(),
+        "backplot workspace panes failed: panes={} rendered={} glyphs={:?}",
+        cap.panes_rendered_count,
+        cap.backplot_panes_rendered,
+        cap.exotic_glyph_violations
+    );
     Ok(())
 }
 
@@ -583,41 +571,39 @@ pub fn verify_r4_dock_panes_and_diagnostics(cap: &GuiR4DockPanesCapture) -> Resu
 }
 
 pub fn verify_r4_async_step_loaders(cap: &GuiR4AsyncLoaderCapture) -> Result<(), StepError> {
-    if !cap.step_disk_loaded
-        || cap.step_face_count == 0
-        || !cap.second_part_added
-        || !cap.step_reloaded_associatively
-    {
-        return Err(StepError::Assertion(format!(
-            "async STEP load failure: step={} (faces={}) add_part={} reload={}",
-            cap.step_disk_loaded,
-            cap.step_face_count,
-            cap.second_part_added,
-            cap.step_reloaded_associatively
-        )));
-    }
+    ensure_step!(
+        cap.step_disk_loaded
+            && cap.step_face_count != 0
+            && cap.second_part_added
+            && cap.step_reloaded_associatively,
+        "async STEP load failure: step={} (faces={}) add_part={} reload={}",
+        cap.step_disk_loaded,
+        cap.step_face_count,
+        cap.second_part_added,
+        cap.step_reloaded_associatively
+    );
     Ok(())
 }
 
 pub fn verify_r4_async_project_bundle_loaders(
     cap: &GuiR4AsyncLoaderCapture,
 ) -> Result<(), StepError> {
-    if !cap.project_saved_and_reloaded || !cap.chipz_bundle_unpacked {
-        return Err(StepError::Assertion(format!(
-            "async project/bundle load failure: proj={} chipz={}",
-            cap.project_saved_and_reloaded, cap.chipz_bundle_unpacked
-        )));
-    }
+    ensure_step!(
+        cap.project_saved_and_reloaded && cap.chipz_bundle_unpacked,
+        "async project/bundle load failure: proj={} chipz={}",
+        cap.project_saved_and_reloaded,
+        cap.chipz_bundle_unpacked
+    );
     Ok(())
 }
 
 pub fn verify_r4_async_mesh_loaders(cap: &GuiR4AsyncLoaderCapture) -> Result<(), StepError> {
-    if !cap.mesh_bytes_loaded || !cap.mesh_unit_reloaded {
-        return Err(StepError::Assertion(format!(
-            "async mesh load failure: mesh={} mesh_unit={}",
-            cap.mesh_bytes_loaded, cap.mesh_unit_reloaded
-        )));
-    }
+    ensure_step!(
+        cap.mesh_bytes_loaded && cap.mesh_unit_reloaded,
+        "async mesh load failure: mesh={} mesh_unit={}",
+        cap.mesh_bytes_loaded,
+        cap.mesh_unit_reloaded
+    );
     Ok(())
 }
 
@@ -638,11 +624,10 @@ pub fn verify_r4_async_corrupt_asset(
         AsyncCorruptAssetParam::MalformedProject => cap.malformed_project_error_logged,
         AsyncCorruptAssetParam::InvalidBuiltinUri => cap.invalid_builtin_uri_error_reported,
     };
-    if !reported {
-        return Err(StepError::Assertion(format!(
-            "async negative error banner/log missing for {asset:?}"
-        )));
-    }
+    ensure_step!(
+        reported,
+        "async negative error banner/log missing for {asset:?}"
+    );
     Ok(())
 }
 
@@ -661,48 +646,43 @@ pub fn verify_r4_async_loader_and_errors(cap: &GuiR4AsyncLoaderCapture) -> Resul
 }
 
 pub fn verify_r4_viewport_picking_wcs(cap: &GuiR4ViewportPickingCapture) -> Result<(), StepError> {
-    if !cap.inspected_entity_selected
-        || !cap.wcs_z_and_x_picked
-        || !cap.wcs_xy_plane_and_edge_picked
-        || !cap.wcs_origin_feature_picked
-    {
-        return Err(StepError::Assertion(format!(
-            "WCS/Inspect picking failed: inspect={} z_x={} xy_edge={} origin={}",
-            cap.inspected_entity_selected,
-            cap.wcs_z_and_x_picked,
-            cap.wcs_xy_plane_and_edge_picked,
-            cap.wcs_origin_feature_picked
-        )));
-    }
+    ensure_step!(
+        cap.inspected_entity_selected
+            && cap.wcs_z_and_x_picked
+            && cap.wcs_xy_plane_and_edge_picked
+            && cap.wcs_origin_feature_picked,
+        "WCS/Inspect picking failed: inspect={} z_x={} xy_edge={} origin={}",
+        cap.inspected_entity_selected,
+        cap.wcs_z_and_x_picked,
+        cap.wcs_xy_plane_and_edge_picked,
+        cap.wcs_origin_feature_picked
+    );
     Ok(())
 }
 
 pub fn verify_r4_viewport_picking_ops(cap: &GuiR4ViewportPickingCapture) -> Result<(), StepError> {
-    if !cap.op_planar_face_toggled
-        || !cap.op_closed_loop_toggled
-        || !cap.op_open_chain_added
-        || !cap.op_cylindrical_hole_toggled
-    {
-        return Err(StepError::Assertion(format!(
-            "Operation geometry picking failed: face={} loop={} chain={} hole={}",
-            cap.op_planar_face_toggled,
-            cap.op_closed_loop_toggled,
-            cap.op_open_chain_added,
-            cap.op_cylindrical_hole_toggled
-        )));
-    }
+    ensure_step!(
+        cap.op_planar_face_toggled
+            && cap.op_closed_loop_toggled
+            && cap.op_open_chain_added
+            && cap.op_cylindrical_hole_toggled,
+        "Operation geometry picking failed: face={} loop={} chain={} hole={}",
+        cap.op_planar_face_toggled,
+        cap.op_closed_loop_toggled,
+        cap.op_open_chain_added,
+        cap.op_cylindrical_hole_toggled
+    );
     Ok(())
 }
 
 pub fn verify_r4_viewport_picking_glyphs(
     cap: &GuiR4ViewportPickingCapture,
 ) -> Result<(), StepError> {
-    if !cap.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "CAD geometry picking rendered exotic glyphs: {:?}",
-            cap.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        cap.exotic_glyph_violations.is_empty(),
+        "CAD geometry picking rendered exotic glyphs: {:?}",
+        cap.exotic_glyph_violations
+    );
     Ok(())
 }
 
@@ -718,25 +698,23 @@ pub fn verify_r4_viewport_picking_wcs_and_ops(
 pub fn verify_r4_viewport_picking_sketch_tabs_measure_gizmo(
     cap: &GuiR4ViewportPickingCapture,
 ) -> Result<(), StepError> {
-    if !cap.sketch_host_face_created_and_rebound
-        || !cap.keepout_geometry_picked
-        || !cap.sketch_click_selected_region
-        || !cap.manual_tab_placed_and_removed
-        || !cap.measure_hover_and_pair_applied
-        || !cap.gizmo_handle_hovered_and_dragged
-        || !cap.exotic_glyph_violations.is_empty()
-    {
-        return Err(StepError::Assertion(format!(
-            "Interactive sketch/keepout/tab/measure/gizmo picking failed: sk_face={} ko={} sk_click={} tab={} measure={} gizmo={} glyphs={:?}",
-            cap.sketch_host_face_created_and_rebound,
-            cap.keepout_geometry_picked,
-            cap.sketch_click_selected_region,
-            cap.manual_tab_placed_and_removed,
-            cap.measure_hover_and_pair_applied,
-            cap.gizmo_handle_hovered_and_dragged,
-            cap.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        cap.sketch_host_face_created_and_rebound
+            && cap.keepout_geometry_picked
+            && cap.sketch_click_selected_region
+            && cap.manual_tab_placed_and_removed
+            && cap.measure_hover_and_pair_applied
+            && cap.gizmo_handle_hovered_and_dragged
+            && cap.exotic_glyph_violations.is_empty(),
+        "Interactive sketch/keepout/tab/measure/gizmo picking failed: sk_face={} ko={} sk_click={} tab={} measure={} gizmo={} glyphs={:?}",
+        cap.sketch_host_face_created_and_rebound,
+        cap.keepout_geometry_picked,
+        cap.sketch_click_selected_region,
+        cap.manual_tab_placed_and_removed,
+        cap.measure_hover_and_pair_applied,
+        cap.gizmo_handle_hovered_and_dragged,
+        cap.exotic_glyph_violations
+    );
     Ok(())
 }
 
@@ -749,24 +727,24 @@ pub fn verify_r4_viewport_picking_and_gizmos(
 }
 
 pub fn verify_r4_extended_mcp_focus_kinds(cap: &GuiR4ExtendedMcpCapture) -> Result<(), StepError> {
-    if cap.focus_kinds_succeeded < 8 || !cap.select_model_and_part_ok {
-        return Err(StepError::Assertion(format!(
-            "Extended GUI MCP focus failed: focus_kinds={} sel_part={}",
-            cap.focus_kinds_succeeded, cap.select_model_and_part_ok
-        )));
-    }
+    ensure_step!(
+        cap.focus_kinds_succeeded >= 8 && cap.select_model_and_part_ok,
+        "Extended GUI MCP focus failed: focus_kinds={} sel_part={}",
+        cap.focus_kinds_succeeded,
+        cap.select_model_and_part_ok
+    );
     Ok(())
 }
 
 pub fn verify_r4_extended_mcp_vis_and_camera(
     cap: &GuiR4ExtendedMcpCapture,
 ) -> Result<(), StepError> {
-    if !cap.visibility_heatmaps_toggled || !cap.camera_explicit_eye_and_ortho_ok {
-        return Err(StepError::Assertion(format!(
-            "Extended GUI MCP visibility/camera failed: vis={} cam={}",
-            cap.visibility_heatmaps_toggled, cap.camera_explicit_eye_and_ortho_ok
-        )));
-    }
+    ensure_step!(
+        cap.visibility_heatmaps_toggled && cap.camera_explicit_eye_and_ortho_ok,
+        "Extended GUI MCP visibility/camera failed: vis={} cam={}",
+        cap.visibility_heatmaps_toggled,
+        cap.camera_explicit_eye_and_ortho_ok
+    );
     Ok(())
 }
 
@@ -781,34 +759,31 @@ pub fn verify_r4_extended_mcp_controls_positive(
 pub fn verify_r4_workspace_in_backplot_mode(
     cap: &GuiR4ExtendedMcpCapture,
 ) -> Result<(), StepError> {
-    if !cap.backplot_opened_and_passed {
-        return Err(StepError::Assertion(
-            "expected workspace to be currently in G-code backplot mode".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.backplot_opened_and_passed,
+        "expected workspace to be currently in G-code backplot mode"
+    );
     Ok(())
 }
 
 pub fn verify_r4_workspace_in_cam_mode(cap: &GuiR4ExtendedMcpCapture) -> Result<(), StepError> {
-    if !cap.workspace_restored_to_cam_mode {
-        return Err(StepError::Assertion(
-            "expected workspace to be currently in CAM project mode".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.workspace_restored_to_cam_mode,
+        "expected workspace to be currently in CAM project mode"
+    );
     Ok(())
 }
 
 pub fn verify_r4_extended_mcp_controls_invalid(
     cap: &GuiR4ExtendedMcpCapture,
 ) -> Result<(), StepError> {
-    if cap.expected_invalid_tool_errors == 0
-        || cap.invalid_tool_errors_rejected != cap.expected_invalid_tool_errors
-    {
-        return Err(StepError::Assertion(format!(
-            "Invalid GUI MCP requests not all rejected: {}/{}",
-            cap.invalid_tool_errors_rejected, cap.expected_invalid_tool_errors
-        )));
-    }
+    ensure_step!(
+        cap.expected_invalid_tool_errors != 0
+            && cap.invalid_tool_errors_rejected == cap.expected_invalid_tool_errors,
+        "Invalid GUI MCP requests not all rejected: {}/{}",
+        cap.invalid_tool_errors_rejected,
+        cap.expected_invalid_tool_errors
+    );
     Ok(())
 }
 
@@ -823,34 +798,34 @@ pub fn verify_r4_extended_mcp_controls(cap: &GuiR4ExtendedMcpCapture) -> Result<
 pub fn verify_r4_welcome_gallery_stability(
     cap: &GuiR4WelcomeGalleryCapture,
 ) -> Result<(), StepError> {
-    let w_rep = cap.welcome_stability.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing Welcome modal stability report".to_string())
-    })?;
+    let w_rep = require_step!(
+        cap.welcome_stability.as_ref(),
+        "missing Welcome modal stability report"
+    );
     verify_modal_stability_report("Welcome Modal", w_rep)?;
-    let g_rep = cap.gallery_stability.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing Sample Gallery modal stability report".to_string())
-    })?;
+    let g_rep = require_step!(
+        cap.gallery_stability.as_ref(),
+        "missing Sample Gallery modal stability report"
+    );
     verify_modal_stability_report("Sample Projects Gallery", g_rep)
 }
 
 pub fn verify_r4_welcome_gallery_sample_loaded(
     cap: &GuiR4WelcomeGalleryCapture,
 ) -> Result<(), StepError> {
-    if !cap.welcome_rendered_recent_file
-        || cap.gallery_categories_visited < 5
-        || !cap.gallery_search_filtered_cards
-        || !cap.sample_loaded_into_workspace
-        || cap.loaded_sample_setup_count == 0
-    {
-        return Err(StepError::Assertion(format!(
-            "Welcome/Sample Gallery workflow failed: recent={} cats={} search={} loaded={} setups={}",
-            cap.welcome_rendered_recent_file,
-            cap.gallery_categories_visited,
-            cap.gallery_search_filtered_cards,
-            cap.sample_loaded_into_workspace,
-            cap.loaded_sample_setup_count
-        )));
-    }
+    ensure_step!(
+        cap.welcome_rendered_recent_file
+            && cap.gallery_categories_visited >= 5
+            && cap.gallery_search_filtered_cards
+            && cap.sample_loaded_into_workspace
+            && cap.loaded_sample_setup_count != 0,
+        "Welcome/Sample Gallery workflow failed: recent={} cats={} search={} loaded={} setups={}",
+        cap.welcome_rendered_recent_file,
+        cap.gallery_categories_visited,
+        cap.gallery_search_filtered_cards,
+        cap.sample_loaded_into_workspace,
+        cap.loaded_sample_setup_count
+    );
     Ok(())
 }
 

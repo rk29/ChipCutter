@@ -68,24 +68,22 @@ fn when_configure_thread_mill_fault(
 fn then_lollipop_underside_deburr_removes_bevel(world: &mut BddWorld) -> Result<(), StepError> {
     let rep = query_toolpath_inspection_ok(world, 0, 0, false)?;
     let underside_cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if underside_cut_count < 10 || rep.cutting_bounds_min_wcs[2] >= 9.0 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 10 lollipop underside back-chamfer cut segments (tip Z < 9 mm), got cuts={underside_cut_count} min_z={:.3}",
-            rep.cutting_bounds_min_wcs[2]
-        )));
-    }
+    ensure_step!(
+        underside_cut_count >= 10 && rep.cutting_bounds_min_wcs[2] < 9.0,
+        "expected >= 10 lollipop underside back-chamfer cut segments (tip Z < 9 mm), got cuts={underside_cut_count} min_z={:.3}",
+        rep.cutting_bounds_min_wcs[2]
+    );
     let setup_idx = world.active_setup_idx;
     let metrics = world
         .query_with_driver(|drv, env| {
             drv.query_simulation_metrics(env, Some(setup_idx), false, false)
         })?
         .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
-    if metrics.removed_volume_mm3 <= 5.0 {
-        return Err(StepError::Assertion(format!(
-            "Lollipop underside back-chamfer expected removed bevel volume > 5 mm³, got {:.3}",
-            metrics.removed_volume_mm3
-        )));
-    }
+    ensure_step!(
+        metrics.removed_volume_mm3 > 5.0,
+        "Lollipop underside back-chamfer expected removed bevel volume > 5 mm³, got {:.3}",
+        metrics.removed_volume_mm3
+    );
     Ok(())
 }
 
@@ -95,19 +93,17 @@ fn then_auto_detect_sharp_edges_at_depth(world: &mut BddWorld) -> Result<(), Ste
     let expected_z = world.cam_boundaries.auto_deburr_expected_z_mm;
     let rep = query_toolpath_inspection_ok(world, 0, 0, false)?;
     let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    if cut_count < 20 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 20 sharp upper edge cut segments, got {cut_count}"
-        )));
-    }
-    if (rep.cutting_bounds_min_wcs[2] - expected_z).abs() >= 0.05
-        || (rep.cutting_bounds_max_wcs[2] - expected_z).abs() >= 0.05
-    {
-        return Err(StepError::Assertion(format!(
-            "expected horizontal top sharp edges at chamfer tip Z ~{expected_z:.3}, got [{:.3}..{:.3}]",
-            rep.cutting_bounds_min_wcs[2], rep.cutting_bounds_max_wcs[2]
-        )));
-    }
+    ensure_step!(
+        cut_count >= 20,
+        "expected >= 20 sharp upper edge cut segments, got {cut_count}"
+    );
+    ensure_step!(
+        (rep.cutting_bounds_min_wcs[2] - expected_z).abs() < 0.05
+            && (rep.cutting_bounds_max_wcs[2] - expected_z).abs() < 0.05,
+        "expected horizontal top sharp edges at chamfer tip Z ~{expected_z:.3}, got [{:.3}..{:.3}]",
+        rep.cutting_bounds_min_wcs[2],
+        rep.cutting_bounds_max_wcs[2]
+    );
     Ok(())
 }
 
@@ -144,12 +140,11 @@ pub(super) fn then_lollipop_undercut_carves_cavity_preserves_roof(
             drv.query_simulation_metrics(env, Some(setup_idx), false, false)
         })?
         .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
-    if metrics.removed_volume_mm3 <= 15.0 {
-        return Err(StepError::Assertion(format!(
-            "Undercut3D Lollipop must carve measurable undercut material (> 15 mm³), got {:.3}",
-            metrics.removed_volume_mm3
-        )));
-    }
+    ensure_step!(
+        metrics.removed_volume_mm3 > 15.0,
+        "Undercut3D Lollipop must carve measurable undercut material (> 15 mm³), got {:.3}",
+        metrics.removed_volume_mm3
+    );
     let mid_x = 0.5 * wall_len_x;
     let rep = world
         .query_with_driver(|drv, env| {
@@ -168,11 +163,10 @@ pub(super) fn then_lollipop_undercut_carves_cavity_preserves_roof(
             "expected StockCaliperReport::Ray for lollipop roof probe".into(),
         ));
     };
-    if probe.spans.len() != 1 || probe.spans[0].exit_wcs[1] <= lip_y - 0.2 {
-        return Err(StepError::Assertion(format!(
-            "overhanging roof at Z=18 must stay intact out to Y={lip_y:.1}, got probe={probe:?}"
-        )));
-    }
+    ensure_step!(
+        probe.spans.len() == 1 && probe.spans[0].exit_wcs[1] > lip_y - 0.2,
+        "overhanging roof at Z=18 must stay intact out to Y={lip_y:.1}, got probe={probe:?}"
+    );
     Ok(())
 }
 
@@ -205,12 +199,11 @@ pub(super) fn then_pre_drilled_thread_mill_zero_flute_reach(
                 SimIssueKind::FluteLengthExceeded | SimIssueKind::TargetModelGouge
             )
     });
-    if bad_tm {
-        return Err(StepError::Assertion(format!(
-            "Thread mill within neck reach must not report gouge or flute-reach diagnostics: {:#?}",
-            metrics.diagnostics
-        )));
-    }
+    ensure_step!(
+        !bad_tm,
+        "Thread mill within neck reach must not report gouge or flute-reach diagnostics: {:#?}",
+        metrics.diagnostics
+    );
     Ok(())
 }
 
@@ -425,16 +418,11 @@ pub(super) fn then_thread_mill_no_pilot_flags_unsafe_plunge(
 pub(super) fn then_undercut_missing_preslot_flags_neck_collisions(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    if !sim.has_critical_errors() {
-        return Err(StepError::Assertion(
-            "omitting entry throat pre-slot must trigger critical neck collision diagnostics"
-                .to_string(),
-        ));
-    }
+    let sim = require_state!(world.driver_sim_results.first(), "driver_sim_results");
+    ensure_step!(
+        sim.has_critical_errors(),
+        "omitting entry throat pre-slot must trigger critical neck collision diagnostics"
+    );
     let op_ids: Vec<(String, &'static str)> = world
         .project_doc()
         .and_then(|p| p.setups.get(world.active_setup_idx))

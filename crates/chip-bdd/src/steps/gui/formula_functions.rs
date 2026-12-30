@@ -157,33 +157,17 @@ fn given_expression_input_imperial_default(world: &mut BddWorld) -> Result<(), S
 
 pub(super) fn when_enter_trig_and_angle_formulas(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("when_enter_trig_and_angle_formulas")?;
-    let mut eval_ctx = world
-        .gui_state
-        .expr_eval_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("expr_eval_ctx".to_string()))?;
+    let mut eval_ctx = require_state!(world.gui_state.expr_eval_ctx.clone(), "expr_eval_ctx");
     let flutes = f64::from(world.rng.u32_range("expr_flutes_scalar", 2, 4));
     eval_ctx.set_scalar_var("flutes", flutes);
 
-    let tool_d = eval_ctx
-        .get_var("tool_d")
-        .ok_or_else(|| StepError::MissingState("tool_d variable".to_string()))?;
-    let stock_z = eval_ctx
-        .get_var("stock_z")
-        .ok_or_else(|| StepError::MissingState("stock_z variable".to_string()))?;
+    let tool_d = require_state!(eval_ctx.get_var("tool_d"), "tool_d variable");
+    let stock_z = require_state!(eval_ctx.get_var("stock_z"), "stock_z variable");
     let deg_angle = world.rng.f64_step("expr_trig_deg", 30.0, 60.0, 15.0);
 
-    let egui_ctx = world
-        .gui_state
-        .expr_egui_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("expr_egui_ctx".to_string()))?;
+    let egui_ctx = require_state!(world.gui_state.expr_egui_ctx.clone(), "expr_egui_ctx");
     let mut time = world.gui_state.expr_time;
-    let widget = world
-        .gui_state
-        .expr_widget
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("expr_widget".to_string()))?;
+    let widget = require_state!(world.gui_state.expr_widget.as_mut(), "expr_widget");
 
     let cases: Vec<(&str, String, f64)> = vec![
         (
@@ -212,12 +196,14 @@ pub(super) fn when_enter_trig_and_angle_formulas(world: &mut BddWorld) -> Result
         pl.reevaluate(&eval_ctx).map_err(|e| {
             StepError::Execution(format!("ParamLength::reevaluate('{formula}'): {e}"))
         })?;
-        if (pl.value_mm - actual_mm).abs() > 1e-6 {
-            return Err(StepError::Assertion(format!(
-                "ParamLength::reevaluate ({:.6}) diverged from ExpressionInput ({:.6}) for '{formula}'",
-                pl.value_mm, actual_mm
-            )));
-        }
+        ensure_approx_eq!(
+            pl.value_mm,
+            actual_mm,
+            1e-6,
+            "ParamLength::reevaluate ({:.6}) diverged from ExpressionInput ({:.6}) for '{formula}'",
+            pl.value_mm,
+            actual_mm
+        );
         world
             .gui_state
             .formula_p45
@@ -237,29 +223,13 @@ pub(super) fn when_enter_trig_and_angle_formulas(world: &mut BddWorld) -> Result
 
 pub(super) fn when_enter_min_max_sqrt_abs_formulas(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("when_enter_min_max_sqrt_abs_formulas")?;
-    let eval_ctx = world
-        .gui_state
-        .expr_eval_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("expr_eval_ctx".to_string()))?;
-    let tool_d = eval_ctx
-        .get_var("tool_d")
-        .ok_or_else(|| StepError::MissingState("tool_d variable".to_string()))?;
-    let stock_z = eval_ctx
-        .get_var("stock_z")
-        .ok_or_else(|| StepError::MissingState("stock_z variable".to_string()))?;
+    let eval_ctx = require_state!(world.gui_state.expr_eval_ctx.clone(), "expr_eval_ctx");
+    let tool_d = require_state!(eval_ctx.get_var("tool_d"), "tool_d variable");
+    let stock_z = require_state!(eval_ctx.get_var("stock_z"), "stock_z variable");
 
-    let egui_ctx = world
-        .gui_state
-        .expr_egui_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("expr_egui_ctx".to_string()))?;
+    let egui_ctx = require_state!(world.gui_state.expr_egui_ctx.clone(), "expr_egui_ctx");
     let mut time = world.gui_state.expr_time;
-    let widget = world
-        .gui_state
-        .expr_widget
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("expr_widget".to_string()))?;
+    let widget = require_state!(world.gui_state.expr_widget.as_mut(), "expr_widget");
 
     let cases: Vec<(&str, String, f64)> = vec![
         (
@@ -300,22 +270,10 @@ pub(super) fn when_enter_min_max_sqrt_abs_formulas(world: &mut BddWorld) -> Resu
 
 pub(super) fn when_enter_imperial_default_formulas(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("when_enter_imperial_default_formulas")?;
-    let eval_ctx = world
-        .gui_state
-        .expr_eval_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("expr_eval_ctx".to_string()))?;
-    let egui_ctx = world
-        .gui_state
-        .expr_egui_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("expr_egui_ctx".to_string()))?;
+    let eval_ctx = require_state!(world.gui_state.expr_eval_ctx.clone(), "expr_eval_ctx");
+    let egui_ctx = require_state!(world.gui_state.expr_egui_ctx.clone(), "expr_egui_ctx");
     let mut time = world.gui_state.expr_time;
-    let widget = world
-        .gui_state
-        .expr_widget
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("expr_widget".to_string()))?;
+    let widget = require_state!(world.gui_state.expr_widget.as_mut(), "expr_widget");
 
     let bare_in = world.rng.f64_step("imp_bare_val_in", 0.25, 1.5, 0.25);
     let frac_num = *world
@@ -352,12 +310,14 @@ pub(super) fn when_enter_imperial_default_formulas(world: &mut BddWorld) -> Resu
         let actual_mm = widget.value_mm();
         let parsed = ParamLength::parse(&formula, &eval_ctx)
             .map_err(|e| StepError::Execution(format!("imperial ParamLength::parse: {e}")))?;
-        if (parsed.value_mm - actual_mm).abs() > 1e-6 {
-            return Err(StepError::Assertion(format!(
-                "imperial ParamLength::parse ({:.6}) diverged from widget ({:.6})",
-                parsed.value_mm, actual_mm
-            )));
-        }
+        ensure_approx_eq!(
+            parsed.value_mm,
+            actual_mm,
+            1e-6,
+            "imperial ParamLength::parse ({:.6}) diverged from widget ({:.6})",
+            parsed.value_mm,
+            actual_mm
+        );
         world
             .gui_state
             .formula_p45
@@ -378,22 +338,10 @@ pub(super) fn when_enter_invalid_math_diagnostic_formulas(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     world.require_gui("when_enter_invalid_math_diagnostic_formulas")?;
-    let eval_ctx = world
-        .gui_state
-        .expr_eval_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("expr_eval_ctx".to_string()))?;
-    let egui_ctx = world
-        .gui_state
-        .expr_egui_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("expr_egui_ctx".to_string()))?;
+    let eval_ctx = require_state!(world.gui_state.expr_eval_ctx.clone(), "expr_eval_ctx");
+    let egui_ctx = require_state!(world.gui_state.expr_egui_ctx.clone(), "expr_egui_ctx");
     let mut time = world.gui_state.expr_time;
-    let widget = world
-        .gui_state
-        .expr_widget
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("expr_widget".to_string()))?;
+    let widget = require_state!(world.gui_state.expr_widget.as_mut(), "expr_widget");
 
     // First commit a known valid length so we can prove no invalid formula corrupts stored state.
     let sentinel_mm = world.rng.f64_step("expr_sentinel_mm", 8.0, 20.0, 2.0);
@@ -553,19 +501,20 @@ pub fn verify_formula_eval_records(
     min_count: usize,
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    if records.len() < min_count {
-        return Err(StepError::Assertion(format!(
-            "expected at least {min_count} evaluated formula records, got {}",
-            records.len()
-        )));
-    }
+    ensure_step!(
+        records.len() >= min_count,
+        "expected at least {min_count} evaluated formula records, got {}",
+        records.len()
+    );
     for rec in records {
-        if !rec.actual_mm.is_finite() || (rec.actual_mm - rec.expected_mm).abs() > tol_mm {
-            return Err(StepError::Assertion(format!(
-                "formula '{}' ({}) evaluated to {:.6} mm, expected {:.6} mm (tol {tol_mm})",
-                rec.formula, rec.label, rec.actual_mm, rec.expected_mm
-            )));
-        }
+        ensure_step!(
+            rec.actual_mm.is_finite() && (rec.actual_mm - rec.expected_mm).abs() <= tol_mm,
+            "formula '{}' ({}) evaluated to {:.6} mm, expected {:.6} mm (tol {tol_mm})",
+            rec.formula,
+            rec.label,
+            rec.actual_mm,
+            rec.expected_mm
+        );
     }
     Ok(())
 }
@@ -576,37 +525,42 @@ pub fn verify_invalid_math_diagnostics(
     records: &[FormulaDiagnosticRecord],
     min_count: usize,
 ) -> Result<(), StepError> {
-    if records.len() < min_count {
-        return Err(StepError::Assertion(format!(
-            "expected at least {min_count} invalid formula diagnostic records, got {}",
-            records.len()
-        )));
-    }
+    ensure_step!(
+        records.len() >= min_count,
+        "expected at least {min_count} invalid formula diagnostic records, got {}",
+        records.len()
+    );
     for rec in records {
-        let Some(err) = &rec.actual_error else {
-            return Err(StepError::Assertion(format!(
-                "invalid formula '{}' ({}) unexpectedly succeeded instead of reporting {:?}",
-                rec.formula, rec.label, rec.expected_kind
-            )));
-        };
-        if !rec.expected_kind.matches_error(err) {
-            return Err(StepError::Assertion(format!(
-                "invalid formula '{}' ({}) reported {:?}, expected {:?}",
-                rec.formula, rec.label, err, rec.expected_kind
-            )));
-        }
-        if err.to_string().trim().is_empty() {
-            return Err(StepError::Assertion(format!(
-                "invalid formula '{}' ({}) returned an empty diagnostic message",
-                rec.formula, rec.label
-            )));
-        }
-        if (rec.preserved_value_mm - rec.expected_preserved_mm).abs() > 1e-4 {
-            return Err(StepError::Assertion(format!(
-                "invalid formula '{}' corrupted stored value to {:.6} mm (expected {:.6} mm)",
-                rec.formula, rec.preserved_value_mm, rec.expected_preserved_mm
-            )));
-        }
+        let err = require_step!(
+            &rec.actual_error,
+            "invalid formula '{}' ({}) unexpectedly succeeded instead of reporting {:?}",
+            rec.formula,
+            rec.label,
+            rec.expected_kind
+        );
+        ensure_step!(
+            rec.expected_kind.matches_error(err),
+            "invalid formula '{}' ({}) reported {:?}, expected {:?}",
+            rec.formula,
+            rec.label,
+            err,
+            rec.expected_kind
+        );
+        ensure_step!(
+            !err.to_string().trim().is_empty(),
+            "invalid formula '{}' ({}) returned an empty diagnostic message",
+            rec.formula,
+            rec.label
+        );
+        ensure_approx_eq!(
+            rec.preserved_value_mm,
+            rec.expected_preserved_mm,
+            1e-4,
+            "invalid formula '{}' corrupted stored value to {:.6} mm (expected {:.6} mm)",
+            rec.formula,
+            rec.preserved_value_mm,
+            rec.expected_preserved_mm
+        );
     }
     Ok(())
 }
@@ -615,81 +569,68 @@ pub fn verify_invalid_math_diagnostics(
 /// and length (`in`) readouts and round-trip conversions without metric label leakage.
 pub fn verify_imperial_display_readouts(obs: &ImperialReadoutObservation) -> Result<(), StepError> {
     let exp_ipm = obs.raw_feed_mm_min / MM_PER_INCH;
-    if (obs.feed_ipm - exp_ipm).abs() > 1e-6
-        || (obs.feed_roundtrip_mm_min - obs.raw_feed_mm_min).abs() > 1e-6
-    {
-        return Err(StepError::Assertion(format!(
-            "imperial feed conversion mismatch: got {:.6} ipm (expected {exp_ipm:.6})",
-            obs.feed_ipm
-        )));
-    }
-    if !obs.feed_label.ends_with("ipm") || obs.feed_label.contains("mm/min") {
-        return Err(StepError::Assertion(format!(
-            "imperial feed readout '{}' must use 'ipm' and omit 'mm/min'",
-            obs.feed_label
-        )));
-    }
+    ensure_step!(
+        (obs.feed_ipm - exp_ipm).abs() <= 1e-6
+            && (obs.feed_roundtrip_mm_min - obs.raw_feed_mm_min).abs() <= 1e-6,
+        "imperial feed conversion mismatch: got {:.6} ipm (expected {exp_ipm:.6})",
+        obs.feed_ipm
+    );
+    ensure_step!(
+        obs.feed_label.ends_with("ipm") && !obs.feed_label.contains("mm/min"),
+        "imperial feed readout '{}' must use 'ipm' and omit 'mm/min'",
+        obs.feed_label
+    );
 
     let exp_sfm = obs.raw_surface_speed_m_min / METERS_PER_FOOT;
-    if (obs.surface_speed_sfm - exp_sfm).abs() > 1e-6
-        || (obs.surface_speed_roundtrip_m_min - obs.raw_surface_speed_m_min).abs() > 1e-6
-    {
-        return Err(StepError::Assertion(format!(
-            "imperial surface speed mismatch: got {:.6} SFM (expected {exp_sfm:.6})",
-            obs.surface_speed_sfm
-        )));
-    }
-    if !obs.surface_speed_label.ends_with("SFM") || obs.surface_speed_label.contains("m/min") {
-        return Err(StepError::Assertion(format!(
-            "imperial surface speed readout '{}' must use 'SFM' and omit 'm/min'",
-            obs.surface_speed_label
-        )));
-    }
+    ensure_step!(
+        (obs.surface_speed_sfm - exp_sfm).abs() <= 1e-6
+            && (obs.surface_speed_roundtrip_m_min - obs.raw_surface_speed_m_min).abs() <= 1e-6,
+        "imperial surface speed mismatch: got {:.6} SFM (expected {exp_sfm:.6})",
+        obs.surface_speed_sfm
+    );
+    ensure_step!(
+        obs.surface_speed_label.ends_with("SFM") && !obs.surface_speed_label.contains("m/min"),
+        "imperial surface speed readout '{}' must use 'SFM' and omit 'm/min'",
+        obs.surface_speed_label
+    );
 
     let exp_cl = obs.raw_chipload_mm_tooth / MM_PER_INCH;
-    if (obs.chipload_in_tooth - exp_cl).abs() > 1e-7
-        || (obs.chipload_roundtrip_mm - obs.raw_chipload_mm_tooth).abs() > 1e-7
-    {
-        return Err(StepError::Assertion(format!(
-            "imperial chipload mismatch: got {:.6} in/tooth (expected {exp_cl:.6})",
-            obs.chipload_in_tooth
-        )));
-    }
-    if !obs.chipload_label.ends_with("in/tooth") || obs.chipload_label.contains("mm/tooth") {
-        return Err(StepError::Assertion(format!(
-            "imperial chipload readout '{}' must use 'in/tooth' and omit 'mm/tooth'",
-            obs.chipload_label
-        )));
-    }
+    ensure_step!(
+        (obs.chipload_in_tooth - exp_cl).abs() <= 1e-7
+            && (obs.chipload_roundtrip_mm - obs.raw_chipload_mm_tooth).abs() <= 1e-7,
+        "imperial chipload mismatch: got {:.6} in/tooth (expected {exp_cl:.6})",
+        obs.chipload_in_tooth
+    );
+    ensure_step!(
+        obs.chipload_label.ends_with("in/tooth") && !obs.chipload_label.contains("mm/tooth"),
+        "imperial chipload readout '{}' must use 'in/tooth' and omit 'mm/tooth'",
+        obs.chipload_label
+    );
 
     let exp_area = obs.raw_area_mm2 / (MM_PER_INCH * MM_PER_INCH);
-    if (obs.area_in2 - exp_area).abs() > 1e-6
-        || (obs.area_roundtrip_mm2 - obs.raw_area_mm2).abs() > 1e-4
-    {
-        return Err(StepError::Assertion(format!(
-            "imperial area mismatch: got {:.6} in² (expected {exp_area:.6})",
-            obs.area_in2
-        )));
-    }
-    if !obs.area_label.ends_with("in²") || obs.area_label.contains("mm²") {
-        return Err(StepError::Assertion(format!(
-            "imperial area readout '{}' must use 'in²' and omit 'mm²'",
-            obs.area_label
-        )));
-    }
+    ensure_step!(
+        (obs.area_in2 - exp_area).abs() <= 1e-6
+            && (obs.area_roundtrip_mm2 - obs.raw_area_mm2).abs() <= 1e-4,
+        "imperial area mismatch: got {:.6} in² (expected {exp_area:.6})",
+        obs.area_in2
+    );
+    ensure_step!(
+        obs.area_label.ends_with("in²") && !obs.area_label.contains("mm²"),
+        "imperial area readout '{}' must use 'in²' and omit 'mm²'",
+        obs.area_label
+    );
 
-    if !obs.length_label.ends_with(" in") || obs.bare_number_label.trim().is_empty() {
-        return Err(StepError::Assertion(format!(
-            "imperial length labels invalid: '{}' / '{}'",
-            obs.length_label, obs.bare_number_label
-        )));
-    }
-    if obs.cycle_hms_label.split(':').count() != 3 || !obs.raw_cycle_sec.is_finite() {
-        return Err(StepError::Assertion(format!(
-            "invalid cycle time formatting '{}'",
-            obs.cycle_hms_label
-        )));
-    }
+    ensure_step!(
+        obs.length_label.ends_with(" in") && !obs.bare_number_label.trim().is_empty(),
+        "imperial length labels invalid: '{}' / '{}'",
+        obs.length_label,
+        obs.bare_number_label
+    );
+    ensure_step!(
+        obs.cycle_hms_label.split(':').count() == 3 && obs.raw_cycle_sec.is_finite(),
+        "invalid cycle time formatting '{}'",
+        obs.cycle_hms_label
+    );
     Ok(())
 }
 
@@ -708,11 +649,6 @@ fn then_invalid_math_diagnostics_reported_safely(world: &mut BddWorld) -> Result
 }
 
 fn then_imperial_display_formatters_exact(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .gui_state
-        .formula_p45
-        .imperial_readout
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imperial_readout".to_string()))?;
+    let obs = require_state!(world.gui_state.formula_p45.imperial_readout.as_ref());
     verify_imperial_display_readouts(obs)
 }

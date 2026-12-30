@@ -94,10 +94,7 @@ fn given_setup_with_distinct_tool_operations(world: &mut BddWorld) -> Result<(),
         ops.push(op);
     }
 
-    let setup = project
-        .setups
-        .get_mut(active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup = require_state!(project.setups.get_mut(active_setup_idx), "active setup");
     setup.operations = ops;
 
     drop(project);
@@ -117,22 +114,13 @@ fn when_attempt_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 pub(crate) fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let setup = project
-        .setups
-        .get(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup = require_state!(project.setups.get(world.active_setup_idx), "active setup");
 
     let profile = if let Some(custom) = world
         .mesh_features_vcarve
@@ -180,12 +168,11 @@ pub fn verify_atc_tool_change_sequences(
     files: &[PostOutputFile],
     expected_tools: &[u32],
 ) -> Result<(), StepError> {
-    if files.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "ATC post profile must emit a single multi-tool G-code file, got {} file(s)",
-            files.len()
-        )));
-    }
+    ensure_step!(
+        files.len() == 1,
+        "ATC post profile must emit a single multi-tool G-code file, got {} file(s)",
+        files.len()
+    );
     let content = &files[0].content;
 
     // Extract tool-change sequence from non-comment G-code lines (`T<n> M6` / `M6 T<n>` or adjacent `T<n>` then `M6`).
@@ -217,21 +204,19 @@ pub fn verify_atc_tool_change_sequences(
             pending_t = Some(t);
         }
         if line_has_m6 {
-            let Some(active_t) = line_t.or(pending_t) else {
-                return Err(StepError::Assertion(format!(
-                    "emitted M6 without a preceding/inline T<n> word on line: `{raw_line}`"
-                )));
-            };
+            let active_t = require_step!(
+                line_t.or(pending_t),
+                "emitted M6 without a preceding/inline T<n> word on line: `{raw_line}`"
+            );
             emitted_tools.push(active_t);
             pending_t = None;
         }
     }
 
-    if emitted_tools != expected_tools {
-        return Err(StepError::Assertion(format!(
-            "ATC M6 tool-change sequence {emitted_tools:?} does not match expected generated tool sequence {expected_tools:?}"
-        )));
-    }
+    ensure_step!(
+        emitted_tools == expected_tools,
+        "ATC M6 tool-change sequence {emitted_tools:?} does not match expected generated tool sequence {expected_tools:?}"
+    );
     Ok(())
 }
 
@@ -251,26 +236,15 @@ fn strip_gcode_comments(line: &str) -> String {
 }
 
 fn then_gcode_emits_valid_atc_tool_changes(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup = project
-        .setups
-        .get(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let setup = require_state!(project.setups.get(world.active_setup_idx), "active setup");
     let mut expected_tools = Vec::new();
     for op in &setup.operations {
         if op.suppressed {
             continue;
         }
-        let tid = op
-            .tool_id
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState(format!("tool_id on op '{}'", op.name)))?;
-        let tool = project
-            .tool(tid)
-            .ok_or_else(|| StepError::MissingState(format!("embedded tool '{tid}'")))?;
+        let tid = require_state!(op.tool_id.as_ref(), "tool_id on op '{}'", op.name);
+        let tool = require_state!(project.tool(tid), "embedded tool '{tid}'");
         expected_tools.push(tool.tool_number);
     }
     verify_atc_tool_change_sequences(&world.posted_files, &expected_tools)

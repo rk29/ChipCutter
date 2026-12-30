@@ -60,11 +60,13 @@ pub(super) fn given_3d_part_inside_cylindrical_stock(
 
 fn when_enable_rotary_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let [lx, ly, lz] = world.setups_state.part_size_xyz_mm;
-    let axis = world
-        .rng
-        .pick("rot_axis", &[RotaryAxisKind::XAxis, RotaryAxisKind::YAxis])
-        .copied()
-        .ok_or_else(|| StepError::Execution("empty rotary axis choices".to_string()))?;
+    let axis = require_exec!(
+        world
+            .rng
+            .pick("rot_axis", &[RotaryAxisKind::XAxis, RotaryAxisKind::YAxis])
+            .copied(),
+        "empty rotary axis choices"
+    );
     let mode = world
         .rng
         .pick(
@@ -87,9 +89,7 @@ fn when_enable_rotary_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let stock_dia = (ly.hypot(lz).max(lx.hypot(lz)) + 8.0).ceil();
     let stock_len = lx.max(ly) + 12.0;
 
-    let project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = require_state!(world.take_project_doc(), "project");
 
     let stock = StockConfig::FixedCylinder {
         axis: axis.to_stock_axis(),
@@ -155,41 +155,46 @@ pub fn verify_resolved_rotary_config(
     rot: &ResolvedRotaryConfig,
     exp: &RotaryExpectation,
 ) -> Result<(), StepError> {
-    if rot.axis != exp.axis || rot.axis_letter != exp.expected_letter {
-        return Err(StepError::Assertion(format!(
-            "rotary axis/letter mismatch: got ({:?}, {}), expected ({:?}, {})",
-            rot.axis, rot.axis_letter, exp.axis, exp.expected_letter
-        )));
-    }
-    if (rot.center_wcs - exp.expected_center_wcs).length() > 1e-5 {
-        return Err(StepError::Assertion(format!(
-            "rotary centerline {:?} != expected {:?}",
-            rot.center_wcs, exp.expected_center_wcs
-        )));
-    }
+    ensure_step!(
+        rot.axis == exp.axis && rot.axis_letter == exp.expected_letter,
+        "rotary axis/letter mismatch: got ({:?}, {}), expected ({:?}, {})",
+        rot.axis,
+        rot.axis_letter,
+        exp.axis,
+        exp.expected_letter
+    );
+    ensure_step!(
+        (rot.center_wcs - exp.expected_center_wcs).length() <= 1e-5,
+        "rotary centerline {:?} != expected {:?}",
+        rot.center_wcs,
+        exp.expected_center_wcs
+    );
     let expected_clr = rot.stock_outer_radius_mm + exp.clearance_radial_offset_mm;
-    if (rot.clearance_radius_mm - expected_clr).abs() > 1e-4
-        || rot.clearance_radius_mm <= rot.stock_outer_radius_mm
-    {
-        return Err(StepError::Assertion(format!(
-            "rotary clearance_radius_mm ({:.4}) != stock_outer_radius ({:.4}) + offset ({:.4})",
-            rot.clearance_radius_mm, rot.stock_outer_radius_mm, exp.clearance_radial_offset_mm
-        )));
-    }
+    ensure_step!(
+        (rot.clearance_radius_mm - expected_clr).abs() <= 1e-4
+            && rot.clearance_radius_mm > rot.stock_outer_radius_mm,
+        "rotary clearance_radius_mm ({:.4}) != stock_outer_radius ({:.4}) + offset ({:.4})",
+        rot.clearance_radius_mm,
+        rot.stock_outer_radius_mm,
+        exp.clearance_radial_offset_mm
+    );
     let actual_chuck_len = rot.chuck_u_max - rot.chuck_u_min;
-    if (actual_chuck_len - exp.chuck_length_mm).abs() > 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "chuck axial length {actual_chuck_len:.4} mm != expected {:.4} mm",
-            exp.chuck_length_mm
-        )));
-    }
+    ensure_approx_eq!(
+        actual_chuck_len,
+        exp.chuck_length_mm,
+        1e-4,
+        "chuck axial length {actual_chuck_len:.4} mm != expected {:.4} mm",
+        exp.chuck_length_mm
+    );
     if exp.chuck_end_positive {
-        if (rot.chuck_u_min - rot.stock_u_max).abs() > 1e-4 {
-            return Err(StepError::Assertion(format!(
-                "positive-end chuck_u_min ({:.4}) != stock_u_max ({:.4})",
-                rot.chuck_u_min, rot.stock_u_max
-            )));
-        }
+        ensure_approx_eq!(
+            rot.chuck_u_min,
+            rot.stock_u_max,
+            1e-4,
+            "positive-end chuck_u_min ({:.4}) != stock_u_max ({:.4})",
+            rot.chuck_u_min,
+            rot.stock_u_max
+        );
     } else if (rot.chuck_u_max - rot.stock_u_min).abs() > 1e-4 {
         return Err(StepError::Assertion(format!(
             "negative-end chuck_u_max ({:.4}) != stock_u_min ({:.4})",
@@ -197,60 +202,52 @@ pub fn verify_resolved_rotary_config(
         )));
     }
     let min_expected_chuck_r = (0.5 * exp.chuck_diameter_mm).max(rot.stock_outer_radius_mm);
-    if (rot.chuck_radius_mm - min_expected_chuck_r).abs() > 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "chuck_radius_mm ({:.4}) != expected ({min_expected_chuck_r:.4})",
-            rot.chuck_radius_mm
-        )));
-    }
+    ensure_approx_eq!(
+        rot.chuck_radius_mm,
+        min_expected_chuck_r,
+        1e-4,
+        "chuck_radius_mm ({:.4}) != expected ({min_expected_chuck_r:.4})",
+        rot.chuck_radius_mm
+    );
     Ok(())
 }
 
 fn then_rotary_setup_establishes_centerline_clearance_and_chuck(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let exp = world
-        .setups_state
-        .rotary_expected
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_expected".to_string()))?
-        .clone();
+    let exp = require_state!(world.setups_state.rotary_expected.as_ref()).clone();
     let insp = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
         .map_err(|e| StepError::Assertion(format!("rotary query_setup_inspection failed: {e}")))?;
-    let rot = insp
-        .rotary
-        .as_ref()
-        .ok_or_else(|| StepError::Assertion("SetupInspectionReport.rotary is None".to_string()))?;
-    if rot.axis != exp.axis {
-        return Err(StepError::Assertion(format!(
-            "rotary axis mismatch: got {:?}, expected {:?}",
-            rot.axis, exp.axis
-        )));
-    }
+    let rot = require_step!(insp.rotary.as_ref(), "SetupInspectionReport.rotary is None");
+    ensure_step!(
+        rot.axis == exp.axis,
+        "rotary axis mismatch: got {:?}, expected {:?}",
+        rot.axis,
+        exp.axis
+    );
     let center = chip_math::DVec3::from_array(rot.center_wcs);
-    if (center - exp.expected_center_wcs).length() > 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "rotary centerline {center:?} != expected {:?}",
-            exp.expected_center_wcs
-        )));
-    }
+    ensure_step!(
+        (center - exp.expected_center_wcs).length() <= 1e-4,
+        "rotary centerline {center:?} != expected {:?}",
+        exp.expected_center_wcs
+    );
     let expected_clr = rot.stock_outer_radius_mm + exp.clearance_radial_offset_mm;
-    if (rot.clearance_radius_mm - expected_clr).abs() > 1e-3
-        || rot.clearance_radius_mm <= rot.stock_outer_radius_mm
-    {
-        return Err(StepError::Assertion(format!(
-            "rotary clearance_radius_mm ({:.4}) != stock_outer_radius ({:.4}) + offset ({:.4})",
-            rot.clearance_radius_mm, rot.stock_outer_radius_mm, exp.clearance_radial_offset_mm
-        )));
-    }
+    ensure_step!(
+        (rot.clearance_radius_mm - expected_clr).abs() <= 1e-3
+            && rot.clearance_radius_mm > rot.stock_outer_radius_mm,
+        "rotary clearance_radius_mm ({:.4}) != stock_outer_radius ({:.4}) + offset ({:.4})",
+        rot.clearance_radius_mm,
+        rot.stock_outer_radius_mm,
+        exp.clearance_radial_offset_mm
+    );
     if exp.chuck_end_positive {
-        if rot.chuck_guard_u_mm > rot.stock_u_max + 1e-3 {
-            return Err(StepError::Assertion(format!(
-                "positive-end chuck guard ({:.4}) exceeds stock_u_max ({:.4})",
-                rot.chuck_guard_u_mm, rot.stock_u_max
-            )));
-        }
+        ensure_step!(
+            rot.chuck_guard_u_mm <= rot.stock_u_max + 1e-3,
+            "positive-end chuck guard ({:.4}) exceeds stock_u_max ({:.4})",
+            rot.chuck_guard_u_mm,
+            rot.stock_u_max
+        );
     } else if rot.chuck_guard_u_mm < rot.stock_u_min - 1e-3 {
         return Err(StepError::Assertion(format!(
             "negative-end chuck guard ({:.4}) below stock_u_min ({:.4})",
@@ -287,11 +284,7 @@ fn when_assign_rotary_op_to_3axis_setup(world: &mut BddWorld) -> Result<(), Step
 pub(super) fn then_validation_fails_with_rotary_requirement_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_validation_report_has_error_matching(
         report,
         &["4th-axis rotary", "rotary"],

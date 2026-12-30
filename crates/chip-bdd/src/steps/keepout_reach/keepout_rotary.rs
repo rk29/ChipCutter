@@ -50,30 +50,26 @@ pub fn verify_rotary_axial_keepout_band_report(
     excluded_half_x_mm: f64,
     safe_retract_z_min_mm: f64,
 ) -> Result<(), StepError> {
-    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "{label}: emitted zero cutting segments"
-        )));
-    }
+    ensure_step!(
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+        "{label}: emitted zero cutting segments"
+    );
     let min_x = rep.cutting_bounds_min_wcs[0];
     let max_x = rep.cutting_bounds_max_wcs[0];
     let tol_x = excluded_half_x_mm - 0.05;
-    if min_x > -tol_x || max_x < tol_x {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected cuts on both sides of keep-out band ±{excluded_half_x_mm:.2}, got cutting X [{min_x:.2}, {max_x:.2}]"
-        )));
-    }
-    if rep.summary.rapid_move_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected safe radial rapid retracts across excluded axial band, got 0 rapid moves"
-        )));
-    }
-    if rep.rapid_bounds_max_wcs[2] < safe_retract_z_min_mm {
-        return Err(StepError::Assertion(format!(
-            "{label}: rapid radial retract max Z ({:.2} mm) fell below safe retract Z {safe_retract_z_min_mm:.2} mm",
-            rep.rapid_bounds_max_wcs[2]
-        )));
-    }
+    ensure_step!(
+        min_x <= -tol_x && max_x >= tol_x,
+        "{label}: expected cuts on both sides of keep-out band ±{excluded_half_x_mm:.2}, got cutting X [{min_x:.2}, {max_x:.2}]"
+    );
+    ensure_step!(
+        rep.summary.rapid_move_count != 0,
+        "{label}: expected safe radial rapid retracts across excluded axial band, got 0 rapid moves"
+    );
+    ensure_step!(
+        rep.rapid_bounds_max_wcs[2] >= safe_retract_z_min_mm,
+        "{label}: rapid radial retract max Z ({:.2} mm) fell below safe retract Z {safe_retract_z_min_mm:.2} mm",
+        rep.rapid_bounds_max_wcs[2]
+    );
     if let Some(min_ko) = rep.min_keepout_clearance_xy_mm
         && min_ko < -0.05
     {
@@ -89,11 +85,7 @@ fn then_single_rotary_axial_keepout_splits_with_safe_retracts(
     op: RotaryKeepoutOpKind,
 ) -> Result<(), StepError> {
     let (excluded_half_x_mm, safe_retract_z_min_mm) = {
-        let st = world
-            .keepout_reach
-            .rotary_axial_keepout
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("rotary_axial_keepout".to_string()))?;
+        let st = require_state!(world.keepout_reach.rotary_axial_keepout.as_ref());
         (st.excluded_half_x_mm, st.safe_retract_z_min_mm)
     };
 
@@ -121,11 +113,10 @@ fn then_single_rotary_axial_keepout_splits_with_safe_retracts(
         safe_retract_z_min_mm,
     )?;
 
-    if world.driver_sim_results.is_empty() {
-        return Err(StepError::Assertion(
-            "expected completed rotary stock simulation result".to_string(),
-        ));
-    }
+    ensure_step!(
+        !world.driver_sim_results.is_empty(),
+        "expected completed rotary stock simulation result"
+    );
     Ok(())
 }
 
@@ -185,51 +176,42 @@ fn given_indexed_facing_op_at_angle_with_fixture_avoidance(
 }
 
 fn then_indexed_active_face_excludes_fixture(world: &mut BddWorld) -> Result<(), StepError> {
-    let min_clearance_mm = world
-        .keepout_reach
-        .indexed_fixture_avoid
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("indexed_fixture_avoid".to_string()))?
-        .min_clearance_mm;
+    let min_clearance_mm =
+        require_state!(world.keepout_reach.indexed_fixture_avoid.as_ref()).min_clearance_mm;
 
     let rep = world
         .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, true))?
         .map_err(|e| StepError::Assertion(format!("Indexed A=0° toolpath inspect failed: {e}")))?;
-    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-        return Err(StepError::Assertion(
-            "Indexed A=0° emitted zero cutting segments".to_string(),
-        ));
-    }
-    let min_fix_xy = rep.min_fixture_clearance_xy_mm.ok_or_else(|| {
-        StepError::Assertion(
-            "Indexed A=0° missing min_fixture_clearance_xy_mm for top-side fixture".to_string(),
-        )
-    })?;
+    ensure_step!(
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+        "Indexed A=0° emitted zero cutting segments"
+    );
+    let min_fix_xy = require_step!(
+        rep.min_fixture_clearance_xy_mm,
+        "Indexed A=0° missing min_fixture_clearance_xy_mm for top-side fixture"
+    );
     // `min_fixture_clearance_xy_mm` already subtracts tool_radius_mm (3.0 mm for 6 mm endmill).
     let expected_edge_clr = (min_clearance_mm - 3.0).max(0.0);
     world.record_observation(
         "indexed_a0.min_fixture_clearance_xy_mm",
         format!("{min_fix_xy:.3} (expected >= {expected_edge_clr:.3})"),
     );
-    if min_fix_xy < expected_edge_clr {
-        return Err(StepError::Assertion(format!(
-            "Indexed A=0° fixture XY clearance {min_fix_xy:.3} mm fell below required {expected_edge_clr:.3} mm"
-        )));
-    }
+    ensure_step!(
+        min_fix_xy >= expected_edge_clr,
+        "Indexed A=0° fixture XY clearance {min_fix_xy:.3} mm fell below required {expected_edge_clr:.3} mm"
+    );
     Ok(())
 }
 
 fn then_indexed_opposite_face_unobstructed(world: &mut BddWorld) -> Result<(), StepError> {
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, true))?
-        .map_err(|e| {
-            StepError::Assertion(format!("Indexed A=180° toolpath inspect failed: {e}"))
-        })?;
-    if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-        return Err(StepError::Assertion(
-            "Indexed A=180° emitted zero cutting segments".to_string(),
-        ));
-    }
+    let rep = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_toolpath_inspection(env, 0, 0, true))?,
+        "Indexed A=180° toolpath inspect failed"
+    );
+    ensure_step!(
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+        "Indexed A=180° emitted zero cutting segments"
+    );
     let cmin = rep.cutting_bounds_min_wcs;
     let cmax = rep.cutting_bounds_max_wcs;
     world.record_observation(
@@ -244,12 +226,14 @@ fn then_indexed_opposite_face_unobstructed(world: &mut BddWorld) -> Result<(), S
             rep.min_fixture_clearance_z_mm
         ),
     );
-    if cmin[0] > -3.0 || cmax[0] < 3.0 || cmin[1] > -3.0 || cmax[1] < 3.0 {
-        return Err(StepError::Assertion(format!(
-            "Indexed A=180° rotated top fixture underneath workpiece, so center should be machined (got X=[{:.2}, {:.2}], Y=[{:.2}, {:.2}])",
-            cmin[0], cmax[0], cmin[1], cmax[1]
-        )));
-    }
+    ensure_step!(
+        cmin[0] <= -3.0 && cmax[0] >= 3.0 && cmin[1] <= -3.0 && cmax[1] >= 3.0,
+        "Indexed A=180° rotated top fixture underneath workpiece, so center should be machined (got X=[{:.2}, {:.2}], Y=[{:.2}, {:.2}])",
+        cmin[0],
+        cmax[0],
+        cmin[1],
+        cmax[1]
+    );
     Ok(())
 }
 

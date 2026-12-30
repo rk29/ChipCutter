@@ -79,14 +79,8 @@ pub fn register(reg: &mut StepRegistry) {
 }
 
 fn given_baseline_setup_sim_without_surface_finish(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -145,11 +139,10 @@ fn then_reports_finite_surface_speed_and_finish_metrics(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let rep = query_surface_finish_report(world)?;
-    if rep.analyzed_vertex_count == 0 {
-        return Err(StepError::Assertion(
-            "surface_finish_report analyzed 0 machined vertices".to_string(),
-        ));
-    }
+    ensure_step!(
+        rep.analyzed_vertex_count != 0,
+        "surface_finish_report analyzed 0 machined vertices"
+    );
     for (label, v) in [
         ("min_vc_m_min", rep.min_vc_m_min),
         ("median_vc_m_min", rep.median_vc_m_min),
@@ -160,56 +153,56 @@ fn then_reports_finite_surface_speed_and_finish_metrics(
         ("p95_estimated_cusp_um", rep.p95_estimated_cusp_um),
         ("estimated_finish_score", rep.estimated_finish_score),
     ] {
-        if !v.is_finite() || v < 0.0 {
-            return Err(StepError::Assertion(format!(
-                "surface_finish_report.{label} is invalid: {v}"
-            )));
-        }
+        ensure_step!(
+            v.is_finite() && v >= 0.0,
+            "surface_finish_report.{label} is invalid: {v}"
+        );
     }
-    if !(rep.min_vc_m_min <= rep.median_vc_m_min + 1e-9
-        && rep.median_vc_m_min <= rep.p95_vc_m_min + 1e-9
-        && rep.p95_vc_m_min <= rep.max_vc_m_min + 1e-9)
-    {
-        return Err(StepError::Assertion(format!(
-            "Vc quantiles not monotonic: min={} med={} p95={} max={}",
-            rep.min_vc_m_min, rep.median_vc_m_min, rep.p95_vc_m_min, rep.max_vc_m_min
-        )));
-    }
-    if rep.rubbing_area_pct > 100.0 + 1e-6 || rep.estimated_finish_score > 1.0 + 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "percentages/score out of bounds: rubbing={}%, finish_score={}",
-            rep.rubbing_area_pct, rep.estimated_finish_score
-        )));
-    }
-    if rep.per_operation.is_empty() {
-        return Err(StepError::Assertion(
-            "surface_finish_report.per_operation is empty".to_string(),
-        ));
-    }
+    ensure_step!(
+        rep.min_vc_m_min <= rep.median_vc_m_min + 1e-9
+            && rep.median_vc_m_min <= rep.p95_vc_m_min + 1e-9
+            && rep.p95_vc_m_min <= rep.max_vc_m_min + 1e-9,
+        "Vc quantiles not monotonic: min={} med={} p95={} max={}",
+        rep.min_vc_m_min,
+        rep.median_vc_m_min,
+        rep.p95_vc_m_min,
+        rep.max_vc_m_min
+    );
+    ensure_step!(
+        rep.rubbing_area_pct <= 100.0 + 1e-6 && rep.estimated_finish_score <= 1.0 + 1e-6,
+        "percentages/score out of bounds: rubbing={}%, finish_score={}",
+        rep.rubbing_area_pct,
+        rep.estimated_finish_score
+    );
+    ensure_step!(
+        !rep.per_operation.is_empty(),
+        "surface_finish_report.per_operation is empty"
+    );
     Ok(())
 }
 
 fn then_flags_low_speed_center_tip_rubbing(world: &mut BddWorld) -> Result<(), StepError> {
     let rep = query_surface_finish_report(world)?;
     let rub_threshold = 0.25 * rep.material_recommended_vc_range_m_min.0;
-    if rep.rubbing_area_pct <= 0.0 {
-        return Err(StepError::Assertion(format!(
-            "expected positive ball-nose center-tip rubbing_area_pct on curved dome apex, got {:.3}% (min_vc={:.2} m/min, threshold={:.2} m/min)",
-            rep.rubbing_area_pct, rep.min_vc_m_min, rub_threshold
-        )));
-    }
-    if rep.min_vc_m_min >= rub_threshold {
-        return Err(StepError::Assertion(format!(
-            "expected low-speed center-tip contact below {:.2} m/min, got min_vc={:.2} m/min",
-            rub_threshold, rep.min_vc_m_min
-        )));
-    }
-    if rep.max_vc_m_min <= rep.min_vc_m_min + 1.0 {
-        return Err(StepError::Assertion(format!(
-            "expected curved dome flanks to reach higher effective cutting speed than shallow apex (min_vc={:.2}, max_vc={:.2})",
-            rep.min_vc_m_min, rep.max_vc_m_min
-        )));
-    }
+    ensure_step!(
+        rep.rubbing_area_pct > 0.0,
+        "expected positive ball-nose center-tip rubbing_area_pct on curved dome apex, got {:.3}% (min_vc={:.2} m/min, threshold={:.2} m/min)",
+        rep.rubbing_area_pct,
+        rep.min_vc_m_min,
+        rub_threshold
+    );
+    ensure_step!(
+        rep.min_vc_m_min < rub_threshold,
+        "expected low-speed center-tip contact below {:.2} m/min, got min_vc={:.2} m/min",
+        rub_threshold,
+        rep.min_vc_m_min
+    );
+    ensure_step!(
+        rep.max_vc_m_min > rep.min_vc_m_min + 1.0,
+        "expected curved dome flanks to reach higher effective cutting speed than shallow apex (min_vc={:.2}, max_vc={:.2})",
+        rep.min_vc_m_min,
+        rep.max_vc_m_min
+    );
     Ok(())
 }
 
@@ -217,27 +210,23 @@ fn then_flags_low_speed_center_tip_rubbing(world: &mut BddWorld) -> Result<(), S
 pub fn verify_combined_rotary_surface_velocity(
     rep: &chip_sim::SurfaceFinishReport,
 ) -> Result<(), StepError> {
-    if rep.analyzed_vertex_count == 0 {
-        return Err(StepError::Assertion(
-            "rotary surface_finish_report analyzed 0 vertices".to_string(),
-        ));
-    }
-    if !rep.median_surface_feed_mm_min.is_finite() || rep.median_surface_feed_mm_min <= 0.0 {
-        return Err(StepError::Assertion(format!(
-            "expected positive combined rotary surface velocity, got median={} mm/min",
-            rep.median_surface_feed_mm_min
-        )));
-    }
-    if !(rep.min_surface_feed_mm_min <= rep.median_surface_feed_mm_min + 1e-9
-        && rep.median_surface_feed_mm_min <= rep.max_surface_feed_mm_min + 1e-9)
-    {
-        return Err(StepError::Assertion(format!(
-            "surface feed quantiles not monotonic: min={} med={} max={}",
-            rep.min_surface_feed_mm_min,
-            rep.median_surface_feed_mm_min,
-            rep.max_surface_feed_mm_min
-        )));
-    }
+    ensure_step!(
+        rep.analyzed_vertex_count != 0,
+        "rotary surface_finish_report analyzed 0 vertices"
+    );
+    ensure_step!(
+        rep.median_surface_feed_mm_min.is_finite() && rep.median_surface_feed_mm_min > 0.0,
+        "expected positive combined rotary surface velocity, got median={} mm/min",
+        rep.median_surface_feed_mm_min
+    );
+    ensure_step!(
+        rep.min_surface_feed_mm_min <= rep.median_surface_feed_mm_min + 1e-9
+            && rep.median_surface_feed_mm_min <= rep.max_surface_feed_mm_min + 1e-9,
+        "surface feed quantiles not monotonic: min={} med={} max={}",
+        rep.min_surface_feed_mm_min,
+        rep.median_surface_feed_mm_min,
+        rep.max_surface_feed_mm_min
+    );
     Ok(())
 }
 
@@ -245,18 +234,16 @@ pub fn verify_combined_rotary_surface_velocity(
 pub fn verify_rotary_dwell_and_speed_spikes(
     rep: &chip_sim::SurfaceFinishReport,
 ) -> Result<(), StepError> {
-    if !rep.dwell_area_pct.is_finite() || !(0.0..=100.0).contains(&rep.dwell_area_pct) {
-        return Err(StepError::Assertion(format!(
-            "dwell_area_pct out of range: {}",
-            rep.dwell_area_pct
-        )));
-    }
-    if !rep.speed_spike_area_pct.is_finite() || !(0.0..=100.0).contains(&rep.speed_spike_area_pct) {
-        return Err(StepError::Assertion(format!(
-            "speed_spike_area_pct out of range: {}",
-            rep.speed_spike_area_pct
-        )));
-    }
+    ensure_step!(
+        rep.dwell_area_pct.is_finite() && (0.0..=100.0).contains(&rep.dwell_area_pct),
+        "dwell_area_pct out of range: {}",
+        rep.dwell_area_pct
+    );
+    ensure_step!(
+        rep.speed_spike_area_pct.is_finite() && (0.0..=100.0).contains(&rep.speed_spike_area_pct),
+        "speed_spike_area_pct out of range: {}",
+        rep.speed_spike_area_pct
+    );
     Ok(())
 }
 
@@ -275,18 +262,14 @@ pub fn verify_remaining_stock_metrology_matches(
     base: &crate::driver::DriverSimResult,
     rerun: &crate::driver::DriverSimResult,
 ) -> Result<(), StepError> {
-    if base.surface_finish_report.is_some() {
-        return Err(StepError::Assertion(
-            "baseline simulation without --surface-finish unexpectedly produced surface_finish_report"
-                .to_string(),
-        ));
-    }
-    if rerun.surface_finish_report.is_none() {
-        return Err(StepError::Assertion(
-            "re-run simulation with surface finish enabled did not emit surface_finish_report"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        !base.surface_finish_report.is_some(),
+        "baseline simulation without --surface-finish unexpectedly produced surface_finish_report"
+    );
+    ensure_step!(
+        !rerun.surface_finish_report.is_none(),
+        "re-run simulation with surface finish enabled did not emit surface_finish_report"
+    );
 
     for (label, a, b) in [
         (
@@ -305,11 +288,12 @@ pub fn verify_remaining_stock_metrology_matches(
             rerun.removed_volume_mm3,
         ),
     ] {
-        if (a - b).abs() > 1e-9 {
-            return Err(StepError::Assertion(format!(
-                "{label} drifted when surface finish analysis was enabled: baseline={a} vs rerun={b}"
-            )));
-        }
+        ensure_approx_eq!(
+            a,
+            b,
+            1e-9,
+            "{label} drifted when surface finish analysis was enabled: baseline={a} vs rerun={b}"
+        );
     }
 
     match (&base.error_report, &rerun.error_report) {
@@ -342,11 +326,12 @@ pub fn verify_remaining_stock_metrology_matches(
                 ("max_excess_mm", ea.max_excess_mm, eb.max_excess_mm),
                 ("max_gouge_mm", ea.max_gouge_mm, eb.max_gouge_mm),
             ] {
-                if (a - b).abs() > 1e-9 {
-                    return Err(StepError::Assertion(format!(
-                        "StockErrorReport.{label} drifted: baseline={a} vs rerun={b}"
-                    )));
-                }
+                ensure_approx_eq!(
+                    a,
+                    b,
+                    1e-9,
+                    "StockErrorReport.{label} drifted: baseline={a} vs rerun={b}"
+                );
             }
         }
         (None, None) => {}
@@ -366,49 +351,38 @@ pub fn verify_collision_diagnostics_match(
     base: &crate::driver::DriverSimResult,
     rerun: &crate::driver::DriverSimResult,
 ) -> Result<(), StepError> {
-    if base.critical_error_count != rerun.critical_error_count
-        || base.warning_count != rerun.warning_count
-        || base.diagnostics != rerun.diagnostics
-    {
-        return Err(StepError::Assertion(format!(
-            "collision/verification diagnostics differed: baseline={:?} vs rerun={:?}",
-            base.diagnostics, rerun.diagnostics
-        )));
-    }
+    ensure_step!(
+        base.critical_error_count == rerun.critical_error_count
+            && base.warning_count == rerun.warning_count
+            && base.diagnostics == rerun.diagnostics,
+        "collision/verification diagnostics differed: baseline={:?} vs rerun={:?}",
+        base.diagnostics,
+        rerun.diagnostics
+    );
     Ok(())
 }
 
 fn then_remaining_stock_metrology_matches_identically(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let base = world
-        .simulation
-        .baseline_sim_without_surface_finish
-        .as_ref()
-        .ok_or_else(|| {
-            StepError::MissingState("baseline_sim_without_surface_finish".to_string())
-        })?;
-    let rerun = world
-        .simulation
-        .surface_finish_rerun_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("surface_finish_rerun_sim".to_string()))?;
+    let base = require_state!(
+        world
+            .simulation
+            .baseline_sim_without_surface_finish
+            .as_ref()
+    );
+    let rerun = require_state!(world.simulation.surface_finish_rerun_sim.as_ref());
     verify_remaining_stock_metrology_matches(base, rerun)
 }
 
 fn then_collision_diagnostics_match_identically(world: &mut BddWorld) -> Result<(), StepError> {
-    let base = world
-        .simulation
-        .baseline_sim_without_surface_finish
-        .as_ref()
-        .ok_or_else(|| {
-            StepError::MissingState("baseline_sim_without_surface_finish".to_string())
-        })?;
-    let rerun = world
-        .simulation
-        .surface_finish_rerun_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("surface_finish_rerun_sim".to_string()))?;
+    let base = require_state!(
+        world
+            .simulation
+            .baseline_sim_without_surface_finish
+            .as_ref()
+    );
+    let rerun = require_state!(world.simulation.surface_finish_rerun_sim.as_ref());
     verify_collision_diagnostics_match(base, rerun)
 }
 
@@ -460,14 +434,9 @@ fn given_completed_stock_simulation_result(world: &mut BddWorld) -> Result<(), S
         },
         None,
     )?;
-    let mut project = world
-        .take_project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut project = require_state!(world.take_project_doc(), "project");
     project.display_units = display_unit;
-    let cad_doc = world
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let cad_doc = require_state!(world.cad_doc.clone(), "cad_doc");
     let model_ref = world
         .primary_model_bytes
         .as_ref()
@@ -509,11 +478,7 @@ fn given_completed_stock_simulation_result(world: &mut BddWorld) -> Result<(), S
     })
     .map_err(|e| StepError::Execution(format!("viewport heatmap setup simulation failed: {e}")))?;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("gui_state.app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "gui_state.app");
     app.install_headless_scene(project, Arc::new(cad_doc), world.cad_revision, cache, 0);
     app.sim_panel_mut()
         .install_headless_result(0, Arc::new(sim));
@@ -535,17 +500,8 @@ fn when_switch_viewport_stock_heatmap_mode(
     world: &mut BddWorld,
     mode: ViewportHeatmapMode,
 ) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("gui_state.app_ctx".to_string()))?
-        .clone();
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("gui_state.app".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.as_ref(), "gui_state.app_ctx").clone();
+    let app = require_state!(world.gui_state.app.as_mut(), "gui_state.app");
 
     let target_mode = to_display_mode(mode);
     let vp_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 560.0));
@@ -602,12 +558,11 @@ pub fn verify_single_viewport_heatmap_mode(
     unit: DisplayUnit,
     mode: ViewportHeatmapMode,
 ) -> Result<(), StepError> {
-    if obs.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected at least 2 consecutive frames for heatmap mode {mode:?}, got {}",
-            obs.len()
-        )));
-    }
+    ensure_step!(
+        obs.len() >= 2,
+        "expected at least 2 consecutive frames for heatmap mode {mode:?}, got {}",
+        obs.len()
+    );
     let expected_mode = to_display_mode(mode);
     let expected_speed_unit = unit.surface_speed_suffix();
     let expected_cusp_unit = match unit {
@@ -617,30 +572,27 @@ pub fn verify_single_viewport_heatmap_mode(
 
     let mut base_rect: Option<egui::Rect> = None;
     for (idx, o) in obs.iter().enumerate() {
-        if o.active_mode != expected_mode {
-            return Err(StepError::Assertion(format!(
-                "frame {idx}: expected active display mode {:?}, got {:?}",
-                expected_mode, o.active_mode
-            )));
-        }
-        if !o.has_stock_visual {
-            return Err(StepError::Assertion(format!(
-                "frame {idx} ({:?}): viewport stock render source missing after mode switch",
-                expected_mode
-            )));
-        }
-        let legend = o.legend.as_ref().ok_or_else(|| {
-            StepError::Assertion(format!(
-                "frame {idx} ({:?}): active_sim_heatmap_legend returned None",
-                expected_mode
-            ))
-        })?;
-        let rect = o.painted_rect.ok_or_else(|| {
-            StepError::Assertion(format!(
-                "frame {idx} ({:?}): viewport heatmap legend pill did not paint",
-                expected_mode
-            ))
-        })?;
+        ensure_step!(
+            o.active_mode == expected_mode,
+            "frame {idx}: expected active display mode {:?}, got {:?}",
+            expected_mode,
+            o.active_mode
+        );
+        ensure_step!(
+            o.has_stock_visual,
+            "frame {idx} ({:?}): viewport stock render source missing after mode switch",
+            expected_mode
+        );
+        let legend = require_step!(
+            o.legend.as_ref(),
+            "frame {idx} ({:?}): active_sim_heatmap_legend returned None",
+            expected_mode
+        );
+        let rect = require_step!(
+            o.painted_rect,
+            "frame {idx} ({:?}): viewport heatmap legend pill did not paint",
+            expected_mode
+        );
 
         let (expected_title, expected_unit) = match expected_mode {
             SimStockDisplayMode::ErrorHeatmap => ("Error Deviation Heatmap", unit.suffix()),
@@ -657,47 +609,39 @@ pub fn verify_single_viewport_heatmap_mode(
             }
         };
 
-        if legend.title != expected_title {
-            return Err(StepError::Assertion(format!(
-                "frame {idx}: legend title mismatch: expected '{expected_title}', got '{}'",
-                legend.title
-            )));
-        }
-        if legend.unit_label != expected_unit {
-            return Err(StepError::Assertion(format!(
-                "frame {idx}: legend unit mismatch: expected '{expected_unit}', got '{}'",
-                legend.unit_label
-            )));
-        }
-        if !o
-            .rendered_texts
-            .iter()
-            .any(|txt| txt.contains(expected_title))
-        {
-            return Err(StepError::Assertion(format!(
-                "frame {idx}: rendered viewport shapes missing legend title '{expected_title}'"
-            )));
-        }
-        if expected_mode.is_surface_analysis_heatmap()
-            && (!o.has_surface_finish_report || o.analyzed_vertex_count == 0)
-        {
-            return Err(StepError::Assertion(format!(
-                "frame {idx} ({:?}): expected populated SurfaceFinishReport with >0 analyzed vertices",
-                expected_mode
-            )));
-        }
+        ensure_step!(
+            legend.title == expected_title,
+            "frame {idx}: legend title mismatch: expected '{expected_title}', got '{}'",
+            legend.title
+        );
+        ensure_step!(
+            legend.unit_label == expected_unit,
+            "frame {idx}: legend unit mismatch: expected '{expected_unit}', got '{}'",
+            legend.unit_label
+        );
+        ensure_step!(
+            o.rendered_texts
+                .iter()
+                .any(|txt| txt.contains(expected_title)),
+            "frame {idx}: rendered viewport shapes missing legend title '{expected_title}'"
+        );
+        ensure_step!(
+            !(expected_mode.is_surface_analysis_heatmap()
+                && (!o.has_surface_finish_report || o.analyzed_vertex_count == 0)),
+            "frame {idx} ({:?}): expected populated SurfaceFinishReport with >0 analyzed vertices",
+            expected_mode
+        );
 
         if let Some(base) = base_rect {
             let dx = (rect.min.x - base.min.x).abs();
             let dy = (rect.min.y - base.min.y).abs();
             let dw = (rect.width() - base.width()).abs();
             let dh = (rect.height() - base.height()).abs();
-            if dx > 1.0 || dy > 1.0 || dw > 1.0 || dh > 1.0 {
-                return Err(StepError::Assertion(format!(
-                    "frame {idx} ({:?}): viewport legend pill drifted dx={dx:.2} dy={dy:.2} dw={dw:.2} dh={dh:.2} (limit <= 1.0 px)",
-                    expected_mode
-                )));
-            }
+            ensure_step!(
+                dx <= 1.0 && dy <= 1.0 && dw <= 1.0 && dh <= 1.0,
+                "frame {idx} ({:?}): viewport legend pill drifted dx={dx:.2} dy={dy:.2} dw={dw:.2} dh={dh:.2} (limit <= 1.0 px)",
+                expected_mode
+            );
         } else {
             base_rect = Some(rect);
         }

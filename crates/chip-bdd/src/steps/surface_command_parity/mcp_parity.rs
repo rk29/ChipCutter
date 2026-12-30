@@ -83,11 +83,7 @@ fn then_mcp_fixture_clearance_matches(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected = args.var_num("clearance")?;
-    let obs = world
-        .surface_command_parity
-        .mcp_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 mcp_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.mcp_obs.as_ref(), "p60 mcp_obs");
     verify_mcp_fixture_clearance_matches(obs, expected)
 }
 
@@ -98,11 +94,12 @@ pub(crate) fn verify_mcp_fixture_clearance_matches(
     let actual = obs
         .fixture_clearance_mm
         .ok_or_else(|| StepError::Assertion("fixture clearance missing from MCP output".into()))?;
-    if (actual - expected_mm).abs() > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "expected fixture clearance {expected_mm:.3} mm, got {actual:.3} mm"
-        )));
-    }
+    ensure_approx_eq!(
+        actual,
+        expected_mm,
+        1e-3,
+        "expected fixture clearance {expected_mm:.3} mm, got {actual:.3} mm"
+    );
     Ok(())
 }
 
@@ -117,11 +114,7 @@ fn when_mcp_attach_imported_fixture_default(world: &mut BddWorld) -> Result<(), 
 }
 
 fn then_mcp_imported_fixture_clearance_1mm(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .mcp_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 mcp_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.mcp_obs.as_ref(), "p60 mcp_obs");
     verify_mcp_fixture_clearance_matches(obs, 1.0)
 }
 
@@ -148,30 +141,22 @@ fn when_mcp_build_carryover_custom_post(world: &mut BddWorld) -> Result<(), Step
 }
 
 fn then_mcp_carryover_build_passed(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .mcp_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 mcp_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.mcp_obs.as_ref(), "p60 mcp_obs");
     verify_mcp_carryover_build_passed(obs)
 }
 
 pub(crate) fn verify_mcp_carryover_build_passed(obs: &McpParityObs) -> Result<(), StepError> {
-    if !obs.carryover_used_tridexel || obs.carryover_setups_passed < 2 {
-        return Err(StepError::Assertion(format!(
-            "expected carryover volumetric build to pass >= 2 setups (simulated={}, passed={})",
-            obs.carryover_used_tridexel, obs.carryover_setups_passed
-        )));
-    }
+    ensure_step!(
+        obs.carryover_used_tridexel && obs.carryover_setups_passed >= 2,
+        "expected carryover volumetric build to pass >= 2 setups (simulated={}, passed={})",
+        obs.carryover_used_tridexel,
+        obs.carryover_setups_passed
+    );
     Ok(())
 }
 
 fn then_mcp_carryover_provenance_warning(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .mcp_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 mcp_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.mcp_obs.as_ref(), "p60 mcp_obs");
     verify_mcp_carryover_provenance_warning(obs)
 }
 
@@ -180,12 +165,11 @@ pub(crate) fn verify_mcp_carryover_provenance_warning(obs: &McpParityObs) -> Res
         let low = w.to_ascii_lowercase();
         low.contains("custom_proj_grbl") || low.contains("custom") || low.contains("untrusted")
     });
-    if !has_warn {
-        return Err(StepError::Assertion(format!(
-            "expected custom post provenance warning in build warnings, got {:?}",
-            obs.provenance_warnings
-        )));
-    }
+    ensure_step!(
+        has_warn,
+        "expected custom post provenance warning in build warnings, got {:?}",
+        obs.provenance_warnings
+    );
     Ok(())
 }
 
@@ -200,21 +184,16 @@ fn when_mcp_advisor_check_filtered_second_op(world: &mut BddWorld) -> Result<(),
 }
 
 fn then_mcp_filtered_advisor_single_op(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .mcp_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 mcp_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.mcp_obs.as_ref(), "p60 mcp_obs");
     verify_mcp_filtered_advisor_single_op(obs)
 }
 
 pub(crate) fn verify_mcp_filtered_advisor_single_op(obs: &McpParityObs) -> Result<(), StepError> {
-    if obs.filtered_op_count != Some(1) {
-        return Err(StepError::Assertion(format!(
-            "expected exactly 1 inspected operation in filtered advisor report, got {:?}",
-            obs.filtered_op_count
-        )));
-    }
+    ensure_step!(
+        obs.filtered_op_count == Some(1),
+        "expected exactly 1 inspected operation in filtered advisor report, got {:?}",
+        obs.filtered_op_count
+    );
     Ok(())
 }
 
@@ -228,23 +207,20 @@ fn when_mcp_update_missing_fixture(world: &mut BddWorld) -> Result<(), StepError
 }
 
 fn then_mcp_missing_fixture_rejected(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .mcp_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 mcp_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.mcp_obs.as_ref(), "p60 mcp_obs");
     verify_mcp_missing_fixture_rejected(obs)
 }
 
 pub(crate) fn verify_mcp_missing_fixture_rejected(obs: &McpParityObs) -> Result<(), StepError> {
     let low = obs.error_message.to_ascii_lowercase();
-    if !obs.rejected
-        || (!low.contains("not found") && !low.contains("unknown") && !low.contains("missing"))
-    {
-        return Err(StepError::Assertion(format!(
-            "expected not-found rejection for missing fixture update, got rejected={} msg='{}'",
-            obs.rejected, obs.error_message
-        )));
-    }
+    ensure_step!(
+        obs.rejected
+            && !(!low.contains("not found")
+                && !low.contains("unknown")
+                && !low.contains("missing")),
+        "expected not-found rejection for missing fixture update, got rejected={} msg='{}'",
+        obs.rejected,
+        obs.error_message
+    );
     Ok(())
 }

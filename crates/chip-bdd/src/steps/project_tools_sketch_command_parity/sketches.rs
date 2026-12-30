@@ -272,11 +272,12 @@ fn given_pure2d_with_sketch_and_custom_font(world: &mut BddWorld) -> Result<(), 
 
 fn given_pocket_op_referencing_sketch_layer(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let sketch_id = world
-        .project_doc()
-        .and_then(|p| p.sketches.first())
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("sketch layer".to_string()))?;
+    let sketch_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.sketches.first())
+            .map(|s| s.id.clone())
+    );
     let out = world.execute_project_command(ProjectCommand::AddOperation {
         setup_idx,
         kind: OperationKind::Pocket2D,
@@ -327,11 +328,13 @@ fn given_pocket_op_referencing_sketch_layer(world: &mut BddWorld) -> Result<(), 
 
 fn given_sketch_containing_circle(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let setup_id = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+    let setup_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .map(|s| s.id.clone()),
+        "setup #{setup_idx}"
+    );
     let mut sk = SketchLayer::new("sketch_circle_1", "Circle Sketch", setup_id);
     sk.entities.push(SketchEntityEntry {
         id: "ent_circle_1".to_string(),
@@ -356,11 +359,12 @@ fn given_sketch_containing_circle(world: &mut BddWorld) -> Result<(), StepError>
 
 fn given_pocket_op_larger_flat_referencing_sketch(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let sketch_id = world
-        .project_doc()
-        .and_then(|p| p.sketches.first())
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("circle sketch".to_string()))?;
+    let sketch_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.sketches.first())
+            .map(|s| s.id.clone())
+    );
     let starter = default_starter_tool_library();
     let larger_flat = starter
         .tools
@@ -423,11 +427,12 @@ fn given_pocket_op_larger_flat_referencing_sketch(world: &mut BddWorld) -> Resul
 
 fn given_contour_op_referencing_sketch_layer(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let sketch_id = world
-        .project_doc()
-        .and_then(|p| p.sketches.first())
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("sketch layer".to_string()))?;
+    let sketch_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.sketches.first())
+            .map(|s| s.id.clone())
+    );
     let out = world.execute_project_command(ProjectCommand::AddOperation {
         setup_idx,
         kind: OperationKind::Contour2D,
@@ -621,10 +626,7 @@ fn when_rebind_sketch_to_alternate_face(world: &mut BddWorld) -> Result<(), Step
             SketchAnchor::PlanarFace { face_binding, .. } => Some(face_binding.last_face_index),
             _ => None,
         });
-    let cad = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let cad = require_state!(world.cad_doc.as_ref());
     let target_face_id = cad
         .faces
         .iter()
@@ -714,9 +716,7 @@ fn then_project_contains_n_distinct_sketches(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected = args.usize("count")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_distinct_sketch_count(proj, expected)
 }
 
@@ -726,9 +726,7 @@ fn then_imported_sketch_has_scaled_regions(
 ) -> Result<(), StepError> {
     let min_regions = args.usize("min")?;
     let scale = args.var_num("scale")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     let baseline_area = world
         .project_tools_sketch_commands
         .imported_baseline_area_mm2
@@ -738,16 +736,12 @@ fn then_imported_sketch_has_scaled_regions(
 }
 
 fn then_sketch_has_custom_font_lettering_regions(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_sketch_custom_font_regions(proj, 0)
 }
 
 fn then_pocket_op_flagged_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     let op_idx = world.cam_config_commands.rough_op_idx.unwrap_or(0);
     verify_op_dirty(proj, 0, op_idx, "pocket")
 }
@@ -758,38 +752,24 @@ fn then_sketch_circle_center_shifted(
 ) -> Result<(), StepError> {
     let dx = args.var_num("dx")?;
     let dy = args.var_num("dy")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let before = world
-        .project_tools_sketch_commands
-        .circle_center_before_xy
-        .ok_or_else(|| StepError::MissingState("circle_center_before_xy".to_string()))?;
+    let proj = world.require_project()?;
+    let before = require_state!(world.project_tools_sketch_commands.circle_center_before_xy);
     verify_sketch_circle_shifted(proj, 0, 0, before, dx, dy)
 }
 
 fn then_sketch_reports_updated_planar_face_anchor(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let target = world
-        .project_tools_sketch_commands
-        .alternate_face_id
-        .ok_or_else(|| StepError::MissingState("alternate_face_id".to_string()))?;
+    let proj = world.require_project()?;
+    let target = require_state!(world.project_tools_sketch_commands.alternate_face_id);
     verify_sketch_face_anchor(proj, 0, FaceId(target))
 }
 
 fn then_sketch_marked_hidden(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_sketch_visibility(proj, 0, false)
 }
 
 fn then_contour_op_remains_clean(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     let op_idx = world.cam_config_commands.contour_op_idx.unwrap_or(0);
     verify_op_clean(proj, 0, op_idx, "contour")
 }
@@ -799,9 +779,7 @@ fn then_sketch_entity_spacing_scaled(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let scale = args.var_num("scale")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     let before_spacing = world
         .project_tools_sketch_commands
         .two_circles_spacing_before_mm
@@ -811,20 +789,17 @@ fn then_sketch_entity_spacing_scaled(
 
 fn then_sketch_centroid_shifted_x(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let dx = args.var_num("dx")?;
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let before = world
-        .project_tools_sketch_commands
-        .two_circles_centroid_before_xy
-        .ok_or_else(|| StepError::MissingState("two_circles_centroid_before_xy".to_string()))?;
+    let proj = world.require_project()?;
+    let before = require_state!(
+        world
+            .project_tools_sketch_commands
+            .two_circles_centroid_before_xy
+    );
     verify_two_circle_centroid_shifted_x(proj, 0, before[0], dx)
 }
 
 fn then_parametric_sketch_has_closed_regions(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_sketch_has_closed_regions(proj, 0, 1)
 }
 
@@ -832,27 +807,27 @@ fn then_sketch_fault_rejected(
     world: &mut BddWorld,
     fault: SketchAuthoringFault,
 ) -> Result<(), StepError> {
-    let obs = world
-        .project_tools_sketch_commands
-        .last_sketch_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_sketch_fault".to_string()))?;
+    let obs = require_state!(
+        world
+            .project_tools_sketch_commands
+            .last_sketch_fault
+            .as_ref()
+    );
     verify_sketch_fault_rejected(obs, fault)
 }
 
 fn then_project_sketches_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .project_tools_sketch_commands
-        .last_sketch_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_sketch_fault".to_string()))?;
+    let obs = require_state!(
+        world
+            .project_tools_sketch_commands
+            .last_sketch_fault
+            .as_ref()
+    );
     verify_sketches_unchanged(obs)
 }
 
 fn then_sketch_marked_visible(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let proj = world.require_project()?;
     verify_sketch_visibility(proj, 0, true)
 }
 
@@ -863,21 +838,19 @@ pub fn verify_distinct_sketch_count(
     project: &ProjectDocument,
     expected: usize,
 ) -> Result<(), StepError> {
-    if project.sketches.len() != expected {
-        return Err(StepError::Assertion(format!(
-            "expected {expected} sketch layer(s), found {}",
-            project.sketches.len()
-        )));
-    }
+    ensure_step!(
+        project.sketches.len() == expected,
+        "expected {expected} sketch layer(s), found {}",
+        project.sketches.len()
+    );
     let mut seen = HashSet::new();
     for sk in &project.sketches {
-        if sk.id.trim().is_empty() || !seen.insert(sk.id.clone()) {
-            return Err(StepError::Assertion(format!(
-                "duplicate or blank sketch identifier '{}' across {:?}",
-                sk.id,
-                project.sketches.iter().map(|s| &s.id).collect::<Vec<_>>()
-            )));
-        }
+        ensure_step!(
+            !sk.id.trim().is_empty() && seen.insert(sk.id.clone()),
+            "duplicate or blank sketch identifier '{}' across {:?}",
+            sk.id,
+            project.sketches.iter().map(|s| &s.id).collect::<Vec<_>>()
+        );
     }
     Ok(())
 }
@@ -891,25 +864,25 @@ pub fn verify_imported_sketch_scaled_regions(
     baseline_area_mm2: f64,
     scale: f64,
 ) -> Result<(), StepError> {
-    let sk = project
-        .sketches
-        .get(sketch_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing sketch #{sketch_idx}")))?;
-    if sk.regions.len() < min_regions {
-        return Err(StepError::Assertion(format!(
-            "imported sketch '{}' reported {} closed region(s), expected >= {min_regions}",
-            sk.id,
-            sk.regions.len()
-        )));
-    }
+    let sk = require_step!(
+        project.sketches.get(sketch_idx),
+        "missing sketch #{sketch_idx}"
+    );
+    ensure_step!(
+        sk.regions.len() >= min_regions,
+        "imported sketch '{}' reported {} closed region(s), expected >= {min_regions}",
+        sk.id,
+        sk.regions.len()
+    );
     let expected_area = baseline_area_mm2 * scale * scale;
     let actual_area: f64 = sk.regions.iter().map(|r| r.area_mm2.abs()).sum();
-    if (actual_area - expected_area).abs() > expected_area * 0.05 + 0.5 {
-        return Err(StepError::Assertion(format!(
-            "imported sketch '{}' region area {actual_area:.2} mm^2 does not match expected {expected_area:.2} mm^2 (scale {scale:.3})",
-            sk.id
-        )));
-    }
+    ensure_approx_eq!(
+        actual_area,
+        expected_area,
+        expected_area * 0.05 + 0.5,
+        "imported sketch '{}' region area {actual_area:.2} mm^2 does not match expected {expected_area:.2} mm^2 (scale {scale:.3})",
+        sk.id
+    );
     Ok(())
 }
 
@@ -919,31 +892,29 @@ pub fn verify_sketch_custom_font_regions(
     project: &ProjectDocument,
     sketch_idx: usize,
 ) -> Result<(), StepError> {
-    let sk = project
-        .sketches
-        .get(sketch_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing sketch #{sketch_idx}")))?;
+    let sk = require_step!(
+        project.sketches.get(sketch_idx),
+        "missing sketch #{sketch_idx}"
+    );
     let has_custom_text = sk.entities.iter().any(|e| {
         matches!(
             &e.entity,
             SketchEntity::Text(t) if matches!(t.font, SketchFontSource::CustomFile { .. })
         )
     });
-    if !has_custom_text {
-        return Err(StepError::Assertion(format!(
-            "sketch '{}' does not contain a CustomFile text entity",
-            sk.id
-        )));
-    }
+    ensure_step!(
+        has_custom_text,
+        "sketch '{}' does not contain a CustomFile text entity",
+        sk.id
+    );
     // Base sketch had 1 rectangle region; adding "CAM" custom font outline text must yield >= 4
     // closed regions (1 base rect + 3 letters).
-    if sk.regions.len() < 4 {
-        return Err(StepError::Assertion(format!(
-            "sketch '{}' reported only {} closed region(s) after custom font text; custom font regions were dropped",
-            sk.id,
-            sk.regions.len()
-        )));
-    }
+    ensure_step!(
+        sk.regions.len() >= 4,
+        "sketch '{}' reported only {} closed region(s) after custom font text; custom font regions were dropped",
+        sk.id,
+        sk.regions.len()
+    );
     Ok(())
 }
 
@@ -957,15 +928,13 @@ pub fn verify_sketch_circle_shifted(
     dx: f64,
     dy: f64,
 ) -> Result<(), StepError> {
-    let ent = project
-        .sketches
-        .get(sketch_idx)
-        .and_then(|s| s.entities.get(entity_idx))
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "missing circle entity ({sketch_idx}, {entity_idx})"
-            ))
-        })?;
+    let ent = require_step!(
+        project
+            .sketches
+            .get(sketch_idx)
+            .and_then(|s| s.entities.get(entity_idx)),
+        "missing circle entity ({sketch_idx}, {entity_idx})"
+    );
     let SketchEntity::Circle {
         center_x,
         center_y,
@@ -977,20 +946,18 @@ pub fn verify_sketch_circle_shifted(
             "expected Circle entity at target index".to_string(),
         ));
     };
-    if center_xy.is_some() {
-        return Err(StepError::Assertion(
-            "legacy Circle::center_xy was not normalized to None after MoveSketchEntity"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        !center_xy.is_some(),
+        "legacy Circle::center_xy was not normalized to None after MoveSketchEntity"
+    );
     let exp_x = before_xy[0] + dx;
     let exp_y = before_xy[1] + dy;
-    if (center_x.value_mm - exp_x).abs() > TOL_MM || (center_y.value_mm - exp_y).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "circle center ({:.3}, {:.3}) != expected ({exp_x:.3}, {exp_y:.3})",
-            center_x.value_mm, center_y.value_mm
-        )));
-    }
+    ensure_step!(
+        (center_x.value_mm - exp_x).abs() <= TOL_MM && (center_y.value_mm - exp_y).abs() <= TOL_MM,
+        "circle center ({:.3}, {:.3}) != expected ({exp_x:.3}, {exp_y:.3})",
+        center_x.value_mm,
+        center_y.value_mm
+    );
     Ok(())
 }
 
@@ -1000,18 +967,19 @@ pub fn verify_sketch_face_anchor(
     sketch_idx: usize,
     expected_face: FaceId,
 ) -> Result<(), StepError> {
-    let sk = project
-        .sketches
-        .get(sketch_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing sketch #{sketch_idx}")))?;
+    let sk = require_step!(
+        project.sketches.get(sketch_idx),
+        "missing sketch #{sketch_idx}"
+    );
     match &sk.anchor {
         SketchAnchor::PlanarFace { face_binding, .. } => {
-            if face_binding.last_face_index != expected_face.0 {
-                return Err(StepError::Assertion(format!(
-                    "sketch '{}' face anchor #{} != expected #{}",
-                    sk.id, face_binding.last_face_index, expected_face.0
-                )));
-            }
+            ensure_step!(
+                face_binding.last_face_index == expected_face.0,
+                "sketch '{}' face anchor #{} != expected #{}",
+                sk.id,
+                face_binding.last_face_index,
+                expected_face.0
+            );
             Ok(())
         }
         other => Err(StepError::Assertion(format!(
@@ -1027,16 +995,16 @@ pub fn verify_sketch_visibility(
     sketch_idx: usize,
     expected_visible: bool,
 ) -> Result<(), StepError> {
-    let sk = project
-        .sketches
-        .get(sketch_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing sketch #{sketch_idx}")))?;
-    if sk.visible != expected_visible {
-        return Err(StepError::Assertion(format!(
-            "sketch '{}' visibility {} != expected {expected_visible}",
-            sk.id, sk.visible
-        )));
-    }
+    let sk = require_step!(
+        project.sketches.get(sketch_idx),
+        "missing sketch #{sketch_idx}"
+    );
+    ensure_step!(
+        sk.visible == expected_visible,
+        "sketch '{}' visibility {} != expected {expected_visible}",
+        sk.id,
+        sk.visible
+    );
     Ok(())
 }
 
@@ -1047,19 +1015,19 @@ pub fn verify_op_clean(
     op_idx: usize,
     label: &str,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| s.operations.get(op_idx))
-        .ok_or_else(|| {
-            StepError::Assertion(format!("missing {label} op ({setup_idx}, {op_idx})"))
-        })?;
-    if !matches!(op.runtime_status, OperationStatus::Clean) {
-        return Err(StepError::Assertion(format!(
-            "{label} operation '{}' expected Clean (up to date), found {:?}",
-            op.id, op.runtime_status
-        )));
-    }
+    let op = require_step!(
+        project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx)),
+        "missing {label} op ({setup_idx}, {op_idx})"
+    );
+    ensure_step!(
+        matches!(op.runtime_status, OperationStatus::Clean),
+        "{label} operation '{}' expected Clean (up to date), found {:?}",
+        op.id,
+        op.runtime_status
+    );
     Ok(())
 }
 
@@ -1070,26 +1038,30 @@ pub fn verify_two_circle_spacing_scaled(
     before_spacing_mm: f64,
     scale: f64,
 ) -> Result<(), StepError> {
-    let sk = project
-        .sketches
-        .get(sketch_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing sketch #{sketch_idx}")))?;
-    if sk.entities.len() < 2 {
-        return Err(StepError::Assertion(
-            "expected at least 2 circle entities".to_string(),
-        ));
-    }
-    let c0 = circle_center(&sk.entities[0].entity)
-        .ok_or_else(|| StepError::Assertion("entity 0 is not a circle".to_string()))?;
-    let c1 = circle_center(&sk.entities[1].entity)
-        .ok_or_else(|| StepError::Assertion("entity 1 is not a circle".to_string()))?;
+    let sk = require_step!(
+        project.sketches.get(sketch_idx),
+        "missing sketch #{sketch_idx}"
+    );
+    ensure_step!(
+        sk.entities.len() >= 2,
+        "expected at least 2 circle entities"
+    );
+    let c0 = require_step!(
+        circle_center(&sk.entities[0].entity),
+        "entity 0 is not a circle"
+    );
+    let c1 = require_step!(
+        circle_center(&sk.entities[1].entity),
+        "entity 1 is not a circle"
+    );
     let actual_spacing = ((c1[0] - c0[0]).powi(2) + (c1[1] - c0[1]).powi(2)).sqrt();
     let expected = before_spacing_mm * scale;
-    if (actual_spacing - expected).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "circle spacing {actual_spacing:.3} mm != expected {expected:.3} mm (scale {scale:.3})"
-        )));
-    }
+    ensure_approx_eq!(
+        actual_spacing,
+        expected,
+        TOL_MM,
+        "circle spacing {actual_spacing:.3} mm != expected {expected:.3} mm (scale {scale:.3})"
+    );
     Ok(())
 }
 
@@ -1100,26 +1072,30 @@ pub fn verify_two_circle_centroid_shifted_x(
     before_centroid_x: f64,
     dx: f64,
 ) -> Result<(), StepError> {
-    let sk = project
-        .sketches
-        .get(sketch_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing sketch #{sketch_idx}")))?;
-    if sk.entities.len() < 2 {
-        return Err(StepError::Assertion(
-            "expected at least 2 circle entities".to_string(),
-        ));
-    }
-    let c0 = circle_center(&sk.entities[0].entity)
-        .ok_or_else(|| StepError::Assertion("entity 0 is not a circle".to_string()))?;
-    let c1 = circle_center(&sk.entities[1].entity)
-        .ok_or_else(|| StepError::Assertion("entity 1 is not a circle".to_string()))?;
+    let sk = require_step!(
+        project.sketches.get(sketch_idx),
+        "missing sketch #{sketch_idx}"
+    );
+    ensure_step!(
+        sk.entities.len() >= 2,
+        "expected at least 2 circle entities"
+    );
+    let c0 = require_step!(
+        circle_center(&sk.entities[0].entity),
+        "entity 0 is not a circle"
+    );
+    let c1 = require_step!(
+        circle_center(&sk.entities[1].entity),
+        "entity 1 is not a circle"
+    );
     let centroid_x = 0.5 * (c0[0] + c1[0]);
     let expected_x = before_centroid_x + dx;
-    if (centroid_x - expected_x).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "sketch centroid X {centroid_x:.3} mm != expected {expected_x:.3} mm"
-        )));
-    }
+    ensure_approx_eq!(
+        centroid_x,
+        expected_x,
+        TOL_MM,
+        "sketch centroid X {centroid_x:.3} mm != expected {expected_x:.3} mm"
+    );
     Ok(())
 }
 
@@ -1129,17 +1105,16 @@ pub fn verify_sketch_has_closed_regions(
     sketch_idx: usize,
     min_regions: usize,
 ) -> Result<(), StepError> {
-    let sk = project
-        .sketches
-        .get(sketch_idx)
-        .ok_or_else(|| StepError::Assertion(format!("missing sketch #{sketch_idx}")))?;
-    if sk.regions.len() < min_regions {
-        return Err(StepError::Assertion(format!(
-            "sketch '{}' reported {} evaluated closed region(s), expected >= {min_regions}",
-            sk.id,
-            sk.regions.len()
-        )));
-    }
+    let sk = require_step!(
+        project.sketches.get(sketch_idx),
+        "missing sketch #{sketch_idx}"
+    );
+    ensure_step!(
+        sk.regions.len() >= min_regions,
+        "sketch '{}' reported {} evaluated closed region(s), expected >= {min_regions}",
+        sk.id,
+        sk.regions.len()
+    );
     Ok(())
 }
 
@@ -1148,18 +1123,16 @@ pub fn verify_sketch_fault_rejected(
     obs: &P57SketchFaultObs,
     expected: SketchAuthoringFault,
 ) -> Result<(), StepError> {
-    if obs.fault != expected {
-        return Err(StepError::Assertion(format!(
-            "recorded fault {:?} != expected {expected:?}",
-            obs.fault
-        )));
-    }
-    if !obs.rejected {
-        return Err(StepError::Assertion(format!(
-            "invalid {expected:?} sketch request was NOT rejected: {}",
-            obs.error_message
-        )));
-    }
+    ensure_step!(
+        obs.fault == expected,
+        "recorded fault {:?} != expected {expected:?}",
+        obs.fault
+    );
+    ensure_step!(
+        obs.rejected,
+        "invalid {expected:?} sketch request was NOT rejected: {}",
+        obs.error_message
+    );
     let lower = obs.error_message.to_ascii_lowercase();
     let ok = match expected {
         SketchAuthoringFault::BlankSketchName => {
@@ -1187,24 +1160,22 @@ pub fn verify_sketch_fault_rejected(
                 || lower.contains("sketch")
         }
     };
-    if !ok {
-        return Err(StepError::Assertion(format!(
-            "sketch fault rejection message '{}' did not match expected {expected:?}",
-            obs.error_message
-        )));
-    }
+    ensure_step!(
+        ok,
+        "sketch fault rejection message '{}' did not match expected {expected:?}",
+        obs.error_message
+    );
     Ok(())
 }
 
 /// Verifies `obs.before_sketches == obs.after_sketches` after a rejected sketch fault.
 pub fn verify_sketches_unchanged(obs: &P57SketchFaultObs) -> Result<(), StepError> {
-    if obs.before_sketches != obs.after_sketches {
-        return Err(StepError::Assertion(format!(
-            "project sketch layers mutated after rejected {:?} fault ({} -> {} sketches)",
-            obs.fault,
-            obs.before_sketches.len(),
-            obs.after_sketches.len()
-        )));
-    }
+    ensure_step!(
+        obs.before_sketches == obs.after_sketches,
+        "project sketch layers mutated after rejected {:?} fault ({} -> {} sketches)",
+        obs.fault,
+        obs.before_sketches.len(),
+        obs.after_sketches.len()
+    );
     Ok(())
 }

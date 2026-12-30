@@ -30,29 +30,19 @@ pub(super) fn when_exercise_browser_tree_keyboard_nav(
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(380.0, 1100.0);
 
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("Project Browser hierarchy project".to_string()))?;
-    let setup_name = project
-        .setups
-        .first()
-        .map(|s| s.name.clone())
-        .ok_or_else(|| StepError::MissingState("setup 0 in browser project".to_string()))?;
-    let op_name = project
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .map(|o| o.name.clone())
-        .ok_or_else(|| StepError::MissingState("operation 0 in browser project".to_string()))?;
+    let project = require_state!(world.project_doc().cloned());
+    let setup_name = require_state!(project.setups.first().map(|s| s.name.clone()));
+    let op_name = require_state!(
+        project
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+            .map(|o| o.name.clone())
+    );
     let suffix = world.rng.u32_range("kbd_nav_rename_suffix", 100, 999);
     let renamed_label = format!("Kbd Op {suffix}");
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.install_headless_project_only(project, None, 0);
 
     // 1. Audit 10 frames of CamBrowser pane rendering & zero exotic glyphs.
@@ -70,11 +60,10 @@ pub(super) fn when_exercise_browser_tree_keyboard_nav(
     let shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::CamBrowser);
     });
-    let setup_rect = find_text_rect_containing(&shapes, &setup_name).ok_or_else(|| {
-        StepError::Assertion(format!(
-            "Project Browser did not render setup row '{setup_name}'"
-        ))
-    })?;
+    let setup_rect = require_step!(
+        find_text_rect_containing(&shapes, &setup_name),
+        "Project Browser did not render setup row '{setup_name}'"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(setup_rect.center()), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::CamBrowser)
@@ -150,11 +139,10 @@ pub(super) fn when_exercise_browser_tree_keyboard_nav(
     let op_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::CamBrowser);
     });
-    let op_rect = find_text_rect_containing(&op_shapes, &op_name).ok_or_else(|| {
-        StepError::Assertion(format!(
-            "Project Browser did not render operation row '{op_name}'"
-        ))
-    })?;
+    let op_rect = require_step!(
+        find_text_rect_containing(&op_shapes, &op_name),
+        "Project Browser did not render operation row '{op_name}'"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(op_rect.center()), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::CamBrowser);
@@ -310,32 +298,20 @@ pub(super) fn given_setup_row_focused_in_browser(world: &mut BddWorld) -> Result
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(380.0, 1100.0);
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("Project Browser hierarchy project".to_string()))?;
-    let setup_name = project
-        .setups
-        .first()
-        .map(|s| s.name.clone())
-        .ok_or_else(|| StepError::MissingState("setup 0 in browser project".to_string()))?;
+    let project = require_state!(world.project_doc().cloned());
+    let setup_name = require_state!(project.setups.first().map(|s| s.name.clone()));
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.install_headless_project_only(project, None, 0);
 
     ft += 0.05;
     let shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::CamBrowser);
     });
-    let setup_rect = find_text_rect_containing(&shapes, &setup_name).ok_or_else(|| {
-        StepError::Assertion(format!(
-            "Project Browser did not render setup row '{setup_name}'"
-        ))
-    })?;
+    let setup_rect = require_step!(
+        find_text_rect_containing(&shapes, &setup_name),
+        "Project Browser did not render setup row '{setup_name}'"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(setup_rect.center()), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::CamBrowser)
@@ -354,11 +330,7 @@ pub(super) fn when_press_left_arrow_in_browser(world: &mut BddWorld) -> Result<(
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(380.0, 1100.0);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     ft += 0.05;
     let _ = pump_ui_frame(
         &ctx,
@@ -376,11 +348,7 @@ pub(super) fn when_press_right_arrow_in_browser(world: &mut BddWorld) -> Result<
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(380.0, 1100.0);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     ft += 0.05;
     let _ = pump_ui_frame(
         &ctx,
@@ -398,11 +366,7 @@ pub(super) fn when_navigate_browser_down_up(world: &mut BddWorld) -> Result<(), 
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(380.0, 1100.0);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let _ = pump_panel_and_assert_ascii_glyphs(
         &ctx,
@@ -488,20 +452,13 @@ pub(super) fn when_navigate_browser_down_up(world: &mut BddWorld) -> Result<(), 
 }
 
 pub(super) fn then_verify_browser_kbd_focus_nav(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .browser_kbd_nav
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("browser_kbd_nav".to_string()))?;
-    if cap.frames_audited < STABILITY_FRAMES
-        || !cap.focus_moved_down_and_up
-        || !cap.nav_resolver_transitions_valid
-    {
-        return Err(StepError::Assertion(format!(
-            "Project Browser Down/Up arrow focus navigation failed: {cap:?}"
-        )));
-    }
+    let cap = require_state!(world.gui_state.desktop_ux.browser_kbd_nav.as_ref());
+    ensure_step!(
+        cap.frames_audited >= STABILITY_FRAMES
+            && cap.focus_moved_down_and_up
+            && cap.nav_resolver_transitions_valid,
+        "Project Browser Down/Up arrow focus navigation failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -514,21 +471,16 @@ pub(super) fn then_verify_browser_child_ops_hidden(world: &mut BddWorld) -> Resu
         .and_then(|s| s.operations.first())
         .map(|o| o.name.clone())
         .ok_or_else(|| StepError::MissingState("operation 0 in browser project".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     ft += 0.05;
     let shapes = pump_ui_frame(&ctx, egui::vec2(380.0, 1100.0), ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::CamBrowser);
     });
     world.gui_state.desktop_ux.frame_time = ft;
-    if find_text_rect_containing(&shapes, &op_name).is_some() {
-        return Err(StepError::Assertion(format!(
-            "expected child operation row '{op_name}' to be hidden after pressing Left arrow"
-        )));
-    }
+    ensure_step!(
+        !find_text_rect_containing(&shapes, &op_name).is_some(),
+        "expected child operation row '{op_name}' to be hidden after pressing Left arrow"
+    );
     Ok(())
 }
 
@@ -541,63 +493,55 @@ pub(super) fn then_verify_browser_child_ops_visible(world: &mut BddWorld) -> Res
         .and_then(|s| s.operations.first())
         .map(|o| o.name.clone())
         .ok_or_else(|| StepError::MissingState("operation 0 in browser project".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     ft += 0.05;
     let shapes = pump_ui_frame(&ctx, egui::vec2(380.0, 1100.0), ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::CamBrowser);
     });
     world.gui_state.desktop_ux.frame_time = ft;
-    if find_text_rect_containing(&shapes, &op_name).is_none() {
-        return Err(StepError::Assertion(format!(
-            "expected child operation row '{op_name}' to be visible after pressing Right arrow"
-        )));
-    }
+    ensure_step!(
+        !find_text_rect_containing(&shapes, &op_name).is_none(),
+        "expected child operation row '{op_name}' to be visible after pressing Right arrow"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Project Browser arrow-key focus and expand/collapse transitions.
 #[cfg(test)]
 pub fn verify_browser_kbd_arrows_only(cap: &BrowserKeyboardNavCapture) -> Result<(), StepError> {
-    if cap.frames_audited < STABILITY_FRAMES {
-        return Err(StepError::Assertion(format!(
-            "Project Browser keyboard nav audited only {} frames (expected >= {})",
-            cap.frames_audited, STABILITY_FRAMES
-        )));
-    }
-    if !cap.focus_moved_down_and_up
-        || !cap.collapse_hid_child_row
-        || !cap.expand_revealed_child_row
-        || !cap.nav_resolver_transitions_valid
-    {
-        return Err(StepError::Assertion(format!(
-            "Project Browser arrow-key focus/expand/collapse incomplete: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.frames_audited >= STABILITY_FRAMES,
+        "Project Browser keyboard nav audited only {} frames (expected >= {})",
+        cap.frames_audited,
+        STABILITY_FRAMES
+    );
+    ensure_step!(
+        cap.focus_moved_down_and_up
+            && cap.collapse_hid_child_row
+            && cap.expand_revealed_child_row
+            && cap.nav_resolver_transitions_valid,
+        "Project Browser arrow-key focus/expand/collapse incomplete: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Project Browser keyboard rename shortcut.
 pub fn verify_browser_kbd_rename_only(cap: &BrowserKeyboardNavCapture) -> Result<(), StepError> {
-    if !cap.renamed_item_applied {
-        return Err(StepError::Assertion(
-            "Project Browser keyboard rename shortcut did not commit new item name".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.renamed_item_applied,
+        "Project Browser keyboard rename shortcut did not commit new item name"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Project Browser keyboard delete shortcut.
 pub fn verify_browser_kbd_delete_only(cap: &BrowserKeyboardNavCapture) -> Result<(), StepError> {
-    if cap.deleted_item_count_after + 1 != cap.deleted_item_count_before {
-        return Err(StepError::Assertion(format!(
-            "Project Browser keyboard delete shortcut did not decrement item count by 1 (before={}, after={})",
-            cap.deleted_item_count_before, cap.deleted_item_count_after
-        )));
-    }
+    ensure_step!(
+        cap.deleted_item_count_after + 1 == cap.deleted_item_count_before,
+        "Project Browser keyboard delete shortcut did not decrement item count by 1 (before={}, after={})",
+        cap.deleted_item_count_before,
+        cap.deleted_item_count_after
+    );
     Ok(())
 }
 
@@ -610,21 +554,11 @@ pub fn verify_browser_kbd_nav_capture(cap: &BrowserKeyboardNavCapture) -> Result
 }
 
 pub(super) fn then_verify_browser_kbd_rename_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .browser_kbd_nav
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("browser_kbd_nav".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.browser_kbd_nav.as_ref());
     verify_browser_kbd_rename_only(cap)
 }
 
 pub(super) fn then_verify_browser_kbd_delete_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux
-        .browser_kbd_nav
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("browser_kbd_nav".to_string()))?;
+    let cap = require_state!(world.gui_state.desktop_ux.browser_kbd_nav.as_ref());
     verify_browser_kbd_delete_only(cap)
 }

@@ -22,11 +22,7 @@ use crate::{
 // ── Tool Library Modal + Project Tool Inspector ──────────────────────────────────────
 
 fn undo_tool_library_embed(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.undo();
     if let Some(cap) = world.gui_state.inspectors_modals.tool_library.as_mut() {
         cap.project_tools_after_undo = app.project().tools.len();
@@ -35,29 +31,25 @@ fn undo_tool_library_embed(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 pub(super) fn then_undo_restores_tool_library_embed(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .tool_library
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tool_library".to_string()))?;
+    let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
     verify_tool_library_embed_undo(cap)
 }
 
 /// Pure read-only verifier for Tool Library embed Undo.
 pub fn verify_tool_library_embed_undo(cap: &ToolLibraryModalCapture) -> Result<(), StepError> {
-    if cap.project_tools_after_embed <= cap.project_tools_before {
-        return Err(StepError::Assertion(format!(
-            "precondition failed: embed did not increase project tools (before={}, after_embed={})",
-            cap.project_tools_before, cap.project_tools_after_embed
-        )));
-    }
-    if cap.project_tools_after_undo != cap.project_tools_before {
-        return Err(StepError::Assertion(format!(
-            "Undo did not restore prior project tool count: before={}, after_embed={}, after_undo={}",
-            cap.project_tools_before, cap.project_tools_after_embed, cap.project_tools_after_undo
-        )));
-    }
+    ensure_step!(
+        cap.project_tools_after_embed > cap.project_tools_before,
+        "precondition failed: embed did not increase project tools (before={}, after_embed={})",
+        cap.project_tools_before,
+        cap.project_tools_after_embed
+    );
+    ensure_step!(
+        cap.project_tools_after_undo == cap.project_tools_before,
+        "Undo did not restore prior project tool count: before={}, after_embed={}, after_undo={}",
+        cap.project_tools_before,
+        cap.project_tools_after_embed,
+        cap.project_tools_after_undo
+    );
     Ok(())
 }
 
@@ -66,11 +58,7 @@ pub(super) fn when_open_tool_library_dialog(world: &mut BddWorld) -> Result<(), 
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.close_all_modals();
     app.open_tool_library_modal();
 
@@ -124,11 +112,7 @@ pub(super) fn when_tool_library_create_cutter(world: &mut BddWorld) -> Result<()
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let screen = egui::vec2(1280.0, 900.0);
 
     let count_before = app.global_tools().tools.len();
@@ -136,9 +120,10 @@ pub(super) fn when_tool_library_create_cutter(world: &mut BddWorld) -> Result<()
     let shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
-    let new_rect = find_text_rect_containing(&shapes, "+ New Cutter").ok_or_else(|| {
-        StepError::Assertion("Tool Library modal did not render '+ New Cutter' button".to_string())
-    })?;
+    let new_rect = require_step!(
+        find_text_rect_containing(&shapes, "+ New Cutter"),
+        "Tool Library modal did not render '+ New Cutter' button"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(new_rect.center()), |ui| {
         app.render_headless_modals_frame(ui.ctx());
@@ -163,11 +148,7 @@ pub(super) fn when_tool_library_edit_ball_geometry(world: &mut BddWorld) -> Resu
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let screen = egui::vec2(1280.0, 900.0);
 
     ft += 0.05;
@@ -222,11 +203,7 @@ pub(super) fn when_tool_library_add_preset(world: &mut BddWorld) -> Result<(), S
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let screen = egui::vec2(1280.0, 900.0);
 
     let sel_idx = app.tool_library_modal_mut().selected_tool_idx;
@@ -301,11 +278,7 @@ pub(super) fn when_tool_library_clone_cutter(world: &mut BddWorld) -> Result<(),
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let screen = egui::vec2(1280.0, 900.0);
 
     let count_before = app.global_tools().tools.len();
@@ -313,9 +286,10 @@ pub(super) fn when_tool_library_clone_cutter(world: &mut BddWorld) -> Result<(),
     let clone_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
-    let dup_rect = find_text_rect(&clone_shapes, "Duplicate Tool").ok_or_else(|| {
-        StepError::Assertion("Tool Library modal did not render 'Duplicate Tool'".to_string())
-    })?;
+    let dup_rect = require_step!(
+        find_text_rect(&clone_shapes, "Duplicate Tool"),
+        "Tool Library modal did not render 'Duplicate Tool'"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(dup_rect.center()), |ui| {
         app.render_headless_modals_frame(ui.ctx());
@@ -336,11 +310,7 @@ pub(super) fn when_tool_library_delete_cutter(world: &mut BddWorld) -> Result<()
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let screen = egui::vec2(1280.0, 900.0);
 
     let count_before = app.global_tools().tools.len();
@@ -348,9 +318,10 @@ pub(super) fn when_tool_library_delete_cutter(world: &mut BddWorld) -> Result<()
     let del_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
-    let del_rect = find_text_rect(&del_shapes, "Delete Tool").ok_or_else(|| {
-        StepError::Assertion("Tool Library modal did not render 'Delete Tool'".to_string())
-    })?;
+    let del_rect = require_step!(
+        find_text_rect(&del_shapes, "Delete Tool"),
+        "Tool Library modal did not render 'Delete Tool'"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(del_rect.center()), |ui| {
         app.render_headless_modals_frame(ui.ctx());
@@ -370,11 +341,7 @@ pub(super) fn when_tool_library_import_fusion(world: &mut BddWorld) -> Result<()
     world.require_gui("when_tool_library_import_fusion")?;
     let _ctx = require_app_and_ctx(world)?;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
 
     let fusion_json = r#"{
         "data": [{
@@ -401,11 +368,7 @@ pub(super) fn when_tool_library_embed_selected(world: &mut BddWorld) -> Result<(
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let screen = egui::vec2(1280.0, 900.0);
 
     let project_tools_before = app.project().tools.len();
@@ -413,12 +376,10 @@ pub(super) fn when_tool_library_embed_selected(world: &mut BddWorld) -> Result<(
     let embed_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
-    let embed_rect =
-        find_text_rect(&embed_shapes, "Sync / Embed into Active Project").ok_or_else(|| {
-            StepError::Assertion(
-                "Tool Library modal did not render 'Sync / Embed into Active Project'".to_string(),
-            )
-        })?;
+    let embed_rect = require_step!(
+        find_text_rect(&embed_shapes, "Sync / Embed into Active Project"),
+        "Tool Library modal did not render 'Sync / Embed into Active Project'"
+    );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(embed_rect.center()), |ui| {
         app.render_headless_modals_frame(ui.ctx());
@@ -458,22 +419,20 @@ pub fn verify_tool_library_create_edit_preset(
     cap: &ToolLibraryModalCapture,
 ) -> Result<(), StepError> {
     verify_modal_stability_report("tool-library", &cap.stability)?;
-    if !cap.created_cutter || !cap.edited_geometry || !cap.managed_presets {
-        return Err(StepError::Assertion(format!(
-            "Tool Library create/edit/preset workflow incomplete: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.created_cutter && cap.edited_geometry && cap.managed_presets,
+        "Tool Library create/edit/preset workflow incomplete: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Tool Library clone & delete workflow (retained for unit tests).
 #[cfg(test)]
 pub fn verify_tool_library_clone_delete(cap: &ToolLibraryModalCapture) -> Result<(), StepError> {
-    if !cap.cloned_cutter || !cap.deleted_cutter {
-        return Err(StepError::Assertion(format!(
-            "Tool Library clone/delete workflow incomplete: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.cloned_cutter && cap.deleted_cutter,
+        "Tool Library clone/delete workflow incomplete: {cap:?}"
+    );
     Ok(())
 }
 
@@ -482,14 +441,12 @@ pub fn verify_tool_library_clone_delete(cap: &ToolLibraryModalCapture) -> Result
 pub fn verify_tool_library_fusion_and_embed(
     cap: &ToolLibraryModalCapture,
 ) -> Result<(), StepError> {
-    if cap.imported_fusion_tools == 0
-        || !cap.project_tool_inspector_rendered
-        || cap.project_tools_after_embed <= cap.project_tools_before
-    {
-        return Err(StepError::Assertion(format!(
-            "Tool Library Fusion import / embed workflow incomplete: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.imported_fusion_tools != 0
+            && cap.project_tool_inspector_rendered
+            && cap.project_tools_after_embed > cap.project_tools_before,
+        "Tool Library Fusion import / embed workflow incomplete: {cap:?}"
+    );
     Ok(())
 }
 
@@ -504,125 +461,86 @@ pub fn verify_tool_library_modal_capture(cap: &ToolLibraryModalCapture) -> Resul
 pub(super) fn then_verify_global_tool_count_increased(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .tool_library
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tool_library".to_string()))?;
-    if cap.global_tools_after != cap.global_tools_before + 1 {
-        return Err(StepError::Assertion(format!(
-            "expected global tool count to increase by 1 (before={}, after={})",
-            cap.global_tools_before, cap.global_tools_after
-        )));
-    }
+    let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
+    ensure_step!(
+        cap.global_tools_after == cap.global_tools_before + 1,
+        "expected global tool count to increase by 1 (before={}, after={})",
+        cap.global_tools_before,
+        cap.global_tools_after
+    );
     Ok(())
 }
 
 pub(super) fn then_verify_global_tool_count_decreased(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .tool_library
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tool_library".to_string()))?;
-    if cap.global_tools_after + 1 != cap.global_tools_before {
-        return Err(StepError::Assertion(format!(
-            "expected global tool count to decrease by 1 (before={}, after={})",
-            cap.global_tools_before, cap.global_tools_after
-        )));
-    }
+    let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
+    ensure_step!(
+        cap.global_tools_after + 1 == cap.global_tools_before,
+        "expected global tool count to decrease by 1 (before={}, after={})",
+        cap.global_tools_before,
+        cap.global_tools_after
+    );
     Ok(())
 }
 
 pub(super) fn then_verify_selected_cutter_ball_geometry(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let sel_idx = app.tool_library_modal_mut().selected_tool_idx;
-    if !app
-        .global_tools()
-        .tools
-        .get(sel_idx)
-        .is_some_and(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. }))
-    {
-        return Err(StepError::Assertion(
-            "selected custom cutter does not currently have Ball Endmill geometry".to_string(),
-        ));
-    }
+    ensure_step!(
+        app.global_tools()
+            .tools
+            .get(sel_idx)
+            .is_some_and(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. })),
+        "selected custom cutter does not currently have Ball Endmill geometry"
+    );
     Ok(())
 }
 
 pub(super) fn then_verify_selected_cutter_preset_increased(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .tool_library
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tool_library".to_string()))?;
-    if cap.presets_after != cap.presets_before + 1 {
-        return Err(StepError::Assertion(format!(
-            "expected selected cutter preset count to increase by 1 (before={}, after={})",
-            cap.presets_before, cap.presets_after
-        )));
-    }
+    let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
+    ensure_step!(
+        cap.presets_after == cap.presets_before + 1,
+        "expected selected cutter preset count to increase by 1 (before={}, after={})",
+        cap.presets_before,
+        cap.presets_after
+    );
     Ok(())
 }
 
 pub(super) fn then_verify_fusion_imported_count(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .tool_library
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tool_library".to_string()))?;
-    if cap.imported_fusion_tools == 0 {
-        return Err(StepError::Assertion(
-            "expected at least 1 Fusion cutter imported into Tool Library".to_string(),
-        ));
-    }
+    let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
+    ensure_step!(
+        cap.imported_fusion_tools != 0,
+        "expected at least 1 Fusion cutter imported into Tool Library"
+    );
     Ok(())
 }
 
 pub(super) fn then_verify_project_tool_count_increased(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .tool_library
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tool_library".to_string()))?;
-    if cap.project_tools_after_embed != cap.project_tools_before + 1 {
-        return Err(StepError::Assertion(format!(
-            "expected project tool count to increase by 1 (before={}, after={})",
-            cap.project_tools_before, cap.project_tools_after_embed
-        )));
-    }
+    let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
+    ensure_step!(
+        cap.project_tools_after_embed == cap.project_tools_before + 1,
+        "expected project tool count to increase by 1 (before={}, after={})",
+        cap.project_tools_before,
+        cap.project_tools_after_embed
+    );
     Ok(())
 }
 
 pub(super) fn then_verify_project_tool_inspector_rendered(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .tool_library
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tool_library".to_string()))?;
-    if !cap.project_tool_inspector_rendered {
-        return Err(StepError::Assertion(
-            "Project Tool Inspector did not render non-empty text".to_string(),
-        ));
-    }
+    let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
+    ensure_step!(
+        cap.project_tool_inspector_rendered,
+        "Project Tool Inspector did not render non-empty text"
+    );
     Ok(())
 }

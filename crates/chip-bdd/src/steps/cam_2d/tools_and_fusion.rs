@@ -173,24 +173,30 @@ pub fn verify_coupled_feeds_and_speeds(
     let expected_rpm = rpm_from_surface_speed(expected_vc, diameter_mm)
         .ok_or_else(|| StepError::Assertion("invalid expected surface speed".to_string()))?;
     let expected_vf = feed_from_chipload(expected_rpm, flutes, expected_fz);
-    if (preset.spindle_rpm - expected_rpm).abs() > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "spindle_rpm {:.4} != expected {:.4}",
-            preset.spindle_rpm, expected_rpm
-        )));
-    }
-    if (preset.cutting_feed_mm_min - expected_vf).abs() > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "cutting_feed_mm_min {:.4} != expected {:.4}",
-            preset.cutting_feed_mm_min, expected_vf
-        )));
-    }
-    if (preset.chipload_mm_tooth - expected_fz).abs() > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "chipload_mm_tooth {:.6} != expected {:.6}",
-            preset.chipload_mm_tooth, expected_fz
-        )));
-    }
+    ensure_approx_eq!(
+        preset.spindle_rpm,
+        expected_rpm,
+        1e-3,
+        "spindle_rpm {:.4} != expected {:.4}",
+        preset.spindle_rpm,
+        expected_rpm
+    );
+    ensure_approx_eq!(
+        preset.cutting_feed_mm_min,
+        expected_vf,
+        1e-3,
+        "cutting_feed_mm_min {:.4} != expected {:.4}",
+        preset.cutting_feed_mm_min,
+        expected_vf
+    );
+    ensure_approx_eq!(
+        preset.chipload_mm_tooth,
+        expected_fz,
+        1e-6,
+        "chipload_mm_tooth {:.6} != expected {:.6}",
+        preset.chipload_mm_tooth,
+        expected_fz
+    );
     Ok(())
 }
 
@@ -199,47 +205,29 @@ fn then_feeds_and_speeds_obey_kinematics(world: &mut BddWorld) -> Result<(), Ste
     let d = st.fs_diameter_mm;
     let z = st.fs_flutes;
 
-    let p_vc_lock = st
-        .fs_preset_after_vc_lock
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fs_preset_after_vc_lock".to_string()))?;
+    let p_vc_lock = require_state!(st.fs_preset_after_vc_lock.as_ref());
     verify_coupled_feeds_and_speeds(p_vc_lock, d, z, st.fs_vc_updated, st.fs_fz_initial)?;
 
     // With lock_chipload = false, cutting feed stays at initial feed while chipload recalculates!
-    let p_vc_unlock = st
-        .fs_preset_after_vc_unlock
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fs_preset_after_vc_unlock".to_string()))?;
-    let rpm_init = rpm_from_surface_speed(st.fs_vc_initial, d)
-        .ok_or_else(|| StepError::Assertion("rpm_init".to_string()))?;
+    let p_vc_unlock = require_state!(st.fs_preset_after_vc_unlock.as_ref());
+    let rpm_init = require_step!(rpm_from_surface_speed(st.fs_vc_initial, d), "rpm_init");
     let vf_init = feed_from_chipload(rpm_init, z, st.fs_fz_initial);
-    let rpm_upd = rpm_from_surface_speed(st.fs_vc_updated, d)
-        .ok_or_else(|| StepError::Assertion("rpm_upd".to_string()))?;
-    let expected_fz_unlock = chipload_from_feed(rpm_upd, z, vf_init)
-        .ok_or_else(|| StepError::Assertion("fz_unlock".to_string()))?;
+    let rpm_upd = require_step!(rpm_from_surface_speed(st.fs_vc_updated, d), "rpm_upd");
+    let expected_fz_unlock = require_step!(chipload_from_feed(rpm_upd, z, vf_init), "fz_unlock");
     verify_coupled_feeds_and_speeds(p_vc_unlock, d, z, st.fs_vc_updated, expected_fz_unlock)?;
 
     // Updating RPM recalculates surface speed & scales feed with locked chipload
-    let p_rpm = st
-        .fs_preset_after_rpm
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fs_preset_after_rpm".to_string()))?;
+    let p_rpm = require_state!(st.fs_preset_after_rpm.as_ref(), "fs_preset_after_rpm");
     let expected_vc_from_rpm = surface_speed_from_rpm(st.fs_rpm_updated, d)
         .ok_or_else(|| StepError::Assertion("vc_from_rpm".to_string()))?;
     verify_coupled_feeds_and_speeds(p_rpm, d, z, expected_vc_from_rpm, st.fs_fz_initial)?;
 
     // Updating chipload recalculates feedrate
-    let p_fz = st
-        .fs_preset_after_fz
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fs_preset_after_fz".to_string()))?;
+    let p_fz = require_state!(st.fs_preset_after_fz.as_ref(), "fs_preset_after_fz");
     verify_coupled_feeds_and_speeds(p_fz, d, z, st.fs_vc_initial, st.fs_fz_updated)?;
 
     // Updating cutting feed recalculates chipload
-    let p_vf = st
-        .fs_preset_after_vf
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fs_preset_after_vf".to_string()))?;
+    let p_vf = require_state!(st.fs_preset_after_vf.as_ref(), "fs_preset_after_vf");
     let expected_fz_from_vf = chipload_from_feed(rpm_init, z, st.fs_vf_updated)
         .ok_or_else(|| StepError::Assertion("fz_from_vf".to_string()))?;
     verify_coupled_feeds_and_speeds(p_vf, d, z, st.fs_vc_initial, expected_fz_from_vf)?;
@@ -256,43 +244,45 @@ pub fn verify_radial_chip_thinning_hint(
     nominal_fz: f64,
     nominal_feed: f64,
 ) -> Result<(), StepError> {
-    let h = hint.ok_or_else(|| {
-        StepError::Assertion("expected radial chip thinning hint for ae < 0.5*D".to_string())
-    })?;
+    let h = require_step!(hint, "expected radial chip thinning hint for ae < 0.5*D");
     let ae_over_d = stepover_mm / diameter_mm;
     let expected_ratio = (2.0 * (ae_over_d * (1.0 - ae_over_d)).sqrt()).clamp(0.05, 1.0);
     let expected_hex = nominal_fz * expected_ratio;
     let expected_boost = (1.0 / expected_ratio).min(2.5);
     let expected_comp = nominal_feed * expected_boost;
 
-    if (h.thickness_ratio - expected_ratio).abs() > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "thickness_ratio {:.6} != expected {:.6}",
-            h.thickness_ratio, expected_ratio
-        )));
-    }
-    if (h.actual_hex_mm - expected_hex).abs() > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "actual_hex_mm {:.6} != expected {:.6}",
-            h.actual_hex_mm, expected_hex
-        )));
-    }
-    if (h.compensated_feed_mm_min - expected_comp).abs() > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "compensated_feed_mm_min {:.4} != expected {:.4}",
-            h.compensated_feed_mm_min, expected_comp
-        )));
-    }
-    if h.compensated_feed_mm_min <= nominal_feed
-        || h.compensated_feed_mm_min > nominal_feed * 2.5 + 1e-4
-    {
-        return Err(StepError::Assertion(format!(
-            "compensated feed {:.2} out of safe range ({:.2}, {:.2}]",
-            h.compensated_feed_mm_min,
-            nominal_feed,
-            nominal_feed * 2.5
-        )));
-    }
+    ensure_approx_eq!(
+        h.thickness_ratio,
+        expected_ratio,
+        1e-6,
+        "thickness_ratio {:.6} != expected {:.6}",
+        h.thickness_ratio,
+        expected_ratio
+    );
+    ensure_approx_eq!(
+        h.actual_hex_mm,
+        expected_hex,
+        1e-6,
+        "actual_hex_mm {:.6} != expected {:.6}",
+        h.actual_hex_mm,
+        expected_hex
+    );
+    ensure_approx_eq!(
+        h.compensated_feed_mm_min,
+        expected_comp,
+        1e-3,
+        "compensated_feed_mm_min {:.4} != expected {:.4}",
+        h.compensated_feed_mm_min,
+        expected_comp
+    );
+    ensure_step!(
+        h.compensated_feed_mm_min > nominal_feed
+            && h.compensated_feed_mm_min <= nominal_feed * 2.5 + 1e-4,
+        "compensated feed {:.2} out of safe range ({:.2}, {:.2}]",
+        h.compensated_feed_mm_min,
+        nominal_feed,
+        nominal_feed * 2.5
+    );
     Ok(())
 }
 
@@ -310,11 +300,10 @@ fn then_radial_chip_thinning_accurate(world: &mut BddWorld) -> Result<(), StepEr
         vf_init,
     )?;
 
-    if st.fs_no_thinning_hint.is_some() {
-        return Err(StepError::Assertion(
-            "radial chip thinning should be None when stepover >= 0.5 * diameter".to_string(),
-        ));
-    }
+    ensure_step!(
+        !st.fs_no_thinning_hint.is_some(),
+        "radial chip thinning should be None when stepover >= 0.5 * diameter"
+    );
 
     if let Some(h) = st.fs_thinning_hint
         && (st.fs_adaptive_feed - h.compensated_feed_mm_min).abs() > 1e-3
@@ -453,10 +442,7 @@ fn then_fusion_cutters_converted(world: &mut BddWorld, args: &StepArgs) -> Resul
         exp_tm_pitch,
     ) = {
         let st = &world.cam_2d;
-        let rep = st
-            .fusion_report
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("fusion_report".to_string()))?;
+        let rep = require_state!(st.fusion_report.as_ref(), "fusion_report");
         (
             rep.imported_tool_count,
             rep.library.tools.clone(),
@@ -468,11 +454,10 @@ fn then_fusion_cutters_converted(world: &mut BddWorld, args: &StepArgs) -> Resul
         )
     };
 
-    if imported_tool_count != expected_tools {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_tools} supported Fusion tools, got {imported_tool_count}"
-        )));
-    }
+    ensure_step!(
+        imported_tool_count == expected_tools,
+        "expected {expected_tools} supported Fusion tools, got {imported_tool_count}"
+    );
 
     let mut proj = ProjectDocument::new("Fusion Library Profile Audit");
     for t in &tools {
@@ -507,59 +492,54 @@ fn then_fusion_cutters_converted(world: &mut BddWorld, args: &StepArgs) -> Resul
         .iter()
         .find(|(_, p)| p.cutter_kind == CutterKind::FlatEndmill)
         .ok_or_else(|| StepError::Assertion("missing imported FlatEndmill".to_string()))?;
-    if (flat_prof.cutting_diameter_mm - exp_flat_d).abs() > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "imported flat diameter {:.4} != expected {exp_flat_d:.4}",
-            flat_prof.cutting_diameter_mm
-        )));
-    }
+    ensure_approx_eq!(
+        flat_prof.cutting_diameter_mm,
+        exp_flat_d,
+        1e-6,
+        "imported flat diameter {:.4} != expected {exp_flat_d:.4}",
+        flat_prof.cutting_diameter_mm
+    );
 
     let (ball, ball_prof) = profiles
         .iter()
         .find(|(_, p)| p.cutter_kind == CutterKind::BallEndmill)
         .ok_or_else(|| StepError::Assertion("missing imported BallEndmill".to_string()))?;
     let expected_ball_mm = exp_ball_d_in * MM_PER_INCH;
-    if (ball_prof.cutting_diameter_mm - expected_ball_mm).abs() > 1e-4 {
-        return Err(StepError::Assertion(format!(
-            "imported inch ball diameter {:.4} mm != expected {expected_ball_mm:.4} mm",
-            ball_prof.cutting_diameter_mm
-        )));
-    }
-    if ball.native_unit != DisplayUnit::Inch {
-        return Err(StepError::Assertion(format!(
-            "expected inch native_unit for ball mill, got {:?}",
-            ball.native_unit
-        )));
-    }
+    ensure_approx_eq!(
+        ball_prof.cutting_diameter_mm,
+        expected_ball_mm,
+        1e-4,
+        "imported inch ball diameter {:.4} mm != expected {expected_ball_mm:.4} mm",
+        ball_prof.cutting_diameter_mm
+    );
+    ensure_step!(
+        ball.native_unit == DisplayUnit::Inch,
+        "expected inch native_unit for ball mill, got {:?}",
+        ball.native_unit
+    );
 
     let has_chamfer = profiles.iter().any(|(_, p)| {
         p.cutter_kind == CutterKind::ChamferMill
             && p.included_angle_deg
                 .is_some_and(|a| (a - exp_chamfer_ang).abs() < 1e-3)
     });
-    if !has_chamfer {
-        return Err(StepError::Assertion(
-            "missing imported ChamferMill with expected angle".to_string(),
-        ));
-    }
+    ensure_step!(
+        has_chamfer,
+        "missing imported ChamferMill with expected angle"
+    );
     let has_drill = profiles.iter().any(|(_, p)| {
         p.cutter_kind == CutterKind::TwistDrill
             && (p.cutting_diameter_mm - exp_drill_d).abs() < 1e-4
     });
-    if !has_drill {
-        return Err(StepError::Assertion(
-            "missing imported TwistDrill with expected diameter".to_string(),
-        ));
-    }
+    ensure_step!(
+        has_drill,
+        "missing imported TwistDrill with expected diameter"
+    );
     let has_tm = profiles.iter().any(|(t, p)| {
         p.cutter_kind == CutterKind::ThreadMill
             && matches!(t.geometry, CutterGeometry::ThreadMill { pitch_mm, .. } if (pitch_mm - exp_tm_pitch).abs() < 1e-4)
     });
-    if !has_tm {
-        return Err(StepError::Assertion(
-            "missing imported ThreadMill with expected pitch".to_string(),
-        ));
-    }
+    ensure_step!(has_tm, "missing imported ThreadMill with expected pitch");
     world.record_observation("fusion.verified_profiles", profiles.len().to_string());
     Ok(())
 }
@@ -573,51 +553,43 @@ pub fn verify_fusion_imported_presets(
     exp_flat_fz: f64,
     exp_ball_sfm: f64,
 ) -> Result<(), StepError> {
-    if imported_preset_count != expected_presets {
-        return Err(StepError::Assertion(format!(
-            "expected {expected_presets} imported presets, got {imported_preset_count}"
-        )));
-    }
+    ensure_step!(
+        imported_preset_count == expected_presets,
+        "expected {expected_presets} imported presets, got {imported_preset_count}"
+    );
     let flat = tools
         .iter()
         .find(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
         .ok_or_else(|| StepError::Assertion("missing imported FlatEndmill".to_string()))?;
-    let flat_preset = flat
-        .presets
-        .first()
-        .ok_or_else(|| StepError::Assertion("missing flat preset".to_string()))?;
+    let flat_preset = require_step!(flat.presets.first(), "missing flat preset");
     let expected_vf = feed_from_chipload(exp_flat_rpm, 3, exp_flat_fz);
-    if (flat_preset.cutting_feed_mm_min - expected_vf).abs() > 1e-2 {
-        return Err(StepError::Assertion(format!(
-            "imported flat preset feed {:.2} != expected {expected_vf:.2}",
-            flat_preset.cutting_feed_mm_min
-        )));
-    }
+    ensure_approx_eq!(
+        flat_preset.cutting_feed_mm_min,
+        expected_vf,
+        1e-2,
+        "imported flat preset feed {:.2} != expected {expected_vf:.2}",
+        flat_preset.cutting_feed_mm_min
+    );
     let ball = tools
         .iter()
         .find(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. }))
         .ok_or_else(|| StepError::Assertion("missing imported BallEndmill".to_string()))?;
-    let ball_preset = ball
-        .presets
-        .first()
-        .ok_or_else(|| StepError::Assertion("missing ball preset".to_string()))?;
+    let ball_preset = require_step!(ball.presets.first(), "missing ball preset");
     let expected_vc_m_min = exp_ball_sfm * METERS_PER_FOOT;
-    if (ball_preset.surface_speed_m_min - expected_vc_m_min).abs() > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "imported inch SFM converted to {:.3} m/min != expected {expected_vc_m_min:.3} m/min",
-            ball_preset.surface_speed_m_min
-        )));
-    }
+    ensure_approx_eq!(
+        ball_preset.surface_speed_m_min,
+        expected_vc_m_min,
+        1e-3,
+        "imported inch SFM converted to {:.3} m/min != expected {expected_vc_m_min:.3} m/min",
+        ball_preset.surface_speed_m_min
+    );
     Ok(())
 }
 
 fn then_fusion_presets_converted(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected_presets = args.usize("presets")?;
     let st = &world.cam_2d;
-    let rep = st
-        .fusion_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fusion_report".to_string()))?;
+    let rep = require_state!(st.fusion_report.as_ref(), "fusion_report");
     verify_fusion_imported_presets(
         rep.imported_preset_count,
         expected_presets,
@@ -630,20 +602,17 @@ fn then_fusion_presets_converted(world: &mut BddWorld, args: &StepArgs) -> Resul
 
 fn then_fusion_warns_on_unsupported_type(world: &mut BddWorld) -> Result<(), StepError> {
     let st = &world.cam_2d;
-    let rep = st
-        .fusion_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fusion_report".to_string()))?;
+    let rep = require_state!(st.fusion_report.as_ref(), "fusion_report");
     let warned = rep
         .warnings
         .iter()
         .any(|w| w.to_ascii_lowercase().contains(&st.fusion_unsupported_type));
-    if !warned {
-        return Err(StepError::Assertion(format!(
-            "expected warning mentioning '{}', got warnings: {:?}",
-            st.fusion_unsupported_type, rep.warnings
-        )));
-    }
+    ensure_step!(
+        warned,
+        "expected warning mentioning '{}', got warnings: {:?}",
+        st.fusion_unsupported_type,
+        rep.warnings
+    );
     Ok(())
 }
 
@@ -738,19 +707,11 @@ fn then_fusion_import_fails_with_error_kind(
 ) -> Result<(), StepError> {
     match error_kind {
         FusionArchiveErrorKind::ArchiveParseError => {
-            let res = world
-                .cam_2d
-                .fusion_malformed_result
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("fusion_malformed_result".to_string()))?;
+            let res = require_state!(world.cam_2d.fusion_malformed_result.as_ref());
             verify_fusion_malformed_rejected(res)
         }
         FusionArchiveErrorKind::UnsafeArchivePathError => {
-            let res = world
-                .cam_2d
-                .fusion_traversal_result
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("fusion_traversal_result".to_string()))?;
+            let res = require_state!(world.cam_2d.fusion_traversal_result.as_ref());
             verify_fusion_traversal_rejected(res)
         }
     }
@@ -843,22 +804,20 @@ pub fn verify_invalid_cutter_diagnostics(
     report: &ProjectValidationReport,
     expected_tool_names: &[String],
 ) -> Result<(), StepError> {
-    if report.error_count() == 0 {
-        return Err(StepError::Assertion(
-            "expected project validation to report errors for invalid cutters".to_string(),
-        ));
-    }
+    ensure_step!(
+        report.error_count() != 0,
+        "expected project validation to report errors for invalid cutters"
+    );
     for name in expected_tool_names {
         let found = report
             .diagnostics
             .iter()
             .any(|d| d.severity == DiagnosticSeverity::Error && d.message.contains(name.as_str()));
-        if !found {
-            return Err(StepError::Assertion(format!(
-                "missing Error diagnostic for invalid cutter '{name}'; diagnostics: {:?}",
-                report.diagnostics
-            )));
-        }
+        ensure_step!(
+            found,
+            "missing Error diagnostic for invalid cutter '{name}'; diagnostics: {:?}",
+            report.diagnostics
+        );
     }
     Ok(())
 }
@@ -866,22 +825,14 @@ pub fn verify_invalid_cutter_diagnostics(
 pub(crate) fn then_validation_reports_invalid_cutter_dimensions(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
     verify_invalid_cutter_diagnostics(report, &world.cam_2d.invalid_tool_names)
 }
 
 pub(crate) fn then_validation_rejects_incompatible_cutters(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let report = world
-        .cam_2d
-        .validation_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
 
     for op_id in &world.cam_2d.incompatible_op_ids {
         let val_rejected = report.diagnostics.iter().any(|d| {
@@ -889,12 +840,11 @@ pub(crate) fn then_validation_rejects_incompatible_cutters(
                 && d.message.to_ascii_lowercase().contains("incompatible")
                 && (d.scope.contains(op_id.as_str()) || d.message.contains(op_id.as_str()))
         });
-        if !val_rejected {
-            return Err(StepError::Assertion(format!(
-                "validation did not emit incompatible cutter error for '{op_id}'; diagnostics: {:?}",
-                report.diagnostics
-            )));
-        }
+        ensure_step!(
+            val_rejected,
+            "validation did not emit incompatible cutter error for '{op_id}'; diagnostics: {:?}",
+            report.diagnostics
+        );
     }
     Ok(())
 }
@@ -906,12 +856,11 @@ pub(crate) fn then_generation_rejects_incompatible_cutters(
         let gen_rejected = world.cam_2d.last_gen_errors.iter().any(|(scope, msg)| {
             scope.contains(op_id.as_str()) && msg.to_ascii_lowercase().contains("incompatible")
         });
-        if !gen_rejected {
-            return Err(StepError::Assertion(format!(
-                "toolpath generation did not reject incompatible cutter for '{op_id}'; errors: {:?}",
-                world.cam_2d.last_gen_errors
-            )));
-        }
+        ensure_step!(
+            gen_rejected,
+            "toolpath generation did not reject incompatible cutter for '{op_id}'; errors: {:?}",
+            world.cam_2d.last_gen_errors
+        );
     }
     Ok(())
 }

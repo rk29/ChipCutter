@@ -101,13 +101,14 @@ fn when_bind_single_stock_and_tool_library_to_backplot(
             "standalone backplot session must be opened first".to_string(),
         ));
     }
-    let raw_gcode = world
-        .simulation
-        .backplot
-        .pending_programs
-        .first()
-        .map(|p| p.gcode_text.clone())
-        .ok_or_else(|| StepError::MissingState("pending backplot program".to_string()))?;
+    let raw_gcode = require_state!(
+        world
+            .simulation
+            .backplot
+            .pending_programs
+            .first()
+            .map(|p| p.gcode_text.clone())
+    );
 
     let unhinted_gcode: String = raw_gcode
         .lines()
@@ -211,60 +212,55 @@ pub fn verify_backplot_single_stock_binding(
 ) -> Result<(), StepError> {
     let (label, run) = match shape {
         BackplotStockShape::ExplicitBox => {
-            if obs.box_obs.stock_source != BackplotStockSource::ExplicitSpec {
-                return Err(StepError::Assertion(format!(
-                    "expected box stock_source == ExplicitSpec, got {:?}",
-                    obs.box_obs.stock_source
-                )));
-            }
+            ensure_step!(
+                obs.box_obs.stock_source == BackplotStockSource::ExplicitSpec,
+                "expected box stock_source == ExplicitSpec, got {:?}",
+                obs.box_obs.stock_source
+            );
             let [bx, by, bz] = obs.box_obs.stock_size_mm;
             let [ex, ey, ez] = obs.expected_box_size_mm;
-            if (bx - ex).abs() > 0.05 || (by - ey).abs() > 0.05 || (bz - ez).abs() > 0.05 {
-                return Err(StepError::Assertion(format!(
-                    "box backplot stock size ({bx:.2}, {by:.2}, {bz:.2}) mismatches expected ({ex:.2}, {ey:.2}, {ez:.2}) (top_z={:.2})",
-                    obs.expected_box_top_z_mm
-                )));
-            }
+            ensure_step!(
+                (bx - ex).abs() <= 0.05 && (by - ey).abs() <= 0.05 && (bz - ez).abs() <= 0.05,
+                "box backplot stock size ({bx:.2}, {by:.2}, {bz:.2}) mismatches expected ({ex:.2}, {ey:.2}, {ez:.2}) (top_z={:.2})",
+                obs.expected_box_top_z_mm
+            );
             ("box", &obs.box_obs)
         }
         BackplotStockShape::ExplicitCylinder => {
-            if obs.cyl_obs.stock_source != BackplotStockSource::ExplicitSpec {
-                return Err(StepError::Assertion(format!(
-                    "expected cylindrical stock_source == ExplicitSpec, got {:?}",
-                    obs.cyl_obs.stock_source
-                )));
-            }
+            ensure_step!(
+                obs.cyl_obs.stock_source == BackplotStockSource::ExplicitSpec,
+                "expected cylindrical stock_source == ExplicitSpec, got {:?}",
+                obs.cyl_obs.stock_source
+            );
             let [cx, cy, cz] = obs.cyl_obs.stock_size_mm;
-            if (cx - obs.expected_cyl_len_mm).abs() > 0.1
-                || (cy - obs.expected_cyl_dia_mm).abs() > 0.1
-                || (cz - obs.expected_cyl_dia_mm).abs() > 0.1
-            {
-                return Err(StepError::Assertion(format!(
-                    "cylindrical backplot stock bounds ({cx:.2}, {cy:.2}, {cz:.2}) mismatch expected X-axis (len={:.2}, dia={:.2})",
-                    obs.expected_cyl_len_mm, obs.expected_cyl_dia_mm
-                )));
-            }
+            ensure_step!(
+                (cx - obs.expected_cyl_len_mm).abs() <= 0.1
+                    && (cy - obs.expected_cyl_dia_mm).abs() <= 0.1
+                    && (cz - obs.expected_cyl_dia_mm).abs() <= 0.1,
+                "cylindrical backplot stock bounds ({cx:.2}, {cy:.2}, {cz:.2}) mismatch expected X-axis (len={:.2}, dia={:.2})",
+                obs.expected_cyl_len_mm,
+                obs.expected_cyl_dia_mm
+            );
             ("cylinder", &obs.cyl_obs)
         }
     };
 
-    let &(src, dia) = run.resolved_tools.get(&1).ok_or_else(|| {
-        StepError::Assertion(format!(
-            "backplot ({label}) did not resolve T1 in resolved_tools: {:?}",
-            run.resolved_tools
-        ))
-    })?;
-    if src != BackplotToolSource::ToolLibrary {
-        return Err(StepError::Assertion(format!(
-            "backplot ({label}) expected T1 source ToolLibrary, got {src:?}"
-        )));
-    }
-    if (dia - obs.expected_tool_dia_mm).abs() > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "backplot ({label}) resolved T1 diameter {dia:.3} mm != bound library {:.3} mm",
-            obs.expected_tool_dia_mm
-        )));
-    }
+    let &(src, dia) = require_step!(
+        run.resolved_tools.get(&1),
+        "backplot ({label}) did not resolve T1 in resolved_tools: {:?}",
+        run.resolved_tools
+    );
+    ensure_step!(
+        src == BackplotToolSource::ToolLibrary,
+        "backplot ({label}) expected T1 source ToolLibrary, got {src:?}"
+    );
+    ensure_approx_eq!(
+        dia,
+        obs.expected_tool_dia_mm,
+        1e-3,
+        "backplot ({label}) resolved T1 diameter {dia:.3} mm != bound library {:.3} mm",
+        obs.expected_tool_dia_mm
+    );
     Ok(())
 }
 
@@ -281,12 +277,7 @@ fn then_backplot_resolves_bound_stock_and_tool(
     world: &mut BddWorld,
     shape: BackplotStockShape,
 ) -> Result<(), StepError> {
-    let obs = world
-        .project_state
-        .p45_m3
-        .backplot_binding
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p45_m3.backplot_binding".to_string()))?;
+    let obs = require_state!(world.project_state.p45_m3.backplot_binding.as_ref());
     verify_backplot_single_stock_binding(obs, shape)
 }
 
@@ -363,12 +354,7 @@ M30
 
 fn when_verify_over_limit_program_against_machine(world: &mut BddWorld) -> Result<(), StepError> {
     let (over_gcode, x_over) = {
-        let st = world
-            .project_state
-            .p45_m3
-            .backplot_machine_limits
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("p45_m3.backplot_machine_limits".to_string()))?;
+        let st = require_state!(world.project_state.p45_m3.backplot_machine_limits.as_ref());
         (st.over_limit_gcode.clone(), st.over_limit_x_mm)
     };
     let empty_overrides = BTreeMap::new();
@@ -398,12 +384,7 @@ fn when_verify_over_limit_program_against_machine(world: &mut BddWorld) -> Resul
 }
 
 fn when_verify_rotary_program_against_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let rot_gcode = world
-        .project_state
-        .p45_m3
-        .backplot_machine_limits
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p45_m3.backplot_machine_limits".to_string()))?
+    let rot_gcode = require_state!(world.project_state.p45_m3.backplot_machine_limits.as_ref())
         .rotary_gcode
         .clone();
     let empty_overrides = BTreeMap::new();
@@ -443,12 +424,11 @@ pub fn verify_backplot_machine_warnings(
         .iter()
         .any(|w| w.contains("spindle") || w.contains("rpm"));
     let has_feed = lower.iter().any(|w| w.contains("feed"));
-    if !has_travel || !has_spindle || !has_feed {
-        return Err(StepError::Assertion(format!(
-            "expected travel + spindle + feed machine warnings (got travel={has_travel}, spindle={has_spindle}, feed={has_feed}): {:?}",
-            over_obs.machine_warnings
-        )));
-    }
+    ensure_step!(
+        has_travel && has_spindle && has_feed,
+        "expected travel + spindle + feed machine warnings (got travel={has_travel}, spindle={has_spindle}, feed={has_feed}): {:?}",
+        over_obs.machine_warnings
+    );
     Ok(())
 }
 
@@ -456,19 +436,17 @@ pub fn verify_backplot_machine_warnings(
 pub fn verify_backplot_rotary_autofit(
     rotary_obs: &BackplotRunObservation,
 ) -> Result<(), StepError> {
-    if rotary_obs.stock_source != BackplotStockSource::AutoFitFromToolpath
-        || rotary_obs.stock_kind != "cylinder"
-        || rotary_obs.stock_rotary_axis != Some('A')
-        || rotary_obs.detected_rotary_axis != Some('A')
-    {
-        return Err(StepError::Assertion(format!(
-            "expected auto-fitted X-axis cylindrical stock for A-axis rotary program, got source={:?}, kind={}, axis={:?}, detected={:?}",
-            rotary_obs.stock_source,
-            rotary_obs.stock_kind,
-            rotary_obs.stock_rotary_axis,
-            rotary_obs.detected_rotary_axis
-        )));
-    }
+    ensure_step!(
+        rotary_obs.stock_source == BackplotStockSource::AutoFitFromToolpath
+            && rotary_obs.stock_kind == "cylinder"
+            && rotary_obs.stock_rotary_axis == Some('A')
+            && rotary_obs.detected_rotary_axis == Some('A'),
+        "expected auto-fitted X-axis cylindrical stock for A-axis rotary program, got source={:?}, kind={}, axis={:?}, detected={:?}",
+        rotary_obs.stock_source,
+        rotary_obs.stock_kind,
+        rotary_obs.stock_rotary_axis,
+        rotary_obs.detected_rotary_axis
+    );
     Ok(())
 }
 

@@ -656,16 +656,8 @@ M30
 
 fn given_gui_backplot_loaded_with_diagnostics(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("standalone_backplot_gui_sync")?;
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace ctx".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.clone());
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
 
     let init_name = app.project().project_name.clone();
     let init_dirty = app.is_project_dirty();
@@ -762,13 +754,7 @@ fn when_run_standalone_volumetric_sim(world: &mut BddWorld) -> Result<(), StepEr
             "external G-code file must be opened in backplot mode first".to_string(),
         ));
     }
-    let prog = world
-        .simulation
-        .backplot
-        .pending_programs
-        .first()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("missing pending G-code program".to_string()))?;
+    let prog = require_state!(world.simulation.backplot.pending_programs.first().cloned());
     let overrides = world.simulation.backplot.tool_overrides.clone();
     let cli_tools = world.simulation.backplot.cli_tool_specs.clone();
     let target_bytes = if world.simulation.backplot.target_attached {
@@ -790,11 +776,7 @@ fn when_run_standalone_volumetric_sim(world: &mut BddWorld) -> Result<(), StepEr
 
 fn when_select_crash_diagnostic_in_gui_backplot(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("select_backplot_crash_diag")?;
-    let expected_line = world
-        .simulation
-        .backplot
-        .gui_crash_line
-        .ok_or_else(|| StepError::MissingState("missing gui_crash_line".to_string()))?;
+    let expected_line = require_state!(world.simulation.backplot.gui_crash_line);
     let init_name = world
         .simulation
         .backplot
@@ -807,39 +789,24 @@ fn when_select_crash_diagnostic_in_gui_backplot(world: &mut BddWorld) -> Result<
         .gui_initial_project_dirty
         .unwrap_or(false);
 
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace ctx".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.clone());
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
 
-    let rep = app
-        .backplot()
-        .last_report
-        .clone()
-        .ok_or_else(|| StepError::MissingState("missing backplot report in GUI".to_string()))?;
-    let sim = rep
-        .sim_result
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("missing sim_result in GUI backplot".to_string()))?;
-    let crash_diag = sim
-        .diagnostics
-        .iter()
-        .find(|d| d.kind == SimIssueKind::RapidIntoStock)
-        .cloned()
-        .ok_or_else(|| StepError::Assertion("expected RapidIntoStock diagnostic".to_string()))?;
-    let expected_tip_wcs = sim
-        .timeline
-        .sample_at_time(crash_diag.timeline_time_sec)
-        .map(|s| s.tip_pos_wcs)
-        .ok_or_else(|| {
-            StepError::Execution("failed to sample crash diagnostic time".to_string())
-        })?;
+    let rep = require_state!(app.backplot().last_report.clone());
+    let sim = require_state!(rep.sim_result.as_ref());
+    let crash_diag = require_step!(
+        sim.diagnostics
+            .iter()
+            .find(|d| d.kind == SimIssueKind::RapidIntoStock)
+            .cloned(),
+        "expected RapidIntoStock diagnostic"
+    );
+    let expected_tip_wcs = require_exec!(
+        sim.timeline
+            .sample_at_time(crash_diag.timeline_time_sec)
+            .map(|s| s.tip_pos_wcs),
+        "failed to sample crash diagnostic time"
+    );
 
     app.jump_to_backplot_diagnostic(&crash_diag);
     let active_line = app.backplot().active_line;
@@ -861,11 +828,7 @@ fn when_select_crash_diagnostic_in_gui_backplot(world: &mut BddWorld) -> Result<
 
 fn when_pick_gcode_line_in_gui_backplot(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("pick_backplot_gcode_line")?;
-    let expected_line = world
-        .simulation
-        .backplot
-        .gui_other_line
-        .ok_or_else(|| StepError::MissingState("missing gui_other_line".to_string()))?;
+    let expected_line = require_state!(world.simulation.backplot.gui_other_line);
     let init_name = world
         .simulation
         .backplot
@@ -878,37 +841,21 @@ fn when_pick_gcode_line_in_gui_backplot(world: &mut BddWorld) -> Result<(), Step
         .gui_initial_project_dirty
         .unwrap_or(false);
 
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace ctx".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.clone());
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
 
-    let rep = app
-        .backplot()
-        .last_report
-        .clone()
-        .ok_or_else(|| StepError::MissingState("missing backplot report in GUI".to_string()))?;
-    let sim = rep
-        .sim_result
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("missing sim_result in GUI backplot".to_string()))?;
-    let picked_time = sim
-        .timeline
-        .first_time_for_source_line(expected_line)
-        .ok_or_else(|| {
-            StepError::Execution(format!("no timeline span for picked line {expected_line}"))
-        })?;
-    let expected_tip_wcs = sim
-        .timeline
-        .sample_at_time(picked_time)
-        .map(|s| s.tip_pos_wcs)
-        .ok_or_else(|| StepError::Execution("failed to sample picked line time".to_string()))?;
+    let rep = require_state!(app.backplot().last_report.clone());
+    let sim = require_state!(rep.sim_result.as_ref());
+    let picked_time = require_exec!(
+        sim.timeline.first_time_for_source_line(expected_line),
+        "no timeline span for picked line {expected_line}"
+    );
+    let expected_tip_wcs = require_exec!(
+        sim.timeline
+            .sample_at_time(picked_time)
+            .map(|s| s.tip_pos_wcs),
+        "failed to sample picked line time"
+    );
 
     app.jump_to_backplot_line(expected_line);
     let active_line = app.backplot().active_line;
@@ -974,30 +921,31 @@ fn render_preview_contains_active_line(
 // ─────────────────────────────────────────────────────────────────────────────
 
 pub fn verify_backplot_material_removed(obs: &BackplotRunObservation) -> Result<(), StepError> {
-    if obs.total_segments == 0 {
-        return Err(StepError::Assertion(format!(
-            "backplot '{}' produced 0 motion segments",
-            obs.label
-        )));
-    }
-    if obs.removed_volume_mm3 <= 1.0 {
-        return Err(StepError::Assertion(format!(
-            "backplot '{}' removed insufficient stock volume ({:.3} mm^3 <= 1.0 mm^3)",
-            obs.label, obs.removed_volume_mm3
-        )));
-    }
+    ensure_step!(
+        obs.total_segments != 0,
+        "backplot '{}' produced 0 motion segments",
+        obs.label
+    );
+    ensure_step!(
+        obs.removed_volume_mm3 > 1.0,
+        "backplot '{}' removed insufficient stock volume ({:.3} mm^3 <= 1.0 mm^3)",
+        obs.label,
+        obs.removed_volume_mm3
+    );
     Ok(())
 }
 
 pub fn verify_backplot_zero_critical_crashes(
     obs: &BackplotRunObservation,
 ) -> Result<(), StepError> {
-    if !obs.passed || obs.critical_error_count > 0 {
-        return Err(StepError::Assertion(format!(
-            "backplot '{}' expected 0 critical crashes and passed=true, got passed={}, critical_error_count={}, sim_diags={:?}",
-            obs.label, obs.passed, obs.critical_error_count, obs.sim_diagnostics
-        )));
-    }
+    ensure_step!(
+        obs.passed && obs.critical_error_count == 0,
+        "backplot '{}' expected 0 critical crashes and passed=true, got passed={}, critical_error_count={}, sim_diags={:?}",
+        obs.label,
+        obs.passed,
+        obs.critical_error_count,
+        obs.sim_diagnostics
+    );
     Ok(())
 }
 
@@ -1005,22 +953,23 @@ pub fn verify_backplot_critical_kind_present(
     obs: &BackplotRunObservation,
     kind: SimIssueKind,
 ) -> Result<(), StepError> {
-    if obs.passed {
-        return Err(StepError::Assertion(format!(
-            "backplot '{}' must fail when {:?} occurs",
-            obs.label, kind
-        )));
-    }
+    ensure_step!(
+        !obs.passed,
+        "backplot '{}' must fail when {:?} occurs",
+        obs.label,
+        kind
+    );
     let found = obs
         .sim_diagnostics
         .iter()
         .any(|d| d.kind == kind && d.severity == SimSeverity::CriticalError);
-    if !found {
-        return Err(StepError::Assertion(format!(
-            "backplot '{}' missing critical {:?} diagnostic (got {:?})",
-            obs.label, kind, obs.sim_diagnostics
-        )));
-    }
+    ensure_step!(
+        found,
+        "backplot '{}' missing critical {:?} diagnostic (got {:?})",
+        obs.label,
+        kind,
+        obs.sim_diagnostics
+    );
     Ok(())
 }
 
@@ -1034,12 +983,12 @@ pub fn verify_backplot_diagnostic_exact_line(
         .iter()
         .filter(|d| d.kind == kind)
         .collect();
-    if matching.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "backplot '{}' has no {:?} diagnostic to check line number",
-            obs.label, kind
-        )));
-    }
+    ensure_step!(
+        !matching.is_empty(),
+        "backplot '{}' has no {:?} diagnostic to check line number",
+        obs.label,
+        kind
+    );
     let hit = matching
         .iter()
         .any(|d| d.source_line.is_some_and(|ln| allowed_lines.contains(&ln)));
@@ -1062,12 +1011,13 @@ pub fn verify_backplot_flute_holder_plunge_present(
         SimIssueKind::HolderCollision,
         SimIssueKind::UnsafeVerticalPlunge,
     ] {
-        if !obs.sim_diagnostics.iter().any(|d| d.kind == required) {
-            return Err(StepError::Assertion(format!(
-                "backplot '{}' missing {:?} diagnostic (got {:?})",
-                obs.label, required, obs.sim_diagnostics
-            )));
-        }
+        ensure_step!(
+            obs.sim_diagnostics.iter().any(|d| d.kind == required),
+            "backplot '{}' missing {:?} diagnostic (got {:?})",
+            obs.label,
+            required,
+            obs.sim_diagnostics
+        );
     }
     Ok(())
 }
@@ -1076,12 +1026,11 @@ pub fn verify_backplot_flute_holder_plunge_present(
 pub fn verify_backplot_diverse_program_accuracy(
     batch: &[(PendingBackplotProgram, BackplotRunObservation)],
 ) -> Result<(), StepError> {
-    if batch.len() < 4 {
-        return Err(StepError::Assertion(format!(
-            "expected at least 4 diverse programs, got {}",
-            batch.len()
-        )));
-    }
+    ensure_step!(
+        batch.len() >= 4,
+        "expected at least 4 diverse programs, got {}",
+        batch.len()
+    );
     for (prog, obs) in batch {
         if let Some(exp_u) = prog.expected_units
             && obs.initial_units != exp_u
@@ -1091,12 +1040,13 @@ pub fn verify_backplot_diverse_program_accuracy(
                 prog.label, exp_u, obs.initial_units
             )));
         }
-        if prog.expected_rotary_axis != obs.detected_rotary_axis {
-            return Err(StepError::Assertion(format!(
-                "program '{}' expected rotary axis {:?}, got {:?}",
-                prog.label, prog.expected_rotary_axis, obs.detected_rotary_axis
-            )));
-        }
+        ensure_step!(
+            prog.expected_rotary_axis == obs.detected_rotary_axis,
+            "program '{}' expected rotary axis {:?}, got {:?}",
+            prog.label,
+            prog.expected_rotary_axis,
+            obs.detected_rotary_axis
+        );
         verify_backplot_material_removed(obs)?;
     }
     Ok(())
@@ -1108,23 +1058,21 @@ pub fn verify_backplot_unsupported_and_malformed_diagnostics(
     expected_unsupported_lines: &[usize],
     expected_malformed_arc_lines: &[usize],
 ) -> Result<(), StepError> {
-    if obs.passed {
-        return Err(StepError::Assertion(
-            "program with unsupported codes & malformed arcs must not pass".to_string(),
-        ));
-    }
+    ensure_step!(
+        !obs.passed,
+        "program with unsupported codes & malformed arcs must not pass"
+    );
     for &ln in expected_unsupported_lines {
         let found = obs.parse_diagnostics.iter().any(|d| {
             d.line == ln
                 && d.severity == ParseSeverity::Error
                 && d.kind == ParseDiagnosticKind::UnsupportedCode
         });
-        if !found {
-            return Err(StepError::Assertion(format!(
-                "missing UnsupportedCode error diagnostic on line {ln} (got {:?})",
-                obs.parse_diagnostics
-            )));
-        }
+        ensure_step!(
+            found,
+            "missing UnsupportedCode error diagnostic on line {ln} (got {:?})",
+            obs.parse_diagnostics
+        );
     }
     for &ln in expected_malformed_arc_lines {
         let found = obs.parse_diagnostics.iter().any(|d| {
@@ -1132,12 +1080,11 @@ pub fn verify_backplot_unsupported_and_malformed_diagnostics(
                 && d.severity == ParseSeverity::Error
                 && d.kind == ParseDiagnosticKind::MalformedArc
         });
-        if !found {
-            return Err(StepError::Assertion(format!(
-                "missing MalformedArc error diagnostic on line {ln} (got {:?})",
-                obs.parse_diagnostics
-            )));
-        }
+        ensure_step!(
+            found,
+            "missing MalformedArc error diagnostic on line {ln} (got {:?})",
+            obs.parse_diagnostics
+        );
     }
     Ok(())
 }
@@ -1161,35 +1108,32 @@ pub struct BackplotGuiSyncObservation {
 
 #[cfg(test)]
 pub fn verify_backplot_gui_cutter_sync(obs: &BackplotGuiSyncObservation) -> Result<(), StepError> {
-    if !obs.project_unmutated {
-        return Err(StepError::Assertion(
-            "standalone backplot mode must not mutate or dirty the open CAM project".to_string(),
-        ));
-    }
-    let diag_tip = obs.diag_cutter_tip_wcs.ok_or_else(|| {
-        StepError::Assertion("missing 3D cutter tip after selecting crash diagnostic".to_string())
-    })?;
-    let picked_tip = obs.picked_cutter_tip_wcs.ok_or_else(|| {
-        StepError::Assertion("missing 3D cutter tip after picking G-code line".to_string())
-    })?;
-    if (diag_tip - obs.expected_diag_tip_wcs).length() > 0.25 {
-        return Err(StepError::Assertion(format!(
-            "cutter tip after selecting diagnostic ({diag_tip:?}) did not match expected ({:?})",
-            obs.expected_diag_tip_wcs
-        )));
-    }
-    if (picked_tip - obs.expected_picked_tip_wcs).length() > 0.25 {
-        return Err(StepError::Assertion(format!(
-            "cutter tip after picking line ({picked_tip:?}) did not match expected ({:?})",
-            obs.expected_picked_tip_wcs
-        )));
-    }
-    if (picked_tip - diag_tip).length() <= 1e-3 {
-        return Err(StepError::Assertion(
-            "3D cutter position did not change between distinct diagnostic and picked lines"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        obs.project_unmutated,
+        "standalone backplot mode must not mutate or dirty the open CAM project"
+    );
+    let diag_tip = require_step!(
+        obs.diag_cutter_tip_wcs,
+        "missing 3D cutter tip after selecting crash diagnostic"
+    );
+    let picked_tip = require_step!(
+        obs.picked_cutter_tip_wcs,
+        "missing 3D cutter tip after picking G-code line"
+    );
+    ensure_step!(
+        (diag_tip - obs.expected_diag_tip_wcs).length() <= 0.25,
+        "cutter tip after selecting diagnostic ({diag_tip:?}) did not match expected ({:?})",
+        obs.expected_diag_tip_wcs
+    );
+    ensure_step!(
+        (picked_tip - obs.expected_picked_tip_wcs).length() <= 0.25,
+        "cutter tip after picking line ({picked_tip:?}) did not match expected ({:?})",
+        obs.expected_picked_tip_wcs
+    );
+    ensure_step!(
+        (picked_tip - diag_tip).length() > 1e-3,
+        "3D cutter position did not change between distinct diagnostic and picked lines"
+    );
     Ok(())
 }
 
@@ -1197,26 +1141,24 @@ pub fn verify_backplot_gui_cutter_sync(obs: &BackplotGuiSyncObservation) -> Resu
 pub fn verify_backplot_gui_line_highlight(
     obs: &BackplotGuiSyncObservation,
 ) -> Result<(), StepError> {
-    if obs.diag_active_line != Some(obs.expected_diag_line) {
-        return Err(StepError::Assertion(format!(
-            "active line after diagnostic jump expected {:?}, got {:?}",
-            Some(obs.expected_diag_line),
-            obs.diag_active_line
-        )));
-    }
-    if obs.picked_active_line != Some(obs.expected_picked_line) {
-        return Err(StepError::Assertion(format!(
-            "active line after picking line expected {:?}, got {:?}",
-            Some(obs.expected_picked_line),
-            obs.picked_active_line
-        )));
-    }
-    if !obs.preview_highlighted_diag_line || !obs.preview_highlighted_picked_line {
-        return Err(StepError::Assertion(format!(
-            "G-Code Preview did not highlight active lines (diag={}, picked={})",
-            obs.preview_highlighted_diag_line, obs.preview_highlighted_picked_line
-        )));
-    }
+    ensure_step!(
+        obs.diag_active_line == Some(obs.expected_diag_line),
+        "active line after diagnostic jump expected {:?}, got {:?}",
+        Some(obs.expected_diag_line),
+        obs.diag_active_line
+    );
+    ensure_step!(
+        obs.picked_active_line == Some(obs.expected_picked_line),
+        "active line after picking line expected {:?}, got {:?}",
+        Some(obs.expected_picked_line),
+        obs.picked_active_line
+    );
+    ensure_step!(
+        obs.preview_highlighted_diag_line && obs.preview_highlighted_picked_line,
+        "G-Code Preview did not highlight active lines (diag={}, picked={})",
+        obs.preview_highlighted_diag_line,
+        obs.preview_highlighted_picked_line
+    );
     Ok(())
 }
 
@@ -1248,11 +1190,7 @@ fn then_reports_critical_rapid_crash(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 fn then_rapid_crash_has_exact_line(world: &mut BddWorld) -> Result<(), StepError> {
-    let ln = world
-        .simulation
-        .backplot
-        .expected_rapid_crash_line
-        .ok_or_else(|| StepError::MissingState("expected_rapid_crash_line".to_string()))?;
+    let ln = require_state!(world.simulation.backplot.expected_rapid_crash_line);
     verify_backplot_diagnostic_exact_line(
         require_single_obs(world)?,
         SimIssueKind::RapidIntoStock,
@@ -1268,11 +1206,7 @@ fn then_reports_critical_target_gouge(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn then_target_gouge_has_exact_line(world: &mut BddWorld) -> Result<(), StepError> {
-    let ln = world
-        .simulation
-        .backplot
-        .expected_target_gouge_line
-        .ok_or_else(|| StepError::MissingState("expected_target_gouge_line".to_string()))?;
+    let ln = require_state!(world.simulation.backplot.expected_target_gouge_line);
     verify_backplot_diagnostic_exact_line(
         require_single_obs(world)?,
         SimIssueKind::TargetModelGouge,
@@ -1294,12 +1228,13 @@ pub fn verify_backplot_single_dialect_program(
             prog.label, exp_u, obs.initial_units
         )));
     }
-    if prog.expected_rotary_axis != obs.detected_rotary_axis {
-        return Err(StepError::Assertion(format!(
-            "program '{}' expected rotary axis {:?}, got {:?}",
-            prog.label, prog.expected_rotary_axis, obs.detected_rotary_axis
-        )));
-    }
+    ensure_step!(
+        prog.expected_rotary_axis == obs.detected_rotary_axis,
+        "program '{}' expected rotary axis {:?}, got {:?}",
+        prog.label,
+        prog.expected_rotary_axis,
+        obs.detected_rotary_axis
+    );
     verify_backplot_material_removed(obs)
 }
 
@@ -1310,27 +1245,24 @@ pub fn verify_backplot_single_parse_reject_kind(
     kind: ParseDiagnosticKind,
     expected_lines: &[usize],
 ) -> Result<(), StepError> {
-    if expected_lines.is_empty() {
-        return Err(StepError::Assertion(
-            "expected parse reject line list must not be empty".to_string(),
-        ));
-    }
-    if obs.passed {
-        return Err(StepError::Assertion(format!(
-            "program with {kind:?} errors must not report passed=true"
-        )));
-    }
+    ensure_step!(
+        !expected_lines.is_empty(),
+        "expected parse reject line list must not be empty"
+    );
+    ensure_step!(
+        !obs.passed,
+        "program with {kind:?} errors must not report passed=true"
+    );
     for &ln in expected_lines {
         let found = obs
             .parse_diagnostics
             .iter()
             .any(|d| d.line == ln && d.severity == ParseSeverity::Error && d.kind == kind);
-        if !found {
-            return Err(StepError::Assertion(format!(
-                "missing {kind:?} error diagnostic on line {ln} (got {:?})",
-                obs.parse_diagnostics
-            )));
-        }
+        ensure_step!(
+            found,
+            "missing {kind:?} error diagnostic on line {ln} (got {:?})",
+            obs.parse_diagnostics
+        );
     }
     Ok(())
 }
@@ -1339,20 +1271,19 @@ pub fn verify_backplot_single_parse_reject_kind(
 pub fn verify_backplot_single_gui_cutter_sync(
     obs: &BackplotSingleGuiSyncObservation,
 ) -> Result<(), StepError> {
-    if !obs.project_unmutated {
-        return Err(StepError::Assertion(
-            "standalone backplot mode must not mutate or dirty the open CAM project".to_string(),
-        ));
-    }
-    let tip = obs.cutter_tip_wcs.ok_or_else(|| {
-        StepError::Assertion("missing 3D cutter tip after standalone backplot jump".to_string())
-    })?;
-    if (tip - obs.expected_tip_wcs).length() > 0.25 {
-        return Err(StepError::Assertion(format!(
-            "3D cutter tip ({tip:?}) did not match expected ({:?})",
-            obs.expected_tip_wcs
-        )));
-    }
+    ensure_step!(
+        obs.project_unmutated,
+        "standalone backplot mode must not mutate or dirty the open CAM project"
+    );
+    let tip = require_step!(
+        obs.cutter_tip_wcs,
+        "missing 3D cutter tip after standalone backplot jump"
+    );
+    ensure_step!(
+        (tip - obs.expected_tip_wcs).length() <= 0.25,
+        "3D cutter tip ({tip:?}) did not match expected ({:?})",
+        obs.expected_tip_wcs
+    );
     Ok(())
 }
 
@@ -1360,19 +1291,17 @@ pub fn verify_backplot_single_gui_cutter_sync(
 pub fn verify_backplot_single_gui_line_highlight(
     obs: &BackplotSingleGuiSyncObservation,
 ) -> Result<(), StepError> {
-    if obs.active_line != Some(obs.expected_line) {
-        return Err(StepError::Assertion(format!(
-            "active line expected {:?}, got {:?}",
-            Some(obs.expected_line),
-            obs.active_line
-        )));
-    }
-    if !obs.preview_highlighted_line {
-        return Err(StepError::Assertion(format!(
-            "G-Code Preview did not highlight active line {}",
-            obs.expected_line
-        )));
-    }
+    ensure_step!(
+        obs.active_line == Some(obs.expected_line),
+        "active line expected {:?}, got {:?}",
+        Some(obs.expected_line),
+        obs.active_line
+    );
+    ensure_step!(
+        obs.preview_highlighted_line,
+        "G-Code Preview did not highlight active line {}",
+        obs.expected_line
+    );
     Ok(())
 }
 
@@ -1402,12 +1331,7 @@ fn then_single_dialect_program_verified(
     world: &mut BddWorld,
     _dialect: BackplotDialectProgram,
 ) -> Result<(), StepError> {
-    let prog = world
-        .simulation
-        .backplot
-        .pending_programs
-        .first()
-        .ok_or_else(|| StepError::MissingState("pending dialect program".to_string()))?;
+    let prog = require_state!(world.simulation.backplot.pending_programs.first());
     let obs = require_single_obs(world)?;
     verify_backplot_single_dialect_program(prog, obs)
 }
@@ -1434,21 +1358,11 @@ fn then_single_parse_reject_fault_reported(
 }
 
 fn then_gui_cutter_synchronizes_to_single_move(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .simulation
-        .backplot
-        .gui_single_sync_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("missing gui_single_sync_obs".to_string()))?;
+    let obs = require_state!(world.simulation.backplot.gui_single_sync_obs.as_ref());
     verify_backplot_single_gui_cutter_sync(obs)
 }
 
 fn then_gui_active_line_highlighted_single(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .simulation
-        .backplot
-        .gui_single_sync_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("missing gui_single_sync_obs".to_string()))?;
+    let obs = require_state!(world.simulation.backplot.gui_single_sync_obs.as_ref());
     verify_backplot_single_gui_line_highlight(obs)
 }

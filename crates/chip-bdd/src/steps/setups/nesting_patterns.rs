@@ -196,9 +196,7 @@ pub fn register(reg: &mut StepRegistry) {
 use crate::builders::geometry::build_plate_step_bytes;
 
 fn refresh_composed_cad_for_setup(world: &mut BddWorld, setup_idx: usize) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let project = world.require_project()?;
     let part_cads = load_part_cads_from_files(project, &world.model_files)?;
     let composed = compose_setup_cad_document(project, setup_idx, &part_cads)
         .map_err(|e| StepError::Execution(format!("compose_setup_cad_document: {e}")))?;
@@ -229,13 +227,8 @@ fn primary_model_id(project: &ProjectDocument) -> Result<String, StepError> {
 
 fn active_setup_id(world: &BddWorld) -> Result<(usize, String), StepError> {
     let idx = world.active_setup_idx;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let setup = project
-        .setups
-        .get(idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup {idx}")))?;
+    let project = world.require_project()?;
+    let setup = require_state!(project.setups.get(idx), "setup {idx}");
     Ok((idx, setup.id.clone()))
 }
 
@@ -305,18 +298,16 @@ pub fn verify_rectangular_array_instances(
     spacing_y_mm: f64,
 ) -> Result<(), StepError> {
     let expected = (count_x as usize) * (count_y as usize);
-    if out.placements.len() != expected {
-        return Err(StepError::Assertion(format!(
-            "rectangular array expected {expected} ({count_x}x{count_y}) placements, got {}",
-            out.placements.len()
-        )));
-    }
-    if out.composed_parts.len() != expected {
-        return Err(StepError::Assertion(format!(
-            "composed CAD expected {expected} distinct part instances, got {}",
-            out.composed_parts.len()
-        )));
-    }
+    ensure_step!(
+        out.placements.len() == expected,
+        "rectangular array expected {expected} ({count_x}x{count_y}) placements, got {}",
+        out.placements.len()
+    );
+    ensure_step!(
+        out.composed_parts.len() == expected,
+        "composed CAD expected {expected} distinct part instances, got {}",
+        out.composed_parts.len()
+    );
     let origin = out.placements[0].transform.translate_mm;
     for iy in 0..count_y {
         for ix in 0..count_x {
@@ -326,11 +317,10 @@ pub fn verify_rectangular_array_instances(
                 (p.transform.translate_mm[0] - ex).abs() <= POS_TOL_MM
                     && (p.transform.translate_mm[1] - ey).abs() <= POS_TOL_MM
             });
-            if !found {
-                return Err(StepError::Assertion(format!(
-                    "rectangular array missing grid instance ({ix},{iy}) at ({ex:.2}, {ey:.2})"
-                )));
-            }
+            ensure_step!(
+                found,
+                "rectangular array missing grid instance ({ix},{iy}) at ({ex:.2}, {ey:.2})"
+            );
         }
     }
     Ok(())
@@ -357,33 +347,25 @@ fn then_verify_rectangular_array_instances(
             clr.placed_instance_count, clr.min_part_to_part_gap_mm
         ),
     );
-    if clr.placed_instance_count != expected_total {
-        return Err(StepError::Assertion(format!(
-            "rectangular array SetupClearanceReport expected {expected_total} instances, got {}",
-            clr.placed_instance_count
-        )));
-    }
-    let min_gap = clr.min_part_to_part_gap_mm.ok_or_else(|| {
-        StepError::Assertion(
-            "rectangular array SetupClearanceReport missing min_part_to_part_gap_mm".into(),
-        )
-    })?;
+    ensure_step!(
+        clr.placed_instance_count == expected_total,
+        "rectangular array SetupClearanceReport expected {expected_total} instances, got {}",
+        clr.placed_instance_count
+    );
+    let min_gap = require_step!(
+        clr.min_part_to_part_gap_mm,
+        "rectangular array SetupClearanceReport missing min_part_to_part_gap_mm"
+    );
     let expected_min_gap = gap_x_mm.min(gap_y_mm);
-    if (min_gap - expected_min_gap).abs() > POS_TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "rectangular array min_part_to_part_gap_mm {min_gap:.3} != expected min({gap_x_mm:.2}, {gap_y_mm:.2}) = {expected_min_gap:.3}"
-        )));
-    }
+    ensure_approx_eq!(
+        min_gap,
+        expected_min_gap,
+        POS_TOL_MM,
+        "rectangular array min_part_to_part_gap_mm {min_gap:.3} != expected min({gap_x_mm:.2}, {gap_y_mm:.2}) = {expected_min_gap:.3}"
+    );
 
-    let out = world
-        .nesting_patterns
-        .rect_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.rect_outcome".into()))?;
-    let first_part = out
-        .composed_parts
-        .first()
-        .ok_or_else(|| StepError::MissingState("composed_parts[0]".into()))?;
+    let out = require_state!(world.nesting_patterns.rect_outcome.as_ref());
+    let first_part = require_state!(out.composed_parts.first(), "composed_parts[0]");
     let part_sx = first_part.max_mm[0] - first_part.min_mm[0];
     let part_sy = first_part.max_mm[1] - first_part.min_mm[1];
     verify_rectangular_array_instances(
@@ -407,16 +389,14 @@ pub fn verify_toolpath_reports_cover_instances(
     clr: &SetupClearanceReport,
     label: &str,
 ) -> Result<(), StepError> {
-    if reports.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected >= 1 generated toolpath, got 0"
-        )));
-    }
-    if clr.instances.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected >= 1 placed instance in SetupClearanceReport, got 0"
-        )));
-    }
+    ensure_step!(
+        !reports.is_empty(),
+        "{label}: expected >= 1 generated toolpath, got 0"
+    );
+    ensure_step!(
+        !clr.instances.is_empty(),
+        "{label}: expected >= 1 placed instance in SetupClearanceReport, got 0"
+    );
     let mut inst_min_x = f64::INFINITY;
     let mut inst_max_x = f64::NEG_INFINITY;
     let mut inst_min_y = f64::INFINITY;
@@ -430,11 +410,10 @@ pub fn verify_toolpath_reports_cover_instances(
     let inst_span_x = inst_max_x - inst_min_x;
     let inst_span_y = inst_max_y - inst_min_y;
     for (op_i, rep) in reports.iter().enumerate() {
-        if rep.summary.cut_move_count + rep.summary.finish_cut_move_count == 0 {
-            return Err(StepError::Assertion(format!(
-                "{label}: operation {op_i} has zero cutting segments"
-            )));
-        }
+        ensure_step!(
+            rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0,
+            "{label}: operation {op_i} has zero cutting segments"
+        );
         let cut_min_x = rep.cutting_bounds_min_wcs[0];
         let cut_max_x = rep.cutting_bounds_max_wcs[0];
         let cut_min_y = rep.cutting_bounds_min_wcs[1];
@@ -442,11 +421,10 @@ pub fn verify_toolpath_reports_cover_instances(
         let cut_span_x = cut_max_x - cut_min_x;
         let cut_span_y = cut_max_y - cut_min_y;
         // Cutting envelope must span across all placed instances (within tool-radius margin).
-        if cut_span_x + 12.0 < inst_span_x || cut_span_y + 12.0 < inst_span_y {
-            return Err(StepError::Assertion(format!(
-                "{label}: operation {op_i} cutting XY span ({cut_span_x:.1} x {cut_span_y:.1} mm) failed to cover placed instance span ({inst_span_x:.1} x {inst_span_y:.1} mm)"
-            )));
-        }
+        ensure_step!(
+            cut_span_x + 12.0 >= inst_span_x && cut_span_y + 12.0 >= inst_span_y,
+            "{label}: operation {op_i} cutting XY span ({cut_span_x:.1} x {cut_span_y:.1} mm) failed to cover placed instance span ({inst_span_x:.1} x {inst_span_y:.1} mm)"
+        );
     }
     Ok(())
 }
@@ -458,22 +436,19 @@ pub fn verify_toolpaths_cover_instance_bounds(
     instance_bounds_xy: &[([f64; 2], [f64; 2])],
     label: &str,
 ) -> Result<(), StepError> {
-    if toolpaths.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected >= 1 generated toolpath, got 0"
-        )));
-    }
-    if instance_bounds_xy.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected >= 1 part instance bound, got 0"
-        )));
-    }
+    ensure_step!(
+        !toolpaths.is_empty(),
+        "{label}: expected >= 1 generated toolpath, got 0"
+    );
+    ensure_step!(
+        !instance_bounds_xy.is_empty(),
+        "{label}: expected >= 1 part instance bound, got 0"
+    );
     for (op_i, tp) in toolpaths.iter().enumerate() {
-        if tp.segments_wcs.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "{label}: operation {op_i} produced 0 toolpath segments"
-            )));
-        }
+        ensure_step!(
+            !tp.segments_wcs.is_empty(),
+            "{label}: operation {op_i} produced 0 toolpath segments"
+        );
         let mut cut_min_x = f64::INFINITY;
         let mut cut_max_x = f64::NEG_INFINITY;
         let mut cut_min_y = f64::INFINITY;
@@ -490,11 +465,10 @@ pub fn verify_toolpaths_cover_instance_bounds(
                 }
             }
         }
-        if cut_pts.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "{label}: operation {op_i} has zero cutting segments"
-            )));
-        }
+        ensure_step!(
+            !cut_pts.is_empty(),
+            "{label}: operation {op_i} has zero cutting segments"
+        );
         let mut inst_min_x = f64::INFINITY;
         let mut inst_max_x = f64::NEG_INFINITY;
         let mut inst_min_y = f64::INFINITY;
@@ -522,11 +496,10 @@ pub fn verify_toolpaths_cover_instance_bounds(
                 .iter()
                 .filter(|p| (p[0] - icx).abs() <= half_w && (p[1] - icy).abs() <= half_h)
                 .count();
-            if near_count < 4 {
-                return Err(StepError::Assertion(format!(
-                    "{label}: operation {op_i} toolpath does not cover instance {inst_i} (center ({icx:.1},{icy:.1}), only {near_count} nearby cut point(s))"
-                )));
-            }
+            ensure_step!(
+                near_count >= 4,
+                "{label}: operation {op_i} toolpath does not cover instance {inst_i} (center ({icx:.1},{icy:.1}), only {near_count} nearby cut point(s))"
+            );
         }
     }
     Ok(())
@@ -536,11 +509,13 @@ fn inspect_setup_toolpaths(
     world: &mut BddWorld,
     setup_idx: usize,
 ) -> Result<Vec<ToolpathInspectionReport>, StepError> {
-    let op_count = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .map(|s| s.operations.len())
-        .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+    let op_count = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .map(|s| s.operations.len()),
+        "setup {setup_idx}"
+    );
     let mut reps = Vec::with_capacity(op_count);
     for op_idx in 0..op_count {
         let rep = world
@@ -683,12 +658,11 @@ pub fn verify_polar_array_outcome(
     expected_sweep_deg: f64,
     label: &str,
 ) -> Result<(), StepError> {
-    if out.placements.len() != expected_count as usize {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected {expected_count} polar placements, got {}",
-            out.placements.len()
-        )));
-    }
+    ensure_step!(
+        out.placements.len() == expected_count as usize,
+        "{label}: expected {expected_count} polar placements, got {}",
+        out.placements.len()
+    );
     let step_deg = if (expected_sweep_deg.abs() - 360.0).abs() <= 1e-3 {
         expected_sweep_deg / f64::from(expected_count)
     } else if expected_count > 1 {
@@ -707,11 +681,10 @@ pub fn verify_polar_array_outcome(
         let matched = rot_z
             .iter()
             .any(|&ang| angle_diff_deg(ang, target) <= ANG_TOL_DEG);
-        if !matched {
-            return Err(StepError::Assertion(format!(
-                "{label}: missing expected polar rotation angle {target:.2} deg (actual: {rot_z:?})"
-            )));
-        }
+        ensure_step!(
+            matched,
+            "{label}: missing expected polar rotation angle {target:.2} deg (actual: {rot_z:?})"
+        );
     }
     Ok(())
 }
@@ -730,17 +703,12 @@ fn then_verify_initial_polar_array(world: &mut BddWorld) -> Result<(), StepError
             clr.placed_instance_count, clr.polar_angular_spacing_deg
         ),
     );
-    if clr.placed_instance_count != expected_count as usize {
-        return Err(StepError::Assertion(format!(
-            "initial polar SetupClearanceReport expected {expected_count} instances, got {}",
-            clr.placed_instance_count
-        )));
-    }
-    let out = world
-        .nesting_patterns
-        .polar_initial_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.polar_initial_outcome".into()))?;
+    ensure_step!(
+        clr.placed_instance_count == expected_count as usize,
+        "initial polar SetupClearanceReport expected {expected_count} instances, got {}",
+        clr.placed_instance_count
+    );
+    let out = require_state!(world.nesting_patterns.polar_initial_outcome.as_ref());
     verify_polar_array_outcome(out, expected_count, expected_sweep, "initial polar array")
 }
 
@@ -758,17 +726,12 @@ fn then_verify_updated_polar_array(world: &mut BddWorld) -> Result<(), StepError
             clr.placed_instance_count, clr.polar_angular_spacing_deg
         ),
     );
-    if clr.placed_instance_count != expected_count as usize {
-        return Err(StepError::Assertion(format!(
-            "updated polar SetupClearanceReport expected {expected_count} instances, got {}",
-            clr.placed_instance_count
-        )));
-    }
-    let out = world
-        .nesting_patterns
-        .polar_updated_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.polar_updated_outcome".into()))?;
+    ensure_step!(
+        clr.placed_instance_count == expected_count as usize,
+        "updated polar SetupClearanceReport expected {expected_count} instances, got {}",
+        clr.placed_instance_count
+    );
+    let out = require_state!(world.nesting_patterns.polar_updated_outcome.as_ref());
     verify_polar_array_outcome(out, expected_count, expected_sweep, "updated polar array")
 }
 
@@ -777,21 +740,18 @@ pub fn verify_no_derived_pattern_instances(
     clr: &P47ClearPatternOutcome,
     expected_removed_min: usize,
 ) -> Result<(), StepError> {
-    if clr.removed_instance_count < expected_removed_min {
-        return Err(StepError::Assertion(format!(
-            "expected >= {expected_removed_min} derived instances removed, got {}",
-            clr.removed_instance_count
-        )));
-    }
-    if clr
-        .remaining_placements
-        .iter()
-        .any(|p| p.pattern_id.is_some())
-    {
-        return Err(StepError::Assertion(
-            "remaining placement still carries a derived pattern_id".into(),
-        ));
-    }
+    ensure_step!(
+        clr.removed_instance_count >= expected_removed_min,
+        "expected >= {expected_removed_min} derived instances removed, got {}",
+        clr.removed_instance_count
+    );
+    ensure_step!(
+        !(clr
+            .remaining_placements
+            .iter()
+            .any(|p| p.pattern_id.is_some())),
+        "remaining placement still carries a derived pattern_id"
+    );
     Ok(())
 }
 
@@ -800,29 +760,26 @@ pub fn verify_preserved_source_part_placement(
     clr: &P47ClearPatternOutcome,
     expected_source_transform: &SetupModelTransform,
 ) -> Result<(), StepError> {
-    if clr.remaining_placements.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected exactly 1 preserved source placement after clearing pattern, got {}",
-            clr.remaining_placements.len()
-        )));
-    }
+    ensure_step!(
+        clr.remaining_placements.len() == 1,
+        "expected exactly 1 preserved source placement after clearing pattern, got {}",
+        clr.remaining_placements.len()
+    );
     let src = &clr.remaining_placements[0];
-    if src.pattern_id.is_some() {
-        return Err(StepError::Assertion(
-            "preserved source placement must not carry a derived pattern_id".into(),
-        ));
-    }
+    ensure_step!(
+        !src.pattern_id.is_some(),
+        "preserved source placement must not carry a derived pattern_id"
+    );
     for k in 0..3 {
-        if (src.transform.translate_mm[k] - expected_source_transform.translate_mm[k]).abs()
-            > POS_TOL_MM
-            || (src.transform.rotate_deg[k] - expected_source_transform.rotate_deg[k]).abs()
-                > ANG_TOL_DEG
-        {
-            return Err(StepError::Assertion(format!(
-                "source part placement drifted from original position/orientation: expected {:?}, got {:?}",
-                expected_source_transform, src.transform
-            )));
-        }
+        ensure_step!(
+            (src.transform.translate_mm[k] - expected_source_transform.translate_mm[k]).abs()
+                <= POS_TOL_MM
+                && (src.transform.rotate_deg[k] - expected_source_transform.rotate_deg[k]).abs()
+                    <= ANG_TOL_DEG,
+            "source part placement drifted from original position/orientation: expected {:?}, got {:?}",
+            expected_source_transform,
+            src.transform
+        );
     }
     Ok(())
 }
@@ -839,26 +796,19 @@ pub fn verify_cleared_part_pattern(
 
 fn then_verify_no_derived_pattern_instances(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let clr = world
-        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
-        .map_err(|e| {
-            StepError::Assertion(format!("cleared pattern clearances query failed: {e}"))
-        })?;
+    let clr = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?,
+        "cleared pattern clearances query failed"
+    );
     world.record_observation(
         "p47_clear_pattern.remaining_instances",
         format!("{}", clr.placed_instance_count),
     );
-    if clr.instances.iter().any(|i| i.pattern_id.is_some()) {
-        return Err(StepError::Assertion(
-            "SetupClearanceReport still contains a derived pattern_id after clearing pattern"
-                .into(),
-        ));
-    }
-    let clr_out = world
-        .nesting_patterns
-        .clear_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.clear_outcome".into()))?;
+    ensure_step!(
+        !clr.instances.iter().any(|i| i.pattern_id.is_some()),
+        "SetupClearanceReport still contains a derived pattern_id after clearing pattern"
+    );
+    let clr_out = require_state!(world.nesting_patterns.clear_outcome.as_ref());
     let active_count = if world.nesting_patterns.polar_updated_count > 0 {
         world.nesting_patterns.polar_updated_count
     } else {
@@ -870,22 +820,16 @@ fn then_verify_no_derived_pattern_instances(world: &mut BddWorld) -> Result<(), 
 
 fn then_verify_source_part_placement_preserved(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let clr = world
-        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
-        .map_err(|e| {
-            StepError::Assertion(format!("source placement clearances query failed: {e}"))
-        })?;
-    if clr.placed_instance_count != 1 {
-        return Err(StepError::Assertion(format!(
-            "SetupClearanceReport expected 1 preserved source placement, got {}",
-            clr.placed_instance_count
-        )));
-    }
-    let clr_out = world
-        .nesting_patterns
-        .clear_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.clear_outcome".into()))?;
+    let clr = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?,
+        "source placement clearances query failed"
+    );
+    ensure_step!(
+        clr.placed_instance_count == 1,
+        "SetupClearanceReport expected 1 preserved source placement, got {}",
+        clr.placed_instance_count
+    );
+    let clr_out = require_state!(world.nesting_patterns.clear_outcome.as_ref());
     let expected_transform = world
         .nesting_patterns
         .polar_updated_outcome
@@ -993,25 +937,22 @@ pub fn verify_mirrored_instance_geometry(
     source_bounds: ([f64; 3], [f64; 3]),
     mirror_plane_x_mm: f64,
 ) -> Result<(), StepError> {
-    if out.placements.len() != 2 {
-        return Err(StepError::Assertion(format!(
-            "mirror pattern expected 2 placements (source + mirrored), got {}",
-            out.placements.len()
-        )));
-    }
+    ensure_step!(
+        out.placements.len() == 2,
+        "mirror pattern expected 2 placements (source + mirrored), got {}",
+        out.placements.len()
+    );
     let has_mirrored = out.placements.iter().any(|p| p.mirror_x);
-    if !has_mirrored {
-        return Err(StepError::Assertion(
-            "mirror pattern did not mark any placement with mirror_x = true".into(),
-        ));
-    }
-    if !out.all_outward_normals_valid || out.composed_parts.len() != 2 {
-        return Err(StepError::Assertion(format!(
-            "mirrored composed geometry failed outward-normal check (all_valid={}, parts={})",
-            out.all_outward_normals_valid,
-            out.composed_parts.len()
-        )));
-    }
+    ensure_step!(
+        has_mirrored,
+        "mirror pattern did not mark any placement with mirror_x = true"
+    );
+    ensure_step!(
+        out.all_outward_normals_valid && out.composed_parts.len() == 2,
+        "mirrored composed geometry failed outward-normal check (all_valid={}, parts={})",
+        out.all_outward_normals_valid,
+        out.composed_parts.len()
+    );
     // Check that reflected X bounds match `[2*plane - src_max_x, 2*plane - src_min_x]`.
     let expected_min_x = 2.0 * mirror_plane_x_mm - source_bounds.1[0];
     let expected_max_x = 2.0 * mirror_plane_x_mm - source_bounds.0[0];
@@ -1023,22 +964,20 @@ pub fn verify_mirrored_instance_geometry(
             && (p.min_mm[1] - source_bounds.0[1]).abs() <= POS_TOL_MM
             && (p.max_mm[1] - source_bounds.1[1]).abs() <= POS_TOL_MM
     });
-    if !reflected_found {
-        return Err(StepError::Assertion(format!(
-            "mirrored part AABB does not match reflected bounds [{expected_min_x:.2}, {expected_max_x:.2}] across x={mirror_plane_x_mm:.2} (composed: {:?})",
-            out.composed_parts
-        )));
-    }
+    ensure_step!(
+        reflected_found,
+        "mirrored part AABB does not match reflected bounds [{expected_min_x:.2}, {expected_max_x:.2}] across x={mirror_plane_x_mm:.2} (composed: {:?})",
+        out.composed_parts
+    );
     Ok(())
 }
 
 fn then_verify_mirrored_instance_geometry(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let clr = world
-        .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
-        .map_err(|e| {
-            StepError::Assertion(format!("mirror geometry clearances query failed: {e}"))
-        })?;
+    let clr = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?,
+        "mirror geometry clearances query failed"
+    );
     world.record_observation(
         "p47_mirror.instances",
         format!(
@@ -1047,17 +986,12 @@ fn then_verify_mirrored_instance_geometry(world: &mut BddWorld) -> Result<(), St
             clr.instances.iter().any(|i| i.mirror_x)
         ),
     );
-    if clr.placed_instance_count != 2 || !clr.instances.iter().any(|i| i.mirror_x) {
-        return Err(StepError::Assertion(format!(
-            "SetupClearanceReport expected 2 placements including mirror_x=true, got count={}",
-            clr.placed_instance_count
-        )));
-    }
-    let out = world
-        .nesting_patterns
-        .mirror_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.mirror_outcome".into()))?;
+    ensure_step!(
+        clr.placed_instance_count == 2 && clr.instances.iter().any(|i| i.mirror_x),
+        "SetupClearanceReport expected 2 placements including mirror_x=true, got count={}",
+        clr.placed_instance_count
+    );
+    let out = require_state!(world.nesting_patterns.mirror_outcome.as_ref());
     let src_bounds = world
         .nesting_patterns
         .mirror_source_bounds
@@ -1074,12 +1008,11 @@ fn then_verify_toolpaths_cover_source_and_mirror(world: &mut BddWorld) -> Result
     let clr = world
         .query_with_driver(|drv, env| drv.query_setup_clearances(env, setup_idx))?
         .map_err(|e| StepError::Assertion(format!("mirror setup clearances failed: {e}")))?;
-    if clr.placed_instance_count != 2 || !clr.instances.iter().any(|i| i.mirror_x) {
-        return Err(StepError::Assertion(format!(
-            "mirror setup expected 2 instances with mirror_x=true, got count={}",
-            clr.placed_instance_count
-        )));
-    }
+    ensure_step!(
+        clr.placed_instance_count == 2 && clr.instances.iter().any(|i| i.mirror_x),
+        "mirror setup expected 2 instances with mirror_x=true, got count={}",
+        clr.placed_instance_count
+    );
     let reps = inspect_setup_toolpaths(world, setup_idx)?;
     world.record_observation(
         "p47_mirror_toolpaths.ops_and_instances",
@@ -1140,21 +1073,18 @@ pub fn verify_rejected_request_clean(
     rej: &P47RejectedRequestOutcome,
     label: &str,
 ) -> Result<(), StepError> {
-    if !rej.rejected {
-        return Err(StepError::Assertion(format!(
-            "{label}: invalid request unexpectedly succeeded"
-        )));
-    }
-    if rej.error_message.trim().is_empty() {
-        return Err(StepError::Assertion(format!(
-            "{label}: rejected request returned empty error message"
-        )));
-    }
-    if !rej.placements_unchanged {
-        return Err(StepError::Assertion(format!(
-            "{label}: rejected request mutated existing setup placements"
-        )));
-    }
+    ensure_step!(
+        rej.rejected,
+        "{label}: invalid request unexpectedly succeeded"
+    );
+    ensure_step!(
+        !rej.error_message.trim().is_empty(),
+        "{label}: rejected request returned empty error message"
+    );
+    ensure_step!(
+        rej.placements_unchanged,
+        "{label}: rejected request mutated existing setup placements"
+    );
     Ok(())
 }
 
@@ -1177,12 +1107,11 @@ pub fn verify_part_pattern_fault_rejected(
                 || lower.contains("positive")
         }
     };
-    if !matches_fault {
-        return Err(StepError::Assertion(format!(
-            "part pattern rejection error did not identify {fault:?}: '{}'",
-            rej.error_message
-        )));
-    }
+    ensure_step!(
+        matches_fault,
+        "part pattern rejection error did not identify {fault:?}: '{}'",
+        rej.error_message
+    );
     Ok(())
 }
 
@@ -1190,11 +1119,7 @@ fn then_verify_single_part_pattern_fault_rejected(
     world: &mut BddWorld,
     fault: PartPatternFault,
 ) -> Result<(), StepError> {
-    let rej = world
-        .nesting_patterns
-        .pattern_rejected
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.pattern_rejected".into()))?;
+    let rej = require_state!(world.nesting_patterns.pattern_rejected.as_ref());
     verify_part_pattern_fault_rejected(rej, fault)
 }
 
@@ -1312,26 +1237,26 @@ pub fn verify_nested_margin_and_clearance(
     expected_placed: usize,
     min_tool_clearance_mm: f64,
 ) -> Result<(), StepError> {
-    if out.report.placed_count != expected_placed {
-        return Err(StepError::Assertion(format!(
-            "expected all {expected_placed} requested parts nested, got {}",
-            out.report.placed_count
-        )));
-    }
-    if !out.all_within_border_margin {
-        return Err(StepError::Assertion(format!(
-            "one or more nested parts violated border margin {:.2} mm on {:.1}x{:.1} mm sheet",
-            out.report.border_margin_mm, out.report.sheet_width_mm, out.report.sheet_height_mm
-        )));
-    }
-    let min_gap = out.min_inter_part_clearance_mm.ok_or_else(|| {
-        StepError::Assertion("missing inter-part clearance measurement for nested layout".into())
-    })?;
-    if min_gap + 0.08 < min_tool_clearance_mm {
-        return Err(StepError::Assertion(format!(
-            "inter-part clearance {min_gap:.3} mm is below required tool-diameter clearance {min_tool_clearance_mm:.3} mm"
-        )));
-    }
+    ensure_step!(
+        out.report.placed_count == expected_placed,
+        "expected all {expected_placed} requested parts nested, got {}",
+        out.report.placed_count
+    );
+    ensure_step!(
+        out.all_within_border_margin,
+        "one or more nested parts violated border margin {:.2} mm on {:.1}x{:.1} mm sheet",
+        out.report.border_margin_mm,
+        out.report.sheet_width_mm,
+        out.report.sheet_height_mm
+    );
+    let min_gap = require_step!(
+        out.min_inter_part_clearance_mm,
+        "missing inter-part clearance measurement for nested layout"
+    );
+    ensure_step!(
+        min_gap + 0.08 >= min_tool_clearance_mm,
+        "inter-part clearance {min_gap:.3} mm is below required tool-diameter clearance {min_tool_clearance_mm:.3} mm"
+    );
     Ok(())
 }
 
@@ -1356,38 +1281,33 @@ fn then_verify_nested_parts_margin_and_clearance(
             clr.stock_border_margins.min_xy_margin_mm
         ),
     );
-    if clr.placed_instance_count != expected_placed {
-        return Err(StepError::Assertion(format!(
-            "nested SetupClearanceReport expected {expected_placed} placed parts, got {}",
-            clr.placed_instance_count
-        )));
-    }
-    if clr.stock_border_margins.min_xy_margin_mm + POS_TOL_MM < margin_mm {
-        return Err(StepError::Assertion(format!(
-            "nested stock border margin {:.3} mm < expected {margin_mm:.3} mm",
-            clr.stock_border_margins.min_xy_margin_mm
-        )));
-    }
-    let min_gap = clr.min_part_to_part_gap_mm.ok_or_else(|| {
-        StepError::Assertion("nested SetupClearanceReport missing min_part_to_part_gap_mm".into())
-    })?;
-    if min_gap + 0.08 < clearance_mm {
-        return Err(StepError::Assertion(format!(
-            "nested min_part_to_part_gap_mm {min_gap:.3} mm < required clearance {clearance_mm:.3} mm"
-        )));
-    }
+    ensure_step!(
+        clr.placed_instance_count == expected_placed,
+        "nested SetupClearanceReport expected {expected_placed} placed parts, got {}",
+        clr.placed_instance_count
+    );
+    ensure_step!(
+        clr.stock_border_margins.min_xy_margin_mm + POS_TOL_MM >= margin_mm,
+        "nested stock border margin {:.3} mm < expected {margin_mm:.3} mm",
+        clr.stock_border_margins.min_xy_margin_mm
+    );
+    let min_gap = require_step!(
+        clr.min_part_to_part_gap_mm,
+        "nested SetupClearanceReport missing min_part_to_part_gap_mm"
+    );
+    ensure_step!(
+        min_gap + 0.08 >= clearance_mm,
+        "nested min_part_to_part_gap_mm {min_gap:.3} mm < required clearance {clearance_mm:.3} mm"
+    );
 
-    let out = world
-        .nesting_patterns
-        .nest_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.nest_outcome".into()))?;
-    if (out.report.border_margin_mm - margin_mm).abs() > POS_TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "nesting border margin {:.2} mm != expected {margin_mm:.2} mm",
-            out.report.border_margin_mm
-        )));
-    }
+    let out = require_state!(world.nesting_patterns.nest_outcome.as_ref());
+    ensure_approx_eq!(
+        out.report.border_margin_mm,
+        margin_mm,
+        POS_TOL_MM,
+        "nesting border margin {:.2} mm != expected {margin_mm:.2} mm",
+        out.report.border_margin_mm
+    );
     verify_nested_margin_and_clearance(out, expected_placed, clearance_mm)
 }
 
@@ -1397,20 +1317,20 @@ pub fn verify_stock_matches_sheet(
     sheet_w: f64,
     sheet_h: f64,
 ) -> Result<(), StepError> {
-    if !out.report.stock_synced {
-        return Err(StepError::Assertion(
-            "expected sheet nesting report stock_synced = true".into(),
-        ));
-    }
-    let dims = out.stock_box_dims_mm.ok_or_else(|| {
-        StepError::Assertion("setup stock was not synchronized to FixedBox".into())
-    })?;
-    if (dims[0] - sheet_w).abs() > POS_TOL_MM || (dims[1] - sheet_h).abs() > POS_TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "setup stock XY ({:.2}x{:.2} mm) does not match nesting sheet ({sheet_w:.2}x{sheet_h:.2} mm)",
-            dims[0], dims[1]
-        )));
-    }
+    ensure_step!(
+        out.report.stock_synced,
+        "expected sheet nesting report stock_synced = true"
+    );
+    let dims = require_step!(
+        out.stock_box_dims_mm,
+        "setup stock was not synchronized to FixedBox"
+    );
+    ensure_step!(
+        (dims[0] - sheet_w).abs() <= POS_TOL_MM && (dims[1] - sheet_h).abs() <= POS_TOL_MM,
+        "setup stock XY ({:.2}x{:.2} mm) does not match nesting sheet ({sheet_w:.2}x{sheet_h:.2} mm)",
+        dims[0],
+        dims[1]
+    );
     Ok(())
 }
 
@@ -1428,19 +1348,14 @@ fn then_verify_stock_matches_nesting_sheet(world: &mut BddWorld) -> Result<(), S
             insp.stock_size_mm[0], insp.stock_size_mm[1]
         ),
     );
-    if (insp.stock_size_mm[0] - sheet_w).abs() > POS_TOL_MM
-        || (insp.stock_size_mm[1] - sheet_h).abs() > POS_TOL_MM
-    {
-        return Err(StepError::Assertion(format!(
-            "resolved stock XY ({:.2}x{:.2} mm) != nesting sheet ({sheet_w:.2}x{sheet_h:.2} mm)",
-            insp.stock_size_mm[0], insp.stock_size_mm[1]
-        )));
-    }
-    let out = world
-        .nesting_patterns
-        .nest_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.nest_outcome".into()))?;
+    ensure_step!(
+        (insp.stock_size_mm[0] - sheet_w).abs() <= POS_TOL_MM
+            && (insp.stock_size_mm[1] - sheet_h).abs() <= POS_TOL_MM,
+        "resolved stock XY ({:.2}x{:.2} mm) != nesting sheet ({sheet_w:.2}x{sheet_h:.2} mm)",
+        insp.stock_size_mm[0],
+        insp.stock_size_mm[1]
+    );
+    let out = require_state!(world.nesting_patterns.nest_outcome.as_ref());
     verify_stock_matches_sheet(out, sheet_w, sheet_h)
 }
 
@@ -1503,11 +1418,10 @@ pub fn verify_single_grain_rotation_outcome(
     step_deg: f64,
     out: &P47SheetNestOutcome,
 ) -> Result<(), StepError> {
-    if out.report.placed_instances.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "grain mode {mode:?} placed 0 parts"
-        )));
-    }
+    ensure_step!(
+        !out.report.placed_instances.is_empty(),
+        "grain mode {mode:?} placed 0 parts"
+    );
     for rec in &out.report.placed_instances {
         let ang = normalize_deg_0_360(rec.rotate_z_deg);
         let allowed = match mode {
@@ -1523,12 +1437,12 @@ pub fn verify_single_grain_rotation_outcome(
                 angle_diff_deg(ang, k * step_deg) <= ANG_TOL_DEG
             }
         };
-        if !allowed {
-            return Err(StepError::Assertion(format!(
-                "grain mode {mode:?} placed '{}' at forbidden angle {:.2} deg",
-                rec.part_key, rec.rotate_z_deg
-            )));
-        }
+        ensure_step!(
+            allowed,
+            "grain mode {mode:?} placed '{}' at forbidden angle {:.2} deg",
+            rec.part_key,
+            rec.rotate_z_deg
+        );
     }
     Ok(())
 }
@@ -1539,12 +1453,11 @@ pub fn verify_single_grain_rotation_outcome(
 pub fn verify_grain_rotation_outcomes(
     outcomes: &[(GrainRotationMode, f64, P47SheetNestOutcome)],
 ) -> Result<(), StepError> {
-    if outcomes.len() < 4 {
-        return Err(StepError::Assertion(format!(
-            "expected all 4 grain-direction modes exercised, got {}",
-            outcomes.len()
-        )));
-    }
+    ensure_step!(
+        outcomes.len() >= 4,
+        "expected all 4 grain-direction modes exercised, got {}",
+        outcomes.len()
+    );
     for (mode, step_deg, out) in outcomes {
         verify_single_grain_rotation_outcome(*mode, *step_deg, out)?;
     }
@@ -1555,16 +1468,12 @@ fn then_verify_single_grain_rotation_mode(
     world: &mut BddWorld,
     mode: GrainRotationMode,
 ) -> Result<(), StepError> {
-    let (actual_mode, step_deg, out) = world
-        .nesting_patterns
-        .grain_mode_outcomes
-        .last()
-        .ok_or_else(|| StepError::MissingState("p47.grain_mode_outcomes".into()))?;
-    if *actual_mode != mode {
-        return Err(StepError::Assertion(format!(
-            "expected grain mode {mode:?}, got {actual_mode:?}"
-        )));
-    }
+    let (actual_mode, step_deg, out) =
+        require_state!(world.nesting_patterns.grain_mode_outcomes.last());
+    ensure_step!(
+        *actual_mode == mode,
+        "expected grain mode {mode:?}, got {actual_mode:?}"
+    );
     verify_single_grain_rotation_outcome(mode, *step_deg, out)
 }
 
@@ -1612,22 +1521,20 @@ fn when_nest_parts_onto_fixed_sheet_overflow(world: &mut BddWorld) -> Result<(),
 
 /// Pure read-only verifier ensuring partial overflow nesting places non-overlapping parts within bounds.
 pub fn verify_overflow_placed_subset(out: &P47SheetNestOutcome) -> Result<(), StepError> {
-    if out.report.placed_count == 0 {
-        return Err(StepError::Assertion(
-            "overflow nesting placed 0 parts onto a non-empty sheet".into(),
-        ));
-    }
-    if out.report.placed_count >= out.report.requested_count {
-        return Err(StepError::Assertion(format!(
-            "expected partial placement on undersized sheet, but placed {}/{}",
-            out.report.placed_count, out.report.requested_count
-        )));
-    }
-    if !out.all_within_border_margin {
-        return Err(StepError::Assertion(
-            "overflow nesting placed part outside sheet border margin".into(),
-        ));
-    }
+    ensure_step!(
+        out.report.placed_count != 0,
+        "overflow nesting placed 0 parts onto a non-empty sheet"
+    );
+    ensure_step!(
+        out.report.placed_count < out.report.requested_count,
+        "expected partial placement on undersized sheet, but placed {}/{}",
+        out.report.placed_count,
+        out.report.requested_count
+    );
+    ensure_step!(
+        out.all_within_border_margin,
+        "overflow nesting placed part outside sheet border margin"
+    );
     if let Some(gap) = out.min_inter_part_clearance_mm
         && gap <= 0.1
     {
@@ -1652,11 +1559,10 @@ fn then_verify_overflow_placed_subset(world: &mut BddWorld) -> Result<(), StepEr
             clr.stock_border_margins.min_xy_margin_mm
         ),
     );
-    if clr.placed_instance_count == 0 {
-        return Err(StepError::Assertion(
-            "overflow SetupClearanceReport reported 0 placed parts".into(),
-        ));
-    }
+    ensure_step!(
+        clr.placed_instance_count != 0,
+        "overflow SetupClearanceReport reported 0 placed parts"
+    );
     if let Some(gap) = clr.min_part_to_part_gap_mm
         && gap <= 0.1
     {
@@ -1664,11 +1570,7 @@ fn then_verify_overflow_placed_subset(world: &mut BddWorld) -> Result<(), StepEr
             "overflow SetupClearanceReport reported overlapping parts (min_gap={gap:.3} mm)"
         )));
     }
-    let out = world
-        .nesting_patterns
-        .nest_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.nest_outcome".into()))?;
+    let out = require_state!(world.nesting_patterns.nest_outcome.as_ref());
     verify_overflow_placed_subset(out)
 }
 
@@ -1680,34 +1582,29 @@ pub fn verify_overflow_reported_clearly(out: &P47SheetNestOutcome) -> Result<(),
         .iter()
         .map(|o| o.unplaced_count as usize)
         .sum();
-    if overflow_total == 0 {
-        return Err(StepError::Assertion(
-            "expected > 0 unplaced overflow parts reported".into(),
-        ));
-    }
-    if out.report.placed_count + overflow_total != out.report.requested_count {
-        return Err(StepError::Assertion(format!(
-            "overflow accounting mismatch: placed={} + overflow={} != requested={}",
-            out.report.placed_count, overflow_total, out.report.requested_count
-        )));
-    }
+    ensure_step!(
+        overflow_total != 0,
+        "expected > 0 unplaced overflow parts reported"
+    );
+    ensure_step!(
+        out.report.placed_count + overflow_total == out.report.requested_count,
+        "overflow accounting mismatch: placed={} + overflow={} != requested={}",
+        out.report.placed_count,
+        overflow_total,
+        out.report.requested_count
+    );
     for entry in &out.report.unplaced_overflow {
-        if entry.reason.trim().is_empty() {
-            return Err(StepError::Assertion(format!(
-                "overflow entry for '{}' omitted human-readable reason",
-                entry.part.to_selector_string()
-            )));
-        }
+        ensure_step!(
+            !entry.reason.trim().is_empty(),
+            "overflow entry for '{}' omitted human-readable reason",
+            entry.part.to_selector_string()
+        );
     }
     Ok(())
 }
 
 fn then_verify_overflow_reported_clearly(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = world
-        .nesting_patterns
-        .nest_outcome
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.nest_outcome".into()))?;
+    let out = require_state!(world.nesting_patterns.nest_outcome.as_ref());
     verify_overflow_reported_clearly(out)
 }
 
@@ -1739,11 +1636,12 @@ fn given_shared_holding_tabs_enabled(world: &mut BddWorld) -> Result<(), StepErr
         p2.transform.translate_mm[0] = 40.0 + tool_d + 1.0;
     }
 
-    let op = project
-        .setups
-        .get_mut(setup_idx)
-        .and_then(|s| s.operations.get_mut(op_idx))
-        .ok_or_else(|| StepError::MissingState("active contour operation".into()))?;
+    let op = require_state!(
+        project
+            .setups
+            .get_mut(setup_idx)
+            .and_then(|s| s.operations.get_mut(op_idx))
+    );
     op.selections = vec![GeometrySelectionItem::PartOuterSilhouettes {
         part_keys: Vec::new(),
     }];
@@ -1780,30 +1678,28 @@ pub fn verify_contour_lifts_over_shared_bridges_report(
         .iter()
         .filter(|m| m.is_shared_bridge)
         .collect();
-    if shared_markers.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected >= 1 shared holding-tab bridge marker in Contour2D toolpath (total tab markers: {})",
-            rep.summary.tab_marker_count
-        )));
-    }
-    if rep.summary.tab_ramp_move_count == 0 {
-        return Err(StepError::Assertion(
-            "expected >= 1 tab-ramp lift move over shared holding-tab bridges, got 0".into(),
-        ));
-    }
+    ensure_step!(
+        !shared_markers.is_empty(),
+        "expected >= 1 shared holding-tab bridge marker in Contour2D toolpath (total tab markers: {})",
+        rep.summary.tab_marker_count
+    );
+    ensure_step!(
+        rep.summary.tab_ramp_move_count != 0,
+        "expected >= 1 tab-ramp lift move over shared holding-tab bridges, got 0"
+    );
     let min_expected_h = shared_markers
         .iter()
         .map(|m| m.height_mm)
         .fold(f64::INFINITY, f64::min);
-    let observed_h = rep.min_tab_bridge_height_mm.ok_or_else(|| {
-        StepError::Assertion("Contour2D report missing min_tab_bridge_height_mm".into())
-    })?;
-    if observed_h < min_expected_h * 0.5 {
-        return Err(StepError::Assertion(format!(
-            "shared holding-tab bridge lift height {observed_h:.3} mm fell below half target height {:.3} mm",
-            min_expected_h * 0.5
-        )));
-    }
+    let observed_h = require_step!(
+        rep.min_tab_bridge_height_mm,
+        "Contour2D report missing min_tab_bridge_height_mm"
+    );
+    ensure_step!(
+        observed_h >= min_expected_h * 0.5,
+        "shared holding-tab bridge lift height {observed_h:.3} mm fell below half target height {:.3} mm",
+        min_expected_h * 0.5
+    );
     Ok(())
 }
 
@@ -1818,12 +1714,11 @@ pub fn verify_contour_lifts_over_shared_bridges(
         .iter()
         .filter(|m| m.is_shared_bridge)
         .collect();
-    if shared_markers.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected >= 1 shared holding-tab bridge marker in Contour2D toolpath (total tab markers: {})",
-            tp.tab_markers_wcs.len()
-        )));
-    }
+    ensure_step!(
+        !shared_markers.is_empty(),
+        "expected >= 1 shared holding-tab bridge marker in Contour2D toolpath (total tab markers: {})",
+        tp.tab_markers_wcs.len()
+    );
     // Verify at least one cutting segment near each shared bridge lifts above bottom Z!
     let min_cut_z = tp
         .segments_wcs
@@ -1844,23 +1739,24 @@ pub fn verify_contour_lifts_over_shared_bridges(
                     ((mid.x - m.center_wcs.x).powi(2) + (mid.y - m.center_wcs.y).powi(2)).sqrt();
                 dist_xy <= lift_radius && s.start_wcs.z.max(s.end_wcs.z) >= expected_lift_z
             });
-        if !has_lifted_pass {
-            return Err(StepError::Assertion(format!(
-                "shared holding-tab bridge #{idx} at ({:.2}, {:.2}) has no lifted contour pass above {:.2} mm",
-                m.center_wcs.x, m.center_wcs.y, expected_lift_z
-            )));
-        }
+        ensure_step!(
+            has_lifted_pass,
+            "shared holding-tab bridge #{idx} at ({:.2}, {:.2}) has no lifted contour pass above {:.2} mm",
+            m.center_wcs.x,
+            m.center_wcs.y,
+            expected_lift_z
+        );
     }
     Ok(())
 }
 
 fn then_verify_contour_lifts_over_shared_bridges(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("shared-tab contour toolpath inspect failed: {e}"))
-        })?;
+    let rep = require_ok!(
+        world
+            .query_with_driver(|drv, env| drv.query_toolpath_inspection(env, setup_idx, 0, false))?,
+        "shared-tab contour toolpath inspect failed"
+    );
     let shared_count = rep
         .summary
         .tab_markers_wcs
@@ -1883,26 +1779,28 @@ pub fn verify_shared_bridges_intact_in_sim(
     sim: &DriverSimResult,
     tab_ver: Option<&DriverTabVerification>,
 ) -> Result<(), StepError> {
-    if sim.has_critical_errors() {
-        return Err(StepError::Assertion(format!(
-            "shared-tab simulation reported {} critical error(s): {:?}",
-            sim.critical_error_count, sim.diagnostics
-        )));
-    }
-    let tv = tab_ver.ok_or_else(|| {
-        StepError::Assertion("simulation did not produce holding-tab verification summary".into())
-    })?;
-    if tv.total_tabs == 0 {
-        return Err(StepError::Assertion(
-            "tab verification checked 0 holding tabs".into(),
-        ));
-    }
-    if !tv.passed || tv.failed_tabs > 0 || tv.intact_tabs != tv.total_tabs {
-        return Err(StepError::Assertion(format!(
-            "holding-tab simulation check failed: intact={}/{}, failed={}, checks={:?}",
-            tv.intact_tabs, tv.total_tabs, tv.failed_tabs, tv.checks
-        )));
-    }
+    ensure_step!(
+        !sim.has_critical_errors(),
+        "shared-tab simulation reported {} critical error(s): {:?}",
+        sim.critical_error_count,
+        sim.diagnostics
+    );
+    let tv = require_step!(
+        tab_ver,
+        "simulation did not produce holding-tab verification summary"
+    );
+    ensure_step!(
+        tv.total_tabs != 0,
+        "tab verification checked 0 holding tabs"
+    );
+    ensure_step!(
+        tv.passed && tv.failed_tabs == 0 && tv.intact_tabs == tv.total_tabs,
+        "holding-tab simulation check failed: intact={}/{}, failed={}, checks={:?}",
+        tv.intact_tabs,
+        tv.total_tabs,
+        tv.failed_tabs,
+        tv.checks
+    );
     Ok(())
 }
 
@@ -2005,12 +1903,11 @@ pub fn verify_sheet_nest_fault_rejected(
                 || lower.contains(">= 0")
         }
     };
-    if !matches_fault {
-        return Err(StepError::Assertion(format!(
-            "sheet nesting rejection error did not identify {fault:?}: '{}'",
-            rej.error_message
-        )));
-    }
+    ensure_step!(
+        matches_fault,
+        "sheet nesting rejection error did not identify {fault:?}: '{}'",
+        rej.error_message
+    );
     Ok(())
 }
 
@@ -2018,10 +1915,6 @@ fn then_verify_single_sheet_nest_fault_rejected(
     world: &mut BddWorld,
     fault: SheetNestFault,
 ) -> Result<(), StepError> {
-    let rej = world
-        .nesting_patterns
-        .nest_rejected
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p47.nest_rejected".into()))?;
+    let rej = require_state!(world.nesting_patterns.nest_rejected.as_ref());
     verify_sheet_nest_fault_rejected(rej, fault)
 }

@@ -77,11 +77,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
 // ── Given / When Steps ───────────────────────────────────────────────────────────────────────────
 
 fn undo_r4_workholding_wizard(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     let _ = app.undo_headless();
     let setups_after_undo = app.project().setups.len();
     if let Some(cap) = world.gui_state.shell_panels_r4.workholding_wizard.as_mut() {
@@ -172,31 +168,29 @@ pub fn verify_r4_workholding_wizard_apply(
     cap: &GuiR4WorkholdingWizardCapture,
     expected_wizard: WorkholdingWizardKind,
 ) -> Result<(), StepError> {
-    if cap.wizard != expected_wizard {
-        return Err(StepError::Assertion(format!(
-            "wizard kind mismatch: expected {expected_wizard:?}, got {:?}",
-            cap.wizard
-        )));
-    }
-    let rep = cap.modal_stability.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing workholding wizard modal stability report".to_string())
-    })?;
+    ensure_step!(
+        cap.wizard == expected_wizard,
+        "wizard kind mismatch: expected {expected_wizard:?}, got {:?}",
+        cap.wizard
+    );
+    let rep = require_step!(
+        cap.modal_stability.as_ref(),
+        "missing workholding wizard modal stability report"
+    );
     verify_modal_stability_report("Workholding Wizard", rep)?;
-    if !cap.preview_banner_rendered
-        || !cap.modal_closed_on_apply
-        || cap.setups_after_apply <= cap.setups_before
-        || !cap.fixtures_or_sketches_added
-    {
-        return Err(StepError::Assertion(format!(
-            "workholding wizard {:?} apply failed: preview={} closed={} setups={}->{} added_items={}",
-            cap.wizard,
-            cap.preview_banner_rendered,
-            cap.modal_closed_on_apply,
-            cap.setups_before,
-            cap.setups_after_apply,
-            cap.fixtures_or_sketches_added
-        )));
-    }
+    ensure_step!(
+        cap.preview_banner_rendered
+            && cap.modal_closed_on_apply
+            && cap.setups_after_apply > cap.setups_before
+            && cap.fixtures_or_sketches_added,
+        "workholding wizard {:?} apply failed: preview={} closed={} setups={}->{} added_items={}",
+        cap.wizard,
+        cap.preview_banner_rendered,
+        cap.modal_closed_on_apply,
+        cap.setups_before,
+        cap.setups_after_apply,
+        cap.fixtures_or_sketches_added
+    );
     Ok(())
 }
 
@@ -204,24 +198,25 @@ pub fn verify_r4_workholding_wizard_undo(
     cap: &GuiR4WorkholdingWizardCapture,
     expected_wizard: WorkholdingWizardKind,
 ) -> Result<(), StepError> {
-    if cap.wizard != expected_wizard {
-        return Err(StepError::Assertion(format!(
-            "wizard kind mismatch: expected {expected_wizard:?}, got {:?}",
-            cap.wizard
-        )));
-    }
-    if cap.setups_after_apply <= cap.setups_before {
-        return Err(StepError::Assertion(format!(
-            "workholding wizard {:?} did not add setups before undo: before={} after_apply={}",
-            cap.wizard, cap.setups_before, cap.setups_after_apply
-        )));
-    }
-    if cap.setups_after_undo != cap.setups_before {
-        return Err(StepError::Assertion(format!(
-            "workholding wizard {:?} Undo did not restore setup count: before={} after_undo={}",
-            cap.wizard, cap.setups_before, cap.setups_after_undo
-        )));
-    }
+    ensure_step!(
+        cap.wizard == expected_wizard,
+        "wizard kind mismatch: expected {expected_wizard:?}, got {:?}",
+        cap.wizard
+    );
+    ensure_step!(
+        cap.setups_after_apply > cap.setups_before,
+        "workholding wizard {:?} did not add setups before undo: before={} after_apply={}",
+        cap.wizard,
+        cap.setups_before,
+        cap.setups_after_apply
+    );
+    ensure_step!(
+        cap.setups_after_undo == cap.setups_before,
+        "workholding wizard {:?} Undo did not restore setup count: before={} after_undo={}",
+        cap.wizard,
+        cap.setups_before,
+        cap.setups_after_undo
+    );
     Ok(())
 }
 
@@ -237,39 +232,37 @@ pub fn verify_r4_workholding_wizard(
 pub fn verify_r4_sketch_entity_editors_rendered(
     cap: &GuiR4SketchEditorCapture,
 ) -> Result<(), StepError> {
-    if cap.entity_kinds_rendered < 9 || cap.text_typography_modes_rendered < 2 {
-        return Err(StepError::Assertion(format!(
-            "incomplete sketch entity editor coverage: entity_kinds={} typography_modes={}",
-            cap.entity_kinds_rendered, cap.text_typography_modes_rendered
-        )));
-    }
+    ensure_step!(
+        cap.entity_kinds_rendered >= 9 && cap.text_typography_modes_rendered >= 2,
+        "incomplete sketch entity editor coverage: entity_kinds={} typography_modes={}",
+        cap.entity_kinds_rendered,
+        cap.text_typography_modes_rendered
+    );
     Ok(())
 }
 
 pub fn verify_r4_sketch_controls_toggled(cap: &GuiR4SketchEditorCapture) -> Result<(), StepError> {
-    if !cap.snap_grid_toggled
-        || !cap.construction_role_toggled
-        || !cap.sub_layer_edited
-        || !cap.look_at_sketch_triggered
-    {
-        return Err(StepError::Assertion(format!(
-            "sketch entity/control edits failed: snap={} const={} layer={} look_at={}",
-            cap.snap_grid_toggled,
-            cap.construction_role_toggled,
-            cap.sub_layer_edited,
-            cap.look_at_sketch_triggered
-        )));
-    }
+    ensure_step!(
+        cap.snap_grid_toggled
+            && cap.construction_role_toggled
+            && cap.sub_layer_edited
+            && cap.look_at_sketch_triggered,
+        "sketch entity/control edits failed: snap={} const={} layer={} look_at={}",
+        cap.snap_grid_toggled,
+        cap.construction_role_toggled,
+        cap.sub_layer_edited,
+        cap.look_at_sketch_triggered
+    );
     Ok(())
 }
 
 pub fn verify_r4_sketch_editor_glyphs(cap: &GuiR4SketchEditorCapture) -> Result<(), StepError> {
-    if cap.frames_audited < 9 || !cap.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "sketch inspector ASCII/frame audit failed: frames={} glyphs={:?}",
-            cap.frames_audited, cap.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        cap.frames_audited >= 9 && cap.exotic_glyph_violations.is_empty(),
+        "sketch inspector ASCII/frame audit failed: frames={} glyphs={:?}",
+        cap.frames_audited,
+        cap.exotic_glyph_violations
+    );
     Ok(())
 }
 
@@ -283,31 +276,30 @@ pub fn verify_r4_sketch_editor_entities_and_controls(
 }
 
 pub fn verify_r4_sketch_quick_items_added(cap: &GuiR4SketchEditorCapture) -> Result<(), StepError> {
-    if cap.quick_primitives_added < 5 || cap.quick_ops_created < 5 {
-        return Err(StepError::Assertion(format!(
-            "sketch quick primitives/ops count failed: quick_prims={} quick_ops={}",
-            cap.quick_primitives_added, cap.quick_ops_created
-        )));
-    }
+    ensure_step!(
+        cap.quick_primitives_added >= 5 && cap.quick_ops_created >= 5,
+        "sketch quick primitives/ops count failed: quick_prims={} quick_ops={}",
+        cap.quick_primitives_added,
+        cap.quick_ops_created
+    );
     Ok(())
 }
 
 pub fn verify_r4_sketch_regions_non_empty(cap: &GuiR4SketchEditorCapture) -> Result<(), StepError> {
-    if !cap.regions_rebuilt_non_empty {
-        return Err(StepError::Assertion(
-            "rebuilt sketch regions were empty".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.regions_rebuilt_non_empty,
+        "rebuilt sketch regions were empty"
+    );
     Ok(())
 }
 
 pub fn verify_r4_sketch_quick_glyphs(cap: &GuiR4SketchEditorCapture) -> Result<(), StepError> {
-    if cap.frames_audited < 10 || !cap.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "quick sketch authoring ASCII/frame audit failed: frames={} glyphs={:?}",
-            cap.frames_audited, cap.exotic_glyph_violations
-        )));
-    }
+    ensure_step!(
+        cap.frames_audited >= 10 && cap.exotic_glyph_violations.is_empty(),
+        "quick sketch authoring ASCII/frame audit failed: frames={} glyphs={:?}",
+        cap.frames_audited,
+        cap.exotic_glyph_violations
+    );
     Ok(())
 }
 
@@ -323,13 +315,15 @@ pub fn verify_r4_sketch_editor_quick_primitives_and_ops(
 #[cfg(test)]
 pub fn verify_r4_sketch_editor(cap: &GuiR4SketchEditorCapture) -> Result<(), StepError> {
     verify_r4_sketch_editor_entities_and_controls(cap)?;
-    if cap.quick_primitives_added < 5 || cap.quick_ops_created < 5 || !cap.regions_rebuilt_non_empty
-    {
-        return Err(StepError::Assertion(format!(
-            "sketch quick primitives/ops failed: quick_prims={} quick_ops={} regions={}",
-            cap.quick_primitives_added, cap.quick_ops_created, cap.regions_rebuilt_non_empty
-        )));
-    }
+    ensure_step!(
+        cap.quick_primitives_added >= 5
+            && cap.quick_ops_created >= 5
+            && cap.regions_rebuilt_non_empty,
+        "sketch quick primitives/ops failed: quick_prims={} quick_ops={} regions={}",
+        cap.quick_primitives_added,
+        cap.quick_ops_created,
+        cap.regions_rebuilt_non_empty
+    );
     Ok(())
 }
 
@@ -339,28 +333,30 @@ pub fn verify_r4_import_modal_single(
 ) -> Result<(), StepError> {
     match format {
         ImportDialogFormatParam::Vector => {
-            let vec_rep = cap.vector_modal_stability.as_ref().ok_or_else(|| {
-                StepError::Assertion("missing Vector Import modal stability report".to_string())
-            })?;
+            let vec_rep = require_step!(
+                cap.vector_modal_stability.as_ref(),
+                "missing Vector Import modal stability report"
+            );
             verify_modal_stability_report("Vector Import Modal", vec_rep)?;
-            if !cap.vector_layers_previewed || cap.vector_imported_sketch_count == 0 {
-                return Err(StepError::Assertion(format!(
-                    "vector import modal commit failed: vec_preview={} vec_sketches={}",
-                    cap.vector_layers_previewed, cap.vector_imported_sketch_count
-                )));
-            }
+            ensure_step!(
+                cap.vector_layers_previewed && cap.vector_imported_sketch_count != 0,
+                "vector import modal commit failed: vec_preview={} vec_sketches={}",
+                cap.vector_layers_previewed,
+                cap.vector_imported_sketch_count
+            );
         }
         ImportDialogFormatParam::Mesh => {
-            let mesh_rep = cap.mesh_modal_stability.as_ref().ok_or_else(|| {
-                StepError::Assertion("missing Mesh Import modal stability report".to_string())
-            })?;
+            let mesh_rep = require_step!(
+                cap.mesh_modal_stability.as_ref(),
+                "missing Mesh Import modal stability report"
+            );
             verify_modal_stability_report("Mesh Import Modal", mesh_rep)?;
-            if !cap.mesh_units_and_up_axis_previewed || cap.mesh_imported_triangle_count == 0 {
-                return Err(StepError::Assertion(format!(
-                    "mesh import modal commit failed: mesh_preview={} mesh_tris={}",
-                    cap.mesh_units_and_up_axis_previewed, cap.mesh_imported_triangle_count
-                )));
-            }
+            ensure_step!(
+                cap.mesh_units_and_up_axis_previewed && cap.mesh_imported_triangle_count != 0,
+                "mesh import modal commit failed: mesh_preview={} mesh_tris={}",
+                cap.mesh_units_and_up_axis_previewed,
+                cap.mesh_imported_triangle_count
+            );
         }
     }
     Ok(())
@@ -378,12 +374,7 @@ fn then_verify_workholding_wizard_apply(
     world: &mut BddWorld,
     wizard: WorkholdingWizardKind,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .shell_panels_r4
-        .workholding_wizard
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shell_panels_r4.workholding_wizard".to_string()))?;
+    let cap = require_state!(world.gui_state.shell_panels_r4.workholding_wizard.as_ref());
     verify_r4_workholding_wizard_apply(cap, wizard)
 }
 
@@ -391,12 +382,7 @@ fn then_verify_workholding_wizard_undo(
     world: &mut BddWorld,
     wizard: WorkholdingWizardKind,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .shell_panels_r4
-        .workholding_wizard
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shell_panels_r4.workholding_wizard".to_string()))?;
+    let cap = require_state!(world.gui_state.shell_panels_r4.workholding_wizard.as_ref());
     verify_r4_workholding_wizard_undo(cap, wizard)
 }
 
@@ -437,11 +423,6 @@ fn then_verify_import_modal_single(
     world: &mut BddWorld,
     format: ImportDialogFormatParam,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .shell_panels_r4
-        .import_modals
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shell_panels_r4.import_modals".to_string()))?;
+    let cap = require_state!(world.gui_state.shell_panels_r4.import_modals.as_ref());
     verify_r4_import_modal_single(cap, format)
 }

@@ -1,6 +1,8 @@
 //! Shared composable BDD step library organized by ChipCutter domain (per the behavior testing
 //! rules).
 
+#[macro_use]
+pub(crate) mod common;
 pub mod cad;
 pub mod cam;
 pub mod cam_2d;
@@ -11,7 +13,6 @@ pub mod cam_rotary;
 pub mod cli_command_coverage;
 pub mod cli_full_parity;
 pub mod cli_human_errors;
-pub(crate) mod common;
 pub mod contextual;
 pub mod cross_surface_parity;
 pub mod fixture_plate;

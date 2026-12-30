@@ -303,12 +303,10 @@ fn inspect_step_bytes_with_topology(
         project_dir: None,
         has_simulated_setup: false,
     };
-    let rep = world
-        .driver
-        .query_cad_inspection(&env, None, true, None)?
-        .map_err(|e| {
-            StepError::Assertion(format!("query_cad_inspection('{file_name}') failed: {e}"))
-        })?;
+    let rep = require_ok!(
+        world.driver.query_cad_inspection(&env, None, true, None)?,
+        "query_cad_inspection('{file_name}') failed"
+    );
     world.mark_driver_exercised();
     Ok(rep)
 }
@@ -326,15 +324,18 @@ fn then_high_knot_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
     };
     let rep = inspect_step_bytes_with_topology(world, "high_knot_bspline_wave.step", &bytes, &doc)?;
     let sz = rep.size_mm;
-    if (sz[0] - expected[0]).abs() > 0.25
-        || (sz[1] - expected[1]).abs() > 0.25
-        || (sz[2] - expected[2]).abs() > 0.25
-    {
-        return Err(StepError::Assertion(format!(
-            "high-knot B-spline wave STEP: bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm",
-            sz[0], sz[1], sz[2], expected[0], expected[1], expected[2]
-        )));
-    }
+    ensure_step!(
+        (sz[0] - expected[0]).abs() <= 0.25
+            && (sz[1] - expected[1]).abs() <= 0.25
+            && (sz[2] - expected[2]).abs() <= 0.25,
+        "high-knot B-spline wave STEP: bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm",
+        sz[0],
+        sz[1],
+        sz[2],
+        expected[0],
+        expected[1],
+        expected[2]
+    );
     Ok(())
 }
 
@@ -346,19 +347,18 @@ pub fn verify_high_knot_bspline_surface(
     expected_size_mm: [f64; 3],
 ) -> Result<(), StepError> {
     let flat_area = expected_size_mm[0] * expected_size_mm[1];
-    let nurbs_face = doc
-        .faces
-        .iter()
-        .find(|f| matches!(f.surface, SurfaceKind::OtherNurbs))
-        .ok_or_else(|| {
-            StepError::Assertion("high-knot sculpted STEP missing OtherNurbs face".to_string())
-        })?;
-    if nurbs_face.area_mm2 <= flat_area * 1.005 {
-        return Err(StepError::Assertion(format!(
-            "sculpted NURBS wave area {:.2} mm^2 did not exceed flat footprint {:.2} mm^2",
-            nurbs_face.area_mm2, flat_area
-        )));
-    }
+    let nurbs_face = require_step!(
+        doc.faces
+            .iter()
+            .find(|f| matches!(f.surface, SurfaceKind::OtherNurbs)),
+        "high-knot sculpted STEP missing OtherNurbs face"
+    );
+    ensure_step!(
+        nurbs_face.area_mm2 > flat_area * 1.005,
+        "sculpted NURBS wave area {:.2} mm^2 did not exceed flat footprint {:.2} mm^2",
+        nurbs_face.area_mm2,
+        flat_area
+    );
     if let Some(nurbs_edge) = doc
         .edges
         .iter()
@@ -377,20 +377,18 @@ pub fn verify_high_knot_bspline_surface(
         ));
     }
     let topo = TopologyGraph::build(doc);
-    if snap_brep_face_to_measure_target(
-        doc,
-        &topo,
-        &RigidFrame3::IDENTITY,
-        nurbs_face.id,
-        nurbs_face.signature.centroid_mm,
-        0.0,
-    )
-    .is_none()
-    {
-        return Err(StepError::Assertion(
-            "failed to snap NURBS face to measure target".to_string(),
-        ));
-    }
+    ensure_step!(
+        !(snap_brep_face_to_measure_target(
+            doc,
+            &topo,
+            &RigidFrame3::IDENTITY,
+            nurbs_face.id,
+            nurbs_face.signature.centroid_mm,
+            0.0,
+        )
+        .is_none()),
+        "failed to snap NURBS face to measure target"
+    );
     Ok(())
 }
 
@@ -407,25 +405,23 @@ fn then_sculpted_freeform_preserves_nurbs_area(world: &mut BddWorld) -> Result<(
     };
     let rep = inspect_step_bytes_with_topology(world, "high_knot_bspline_wave.step", &bytes, &doc)?;
     let flat_area = expected_size[0] * expected_size[1];
-    let topo = rep.faces_topology.as_ref().ok_or_else(|| {
-        StepError::Assertion("high-knot sculpted STEP missing faces_topology".to_string())
-    })?;
-    let nurbs_face = topo
-        .iter()
-        .find(|f| f.surface_kind == "nurbs")
-        .ok_or_else(|| {
-            StepError::Assertion("high-knot sculpted STEP missing nurbs face".to_string())
-        })?;
+    let topo = require_step!(
+        rep.faces_topology.as_ref(),
+        "high-knot sculpted STEP missing faces_topology"
+    );
+    let nurbs_face = require_step!(
+        topo.iter().find(|f| f.surface_kind == "nurbs"),
+        "high-knot sculpted STEP missing nurbs face"
+    );
     world.record_observation(
         "high_knot.nurbs_area_mm2",
         format!("{:.2}", nurbs_face.area_mm2),
     );
-    if nurbs_face.area_mm2 <= flat_area * 1.005 {
-        return Err(StepError::Assertion(format!(
-            "sculpted NURBS wave area {:.2} mm^2 did not exceed flat footprint {flat_area:.2} mm^2",
-            nurbs_face.area_mm2
-        )));
-    }
+    ensure_step!(
+        nurbs_face.area_mm2 > flat_area * 1.005,
+        "sculpted NURBS wave area {:.2} mm^2 did not exceed flat footprint {flat_area:.2} mm^2",
+        nurbs_face.area_mm2
+    );
     let empty_files = BTreeMap::new();
     let env = crate::driver::measurement_queries_types::DriverQueryEnv {
         project: None,
@@ -490,11 +486,7 @@ fn when_apply_featured_step_transform(
     world: &mut BddWorld,
     transform: FeaturedStepTransformKind,
 ) -> Result<(), StepError> {
-    let orig_aabb = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?
-        .aabb_mm;
+    let orig_aabb = require_state!(world.cad_doc.as_ref()).aabb_mm;
     let (model_path, fit_x, non_uni_scale) = {
         let st = &world.cad_state.p45_m3_extra;
         let path = st
@@ -513,12 +505,10 @@ fn when_apply_featured_step_transform(
     match transform {
         FeaturedStepTransformKind::FitAxisScale => {
             let xf_uni = ModelTransform::IDENTITY.scaled_uniformly_to_fit_axis(orig_aabb, 0, fit_x);
-            let doc_uni = world
-                .driver
-                .transform_model(&model_path, &xf_uni)?
-                .map_err(|e| {
-                    StepError::Execution(format!("uniform fit-axis transform failed: {e}"))
-                })?;
+            let doc_uni = require_exec_ok!(
+                world.driver.transform_model(&model_path, &xf_uni)?,
+                "uniform fit-axis transform failed"
+            );
             world.mark_driver_exercised();
             world.cad_state.p45_m3_extra.featured_uniform_doc = Some(doc_uni);
         }
@@ -527,12 +517,10 @@ fn when_apply_featured_step_transform(
                 scale: non_uni_scale,
                 ..ModelTransform::IDENTITY
             };
-            let doc_non_uni = world
-                .driver
-                .transform_model(&model_path, &xf_non_uni)?
-                .map_err(|e| {
-                    StepError::Execution(format!("non-uniform scale transform failed: {e}"))
-                })?;
+            let doc_non_uni = require_exec_ok!(
+                world.driver.transform_model(&model_path, &xf_non_uni)?,
+                "non-uniform scale transform failed"
+            );
             world.mark_driver_exercised();
             world.cad_state.p45_m3_extra.featured_non_uniform_doc = Some(doc_non_uni);
         }
@@ -680,25 +668,26 @@ fn then_featured_step_transform_verified(
         "featured_transform.all_normals_outward",
         rep.all_face_normals_outward.to_string(),
     );
-    if (sz[0] - expected[0]).abs() > tol
-        || (sz[1] - expected[1]).abs() > tol
-        || (sz[2] - expected[2]).abs() > tol
-    {
-        return Err(StepError::Assertion(format!(
-            "{transform:?} featured STEP bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm (tol {tol})",
-            sz[0], sz[1], sz[2], expected[0], expected[1], expected[2]
-        )));
-    }
-    if !rep.all_face_normals_outward
-        || rep
-            .mesh_summary
-            .as_ref()
-            .is_some_and(|ms| ms.signed_volume_mm3 <= 1.0)
-    {
-        return Err(StepError::Assertion(format!(
-            "{transform:?} featured STEP reported inverted face normals"
-        )));
-    }
+    ensure_step!(
+        (sz[0] - expected[0]).abs() <= tol
+            && (sz[1] - expected[1]).abs() <= tol
+            && (sz[2] - expected[2]).abs() <= tol,
+        "{transform:?} featured STEP bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm (tol {tol})",
+        sz[0],
+        sz[1],
+        sz[2],
+        expected[0],
+        expected[1],
+        expected[2]
+    );
+    ensure_step!(
+        !(!rep.all_face_normals_outward
+            || rep
+                .mesh_summary
+                .as_ref()
+                .is_some_and(|ms| ms.signed_volume_mm3 <= 1.0)),
+        "{transform:?} featured STEP reported inverted face normals"
+    );
     Ok(())
 }
 
@@ -855,41 +844,34 @@ pub fn verify_periodic_bspline_sleeve_doc(
     doc: &CadDocument,
     expected_size_mm: [f64; 3],
 ) -> Result<(), StepError> {
-    if doc.faces.len() < 3 {
-        return Err(StepError::Assertion(format!(
-            "periodic B-spline sleeve expected >= 3 faces (wall + 2 caps), got {}",
-            doc.faces.len()
-        )));
-    }
-    let nurbs_face = doc
-        .faces
-        .iter()
-        .find(|f| matches!(f.surface, SurfaceKind::OtherNurbs))
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "periodic B-spline sleeve missing OtherNurbs lateral face".to_string(),
-            )
-        })?;
+    ensure_step!(
+        doc.faces.len() >= 3,
+        "periodic B-spline sleeve expected >= 3 faces (wall + 2 caps), got {}",
+        doc.faces.len()
+    );
+    let nurbs_face = require_step!(
+        doc.faces
+            .iter()
+            .find(|f| matches!(f.surface, SurfaceKind::OtherNurbs)),
+        "periodic B-spline sleeve missing OtherNurbs lateral face"
+    );
     let has_neg_x_plane = doc.faces.iter().any(|f| {
         matches!(f.surface, SurfaceKind::Plane { normal, .. } if normal.x < -0.95 && normal.x.is_finite() && normal.y.is_finite() && normal.z.is_finite())
     });
-    if !has_neg_x_plane {
-        return Err(StepError::Assertion(
-            "periodic B-spline sleeve missing sanitized -X planar endcap face".to_string(),
-        ));
-    }
-    if doc.render_mesh.vertices.is_empty() || doc.render_mesh.indices.is_empty() {
-        return Err(StepError::Assertion(
-            "periodic B-spline sleeve produced an empty render mesh".to_string(),
-        ));
-    }
+    ensure_step!(
+        has_neg_x_plane,
+        "periodic B-spline sleeve missing sanitized -X planar endcap face"
+    );
+    ensure_step!(
+        !doc.render_mesh.vertices.is_empty() && !doc.render_mesh.indices.is_empty(),
+        "periodic B-spline sleeve produced an empty render mesh"
+    );
     for v in &doc.render_mesh.vertices {
-        if !v.normal[0].is_finite() || !v.normal[1].is_finite() || !v.normal[2].is_finite() {
-            return Err(StepError::Assertion(format!(
-                "periodic B-spline sleeve produced non-finite normal {:?}",
-                v.normal
-            )));
-        }
+        ensure_step!(
+            v.normal[0].is_finite() && v.normal[1].is_finite() && v.normal[2].is_finite(),
+            "periodic B-spline sleeve produced non-finite normal {:?}",
+            v.normal
+        );
     }
 
     // 1. Outward-pointing normals: verify positive closed divergence-theorem signed volume AND
@@ -922,21 +904,18 @@ pub fn verify_periodic_bspline_sleeve_doc(
         }
     }
 
-    if lateral_tris == 0 {
-        return Err(StepError::Assertion(
-            "periodic B-spline lateral wall produced zero pick triangles".to_string(),
-        ));
-    }
-    if signed_vol <= 1.0 {
-        return Err(StepError::Assertion(format!(
-            "periodic B-spline sleeve has non-positive signed volume ({signed_vol:.3} mm^3); surface normals point inward"
-        )));
-    }
-    if inward_lateral_tris > 0 {
-        return Err(StepError::Assertion(format!(
-            "periodic B-spline lateral wall has {inward_lateral_tris}/{lateral_tris} inward-facing triangles"
-        )));
-    }
+    ensure_step!(
+        lateral_tris != 0,
+        "periodic B-spline lateral wall produced zero pick triangles"
+    );
+    ensure_step!(
+        signed_vol > 1.0,
+        "periodic B-spline sleeve has non-positive signed volume ({signed_vol:.3} mm^3); surface normals point inward"
+    );
+    ensure_step!(
+        inward_lateral_tris == 0,
+        "periodic B-spline lateral wall has {inward_lateral_tris}/{lateral_tris} inward-facing triangles"
+    );
 
     // 2. Closed periodic seam check: any open boundary edge on the lateral wall must lie strictly
     //    on one of the two end-cap rings (x ≈ x_min or x ≈ x_max), NOT along an interior seam!
@@ -952,11 +931,10 @@ pub fn verify_periodic_bspline_sleeve_doc(
             }
         }
     }
-    if open_seam_edges > 0 {
-        return Err(StepError::Assertion(format!(
-            "periodic B-spline sleeve has {open_seam_edges} open periodic seam boundary edge(s)"
-        )));
-    }
+    ensure_step!(
+        open_seam_edges == 0,
+        "periodic B-spline sleeve has {open_seam_edges} open periodic seam boundary edge(s)"
+    );
 
     verify_mesh_bounds_size(
         doc,
@@ -986,9 +964,10 @@ fn then_periodic_bspline_sleeve_verified(
     };
     let rep =
         inspect_step_bytes_with_topology(world, "periodic_bspline_sleeve.step", &bytes, &doc)?;
-    let topo = rep.faces_topology.as_ref().ok_or_else(|| {
-        StepError::Assertion("periodic B-spline sleeve missing faces_topology".to_string())
-    })?;
+    let topo = require_step!(
+        rep.faces_topology.as_ref(),
+        "periodic B-spline sleeve missing faces_topology"
+    );
     world.record_observation(
         "periodic_sleeve_bounds_mm",
         format!(
@@ -1000,51 +979,49 @@ fn then_periodic_bspline_sleeve_verified(
         "periodic_sleeve.all_normals_outward",
         rep.all_face_normals_outward.to_string(),
     );
-    if rep.face_count < 3 || rep.freeform_face_count < 1 {
-        return Err(StepError::Assertion(format!(
-            "periodic B-spline sleeve expected >= 3 faces with >= 1 nurbs wall, got {} faces ({} nurbs)",
-            rep.face_count, rep.freeform_face_count
-        )));
-    }
+    ensure_step!(
+        rep.face_count >= 3 && rep.freeform_face_count >= 1,
+        "periodic B-spline sleeve expected >= 3 faces with >= 1 nurbs wall, got {} faces ({} nurbs)",
+        rep.face_count,
+        rep.freeform_face_count
+    );
     let has_neg_x_cap = topo.iter().any(|f| {
         f.surface_kind == "plane"
             && f.normal_or_axis[0] < -0.95
             && f.normal_or_axis.iter().all(|c| c.is_finite())
     });
-    if !has_neg_x_cap {
-        return Err(StepError::Assertion(
-            "periodic B-spline sleeve missing sanitized -X planar endcap face".to_string(),
-        ));
-    }
-    if !rep.all_face_normals_outward {
-        return Err(StepError::Assertion(
-            "periodic B-spline sleeve reported inward-facing surface normals".to_string(),
-        ));
-    }
+    ensure_step!(
+        has_neg_x_cap,
+        "periodic B-spline sleeve missing sanitized -X planar endcap face"
+    );
+    ensure_step!(
+        rep.all_face_normals_outward,
+        "periodic B-spline sleeve reported inward-facing surface normals"
+    );
     let nurbs_periodic = topo.iter().find(|f| f.surface_kind == "nurbs");
-    if nurbs_periodic.is_none_or(|f| !f.outward_normal_ok || f.area_mm2 <= 1.0) {
-        return Err(StepError::Assertion(format!(
-            "periodic B-spline sleeve lateral wall failed outward/area check: {nurbs_periodic:?}"
-        )));
-    }
-    if topo
-        .iter()
-        .any(|f| f.is_periodic_surface && !f.periodic_seam_closed)
-    {
-        return Err(StepError::Assertion(
-            "periodic B-spline sleeve reported an open periodic seam".to_string(),
-        ));
-    }
+    ensure_step!(
+        !nurbs_periodic.is_none_or(|f| !f.outward_normal_ok || f.area_mm2 <= 1.0),
+        "periodic B-spline sleeve lateral wall failed outward/area check: {nurbs_periodic:?}"
+    );
+    ensure_step!(
+        !(topo
+            .iter()
+            .any(|f| f.is_periodic_surface && !f.periodic_seam_closed)),
+        "periodic B-spline sleeve reported an open periodic seam"
+    );
     let sz = rep.size_mm;
-    if (sz[0] - expected[0]).abs() > 1.5
-        || (sz[1] - expected[1]).abs() > 1.5
-        || (sz[2] - expected[2]).abs() > 1.5
-    {
-        return Err(StepError::Assertion(format!(
-            "periodic B-spline sleeve bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm",
-            sz[0], sz[1], sz[2], expected[0], expected[1], expected[2]
-        )));
-    }
+    ensure_step!(
+        (sz[0] - expected[0]).abs() <= 1.5
+            && (sz[1] - expected[1]).abs() <= 1.5
+            && (sz[2] - expected[2]).abs() <= 1.5,
+        "periodic B-spline sleeve bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({:.3}, {:.3}, {:.3}) mm",
+        sz[0],
+        sz[1],
+        sz[2],
+        expected[0],
+        expected[1],
+        expected[2]
+    );
     Ok(())
 }
 
@@ -1193,25 +1170,22 @@ pub fn verify_slanted_periodic_tube_doc(
     doc: &CadDocument,
     expected_size_mm: [f64; 3],
 ) -> Result<(), StepError> {
-    if doc.faces.is_empty() {
-        return Err(StepError::Assertion(
-            "slanted periodic B-spline tube produced zero faces".to_string(),
-        ));
-    }
+    ensure_step!(
+        !doc.faces.is_empty(),
+        "slanted periodic B-spline tube produced zero faces"
+    );
     let has_nurbs = doc
         .faces
         .iter()
         .any(|f| matches!(f.surface, SurfaceKind::OtherNurbs));
-    if !has_nurbs {
-        return Err(StepError::Assertion(
-            "slanted periodic B-spline tube missing OtherNurbs face".to_string(),
-        ));
-    }
-    if doc.render_mesh.vertices.is_empty() || doc.render_mesh.indices.is_empty() {
-        return Err(StepError::Assertion(
-            "slanted periodic B-spline tube produced empty tessellation".to_string(),
-        ));
-    }
+    ensure_step!(
+        has_nurbs,
+        "slanted periodic B-spline tube missing OtherNurbs face"
+    );
+    ensure_step!(
+        !doc.render_mesh.vertices.is_empty() && !doc.render_mesh.indices.is_empty(),
+        "slanted periodic B-spline tube produced empty tessellation"
+    );
     verify_mesh_bounds_size(
         doc,
         expected_size_mm,
@@ -1242,26 +1216,25 @@ fn then_slanted_periodic_bspline_tube_verified(
         "slanted_tube_bounds_mm",
         format!("{:.3} x {:.3} x {:.3}", sz[0], sz[1], sz[2]),
     );
-    if rep.face_count == 0 || rep.freeform_face_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "slanted periodic B-spline tube missing nurbs face (faces={}, nurbs={})",
-            rep.face_count, rep.freeform_face_count
-        )));
-    }
-    if !sz[2].is_finite() || sz[2] <= base_height {
-        return Err(StepError::Assertion(format!(
-            "slanted periodic tube Z span {:.3} mm must strictly exceed base height {base_height:.3} mm",
-            sz[2]
-        )));
-    }
-    if (sz[0] - expected_dia).abs() > 2.0
-        || (sz[1] - expected_dia).abs() > 2.0
-        || (sz[2] - expected_z).abs() > 2.0
-    {
-        return Err(StepError::Assertion(format!(
-            "slanted periodic B-spline tube bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({expected_dia:.3}, {expected_dia:.3}, {expected_z:.3}) mm",
-            sz[0], sz[1], sz[2]
-        )));
-    }
+    ensure_step!(
+        rep.face_count != 0 && rep.freeform_face_count != 0,
+        "slanted periodic B-spline tube missing nurbs face (faces={}, nurbs={})",
+        rep.face_count,
+        rep.freeform_face_count
+    );
+    ensure_step!(
+        sz[2].is_finite() && sz[2] > base_height,
+        "slanted periodic tube Z span {:.3} mm must strictly exceed base height {base_height:.3} mm",
+        sz[2]
+    );
+    ensure_step!(
+        (sz[0] - expected_dia).abs() <= 2.0
+            && (sz[1] - expected_dia).abs() <= 2.0
+            && (sz[2] - expected_z).abs() <= 2.0,
+        "slanted periodic B-spline tube bounds ({:.3}, {:.3}, {:.3}) mm differ from expected ({expected_dia:.3}, {expected_dia:.3}, {expected_z:.3}) mm",
+        sz[0],
+        sz[1],
+        sz[2]
+    );
     Ok(())
 }

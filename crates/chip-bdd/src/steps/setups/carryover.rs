@@ -29,96 +29,108 @@ pub fn register(reg: &mut StepRegistry) {
 }
 
 fn then_setup2_begins_from_setup1_remaining_stock(world: &mut BddWorld) -> Result<(), StepError> {
-    let expected_src_name = world
-        .project_doc()
-        .and_then(|p| p.setups.first())
-        .map(|s| s.name.clone())
-        .ok_or_else(|| StepError::MissingState("setup 1".to_string()))?;
+    let expected_src_name = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.first())
+            .map(|s| s.name.clone())
+    );
 
-    let sim1 = world
-        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("Setup 1 query_simulation_metrics failed: {e}"))
-        })?;
-    let sim2 = world
-        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(1), false, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("Setup 2 query_simulation_metrics failed: {e}"))
-        })?;
+    let sim1 = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_simulation_metrics(
+            env,
+            Some(0),
+            false,
+            false
+        ))?,
+        "Setup 1 query_simulation_metrics failed"
+    );
+    let sim2 = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_simulation_metrics(
+            env,
+            Some(1),
+            false,
+            false
+        ))?,
+        "Setup 2 query_simulation_metrics failed"
+    );
 
-    if sim2.carried_over_from_setup.as_deref() != Some(expected_src_name.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "expected Setup 2 carried_over_from_setup == Some({expected_src_name:?}), got {:?}",
-            sim2.carried_over_from_setup
-        )));
-    }
+    ensure_step!(
+        sim2.carried_over_from_setup.as_deref() == Some(expected_src_name.as_str()),
+        "expected Setup 2 carried_over_from_setup == Some({expected_src_name:?}), got {:?}",
+        sim2.carried_over_from_setup
+    );
 
     let s2_t0_vol = sim2.starting_stock_volume_mm3;
     let s1_end_vol = sim1.remaining_stock_volume_mm3;
     let raw_vol = sim1.initial_stock_volume_mm3;
 
-    if s2_t0_vol >= raw_vol - 1.0 {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 started from uncut raw stock ({s2_t0_vol:.1} mm³ vs raw {raw_vol:.1} mm³)"
-        )));
-    }
+    ensure_step!(
+        s2_t0_vol < raw_vol - 1.0,
+        "Setup 2 started from uncut raw stock ({s2_t0_vol:.1} mm³ vs raw {raw_vol:.1} mm³)"
+    );
     let vol_tol = (raw_vol * 0.015).max(5.0);
-    if (s2_t0_vol - s1_end_vol).abs() > vol_tol {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 t=0 stock volume ({s2_t0_vol:.1} mm³) does not match Setup 1 remaining stock ({s1_end_vol:.1} mm³, tol={vol_tol:.1})"
-        )));
-    }
+    ensure_approx_eq!(
+        s2_t0_vol,
+        s1_end_vol,
+        vol_tol,
+        "Setup 2 t=0 stock volume ({s2_t0_vol:.1} mm³) does not match Setup 1 remaining stock ({s1_end_vol:.1} mm³, tol={vol_tol:.1})"
+    );
 
     Ok(())
 }
 
 fn then_setup2_preserves_cumulative_removal(world: &mut BddWorld) -> Result<(), StepError> {
     let part_size = world.cursor.require_model_features()?.size_mm;
-    let sim1 = world
-        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("Setup 1 query_simulation_metrics failed: {e}"))
-        })?;
-    let sim2 = world
-        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(1), true, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("Setup 2 query_simulation_metrics failed: {e}"))
-        })?;
+    let sim1 = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_simulation_metrics(
+            env,
+            Some(0),
+            false,
+            false
+        ))?,
+        "Setup 1 query_simulation_metrics failed"
+    );
+    let sim2 = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_simulation_metrics(
+            env,
+            Some(1),
+            true,
+            false
+        ))?,
+        "Setup 2 query_simulation_metrics failed"
+    );
 
     let raw_vol = sim1.initial_stock_volume_mm3;
     let s1_removed = raw_vol - sim1.remaining_stock_volume_mm3;
     let s2_incremental_removed = sim1.remaining_stock_volume_mm3 - sim2.remaining_stock_volume_mm3;
     let cumulative_removed = raw_vol - sim2.remaining_stock_volume_mm3;
 
-    if s1_removed <= 10.0 {
-        return Err(StepError::Assertion(format!(
-            "Setup 1 removed negligible stock ({s1_removed:.1} mm³)"
-        )));
-    }
-    if s2_incremental_removed <= 10.0 {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 removed negligible additional stock ({s2_incremental_removed:.1} mm³)"
-        )));
-    }
+    ensure_step!(
+        s1_removed > 10.0,
+        "Setup 1 removed negligible stock ({s1_removed:.1} mm³)"
+    );
+    ensure_step!(
+        s2_incremental_removed > 10.0,
+        "Setup 2 removed negligible additional stock ({s2_incremental_removed:.1} mm³)"
+    );
 
-    if sim2.stock_kind != "tri_dexel" {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 did not produce TriDexelStock (got '{}')",
-            sim2.stock_kind
-        )));
-    }
+    ensure_step!(
+        sim2.stock_kind == "tri_dexel",
+        "Setup 2 did not produce TriDexelStock (got '{}')",
+        sim2.stock_kind
+    );
     let expected_vol_min = part_size.x * part_size.y * part_size.z * 0.90;
-    if sim2.remaining_stock_volume_mm3 < expected_vol_min {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 remaining volume {:.1} mm³ fell below expected part volume {:.1} mm³",
-            sim2.remaining_stock_volume_mm3, expected_vol_min
-        )));
-    }
-    if cumulative_removed <= s1_removed.max(s2_incremental_removed) {
-        return Err(StepError::Assertion(format!(
-            "cumulative removed ({cumulative_removed:.1} mm³) did not exceed both individual setups ({s1_removed:.1}, {s2_incremental_removed:.1})"
-        )));
-    }
+    ensure_step!(
+        sim2.remaining_stock_volume_mm3 >= expected_vol_min,
+        "Setup 2 remaining volume {:.1} mm³ fell below expected part volume {:.1} mm³",
+        sim2.remaining_stock_volume_mm3,
+        expected_vol_min
+    );
+    ensure_step!(
+        cumulative_removed > s1_removed.max(s2_incremental_removed),
+        "cumulative removed ({cumulative_removed:.1} mm³) did not exceed both individual setups ({s1_removed:.1}, {s2_incremental_removed:.1})"
+    );
     let _ = DisplayUnit::Millimeter;
     Ok(())
 }
@@ -136,41 +148,40 @@ pub fn verify_90_degree_indexed_carryover_start(
     let z_dot = setup1_z_axis
         .normalize_or_zero()
         .dot(setup2_z_axis.normalize_or_zero());
-    if z_dot.abs() > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "expected Setup 2 WCS Z-axis ({setup2_z_axis:?}) to be rotated 90° from Setup 1 Z-axis ({setup1_z_axis:?}), got |dot|={:.4}",
-            z_dot.abs()
-        )));
-    }
-    if sim2.carried_over_from_setup.as_deref() != Some(expected_src_name) {
-        return Err(StepError::Assertion(format!(
-            "expected Setup 2 carried_over_from_setup == Some({expected_src_name:?}), got {:?}",
-            sim2.carried_over_from_setup
-        )));
-    }
+    ensure_step!(
+        z_dot.abs() <= 1e-3,
+        "expected Setup 2 WCS Z-axis ({setup2_z_axis:?}) to be rotated 90° from Setup 1 Z-axis ({setup1_z_axis:?}), got |dot|={:.4}",
+        z_dot.abs()
+    );
+    ensure_step!(
+        sim2.carried_over_from_setup.as_deref() == Some(expected_src_name),
+        "expected Setup 2 carried_over_from_setup == Some({expected_src_name:?}), got {:?}",
+        sim2.carried_over_from_setup
+    );
     let s2_t0_vol = sim2.starting_stock_volume_mm3;
     let s1_end_vol = sim1.remaining_stock_volume_mm3;
     let raw_vol = sim1.initial_stock_volume_mm3;
-    if s2_t0_vol >= raw_vol - 1.0 {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 started from uncut raw stock ({s2_t0_vol:.1} mm³ vs raw {raw_vol:.1} mm³)"
-        )));
-    }
+    ensure_step!(
+        s2_t0_vol < raw_vol - 1.0,
+        "Setup 2 started from uncut raw stock ({s2_t0_vol:.1} mm³ vs raw {raw_vol:.1} mm³)"
+    );
     let vol_tol = (raw_vol * 0.015).max(5.0);
-    if (s2_t0_vol - s1_end_vol).abs() > vol_tol {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 t=0 stock volume ({s2_t0_vol:.1} mm³) does not match Setup 1 remaining stock ({s1_end_vol:.1} mm³, tol={vol_tol:.1})"
-        )));
-    }
+    ensure_approx_eq!(
+        s2_t0_vol,
+        s1_end_vol,
+        vol_tol,
+        "Setup 2 t=0 stock volume ({s2_t0_vol:.1} mm³) does not match Setup 1 remaining stock ({s1_end_vol:.1} mm³, tol={vol_tol:.1})"
+    );
     Ok(())
 }
 
 fn then_setup2_begins_from_setup1_rotated_90_deg(world: &mut BddWorld) -> Result<(), StepError> {
-    let expected_src_name = world
-        .project_doc()
-        .and_then(|p| p.setups.first())
-        .map(|s| s.name.clone())
-        .ok_or_else(|| StepError::MissingState("setup 1".to_string()))?;
+    let expected_src_name = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.first())
+            .map(|s| s.name.clone())
+    );
 
     let insp1 = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
@@ -178,45 +189,51 @@ fn then_setup2_begins_from_setup1_rotated_90_deg(world: &mut BddWorld) -> Result
     let insp2 = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 1))?
         .map_err(|e| StepError::Execution(format!("inspect setup 2: {e}")))?;
-    let m1 = world
-        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(0), false, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("Setup 1 query_simulation_metrics failed: {e}"))
-        })?;
-    let m2 = world
-        .query_with_driver(|drv, env| drv.query_simulation_metrics(env, Some(1), false, false))?
-        .map_err(|e| {
-            StepError::Assertion(format!("Setup 2 query_simulation_metrics failed: {e}"))
-        })?;
+    let m1 = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_simulation_metrics(
+            env,
+            Some(0),
+            false,
+            false
+        ))?,
+        "Setup 1 query_simulation_metrics failed"
+    );
+    let m2 = require_ok!(
+        world.query_with_driver(|drv, env| drv.query_simulation_metrics(
+            env,
+            Some(1),
+            false,
+            false
+        ))?,
+        "Setup 2 query_simulation_metrics failed"
+    );
 
     let z1 = DVec3::from_array(insp1.wcs_z_axis);
     let z2 = DVec3::from_array(insp2.wcs_z_axis);
     let z_dot = z1.normalize_or_zero().dot(z2.normalize_or_zero());
-    if z_dot.abs() > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "expected Setup 2 WCS Z-axis ({z2:?}) to be rotated 90° from Setup 1 Z-axis ({z1:?}), got |dot|={:.4}",
-            z_dot.abs()
-        )));
-    }
-    if m2.carried_over_from_setup.as_deref() != Some(expected_src_name.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "expected Setup 2 carried_over_from_setup == Some({expected_src_name:?}), got {:?}",
-            m2.carried_over_from_setup
-        )));
-    }
+    ensure_step!(
+        z_dot.abs() <= 1e-3,
+        "expected Setup 2 WCS Z-axis ({z2:?}) to be rotated 90° from Setup 1 Z-axis ({z1:?}), got |dot|={:.4}",
+        z_dot.abs()
+    );
+    ensure_step!(
+        m2.carried_over_from_setup.as_deref() == Some(expected_src_name.as_str()),
+        "expected Setup 2 carried_over_from_setup == Some({expected_src_name:?}), got {:?}",
+        m2.carried_over_from_setup
+    );
     let s2_t0_vol = m2.starting_stock_volume_mm3;
     let s1_end_vol = m1.remaining_stock_volume_mm3;
     let raw_vol = m1.initial_stock_volume_mm3;
-    if s2_t0_vol >= raw_vol - 1.0 {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 started from uncut raw stock ({s2_t0_vol:.1} mm³ vs raw {raw_vol:.1} mm³)"
-        )));
-    }
+    ensure_step!(
+        s2_t0_vol < raw_vol - 1.0,
+        "Setup 2 started from uncut raw stock ({s2_t0_vol:.1} mm³ vs raw {raw_vol:.1} mm³)"
+    );
     let vol_tol = (raw_vol * 0.015).max(5.0);
-    if (s2_t0_vol - s1_end_vol).abs() > vol_tol {
-        return Err(StepError::Assertion(format!(
-            "Setup 2 t=0 stock volume ({s2_t0_vol:.1} mm³) does not match Setup 1 remaining stock ({s1_end_vol:.1} mm³, tol={vol_tol:.1})"
-        )));
-    }
+    ensure_approx_eq!(
+        s2_t0_vol,
+        s1_end_vol,
+        vol_tol,
+        "Setup 2 t=0 stock volume ({s2_t0_vol:.1} mm³) does not match Setup 1 remaining stock ({s1_end_vol:.1} mm³, tol={vol_tol:.1})"
+    );
     Ok(())
 }

@@ -39,11 +39,7 @@ fn install_sketch_project_for_inspector(world: &mut BddWorld) -> Result<usize, S
         .map_or(0, |b| b.sketch_idx)
         .min(project_from_browser.sketches.len().saturating_sub(1));
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.install_headless_project_only(project_from_browser, None, 0);
     app.set_inspector_focus(InspectorFocus::Sketch { sketch_idx });
     app.set_selected_sketch_entity_idx(Some(0));
@@ -56,11 +52,7 @@ pub(super) fn when_author_snapped_sketch_entities(world: &mut BddWorld) -> Resul
     let mut ft = next_frame_time(world);
     let sketch_idx = install_sketch_project_for_inspector(world)?;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.set_sketch_snap_grid_mm(Some(5.0));
 
     let initial_entity_count = app.project().sketches[sketch_idx].entities.len();
@@ -166,11 +158,7 @@ pub(super) fn when_rename_sketch_entity_in_inspector(
     let mut ft = next_frame_time(world);
     let sketch_idx = install_sketch_project_for_inspector(world)?;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let initial_entity_count = app.project().sketches[sketch_idx].entities.len();
     app.rename_sketch_entity_headless(sketch_idx, 0, "Edited Datum Bore".to_string())
         .map_err(StepError::Execution)?;
@@ -207,11 +195,7 @@ pub(super) fn when_toggle_sketch_entity_construction(
     let mut ft = next_frame_time(world);
     let sketch_idx = install_sketch_project_for_inspector(world)?;
 
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let app = require_state!(world.gui_state.app.as_mut(), "app");
     let initial_entity_count = app.project().sketches[sketch_idx].entities.len();
     app.set_sketch_entity_construction_headless(sketch_idx, 0, true)
         .map_err(StepError::Execution)?;
@@ -239,37 +223,34 @@ pub(super) fn when_toggle_sketch_entity_construction(
 
 /// Pure read-only verifier for snapped 2D sketch authoring.
 pub fn verify_sketch_snapped_authoring(cap: &SketchAuthoringCapture) -> Result<(), StepError> {
-    if cap.authored_entity_count < cap.initial_entity_count + 6 {
-        return Err(StepError::Assertion(format!(
-            "expected >= 6 interactively authored sketch entities, initial={}, authored={}",
-            cap.initial_entity_count, cap.authored_entity_count
-        )));
-    }
-    if !cap.snapped_coords_aligned || !cap.inspector_rendered_cleanly {
-        return Err(StepError::Assertion(format!(
-            "Sketch Inspector snapped authoring or render check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.authored_entity_count >= cap.initial_entity_count + 6,
+        "expected >= 6 interactively authored sketch entities, initial={}, authored={}",
+        cap.initial_entity_count,
+        cap.authored_entity_count
+    );
+    ensure_step!(
+        cap.snapped_coords_aligned && cap.inspector_rendered_cleanly,
+        "Sketch Inspector snapped authoring or render check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Sketch Inspector entity rename.
 pub fn verify_sketch_entity_renamed(cap: &SketchAuthoringCapture) -> Result<(), StepError> {
-    if !cap.entity_property_edited || !cap.inspector_rendered_cleanly {
-        return Err(StepError::Assertion(format!(
-            "Sketch Inspector rename check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.entity_property_edited && cap.inspector_rendered_cleanly,
+        "Sketch Inspector rename check failed: {cap:?}"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Sketch Inspector construction toggle.
 pub fn verify_sketch_construction_toggled(cap: &SketchAuthoringCapture) -> Result<(), StepError> {
-    if !cap.construction_toggled || !cap.inspector_rendered_cleanly {
-        return Err(StepError::Assertion(format!(
-            "Sketch Inspector construction toggle check failed: {cap:?}"
-        )));
-    }
+    ensure_step!(
+        cap.construction_toggled && cap.inspector_rendered_cleanly,
+        "Sketch Inspector construction toggle check failed: {cap:?}"
+    );
     Ok(())
 }
 
@@ -282,33 +263,18 @@ pub fn verify_sketch_authoring_capture(cap: &SketchAuthoringCapture) -> Result<(
 }
 
 pub(super) fn then_verify_sketch_snapped_authoring(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .sketch_authoring
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sketch_authoring".to_string()))?;
+    let cap = require_state!(world.gui_state.inspectors_modals.sketch_authoring.as_ref());
     verify_sketch_snapped_authoring(cap)
 }
 
 pub(super) fn then_verify_sketch_entity_renamed(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .sketch_authoring
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sketch_authoring".to_string()))?;
+    let cap = require_state!(world.gui_state.inspectors_modals.sketch_authoring.as_ref());
     verify_sketch_entity_renamed(cap)
 }
 
 pub(super) fn then_verify_sketch_construction_toggled(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_modals
-        .sketch_authoring
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sketch_authoring".to_string()))?;
+    let cap = require_state!(world.gui_state.inspectors_modals.sketch_authoring.as_ref());
     verify_sketch_construction_toggled(cap)
 }

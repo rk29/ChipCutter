@@ -97,15 +97,8 @@ use crate::builders::tools::{
 };
 
 fn active_doc_and_stl(world: &BddWorld) -> Result<(chip_cad::CadDocument, Vec<u8>), StepError> {
-    let doc = world
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let bytes = world
-        .primary_model_bytes
-        .as_ref()
-        .map(|(_, b)| b.clone())
-        .ok_or_else(|| StepError::MissingState("primary_model_bytes".to_string()))?;
+    let doc = require_state!(world.cad_doc.clone(), "cad_doc");
+    let bytes = require_state!(world.primary_model_bytes.as_ref().map(|(_, b)| b.clone()));
     Ok((doc, bytes))
 }
 
@@ -118,13 +111,8 @@ fn apply_explicit_axial_sector_toward_chuck(world: &mut BddWorld) -> Result<(), 
     let right_trim = world.rng.f64_step("s6_u_end_trim_mm", 6.0, 12.0, 2.0);
 
     let rot = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
+        let project = world.require_project()?;
         let resolved = project.setups[setup_idx]
             .resolve_immutable(doc, DisplayUnit::Millimeter)
             .map_err(|e| StepError::Execution(format!("resolve rotary setup: {e}")))?;
@@ -205,17 +193,13 @@ fn apply_indexed_carryover_angle(world: &mut BddWorld, is_rest: bool) -> Result<
         }
         (tool_d, tid, pid, None)
     } else {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let prev = project.setups[setup_idx]
-            .operations
-            .get(op_idx.saturating_sub(1))
-            .ok_or_else(|| StepError::MissingState("preceding indexed op".to_string()))?;
-        let tid = prev
-            .tool_id
-            .clone()
-            .ok_or_else(|| StepError::MissingState("preceding indexed tool".to_string()))?;
+        let project = world.require_project()?;
+        let prev = require_state!(
+            project.setups[setup_idx]
+                .operations
+                .get(op_idx.saturating_sub(1))
+        );
+        let tid = require_state!(prev.tool_id.clone(), "preceding indexed tool");
         let d = project
             .tool(&tid)
             .map_or(6.0, |t| t.geometry.cutting_diameter_mm());
@@ -290,13 +274,8 @@ fn apply_inverted_angular_span(world: &mut BddWorld) -> Result<(), StepError> {
 fn apply_wrapped_chuck_intrusion(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let (rot, stock_d, setup_id) = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
+        let project = world.require_project()?;
         let setup = &project.setups[setup_idx];
         let stock_d = match &setup.stock {
             StockConfig::FixedCylinder { diameter, .. } => diameter.value_mm,
@@ -305,9 +284,7 @@ fn apply_wrapped_chuck_intrusion(world: &mut BddWorld) -> Result<(), StepError> 
         let resolved = setup
             .resolve_immutable(doc, DisplayUnit::Millimeter)
             .map_err(|e| StepError::Execution(format!("resolve rotary validation setup: {e}")))?;
-        let rot = resolved
-            .rotary
-            .ok_or_else(|| StepError::Execution("missing resolved rotary".to_string()))?;
+        let rot = require_exec!(resolved.rotary, "missing resolved rotary");
         (rot, stock_d, setup.id.clone())
     };
 
@@ -412,9 +389,7 @@ fn apply_wrapped_cylindrical_pocket(world: &mut BddWorld) -> Result<(), StepErro
     let setup_rep = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, setup_idx))?
         .map_err(|e| StepError::Execution(format!("resolve wrap setup: {e}")))?;
-    let rot = setup_rep
-        .rotary
-        .ok_or_else(|| StepError::Execution("missing resolved rotary config".to_string()))?;
+    let rot = require_exec!(setup_rep.rotary, "missing resolved rotary config");
 
     world.cam_rotary.wrap_pocket = Some(WrapPocketState {
         wrap_radius_mm: wrap_r,
@@ -484,9 +459,7 @@ fn apply_indexed_four_shaft_flats(world: &mut BddWorld) -> Result<(), StepError>
     let setup_rep = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, setup_idx))?
         .map_err(|e| StepError::Execution(format!("resolve indexed setup: {e}")))?;
-    let rot = setup_rep
-        .rotary
-        .ok_or_else(|| StepError::Execution("missing resolved rotary".to_string()))?;
+    let rot = require_exec!(setup_rep.rotary, "missing resolved rotary");
     let safe_z = rot.center_wcs[2] + rot.clearance_radius_mm;
 
     world.cam_rotary.indexed_four_flats = Some(IndexedFourFlatsState {
@@ -914,16 +887,11 @@ fn apply_indexed_open_flat_preserving_stubs(world: &mut BddWorld) -> Result<(), 
         stub_len_x,
         cross_margin_y,
         _top_cut_depth_z,
-    ] = features
-        .rotary_stub_bar_spec
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.rotary_stub_bar_spec".to_string()))?;
+    ] = require_state!(features.rotary_stub_bar_spec);
 
     let top_z_model = 0.5 * part_h_z;
     let top_binding = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let doc = require_state!(world.cad_doc.as_ref());
         let top_face = doc
             .faces
             .iter()

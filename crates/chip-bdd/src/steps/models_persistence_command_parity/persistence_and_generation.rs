@@ -250,21 +250,19 @@ fn given_independent_facing_op(world: &mut BddWorld) -> Result<(), StepError> {
     face.tool_id = flat_id;
     face.suppressed = false;
     face.runtime_status = OperationStatus::Dirty;
-    let setup = project
-        .setups
-        .get_mut(setup_idx)
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+    let setup = require_state!(project.setups.get_mut(setup_idx), "setup #{setup_idx}");
     setup.operations.push(face);
     Ok(())
 }
 
 fn given_setup_renamed_for_undo(world: &mut BddWorld) -> Result<(), StepError> {
     world.prefix_cache_eligible = false;
-    let orig_name = world
-        .project_doc()
-        .and_then(|p| p.setups.first())
-        .map(|s| s.name.clone())
-        .ok_or_else(|| StepError::MissingState("setup 0".to_string()))?;
+    let orig_name = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.first())
+            .map(|s| s.name.clone())
+    );
     let updated_name = "Updated Setup Title".to_string();
     world.models_persistence_commands.original_setup_name = Some(orig_name);
     world.models_persistence_commands.updated_setup_name = Some(updated_name.clone());
@@ -341,11 +339,7 @@ fn when_create_fixed_box_project(world: &mut BddWorld, args: &StepArgs) -> Resul
 }
 
 fn when_save_project_as_sibling_dir(world: &mut BddWorld) -> Result<(), StepError> {
-    let source_dir = world
-        .models_persistence_commands
-        .save_as_source_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("save_as_source_dir".to_string()))?;
+    let source_dir = require_state!(world.models_persistence_commands.save_as_source_dir.clone());
     let output_dir = source_dir
         .parent()
         .ok_or_else(|| StepError::Execution("source_dir has no parent".to_string()))?
@@ -373,13 +367,8 @@ fn when_save_project_as_sibling_dir(world: &mut BddWorld) -> Result<(), StepErro
 
 fn when_run_filtered_gen_downstream_rest(world: &mut BddWorld) -> Result<(), StepError> {
     let (upstream_id, target_id, unrelated_id) = {
-        let project = world
-            .project_doc()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let setup = project
-            .setups
-            .first()
-            .ok_or_else(|| StepError::MissingState("setup 0".to_string()))?;
+        let project = world.require_project()?;
+        let setup = require_state!(project.setups.first(), "setup 0");
         if setup.operations.len() < 3 {
             return Err(StepError::MissingState(format!(
                 "expected 3 operations in setup 0 (rough, rest, face), found {}",
@@ -437,12 +426,11 @@ fn when_submit_invalid_persistence_gen_fault(
 
 pub fn verify_uses_rotary_machine(project: &ProjectDocument) -> Result<(), StepError> {
     let expected = builtin_carvera_machine().id;
-    if project.machine_id.as_deref() != Some(expected.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "expected rotary-capable machine '{expected}', got {:?}",
-            project.machine_id
-        )));
-    }
+    ensure_step!(
+        project.machine_id.as_deref() == Some(expected.as_str()),
+        "expected rotary-capable machine '{expected}', got {:?}",
+        project.machine_id
+    );
     Ok(())
 }
 
@@ -456,11 +444,10 @@ pub fn verify_uses_4axis_post_profile(project: &ProjectDocument) -> Result<(), S
         .first()
         .map(|s| s.post_profile.as_str())
         .unwrap_or("");
-    if actual != expected_post {
-        return Err(StepError::Assertion(format!(
-            "expected 4-axis post profile '{expected_post}', got '{actual}'"
-        )));
-    }
+    ensure_step!(
+        actual == expected_post,
+        "expected 4-axis post profile '{expected_post}', got '{actual}'"
+    );
     Ok(())
 }
 
@@ -468,29 +455,22 @@ pub fn verify_rotary_chuck_dims_match_machine(project: &ProjectDocument) -> Resu
     let rot_def = builtin_carvera_machine()
         .rotary
         .ok_or_else(|| StepError::Execution("carvera rotary definition missing".to_string()))?;
-    let setup = project
-        .setups
-        .first()
-        .ok_or_else(|| StepError::MissingState("setup 0".to_string()))?;
+    let setup = require_state!(project.setups.first(), "setup 0");
     let d_err = (setup.rotary.chuck_diameter.value_mm - rot_def.chuck_diameter_mm).abs();
     let l_err = (setup.rotary.chuck_length.value_mm - rot_def.chuck_length_mm).abs();
-    if d_err > 1e-3 || l_err > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "rotary chuck dims ({:.2} x {:.2}) do not match machine defaults ({:.2} x {:.2})",
-            setup.rotary.chuck_diameter.value_mm,
-            setup.rotary.chuck_length.value_mm,
-            rot_def.chuck_diameter_mm,
-            rot_def.chuck_length_mm
-        )));
-    }
+    ensure_step!(
+        d_err <= 1e-3 && l_err <= 1e-3,
+        "rotary chuck dims ({:.2} x {:.2}) do not match machine defaults ({:.2} x {:.2})",
+        setup.rotary.chuck_diameter.value_mm,
+        setup.rotary.chuck_length.value_mm,
+        rot_def.chuck_diameter_mm,
+        rot_def.chuck_length_mm
+    );
     Ok(())
 }
 
 pub fn verify_cylinder_stock_default_origin(project: &ProjectDocument) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .first()
-        .ok_or_else(|| StepError::MissingState("setup 0".to_string()))?;
+    let setup = require_state!(project.setups.first(), "setup 0");
     match &setup.stock {
         StockConfig::FixedCylinder {
             axial_top_offset, ..
@@ -502,12 +482,11 @@ pub fn verify_cylinder_stock_default_origin(project: &ProjectDocument) -> Result
 }
 
 pub fn verify_uses_3axis_machine(project: &ProjectDocument) -> Result<(), StepError> {
-    if project.machine_id.as_deref() != Some("milo-1.5") {
-        return Err(StepError::Assertion(format!(
-            "expected 3-axis machine 'milo-1.5', got {:?}",
-            project.machine_id
-        )));
-    }
+    ensure_step!(
+        project.machine_id.as_deref() == Some("milo-1.5"),
+        "expected 3-axis machine 'milo-1.5', got {:?}",
+        project.machine_id
+    );
     Ok(())
 }
 
@@ -517,10 +496,7 @@ pub fn verify_fixed_box_stock_dims(
     expected_y: f64,
     expected_z: f64,
 ) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .first()
-        .ok_or_else(|| StepError::MissingState("setup 0".to_string()))?;
+    let setup = require_state!(project.setups.first(), "setup 0");
     match &setup.stock {
         StockConfig::FixedBox {
             width_x,
@@ -528,15 +504,15 @@ pub fn verify_fixed_box_stock_dims(
             height_z,
             ..
         } => {
-            if (width_x.value_mm - expected_x).abs() > 1e-3
-                || (depth_y.value_mm - expected_y).abs() > 1e-3
-                || (height_z.value_mm - expected_z).abs() > 1e-3
-            {
-                return Err(StepError::Assertion(format!(
-                    "expected fixed-box stock ({expected_x:.3} x {expected_y:.3} x {expected_z:.3}), got ({:.3} x {:.3} x {:.3})",
-                    width_x.value_mm, depth_y.value_mm, height_z.value_mm
-                )));
-            }
+            ensure_step!(
+                (width_x.value_mm - expected_x).abs() <= 1e-3
+                    && (depth_y.value_mm - expected_y).abs() <= 1e-3
+                    && (height_z.value_mm - expected_z).abs() <= 1e-3,
+                "expected fixed-box stock ({expected_x:.3} x {expected_y:.3} x {expected_z:.3}), got ({:.3} x {:.3} x {:.3})",
+                width_x.value_mm,
+                depth_y.value_mm,
+                height_z.value_mm
+            );
             Ok(())
         }
         other => Err(StepError::Assertion(format!(
@@ -546,10 +522,7 @@ pub fn verify_fixed_box_stock_dims(
 }
 
 pub fn verify_fixed_box_top_aligned_z(project: &ProjectDocument) -> Result<(), StepError> {
-    let setup = project
-        .setups
-        .first()
-        .ok_or_else(|| StepError::MissingState("setup 0".to_string()))?;
+    let setup = require_state!(project.setups.first(), "setup 0");
     match &setup.stock {
         StockConfig::FixedBox {
             z_align: FixedBoxZAlign::OffsetFromTop { .. },
@@ -569,27 +542,21 @@ fn verify_relative_asset_resolves(
     stored_path: &str,
     label: &str,
 ) -> Result<(), StepError> {
-    if Path::new(stored_path).is_absolute() {
-        return Err(StepError::Assertion(format!(
-            "{label} path '{stored_path}' remained absolute instead of relative to output directory"
-        )));
-    }
+    ensure_step!(
+        !Path::new(stored_path).is_absolute(),
+        "{label} path '{stored_path}' remained absolute instead of relative to output directory"
+    );
     let resolved = resolve_model_path(Some(output_dir), stored_path);
-    if !resolved.exists() {
-        return Err(StepError::Assertion(format!(
-            "normalized {label} path '{stored_path}' did not resolve to an existing file at '{}'",
-            resolved.display()
-        )));
-    }
+    ensure_step!(
+        resolved.exists(),
+        "normalized {label} path '{stored_path}' did not resolve to an existing file at '{}'",
+        resolved.display()
+    );
     Ok(())
 }
 
 pub fn verify_saved_model_path_resolves(obs: &P58SaveAsObs) -> Result<(), StepError> {
-    let m = obs
-        .reloaded_project
-        .models
-        .first()
-        .ok_or_else(|| StepError::MissingState("reloaded primary model".to_string()))?;
+    let m = require_state!(obs.reloaded_project.models.first());
     verify_relative_asset_resolves(&obs.output_dir, &m.path, "model")
 }
 
@@ -621,31 +588,31 @@ pub fn verify_saved_custom_font_resolves(obs: &P58SaveAsObs) -> Result<(), StepE
 }
 
 pub fn verify_tools_ordered_deterministically(project: &ProjectDocument) -> Result<(), StepError> {
-    if project.tools.len() < 2 {
-        return Err(StepError::Assertion(
-            "expected at least 2 tools to verify deterministic ordering".to_string(),
-        ));
-    }
+    ensure_step!(
+        project.tools.len() >= 2,
+        "expected at least 2 tools to verify deterministic ordering"
+    );
     for win in project.tools.windows(2) {
         let key_a = (win[0].tool_number, &win[0].id);
         let key_b = (win[1].tool_number, &win[1].id);
-        if key_a > key_b {
-            return Err(StepError::Assertion(format!(
-                "tools not deterministically sorted: ({}, '{}') preceded ({}, '{}')",
-                win[0].tool_number, win[0].id.0, win[1].tool_number, win[1].id.0
-            )));
-        }
+        ensure_step!(
+            key_a <= key_b,
+            "tools not deterministically sorted: ({}, '{}') preceded ({}, '{}')",
+            win[0].tool_number,
+            win[0].id.0,
+            win[1].tool_number,
+            win[1].id.0
+        );
     }
     Ok(())
 }
 
 pub fn verify_op_generated(obs: &P58FilteredGenObs, op_id: &str) -> Result<(), StepError> {
-    if !obs.generated_op_ids.iter().any(|id| id == op_id) {
-        return Err(StepError::Assertion(format!(
-            "expected operation '{op_id}' to have a generated toolpath; generated={:?}",
-            obs.generated_op_ids
-        )));
-    }
+    ensure_step!(
+        obs.generated_op_ids.iter().any(|id| id == op_id),
+        "expected operation '{op_id}' to have a generated toolpath; generated={:?}",
+        obs.generated_op_ids
+    );
     Ok(())
 }
 
@@ -653,16 +620,17 @@ pub fn verify_unrelated_op_unsuppressed(
     project: &ProjectDocument,
     op_id: &str,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .first()
-        .and_then(|s| s.operations.iter().find(|o| o.id == op_id))
-        .ok_or_else(|| StepError::MissingState(format!("unrelated op '{op_id}'")))?;
-    if op.suppressed {
-        return Err(StepError::Assertion(format!(
-            "unrelated operation '{op_id}' was mutated to suppressed=true"
-        )));
-    }
+    let op = require_state!(
+        project
+            .setups
+            .first()
+            .and_then(|s| s.operations.iter().find(|o| o.id == op_id)),
+        "unrelated op '{op_id}'"
+    );
+    ensure_step!(
+        !op.suppressed,
+        "unrelated operation '{op_id}' was mutated to suppressed=true"
+    );
     Ok(())
 }
 
@@ -671,22 +639,22 @@ pub fn verify_unrelated_op_dirty_without_toolpath(
     obs: &P58FilteredGenObs,
     op_id: &str,
 ) -> Result<(), StepError> {
-    if obs.generated_op_ids.iter().any(|id| id == op_id) {
-        return Err(StepError::Assertion(format!(
-            "unrelated operation '{op_id}' should not have been generated"
-        )));
-    }
-    let op = project
-        .setups
-        .first()
-        .and_then(|s| s.operations.iter().find(|o| o.id == op_id))
-        .ok_or_else(|| StepError::MissingState(format!("unrelated op '{op_id}'")))?;
-    if op.runtime_status != OperationStatus::Dirty {
-        return Err(StepError::Assertion(format!(
-            "expected unrelated operation '{op_id}' to remain Dirty, got {:?}",
-            op.runtime_status
-        )));
-    }
+    ensure_step!(
+        !obs.generated_op_ids.iter().any(|id| id == op_id),
+        "unrelated operation '{op_id}' should not have been generated"
+    );
+    let op = require_state!(
+        project
+            .setups
+            .first()
+            .and_then(|s| s.operations.iter().find(|o| o.id == op_id)),
+        "unrelated op '{op_id}'"
+    );
+    ensure_step!(
+        op.runtime_status == OperationStatus::Dirty,
+        "expected unrelated operation '{op_id}' to remain Dirty, got {:?}",
+        op.runtime_status
+    );
     Ok(())
 }
 
@@ -694,24 +662,18 @@ pub fn verify_persistence_gen_fault_rejected(
     obs: &P58PersistenceGenFaultObs,
     expected_fault: PersistenceGenFault,
 ) -> Result<(), StepError> {
-    if obs.fault != expected_fault {
-        return Err(StepError::Assertion(format!(
-            "expected fault {:?}, recorded {:?}",
-            expected_fault, obs.fault
-        )));
-    }
-    if !obs.rejected {
-        return Err(StepError::Assertion(format!(
-            "fault {:?} was not rejected",
-            expected_fault
-        )));
-    }
-    if obs.error_message.trim().is_empty() {
-        return Err(StepError::Assertion(format!(
-            "fault {:?} produced an empty error message",
-            expected_fault
-        )));
-    }
+    ensure_step!(
+        obs.fault == expected_fault,
+        "expected fault {:?}, recorded {:?}",
+        expected_fault,
+        obs.fault
+    );
+    ensure_step!(obs.rejected, "fault {:?} was not rejected", expected_fault);
+    ensure_step!(
+        !obs.error_message.trim().is_empty(),
+        "fault {:?} produced an empty error message",
+        expected_fault
+    );
     Ok(())
 }
 
@@ -719,53 +681,38 @@ pub fn verify_setup_name_equals(
     project: &ProjectDocument,
     expected_name: &str,
 ) -> Result<(), StepError> {
-    let actual = project
-        .setups
-        .first()
-        .map(|s| s.name.as_str())
-        .ok_or_else(|| StepError::MissingState("setup 0".to_string()))?;
-    if actual != expected_name {
-        return Err(StepError::Assertion(format!(
-            "expected setup name '{expected_name}', got '{actual}'"
-        )));
-    }
+    let actual = require_state!(project.setups.first().map(|s| s.name.as_str()), "setup 0");
+    ensure_step!(
+        actual == expected_name,
+        "expected setup name '{expected_name}', got '{actual}'"
+    );
     Ok(())
 }
 
 // ── Then Step Bindings ───────────────────────────────────────────────────────────────────────────
 
 fn then_uses_rotary_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_uses_rotary_machine(project)
 }
 
 fn then_uses_4axis_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_uses_4axis_post_profile(project)
 }
 
 fn then_rotary_chuck_dims_match_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_rotary_chuck_dims_match_machine(project)
 }
 
 fn then_cylinder_stock_uses_default_origin_policy(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_cylinder_stock_default_origin(project)
 }
 
 fn then_uses_3axis_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_uses_3axis_machine(project)
 }
 
@@ -773,94 +720,54 @@ fn then_fixed_box_stock_dims_equal(world: &mut BddWorld, args: &StepArgs) -> Res
     let bx = args.var_num("box_x")?;
     let by = args.var_num("box_y")?;
     let bz = args.var_num("box_z")?;
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_fixed_box_stock_dims(project, bx, by, bz)
 }
 
 fn then_fixed_box_top_aligned_z(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let project = world.require_project()?;
     verify_fixed_box_top_aligned_z(project)
 }
 
 fn then_saved_model_path_resolves(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .models_persistence_commands
-        .save_as_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("save_as_obs".to_string()))?;
+    let obs = require_state!(world.models_persistence_commands.save_as_obs.as_ref());
     verify_saved_model_path_resolves(obs)
 }
 
 fn then_saved_sketch_asset_path_resolves(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .models_persistence_commands
-        .save_as_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("save_as_obs".to_string()))?;
+    let obs = require_state!(world.models_persistence_commands.save_as_obs.as_ref());
     verify_saved_sketch_asset_resolves(obs)
 }
 
 fn then_saved_custom_font_path_resolves(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .models_persistence_commands
-        .save_as_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("save_as_obs".to_string()))?;
+    let obs = require_state!(world.models_persistence_commands.save_as_obs.as_ref());
     verify_saved_custom_font_resolves(obs)
 }
 
 fn then_saved_tools_sorted_deterministically(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .models_persistence_commands
-        .save_as_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("save_as_obs".to_string()))?;
+    let obs = require_state!(world.models_persistence_commands.save_as_obs.as_ref());
     verify_tools_ordered_deterministically(&obs.reloaded_project)
 }
 
 fn then_downstream_rest_has_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .models_persistence_commands
-        .filtered_gen_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("filtered_gen_obs".to_string()))?;
+    let obs = require_state!(world.models_persistence_commands.filtered_gen_obs.as_ref());
     verify_op_generated(obs, &obs.target_op_id)
 }
 
 fn then_upstream_roughing_has_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .models_persistence_commands
-        .filtered_gen_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("filtered_gen_obs".to_string()))?;
+    let obs = require_state!(world.models_persistence_commands.filtered_gen_obs.as_ref());
     verify_op_generated(obs, &obs.upstream_op_id)
 }
 
 fn then_unrelated_facing_unsuppressed(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let obs = world
-        .models_persistence_commands
-        .filtered_gen_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("filtered_gen_obs".to_string()))?;
+    let project = world.require_project()?;
+    let obs = require_state!(world.models_persistence_commands.filtered_gen_obs.as_ref());
     verify_unrelated_op_unsuppressed(project, &obs.unrelated_op_id)
 }
 
 fn then_unrelated_facing_dirty_without_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let obs = world
-        .models_persistence_commands
-        .filtered_gen_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("filtered_gen_obs".to_string()))?;
+    let project = world.require_project()?;
+    let obs = require_state!(world.models_persistence_commands.filtered_gen_obs.as_ref());
     verify_unrelated_op_dirty_without_toolpath(project, obs, &obs.unrelated_op_id)
 }
 
@@ -869,22 +776,22 @@ fn then_persistence_gen_fault_rejected(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let fault = args.param::<PersistenceGenFault>("fault")?;
-    let obs = world
-        .models_persistence_commands
-        .last_persistence_gen_fault
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_persistence_gen_fault".to_string()))?;
+    let obs = require_state!(
+        world
+            .models_persistence_commands
+            .last_persistence_gen_fault
+            .as_ref()
+    );
     verify_persistence_gen_fault_rejected(obs, fault)
 }
 
 fn then_setup_name_reverts_to_original(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let orig = world
-        .models_persistence_commands
-        .original_setup_name
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("original_setup_name".to_string()))?;
+    let project = world.require_project()?;
+    let orig = require_state!(
+        world
+            .models_persistence_commands
+            .original_setup_name
+            .as_deref()
+    );
     verify_setup_name_equals(project, orig)
 }

@@ -84,16 +84,8 @@ fn dispatch_p50_gui(
     req: CrossSurfaceParityGuiRequest,
 ) -> Result<CrossSurfaceParityGuiOutcome, StepError> {
     world.require_gui("dispatch_p50_gui")?;
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace ctx".to_string()))?;
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let ctx = require_state!(world.gui_state.app_ctx.as_ref());
+    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     let out = world
         .driver
         .cross_surface_parity_gui_execute(app, ctx, req)?;
@@ -145,18 +137,17 @@ pub fn verify_tool_library_holder_stability(obs: &P50ToolHolderVisualObs) -> Res
 /// Verifies the 3D viewport cutter mesh matches the canonical holder & stickout envelope within 0.01 mm.
 /// Exposed publicly for negative unit testing.
 pub fn verify_3d_holder_mesh_parity(obs: &P50ToolHolderVisualObs) -> Result<(), StepError> {
-    if obs.selected_tool.is_none() || obs.mesh_vertex_count == 0 || obs.mesh_triangle_count == 0 {
-        return Err(StepError::Assertion(format!(
-            "3D viewport cutter mesh is empty (verts={}, tris={})",
-            obs.mesh_vertex_count, obs.mesh_triangle_count
-        )));
-    }
-    if !obs.max_3d_holder_mesh_dev_mm.is_finite() || obs.max_3d_holder_mesh_dev_mm > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "3D cutter+holder mesh deviated by {:.5} mm (max allowed 0.01 mm)",
-            obs.max_3d_holder_mesh_dev_mm
-        )));
-    }
+    ensure_step!(
+        !obs.selected_tool.is_none() && obs.mesh_vertex_count != 0 && obs.mesh_triangle_count != 0,
+        "3D viewport cutter mesh is empty (verts={}, tris={})",
+        obs.mesh_vertex_count,
+        obs.mesh_triangle_count
+    );
+    ensure_step!(
+        obs.max_3d_holder_mesh_dev_mm.is_finite() && obs.max_3d_holder_mesh_dev_mm <= 0.01,
+        "3D cutter+holder mesh deviated by {:.5} mm (max allowed 0.01 mm)",
+        obs.max_3d_holder_mesh_dev_mm
+    );
     Ok(())
 }
 
@@ -166,30 +157,28 @@ pub fn verify_2d_holder_schematic_parity(
     obs: &P50ToolHolderVisualObs,
     expected_stickout_mm: f64,
 ) -> Result<(), StepError> {
-    if obs.selected_tool.is_none()
-        || obs.schematic_station_count < 4
-        || obs.schematic_holder_station_count < 2
-    {
-        return Err(StepError::Assertion(format!(
-            "2D cutter schematic missing holder silhouette stations (total={}, holder={})",
-            obs.schematic_station_count, obs.schematic_holder_station_count
-        )));
-    }
-    let observed_z = obs.observed_schematic_stickout_z_mm.ok_or_else(|| {
-        StepError::Assertion("2D cutter schematic did not report holder stickout Z".to_string())
-    })?;
-    if !observed_z.is_finite() || (observed_z - expected_stickout_mm).abs() > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "2D schematic holder stickout Z {observed_z:.4} mm deviates from expected {expected_stickout_mm:.4} mm (> 0.01 mm)"
-        )));
-    }
-    if !obs.max_2d_holder_schematic_dev_mm.is_finite() || obs.max_2d_holder_schematic_dev_mm > 0.01
-    {
-        return Err(StepError::Assertion(format!(
-            "2D schematic holder silhouette deviated by {:.5} mm (max allowed 0.01 mm)",
-            obs.max_2d_holder_schematic_dev_mm
-        )));
-    }
+    ensure_step!(
+        !obs.selected_tool.is_none()
+            && obs.schematic_station_count >= 4
+            && obs.schematic_holder_station_count >= 2,
+        "2D cutter schematic missing holder silhouette stations (total={}, holder={})",
+        obs.schematic_station_count,
+        obs.schematic_holder_station_count
+    );
+    let observed_z = require_step!(
+        obs.observed_schematic_stickout_z_mm,
+        "2D cutter schematic did not report holder stickout Z"
+    );
+    ensure_step!(
+        observed_z.is_finite() && (observed_z - expected_stickout_mm).abs() <= 0.01,
+        "2D schematic holder stickout Z {observed_z:.4} mm deviates from expected {expected_stickout_mm:.4} mm (> 0.01 mm)"
+    );
+    ensure_step!(
+        obs.max_2d_holder_schematic_dev_mm.is_finite()
+            && obs.max_2d_holder_schematic_dev_mm <= 0.01,
+        "2D schematic holder silhouette deviated by {:.5} mm (max allowed 0.01 mm)",
+        obs.max_2d_holder_schematic_dev_mm
+    );
     Ok(())
 }
 
@@ -223,11 +212,7 @@ fn query_p50_gui_tool_profile(
 
 fn then_3d_mesh_matches_canonical_holder_envelope(world: &mut BddWorld) -> Result<(), StepError> {
     let (obs, tool_opt) = {
-        let obs = world
-            .cross_surface_parity
-            .gui_tool_holder_parity
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("p50.gui_tool_holder_parity".to_string()))?;
+        let obs = require_state!(world.cross_surface_parity.gui_tool_holder_parity.as_ref());
         (obs.clone(), obs.selected_tool.clone())
     };
     if let Some(tool) = tool_opt.as_ref() {
@@ -236,12 +221,11 @@ fn then_3d_mesh_matches_canonical_holder_envelope(world: &mut BddWorld) -> Resul
             "gui_3d_holder.profile_steps",
             prof.holder_steps.len().to_string(),
         );
-        if prof.holder_steps.len() < 2 {
-            return Err(StepError::Assertion(format!(
-                "canonical holder profile expected >= 2 steps, got {}",
-                prof.holder_steps.len()
-            )));
-        }
+        ensure_step!(
+            prof.holder_steps.len() >= 2,
+            "canonical holder profile expected >= 2 steps, got {}",
+            prof.holder_steps.len()
+        );
     }
     verify_3d_holder_mesh_parity(&obs)
 }
@@ -252,11 +236,7 @@ fn then_2d_schematic_renders_holder_at_stickout(
 ) -> Result<(), StepError> {
     let stickout = args.var_num("stickout")?;
     let (obs, tool_opt) = {
-        let obs = world
-            .cross_surface_parity
-            .gui_tool_holder_parity
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("p50.gui_tool_holder_parity".to_string()))?;
+        let obs = require_state!(world.cross_surface_parity.gui_tool_holder_parity.as_ref());
         (obs.clone(), obs.selected_tool.clone())
     };
     if let Some(tool) = tool_opt.as_ref() {
@@ -265,13 +245,12 @@ fn then_2d_schematic_renders_holder_at_stickout(
             "gui_2d_holder.profile_start_z_mm",
             format!("{:.4}", prof.holder_start_z_mm),
         );
-        if (prof.holder_start_z_mm - stickout).abs() > 0.01 || prof.holder_steps.len() < 2 {
-            return Err(StepError::Assertion(format!(
-                "canonical holder profile start Z {:.4} mm != expected stickout {stickout:.4} mm (steps={})",
-                prof.holder_start_z_mm,
-                prof.holder_steps.len()
-            )));
-        }
+        ensure_step!(
+            (prof.holder_start_z_mm - stickout).abs() <= 0.01 && prof.holder_steps.len() >= 2,
+            "canonical holder profile start Z {:.4} mm != expected stickout {stickout:.4} mm (steps={})",
+            prof.holder_start_z_mm,
+            prof.holder_steps.len()
+        );
     }
     verify_2d_holder_schematic_parity(&obs, stickout)
 }
@@ -331,68 +310,56 @@ fn when_mirror_patterned_part_in_setup_inspector(world: &mut BddWorld) -> Result
 /// Verifies the 3D transform gizmo pivot matches the mirrored part's canonical posed AABB center
 /// within `0.01 mm`. Exposed publicly for negative unit testing.
 pub fn verify_mirrored_gizmo_pivot_parity(obs: &P50MirroredPartObs) -> Result<(), StepError> {
-    if !obs.mirror_x_active {
-        return Err(StepError::Assertion(
-            "patterned part instance is not mirrored across X".to_string(),
-        ));
-    }
-    if !obs.canonical_posed_aabb.is_valid() {
-        return Err(StepError::Assertion(
-            "canonical posed AABB for mirrored part is invalid/empty".to_string(),
-        ));
-    }
-    let pivot = obs.gizmo_pivot_world.ok_or_else(|| {
-        StepError::Assertion("3D transform gizmo pivot is missing for mirrored part".to_string())
-    })?;
+    ensure_step!(
+        obs.mirror_x_active,
+        "patterned part instance is not mirrored across X"
+    );
+    ensure_step!(
+        obs.canonical_posed_aabb.is_valid(),
+        "canonical posed AABB for mirrored part is invalid/empty"
+    );
+    let pivot = require_step!(
+        obs.gizmo_pivot_world,
+        "3D transform gizmo pivot is missing for mirrored part"
+    );
     let expected = obs.canonical_posed_aabb.center();
     let dist = (pivot - expected).length();
-    if !dist.is_finite() || dist > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "3D transform gizmo pivot {pivot:?} deviates from mirrored part bounds center {expected:?} by {dist:.5} mm (> 0.01 mm)"
-        )));
-    }
+    ensure_step!(
+        dist.is_finite() && dist <= 0.01,
+        "3D transform gizmo pivot {pivot:?} deviates from mirrored part bounds center {expected:?} by {dist:.5} mm (> 0.01 mm)"
+    );
     Ok(())
 }
 
 /// Verifies the viewport picker triangle AABB matches the mirrored part's canonical posed AABB
 /// within `0.01 mm`. Exposed publicly for negative unit testing.
 pub fn verify_mirrored_picker_bounds_parity(obs: &P50MirroredPartObs) -> Result<(), StepError> {
-    if !obs.mirror_x_active {
-        return Err(StepError::Assertion(
-            "patterned part instance is not mirrored across X".to_string(),
-        ));
-    }
-    if !obs.canonical_posed_aabb.is_valid() || !obs.picker_bounds_aabb.is_valid() {
-        return Err(StepError::Assertion(
-            "canonical or picker AABB is empty for mirrored part".to_string(),
-        ));
-    }
+    ensure_step!(
+        obs.mirror_x_active,
+        "patterned part instance is not mirrored across X"
+    );
+    ensure_step!(
+        obs.canonical_posed_aabb.is_valid() && obs.picker_bounds_aabb.is_valid(),
+        "canonical or picker AABB is empty for mirrored part"
+    );
     let min_err = (obs.picker_bounds_aabb.min - obs.canonical_posed_aabb.min).length();
     let max_err = (obs.picker_bounds_aabb.max - obs.canonical_posed_aabb.max).length();
-    if !min_err.is_finite() || !max_err.is_finite() || min_err > 0.01 || max_err > 0.01 {
-        return Err(StepError::Assertion(format!(
-            "mirrored picker bounds {:?} deviate from canonical posed bounds {:?} (min_err={min_err:.5}, max_err={max_err:.5})",
-            obs.picker_bounds_aabb, obs.canonical_posed_aabb
-        )));
-    }
+    ensure_step!(
+        min_err.is_finite() && max_err.is_finite() && min_err <= 0.01 && max_err <= 0.01,
+        "mirrored picker bounds {:?} deviate from canonical posed bounds {:?} (min_err={min_err:.5}, max_err={max_err:.5})",
+        obs.picker_bounds_aabb,
+        obs.canonical_posed_aabb
+    );
     Ok(())
 }
 
 fn then_gizmo_pivot_matches_mirrored_bounds_center(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .cross_surface_parity
-        .gui_mirrored_part
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.gui_mirrored_part".to_string()))?;
+    let obs = require_state!(world.cross_surface_parity.gui_mirrored_part.as_ref());
     verify_mirrored_gizmo_pivot_parity(obs)
 }
 
 fn then_picker_bounds_match_canonical_posed_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .cross_surface_parity
-        .gui_mirrored_part
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.gui_mirrored_part".to_string()))?;
+    let obs = require_state!(world.cross_surface_parity.gui_mirrored_part.as_ref());
     verify_mirrored_picker_bounds_parity(obs)
 }
 
@@ -409,10 +376,7 @@ fn given_rotary_setup_with_square_box_stock(
 }
 
 fn given_rotary_finishing_using_stock_top(world: &mut BddWorld) -> Result<(), StepError> {
-    let bar_width = world
-        .cross_surface_parity
-        .gui_rotary_bar_width_mm
-        .ok_or_else(|| StepError::MissingState("p50.gui_rotary_bar_width_mm".to_string()))?;
+    let bar_width = require_state!(world.cross_surface_parity.gui_rotary_bar_width_mm);
     let _ = dispatch_p50_gui(
         world,
         CrossSurfaceParityGuiRequest::SetupRotarySquareBarWorkspace {
@@ -452,42 +416,39 @@ pub fn verify_rotary_heights_circumscribed_radius(
     obs: &P50RotaryHeightsObs,
     bar_width_mm: f64,
 ) -> Result<(), StepError> {
-    let actual = obs.displayed_r_max_mm.ok_or_else(|| {
-        StepError::Assertion(format!(
-            "Heights tab did not render an 'R_max = ...' readout (rendered: {:?})",
-            obs.rendered_texts
-        ))
-    })?;
+    let actual = require_step!(
+        obs.displayed_r_max_mm,
+        "Heights tab did not render an 'R_max = ...' readout (rendered: {:?})",
+        obs.rendered_texts
+    );
     let expected = 0.5 * bar_width_mm * std::f64::consts::SQRT_2;
-    if !actual.is_finite() || (actual - expected).abs() > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "Heights tab displayed R_max = {actual:.4} mm, expected circumscribed corner radius {expected:.4} mm for {bar_width_mm:.3} mm square stock (tol 0.05 mm)"
-        )));
-    }
+    ensure_step!(
+        actual.is_finite() && (actual - expected).abs() <= 0.05,
+        "Heights tab displayed R_max = {actual:.4} mm, expected circumscribed corner radius {expected:.4} mm for {bar_width_mm:.3} mm square stock (tol 0.05 mm)"
+    );
     Ok(())
 }
 
 /// Verifies the Operation Inspector stayed within `<= 1.0 px` drift across `>= 8` frames with zero
 /// exotic glyphs. Exposed publicly for negative unit testing.
 pub fn verify_operation_inspector_stability(obs: &P50RotaryHeightsObs) -> Result<(), StepError> {
-    if obs.frames_checked < 8 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector stability checked only {} frames (expected >= 8)",
-            obs.frames_checked
-        )));
-    }
-    if obs.max_width_drift_px > 1.0 || obs.max_height_drift_px > 1.0 {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector drifted beyond 1 px across {} frames: dw={:.2} px, dh={:.2} px",
-            obs.frames_checked, obs.max_width_drift_px, obs.max_height_drift_px
-        )));
-    }
-    if !obs.exotic_glyph_violations.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "Operation Inspector rendered forbidden exotic glyphs: {}",
-            obs.exotic_glyph_violations.join("; ")
-        )));
-    }
+    ensure_step!(
+        obs.frames_checked >= 8,
+        "Operation Inspector stability checked only {} frames (expected >= 8)",
+        obs.frames_checked
+    );
+    ensure_step!(
+        obs.max_width_drift_px <= 1.0 && obs.max_height_drift_px <= 1.0,
+        "Operation Inspector drifted beyond 1 px across {} frames: dw={:.2} px, dh={:.2} px",
+        obs.frames_checked,
+        obs.max_width_drift_px,
+        obs.max_height_drift_px
+    );
+    ensure_step!(
+        obs.exotic_glyph_violations.is_empty(),
+        "Operation Inspector rendered forbidden exotic glyphs: {}",
+        obs.exotic_glyph_violations.join("; ")
+    );
     Ok(())
 }
 
@@ -496,19 +457,11 @@ fn then_heights_tab_displays_circumscribed_corner_radius(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let bar_width = args.var_num("bar_width")?;
-    let obs = world
-        .cross_surface_parity
-        .gui_rotary_heights
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.gui_rotary_heights".to_string()))?;
+    let obs = require_state!(world.cross_surface_parity.gui_rotary_heights.as_ref());
     verify_rotary_heights_circumscribed_radius(obs, bar_width)
 }
 
 fn then_operation_inspector_stays_within_1px_drift(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .cross_surface_parity
-        .gui_rotary_heights
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p50.gui_rotary_heights".to_string()))?;
+    let obs = require_state!(world.cross_surface_parity.gui_rotary_heights.as_ref());
     verify_operation_inspector_stability(obs)
 }

@@ -94,9 +94,7 @@ pub(in crate::steps::gui) fn given_rich_project_in_browser(
 }
 
 pub(super) fn when_select_each_item_row_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
-    let (mut project, history) = world
-        .take_project_parts()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let (mut project, history) = world.require_project_parts()?;
     let names = world.gui_state.browser_names.clone();
     let res = (|| -> Result<Vec<BrowserSelectObservation>, StepError> {
         let mut h = HeadlessBrowserSession::new()
@@ -105,9 +103,10 @@ pub(super) fn when_select_each_item_row_in_browser(world: &mut BddWorld) -> Resu
 
         let shapes = h.step_browser(&mut project, Vec::new());
         // Expand Project Tools folder so tool row is visible
-        let tools_hdr = find_text_rect_containing(&shapes, "Project Tools (").ok_or_else(|| {
-            StepError::Execution("Project Tools folder not rendered in browser".to_string())
-        })?;
+        let tools_hdr = require_exec!(
+            find_text_rect_containing(&shapes, "Project Tools ("),
+            "Project Tools folder not rendered in browser"
+        );
         let _ = h.step_browser(
             &mut project,
             click_primary(Pos2::new(tools_hdr.left() - 26.5, tools_hdr.center().y)),
@@ -209,30 +208,29 @@ pub(super) fn when_select_each_item_row_in_browser(world: &mut BddWorld) -> Resu
 pub fn verify_browser_selection_observations(
     observations: &[BrowserSelectObservation],
 ) -> Result<(), StepError> {
-    if observations.is_empty() {
-        return Err(StepError::Assertion(
-            "no browser selection observations were recorded".to_string(),
-        ));
-    }
+    ensure_step!(
+        !observations.is_empty(),
+        "no browser selection observations were recorded"
+    );
     for obs in observations {
-        if obs.actual_focus != obs.expected_focus {
-            return Err(StepError::Assertion(format!(
-                "clicking browser row '{}' produced focus {:?}, expected {:?}",
-                obs.label, obs.actual_focus, obs.expected_focus
-            )));
-        }
+        ensure_step!(
+            obs.actual_focus == obs.expected_focus,
+            "clicking browser row '{}' produced focus {:?}, expected {:?}",
+            obs.label,
+            obs.actual_focus,
+            obs.expected_focus
+        );
         let has_expected_ui = obs
             .inspector_texts
             .iter()
             .any(|t| t.contains(&obs.expected_inspector_text));
-        if !has_expected_ui {
-            return Err(StepError::Assertion(format!(
-                "inspector panel for '{}' missing expected control text '{}' (rendered: {:?})",
-                obs.label,
-                obs.expected_inspector_text,
-                obs.inspector_texts.iter().take(12).collect::<Vec<_>>()
-            )));
-        }
+        ensure_step!(
+            has_expected_ui,
+            "inspector panel for '{}' missing expected control text '{}' (rendered: {:?})",
+            obs.label,
+            obs.expected_inspector_text,
+            obs.inspector_texts.iter().take(12).collect::<Vec<_>>()
+        );
     }
     Ok(())
 }
@@ -292,9 +290,7 @@ pub(in crate::steps::gui) fn given_project_with_multiple_reorderable_sections(
 }
 
 pub(super) fn when_reorder_within_sections(world: &mut BddWorld) -> Result<(), StepError> {
-    let (doc_in, history) = world
-        .take_project_parts()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let (doc_in, history) = world.require_project_parts()?;
     let mut doc_session = ProjectSession::from_parts(doc_in, history);
     let mut obs = DragReorderObservations::default();
 
@@ -448,70 +444,65 @@ pub(super) fn when_attempt_cross_section_drops(world: &mut BddWorld) -> Result<(
 
 /// Verifies same-section reordering results and focus preservation.
 pub fn verify_same_section_reorder_order(obs: &DragReorderObservations) -> Result<(), StepError> {
-    if obs.setup_order_after != obs.expected_setup_order {
-        return Err(StepError::Assertion(format!(
-            "setup order {:?} != expected {:?}",
-            obs.setup_order_after, obs.expected_setup_order
-        )));
-    }
-    if !obs.carryover_op_dirty {
-        return Err(StepError::Assertion(
-            "carryover-dependent setup operation was not marked out-of-date after setup reorder"
-                .to_string(),
-        ));
-    }
-    if obs.op_order_after != obs.expected_op_order || !obs.rest_op_dirty {
-        return Err(StepError::Assertion(format!(
-            "operation reorder failed (order={:?}, rest_dirty={})",
-            obs.op_order_after, obs.rest_op_dirty
-        )));
-    }
-    if obs.sketch_order_after != obs.expected_sketch_order {
-        return Err(StepError::Assertion(format!(
-            "sketch reorder order mismatch: {:?} != {:?}",
-            obs.sketch_order_after, obs.expected_sketch_order
-        )));
-    }
-    if obs.avoid_order_after != obs.expected_avoid_order {
-        return Err(StepError::Assertion(format!(
-            "keep-out region reorder order mismatch: {:?} != {:?}",
-            obs.avoid_order_after, obs.expected_avoid_order
-        )));
-    }
-    if obs.fixture_order_after != obs.expected_fixture_order {
-        return Err(StepError::Assertion(format!(
-            "fixture reorder order mismatch: {:?} != {:?}",
-            obs.fixture_order_after, obs.expected_fixture_order
-        )));
-    }
+    ensure_step!(
+        obs.setup_order_after == obs.expected_setup_order,
+        "setup order {:?} != expected {:?}",
+        obs.setup_order_after,
+        obs.expected_setup_order
+    );
+    ensure_step!(
+        obs.carryover_op_dirty,
+        "carryover-dependent setup operation was not marked out-of-date after setup reorder"
+    );
+    ensure_step!(
+        obs.op_order_after == obs.expected_op_order && obs.rest_op_dirty,
+        "operation reorder failed (order={:?}, rest_dirty={})",
+        obs.op_order_after,
+        obs.rest_op_dirty
+    );
+    ensure_step!(
+        obs.sketch_order_after == obs.expected_sketch_order,
+        "sketch reorder order mismatch: {:?} != {:?}",
+        obs.sketch_order_after,
+        obs.expected_sketch_order
+    );
+    ensure_step!(
+        obs.avoid_order_after == obs.expected_avoid_order,
+        "keep-out region reorder order mismatch: {:?} != {:?}",
+        obs.avoid_order_after,
+        obs.expected_avoid_order
+    );
+    ensure_step!(
+        obs.fixture_order_after == obs.expected_fixture_order,
+        "fixture reorder order mismatch: {:?} != {:?}",
+        obs.fixture_order_after,
+        obs.expected_fixture_order
+    );
     Ok(())
 }
 
 pub fn verify_same_section_reorder_focus(obs: &DragReorderObservations) -> Result<(), StepError> {
-    if obs.setup_focus_after != obs.expected_setup_focus {
-        return Err(StepError::Assertion(format!(
-            "setup focus {:?} != expected {:?}",
-            obs.setup_focus_after, obs.expected_setup_focus
-        )));
-    }
-    if obs.sketch_focus_after != Some(InspectorFocus::Sketch { sketch_idx: 1 }) {
-        return Err(StepError::Assertion(format!(
-            "sketch reorder focus mismatch: {:?}",
-            obs.sketch_focus_after
-        )));
-    }
-    if obs.avoid_focus_after != Some(InspectorFocus::KeepOutRegion { region_idx: 0 }) {
-        return Err(StepError::Assertion(format!(
-            "keep-out region reorder focus mismatch: {:?}",
-            obs.avoid_focus_after
-        )));
-    }
-    if obs.fixture_sel_after != Some(1) {
-        return Err(StepError::Assertion(format!(
-            "fixture reorder selection mismatch: {:?}",
-            obs.fixture_sel_after
-        )));
-    }
+    ensure_step!(
+        obs.setup_focus_after == obs.expected_setup_focus,
+        "setup focus {:?} != expected {:?}",
+        obs.setup_focus_after,
+        obs.expected_setup_focus
+    );
+    ensure_step!(
+        obs.sketch_focus_after == Some(InspectorFocus::Sketch { sketch_idx: 1 }),
+        "sketch reorder focus mismatch: {:?}",
+        obs.sketch_focus_after
+    );
+    ensure_step!(
+        obs.avoid_focus_after == Some(InspectorFocus::KeepOutRegion { region_idx: 0 }),
+        "keep-out region reorder focus mismatch: {:?}",
+        obs.avoid_focus_after
+    );
+    ensure_step!(
+        obs.fixture_sel_after == Some(1),
+        "fixture reorder selection mismatch: {:?}",
+        obs.fixture_sel_after
+    );
     Ok(())
 }
 
@@ -525,17 +516,15 @@ pub fn verify_same_section_reorder_observations(
 
 /// Verifies every cross-section drop attempt was rejected (`None`).
 pub fn verify_cross_section_drops_rejected(obs: &DragReorderObservations) -> Result<(), StepError> {
-    if obs.cross_section_slots.is_empty() {
-        return Err(StepError::Assertion(
-            "no cross-section drop checks recorded".to_string(),
-        ));
-    }
+    ensure_step!(
+        !obs.cross_section_slots.is_empty(),
+        "no cross-section drop checks recorded"
+    );
     for (label, slot) in &obs.cross_section_slots {
-        if slot.is_some() {
-            return Err(StepError::Assertion(format!(
-                "cross-section drop '{label}' must be rejected (None), got {slot:?}"
-            )));
-        }
+        ensure_step!(
+            !slot.is_some(),
+            "cross-section drop '{label}' must be rejected (None), got {slot:?}"
+        );
     }
     Ok(())
 }
@@ -601,15 +590,9 @@ pub(super) fn when_perform_sequential_project_edits(world: &mut BddWorld) -> Res
     let suffix_a = world.rng.u32_range("undo_edit_a", 10, 99);
     let suffix_b = world.rng.u32_range("undo_edit_b", 100, 199);
     let suffix_c = world.rng.u32_range("undo_edit_c", 200, 299);
-    let (mut project, proj_hist) = world
-        .take_project_parts()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let (mut project, proj_hist) = world.require_project_parts()?;
     let res = (|| -> Result<(), StepError> {
-        let history = world
-            .gui_state
-            .history
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+        let history = require_state!(world.gui_state.history.as_mut(), "history");
 
         // Edit 1: add a sketch
         history.record_before_edit("Add Sketch", None, &project);
@@ -676,15 +659,9 @@ fn when_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_undo_recent_project_edits(world: &mut BddWorld) -> Result<(), StepError> {
-    let (mut project, proj_hist) = world
-        .take_project_parts()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let (mut project, proj_hist) = world.require_project_parts()?;
     let res = (|| -> Result<(), StepError> {
-        let history = world
-            .gui_state
-            .history
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+        let history = require_state!(world.gui_state.history.as_mut(), "history");
         if world.gui_state.history_snaps.len() < 4 {
             return Err(StepError::MissingState("history_snaps".to_string()));
         }
@@ -726,15 +703,9 @@ fn when_undo_recent_project_edits(world: &mut BddWorld) -> Result<(), StepError>
 }
 
 fn when_redo_undone_project_edit(world: &mut BddWorld) -> Result<(), StepError> {
-    let (mut project, proj_hist) = world
-        .take_project_parts()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let (mut project, proj_hist) = world.require_project_parts()?;
     let res = (|| -> Result<(), StepError> {
-        let history = world
-            .gui_state
-            .history
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+        let history = require_state!(world.gui_state.history.as_mut(), "history");
         if world.gui_state.history_snaps.len() < 3 {
             return Err(StepError::MissingState("history_snaps".to_string()));
         }
@@ -762,15 +733,9 @@ fn when_redo_undone_project_edit(world: &mut BddWorld) -> Result<(), StepError> 
 
 pub(super) fn when_apply_branching_project_edit(world: &mut BddWorld) -> Result<(), StepError> {
     let suffix_branch = world.rng.u32_range("undo_edit_branch", 200, 299);
-    let (mut project, proj_hist) = world
-        .take_project_parts()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let (mut project, proj_hist) = world.require_project_parts()?;
     let res = (|| -> Result<(), StepError> {
-        let history = world
-            .gui_state
-            .history
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+        let history = require_state!(world.gui_state.history.as_mut(), "history");
         if world.gui_state.history_snaps.len() < 3 {
             return Err(StepError::MissingState("history_snaps".to_string()));
         }
@@ -793,11 +758,10 @@ pub fn verify_current_project_matches_snapshot(
     expected: &ProjectDocument,
     context: &str,
 ) -> Result<(), StepError> {
-    if current != expected {
-        return Err(StepError::Assertion(format!(
-            "current project state does not match expected {context} snapshot"
-        )));
-    }
+    ensure_step!(
+        current == expected,
+        "current project state does not match expected {context} snapshot"
+    );
     Ok(())
 }
 
@@ -807,28 +771,19 @@ pub fn verify_redo_stack_pending(
     peek_label: Option<&str>,
     expected_label: &str,
 ) -> Result<(), StepError> {
-    if !can_redo || peek_label != Some(expected_label) {
-        return Err(StepError::Assertion(format!(
-            "expected redo stack to retain '{expected_label}', got can_redo={can_redo} label={peek_label:?}"
-        )));
-    }
+    ensure_step!(
+        can_redo && peek_label == Some(expected_label),
+        "expected redo stack to retain '{expected_label}', got can_redo={can_redo} label={peek_label:?}"
+    );
     Ok(())
 }
 
 /// Verifies Undo/Redo state restoration checks (without requiring a branching edit).
 #[cfg(test)]
 pub fn verify_undo_redo_sequence_checks(checks: &[(String, bool)]) -> Result<(), StepError> {
-    if checks.is_empty() {
-        return Err(StepError::Assertion(
-            "no undo/redo checks recorded".to_string(),
-        ));
-    }
+    ensure_step!(!checks.is_empty(), "no undo/redo checks recorded");
     for (label, ok) in checks {
-        if !ok {
-            return Err(StepError::Assertion(format!(
-                "Undo/Redo check failed: {label}"
-            )));
-        }
+        ensure_step!(*ok, "Undo/Redo check failed: {label}");
     }
     Ok(())
 }
@@ -840,11 +795,10 @@ pub fn verify_undo_redo_state_checks(
     undo_branch_restored: bool,
 ) -> Result<(), StepError> {
     verify_undo_redo_sequence_checks(checks)?;
-    if !undo_branch_restored {
-        return Err(StepError::Assertion(
-            "undoing the branching edit did not restore the pre-branch project state".to_string(),
-        ));
-    }
+    ensure_step!(
+        undo_branch_restored,
+        "undoing the branching edit did not restore the pre-branch project state"
+    );
     Ok(())
 }
 
@@ -853,11 +807,10 @@ pub fn verify_branch_clears_redo_stack(
     can_redo_after_branch: bool,
     redo_label_after_branch: Option<&str>,
 ) -> Result<(), StepError> {
-    if can_redo_after_branch || redo_label_after_branch.is_some() {
-        return Err(StepError::Assertion(format!(
-            "branching edit did not clear Redo stack (can_redo={can_redo_after_branch}, label={redo_label_after_branch:?})"
-        )));
-    }
+    ensure_step!(
+        !can_redo_after_branch && !redo_label_after_branch.is_some(),
+        "branching edit did not clear Redo stack (can_redo={can_redo_after_branch}, label={redo_label_after_branch:?})"
+    );
     Ok(())
 }
 
@@ -877,63 +830,37 @@ pub fn verify_undo_redo_history(
 pub(super) fn then_verify_current_project_matches_pre_edit(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let current = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let expected = world
-        .gui_state
-        .history_snaps
-        .get(1)
-        .ok_or_else(|| StepError::MissingState("history_snaps[1]".to_string()))?;
+    let current = world.require_project()?;
+    let expected = require_state!(world.gui_state.history_snaps.get(1), "history_snaps[1]");
     verify_current_project_matches_snapshot(current, expected, "pre-edit")
 }
 
 pub(super) fn then_verify_current_project_matches_reapplied_edit(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let current = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let expected = world
-        .gui_state
-        .history_snaps
-        .get(2)
-        .ok_or_else(|| StepError::MissingState("history_snaps[2]".to_string()))?;
+    let current = world.require_project()?;
+    let expected = require_state!(world.gui_state.history_snaps.get(2), "history_snaps[2]");
     verify_current_project_matches_snapshot(current, expected, "re-applied edit")
 }
 
 pub(super) fn then_verify_remaining_undone_edit_on_redo_stack(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let history = world
-        .gui_state
-        .history
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+    let history = require_state!(world.gui_state.history.as_ref(), "history");
     verify_redo_stack_pending(history.can_redo(), history.peek_redo_label(), "Add Setup")
 }
 
 pub(super) fn then_verify_branching_edit_clears_redo(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let history = world
-        .gui_state
-        .history
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+    let history = require_state!(world.gui_state.history.as_ref(), "history");
     verify_branch_clears_redo_stack(history.can_redo(), history.peek_redo_label())
 }
 
 pub(super) fn then_verify_current_project_matches_pre_branch(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let current = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let expected = world
-        .gui_state
-        .history_snaps
-        .get(2)
-        .ok_or_else(|| StepError::MissingState("history_snaps[2]".to_string()))?;
+    let current = world.require_project()?;
+    let expected = require_state!(world.gui_state.history_snaps.get(2), "history_snaps[2]");
     verify_current_project_matches_snapshot(current, expected, "pre-branch")
 }

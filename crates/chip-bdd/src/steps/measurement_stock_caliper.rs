@@ -336,21 +336,14 @@ fn given_2d_contour_with_holding_tabs(
     let tool_id = tool.id.clone();
     let preset_id = tool.presets.first().map(|p| p.id.clone());
 
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".into()))?;
+    let doc = require_state!(world.cad_doc.as_ref());
     let bot_face = doc
         .faces
         .iter()
         .find(|f| matches!(f.surface, SurfaceKind::Plane { normal, .. } if normal.z < -0.99))
         .ok_or_else(|| StepError::Execution("missing bottom planar face for contour".into()))?;
-    let loop_id = bot_face
-        .outer_loop
-        .ok_or_else(|| StepError::Execution("bottom planar face has no outer_loop".into()))?;
-    let loop_binding = doc
-        .bind_loop(loop_id)
-        .ok_or_else(|| StepError::Execution("bind outer bottom loop".into()))?;
+    let loop_id = require_exec!(bot_face.outer_loop, "bottom planar face has no outer_loop");
+    let loop_binding = require_exec!(doc.bind_loop(loop_id), "bind outer bottom loop");
 
     let mut project = world.edit_project_doc()?;
     project.ensure_tool_embedded(&tool);
@@ -537,14 +530,8 @@ fn given_engraving_vbit_at_depth(world: &mut BddWorld, args: &StepArgs) -> Resul
 }
 
 fn given_setup_stock_sim_completed(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("project".into()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".into()))?;
+    let project = require_state!(world.project_doc().cloned(), "project");
+    let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
@@ -610,12 +597,13 @@ fn when_probe_stock_surface_at_pocket_center(world: &mut BddWorld) -> Result<(),
 }
 
 fn when_cast_vertical_ray_through_tslot(world: &mut BddWorld) -> Result<(), StepError> {
-    let [slot_width, throat_width, _base_h, _roof_bot_z, _lz] = world
-        .cursor
-        .model_features
-        .as_ref()
-        .and_then(|f| f.overhang_roof_spec)
-        .ok_or_else(|| StepError::MissingState("overhang_roof_spec".into()))?;
+    let [slot_width, throat_width, _base_h, _roof_bot_z, _lz] = require_state!(
+        world
+            .cursor
+            .model_features
+            .as_ref()
+            .and_then(|f| f.overhang_roof_spec)
+    );
     let wing_y = 0.25 * (throat_width + slot_width);
     run_stock_probe_and_store(
         world,
@@ -645,15 +633,11 @@ fn when_measure_groove_cross_section(world: &mut BddWorld) -> Result<(), StepErr
 
 fn when_measure_rotary_axial_zones(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let setup_rep = world
-        .query_with_driver(|drv, env| drv.query_setup_inspection(env, setup_idx))?
-        .map_err(|e| {
-            StepError::Execution(format!("query_setup_inspection for rotary zones: {e}"))
-        })?;
-    let rot = setup_rep
-        .rotary
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("SetupInspectionReport.rotary".into()))?;
+    let setup_rep = require_exec_ok!(
+        world.query_with_driver(|drv, env| drv.query_setup_inspection(env, setup_idx))?,
+        "query_setup_inspection for rotary zones"
+    );
+    let rot = require_state!(setup_rep.rotary.as_ref(), "SetupInspectionReport.rotary");
     let model_u_min = setup_rep.model_aabb_min_wcs[0];
     let model_u_max = setup_rep.model_aabb_max_wcs[0];
     let left_stub = model_u_min - rot.stock_u_min;
@@ -689,17 +673,12 @@ fn when_submit_invalid_stock_caliper_query(
 ) -> Result<(), StepError> {
     if fault == StockCaliperFault::ZeroLengthRay && !world.has_any_simulated_setup() {
         // Zero-length-ray isolates invalid probe geometry on a simulated setup.
-        let cad_doc = world
-            .cad_doc
-            .clone()
-            .ok_or_else(|| StepError::MissingState("cad_doc".into()))?;
+        let cad_doc = require_state!(world.cad_doc.clone(), "cad_doc");
         let model_bytes = world.primary_model_bytes.clone();
         let model_ref = model_bytes
             .as_ref()
             .map(|(n, b)| (n.as_str(), b.as_slice()));
-        let mut project = world
-            .take_project_doc()
-            .ok_or_else(|| StepError::MissingState("project".into()))?;
+        let mut project = require_state!(world.take_project_doc(), "project");
         let gen_out = world.driver.generate_project(DriverGenerateRequest {
             project: &mut project,
             cad_doc: &cad_doc,
@@ -868,11 +847,7 @@ fn then_measured_tab_bridge_height_between(
             )));
         }
     };
-    if total == 0 {
-        return Err(StepError::Assertion(
-            "VerifyTabs reported 0 tabs to measure".into(),
-        ));
-    }
+    ensure_step!(total != 0, "VerifyTabs reported 0 tabs to measure");
     assert_quant_between(
         world,
         "caliper.tabs.mean_bridge_height_mm",
@@ -945,12 +920,11 @@ fn then_measured_groove_depth_between(
 fn then_rotary_stub_min_gt_machined_max(world: &mut BddWorld) -> Result<(), StepError> {
     let (stub_min_r, machined_max_r) = match world.measurement_queries.last_stock_caliper.as_ref() {
         Some(StockCaliperReport::RotaryUZones(rz)) => {
-            if rz.zones.len() < 2 {
-                return Err(StepError::Assertion(format!(
-                    "expected >= 2 rotary axial zones (stub & machined), got {}",
-                    rz.zones.len()
-                )));
-            }
+            ensure_step!(
+                rz.zones.len() >= 2,
+                "expected >= 2 rotary axial zones (stub & machined), got {}",
+                rz.zones.len()
+            );
             (rz.zones[0].min_radius_mm, rz.zones[1].max_radius_mm)
         }
         other => {
@@ -975,23 +949,17 @@ fn then_stock_caliper_query_rejected(
 ) -> Result<(), StepError> {
     let expected = fault.expected_error_code();
     let (actual, detail) = {
-        let err = world
-            .measurement_queries
-            .last_query_error
-            .as_ref()
-            .ok_or_else(|| {
-                StepError::Assertion(format!(
-                    "expected stock caliper query rejection `{expected}`, but query succeeded"
-                ))
-            })?;
+        let err = require_step!(
+            world.measurement_queries.last_query_error.as_ref(),
+            "expected stock caliper query rejection `{expected}`, but query succeeded"
+        );
         (err.error_code(), err.to_string())
     };
     world.record_observation("stock_caliper.error_code", actual);
-    if actual != expected {
-        return Err(StepError::Assertion(format!(
-            "expected stock caliper error code `{expected}`, got `{actual}` ({detail})"
-        )));
-    }
+    ensure_step!(
+        actual == expected,
+        "expected stock caliper error code `{expected}`, got `{actual}` ({detail})"
+    );
     Ok(())
 }
 

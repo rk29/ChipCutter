@@ -168,11 +168,7 @@ fn when_create_custom_entry(world: &mut BddWorld, args: &StepArgs) -> Result<(),
 
 fn then_custom_entry_persisted(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let catalog: MachineSetupCatalogKind = args.param("catalog")?;
-    let obs = world
-        .surface_command_parity
-        .lib_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 lib_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
     verify_custom_entry_persisted(obs, catalog)
 }
 
@@ -180,12 +176,13 @@ pub(crate) fn verify_custom_entry_persisted(
     obs: &MachineLibraryObs,
     expected_catalog: MachineSetupCatalogKind,
 ) -> Result<(), StepError> {
-    if obs.catalog_kind != Some(expected_catalog) || !obs.entry_present || obs.entry_id.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected custom {expected_catalog:?} entry persisted, got kind={:?} id='{}' present={}",
-            obs.catalog_kind, obs.entry_id, obs.entry_present
-        )));
-    }
+    ensure_step!(
+        obs.catalog_kind == Some(expected_catalog) && obs.entry_present && !obs.entry_id.is_empty(),
+        "expected custom {expected_catalog:?} entry persisted, got kind={:?} id='{}' present={}",
+        obs.catalog_kind,
+        obs.entry_id,
+        obs.entry_present
+    );
     Ok(())
 }
 
@@ -209,11 +206,7 @@ fn then_builtin_mutation_rejected_read_only(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let catalog: MachineSetupCatalogKind = args.param("catalog")?;
-    let obs = world
-        .surface_command_parity
-        .lib_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 lib_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
     verify_builtin_mutation_rejected_read_only(obs, catalog)
 }
 
@@ -221,12 +214,12 @@ pub(crate) fn verify_builtin_mutation_rejected_read_only(
     obs: &MachineLibraryObs,
     expected_catalog: MachineSetupCatalogKind,
 ) -> Result<(), StepError> {
-    if obs.catalog_kind != Some(expected_catalog) || !obs.rejected_read_only {
-        return Err(StepError::Assertion(format!(
-            "expected built-in {expected_catalog:?} mutation rejected as read-only, got rejected={} msg='{}'",
-            obs.rejected_read_only, obs.error_message
-        )));
-    }
+    ensure_step!(
+        obs.catalog_kind == Some(expected_catalog) && obs.rejected_read_only,
+        "expected built-in {expected_catalog:?} mutation rejected as read-only, got rejected={} msg='{}'",
+        obs.rejected_read_only,
+        obs.error_message
+    );
     Ok(())
 }
 
@@ -247,11 +240,7 @@ fn when_delete_custom_entry(world: &mut BddWorld, args: &StepArgs) -> Result<(),
 
 fn then_custom_entry_absent(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let catalog: MachineSetupCatalogKind = args.param("catalog")?;
-    let obs = world
-        .surface_command_parity
-        .lib_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 lib_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
     verify_custom_entry_absent(obs, catalog)
 }
 
@@ -259,12 +248,11 @@ pub(crate) fn verify_custom_entry_absent(
     obs: &MachineLibraryObs,
     expected_catalog: MachineSetupCatalogKind,
 ) -> Result<(), StepError> {
-    if obs.catalog_kind != Some(expected_catalog) || obs.entry_present {
-        return Err(StepError::Assertion(format!(
-            "expected custom {expected_catalog:?} entry absent after delete, got present={}",
-            obs.entry_present
-        )));
-    }
+    ensure_step!(
+        obs.catalog_kind == Some(expected_catalog) && !obs.entry_present,
+        "expected custom {expected_catalog:?} entry absent after delete, got present={}",
+        obs.entry_present
+    );
     Ok(())
 }
 
@@ -331,11 +319,7 @@ fn then_reopened_project_preserves_dia(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected = args.var_num("orig_dia")?;
-    let obs = world
-        .surface_command_parity
-        .lib_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 lib_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
     verify_observed_project_tool_dia(obs, expected)
 }
 
@@ -346,11 +330,12 @@ pub(crate) fn verify_observed_project_tool_dia(
     let actual = obs
         .observed_project_tool_dia_mm
         .ok_or_else(|| StepError::Assertion("observed project tool diameter missing".into()))?;
-    if (actual - expected_dia_mm).abs() > 1e-3 {
-        return Err(StepError::Assertion(format!(
-            "expected project tool diameter {expected_dia_mm:.3} mm, got {actual:.3} mm"
-        )));
-    }
+    ensure_approx_eq!(
+        actual,
+        expected_dia_mm,
+        1e-3,
+        "expected project tool diameter {expected_dia_mm:.3} mm, got {actual:.3} mm"
+    );
     Ok(())
 }
 
@@ -401,50 +386,37 @@ fn then_loaded_desktop_tool_dia_equals(
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected = args.var_num("dia")?;
-    let obs = world
-        .surface_command_parity
-        .lib_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 lib_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
     verify_observed_project_tool_dia(obs, expected)
 }
 
 fn then_dependent_desktop_op_dirty(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .lib_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 lib_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
     verify_dependent_desktop_op_dirty(obs)
 }
 
 pub(crate) fn verify_dependent_desktop_op_dirty(obs: &MachineLibraryObs) -> Result<(), StepError> {
-    if !obs.dependent_op_dirty {
-        return Err(StepError::Assertion(
-            "expected dependent desktop operation to be marked Dirty after drift re-sync".into(),
-        ));
-    }
+    ensure_step!(
+        obs.dependent_op_dirty,
+        "expected dependent desktop operation to be marked Dirty after drift re-sync"
+    );
     Ok(())
 }
 
 fn then_loaded_desktop_zero_pending_history(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .lib_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 lib_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
     verify_loaded_desktop_zero_pending_history(obs)
 }
 
 pub(crate) fn verify_loaded_desktop_zero_pending_history(
     obs: &MachineLibraryObs,
 ) -> Result<(), StepError> {
-    if !obs.drift_prompt_shown || obs.pending_edit_history_len != 0 {
-        return Err(StepError::Assertion(format!(
-            "expected drift prompt shown and 0 pending edit history entries, got shown={} history_len={}",
-            obs.drift_prompt_shown, obs.pending_edit_history_len
-        )));
-    }
+    ensure_step!(
+        obs.drift_prompt_shown && obs.pending_edit_history_len == 0,
+        "expected drift prompt shown and 0 pending edit history entries, got shown={} history_len={}",
+        obs.drift_prompt_shown,
+        obs.pending_edit_history_len
+    );
     Ok(())
 }
 
@@ -463,29 +435,26 @@ fn when_inspect_drifted_project_non_destructive(world: &mut BddWorld) -> Result<
 }
 
 fn then_non_destructive_drift_identifies_tool(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .surface_command_parity
-        .lib_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("p60 lib_obs".into()))?;
+    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
     verify_non_destructive_drift_identifies_tool(obs)
 }
 
 pub(crate) fn verify_non_destructive_drift_identifies_tool(
     obs: &MachineLibraryObs,
 ) -> Result<(), StepError> {
-    let report = obs.drift_report.as_ref().ok_or_else(|| {
-        StepError::Assertion("expected non-empty machine_library_drift report".into())
-    })?;
+    let report = require_step!(
+        obs.drift_report.as_ref(),
+        "expected non-empty machine_library_drift report"
+    );
     let found = report
         .tool_drifts
         .iter()
         .any(|d| d.tool_id.0 == CUSTOM_GLOBAL_TOOL_ID);
-    if !found {
-        return Err(StepError::Assertion(format!(
-            "expected drifted tool '{}' in drift report, got {:?}",
-            CUSTOM_GLOBAL_TOOL_ID, report.tool_drifts
-        )));
-    }
+    ensure_step!(
+        found,
+        "expected drifted tool '{}' in drift report, got {:?}",
+        CUSTOM_GLOBAL_TOOL_ID,
+        report.tool_drifts
+    );
     Ok(())
 }

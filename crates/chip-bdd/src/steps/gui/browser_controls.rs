@@ -198,13 +198,10 @@ fn then_browser_row_hover_controls_stationary(
     match row {
         BrowserRowKind::Operation => then_op_hover_controls_stationary_and_ordered(world),
         BrowserRowKind::KeepOutRegion => {
-            let cap = world
-                .gui_state
-                .keepout_setup_hover
-                .as_ref()
-                .ok_or_else(|| {
-                    StepError::Execution("missing keepout_setup_hover capture".to_string())
-                })?;
+            let cap = require_exec!(
+                world.gui_state.keepout_setup_hover.as_ref(),
+                "missing keepout_setup_hover capture"
+            );
             verify_keepout_hover_controls(cap)
         }
         BrowserRowKind::Setup => then_setup_hover_controls_stationary_with_trash_leftmost(world),
@@ -271,67 +268,62 @@ fn when_context_menu_duplicate_target(
 /// Duplicate strictly to the left.
 pub fn verify_operation_hover_controls(cap: &OpHoverCapture) -> Result<(), StepError> {
     let chk_shift = (cap.hovered_chk.center().x - cap.unhovered_chk.center().x).abs();
-    if chk_shift >= MAX_CONTROL_HOVER_SHIFT_PX {
-        return Err(StepError::Assertion(format!(
-            "operation suppression checkbox shifted by {chk_shift:.2} px on hover (limit {MAX_CONTROL_HOVER_SHIFT_PX} px)"
-        )));
-    }
+    ensure_step!(
+        chk_shift < MAX_CONTROL_HOVER_SHIFT_PX,
+        "operation suppression checkbox shifted by {chk_shift:.2} px on hover (limit {MAX_CONTROL_HOVER_SHIFT_PX} px)"
+    );
     let eye_shift = (cap.hovered_eye.center().x - cap.unhovered_eye.center().x).abs();
-    if eye_shift >= MAX_CONTROL_HOVER_SHIFT_PX {
-        return Err(StepError::Assertion(format!(
-            "hidden operation visibility icon shifted by {eye_shift:.2} px on hover (limit {MAX_CONTROL_HOVER_SHIFT_PX} px)"
-        )));
-    }
-    if !(cap.hovered_trash.right() < cap.hovered_dup.left()
-        && cap.hovered_dup.right() < cap.unhovered_eye.left())
-    {
-        return Err(StepError::Assertion(format!(
-            "Trash and Duplicate must sit strictly left of visibility control: trash={:?}, dup={:?}, eye={:?}",
-            cap.hovered_trash, cap.hovered_dup, cap.unhovered_eye
-        )));
-    }
+    ensure_step!(
+        eye_shift < MAX_CONTROL_HOVER_SHIFT_PX,
+        "hidden operation visibility icon shifted by {eye_shift:.2} px on hover (limit {MAX_CONTROL_HOVER_SHIFT_PX} px)"
+    );
+    ensure_step!(
+        cap.hovered_trash.right() < cap.hovered_dup.left()
+            && cap.hovered_dup.right() < cap.unhovered_eye.left(),
+        "Trash and Duplicate must sit strictly left of visibility control: trash={:?}, dup={:?}, eye={:?}",
+        cap.hovered_trash,
+        cap.hovered_dup,
+        cap.unhovered_eye
+    );
     Ok(())
 }
 
 /// Verifies keep-out checkbox stays stationary on hover with Trash and Duplicate leftmost.
 pub fn verify_keepout_hover_controls(cap: &KeepOutSetupHoverCapture) -> Result<(), StepError> {
     let chk_shift = (cap.hovered_avoid_chk.center().x - cap.unhovered_avoid_chk.center().x).abs();
-    if chk_shift >= MAX_CONTROL_HOVER_SHIFT_PX {
-        return Err(StepError::Assertion(format!(
-            "keep-out checkbox shifted by {chk_shift:.2} px on hover"
-        )));
-    }
-    if !(cap.hovered_avoid_trash.right() < cap.hovered_avoid_dup.left()
-        && cap.hovered_avoid_dup.right() < cap.unhovered_avoid_chk.left())
-    {
-        return Err(StepError::Assertion(format!(
-            "keep-out Trash and Duplicate must sit strictly left of Checkbox: trash={:?}, dup={:?}, chk={:?}",
-            cap.hovered_avoid_trash, cap.hovered_avoid_dup, cap.unhovered_avoid_chk
-        )));
-    }
+    ensure_step!(
+        chk_shift < MAX_CONTROL_HOVER_SHIFT_PX,
+        "keep-out checkbox shifted by {chk_shift:.2} px on hover"
+    );
+    ensure_step!(
+        cap.hovered_avoid_trash.right() < cap.hovered_avoid_dup.left()
+            && cap.hovered_avoid_dup.right() < cap.unhovered_avoid_chk.left(),
+        "keep-out Trash and Duplicate must sit strictly left of Checkbox: trash={:?}, dup={:?}, chk={:?}",
+        cap.hovered_avoid_trash,
+        cap.hovered_avoid_dup,
+        cap.unhovered_avoid_chk
+    );
     Ok(())
 }
 
 /// Verifies setup hover controls stay stationary when adding a second setup with Trash leftmost.
 pub fn verify_setup_hover_controls(cap: &KeepOutSetupHoverCapture) -> Result<(), StepError> {
     let gen_shift = (cap.s2_generate.center().x - cap.s1_generate.center().x).abs();
-    if gen_shift >= MAX_CONTROL_HOVER_SHIFT_PX {
-        return Err(StepError::Assertion(format!(
-            "setup Generate button shifted by {gen_shift:.2} px when a second setup was added"
-        )));
-    }
+    ensure_step!(
+        gen_shift < MAX_CONTROL_HOVER_SHIFT_PX,
+        "setup Generate button shifted by {gen_shift:.2} px when a second setup was added"
+    );
     let top_shift = (cap.s2_top_view.center().x - cap.s1_top_view.center().x).abs();
-    if top_shift >= MAX_CONTROL_HOVER_SHIFT_PX {
-        return Err(StepError::Assertion(format!(
-            "setup TopView button shifted by {top_shift:.2} px when a second setup was added"
-        )));
-    }
-    if cap.s2_trash.right() >= cap.s2_top_view.left() {
-        return Err(StepError::Assertion(format!(
-            "setup Trash must sit strictly left of TopView: trash={:?}, top_view={:?}",
-            cap.s2_trash, cap.s2_top_view
-        )));
-    }
+    ensure_step!(
+        top_shift < MAX_CONTROL_HOVER_SHIFT_PX,
+        "setup TopView button shifted by {top_shift:.2} px when a second setup was added"
+    );
+    ensure_step!(
+        cap.s2_trash.right() < cap.s2_top_view.left(),
+        "setup Trash must sit strictly left of TopView: trash={:?}, top_view={:?}",
+        cap.s2_trash,
+        cap.s2_top_view
+    );
     Ok(())
 }
 
@@ -379,15 +371,8 @@ fn given_project_with_hidden_op_in_browser(world: &mut BddWorld) -> Result<(), S
 }
 
 fn when_hover_hidden_op_visibility(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
-    let cap = world
-        .gui_state
-        .op_hover
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing op_hover state".to_string()))?;
+    let project = require_exec!(world.project_doc().cloned(), "missing project");
+    let cap = require_exec!(world.gui_state.op_hover.as_mut(), "missing op_hover state");
 
     let mut h = HeadlessBrowser::new(project);
     h.hidden.insert(cap.op_id.clone());
@@ -402,22 +387,20 @@ fn when_hover_hidden_op_visibility(world: &mut BddWorld) -> Result<(), StepError
 
     let unhovered_right =
         trailing_widget_clusters(&shapes_unhovered, row_y, badge_rect.right() + 4.0);
-    if unhovered_right.len() != 2 {
-        return Err(StepError::Assertion(format!(
-            "unhovered hidden operation right of badge should have 2 controls [EyeOff, Checkbox]; got {unhovered_right:?}"
-        )));
-    }
+    ensure_step!(
+        unhovered_right.len() == 2,
+        "unhovered hidden operation right of badge should have 2 controls [EyeOff, Checkbox]; got {unhovered_right:?}"
+    );
     cap.unhovered_eye = unhovered_right[0];
     cap.unhovered_chk = unhovered_right[1];
 
     let eye_pos = cap.unhovered_eye.center();
     let shapes_hovered = h.step(vec![egui::Event::PointerMoved(eye_pos)]);
     let hovered_all = trailing_widget_clusters(&shapes_hovered, row_y, op_label.right());
-    if hovered_all.len() != 5 {
-        return Err(StepError::Assertion(format!(
-            "hovered operation trailing controls should have 5 clusters [Status, Trash, Duplicate, EyeOff, Checkbox]; got {hovered_all:?}"
-        )));
-    }
+    ensure_step!(
+        hovered_all.len() == 5,
+        "hovered operation trailing controls should have 5 clusters [Status, Trash, Duplicate, EyeOff, Checkbox]; got {hovered_all:?}"
+    );
     cap.hovered_trash = hovered_all[1];
     cap.hovered_dup = hovered_all[2];
     cap.hovered_eye = hovered_all[3];
@@ -428,25 +411,16 @@ fn when_hover_hidden_op_visibility(world: &mut BddWorld) -> Result<(), StepError
 }
 
 fn when_click_hidden_op_visibility(world: &mut BddWorld) -> Result<(), StepError> {
-    let eye_pos = world
-        .gui_state
-        .op_hover
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing op_hover state".to_string()))?
+    let eye_pos = require_exec!(world.gui_state.op_hover.as_ref(), "missing op_hover state")
         .unhovered_eye
         .center();
-    let op_id = world
-        .gui_state
-        .op_hover
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing op_hover state".to_string()))?
+    let op_id = require_exec!(world.gui_state.op_hover.as_ref(), "missing op_hover state")
         .op_id
         .clone();
-    let h = world
-        .gui_state
-        .browser
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let h = require_exec!(
+        world.gui_state.browser.as_mut(),
+        "missing live headless browser"
+    );
 
     let _ = h.step(click_btn(eye_pos, egui::PointerButton::Primary));
     let count_first = h.project.setups.first().map_or(0, |s| s.operations.len());
@@ -456,11 +430,7 @@ fn when_click_hidden_op_visibility(world: &mut BddWorld) -> Result<(), StepError
     let count_second = h.project.setups.first().map_or(0, |s| s.operations.len());
     let hidden_second = h.hidden.contains(&op_id);
 
-    let cap = world
-        .gui_state
-        .op_hover
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing op_hover state".to_string()))?;
+    let cap = require_exec!(world.gui_state.op_hover.as_mut(), "missing op_hover state");
     cap.count_after_first_click = count_first;
     cap.hidden_after_first_click = hidden_first;
     cap.count_after_second_click = count_second;
@@ -469,32 +439,30 @@ fn when_click_hidden_op_visibility(world: &mut BddWorld) -> Result<(), StepError
 }
 
 fn then_op_hover_controls_stationary_and_ordered(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .op_hover
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing op_hover capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.op_hover.as_ref(),
+        "missing op_hover capture"
+    );
     verify_operation_hover_controls(cap)
 }
 
 fn then_clicking_op_visibility_toggles_safely(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .op_hover
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing op_hover capture".to_string()))?;
-    if cap.count_after_first_click != 1 || cap.hidden_after_first_click {
-        return Err(StepError::Assertion(format!(
-            "first click on EyeOff must un-hide op without deleting/duplicating: count={}, hidden={}",
-            cap.count_after_first_click, cap.hidden_after_first_click
-        )));
-    }
-    if cap.count_after_second_click != 1 || !cap.hidden_after_second_click {
-        return Err(StepError::Assertion(format!(
-            "second click on visibility slot must re-hide op cleanly: count={}, hidden={}",
-            cap.count_after_second_click, cap.hidden_after_second_click
-        )));
-    }
+    let cap = require_exec!(
+        world.gui_state.op_hover.as_ref(),
+        "missing op_hover capture"
+    );
+    ensure_step!(
+        cap.count_after_first_click == 1 && !cap.hidden_after_first_click,
+        "first click on EyeOff must un-hide op without deleting/duplicating: count={}, hidden={}",
+        cap.count_after_first_click,
+        cap.hidden_after_first_click
+    );
+    ensure_step!(
+        cap.count_after_second_click == 1 && cap.hidden_after_second_click,
+        "second click on visibility slot must re-hide op cleanly: count={}, hidden={}",
+        cap.count_after_second_click,
+        cap.hidden_after_second_click
+    );
     Ok(())
 }
 
@@ -536,41 +504,37 @@ fn given_project_with_keepout_and_setups_in_browser(world: &mut BddWorld) -> Res
 }
 
 fn when_hover_keepout_suppression(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
-    let cap = world
-        .gui_state
-        .keepout_setup_hover
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing keepout_setup_hover state".to_string()))?;
+    let project = require_exec!(world.project_doc().cloned(), "missing project");
+    let cap = require_exec!(
+        world.gui_state.keepout_setup_hover.as_mut(),
+        "missing keepout_setup_hover state"
+    );
 
     let mut h = HeadlessBrowser::new(project);
     let shapes_unhovered = h.step(Vec::new());
-    let avoid_label = find_text_rect(&shapes_unhovered, &cap.avoid_name).ok_or_else(|| {
-        StepError::Execution(format!("keep-out label '{}' not found", cap.avoid_name))
-    })?;
+    let avoid_label = require_exec!(
+        find_text_rect(&shapes_unhovered, &cap.avoid_name),
+        "keep-out label '{}' not found",
+        cap.avoid_name
+    );
     let usage_pill = find_text_rect(&shapes_unhovered, "used by 0 ops")
         .ok_or_else(|| StepError::Execution("keep-out usage pill not found".to_string()))?;
     let avoid_y = avoid_label.center().y;
     let unhovered_chk =
         trailing_widget_clusters(&shapes_unhovered, avoid_y, usage_pill.right() + 4.0);
-    if unhovered_chk.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "unhovered keep-out row right of usage pill should have 1 checkbox; got {unhovered_chk:?}"
-        )));
-    }
+    ensure_step!(
+        unhovered_chk.len() == 1,
+        "unhovered keep-out row right of usage pill should have 1 checkbox; got {unhovered_chk:?}"
+    );
     cap.unhovered_avoid_chk = unhovered_chk[0];
 
     let chk_pos = cap.unhovered_avoid_chk.center();
     let shapes_hovered = h.step(vec![egui::Event::PointerMoved(chk_pos)]);
     let hovered_avoid = trailing_widget_clusters(&shapes_hovered, avoid_y, avoid_label.right());
-    if hovered_avoid.len() != 3 {
-        return Err(StepError::Assertion(format!(
-            "hovered keep-out row should have 3 clusters [Trash, Duplicate, Checkbox]; got {hovered_avoid:?}"
-        )));
-    }
+    ensure_step!(
+        hovered_avoid.len() == 3,
+        "hovered keep-out row should have 3 clusters [Trash, Duplicate, Checkbox]; got {hovered_avoid:?}"
+    );
     cap.hovered_avoid_trash = hovered_avoid[0];
     cap.hovered_avoid_dup = hovered_avoid[1];
     cap.hovered_avoid_chk = hovered_avoid[2];
@@ -580,18 +544,16 @@ fn when_hover_keepout_suppression(world: &mut BddWorld) -> Result<(), StepError>
 }
 
 fn when_click_keepout_suppression(world: &mut BddWorld) -> Result<(), StepError> {
-    let chk_pos = world
-        .gui_state
-        .keepout_setup_hover
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing keepout_setup_hover state".to_string()))?
-        .unhovered_avoid_chk
-        .center();
-    let h = world
-        .gui_state
-        .browser
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let chk_pos = require_exec!(
+        world.gui_state.keepout_setup_hover.as_ref(),
+        "missing keepout_setup_hover state"
+    )
+    .unhovered_avoid_chk
+    .center();
+    let h = require_exec!(
+        world.gui_state.browser.as_mut(),
+        "missing live headless browser"
+    );
     let _ = h.step(click_btn(chk_pos, egui::PointerButton::Primary));
     let count_after = h.project.avoid_regions.len();
     let suppressed_after = h
@@ -600,11 +562,10 @@ fn when_click_keepout_suppression(world: &mut BddWorld) -> Result<(), StepError>
         .first()
         .is_some_and(|r| r.suppressed);
 
-    let cap = world
-        .gui_state
-        .keepout_setup_hover
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing keepout_setup_hover state".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.keepout_setup_hover.as_mut(),
+        "missing keepout_setup_hover state"
+    );
     cap.avoid_count_after_click = count_after;
     cap.avoid_suppressed_after_click = suppressed_after;
     Ok(())
@@ -612,18 +573,16 @@ fn when_click_keepout_suppression(world: &mut BddWorld) -> Result<(), StepError>
 
 fn when_hover_single_setup_row(world: &mut BddWorld) -> Result<(), StepError> {
     ensure_context_menu_browser(world)?;
-    let setup1_name = world
-        .gui_state
-        .keepout_setup_hover
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing keepout_setup_hover state".to_string()))?
-        .setup1_name
-        .clone();
-    let h = world
-        .gui_state
-        .browser
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let setup1_name = require_exec!(
+        world.gui_state.keepout_setup_hover.as_ref(),
+        "missing keepout_setup_hover state"
+    )
+    .setup1_name
+    .clone();
+    let h = require_exec!(
+        world.gui_state.browser.as_mut(),
+        "missing live headless browser"
+    );
 
     let shapes_s1_base = h.step(vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))]);
     let setup_label = find_text_rect(&shapes_s1_base, &setup1_name)
@@ -631,52 +590,47 @@ fn when_hover_single_setup_row(world: &mut BddWorld) -> Result<(), StepError> {
     let shapes_s1_hov = h.step(vec![egui::Event::PointerMoved(setup_label.center())]);
     let s1_btns =
         trailing_widget_clusters(&shapes_s1_hov, setup_label.center().y, setup_label.right());
-    if s1_btns.len() != 2 {
-        return Err(StepError::Assertion(format!(
-            "single-setup hover should show 2 buttons [TopView, Generate]; got {s1_btns:?}"
-        )));
-    }
+    ensure_step!(
+        s1_btns.len() == 2,
+        "single-setup hover should show 2 buttons [TopView, Generate]; got {s1_btns:?}"
+    );
 
-    let cap = world
-        .gui_state
-        .keepout_setup_hover
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing keepout_setup_hover state".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.keepout_setup_hover.as_mut(),
+        "missing keepout_setup_hover state"
+    );
     cap.s1_top_view = s1_btns[0];
     cap.s1_generate = s1_btns[1];
     Ok(())
 }
 
 fn when_add_second_setup_and_hover_first_setup_row(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
-    let cap = world
-        .gui_state
-        .keepout_setup_hover
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing keepout_setup_hover state".to_string()))?;
+    let mut project = require_exec!(world.project_doc().cloned(), "missing project");
+    let cap = require_exec!(
+        world.gui_state.keepout_setup_hover.as_mut(),
+        "missing keepout_setup_hover state"
+    );
 
     project
         .setups
         .push(Setup::new("setup_2", &cap.setup2_name, WorkOffsetSlot::G55));
     let mut h2 = HeadlessBrowser::new(project);
     let shapes_s2_base = h2.step(Vec::new());
-    let setup_label2 = find_text_rect(&shapes_s2_base, &cap.setup1_name).ok_or_else(|| {
-        StepError::Execution(format!("setup label '{}' not found in h2", cap.setup1_name))
-    })?;
+    let setup_label2 = require_exec!(
+        find_text_rect(&shapes_s2_base, &cap.setup1_name),
+        "setup label '{}' not found in h2",
+        cap.setup1_name
+    );
     let shapes_s2_hov = h2.step(vec![egui::Event::PointerMoved(setup_label2.center())]);
     let s2_btns = trailing_widget_clusters(
         &shapes_s2_hov,
         setup_label2.center().y,
         setup_label2.right(),
     );
-    if s2_btns.len() != 3 {
-        return Err(StepError::Assertion(format!(
-            "multi-setup hover should show 3 buttons [Trash, TopView, Generate]; got {s2_btns:?}"
-        )));
-    }
+    ensure_step!(
+        s2_btns.len() == 3,
+        "multi-setup hover should show 3 buttons [Trash, TopView, Generate]; got {s2_btns:?}"
+    );
     cap.s2_trash = s2_btns[0];
     cap.s2_top_view = s2_btns[1];
     cap.s2_generate = s2_btns[2];
@@ -685,28 +639,26 @@ fn when_add_second_setup_and_hover_first_setup_row(world: &mut BddWorld) -> Resu
 }
 
 fn then_keepout_suppression_toggled_without_delete(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .keepout_setup_hover
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing keepout_setup_hover capture".to_string()))?;
-    if cap.avoid_count_after_click != 1 || !cap.avoid_suppressed_after_click {
-        return Err(StepError::Assertion(format!(
-            "clicking keep-out checkbox must suppress without deleting: count={}, suppressed={}",
-            cap.avoid_count_after_click, cap.avoid_suppressed_after_click
-        )));
-    }
+    let cap = require_exec!(
+        world.gui_state.keepout_setup_hover.as_ref(),
+        "missing keepout_setup_hover capture"
+    );
+    ensure_step!(
+        cap.avoid_count_after_click == 1 && cap.avoid_suppressed_after_click,
+        "clicking keep-out checkbox must suppress without deleting: count={}, suppressed={}",
+        cap.avoid_count_after_click,
+        cap.avoid_suppressed_after_click
+    );
     Ok(())
 }
 
 fn then_setup_hover_controls_stationary_with_trash_leftmost(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .keepout_setup_hover
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing keepout_setup_hover capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.keepout_setup_hover.as_ref(),
+        "missing keepout_setup_hover capture"
+    );
     verify_setup_hover_controls(cap)
 }
 
@@ -746,17 +698,13 @@ fn given_project_with_named_op_for_rename(world: &mut BddWorld) -> Result<(), St
 }
 
 fn when_start_inline_rename_on_operation(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project_doc()
-        .cloned()
-        .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
-    let original_name = world
-        .gui_state
-        .rename_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?
-        .original_name
-        .clone();
+    let project = require_exec!(world.project_doc().cloned(), "missing project");
+    let original_name = require_exec!(
+        world.gui_state.rename_capture.as_ref(),
+        "missing rename_capture"
+    )
+    .original_name
+    .clone();
 
     let mut h = HeadlessBrowser::new(project);
     let shapes = h.step(Vec::new());
@@ -771,18 +719,16 @@ fn when_start_inline_rename_on_operation(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn when_cancel_inline_rename_with_escape(world: &mut BddWorld) -> Result<(), StepError> {
-    let cancelled_name = world
-        .gui_state
-        .rename_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?
-        .cancelled_name
-        .clone();
-    let h = world
-        .gui_state
-        .browser
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let cancelled_name = require_exec!(
+        world.gui_state.rename_capture.as_ref(),
+        "missing rename_capture"
+    )
+    .cancelled_name
+    .clone();
+    let h = require_exec!(
+        world.gui_state.browser.as_mut(),
+        "missing live headless browser"
+    );
 
     let _ = h.step(vec![
         egui::Event::Text(cancelled_name),
@@ -795,28 +741,25 @@ fn when_cancel_inline_rename_with_escape(world: &mut BddWorld) -> Result<(), Ste
         .and_then(|s| s.operations.first())
         .map_or_else(String::new, |o| o.name.clone());
 
-    let cap = world
-        .gui_state
-        .rename_capture
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.rename_capture.as_mut(),
+        "missing rename_capture"
+    );
     cap.name_after_escape = name_after_escape;
     Ok(())
 }
 
 fn when_commit_inline_rename_with_enter(world: &mut BddWorld) -> Result<(), StepError> {
-    let committed_name = world
-        .gui_state
-        .rename_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?
-        .committed_name
-        .clone();
-    let h = world
-        .gui_state
-        .browser
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let committed_name = require_exec!(
+        world.gui_state.rename_capture.as_ref(),
+        "missing rename_capture"
+    )
+    .committed_name
+    .clone();
+    let h = require_exec!(
+        world.gui_state.browser.as_mut(),
+        "missing live headless browser"
+    );
 
     let _ = h.step(Vec::new());
     let _ = h.step(vec![key_press(egui::Key::F2, egui::Modifiers::NONE)]);
@@ -833,21 +776,19 @@ fn when_commit_inline_rename_with_enter(world: &mut BddWorld) -> Result<(), Step
         .and_then(|s| s.operations.first())
         .map_or_else(String::new, |o| o.name.clone());
 
-    let cap = world
-        .gui_state
-        .rename_capture
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.rename_capture.as_mut(),
+        "missing rename_capture"
+    );
     cap.name_after_enter = name_after_enter;
     Ok(())
 }
 
 pub(super) fn when_invoke_undo_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
-    let h = world
-        .gui_state
-        .browser
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let h = require_exec!(
+        world.gui_state.browser.as_mut(),
+        "missing live headless browser"
+    );
     let label = h.undo();
 
     if let Some(cap) = world.gui_state.rename_capture.as_mut() {
@@ -861,11 +802,10 @@ pub(super) fn when_invoke_undo_in_browser(world: &mut BddWorld) -> Result<(), St
         return Ok(());
     }
     if let Some(cap) = world.gui_state.menu_capture.as_mut() {
-        let target = cap.last_action.take().ok_or_else(|| {
-            StepError::Execution(
-                "no preceding Project Browser context menu action to undo".to_string(),
-            )
-        })?;
+        let target = require_exec!(
+            cap.last_action.take(),
+            "no preceding Project Browser context menu action to undo"
+        );
         match target {
             ContextMenuUndoTarget::KeepOutSuppress => {
                 cap.suppress_undo_label = label;
@@ -897,49 +837,46 @@ pub(super) fn when_invoke_undo_in_browser(world: &mut BddWorld) -> Result<(), St
 fn then_cancel_inline_rename_preserves_original_name(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .rename_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?;
-    if cap.name_after_escape != cap.original_name {
-        return Err(StepError::Assertion(format!(
-            "Escape must cancel inline rename without modifying name: expected '{}', got '{}'",
-            cap.original_name, cap.name_after_escape
-        )));
-    }
+    let cap = require_exec!(
+        world.gui_state.rename_capture.as_ref(),
+        "missing rename_capture"
+    );
+    ensure_step!(
+        cap.name_after_escape == cap.original_name,
+        "Escape must cancel inline rename without modifying name: expected '{}', got '{}'",
+        cap.original_name,
+        cap.name_after_escape
+    );
     Ok(())
 }
 
 fn then_commit_inline_rename_applies_new_name(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .rename_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?;
-    if cap.name_after_enter != cap.committed_name {
-        return Err(StepError::Assertion(format!(
-            "Enter must commit inline rename: expected '{}', got '{}'",
-            cap.committed_name, cap.name_after_enter
-        )));
-    }
+    let cap = require_exec!(
+        world.gui_state.rename_capture.as_ref(),
+        "missing rename_capture"
+    );
+    ensure_step!(
+        cap.name_after_enter == cap.committed_name,
+        "Enter must commit inline rename: expected '{}', got '{}'",
+        cap.committed_name,
+        cap.name_after_enter
+    );
     Ok(())
 }
 
 fn then_undo_restores_original_operation_name(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .rename_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?;
-    if cap.undo_label.as_deref() != Some("Rename Operation")
-        || cap.name_after_undo != cap.original_name
-    {
-        return Err(StepError::Assertion(format!(
-            "Undo after inline rename must restore '{}': label={:?}, restored='{}'",
-            cap.original_name, cap.undo_label, cap.name_after_undo
-        )));
-    }
+    let cap = require_exec!(
+        world.gui_state.rename_capture.as_ref(),
+        "missing rename_capture"
+    );
+    ensure_step!(
+        cap.undo_label.as_deref() == Some("Rename Operation")
+            && cap.name_after_undo == cap.original_name,
+        "Undo after inline rename must restore '{}': label={:?}, restored='{}'",
+        cap.original_name,
+        cap.undo_label,
+        cap.name_after_undo
+    );
     Ok(())
 }
 
@@ -1013,9 +950,10 @@ fn click_context_item(
     .ok_or_else(|| StepError::Execution(format!("browser row '{row_label}' not found")))?;
     let _ = h.step(click_btn(row_rect.center(), egui::PointerButton::Secondary));
     let menu_shapes = h.step(Vec::new());
-    let item_rect = find_text_rect(&menu_shapes, menu_item).ok_or_else(|| {
-        StepError::Execution(format!("context menu item '{menu_item}' not found"))
-    })?;
+    let item_rect = require_exec!(
+        find_text_rect(&menu_shapes, menu_item),
+        "context menu item '{menu_item}' not found"
+    );
     let _ = h.step(click_btn(item_rect.center(), egui::PointerButton::Primary));
     Ok(())
 }
@@ -1042,10 +980,7 @@ fn given_browser_context_menu_action_applied(
 
 fn ensure_context_menu_browser(world: &mut BddWorld) -> Result<(), StepError> {
     if world.gui_state.browser.is_none() {
-        let project = world
-            .project_doc()
-            .cloned()
-            .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
+        let project = require_exec!(world.project_doc().cloned(), "missing project");
         let mut h = HeadlessBrowser::new(project);
         // Simulate an updated machine-library revision of T1 so "Sync from Machine Library"
         // performs a real non-no-op overwrite under idempotent `SyncProjectTools`.
@@ -1063,18 +998,16 @@ fn ensure_context_menu_browser(world: &mut BddWorld) -> Result<(), StepError> {
 fn when_context_menu_apply_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     ensure_context_menu_browser(world)?;
     let (avoid_name, avoid_id) = {
-        let cap = world
-            .gui_state
-            .menu_capture
-            .as_ref()
-            .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+        let cap = require_exec!(
+            world.gui_state.menu_capture.as_ref(),
+            "missing menu_capture"
+        );
         (cap.avoid_name.clone(), cap.avoid_id.clone())
     };
-    let h = world
-        .gui_state
-        .browser
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let h = require_exec!(
+        world.gui_state.browser.as_mut(),
+        "missing live headless browser"
+    );
 
     click_context_item(h, &avoid_name, false, "Apply to Active Setup Ops")?;
     let linked_after_apply = h
@@ -1090,11 +1023,10 @@ fn when_context_menu_apply_keepout(world: &mut BddWorld) -> Result<(), StepError
         .and_then(|s| s.operations.first())
         .is_some_and(|op| op.runtime_status == OperationStatus::Dirty);
 
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.menu_capture.as_mut(),
+        "missing menu_capture"
+    );
     cap.linked_after_apply = linked_after_apply;
     cap.dirty_after_apply = dirty_after_apply;
     Ok(())
@@ -1102,18 +1034,16 @@ fn when_context_menu_apply_keepout(world: &mut BddWorld) -> Result<(), StepError
 
 fn when_context_menu_suppress_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     ensure_context_menu_browser(world)?;
-    let avoid_name = world
-        .gui_state
-        .menu_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?
-        .avoid_name
-        .clone();
-    let h = world
-        .gui_state
-        .browser
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let avoid_name = require_exec!(
+        world.gui_state.menu_capture.as_ref(),
+        "missing menu_capture"
+    )
+    .avoid_name
+    .clone();
+    let h = require_exec!(
+        world.gui_state.browser.as_mut(),
+        "missing live headless browser"
+    );
 
     if let Some(op) = h
         .project
@@ -1136,11 +1066,10 @@ fn when_context_menu_suppress_keepout(world: &mut BddWorld) -> Result<(), StepEr
         .and_then(|s| s.operations.first())
         .is_some_and(|op| op.runtime_status == OperationStatus::Dirty);
 
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.menu_capture.as_mut(),
+        "missing menu_capture"
+    );
     cap.suppressed_after_ctx = suppressed_after_ctx;
     cap.dirty_after_suppress = dirty_after_suppress;
     cap.last_action = Some(ContextMenuUndoTarget::KeepOutSuppress);
@@ -1149,27 +1078,24 @@ fn when_context_menu_suppress_keepout(world: &mut BddWorld) -> Result<(), StepEr
 
 fn when_context_menu_duplicate_setup(world: &mut BddWorld) -> Result<(), StepError> {
     ensure_context_menu_browser(world)?;
-    let setup_name = world
-        .gui_state
-        .menu_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?
-        .setup_name
-        .clone();
-    let h = world
-        .gui_state
-        .browser
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let setup_name = require_exec!(
+        world.gui_state.menu_capture.as_ref(),
+        "missing menu_capture"
+    )
+    .setup_name
+    .clone();
+    let h = require_exec!(
+        world.gui_state.browser.as_mut(),
+        "missing live headless browser"
+    );
 
     click_context_item(h, &setup_name, false, "Duplicate Setup")?;
     let setups_after_dup = h.project.setups.len();
 
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.menu_capture.as_mut(),
+        "missing menu_capture"
+    );
     cap.setups_after_dup = setups_after_dup;
     cap.last_action = Some(ContextMenuUndoTarget::DuplicateSetup);
     Ok(())
@@ -1177,11 +1103,10 @@ fn when_context_menu_duplicate_setup(world: &mut BddWorld) -> Result<(), StepErr
 
 fn when_context_menu_sync_tool_from_machine_library(world: &mut BddWorld) -> Result<(), StepError> {
     ensure_context_menu_browser(world)?;
-    let h = world
-        .gui_state
-        .browser
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let h = require_exec!(
+        world.gui_state.browser.as_mut(),
+        "missing live headless browser"
+    );
 
     if let Some(op) = h
         .project
@@ -1206,11 +1131,10 @@ fn when_context_menu_sync_tool_from_machine_library(world: &mut BddWorld) -> Res
         .and_then(|s| s.operations.first())
         .is_some_and(|op| op.runtime_status == OperationStatus::Dirty);
 
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.menu_capture.as_mut(),
+        "missing menu_capture"
+    );
     cap.dirty_after_tool_sync = dirty_after_tool_sync;
     cap.last_action = Some(ContextMenuUndoTarget::ToolSync);
     Ok(())
@@ -1218,18 +1142,16 @@ fn when_context_menu_sync_tool_from_machine_library(world: &mut BddWorld) -> Res
 
 fn when_context_menu_duplicate_fixture(world: &mut BddWorld) -> Result<(), StepError> {
     ensure_context_menu_browser(world)?;
-    let fixture_name = world
-        .gui_state
-        .menu_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?
-        .fixture_name
-        .clone();
-    let h = world
-        .gui_state
-        .browser
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let fixture_name = require_exec!(
+        world.gui_state.menu_capture.as_ref(),
+        "missing menu_capture"
+    )
+    .fixture_name
+    .clone();
+    let h = require_exec!(
+        world.gui_state.browser.as_mut(),
+        "missing live headless browser"
+    );
 
     if let Some(op) = h
         .project
@@ -1248,11 +1170,10 @@ fn when_context_menu_duplicate_fixture(world: &mut BddWorld) -> Result<(), StepE
         .and_then(|s| s.operations.first())
         .is_some_and(|op| op.runtime_status == OperationStatus::Dirty);
 
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.menu_capture.as_mut(),
+        "missing menu_capture"
+    );
     cap.fixtures_after_dup = fixtures_after_dup;
     cap.dirty_after_fixture_dup = dirty_after_fixture_dup;
     cap.last_action = Some(ContextMenuUndoTarget::DuplicateFixture);
@@ -1262,29 +1183,26 @@ fn when_context_menu_duplicate_fixture(world: &mut BddWorld) -> Result<(), StepE
 fn when_context_menu_collapse_all(world: &mut BddWorld) -> Result<(), StepError> {
     ensure_context_menu_browser(world)?;
     let (project_name, op_name) = {
-        let cap = world
-            .gui_state
-            .menu_capture
-            .as_ref()
-            .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+        let cap = require_exec!(
+            world.gui_state.menu_capture.as_ref(),
+            "missing menu_capture"
+        );
         (cap.project_name.clone(), cap.op_name.clone())
     };
-    let h = world
-        .gui_state
-        .browser
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let h = require_exec!(
+        world.gui_state.browser.as_mut(),
+        "missing live headless browser"
+    );
 
     click_context_item(h, &project_name, false, "Collapse All")?;
     let collapsed_shapes = h.step(Vec::new());
     let op_row = format!("1. {op_name}");
     let op_hidden_after_collapse = find_text_rect(&collapsed_shapes, &op_row).is_none();
 
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.menu_capture.as_mut(),
+        "missing menu_capture"
+    );
     cap.op_hidden_after_collapse = op_hidden_after_collapse;
     Ok(())
 }
@@ -1292,81 +1210,71 @@ fn when_context_menu_collapse_all(world: &mut BddWorld) -> Result<(), StepError>
 fn when_context_menu_expand_all(world: &mut BddWorld) -> Result<(), StepError> {
     ensure_context_menu_browser(world)?;
     let (project_name, entity_name) = {
-        let cap = world
-            .gui_state
-            .menu_capture
-            .as_ref()
-            .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+        let cap = require_exec!(
+            world.gui_state.menu_capture.as_ref(),
+            "missing menu_capture"
+        );
         (cap.project_name.clone(), cap.entity_name.clone())
     };
-    let h = world
-        .gui_state
-        .browser
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let h = require_exec!(
+        world.gui_state.browser.as_mut(),
+        "missing live headless browser"
+    );
 
     click_context_item(h, &project_name, false, "Expand All")?;
     let expanded_shapes = h.step(Vec::new());
     let entity_visible_after_expand = find_text_rect(&expanded_shapes, &entity_name).is_some();
 
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.menu_capture.as_mut(),
+        "missing menu_capture"
+    );
     cap.entity_visible_after_expand = entity_visible_after_expand;
     Ok(())
 }
 
 /// Pure read-only verifier for keep-out region link on active setup operations.
 pub fn verify_keepout_linked_to_active_ops(cap: &ContextMenuCapture) -> Result<(), StepError> {
-    if !cap.linked_after_apply {
-        return Err(StepError::Assertion(
-            "Apply to Active Setup Ops did not link keep-out region to active operations"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.linked_after_apply,
+        "Apply to Active Setup Ops did not link keep-out region to active operations"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for keep-out region suppression state.
 pub fn verify_keepout_suppressed(cap: &ContextMenuCapture) -> Result<(), StepError> {
-    if !cap.suppressed_after_ctx {
-        return Err(StepError::Assertion(
-            "Keep-Out Suppress did not mark keep-out region suppressed".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.suppressed_after_ctx,
+        "Keep-Out Suppress did not mark keep-out region suppressed"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier that active setup operations are currently marked out of date.
 pub fn verify_active_ops_marked_out_of_date(is_dirty: bool) -> Result<(), StepError> {
-    if !is_dirty {
-        return Err(StepError::Assertion(
-            "active setup operation was not marked out of date (Dirty)".to_string(),
-        ));
-    }
+    ensure_step!(
+        is_dirty,
+        "active setup operation was not marked out of date (Dirty)"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Project Browser Collapse All current state.
 pub fn verify_browser_tree_collapsed(cap: &ContextMenuCapture) -> Result<(), StepError> {
-    if !cap.op_hidden_after_collapse {
-        return Err(StepError::Assertion(
-            "Collapse All did not hide nested operation rows in the Project Browser".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.op_hidden_after_collapse,
+        "Collapse All did not hide nested operation rows in the Project Browser"
+    );
     Ok(())
 }
 
 /// Pure read-only verifier for Project Browser Expand All current state.
 pub fn verify_browser_tree_expanded(cap: &ContextMenuCapture) -> Result<(), StepError> {
-    if !cap.entity_visible_after_expand {
-        return Err(StepError::Assertion(
-            "Expand All did not reveal nested sketch entity rows in the Project Browser"
-                .to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.entity_visible_after_expand,
+        "Expand All did not reveal nested sketch entity rows in the Project Browser"
+    );
     Ok(())
 }
 
@@ -1377,20 +1285,19 @@ pub fn verify_browser_duplicate_target_count(
 ) -> Result<(), StepError> {
     match target {
         BrowserDupTarget::Setup => {
-            if cap.setups_after_dup != 2 {
-                return Err(StepError::Assertion(format!(
-                    "Duplicate Setup expected 2 setups, got {}",
-                    cap.setups_after_dup
-                )));
-            }
+            ensure_step!(
+                cap.setups_after_dup == 2,
+                "Duplicate Setup expected 2 setups, got {}",
+                cap.setups_after_dup
+            );
         }
         BrowserDupTarget::Fixture => {
-            if cap.fixtures_after_dup != 2 || !cap.dirty_after_fixture_dup {
-                return Err(StepError::Assertion(format!(
-                    "Duplicate Fixture expected 2 fixtures and dirty op, got count={} dirty={}",
-                    cap.fixtures_after_dup, cap.dirty_after_fixture_dup
-                )));
-            }
+            ensure_step!(
+                cap.fixtures_after_dup == 2 && cap.dirty_after_fixture_dup,
+                "Duplicate Fixture expected 2 fixtures and dirty op, got count={} dirty={}",
+                cap.fixtures_after_dup,
+                cap.dirty_after_fixture_dup
+            );
         }
     }
     Ok(())
@@ -1398,11 +1305,10 @@ pub fn verify_browser_duplicate_target_count(
 
 /// Pure read-only verifier for syncing embedded tool from machine library.
 pub fn verify_tool_sync_marked_dirty(cap: &ContextMenuCapture) -> Result<(), StepError> {
-    if !cap.dirty_after_tool_sync {
-        return Err(StepError::Assertion(
-            "Sync from Machine Library did not mark affected operation out of date".to_string(),
-        ));
-    }
+    ensure_step!(
+        cap.dirty_after_tool_sync,
+        "Sync from Machine Library did not mark affected operation out of date"
+    );
     Ok(())
 }
 
@@ -1413,71 +1319,64 @@ pub fn verify_context_menu_action_undone(
 ) -> Result<(), StepError> {
     match action {
         BrowserCtxUndoAction::KeepOutSuppress => {
-            if cap.suppress_undo_label.as_deref() != Some("Toggle Shared Keep-Out Suppress")
-                || cap.suppressed_after_undo
-            {
-                return Err(StepError::Assertion(format!(
-                    "Keep-Out Suppress Undo failed: label={:?} suppressed_after={}",
-                    cap.suppress_undo_label, cap.suppressed_after_undo
-                )));
-            }
+            ensure_step!(
+                cap.suppress_undo_label.as_deref() == Some("Toggle Shared Keep-Out Suppress")
+                    && !cap.suppressed_after_undo,
+                "Keep-Out Suppress Undo failed: label={:?} suppressed_after={}",
+                cap.suppress_undo_label,
+                cap.suppressed_after_undo
+            );
         }
         BrowserCtxUndoAction::DuplicateSetup => {
-            if cap.dup_setup_undo_label.as_deref() != Some("Duplicate Setup")
-                || cap.setups_after_undo != 1
-            {
-                return Err(StepError::Assertion(format!(
-                    "Duplicate Setup Undo failed: label={:?} setups_after={}",
-                    cap.dup_setup_undo_label, cap.setups_after_undo
-                )));
-            }
+            ensure_step!(
+                cap.dup_setup_undo_label.as_deref() == Some("Duplicate Setup")
+                    && cap.setups_after_undo == 1,
+                "Duplicate Setup Undo failed: label={:?} setups_after={}",
+                cap.dup_setup_undo_label,
+                cap.setups_after_undo
+            );
         }
         BrowserCtxUndoAction::DuplicateFixture => {
-            if cap.dup_fixture_undo_label.as_deref() != Some("Duplicate Fixture")
-                || cap.fixtures_after_undo != 1
-            {
-                return Err(StepError::Assertion(format!(
-                    "Duplicate Fixture Undo failed: label={:?} fixtures_after={}",
-                    cap.dup_fixture_undo_label, cap.fixtures_after_undo
-                )));
-            }
+            ensure_step!(
+                cap.dup_fixture_undo_label.as_deref() == Some("Duplicate Fixture")
+                    && cap.fixtures_after_undo == 1,
+                "Duplicate Fixture Undo failed: label={:?} fixtures_after={}",
+                cap.dup_fixture_undo_label,
+                cap.fixtures_after_undo
+            );
         }
         BrowserCtxUndoAction::ToolSync => {
-            if cap.tool_sync_undo_label.as_deref() != Some("Sync Tool from Machine Library") {
-                return Err(StepError::Assertion(format!(
-                    "Sync Tool Undo failed: label={:?}",
-                    cap.tool_sync_undo_label
-                )));
-            }
+            ensure_step!(
+                cap.tool_sync_undo_label.as_deref() == Some("Sync Tool from Machine Library"),
+                "Sync Tool Undo failed: label={:?}",
+                cap.tool_sync_undo_label
+            );
         }
     }
     Ok(())
 }
 
 fn then_verify_keepout_linked_to_active_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.menu_capture.as_ref(),
+        "missing menu_capture"
+    );
     verify_keepout_linked_to_active_ops(cap)
 }
 
 fn then_verify_keepout_suppressed(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.menu_capture.as_ref(),
+        "missing menu_capture"
+    );
     verify_keepout_suppressed(cap)
 }
 
 fn then_verify_active_ops_marked_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let h = world
-        .gui_state
-        .browser
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let h = require_exec!(
+        world.gui_state.browser.as_ref(),
+        "missing live headless browser"
+    );
     let is_dirty = h
         .project
         .setups
@@ -1491,20 +1390,18 @@ fn then_verify_duplicate_target_count(
     world: &mut BddWorld,
     target: BrowserDupTarget,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.menu_capture.as_ref(),
+        "missing menu_capture"
+    );
     verify_browser_duplicate_target_count(cap, target)
 }
 
 fn then_verify_tool_sync_dirty_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.menu_capture.as_ref(),
+        "missing menu_capture"
+    );
     verify_tool_sync_marked_dirty(cap)
 }
 
@@ -1512,29 +1409,26 @@ fn then_verify_context_menu_action_undone(
     world: &mut BddWorld,
     action: BrowserCtxUndoAction,
 ) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.menu_capture.as_ref(),
+        "missing menu_capture"
+    );
     verify_context_menu_action_undone(cap, action)
 }
 
 fn then_verify_nested_ops_hidden_after_collapse(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.menu_capture.as_ref(),
+        "missing menu_capture"
+    );
     verify_browser_tree_collapsed(cap)
 }
 
 fn then_verify_nested_entities_visible_after_expand(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let cap = require_exec!(
+        world.gui_state.menu_capture.as_ref(),
+        "missing menu_capture"
+    );
     verify_browser_tree_expanded(cap)
 }
 
