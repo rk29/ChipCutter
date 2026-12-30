@@ -509,7 +509,14 @@
     "2026-12-29T12": {"calls": 100, "input_tokens": 636292, "cache_read_tokens": 30417601, "output_tokens": 196087},
     "2026-12-29T13": {"calls": 28, "input_tokens": 547229, "cache_read_tokens": 4646264, "output_tokens": 26754},
     "2026-12-29T19": {"calls": 21, "input_tokens": 554065, "cache_read_tokens": 1260019, "output_tokens": 12353},
-    "2026-12-29T20": {"calls": 12, "input_tokens": 55474, "cache_read_tokens": 1034504, "output_tokens": 6965}
+    "2026-12-29T20": {"calls": 23, "input_tokens": 102518, "cache_read_tokens": 2784875, "output_tokens": 24947},
+    "2026-12-29T21": {"calls": 67, "input_tokens": 967815, "cache_read_tokens": 7684373, "output_tokens": 147454},
+    "2026-12-29T22": {"calls": 162, "input_tokens": 990318, "cache_read_tokens": 28297119, "output_tokens": 336759},
+    "2026-12-29T23": {"calls": 67, "input_tokens": 257713, "cache_read_tokens": 7575941, "output_tokens": 91553},
+    "2026-12-30T00": {"calls": 132, "input_tokens": 1032993, "cache_read_tokens": 30036521, "output_tokens": 380542},
+    "2026-12-30T01": {"calls": 174, "input_tokens": 1256412, "cache_read_tokens": 37433762, "output_tokens": 348036},
+    "2026-12-30T02": {"calls": 187, "input_tokens": 1049875, "cache_read_tokens": 43645957, "output_tokens": 301364},
+    "2026-12-30T03": {"calls": 15, "input_tokens": 109412, "cache_read_tokens": 2748308, "output_tokens": 5817}
   },
   "daily_by_model": {
     "2026-11-17": {
@@ -667,8 +674,12 @@
       "unspecified": {"calls": 2, "input_tokens": 57809, "cache_read_tokens": 1012878, "output_tokens": 12068}
     },
     "2026-12-29": {
-      "gemini-4-neon-high": {"calls": 1341, "input_tokens": 13462798, "cache_read_tokens": 279554496, "output_tokens": 1987315},
-      "unspecified": {"calls": 3, "input_tokens": 44352, "cache_read_tokens": 1504841, "output_tokens": 19673}
+      "gemini-4-neon-high": {"calls": 1647, "input_tokens": 15718221, "cache_read_tokens": 324350488, "output_tokens": 2574931},
+      "unspecified": {"calls": 4, "input_tokens": 51819, "cache_read_tokens": 2016653, "output_tokens": 25805}
+    },
+    "2026-12-30": {
+      "gemini-4-neon-high": {"calls": 504, "input_tokens": 3388095, "cache_read_tokens": 111854335, "output_tokens": 1011321},
+      "unspecified": {"calls": 4, "input_tokens": 60597, "cache_read_tokens": 2010213, "output_tokens": 24438}
     }
   },
   "by_model": {
@@ -676,7 +687,7 @@
     "gemini-4-carbon-medium": {"calls": 1523, "input_tokens": 17110475, "cache_read_tokens": 362804504, "output_tokens": 2278265},
     "gemini-4-hydrogen-medium": {"calls": 793, "input_tokens": 5802890, "cache_read_tokens": 97540710, "output_tokens": 528405},
     "gemini-4-hydrogen-tiered-high": {"calls": 9, "input_tokens": 26690, "cache_read_tokens": 19367, "output_tokens": 7688},
-    "gemini-4-neon-high": {"calls": 40042, "input_tokens": 355602209, "cache_read_tokens": 8825783044, "output_tokens": 58102674},
-    "unspecified": {"calls": 353, "input_tokens": 9914700, "cache_read_tokens": 88240085, "output_tokens": 1126419}
+    "gemini-4-neon-high": {"calls": 40852, "input_tokens": 361245727, "cache_read_tokens": 8982433371, "output_tokens": 59701611},
+    "unspecified": {"calls": 358, "input_tokens": 9982764, "cache_read_tokens": 90762110, "output_tokens": 1156989}
   }
 }
