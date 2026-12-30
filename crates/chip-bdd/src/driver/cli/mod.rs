@@ -41,7 +41,9 @@ mod nesting_patterns_ops;
 mod orientation_workholding;
 mod parity_surface;
 mod part_placement_ops;
+mod presets_and_flags;
 mod project_tools_sketch_commands_ops;
+mod reports_and_options;
 mod sim_post_bundle;
 mod surface_command_parity_ops;
 mod tapered_cutters_ops;
@@ -590,6 +592,22 @@ impl BddDriver for CliDriver {
         fn export_all_setups_gcode => export_all_setups_gcode_impl(project: &mut ProjectDocument, cad_doc: &CadDocument, cad_revision: u64, cache: &mut ToolpathCache, model_bytes: Option<(&str, &[u8])>, output_dir: &Path) -> Result<crate::driver::DriverBatchExportOutcome, StepError>;
         fn cli_run_command_coverage_action => cli_run_r2_action_impl(action: crate::driver::cli_command_coverage_types::CliCommandCoverageAction, project: &mut ProjectDocument, model_bytes: Option<(&str, &[u8])>, extra_model_files: &BTreeMap<String, Vec<u8>>) -> Result<crate::driver::cli_command_coverage_types::CliCommandCoverageOutcome, StepError>;
         fn cli_command_completeness_execute => cli_command_completeness_execute_impl(project: &mut ProjectDocument, model_files: &BTreeMap<String, Vec<u8>>, req: crate::driver::surface_command_parity_types::CliCompletenessRequest) -> Result<crate::driver::surface_command_parity_types::CliCompletenessObs, StepError>;
+        fn cli_run_human_terminal_report => cli_run_human_terminal_report_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, target: crate::driver::cli_mcp_authoring_types::CliHumanReportTarget) -> Result<crate::driver::cli_mcp_authoring_types::CliTerminalReportObs, StepError>;
+        fn cli_run_preset_add => cli_run_preset_add_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, scope: crate::steps::params::CliPresetLibraryScope) -> Result<crate::driver::cli_mcp_authoring_types::CliPresetMutationObs, StepError>;
+        fn cli_run_preset_delete => cli_run_preset_delete_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, scope: crate::steps::params::CliPresetLibraryScope) -> Result<crate::driver::cli_mcp_authoring_types::CliPresetMutationObs, StepError>;
+        fn cli_probe_invalid_preset => cli_probe_invalid_preset_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, fault: crate::steps::params::CliInvalidPresetFault) -> Result<crate::driver::cli_mcp_authoring_types::CliPresetFaultObs, StepError>;
+        fn cli_set_op_suppressed => cli_set_op_suppressed_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, suppressed: bool) -> Result<crate::driver::cli_mcp_authoring_types::CliOpSuppressedObs, StepError>;
+        fn cli_edit_op_flag_group => cli_edit_op_flag_group_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, flag_group: crate::steps::params::CliOpEditFlagKind) -> Result<crate::driver::cli_mcp_authoring_types::CliOpEditFlagsObs, StepError>;
+        fn cli_inspect_expand_mode => cli_inspect_expand_mode_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, mode: crate::steps::params::CliInspectExpandMode) -> Result<crate::driver::cli_mcp_authoring_types::CliInspectExpandObs, StepError>;
+        fn cli_add_specialty_cutter => cli_add_specialty_cutter_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, cutter: crate::steps::params::CliSpecialtyCutterKind) -> Result<crate::driver::cli_mcp_authoring_types::CliSpecialtyCutterObs, StepError>;
+        fn cli_edit_specialty_cutter => cli_edit_specialty_cutter_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, cutter: crate::steps::params::CliSpecialtyEditKind) -> Result<crate::driver::cli_mcp_authoring_types::CliSpecialtyEditObs, StepError>;
+        fn cli_edit_machine_from_file => cli_edit_machine_from_file_impl(max_rpm: f64) -> Result<crate::driver::cli_mcp_authoring_types::CliMachineEditObs, StepError>;
+        fn cli_edit_post_from_file => cli_edit_post_from_file_impl(max_line_length: usize) -> Result<crate::driver::cli_mcp_authoring_types::CliPostEditObs, StepError>;
+        fn cli_run_workholding_flag_option => cli_run_workholding_flag_option_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, option: crate::steps::params::CliWorkholdingFlagOption) -> Result<crate::driver::cli_mcp_authoring_types::CliWorkholdingFlagObs, StepError>;
+        fn cli_clear_keepout_geometry => cli_clear_keepout_geometry_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::CliKeepoutFlagObs, StepError>;
+        fn cli_unlink_keepout_setup => cli_unlink_keepout_setup_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::CliKeepoutFlagObs, StepError>;
+        fn cli_author_sketch_option => cli_author_sketch_option_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, option: crate::steps::params::CliSketchCreationOption) -> Result<crate::driver::cli_mcp_authoring_types::CliSketchOptionObs, StepError>;
+        fn cli_configure_setup_wcs_flags => cli_configure_setup_wcs_flags_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::CliSetupWcsEditObs, StepError>;
     }
 
     fn lifecycle_command_execute(

@@ -61,6 +61,7 @@ macro_rules! define_step_param {
 
 mod cad_cam_post;
 mod cam_strategies_and_cutters;
+mod cli_mcp_authoring;
 mod cli_mcp_surface;
 mod command_parity_and_faults;
 mod contextual;
@@ -74,6 +75,7 @@ use crate::registry::StepRegistry;
 
 pub use cad_cam_post::*;
 pub use cam_strategies_and_cutters::*;
+pub use cli_mcp_authoring::*;
 pub use cli_mcp_surface::*;
 pub use command_parity_and_faults::*;
 pub use contextual::*;
@@ -87,6 +89,7 @@ pub use workholding_catalog::*;
 pub fn register_all(reg: &mut StepRegistry) {
     cad_cam_post::register(reg);
     cam_strategies_and_cutters::register(reg);
+    cli_mcp_authoring::register(reg);
     cli_mcp_surface::register(reg);
     command_parity_and_faults::register(reg);
     contextual::register(reg);

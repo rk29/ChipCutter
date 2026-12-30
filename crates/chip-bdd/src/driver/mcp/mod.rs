@@ -3,6 +3,7 @@
 //! inside isolated temporary disk workspaces.
 
 mod analysis_guards;
+mod authoring_and_resources;
 mod bundle_sketch_mesh_ops;
 mod cad_topology_picking_ops;
 mod cad_vector;
@@ -541,6 +542,33 @@ impl BddDriver for McpDriver {
         fn export_all_setups_gcode => export_all_setups_gcode_impl(project: &mut ProjectDocument, cad_doc: &CadDocument, cad_revision: u64, cache: &mut ToolpathCache, model_bytes: Option<(&str, &[u8])>, output_dir: &Path) -> Result<crate::driver::DriverBatchExportOutcome, StepError>;
         fn mcp_execute_edge_workflow => mcp_execute_edge_workflow_impl(req: crate::driver::McpEdgeWorkflowRequest<'_>) -> Result<crate::driver::McpEdgeWorkflowOutcome, StepError>;
         fn mcp_automation_parity_execute => mcp_automation_parity_execute_impl(project: &mut ProjectDocument, model_files: &BTreeMap<String, Vec<u8>>, req: crate::driver::surface_command_parity_types::McpParityRequest) -> Result<crate::driver::surface_command_parity_types::McpParityObs, StepError>;
+        fn mcp_create_face_anchored_sketch => mcp_create_face_anchored_sketch_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, origin_mode: crate::steps::params::McpFaceOriginMode) -> Result<crate::driver::cli_mcp_authoring_types::McpFaceAnchoredSketchObs, StepError>;
+        fn mcp_mutate_sketch_entity => mcp_mutate_sketch_entity_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, mutation: crate::steps::params::McpSketchEntityMutation) -> Result<crate::driver::cli_mcp_authoring_types::McpSketchEntityMutationObs, StepError>;
+        fn mcp_mutate_sketch_layer => mcp_mutate_sketch_layer_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, mutation: crate::steps::params::McpSketchLayerMutation) -> Result<crate::driver::cli_mcp_authoring_types::McpSketchLayerMutationObs, StepError>;
+        fn mcp_inspect_authored_sketch => mcp_inspect_authored_sketch_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::McpSketchInspectObs, StepError>;
+        fn mcp_probe_sketch_fault => mcp_probe_sketch_fault_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, fault: crate::steps::params::McpSketchFaultKind) -> Result<crate::driver::cli_mcp_authoring_types::McpSketchFaultObs, StepError>;
+        fn mcp_measure_cad_target => mcp_measure_cad_target_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, target: crate::steps::params::McpCadMeasureTarget) -> Result<crate::driver::cli_mcp_authoring_types::McpCadMeasureObs, StepError>;
+        fn mcp_inspect_generated_toolpath => mcp_inspect_generated_toolpath_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::McpToolpathInspectObs, StepError>;
+        fn mcp_run_tools_calc => mcp_run_tools_calc_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, diameter_mm: f64, sfm_m_min: f64, chipload_mm: f64) -> Result<crate::driver::cli_mcp_authoring_types::McpToolsCalcObs, StepError>;
+        fn mcp_match_tool_preset => mcp_match_tool_preset_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::McpToolsMatchPresetObs, StepError>;
+        fn mcp_remove_tool_preset => mcp_remove_tool_preset_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, preset_id: &str) -> Result<crate::driver::cli_mcp_authoring_types::McpRemovePresetObs, StepError>;
+        fn mcp_sync_tools_from_machine => mcp_sync_tools_from_machine_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::McpSyncMachineToolsObs, StepError>;
+        fn mcp_read_static_catalog_resource => mcp_read_static_catalog_resource_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, resource: crate::steps::params::McpCatalogResourceUri) -> Result<crate::driver::cli_mcp_authoring_types::McpStaticCatalogResourceObs, StepError>;
+        fn mcp_apply_face_selection_mode => mcp_apply_face_selection_mode_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, mode: crate::steps::params::McpSelectionEditMode) -> Result<crate::driver::cli_mcp_authoring_types::McpFaceSelectModeObs, StepError>;
+        fn mcp_assign_boundary_target => mcp_assign_boundary_target_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, target: crate::steps::params::McpSelectionTargetMode) -> Result<crate::driver::cli_mcp_authoring_types::McpBoundaryTargetObs, StepError>;
+        fn mcp_configure_rest_source => mcp_configure_rest_source_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, mode: crate::steps::params::McpRestSourceMode) -> Result<crate::driver::cli_mcp_authoring_types::McpRestSourceObs, StepError>;
+        fn mcp_configure_setup_mode => mcp_configure_setup_mode_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, mode: crate::steps::params::McpSetupModeKind) -> Result<crate::driver::cli_mcp_authoring_types::McpSetupModeObs, StepError>;
+        fn mcp_enable_auto_avoid => mcp_enable_auto_avoid_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::McpAutoAvoidObs, StepError>;
+        fn mcp_update_plate_clamp => mcp_update_plate_clamp_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::McpUpdateClampObs, StepError>;
+        fn mcp_inspect_cad_asset => mcp_inspect_cad_asset_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, target: crate::steps::params::McpCadInspectTarget) -> Result<crate::driver::cli_mcp_authoring_types::McpCadInspectAssetObs, StepError>;
+        fn mcp_query_layout_clearances => mcp_query_layout_clearances_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::McpLayoutClearancesObs, StepError>;
+        fn mcp_query_tool_profile_probes => mcp_query_tool_profile_probes_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::McpToolProfileProbeObs, StepError>;
+        fn mcp_edit_specialty_cutter => mcp_edit_specialty_cutter_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, cutter: crate::steps::params::CliSpecialtyCutterKind) -> Result<crate::driver::cli_mcp_authoring_types::McpSpecialtyCutterEditObs, StepError>;
+        fn mcp_duplicate_global_tool => mcp_duplicate_global_tool_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::McpGlobalToolActionObs, StepError>;
+        fn mcp_sync_tools_from_global => mcp_sync_tools_from_global_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::McpGlobalToolActionObs, StepError>;
+        fn mcp_configure_contour_tabs => mcp_configure_contour_tabs_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::McpContourTabsOrSilObs, StepError>;
+        fn mcp_select_part_outer_silhouettes => mcp_select_part_outer_silhouettes_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<crate::driver::cli_mcp_authoring_types::McpContourTabsOrSilObs, StepError>;
+        fn mcp_update_fixture_kind => mcp_update_fixture_kind_impl(env: &crate::driver::cli_mcp_authoring_types::SurfaceProjectEnv<'_>, kind: crate::steps::params::McpFixtureUpdateKind) -> Result<crate::driver::cli_mcp_authoring_types::McpFixtureUpdateObs, StepError>;
     }
 
     fn lifecycle_command_execute(
